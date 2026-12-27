@@ -58,6 +58,12 @@ export type HealthCell = {
   lastErrorKind?: FailureKind;
   lastOkAt?: string;
   /**
+   * It answered while no probe called it signed in, and no sign-in of its was refused since: a probe that
+   * says "not signed in" does not know how it answers. A probe that finds it signed in ends this, so a
+   * sign-out after that is believed.
+   */
+  answered?: true;
+  /**
    * The last time a call met the account's or plan's limit here (credit, quota or rate), and until
    * when the cell rested for it. Unlike the rest, a success does not clear it: it is the history the
    * usage window and `space model status` show (docs/model-machines.md#status).
@@ -76,6 +82,8 @@ export type ProbeTarget = { machine: string; spec: RuntimeSpec; ssh?: string; di
 export type Prober = (target: ProbeTarget) => Promise<ProbeResult>;
 export type Spawn = typeof spawnCollect;
 
+/** How long a success from before the last start still shows that a CLI answers: as far back as the failures read at boot go. */
+const ANSWERED_MS = 8 * 86_400_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const VERSION_TIMEOUT_MS = 10_000;
 
@@ -105,12 +113,21 @@ export class RuntimeHealth {
     return this.cells.get(`${machine}|${runtime}`);
   }
 
-  /** The ledger's newest successes, at boot (`ModelStore.lastOk`). */
+  /** The newest successes at boot: the ledger's (`ModelStore.lastOk`) and the conversations' (`RunRegistry.lastOk`). */
   seed(lastOk: Map<string, number>): void {
     for (const [key, t] of lastOk) {
       const [machine = "", runtime = ""] = key.split("|");
       const c = this.cell(machine, runtime);
       if (!c.lastOkAt || Date.parse(c.lastOkAt) < t) c.lastOkAt = new Date(t).toISOString();
+      if (c.signedIn === undefined && this.now() - t < ANSWERED_MS) c.answered = true;
+    }
+  }
+
+  /** Refused sign-ins at boot, after the successes: one that is newer takes what they show back. */
+  seedRefusals(failures: { machine: string; runtime: string; at: number; error: string }[]): void {
+    for (const f of failures) {
+      const c = this.cells.get(`${f.machine}|${f.runtime}`);
+      if (c?.answered && f.at >= Date.parse(c.lastOkAt ?? "") && classifyFailure(f.error, f.at).kind === "auth") delete c.answered;
     }
   }
 
@@ -150,6 +167,10 @@ export class RuntimeHealth {
     const at = this.now();
     if (error === undefined) {
       c.lastOkAt = new Date(at).toISOString();
+      if (c.signedIn !== true) {
+        c.answered = true;
+        delete c.signedIn;
+      }
       for (const k of ["limitedUntil", "restKind", "restSaid", "lastError", "lastErrorKind"] as const) delete c[k];
       this.streaks.delete(key);
       return undefined;
@@ -157,6 +178,7 @@ export class RuntimeHealth {
     const f = failure ?? classifyFailure(error, at);
     c.lastError = error.slice(0, 300);
     c.lastErrorKind = f.kind;
+    if (f.kind === "auth") delete c.answered;
     let streak = 1;
     if (f.kind === "rate" || f.kind === "transport") {
       const last = this.streaks.get(key);
@@ -174,6 +196,16 @@ export class RuntimeHealth {
     if (rest.said) c.restSaid = true;
     else delete c.restSaid;
     return f;
+  }
+
+  /**
+   * How a conversation's turn ended, told as a call's outcome is, so the status table and the choices know of an
+   * account that ran out in a conversation. It ran on this machine, whatever host the runtime's answers go to. A
+   * turn that was stopped, or that ran out of time, says nothing of the account.
+   */
+  noteTurn(turn: { runtime: string; status: string; error: string | null }): Failure | undefined {
+    if (turn.status !== "done" && turn.status !== "error") return undefined;
+    return this.note("", turn.runtime, turn.status === "done" ? undefined : turn.error || "failed");
   }
 
   /** Whether the cell rests now, why, and until when. */
@@ -194,6 +226,8 @@ export class RuntimeHealth {
         } catch (e) {
           r = { installed: false, detail: (e as Error).message.slice(0, 200) };
         }
+        // Through a gateway, or with a key of the runtime's own, there is no sign-in the probe could be wrong about.
+        if (t.spec.kind === "anthropic-api" || (t.spec.kind === "claude-code" && (t.spec.gateway || t.spec.gatewayUrl))) delete c.answered;
         apply(c, r, this.now());
       }),
     );
@@ -267,6 +301,11 @@ function apply(c: HealthCell, r: ProbeResult, now: number): void {
     if (r[k] === undefined || r[k] === "") {
       if (!r.probeTimedOut || k === "detail") delete c[k];
     } else (c as Record<string, unknown>)[k] = r[k];
+  }
+  if (r.signedIn === true) delete c.answered;
+  else if (c.answered && c.signedIn === false) {
+    delete c.signedIn;
+    c.detail = `${c.detail ? `${c.detail}; ` : ""}it has answered all the same`;
   }
   if (r.probeTimedOut) c.probeTimedOut = true;
   else delete c.probeTimedOut;

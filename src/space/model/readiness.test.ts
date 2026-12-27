@@ -55,6 +55,44 @@ describe("this space", () => {
     expect((await space({ claude: { installed: true, probeTimedOut: true } })).said()).toEqual({ state: "unknown", canSend: true });
   });
 
+  test("one that answered while it is called signed out is not: until its sign-in is refused, or a probe has seen it signed in", async () => {
+    const cli = { claude: OUT, codex: NONE };
+    const s = await space(cli);
+    s.health.noteTurn({ runtime: "claude", status: "done", error: null });
+    expect(s.said()).toEqual({ state: "unknown", canSend: true });
+    await s.probe();
+    expect(s.said()).toEqual({ state: "unknown", canSend: true });
+    expect(s.health.noteTurn({ runtime: "claude", status: "error", error: "Not logged in · Please run /login" })?.kind).toBe("auth");
+    await s.probe();
+    expect(s.said()).toEqual({ state: "signed-out", canSend: false });
+    // Stopped or out of time: nothing is learned.
+    s.health.noteTurn({ runtime: "claude", status: "stopped", error: null });
+    await s.probe();
+    expect(s.said().state).toBe("signed-out");
+    // It was the sign-in that answered: once that is gone, it is.
+    cli.claude = IN;
+    await s.probe();
+    s.health.noteTurn({ runtime: "claude", status: "done", error: null });
+    cli.claude = OUT;
+    await s.probe();
+    expect(s.said().state).toBe("signed-out");
+  });
+
+  test("what answered before a restart counts, unless it is long ago or was refused since", async () => {
+    const at = Date.now() - 3600_000;
+    const after = async (seed: (h: RuntimeHealth) => void) => {
+      const s = await space({ claude: OUT, codex: NONE }, { probed: false });
+      seed(s.health);
+      await s.probe();
+      return s.said().state;
+    };
+    const refused = (when: number) => [{ machine: "", runtime: "claude", at: when, error: "Invalid API key · Please run /login" }];
+    expect(await after((h) => h.seed(new Map([["|claude", at]])))).toBe("unknown");
+    expect(await after((h) => h.seed(new Map([["|claude", at - 9 * 86400_000]])))).toBe("signed-out");
+    expect(await after((h) => (h.seed(new Map([["|claude", at]])), h.seedRefusals(refused(at + 1))))).toBe("signed-out");
+    expect(await after((h) => (h.seed(new Map([["|claude", at]])), h.seedRefusals(refused(at - 1))))).toBe("unknown");
+  });
+
   test("a CLI that is signed in but no runtime uses is there, and does not answer yet", async () => {
     const s = await space({ claude: OUT, codex: IN }, { runtimes: "default: claude\nruntimes:\n  claude:\n    kind: claude-code\n" });
     expect(s.said()).toEqual({ state: "signed-out", canSend: false });
