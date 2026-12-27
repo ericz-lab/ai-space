@@ -22,6 +22,7 @@ import { Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
 import ShowCard from "./ShowCard.tsx";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
+import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
 import { type Block, type LaidTurn, cleanFor, deniedTools, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
@@ -198,42 +199,6 @@ function useDelegations(ids: number[], local: boolean): { known: ReadonlyMap<num
   return { known, all: !local || ids.every((id) => known.has(id) || missing.has(id)) };
 }
 
-/** Stay at the newest content while the person is there; scrolled up, nothing moves and a button leads back. */
-function useFollow(key: string, sent: number) {
-  const box = useRef<HTMLDivElement>(null);
-  const col = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
-  const [away, setAway] = useState(false);
-  useLayoutEffect(() => {
-    near.current = true;
-    setAway(false);
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [key, sent]);
-  useEffect(() => {
-    const el = box.current;
-    if (!el || !col.current) return;
-    const onScroll = () => {
-      near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      setAway(!near.current);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const grown = new ResizeObserver(() => {
-      if (near.current) el.scrollTop = el.scrollHeight;
-    });
-    grown.observe(col.current);
-    grown.observe(el);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      grown.disconnect();
-    };
-  }, []);
-  const toEnd = () => {
-    near.current = true;
-    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: scrollBehavior() });
-  };
-  return { box, col, away, toEnd };
-}
-
 const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 
@@ -257,7 +222,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, toEnd } = useFollow(view.id, sent);
+  const { box, col, away, toEnd } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;

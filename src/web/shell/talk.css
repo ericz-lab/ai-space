@@ -75,7 +75,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-scrollwrap { position: relative; flex: 1; display: flex; min-height: 0; }
 /* The shared vertical scroller otherwise computes overflow-x to auto. Wrap long URLs
    and inline code here, leaving wide code blocks and tables to scroll on their own. */
-.tk-scroll { width: 100%; overflow-x: hidden; overflow-wrap: anywhere; }
+/* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
+.tk-scroll { width: 100%; overflow-x: hidden; overflow-wrap: anywhere; overflow-anchor: none; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
 .tk-turn { scroll-margin-top: 16px; border-radius: var(--radius-sm); transition: background-color var(--dur-3, 300ms) ease; }
