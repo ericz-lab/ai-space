@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { baseRuntime } from "../agents/builtin.ts";
 import { writeFileAtomic } from "../host-fs.ts";
@@ -44,12 +45,31 @@ export async function runtimesUnchosen(home: string, env: Record<string, string 
   return !RUNTIME_ENV.some((k) => env[k]?.trim()) && !(await Bun.file(join(home, RUNTIMES_FILE)).exists());
 }
 
+/** Whether a runtime of this Space ever answered or was signed in, kept in space.db: a restart does not forget it. */
+export class RuntimeWorked {
+  constructor(private readonly db: Database) {
+    db.exec("CREATE TABLE IF NOT EXISTS runtime_worked (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)");
+  }
+
+  read(): boolean {
+    return this.db.query("SELECT 1 FROM runtime_worked").get() !== null;
+  }
+
+  /** After a probe, or when what answered before is read at boot. */
+  note(health: RuntimeHealth): void {
+    if (health.list().some((c) => c.machine === "" && (c.signedIn || c.lastOkAt))) this.db.query("INSERT OR IGNORE INTO runtime_worked (id, at) VALUES (1, ?)").run(Date.now());
+  }
+}
+
 /**
- * After a probe: a workspace whose guess does not answer gets the runtimes.yaml `init` would have written, once a
+ * After a probe: a workspace whose guess does not answer, and that never had a runtime that did, gets the runtimes.yaml `init` would have written, once a
  * CLI found here is signed in, and runs it at once. So a CLI installed after ai-space needs no restart. A guess
- * that works is left alone, and so is one that was not probed yet. The names it now runs, or undefined.
+ * that works is left alone, and so is one that was not probed yet. One that worked and is signed out now is too: signing
+ * in again brings it back, and nothing here changes what the workspace runs meanwhile. The names it now runs, or undefined.
  */
-export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry }): Promise<string[] | undefined> {
+export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry; worked: RuntimeWorked }): Promise<string[] | undefined> {
+  o.worked.note(o.health);
+  if (o.worked.read()) return undefined;
   const guess = o.health.get("", "claude");
   if (guess?.installed === undefined || (guess.installed && guess.signedIn !== false)) return undefined;
   const found: Runtimes = { claude: null, codex: null, dsh: null, agy: null };

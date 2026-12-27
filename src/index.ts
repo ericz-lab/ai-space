@@ -16,7 +16,7 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
-import { adoptFound, appDefault, chatDefault, withGatewayModel } from "./space/model/unchosen.ts";
+import { RuntimeWorked, adoptFound, appDefault, chatDefault, withGatewayModel } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
@@ -474,9 +474,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Every agent CLI on each machine, used or not: the Models page's inventory.
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
+  const runtimeWorked = new RuntimeWorked(store.db);
   const probeAll = async () => {
     await probeOnce();
-    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes });
+    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes, worked: runtimeWorked });
     if (!adopted) return;
     console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
     void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
