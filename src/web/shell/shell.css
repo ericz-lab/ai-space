@@ -202,7 +202,6 @@
 .sh-tile .sh-label { flex: none; width: 100%; }
 .sh-tile .sh-machine { max-width: 100%; }
 .sh-tile .sh-count { position: absolute; top: 0; left: calc(50% + 14px); min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--text); color: var(--inverse); font-size: 11px; line-height: 18px; }
-.sh-icon.tool:has(> svg) { background: var(--fill-hover); }
 .sh-icon.add { border: 1px dashed color-mix(in srgb, var(--text) 24%, transparent); background: none; color: var(--muted); }
 .sh-tile-pin { position: absolute; top: 0; right: calc(50% - 42px); width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--hairline); border-radius: 50%; background: var(--solid); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--dur-1) ease; }
 .sh-tile-pin:hover { color: var(--text); }

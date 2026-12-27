@@ -239,6 +239,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
           disabled: Boolean(p.disabled),
           ...(config!.off[p.name] ? { off: config!.off[p.name] } : {}),
           ...(l?.resting ? { resting: l.resting } : {}),
+          ...(l?.refused ? { refused: l.refused } : {}),
           models: p.models,
           // What each listed model is for, and whether the file says so or a documented rule does.
           kinds: Object.fromEntries(p.models.map((m) => [m, kindOf(p, m)])),
@@ -493,6 +494,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const key = p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
     const model = (typeof body.model === "string" && GATEWAY_MODEL_PATTERN.test(body.model) ? body.model : undefined) ?? p.models[0];
     const results = await testProvider(p, key, model, doFetch);
+    if (results.some((r) => !r.ok && (r.status === 401 || r.error?.startsWith("HTTP 401")))) o.gateway.keySaid(name, "refused");
+    else if (results.some((r) => r.ok)) o.gateway.keySaid(name, "taken");
     return json({ ok: true, provider: name, results: results.map((r) => ({ ...r, ...(r.error ? { error: redact(r.error, key) } : {}) })) });
   }
 

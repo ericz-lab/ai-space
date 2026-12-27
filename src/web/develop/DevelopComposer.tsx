@@ -71,6 +71,8 @@ export type PlainBar = {
   model?: ReactNode;
   /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
   prefill?: { text: string; before?: boolean } | null;
+  /** What held a message back changed: why the last one was refused is no longer true, and goes. */
+  heldBy?: string;
   autoFocus?: boolean;
   rows?: number;
 };
@@ -249,6 +251,7 @@ export default function DevelopComposer({
     lastPrefill.current = p.text;
     put(next, next.length);
   }, [plain?.prefill, loadedFor]);
+  useEffect(() => setErr(""), [plain?.heldBy]);
   const pickFile = (hit: FileHit) => {
     if (!token) return;
     const r = replaceToken(text, token, mentionText(hit.path, hit.dir));
