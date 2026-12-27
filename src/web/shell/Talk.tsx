@@ -24,7 +24,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, closeAside, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, closeAside, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -138,14 +138,21 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   useEffect(() => setStopping(false), [runId, running]);
   const latest = useRef({ reach, settings, runId, running });
   latest.current = { reach, settings, runId, running };
+  // On the page from the press; its turn says it once the stream is open.
+  useEffect(() => void (live && setSaying(view.id, undefined)), [!!live]);
   const begin = async (turn: Turn, over = settings): Promise<string | null> => {
+    setSaying(view.id, turn);
     try {
       const { run } = await startOn(reach, over, turn);
       if (run) started(view.id, run, view.runId);
-      else if (turn.images.length > 1) setNote(t("talk.oneImage"));
+      else {
+        setSaying(view.id, undefined);
+        if (turn.images.length > 1) setNote(t("talk.oneImage"));
+      }
       refresh();
       return null;
     } catch (e) {
+      setSaying(view.id, undefined);
       return (e as Error).message;
     }
   };
@@ -252,6 +259,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   }, [hit, talk.history]);
 
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
+  // A transcript read meanwhile may tell it first.
+  const saying = k.saying && !live && turns.at(-1)?.person?.trim() !== k.saying.message.trim() ? k.saying : null;
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
@@ -267,7 +276,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
             </small>
           </div>
         ))}
-        {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
+        {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
+        {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
         {!running && view.state === "failed" && talk.error && !turns.at(-1)?.error && <p className="tk-error" role="alert">{talk.error}</p>}
       </TalkTranscript>
@@ -293,11 +303,13 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           settings={settings}
           agent={agent}
           running={running}
+          going={!!k.saying && !running}
           report={talk.report}
           usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
+          onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
           onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
           onStop={stop}

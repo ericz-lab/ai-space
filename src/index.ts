@@ -837,6 +837,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   let develop: DevelopService | undefined;
   const developTurns = {
     turn: (id: number) => (develop ? develop.turn(id) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
+    place: (at: { session: number } | { project: number }) => (develop ? develop.place(at) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
     started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };

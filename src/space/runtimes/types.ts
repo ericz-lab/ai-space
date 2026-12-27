@@ -397,6 +397,11 @@ export type RuntimeAdapter = {
    * interactive turn on a runtime with live chat, to steer it and answer its approvals.
    */
   chat(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
+  /**
+   * Start the process an interactive turn would run in, before its message is there (docs/runtimes.md#a-process-before-the-turn):
+   * `turn` is that turn without its words. No model is asked anything. Absent: the runtime starts with the turn.
+   */
+  warm?(turn: ChatTurn): void;
   /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
   closeLive?(): Promise<void>;
   /** Pictures from a prompt and optional input images; only a runtime whose capabilities say `image`. */

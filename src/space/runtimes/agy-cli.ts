@@ -213,7 +213,7 @@ export function translateAgyEvent(line: string, state: AgyStreamState): string[]
 
 export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
   const bin = spec.bin.length ? spec.bin : ["agy"];
-  const live = new LivePool({ fingerprint: agyLiveFingerprint });
+  const live = new LivePool({ fingerprint: agyLiveFingerprint, unused: (sid, turn) => forgetAgyConversation(bin, turn, sid) });
 
   return {
     name: spec.name,
@@ -261,19 +261,21 @@ export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
       return chatStream(bin, turn, cb);
     },
 
+    warm: (turn) => live.warm(turn, () => new AgyLive({ bin, turn })),
+
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readAgyTranscript(bin, cwd, sid),
   };
 }
 
-/** Delete a side question's copy of a conversation: the CLI cannot make one that it does not store. Best effort. */
+/** Delete a conversation nobody wrote in, or a side question's copy of one: the CLI stores both at once. Best effort. */
 function forgetAgyConversation(bin: string[], turn: ChatTurn, id: string): void {
   if (!SESSION_ID_RE.test(id)) return;
   try {
     Bun.spawn([...bin, "conversations", "clean", "--yes", id], { cwd: turn.cwd, env: turn.env ?? process.env, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
   } catch {
-    /* the copy stays in the CLI's own list */
+    /* it stays in the CLI's own list */
   }
 }
 

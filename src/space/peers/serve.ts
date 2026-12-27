@@ -47,6 +47,7 @@ import { json } from "../http.ts";
  *                                                  hub reading a peer app's API (an app without a service, or a path outside
  *                                                  /api/, is 404; only GET, so nothing is changed from afar)
  *   POST /api/peer/agents/:app/:agent/chat         = /api/agents/:app/:agent/chat
+ *   POST /api/peer/agents/:app/:agent/warm         = /api/agents/:app/:agent/warm
  *   GET  /api/peer/agents/:app/:agent/sessions[/:sid[/image]]
  *   GET  /api/peer/agents/runs                     = /api/agents/runs
  *   GET  /api/peer/agents/:app/:agent/runs[/:id[/events]]  = /api/agents/:app/:agent/runs…
@@ -453,6 +454,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         }
       : {}),
     "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
+    "/api/peer/agents/:app/:agent/warm": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/warm", "POST")) },
     // A card's state names its agent in the body; an action's token was only ever sent to a chat the guard let through.
     "/api/peer/agents/cards/state": {
       POST: guard(async (req, server) => {

@@ -3,6 +3,7 @@
  * Space's answers say, the conversation's page context, drafts, image limits, the machine and model
  * menu, dictation into the box, and the chat request. Tested in rules.test.ts.
  */
+import { offlineLast } from "../offline-last.ts";
 import { isFields } from "../../space/decode.ts";
 import { GATEWAY_RUNTIME, gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
 import { MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES, CHAT_IMAGE_TYPES } from "../../space/agents/images.ts";
@@ -280,7 +281,7 @@ const tierOf = (value: string | undefined): string => (value && value.includes("
  * (null when nobody said: a peer's default).
  */
 export function chipModel(o: AssistantOptions): ChipModel {
-  const ordered = [...o.machines].sort((a, b) => Number(b.local) - Number(a.local));
+  const ordered = offlineLast(o.machines, (m) => m.online).sort((a, b) => Number(b.local) - Number(a.local));
   const groups = ordered.map((m): MenuGroup => {
     const dflt = m.models?.find((x) => x.value === m.default.model);
     const items: MenuItem[] = [

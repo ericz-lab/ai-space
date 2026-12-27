@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { array, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
-import { type SessionView, type Turn, type TurnSettings, startChat, startTurn } from "../develop/develop-api.ts";
+import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
 import { nextOfQueue } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
@@ -47,6 +47,8 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
 type Known = {
   started?: Started;
+  /** What the person just sent, from the press until its turn tells it. */
+  saying?: Turn;
   /** Read off the stream, before the list has it. */
   sid?: string;
   /** Turns seen to their end, oldest first. */
@@ -91,6 +93,10 @@ export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Know
 export function started(key: string, runId: string, over: string | null): void {
   put(key, { started: { runId, over }, refused: undefined });
 }
+/** A message is on its way; undefined once its turn says it, or when it was refused. */
+export function setSaying(key: string, turn: Turn | undefined): void {
+  if (knownOf(key).saying !== turn) put(key, { saying: turn });
+}
 export function sawSid(key: string, sid: string): void {
   if (knownOf(key).sid !== sid) put(key, { sid });
 }
@@ -100,7 +106,7 @@ const ENDED_MAX = 20;
 export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
   const k = knownOf(key);
   if (k.over.has(runId)) return;
-  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]) });
+  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]), saying: undefined });
 }
 /** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
 export const forgetEnded = (key: string) => put(key, { ended: [] });
@@ -152,6 +158,8 @@ export const closeAside = (key: string) => put(key, { aside: undefined });
 
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
+  // The process started for this message is taken: the next one has another.
+  warmed.clear();
   // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too. The
   // first turn of a session made there has no id yet, and that Space's number is what names it.
   if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
@@ -165,6 +173,27 @@ export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extr
   // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
   const r = await startChat(c.base, { permissionMode: "default", ...extra, ...whereOf(c) }, settings, turn);
   return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };
+}
+
+/** How long a process started for a message still to come is taken as there; the Space keeps it a little longer. */
+const WARM_MS = 2 * 60_000;
+const warmed = new Map<string, number>();
+/**
+ * The person began to write to `c`: its next turn's process is started, once for the settings it would run with.
+ * `project`: the message will begin a session there. A copy and a topic without a conversation have none to start.
+ */
+export function warmUp(c: Reach, settings: TurnSettings, project: number | null = null, now = Date.now()): void {
+  if (c.forkOf || (c.source === "topic" && !c.sid)) return;
+  const own = c.source === "develop" && !c.machine;
+  const where = project !== null ? { project } : own ? { develop: c.ref } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : {}) };
+  const base = own ? developerBase : c.base;
+  // "Ask first" is said, as `startOn` says it.
+  const what = { ...(own ? {} : { permissionMode: "default" }), ...where };
+  const key = JSON.stringify([base, what, settings]);
+  if (now - (warmed.get(key) ?? -Infinity) < WARM_MS) return;
+  warmed.clear();
+  warmed.set(key, now);
+  void warmChat(base, what, settings);
 }
 
 const draining = new Set<string>();

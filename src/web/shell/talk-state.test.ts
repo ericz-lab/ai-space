@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, askAside, childLevel, closeAside, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, askAside, childLevel, closeAside, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -91,6 +91,49 @@ describe("a message goes", () => {
     expect(r.run).toBeNull();
     expect(calls[0]).toMatchObject({ path: "/api/orders", body: { text: "tidy up", topic: 7, mode: "plan" } });
   });
+});
+
+describe("the process of a message being written is asked for", () => {
+  const at = (n: number) => calls.map((c) => c.path)[n];
+  const quiet = { interactive: true, permissionMode: "default" };
+  test("once for what it will go with, again when that changes and after a message took it", async () => {
+    warmUp(reachOf(row), settings);
+    warmUp(reachOf(row), settings);
+    expect(calls).toEqual([{ method: "POST", path: "/api/agents/space/assistant/warm", body: { ...quiet, sessionId: "s1", conversationId: "c1" } }]);
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body.model).toBe("agy/basic");
+    answer = () => runAnswer("r1");
+    await startOn(reachOf(row), { ...settings, model: "agy/basic" }, say("hi"));
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" });
+    expect(calls).toHaveLength(4);
+    // Taken back by its Space after a while.
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" }, null, Date.now() + 3 * 60_000);
+    expect(calls).toHaveLength(5);
+  });
+
+  test("where the message will go: a project here or on a peer, a session here; a copy has none", () => {
+    const fresh = { ...row, id: "", source: "develop" as const, agent: "space/developer", sid: null };
+    warmUp(reachOf(fresh), settings, 3);
+    expect(at(0)).toBe("/api/agents/space/developer/warm");
+    expect(calls[0]!.body).toEqual({ interactive: true, project: 3 });
+    warmUp(reachOf({ ...fresh, machine: "lab" }), settings, 3);
+    expect(at(1)).toBe("/api/peers/lab/agents/space/developer/warm");
+    expect(calls[1]!.body).toEqual({ ...quiet, project: 3 });
+    warmUp(reachOf({ ...row, source: "develop", agent: "space/developer", ref: 7 }), settings);
+    expect(calls[2]!.body).toEqual({ interactive: true, develop: 7 });
+    warmUp(reachOf({ ...row, id: "", sid: null }, "s0"), settings);
+    warmUp(reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 }), settings);
+    expect(calls).toHaveLength(3);
+  });
+});
+
+test("what the person just sent is kept until its turn is over", () => {
+  setSaying("s9", say("hi"));
+  started("s9", "r1", null);
+  expect(knownOf("s9").saying?.message).toBe("hi");
+  sawEnd("s9", "r1", null);
+  expect(knownOf("s9").saying).toBeUndefined();
 });
 
 describe("messages that wait for a turn to end", () => {

@@ -5,6 +5,7 @@ import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
+import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
@@ -13,6 +14,7 @@ import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
+import { modelToStart } from "./ModelPill.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -22,7 +24,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setTold, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -130,44 +132,52 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // An app is made with leave to edit where the Space would ask first. The box shows it, and the person can put it back.
   const [edits, setEdits] = useState(false);
   const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
-  const settings = { model: choice.model ?? null, permission: permission ?? level, effort: choice.effort ?? null };
+  const settings = { model: forkOf ? choice.model ?? null : modelToStart(info, choice.model ?? null), permission: permission ?? level, effort: choice.effort ?? null };
 
-  // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
-  // The Developer is absent from assistant choices. Keep its model per machine in this
-  // browser, independently of the permission and effort for any particular conversation.
-  const developerKey = answering.agent === DEVELOPER && !forkOf ? "developer:" + (answering.machine ?? "") : null;
+  // The Space keeps the model picked for each agent on each machine (docs/assistant.md#choices-and-options), the
+  // Developer's too; this browser keeps its last answer, so the box names it at once.
+  const [app0 = "", name0 = ""] = answering.agent.split("/");
+  const pickedAt = `start:${answering.machine ?? ""}:${answering.agent}`;
   const wanted = useRef("");
   useLayoutEffect(() => {
-    const [app, name] = answering.agent.split("/");
-    const at = `${answering.machine ?? ""}:${answering.agent}`;
-    wanted.current = at;
-    const model = developerKey ? readChoice(developerKey).model ?? null : null;
-    setChoice((c) => ({ ...c, model }));
-    if (answering.agent === DEVELOPER || forkOf) return;
-    getJson<AssistantOptionsAnswer>(`/api/assistant/options?app=${encodeURIComponent(app ?? "")}&agent=${encodeURIComponent(name ?? "")}`).then(
-      (d) => wanted.current === at && d.choice?.model && d.choice.machine === (answering.machine ?? "") && setChoice((c) => (c.model ? c : { ...c, model: d.choice!.model })),
-      () => {},
-    );
-  }, [answering.agent, answering.machine, !!forkOf]);
+    wanted.current = pickedAt;
+    setChoice((c) => ({ ...c, model: forkOf ? null : readChoice(pickedAt).model ?? null }));
+    if (forkOf) return;
+    const q = new URLSearchParams({ app: app0, agent: name0 });
+    getJson<AssistantOptionsAnswer>(`/api/assistant/options?${q}`).then((d) => {
+      const model = d.picked?.[answering.machine ?? ""];
+      // Another place is shown by now, or the person picked meanwhile.
+      if (wanted.current !== pickedAt) return;
+      writeChoice(pickedAt, model ? { model } : {});
+      setChoice((c) => ({ ...c, model: model ?? null }));
+    }, () => {});
+  }, [pickedAt, !!forkOf]);
   const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
     setChoice((c) => ({ ...c, ...patch }));
-    if (patch.model === undefined) return;
-    if (developerKey) return writeChoice(developerKey, patch.model ? { model: patch.model } : {});
-    if (answering.agent === DEVELOPER) return;
-    const [app, name] = answering.agent.split("/");
+    if (patch.model === undefined || forkOf) return;
+    wanted.current = "";
+    writeChoice(pickedAt, patch.model ? { model: patch.model } : {});
     setSaveError("");
-    sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
+    sendJson("PUT", "/api/assistant/choice", { app: app0, agent: name0, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
   };
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
   const made = useRef<{ at: string; session: number } | null>(null);
+  /** The first message's words are being written: its process starts now, where something there can answer. */
+  const warm = () => {
+    if (!online || waiting || ready.now?.canSend === false) return;
+    warmUp(reachOf({ id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref: null }, forkOf?.sid ?? null), settings, project?.id ?? null);
+  };
   const [sending, setSending] = useState(false);
+  // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
+  const [going, setGoing] = useState<Turn | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
     setSending(true);
     try {
       const held = await heldBack();
       if (held) return held;
+      setGoing(turn);
       // What is on the page now is what goes.
       goTo(who.agent, who.machine, project);
       let ref: number | null = null;
@@ -184,7 +194,10 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       const id = r.conversation ?? `${STAND_IN}${r.run}`;
       const now = Date.now();
       setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
-      if (r.run) started(id, r.run, null);
+      if (r.run) {
+        started(id, r.run, null);
+        setSaying(id, turn);
+      }
       const item = openItem(looking ?? front);
       if (item) setTold(id, itemKey(item));
       // Only what the person picked: the rest follows the Space, and a session here keeps its own.
@@ -200,6 +213,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       return (e as Error).message;
     } finally {
       setSending(false);
+      setGoing(null);
     }
   };
 
@@ -254,7 +268,17 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`}>
+      {going && (
+        <div className="tk-scrollwrap">
+          <div className="tk-scroll">
+            <div className="tk-col">
+              <PersonMessage text={going.message} images={going.images} />
+              <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+            </div>
+          </div>
+        </div>
+      )}
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
         {lacks ? (
@@ -272,7 +296,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           </p>
         )}
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
-        {sending && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
+        {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
         <TalkComposer
           session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
@@ -284,6 +308,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
+          going={!!going}
+          onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
           before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}

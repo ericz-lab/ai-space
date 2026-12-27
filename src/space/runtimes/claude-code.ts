@@ -155,6 +155,13 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
     },
 
+    warm(original) {
+      const r = route(original.model);
+      if ("error" in r) return;
+      const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
+      live.warm(turn, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, r.run ? turnCosts(deps.gateway!, r.run) : undefined));
+    },
+
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readClaudeTranscript(cwd, sid, spec.transcriptHome),

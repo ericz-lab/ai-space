@@ -165,6 +165,7 @@ Over HTTPS present only when `SPACE_HUB_TOKEN` is set; every route requires `Aut
 | `GET /api/peer/agents/:app/:agent/avatar` | `/api/agents/:app/:agent/avatar` | |
 | `GET /api/peer/widgets/:app/:name/embed` | `/api/widgets/:app/:name/embed` | The proxied embed page, `?theme=` passed through. |
 | `POST /api/peer/agents/:app/:agent/chat` | `/api/agents/:app/:agent/chat` | The same body, the same SSE stream, the run id in `x-run-id` and the conversation in `x-conversation-id`. Sessions and runs are recorded on the peer. |
+| `POST /api/peer/agents/:app/:agent/warm` | `/api/agents/:app/:agent/warm` | The process of a turn still being written ([runtimes.md](runtimes.md#a-process-before-the-turn)). |
 | `GET /api/peer/agents/runs`, `GET /api/peer/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/peer/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | the same under `/api/agents/` | The peer's background chat runs: list, replay and follow, stop, add a message, answer an approval ([panel.md](panel.md#background-runs)). |
 | `GET /api/peer/agents/:app/:agent/sessions[/:sid]` | `/api/agents/:app/:agent/sessions[/:sid]` | |
 | `GET /api/peer/agents/:app/:agent/watch` | `/api/agents/:app/:agent/watch` | Live event stream for an agent's runs (under the `agents` scope). |

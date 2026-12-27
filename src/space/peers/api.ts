@@ -36,6 +36,7 @@ import { error, json } from "../http.ts";
  *   GET   /api/peers/:peer/apps/:app/appcolor           ┐ forwarded to the peer's /api/peer/... with
  *   GET   /api/peers/:peer/widgets/:app/:name/embed     │ the token and extra headers added, the
  *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ answer streamed back as is
+ *   POST  /api/peers/:peer/agents/:app/:agent/warm      │
  *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image]] │
  *   GET   /api/peers/:peer/agents/runs                  │
  *   GET   /api/peers/:peer/agents/:app/:agent/runs[/:id[/events]] │
@@ -319,6 +320,8 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // A chat stream stays open as long as the peer's does; the browser leaving only detaches it,
     // the turn goes on on the peer as a background run (docs/panel.md#chat).
     "/api/peers/:peer/agents/:app/:agent/chat": { POST: agentProxy() },
+    // The person's own page alone: it starts the process of the message being written there.
+    "/api/peers/:peer/agents/:app/:agent/warm": { POST: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/runs": { GET: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs/:id": { GET: agentProxy(FORWARD_TIMEOUT_MS) },

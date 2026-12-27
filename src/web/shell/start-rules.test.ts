@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
+import { offlineLast } from "../offline-last.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
-import { type Place, agentOn, firstPlace, onlineFirst, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
+import { type Place, agentOn, firstPlace, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
 import { findItems } from "./TalkMenu.tsx";
 
 const project = (id: number, day: number, missing = false): ProjectView => ({ id, path: `/Users/ada/code/p${id}`, name: `p${id}`, pinned: false, createdAt: "2026-01-01T00:00:00Z", missing, sessions: 0, lastUsedAt: `2026-02-${String(day).padStart(2, "0")}T00:00:00Z` });
@@ -30,10 +31,10 @@ test("a folder's parent, and a home as ~, on any system", () => {
   expect(shortPath("/averyveryverylongfoldername")).toBe("/averyveryverylongfoldername");
 });
 
-test("the machine menu puts offline peers last without reordering the shared list", () => {
+test("a list of machines puts the offline ones last without reordering the shared list", () => {
   const peer = (name: string, online: boolean) => ({ name, online, heardAt: null });
   const machines = Object.freeze([peer("laptop-win", false), peer("thinkbook", true), peer("desktop", false), peer("mac", true)]);
-  expect(onlineFirst(machines).map((m) => m.name)).toEqual(["thinkbook", "mac", "laptop-win", "desktop"]);
+  expect(offlineLast(machines, (m) => m.online).map((m) => m.name)).toEqual(["thinkbook", "mac", "laptop-win", "desktop"]);
 });
 
 test("another machine keeps the agent it has, else takes the usual one, else any", () => {

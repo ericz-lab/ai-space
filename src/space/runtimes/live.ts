@@ -21,6 +21,8 @@ import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTu
 
 /** An idle process is closed this long after its last turn. */
 export const LIVE_IDLE_MS = 10 * 60_000;
+/** A process opened before its first turn (`LivePool.warm`) is closed this long after it was last asked for. */
+export const LIVE_WARM_MS = 3 * 60_000;
 /** At most this many idle processes per runtime; the oldest goes first. */
 export const LIVE_MAX_IDLE = 6;
 /** A stop that the runtime has not answered by then kills the process. */
@@ -79,12 +81,45 @@ export function runApart(turn: ChatTurn, cb: ChatCallbacks, proc: LiveProcess): 
 
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */
 export class LivePool {
-  private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number }>();
+  private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number; /** Opened before its first turn, and not taken yet. */ warm?: { model?: string; fresh: boolean } }>();
   /** Every process opened here that has not exited yet, kept or not: what `closeAll` waits for. */
   private readonly exiting = new Set<Promise<unknown>>();
 
   /** `fingerprint`: what a turn must match to reuse a process, `liveFingerprint` unless the runtime fixes more at spawn. */
-  constructor(private readonly opts: { idleMs?: number; maxIdle?: number; backgroundMs?: number; fingerprint?: (turn: ChatTurn) => string } = {}) {}
+  constructor(private readonly opts: { idleMs?: number; maxIdle?: number; backgroundMs?: number; warmMs?: number; fingerprint?: (turn: ChatTurn) => string; /** The session of a new conversation whose process closed without a turn, for a runtime that stores it at once. */ unused?: (sid: string, turn: ChatTurn) => void } = {}) {}
+
+  /**
+   * Open the process of a turn the person is still writing (docs/runtimes.md#a-process-before-the-turn), so the turn finds
+   * it started. One spare per runtime for a new conversation; a conversation's own process is resumed under the cap of the idle
+   * ones. `turn` is the turn to come without its words: the one that comes takes the process only when it matches.
+   */
+  warm(turn: ChatTurn, open: () => LiveProcess): void {
+    if (turn.fork) return;
+    const fingerprint = (this.opts.fingerprint ?? liveFingerprint)(turn);
+    const ms = this.opts.warmMs ?? LIVE_WARM_MS;
+    for (const [p, entry] of this.procs) {
+      if (!p.alive) continue;
+      if (turn.sessionId) {
+        if (p.sid !== turn.sessionId) continue;
+        // Here already. One of another identity is the turn's own to replace, once it does come.
+        if (entry.warm) this.arm(p, ms, true);
+        return;
+      }
+      if (!entry.warm?.fresh) continue;
+      if (p.fingerprint === fingerprint && entry.warm.model === turn.model) return this.arm(p, ms, true);
+      this.drop(p, true);
+    }
+    const p = this.add(open());
+    const entry = this.procs.get(p)!;
+    entry.warm = { ...(turn.model ? { model: turn.model } : {}), fresh: !turn.sessionId };
+    entry.idleSince = Date.now();
+    if (entry.warm.fresh && this.opts.unused) {
+      const unused = this.opts.unused;
+      void p.whenExited?.catch(() => {}).then(() => entry.warm && p.sid && unused(p.sid, turn));
+    }
+    this.arm(p, ms, true);
+    this.cap();
+  }
 
   /**
    * A turn on this pool: the idle process holding the turn's session when it matches, else a new
@@ -103,17 +138,14 @@ export class LivePool {
         }
       }
     }
-    if (proc) clearTimeout(this.procs.get(proc)?.timer);
-    else {
-      proc = open();
-      this.procs.set(proc, { idleSince: 0 });
-      const exited = proc.whenExited?.catch(() => {});
-      if (exited) {
-        this.exiting.add(exited);
-        void exited.finally(() => this.exiting.delete(exited));
-      }
+    // A new conversation takes the process opened while its first message was written.
+    if (!turn.sessionId) proc = [...this.procs].find(([p, e]) => e.warm?.fresh && p.alive && !p.busy && p.fingerprint === fingerprint && e.warm.model === turn.model)?.[0];
+    const entry = proc && this.procs.get(proc);
+    if (entry) {
+      clearTimeout(entry.timer);
+      delete entry.warm;
     }
-    const p = proc;
+    const p = proc ?? this.add(open());
     return p.turn(turn, {
       ...cb,
       onFinish: (error) => {
@@ -123,6 +155,16 @@ export class LivePool {
     });
   }
 
+  private add(p: LiveProcess): LiveProcess {
+    this.procs.set(p, { idleSince: 0 });
+    const exited = p.whenExited?.catch(() => {});
+    if (exited) {
+      this.exiting.add(exited);
+      void exited.finally(() => this.exiting.delete(exited));
+    }
+    return p;
+  }
+
   /** After a turn: keep the process for the next one, or forget it when it died. */
   private settle(p: LiveProcess): void {
     const entry = this.procs.get(p);
@@ -130,6 +172,10 @@ export class LivePool {
     if (!p.alive) return void this.procs.delete(p);
     entry.idleSince = Date.now();
     this.arm(p, this.opts.idleMs ?? LIVE_IDLE_MS);
+    this.cap();
+  }
+
+  private cap(): void {
     // A process with background work is not idle: its jobs would die with it.
     const idle = [...this.procs.entries()].filter(([q]) => !q.busy && !q.background).sort(([, a], [, b]) => a.idleSince - b.idleSince);
     while (idle.length > (this.opts.maxIdle ?? LIVE_MAX_IDLE)) this.drop(idle.shift()![0], true);
@@ -138,14 +184,16 @@ export class LivePool {
   /**
    * Close the process once it has been quiet for the idle time. A turn it started by itself, or a
    * background job still running, keeps it, up to the background limit after the person's last turn.
+   * One nobody has written to yet (`warm`) goes when its time is up, whatever it said while starting.
    */
-  private arm(p: LiveProcess, ms: number): void {
+  private arm(p: LiveProcess, ms: number, warm = false): void {
     const entry = this.procs.get(p);
     if (!entry) return;
     clearTimeout(entry.timer);
     entry.timer = setTimeout(() => {
       if (!this.procs.has(p)) return;
       if (!p.alive) return this.drop(p, false);
+      if (warm) return this.drop(p, true);
       const idleMs = this.opts.idleMs ?? LIVE_IDLE_MS;
       const now = Date.now();
       const held = (p.busy || p.background) && now - entry.idleSince < (this.opts.backgroundMs ?? backgroundMs(process.env.SPACE_CHAT_BACKGROUND_MINUTES));

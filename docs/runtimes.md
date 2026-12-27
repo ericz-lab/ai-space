@@ -311,6 +311,20 @@ The answers and the added messages go through the run ([panel.md](panel.md#backg
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`; approvals, steering where supported, stop and reuse were also checked against the real CLIs.
 
+### A process before the turn
+
+Motivation: on a phone the first answer came seconds after Send, and most of that was the runtime starting, not the model. Measured on a Mac (2026-12-27), from spawn to ready for a prompt: Antigravity 3.1–3.2 s for a new session and 2.8–4.3 s to resume one (its CLI makes two remote calls first), Claude Code 0.13–0.43 s, Codex 0.16 s. The person spends longer than that writing the message.
+
+`POST /api/agents/:app/:agent/warm` takes the chat request's body without its message and starts the process that turn would run in; it starts no turn and no run, asks no model anything, and answers `{ ok, warm }`. It runs the chat route's own code up to where the run would start (`turnOptions(req).warm`), so the process has the working directory, prompt, tools and environment the message will need. The rules are `LivePool.warm`:
+
+- **One spare per runtime** for a new conversation. The next new conversation's first turn takes it when the fingerprint and the model match; asked for with other settings, it is replaced. A conversation that has its process keeps it; one that has none gets it resumed.
+- **It does not stay.** Nobody writing for 3 minutes (`LIVE_WARM_MS`) closes it, and it counts among the 6 idle ones. Antigravity stores a session as soon as it is made: one closed without a message is deleted again (`agy conversations clean --yes <id>`).
+- **Its run token** is made ahead (`RunTokens.warm`): it opens nothing until the turn runs, and then has that turn's level.
+- A copy (`fork`), a request without `interactive` and a Codex turn with a tool list have none: `warm` is false. For the Developer, `project` stands for a session not made yet, and no checkpoint is taken.
+- Only the person's own page may ask; an app's token gets 403. On a peer it goes through `/api/peers/:peer/agents/:app/:agent/warm`; one without the route answers 404, and its turn starts the process as before.
+
+The shell asks when a finger or the pointer goes into the box or the microphone, or at the first letter, and again when the model, the level or the effort changes (`warmUp` in `src/web/shell/talk-state.ts`); not while a turn runs, for a machine that is away, or where nothing can answer.
+
 ## Compact and side questions
 
 Motivation: at 90% of its context a conversation had to be left for a new one, because `/compact` was only a Claude Code word typed as a message (and what ai-space puts before a message kept the CLI from reading it); and a small question in the middle of long work either interrupted it or waited for its end.
