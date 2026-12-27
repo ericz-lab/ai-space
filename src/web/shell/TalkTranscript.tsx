@@ -24,7 +24,7 @@ import ShowCard from "./ShowCard.tsx";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type LaidTurn, cleanFor, deniedTools, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
+import { type Block, type LaidTurn, cleanFor, deniedTools, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -42,38 +42,50 @@ const COUNT_KEY: Record<keyof TurnCounts, [Key, Key]> = {
   tools: ["talk.tools1", "talk.tools"],
 };
 
-/** "Read 3 files, ran a command, 48s": what a turn did, in words. */
-export function useWorkWords(laid: LaidTurn): string {
+type Work = Extract<Block, { kind: "work" }>;
+
+/** "Read 3 files, ran a command, 48s": what a part of a turn did, in words; how the turn went stands on its last one. */
+function useWorkWords(turn: DevTurn, { steps: work, last, sent }: Work): string {
   const { t, lang } = useLang();
-  const { turn, work } = laid;
   const refused = refusedCalls(work);
   const counts = turnCounts(work.filter((s) => !refused.some((r) => r === s)));
   const did = COUNT_ORDER.filter((k) => counts[k] > 0).map((k) => t(COUNT_KEY[k][counts[k] === 1 ? 0 : 1], { n: counts[k] }));
   // Nothing but helpers sent out: say that, not that it thought.
-  const sent = laid.blocks.filter((b) => b.kind === "child").length;
   if (!did.length && sent) did.push(t(COUNT_KEY.agents[sent === 1 ? 0 : 1], { n: sent }));
   if (refused.length) did.push(t(refused.length === 1 ? "talk.refused1" : "talk.refused", { n: refused.length }));
-  const ms = turnDuration(turn);
-  const head = turn.end === "interrupted" ? [t("talk.stopped")] : turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];
+  const ms = last ? turnDuration(turn) : undefined;
+  const head = last && turn.end === "interrupted" ? [t("talk.stopped")] : last && turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];
   const words = [...head, ...did, ...(ms !== undefined && ms >= 1000 ? [fmtDuration(ms, lang)] : [])].join(t("talk.sep"));
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function WorkLine({ laid, onAnswer, link }: { laid: LaidTurn; onAnswer?: Answer; link: Live["link"] }) {
+/** This long after its last word, an agent that has not ended is working on something. */
+const QUIET_MS = 2_000;
+
+function WorkLine({ turn, line, waits, onAnswer, link }: { turn: DevTurn; line: Work; /** The agent waits for an answer. */ waits: boolean; onAnswer?: Answer; link: Live["link"] }) {
   const { t, lang } = useLang();
-  const { turn, work } = laid;
-  const running = turn.end === "running";
+  const work = line.steps;
+  const running = line.last && turn.end === "running";
   const [open, setOpen] = useState(false);
   const keep = useKeepPlace<HTMLButtonElement>(open);
   const now = useNow(running);
   // While it asks, the question says what is going on; the line is only the way to what was done before.
-  const waits = laid.blocks.some((b) => b.kind === "ask");
-  const words = useWorkWords(waits ? { ...laid, work: work.filter((s) => s.kind !== "tool" || s.state !== "running") } : laid);
-  if (waits ? !work.some((s) => s.kind !== "tool" || s.state !== "running") : !running && !work.length && turn.end === "done") return null;
+  // Words being written stand where the line was, so an answer without work does not lose it at its end. When nothing follows them the line comes back: the agent is at something.
+  const said = turn.steps.at(-1);
+  const saying = running && !work.length && said?.kind === "text" ? said.text.length : 0;
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    if (!saying) return;
+    const timer = setTimeout(() => setQuiet(true), QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [saying]);
+  const words = useWorkWords(turn, waits ? { ...line, steps: work.filter((s) => s.kind !== "tool" || s.state !== "running") } : line);
+  if (waits && !work.some((s) => s.kind !== "tool" || s.state !== "running")) return null;
+  if (saying && !quiet) return null;
   const time = running && turn.startedAt !== undefined && now - turn.startedAt >= 1000 ? fmtDuration(now - turn.startedAt, lang) : "";
   const doing = link === "retrying" ? t("talk.retrying") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
   return (
-    <div className={`tk-work ${turn.end}`}>
+    <div className={`tk-work ${line.last ? turn.end : "done"}`}>
       <button type="button" ref={keep.ref} className="tk-workline" disabled={!work.length} aria-expanded={work.length ? open : undefined} onClick={() => (keep.mark(), setOpen(!open))}>
         {running && !waits && <StateMark state="working" />}
         <span>{running && !waits ? doing : words}</span>
@@ -113,8 +125,13 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
   const said = personText(turn);
   const reply = blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
   const files = running ? [] : turnChanges(turn);
+  const waits = blocks.some((b) => b.kind === "ask");
+  // The words the next ones will take the place of; those above a message are settled.
+  const newest = blocks.findLast((b) => b.kind === "text" || b.kind === "added");
   const content: ReactNode[] = blocks.map((b) => {
     switch (b.kind) {
+      case "work":
+        return <WorkLine key={b.id} turn={turn} line={b} waits={b.last && waits} onAnswer={onAnswer} link={link} />;
       case "text":
         return <Markdown key={b.id} text={b.text} live={b.live} />;
       case "show":
@@ -132,9 +149,6 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
         return <CompactDivider key={b.id} step={b.step} />;
     }
   });
-  // Messages sent during a run belong to this turn too. Keep one keyed summary after the latest.
-  content.splice(blocks.findLastIndex((b) => b.kind === "added") + 1, 0,
-    <WorkLine key="work" laid={laid} onAnswer={onAnswer} link={link} />);
   const denied = last && onAllow ? deniedTools(turn) : [];
   return (
     <div className={`tk-turn${last ? " last" : ""}`} data-turn={turn.id}>

@@ -22,8 +22,10 @@ export type Block =
   | { kind: "child"; id: string; delegation: number; view?: DelegationView }
   | { kind: "ask"; id: string; step: Step<"approval"> }
   | { kind: "added"; id: string; text: string }
+  /** The line for what was done from here to the next message: `steps` behind it, `last` when none follows. */
+  | { kind: "work"; id: string; steps: DevStep[]; last: boolean; /** Children sent out in it. */ sent: number }
   | { kind: "compact"; id: string; step: Step<"compact"> };
-/** One turn as drawn: `work` behind the line, `blocks` in reading order. */
+/** One turn as drawn: `work` is all that stands behind its lines, `blocks` in reading order. */
 export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[] };
 
 const showKey = (s: Shown) => `${s.kind}:${s.id}`;
@@ -36,44 +38,56 @@ export function showLines(text: string): { shown: Shown[]; text: string } {
 }
 
 /**
- * A turn's words and what stands on its own; everything else is work. An ended turn says its closing
- * text (or, when it ended on a call, the last thing it said); a running one the newest text, so
- * what it said on the way folds as the next text begins.
+ * A turn's words and what stands on its own; everything else is work. A message added to the turn
+ * ends one part of it and begins the next: each part has its own line for its work, over its own
+ * words, so what stood above the message stays as it was and what is done after it stands below. A
+ * part says its newest text, so what it said on the way folds as the next text begins; the last part
+ * of an ended turn says its closing texts (or, when it ended on a call, the last thing it said).
  */
 export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x): LaidTurn {
-  const steps = turn.steps;
-  let tail = steps.length;
-  while (tail > 0 && steps[tail - 1]!.kind === "text") tail--;
-  // A follow-up freezes the reply it followed. Later words must not pull that reply out
-  // from above the person's message and change the height of the transcript.
-  const replies = new Set<number>();
-  let lastText = -1;
-  for (const [i, step] of steps.entries()) {
-    if (step.kind === "text" && clean(step.text).trim()) lastText = i;
-    if (step.kind === "steer" && lastText >= 0) replies.add(lastText);
-  }
-  replies.add(lastText);
-  const says = (i: number) => replies.has(i) || (turn.end !== "running" && i >= tail);
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
     for (const show of list) if (!blocks.some((b) => b.kind === "show" && showKey(b.show) === showKey(show))) blocks.push({ kind: "show", id: `show:${showKey(show)}`, show });
   };
-  steps.forEach((s, i) => {
-    if (s.kind === "text") {
-      const { shown, text } = showLines(clean(s.text));
-      if (says(i)) {
-        if (text.trim()) blocks.push({ kind: "text", id: s.id, text, live: s.live });
-      } else if (text.trim()) work.push(s);
-      return shows(shown);
-    }
-    if (s.kind === "approval" && s.state === "waiting") return void blocks.push({ kind: "ask", id: s.id, step: s });
-    if (s.kind === "steer") return void blocks.push({ kind: "added", id: s.id, text: s.text });
-    if (s.kind === "compact") return void blocks.push({ kind: "compact", id: s.id, step: s });
-    if (s.kind === "delegation") return void blocks.push({ kind: "child", id: s.id, delegation: s.delegation, ...(s.view ? { view: s.view } : {}) });
-    work.push(s);
-    if (s.kind === "tool") shows(showLines(s.output).shown);
-  });
+  // Named by their place in the turn: the stream and the transcript number their steps differently, and
+  // a block keeps its element when the one takes the other's place.
+  const part = (steps: DevStep[], n: number, last: boolean) => {
+    let tail = steps.length;
+    while (last && turn.end !== "running" && tail > 0 && steps[tail - 1]!.kind === "text") tail--;
+    const newest = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
+    const line: Extract<Block, { kind: "work" }> = { kind: "work", id: `work:${n}`, steps: [], last, sent: 0 };
+    const at = blocks.push(line) - 1;
+    steps.forEach((s, i) => {
+      if (s.kind === "text") {
+        const { shown, text } = showLines(clean(s.text));
+        if (i === newest || i >= tail) {
+          if (text.trim()) blocks.push({ kind: "text", id: i === newest ? `say:${n}` : `say:${n}:${i - steps.length}`, text, live: s.live });
+        } else if (text.trim()) line.steps.push(s);
+        return shows(shown);
+      }
+      if (s.kind === "approval" && s.state === "waiting") return void blocks.push({ kind: "ask", id: s.id, step: s });
+      if (s.kind === "compact") return void blocks.push({ kind: "compact", id: s.id, step: s });
+      if (s.kind === "delegation") {
+        line.sent++;
+        return void blocks.push({ kind: "child", id: s.id, delegation: s.delegation, ...(s.view ? { view: s.view } : {}) });
+      }
+      line.steps.push(s);
+      if (s.kind === "tool") shows(showLines(s.output).shown);
+    });
+    // Nothing was done in it: no line, but for a turn that runs or did not end well, which says so on its last.
+    if (!line.steps.length && (!last || turn.end === "done")) blocks.splice(at, 1);
+    work.push(...line.steps);
+  };
+  let from = 0;
+  let n = 0;
+  for (const [i, s] of turn.steps.entries()) {
+    if (s.kind !== "steer") continue;
+    part(turn.steps.slice(from, i), n, false);
+    blocks.push({ kind: "added", id: `added:${n++}`, text: s.text });
+    from = i + 1;
+  }
+  part(turn.steps.slice(from), n, true);
   return { turn, work, blocks };
 }
 

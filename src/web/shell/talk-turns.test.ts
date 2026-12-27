@@ -8,13 +8,15 @@ let n = 0;
 const text = (t: string, live = false): DevStep => ({ kind: "text", id: `x${++n}`, text: t, live });
 const tool = (name: string, input: Record<string, unknown>, output = "", state: "completed" | "failed" = "completed"): DevStep => ({ kind: "tool", id: `c${++n}`, name, input, output, state, children: [] });
 const turn = (person: string | null, steps: DevStep[], over: Partial<DevTurn> = {}): DevTurn => ({ id: `turn${++n}`, person, steps, end: "done", ...over });
-const kinds = (t: DevTurn) => layTurn(t).blocks.map((b) => (b.kind === "text" ? b.text : b.kind));
+const steer = (t: string): DevStep => ({ kind: "steer", id: `s${++n}`, text: t });
+/** What stands on its own, in order, and with `lines` the lines for the work too: how many steps are behind each. */
+const kinds = (t: DevTurn, lines = false) => layTurn(t).blocks.flatMap((b) => (b.kind === "text" ? b.text : b.kind === "work" ? (lines ? `work ${b.steps.length}` : []) : b.kind));
 
 describe("a turn as the shell draws it", () => {
   test("what was said on the way and the calls fold into the work; the closing words stay", () => {
     const l = layTurn(turn("go", [text("Let me look."), tool("Read", { file_path: "/a.ts" }), text("Found it."), text("Done.")]));
     expect(l.work.map((s) => s.kind)).toEqual(["text", "tool"]);
-    expect(l.blocks.map((b) => b.kind === "text" && b.text)).toEqual(["Found it.", "Done."]);
+    expect(kinds(l.turn, true)).toEqual(["work 2", "Found it.", "Done."]);
   });
 
   test("a turn that ended on a call still says the last thing it said", () => {
@@ -25,9 +27,24 @@ describe("a turn as the shell draws it", () => {
     expect(kinds(turn("go", [text("First."), tool("Bash", { command: "ls" }), text("Second.", true)], { end: "running" }))).toEqual(["Second."]);
   });
 
-  test("a follow-up preserves the words the person replied to, live and at rest", () => {
-    const steps: DevStep[] = [text("Checking."), { kind: "steer", id: "add", text: "Also check B" }, text("Both checked.")];
-    for (const end of ["running", "done"] as const) expect(kinds(turn("go", steps, { end }))).toEqual(["Checking.", "added", "Both checked."]);
+  test("a message added to a turn ends one part of it: the work before stays above, the work after stands below", () => {
+    const ls = (state: "a" | "b") => tool("Bash", { command: state });
+    const first = [ls("a"), text("Checking.")];
+    const before = layTurn(turn("go", first, { end: "running" })).blocks;
+    const steps: DevStep[] = [...first, steer("Also check B"), text("On it."), ls("b"), ls("b"), steer("And C"), text("All checked.")];
+    const drawn = ["work 1", "Checking.", "added", "work 2", "On it.", "added"];
+    expect(kinds(turn("go", steps, { end: "running" }), true)).toEqual([...drawn, "work 0", "All checked."]);
+    expect(kinds(turn("go", steps), true)).toEqual([...drawn, "All checked."]);
+    // What was read stays the same elements, with the same words.
+    const after = layTurn(turn("go", steps, { end: "running" })).blocks;
+    expect(after.slice(0, 2).map((b) => b.id)).toEqual(before.map((b) => b.id));
+    expect(new Set(after.map((b) => b.id)).size).toBe(after.length);
+  });
+
+  test("the transcript names its steps its own way; the blocks keep their names", () => {
+    const steps = () => [tool("Bash", { command: "ls" }), text("Half."), steer("more"), tool("Bash", { command: "ls" }), text("One."), text("Two.")];
+    const ids = (t: DevTurn) => layTurn(t).blocks.map((b) => b.id);
+    expect(ids(turn("go", steps()))).toEqual(ids(turn("go", steps())));
   });
 
   test("a delegation repeated in a result updates the first card without moving it", () => {
@@ -46,7 +63,7 @@ describe("a turn as the shell draws it", () => {
 
   test("over the conversation it stands in the newest turn that shows it", () => {
     const show = () => tool("Bash", { command: "save" }, `[[show ${C1}]]`);
-    expect(layTurns([turn("a", [show(), text("one")]), turn("b", [show(), text("two")])]).map((l) => l.blocks.map((b) => b.kind))).toEqual([["text"], ["show", "text"]]);
+    expect(layTurns([turn("a", [show(), text("one")]), turn("b", [show(), text("two")])]).map((l) => l.blocks.map((b) => b.kind))).toEqual([["work", "text"], ["work", "show", "text"]]);
   });
 
   test("the words lose their show lines, and an unknown kind is left as words", () => {
@@ -142,7 +159,6 @@ test("a command the person refused did not run, as the stream tells it and as th
 });
 
 test("words sent after a stopped turn are not a part of it, so neither turn is drawn twice", () => {
-  const steer = (t: string): DevStep => ({ kind: "steer", id: `s${++n}`, text: t });
   const history = [turn("build", [tool("Bash", { command: "a" }), steer("hurry"), steer("test"), tool("Bash", { command: "b" }), text("ok")])];
   const seen = [turn("build", [tool("Bash", { command: "a" })], { end: "interrupted" }), turn("test", [text("ok")])];
   const split = splitAtRuns(history, ["build", "test"]);
