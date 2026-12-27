@@ -378,6 +378,28 @@ cases:
       - see: .tk-answer a
       - js: document.querySelector(".tk-scroll").scrollWidth <= document.querySelector(".tk-scroll").clientWidth
 
+  - id: shell-phone-follow-up
+    title: A running turn keeps its work below the latest follow-up on a phone
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - see: .tk-work.running
+      - type: { into: main textarea, text: "keep:check the first item" }
+      - press: Enter
+      - text: "heard: keep:check the first item"
+      - type: { into: main textarea, text: "keep:check the second item" }
+      - press: Enter
+      - text: "heard: keep:check the second item"
+      - see: .tk-answer > .person + .md + .person + .tk-work.running + .md
+      - js: document.querySelectorAll(".tk-work.running").length === 1
+      - type: { into: main textarea, text: "finish" }
+      - press: Enter
+      - text: "heard: finish"
+      - gone: .tk-work.running
+
   - id: shell-start-talk
     title: A first message at the start gets an address of its own and its answer, and stays after a reload
     tags: [shell, smoke]

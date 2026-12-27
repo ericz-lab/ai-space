@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, bareCommand, deniedTools, layTurn, layTurns, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, bareCommand, deniedTools, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -23,6 +23,20 @@ describe("a turn as the shell draws it", () => {
 
   test("a running turn shows its newest words only", () => {
     expect(kinds(turn("go", [text("First."), tool("Bash", { command: "ls" }), text("Second.", true)], { end: "running" }))).toEqual(["Second."]);
+  });
+
+  test("a follow-up preserves the words the person replied to, live and at rest", () => {
+    const steps: DevStep[] = [text("Checking."), { kind: "steer", id: "add", text: "Also check B" }, text("Both checked.")];
+    for (const end of ["running", "done"] as const) expect(kinds(turn("go", steps, { end }))).toEqual(["Checking.", "added", "Both checked."]);
+  });
+
+  test("a delegation repeated in a result updates the first card without moving it", () => {
+    const child: DevStep = { kind: "delegation", id: "d", delegation: 4 };
+    const turns = layTurns([turn("go", [child, text("Sent.")]), turn("result", [child, text("Done.")])]);
+    const merged = mergeChildren(turns);
+    expect(merged.map((t) => t.blocks.map((b) => b.kind))).toEqual([["child", "text"], ["text"]]);
+    expect(merged[0]).toBe(turns[0]);
+    expect(turns[1]!.blocks).toHaveLength(2);
   });
 
   test("a line a tool printed shows the thing where it came, once", () => {

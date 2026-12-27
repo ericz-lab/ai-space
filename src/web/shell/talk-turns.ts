@@ -23,7 +23,7 @@ export type Block =
   | { kind: "ask"; id: string; step: Step<"approval"> }
   | { kind: "added"; id: string; text: string }
   | { kind: "compact"; id: string; step: Step<"compact"> };
-/** One turn as drawn: `work` behind the line, `blocks` below it. */
+/** One turn as drawn: `work` behind the line, `blocks` in reading order. */
 export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[] };
 
 const showKey = (s: Shown) => `${s.kind}:${s.id}`;
@@ -44,8 +44,16 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
   const steps = turn.steps;
   let tail = steps.length;
   while (tail > 0 && steps[tail - 1]!.kind === "text") tail--;
-  const lastText = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
-  const says = (i: number) => i === lastText || (turn.end !== "running" && i >= tail);
+  // A follow-up freezes the reply it followed. Later words must not pull that reply out
+  // from above the person's message and change the height of the transcript.
+  const replies = new Set<number>();
+  let lastText = -1;
+  for (const [i, step] of steps.entries()) {
+    if (step.kind === "text" && clean(step.text).trim()) lastText = i;
+    if (step.kind === "steer" && lastText >= 0) replies.add(lastText);
+  }
+  replies.add(lastText);
+  const says = (i: number) => replies.has(i) || (turn.end !== "running" && i >= tail);
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
@@ -78,6 +86,30 @@ export function layTurns(turns: DevTurn[], clean?: (text: string) => string): La
     for (const b of l.blocks) if (b.kind === "show") seen.add(showKey(b.show));
   }
   return laid;
+}
+
+/** A result can repeat a delegation from an earlier run. Update its original card in place,
+ * keeping untouched turns referentially stable as the live response grows. */
+export function mergeChildren(turns: LaidTurn[]): LaidTurn[] {
+  const first = new Map<number, Block>();
+  const latest = new Map<number, DelegationView>();
+  let repeated = false;
+  for (const turn of turns) for (const block of turn.blocks) {
+    if (block.kind !== "child") continue;
+    if (first.has(block.delegation)) repeated = true;
+    else first.set(block.delegation, block);
+    if (block.view) latest.set(block.delegation, block.view);
+  }
+  if (!repeated) return turns;
+  return turns.map((turn) => {
+    if (!turn.blocks.some((b) => b.kind === "child")) return turn;
+    const blocks = turn.blocks.filter((b) => b.kind !== "child" || first.get(b.delegation) === b).map((b) => {
+      if (b.kind !== "child") return b;
+      const view = latest.get(b.delegation);
+      return view && view !== b.view ? { ...b, view } : b;
+    });
+    return blocks.length === turn.blocks.length && blocks.every((b, i) => b === turn.blocks[i]) ? turn : { ...turn, blocks };
+  });
 }
 
 /** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */

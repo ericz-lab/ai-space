@@ -87,6 +87,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .develop-person-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 6px; }
 .develop-person-images:last-child { margin-bottom: 2px; }
 .develop-person-images img { display: block; max-width: min(240px, 100%); max-height: 200px; border-radius: var(--radius-xs); }
+.tk-answer > .person { margin-bottom: 8px; }
 .tk-work { min-width: 0; }
 .tk .tk-workline { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin: 0; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1.5; text-align: left; cursor: pointer; }
 .tk .tk-workline:is(:disabled, p) { cursor: default; }
