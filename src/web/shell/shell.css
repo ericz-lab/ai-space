@@ -262,6 +262,8 @@
 .sh-bar, .sh-drawer { display: none; }
 .sh.phone { --sh-top: 52px; --sh-lead: 36px; }
 .phone .sh-sheet { flex-direction: column; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
+/* A shadow at the page's foot (the message box's) fades out over the home indicator's strip instead of ending at its edge. */
+.phone .sh-main { overflow: clip visible; }
 /* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
 .sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
 /* The menu button lies over the start of the page's own head, which leaves room for it (`--sh-lead`). */
