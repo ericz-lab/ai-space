@@ -6,7 +6,6 @@
 
 /* The head: the entry's icon and name, as over an app. */
 .sh-tool .win-head { gap: 10px; }
-.sh-tool :is(.win-head, .orders-side-head, .develop-side-head, .develop-head-name) > .sh-icon { background: none; }
 .sh-tool .win-heading { flex: 0 1 auto; }
 .sh-tool .win-actions { margin-left: auto; }
 .sh-tool :is(.win-title, .orders-side-head b, .develop-side-head h2) { font-size: 15px; font-weight: 650; }
