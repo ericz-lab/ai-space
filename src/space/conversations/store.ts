@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS conversation_peers (
   rows     TEXT NOT NULL,
   heard_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversation_links (
+  child  TEXT PRIMARY KEY,
+  parent TEXT NOT NULL
+);
 `;
 
 /** How a chat's newest turn ended, or that it runs (then the run registry says whether it waits for the person). */
@@ -224,6 +228,14 @@ export class ConversationStore {
   }
   setPeerRows(space: string, rows: string): void {
     this.db.query("INSERT INTO conversation_peers (space, rows, heard_at) VALUES (?, ?, ?) ON CONFLICT(space) DO UPDATE SET rows = excluded.rows, heard_at = excluded.heard_at").run(space, rows, this.now());
+  }
+
+  /** Which conversation stands under which, across machines, for the rail alone: both as `<space id>/<conversation id>`. */
+  railLinks(): Map<string, string> {
+    return new Map(this.db.query<{ child: string; parent: string }, []>("SELECT child, parent FROM conversation_links").all().map((r) => [r.child, r.parent]));
+  }
+  setRailLink(child: string, parent: string): void {
+    this.db.query("INSERT INTO conversation_links (child, parent) VALUES (?, ?) ON CONFLICT(child) DO UPDATE SET parent = excluded.parent").run(child, parent);
   }
 
   private one(where: string, ...args: SQLQueryBindings[]): ConversationRow | undefined {

@@ -160,12 +160,12 @@ test("a session an agent started for another is its child, also after the delega
   expect(of("space/engineer").parentId).toBe(of(DIRECTOR_AGENT).id);
 });
 
-test("both ends of a remote delegation group the session only in the merged rail", () => {
+test("both ends of a remote delegation group the session only in the merged rail", async () => {
   const a = space(), b = space();
-  const network = (spaceId: string, name: string, remote: () => ConversationService) => ({
+  const network = (spaceId: string, name: string, remote: () => ConversationService, id = name) => ({
     spaceId,
     peers: {
-      spaceOf: (peer: string) => peer === name ? name : undefined,
+      spaceOf: (peer: string) => peer === name ? id : undefined,
       read: () => ({ machines: [], conversations: remote().local().map((c) => ({ ...c, machine: name, id: name + "/" + c.id })) }),
       attend: () => () => {}, onChange: () => () => {}, patch: async (): Promise<never> => { throw Error("unused"); },
     },
@@ -187,6 +187,33 @@ test("both ends of a remote delegation group the session only in the merged rail
   expect(all(mac).every((c) => !c.childKeys && (c.machine || !c.railParentId))).toBe(true);
   expect(seoul.local()[0]!.parentId).toBeNull();
   expect(seoul.local()[0]!.railParentId).toBeUndefined();
+  // The person goes on in the child, and its runtime gives the session a new id: nothing tells the delegator.
+  await child.end();
+  b.start(ASSISTANT, "and then", "remote-session").cb.onSession?.("renamed");
+  expect(all(mac).find((c) => c.machine)).toMatchObject({ sid: "renamed", railParentId: id });
+  expect(all(seoul).find((c) => !c.machine)?.railParentId).toBe("mac/" + id);
+  // Also after a restart, and while the machine that delegated goes by another name.
+  const again = b.make(undefined, network("seoul", "laptop", () => mac, "mac"));
+  expect(all(again).find((c) => !c.machine)?.railParentId).toBe("laptop/" + id);
+  expect(seoul.local()[0]!.parentId).toBeNull();
+  // The parent archived there: the child stands by itself.
+  a.db.exec("UPDATE conversations SET archived = 1");
+  expect(again.list().conversations.map((c) => c.railParentId)).toEqual([undefined]);
+});
+
+test("an order topic's and a Develop session's delegates on another machine stand under them", () => {
+  const s = space();
+  const topic = s.orders.addTopic("Fix the page"), session = s.develop.addSession({ projectId: s.develop.addProject("/p", "p").id, cwd: "/p", worktreeId: null, title: "Work", model: null, permission: "ask", effort: null });
+  s.orders.patchTopic(topic.id, { sessionId: "lead" });
+  s.develop.updateSession(session.id, { sid: "dev" });
+  const far = (sid: string) => ({ id: `mac/${sid}`, machine: "mac", source: "chat" as const, agent: "space/engineer", sid, ref: null, app: null, title: sid, state: "working" as const, runId: null, unread: false, pinned: false, archived: false, parentId: null, createdAt: 1, lastActiveAt: 1 });
+  const service = s.make(undefined, { spaceId: "hub", peers: { spaceOf: () => "mac-space", read: () => ({ machines: [], conversations: [far("a"), far("b")] }), attend: () => () => {}, onChange: () => () => {}, patch: async (): Promise<never> => { throw Error("unused"); } } });
+  for (const [fromAgent, fromSession, toSession] of [[DIRECTOR_AGENT, "lead", "a"], [DEVELOPER_AGENT, "dev", "b"]] as const) {
+    const d = s.delegations.create({ fromAgent, fromSession, fromRun: null, toMachine: "mac", toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: null }, "Goal: x");
+    s.delegations.patch(d.id, { toSession });
+  }
+  const list = all(service), of = (source: string) => list.find((c) => c.source === source)!.id;
+  expect(list.filter((c) => c.machine).map((c) => [c.sid, c.railParentId]).sort()).toEqual([["a", of("topic")], ["b", of("develop")]]);
 });
 
 test("a turn the last process left running reads as failed after a restart, in Develop too", () => {
