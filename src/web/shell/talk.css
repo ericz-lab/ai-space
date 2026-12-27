@@ -106,7 +106,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
 .tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
 /* A finger: the newest answer's show, the others' come with a tap on the turn. */
-@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) > .person .develop-actions { opacity: 0; } }
+@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0; } }
 .tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
 .tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk .tk-after .develop-copy:hover { color: var(--text); }
@@ -114,7 +114,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-changes:hover { background: var(--fill-hover); color: var(--text); }
 .tk-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--tone-negative); overflow-wrap: anywhere; }
 .tk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); }
-.tk-waiting { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+/* Copy and what becomes of the message are one row under it, always there. */
+.tk .tk-waiting .develop-msg-wrap.person .develop-actions { position: static; align-items: center; gap: 8px; min-height: 24px; opacity: 1; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 

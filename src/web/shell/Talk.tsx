@@ -260,11 +260,10 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
-            <PersonMessage text={a.text} />
-            <small>
+            <PersonMessage text={a.text} extra={<small>
               {t(running && a.run === runId ? "talk.added" : "talk.unread")}
               {!(running && a.run === runId) && <button type="button" className="tk-quiet" onClick={() => (setAdded((all) => all.filter((x) => x !== a)), void send({ message: a.text, images: [] }).then((e) => e && setNote(e)))}>{t("talk.sendAgain")}</button>}
-            </small>
+            </small>} />
           </div>
         ))}
         {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
