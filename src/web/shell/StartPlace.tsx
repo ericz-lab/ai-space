@@ -6,7 +6,8 @@ import { type ProjectView, loadProjects } from "../develop/develop-api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
-import { onlineFirst, parentOf, recentProjects, shortPath } from "./start-rules.ts";
+import { offlineLast } from "../offline-last.ts";
+import { parentOf, recentProjects, shortPath } from "./start-rules.ts";
 
 /** How many projects the list shows before "More", and with how many it can be searched. */
 const FIRST = 5;
@@ -101,7 +102,7 @@ export default function StartPlace({ read, reload, machines, agents, machine, pr
         <TalkMenu
           label={`${t("talk.machine")}: ${machine ?? t("talk.thisMachine")}`}
           button={<><Glyph name="screen" size={14} /><span>{machine ?? t("talk.thisMachine")}</span>{away && <small>{t("talk.offline")}</small>}<Glyph name="chevron" size={10} /></>}
-          items={[{ key: "", label: t("talk.thisMachine"), selected: machine === null, onPick: () => onMachine(null) }, ...onlineFirst(machines).map(place)]}
+          items={[{ key: "", label: t("talk.thisMachine"), selected: machine === null, onPick: () => onMachine(null) }, ...offlineLast(machines, (m) => m.online).map(place)]}
           disabled={fixed}
         />
       )}
