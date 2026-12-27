@@ -22,7 +22,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, setFresh, setTold, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setTold, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -127,12 +127,16 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const settings = { model: choice.model ?? null, permission: permission ?? level, effort: choice.effort ?? null };
 
   // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
+  // The Developer is absent from assistant choices. Keep its model per machine in this
+  // browser, independently of the permission and effort for any particular conversation.
+  const developerKey = answering.agent === DEVELOPER && !forkOf ? "developer:" + (answering.machine ?? "") : null;
   const wanted = useRef("");
-  useEffect(() => {
+  useLayoutEffect(() => {
     const [app, name] = answering.agent.split("/");
     const at = `${answering.machine ?? ""}:${answering.agent}`;
     wanted.current = at;
-    setChoice((c) => ({ ...c, model: null }));
+    const model = developerKey ? readChoice(developerKey).model ?? null : null;
+    setChoice((c) => ({ ...c, model }));
     if (answering.agent === DEVELOPER || forkOf) return;
     getJson<AssistantOptionsAnswer>(`/api/assistant/options?app=${encodeURIComponent(app ?? "")}&agent=${encodeURIComponent(name ?? "")}`).then(
       (d) => wanted.current === at && d.choice?.model && d.choice.machine === (answering.machine ?? "") && setChoice((c) => (c.model ? c : { ...c, model: d.choice!.model })),
@@ -141,7 +145,9 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   }, [answering.agent, answering.machine, !!forkOf]);
   const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
     setChoice((c) => ({ ...c, ...patch }));
-    if (patch.model === undefined || answering.agent === DEVELOPER) return;
+    if (patch.model === undefined) return;
+    if (developerKey) return writeChoice(developerKey, patch.model ? { model: patch.model } : {});
+    if (answering.agent === DEVELOPER) return;
     const [app, name] = answering.agent.split("/");
     setSaveError("");
     sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
