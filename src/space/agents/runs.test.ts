@@ -315,7 +315,7 @@ describe("background runs over HTTP", () => {
     expect(replay.filter(([, d]) => d.type === "assistant")).toHaveLength(5);
   });
 
-  test("stop ends the turn and kills its process", async () => {
+  test("the run id arrives before a silent runtime speaks, so stop can kill it", async () => {
     const pidFile = join(home, "hang.pid");
     const r = await startChat(`hang ${pidFile}`);
     const id = r.headers.get("x-run-id")!;
@@ -328,6 +328,7 @@ describe("background runs over HTTP", () => {
     const stop = await fetch(`${base}/space/assistant/runs/${id}/stop`, { method: "POST" });
     expect(await stop.json()).toMatchObject({ ok: true, stopped: true });
     const ev = await frames;
+    expect(ev.map(([seq]) => seq)).toEqual([null, null]);
     expect(ev.at(-2)![1]).toMatchObject({ type: "error", status: "stopped" });
     expect(ev.at(-1)![1]).toEqual({ type: "done" });
     await until(() => !alive(pid));

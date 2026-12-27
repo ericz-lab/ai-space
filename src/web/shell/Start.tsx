@@ -18,7 +18,7 @@ import { useReadiness } from "./readiness.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
 import { agentOn, firstPlace, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
-import { AgentMark, Looking } from "./TalkBlocks.tsx";
+import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
@@ -150,12 +150,14 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
   const made = useRef<{ at: string; session: number } | null>(null);
+  const [sending, setSending] = useState(false);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
-    const held = await heldBack();
-    if (held) return held;
-    // What is on the page now is what goes.
-    goTo(who.agent, who.machine, project);
+    setSending(true);
     try {
+      const held = await heldBack();
+      if (held) return held;
+      // What is on the page now is what goes.
+      goTo(who.agent, who.machine, project);
       let ref: number | null = null;
       if (project) {
         const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
@@ -184,6 +186,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       return null;
     } catch (e) {
       return (e as Error).message;
+    } finally {
+      setSending(false);
     }
   };
 
@@ -256,6 +260,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           </p>
         )}
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
+        {sending && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
         <TalkComposer
           session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
