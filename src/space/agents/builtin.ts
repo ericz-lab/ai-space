@@ -37,6 +37,14 @@ export const PAGE_EDITOR_AGENT = `${SPACE_APP}/${PAGE_EDITOR_NAME}` as const;
 export const DEVELOPER_NAME = "developer";
 export const DEVELOPER_AGENT = `${SPACE_APP}/${DEVELOPER_NAME}` as const;
 
+/** The Operator (docs/ops.md#the-agents): finds out how the Space is doing and why something fails. */
+export const OPERATOR_NAME = "operator";
+export const OPERATOR_AGENT = `${SPACE_APP}/${OPERATOR_NAME}` as const;
+
+/** The Platform Engineer (docs/ops.md#the-agents): maintains ai-space itself. */
+export const PLATFORM_ENGINEER_NAME = "platform-engineer";
+export const PLATFORM_ENGINEER_AGENT = `${SPACE_APP}/${PLATFORM_ENGINEER_NAME}` as const;
+
 /**
  * What the Director, and any other agent that may start conversations of its own (`mayDelegate`,
  * api.ts), may run without an approval besides reading (Claude Code's allowed-tools syntax): the
@@ -183,9 +191,41 @@ export function developerAgentView(runtimes?: RuntimeRegistry, defaultModel?: st
   };
 }
 
+/** The space's Operator (docs/ops.md#the-agents): reads what the watch found and looks into it. */
+export function operatorAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
+  return {
+    id: OPERATOR_AGENT,
+    app: SPACE_APP,
+    name: OPERATOR_NAME,
+    title: "Operator",
+    description: "Finds out how the Space is doing: problems, services, tasks, backups and the other machines, and why something fails. Looks only, and repairs when you ask.",
+    i18n: { zh: { title: "运维助手", description: "查看空间的运行情况：故障、服务、任务、备份和其他机器，并查明为什么出错。平时只看，你让它修它才动手。" } },
+    avatar: avatarOf(OPERATOR_NAME),
+    appIcon: "🩺",
+    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
+    ...(runtimes ? chatChoices(runtimes) : {}),
+  };
+}
+
+/** The space's Platform Engineer (docs/ops.md#the-agents): upgrades, backups, routing, connections. */
+export function platformEngineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
+  return {
+    id: PLATFORM_ENGINEER_AGENT,
+    app: SPACE_APP,
+    name: PLATFORM_ENGINEER_NAME,
+    title: "Platform Engineer",
+    description: "Maintains ai-space itself: upgrades, backups and restores, the router and the connections between machines, and reviews platform changes.",
+    i18n: { zh: { title: "平台工程师", description: "维护 ai-space 本身：升级、备份与恢复、路由和机器之间的连接，并评审平台变更。" } },
+    avatar: avatarOf(PLATFORM_ENGINEER_NAME),
+    appIcon: "🏗",
+    runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
+    ...(runtimes ? chatChoices(runtimes) : {}),
+  };
+}
+
 /** The space's own agents, in the order the agent list shows them. */
 export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView[] {
-  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel), developerAgentView(runtimes, defaultModel)];
+  return [spaceAgentView(runtimes, defaultModel), directorAgentView(runtimes, defaultModel), engineerAgentView(runtimes, defaultModel), fixerAgentView(runtimes, defaultModel), pageEditorAgentView(runtimes, defaultModel), developerAgentView(runtimes, defaultModel), operatorAgentView(runtimes, defaultModel), platformEngineerAgentView(runtimes, defaultModel)];
 }
 
 /** The runtime/tier values any agent's chat may pick. */
@@ -210,4 +250,4 @@ export function baseRuntime(runtimes: RuntimeRegistry, defaultModel?: string): s
  * with the person and keep the workspace memory; the engineers and the page editor work from a brief,
  * and what they learn about an app belongs in its AGENTS.md, where it travels with the source.
  */
-export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [ASSISTANT_NAME]: "shared", [DIRECTOR_NAME]: "shared", [ENGINEER_NAME]: "none", [FIXER_NAME]: "none", [PAGE_EDITOR_NAME]: "none", [DEVELOPER_NAME]: "none" };
+export const BUILTIN_MEMORY: Record<string, "shared" | "none"> = { [ASSISTANT_NAME]: "shared", [DIRECTOR_NAME]: "shared", [ENGINEER_NAME]: "none", [FIXER_NAME]: "none", [PAGE_EDITOR_NAME]: "none", [DEVELOPER_NAME]: "none", [OPERATOR_NAME]: "none", [PLATFORM_ENGINEER_NAME]: "none" };

@@ -18,6 +18,7 @@ One executable, `space`, on `PATH` on every machine that runs ai-space, and on t
 
 ```
 space status                          the machine at a glance
+space ops     ls | scan | ignore | sleeps | set
 space auth    status | init | reset-password | revoke-sessions | device-add | devices | device-revoke
 space app     ls | show | sync | deploy | service | start | stop | restart | mode | supervise | hide | unhide | uninstall | env | new
               create | build | catalog | release | keygen | pack | inspect-package | install | upgrade | packages | open | rollback | remove-package
@@ -84,6 +85,10 @@ Rules:
 | `space upgrade [--version <x.y.z>] [--force]` / `space upgrade --from <archive.tar.gz> [--force]` / `space upgrade --check` / `space uninstall [--workspace] [--yes] [--dry-run]` | a release installation: download the latest (or that) release's Server archive for this machine from the R2 mirror or GitHub, check its SHA-256 against the release's manifest and install it when it is newer (never older, the same version is current, `--force` overrides); `--from` installs an archive at hand (not older and not the same build unless `--force`); rollback when it does not answer. A Server AI Space Desktop installed (`installedBy: desktop`) is left to the client, a source checkout to git. `--check` prints the installed and the latest version. `uninstall` removes the services, the `space` command and the program; the workspace stays unless `--workspace` ([release.md](release.md#upgrading)) | the release's manifest and archive, disk, the service manager |
 | `space open [--print]` | open the panel in the browser, or print its address | none |
 | `space status` | health, app services with their health, tasks failing or overdue, last backup per app, model calls in flight, peers up or down, how long the Space has run this time and in all; one screen | `/healthz`, `/api/services`, `/api/tasks`, `/api/backups`, `/api/model/status`, `/api/peers`, `/api/space/uptime` |
+| `space ops` | what the Space's watch over itself found ([ops.md](ops.md)): each machine's state, CPU, memory and disk, every open problem with its check id, and the inspections that are late or unclear | `GET /api/ops` |
+| `space ops scan` | look now instead of waiting for the next five minutes | `POST /api/ops/scan` |
+| `space ops ignore CHECK [--off]`, `space ops sleeps PEER [--off]` | send no more news about a check (a peer's: `PEER/CHECK`); this peer may sleep | `PATCH /api/ops/checks` |
+| `space ops set [--notify on\|off] [--disk N] [--memory N] [--cpu N]` | notifications and limits; without a flag it prints them | `PATCH /api/ops/settings` |
 | `space app ls [--panel]` | every app: title, status, service health, url, hidden (`--panel`: only what the panel shows) | `GET /api/apps?all=1` |
 | `space app catalog [--refresh]` / `space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust]` / `space app upgrade NAME [--source [--ref REF]\|--package] [--no-source] [--replace-source] [--replace-app] [--trust]` | apps of the app catalog: what is listed, installed and updatable; install the signed package or build from source in `app-src/NAME` ([app-catalog.md](app-catalog.md)) | `/api/app-catalog/*` |
 | `space app release [DIR] [--output-dir D] [--variant bundle\|source\|both] [--sign-key FILE]` / `space app keygen --out FILE` | build a checkout by its `build:` section into the packages to publish; make a publisher's signing key ([app-catalog.md](app-catalog.md#publishing-an-app)) | disk, works without ai-space |

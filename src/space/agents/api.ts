@@ -37,6 +37,7 @@ import { type Card, CardBook, parseCard, parseItemStates, transcriptCards, witho
 import { resolveLink } from "../panel/view.ts";
 import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
+import { OPERATOR_TOOLS, operatorSystemPrompt, platformEngineerSystemPrompt } from "../ops/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import { type RunTokens, levelOfMode } from "./run-tokens.ts";
@@ -45,7 +46,7 @@ import { bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
-import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, OPERATOR_AGENT, OPERATOR_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, PLATFORM_ENGINEER_AGENT, PLATFORM_ENGINEER_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
 import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
@@ -465,6 +466,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       if (name === ENGINEER_NAME) return member(ENGINEER_AGENT);
       if (name === PAGE_EDITOR_NAME) return builtin(PAGE_EDITOR_AGENT, join(opts.ws.data, "pages", "work"));
       if (name === DEVELOPER_NAME) return builtin(DEVELOPER_AGENT);
+      if (name === OPERATOR_NAME) return builtin(OPERATOR_AGENT);
+      if (name === PLATFORM_ENGINEER_NAME) return builtin(PLATFORM_ENGINEER_AGENT);
     }
     const entry = registry.get(app);
     const a = agentOf(entry?.manifest, name);
@@ -513,6 +516,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       // Its directory and prompt are the Develop session's, set by the chat route; this is the agent before a session names one.
       return { ...who, systemPrompt: developerSystemPrompt(who.cwd), tools: [] };
     }
+    if (app === SPACE_APP && name === OPERATOR_NAME) return { ...who, systemPrompt: withCatalogue(operatorSystemPrompt(opts.ws.home), SPACE_APP), tools: [...OPERATOR_TOOLS] };
+    if (app === SPACE_APP && name === PLATFORM_ENGINEER_NAME) return { ...who, systemPrompt: withCatalogue(platformEngineerSystemPrompt(opts.ws.home), SPACE_APP), tools: [...OPERATOR_TOOLS] };
     const entry = registry.get(app);
     const a = agentOf(entry?.manifest, name);
     if (!entry || !a) throw new NotFound(`unknown agent: ${app}/${name}`);

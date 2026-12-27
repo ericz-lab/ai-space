@@ -15,6 +15,10 @@ export const BUILTIN_MARKS: Readonly<Record<string, string>> = {
   "ui-fixer": '<g transform="rotate(-45 32 32)"><rect x="12" y="23" width="40" height="18" rx="9"/><path d="M25 23V41M39 23V41"/></g><path d="M32 29V29.02M32 35V35.02" stroke-width="4"/>',
   // A pencil.
   "page-editor": '<path d="M17 47L19.5 36.5L40 16A4.6 4.6 0 0 1 46.6 16L48 17.4A4.6 4.6 0 0 1 48 24L27.5 44.5ZM36 20L44 28"/>',
+  // A pulse.
+  operator: '<path d="M11 33H21L27 18L36 46L42 33H53"/>',
+  // Layers: what the apps stand on.
+  "platform-engineer": '<path d="M32 13L52 24L32 35L12 24ZM12 33L32 44L52 33M12 42L32 53L52 42"/>',
   // Code.
   developer: '<path d="M23 22L13 32L23 42M41 22L51 32L41 42M35.5 18L28.5 46"/>',
 };

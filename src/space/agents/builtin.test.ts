@@ -21,7 +21,7 @@ describe("the built-in identities", () => {
 
   test("the views list them in order, each id its app and name", () => {
     const views = builtinAgentViews();
-    expect(views.map((v) => v.id)).toEqual(["space/assistant", "space/director", "space/engineer", "space/ui-fixer", "space/page-editor", "space/developer"]);
+    expect(views.map((v) => v.id)).toEqual(["space/assistant", "space/director", "space/engineer", "space/ui-fixer", "space/page-editor", "space/developer", "space/operator", "space/platform-engineer"]);
     for (const v of views) expect(v.id).toBe(`${v.app}/${v.name}`);
   });
 
@@ -34,6 +34,6 @@ describe("the built-in identities", () => {
   });
 
   test("the memory policy is keyed by name", () => {
-    expect(BUILTIN_MEMORY).toEqual({ assistant: "shared", director: "shared", engineer: "none", "ui-fixer": "none", "page-editor": "none", developer: "none" });
+    expect(BUILTIN_MEMORY).toEqual({ assistant: "shared", director: "shared", engineer: "none", "ui-fixer": "none", "page-editor": "none", developer: "none", operator: "none", "platform-engineer": "none" });
   });
 });
