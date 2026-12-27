@@ -187,7 +187,7 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
       setTesting(false);
     }
   };
-  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
+  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? t("gateway.refused") : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
   const title = vendorName(p.preset, p.label || p.name, t);
   return (
     // The name apps write, where the title does not already say it.

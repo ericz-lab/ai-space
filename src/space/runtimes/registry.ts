@@ -198,7 +198,7 @@ export class RuntimeRegistry {
     const models = this.deps.gateway?.chatModels() ?? [];
     if (!models.length) return undefined;
     if (!this.claudeCommand()) return { models: [], problem: "no-claude" };
-    return { models: models.map(({ id, vendor }) => ({ value: gatewayPick(id), model: id, vendor })) };
+    return { models: models.map(({ id, vendor, refused }) => ({ value: gatewayPick(id), model: id, vendor, ...(refused ? { unavailable: "key-refused" as const } : {}) })) };
   }
 
   /** Hand over the peers' runtimes. A peer named like a `machines:` entry is refused: a machine is a space or an ssh login, never both. */
