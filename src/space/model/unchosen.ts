@@ -47,9 +47,10 @@ export async function runtimesUnchosen(home: string, env: Record<string, string 
 /**
  * After a probe: a workspace whose guess does not answer gets the runtimes.yaml `init` would have written, once a
  * CLI found here is signed in, and runs it at once. So a CLI installed after ai-space needs no restart. A guess
- * that works is left alone, and so is one that was not probed yet. The names it now runs, or undefined.
+ * that works is left alone, and so is one that was not probed yet. A Claude Code that is here, off the service's
+ * PATH and not signed in yet is run by its path, and nothing is written: that is still no choice.
  */
-export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry }): Promise<string[] | undefined> {
+export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry }): Promise<{ runs: string[]; written: boolean } | undefined> {
   const guess = o.health.get("", "claude");
   if (guess?.installed === undefined || (guess.installed && guess.signedIn !== false)) return undefined;
   const found: Runtimes = { claude: null, codex: null, dsh: null, agy: null };
@@ -60,10 +61,13 @@ export async function adoptFound(o: { home: string; env: Record<string, string |
     found[name] = c.path;
     if (c.signedIn) signedIn.add(name);
   }
-  if (!signedIn.size || !(await runtimesUnchosen(o.home, o.env))) return undefined;
+  const written = signedIn.size > 0;
+  if (!written && (guess.installed || !found.claude)) return undefined;
+  if (!(await runtimesUnchosen(o.home, o.env))) return undefined;
+  if (!written) found.codex = found.dsh = found.agy = null;
   const text = renderRuntimesYaml(found, ["# Written by ai-space once an agent CLI on this machine was signed in (docs/runtimes.md).", "# Edit freely; ai-space writes this file only when there is none."], signedIn)!;
   const { config } = parseRuntimesYaml(text, o.env);
-  await writeFileAtomic(join(o.home, RUNTIMES_FILE), text);
+  if (written) await writeFileAtomic(join(o.home, RUNTIMES_FILE), text);
   o.runtimes.reset(config);
-  return config.runtimes.map((r) => r.name);
+  return { runs: config.runtimes.map((r) => r.name), written };
 }

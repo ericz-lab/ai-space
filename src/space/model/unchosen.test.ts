@@ -105,8 +105,8 @@ describe("a workspace without a runtimes.yaml", () => {
     if (opts.yaml) await Bun.write(yaml, opts.yaml);
     const s = await space(opts.yaml ? file(opts.yaml) : guess(), used, { there });
     if (opts.probed !== false) await s.probe();
-    const names = await adoptFound({ home, env: opts.env ?? {}, health: s.health, runtimes: s.runtimes });
-    return { ...s, names, text: (await yaml.exists()) ? await yaml.text() : undefined };
+    const adopted = await adoptFound({ home, env: opts.env ?? {}, health: s.health, runtimes: s.runtimes });
+    return { ...s, names: adopted?.runs, text: (await yaml.exists()) ? await yaml.text() : undefined };
   }
 
   test("runs a CLI installed and signed in later, at once, and keeps it", async () => {
@@ -122,6 +122,13 @@ describe("a workspace without a runtimes.yaml", () => {
     const r = await run({}, { claude: at("/home/me/.local/bin/claude", IN) });
     expect(r.names).toEqual(["claude"]);
     expect(r.text).toContain('"/home/me/.local/bin/claude"');
+  });
+
+  test("a Claude Code off the service's PATH and signed out runs by its path, with no choice written down", async () => {
+    const r = await run({}, { claude: at("/home/me/.local/bin/claude", OUT), codex: at("/opt/codex", OUT) });
+    expect(r.names).toEqual(["claude"]);
+    expect(r.runtimes.spec("claude")).toMatchObject({ bin: ["/home/me/.local/bin/claude"] });
+    expect(r.text).toBeUndefined();
   });
 
   test("changes nothing while the guess answers, before it was asked, or with nothing signed in", async () => {

@@ -471,8 +471,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await probeOnce();
     const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes });
     if (!adopted) return;
-    console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
-    void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
+    if (adopted.written) console.log(`[runtimes] wrote runtimes.yaml with ${adopted.runs.join(", ")}: signed in here`);
+    void codexTiers(adopted.runs.flatMap((name) => runtimes.spec(name) ?? []));
     await probeOnce();
   };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
