@@ -166,7 +166,7 @@ describe("listing and the routes", () => {
     await mkdir(gone);
     ids.gone = (await addSession(gone)).id;
     await removeTemp(gone);
-    const routes = createDevelopRoutes({ service: develop, callerApp: async () => caller, runtimes: () => ({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true } }) });
+    const routes = createDevelopRoutes({ service: develop, callerApp: async () => caller, runtimes: () => ({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true, compact: true, aside: true } }) });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -287,7 +287,7 @@ describe("listing and the routes", () => {
       { name: "odd", description: "", file: ".claude/skills/odd/SKILL.md" },
       { name: "release", description: "\"Cut a release:", file: ".claude/skills/release/SKILL.md" },
     ]);
-    expect(r.body.runtimes).toEqual({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true } });
+    expect(r.body.runtimes).toEqual({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true, compact: true, aside: true } });
     expect((await get<{ skills: unknown[] }>(`/api/develop/sessions/${ids.plain}/commands`)).body.skills).toEqual([]);
   });
 

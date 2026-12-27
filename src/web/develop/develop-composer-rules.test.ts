@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { allCommands, insertFor, matchCommands, type PageState, pageCommands } from "./develop-commands.ts";
+import { allCommands, insertFor, matchCommands, type PageState, pageCommands, whyNot } from "./develop-commands.ts";
 import {
   DRAFT_IMAGE_CHARS,
+  asideOf,
+  commandOf,
   contextFill,
   decodeDraft,
   decodeReport,
@@ -12,6 +14,7 @@ import {
   joinTurns,
   mentionText,
   moveItem,
+  nextOfQueue,
   promptHistory,
   readEvent,
   readUsage,
@@ -209,19 +212,46 @@ describe("the / list", () => {
     { name: "release", description: "Cut a release", file: ".claude/skills/release/SKILL.md" },
     { name: "deploy", description: "Ship it", file: ".claude/skills/deploy/SKILL.md" },
   ];
-  const state: PageState = { running: false, queued: 0, features: { plan: true, effort: true, steer: true, fork: true }, canNew: true, canFork: true, runtime };
+  const state: PageState = { running: false, queued: 0, features: { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, canNew: true, canFork: true, canAside: true, begun: true, runtime };
 
   test("the page's commands, as the moment allows", () => {
-    expect(pageCommands(state).map((c) => c.name)).toEqual(["new", "fork", "compact", "model", "effort", "permission", "plan"]);
+    expect(pageCommands(state).map((c) => c.name)).toEqual(["new", "fork", "btw", "compact", "model", "effort", "permission", "plan"]);
     const running = pageCommands({ ...state, running: true, queued: 2 });
-    expect(running.map((c) => c.name)).toEqual(["new", "fork", "compact", "clear-queue", "stop", "model", "effort", "permission", "plan"]);
-    expect(running.find((c) => c.name === "compact")).toEqual({ kind: "page", name: "compact", why: "running" });
-    // Codex: no effort; a runtime that reported nothing has no compact.
-    const codex = pageCommands({ ...state, features: { plan: true, effort: false, steer: true, fork: true }, runtime: null, canFork: false });
-    expect(codex.map((c) => c.name)).toEqual(["new", "model", "permission", "plan"]);
-    const dsh = pageCommands({ ...state, features: { plan: false, effort: false, steer: false, fork: false } });
+    expect(running.map((c) => c.name)).toEqual(["new", "fork", "btw", "compact", "clear-queue", "stop", "model", "effort", "permission", "plan"]);
+    // While a turn runs it waits in the queue; a side question does not wait at all.
+    expect(running.find((c) => c.name === "compact")).toEqual({ kind: "page", name: "compact" });
+    expect(running.find((c) => c.name === "btw")).toEqual({ kind: "page", name: "btw" });
+    expect(running.find((c) => c.name === "fork")).toMatchObject({ why: "running" });
+    // Codex: no effort; what it can do is known without it having reported a command.
+    const codex = pageCommands({ ...state, features: { plan: true, effort: false, steer: true, fork: true, compact: true, aside: true }, runtime: null, canFork: false });
+    expect(codex.map((c) => c.name)).toEqual(["new", "btw", "compact", "model", "permission", "plan"]);
+    const dsh = pageCommands({ ...state, features: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false } });
     expect(dsh.find((c) => c.name === "fork")).toMatchObject({ why: "noFork" });
     expect(dsh.find((c) => c.name === "plan")).toMatchObject({ why: "noPlan" });
+    expect(dsh.some((c) => c.name === "compact" || c.name === "btw")).toBe(false);
+  });
+
+  test("compact and a side question need a conversation, and a runtime that can", () => {
+    expect([whyNot(state, "compact"), whyNot(state, "btw")]).toEqual([undefined, undefined]);
+    expect([whyNot({ ...state, begun: false }, "compact"), whyNot({ ...state, begun: false }, "btw")]).toEqual(["notBegun", "notBegun"]);
+    // A Space too old to tell what its runtimes can: what the runtime reported counts.
+    const { features: _, ...old } = state;
+    expect([whyNot(old, "compact"), whyNot(old, "btw"), whyNot({ ...old, runtime: null }, "compact")]).toEqual([undefined, "noAside", "noCompact"]);
+  });
+
+  test("what is a command and what is a message", () => {
+    expect(["/compact", " /compact keep x", "/Compact\nkeep"].map(commandOf)).toEqual(["compact", "compact", "compact"]);
+    expect(["/compacted", "please /compact", "compact"].map(commandOf)).toEqual([null, null, null]);
+    expect(["/btw why?", "/side  two\nlines", "/btw", "/btwhy", "by the way"].map(asideOf)).toEqual(["why?", "two\nlines", "", null, null]);
+  });
+
+  test("a queue goes message by message around a command", () => {
+    const q = ["a", "b", "/compact", "c"].map((message) => ({ message, images: [] }));
+    const one = nextOfQueue(q);
+    expect([one.turn.message, one.rest.length]).toEqual(["a\n\nb", 2]);
+    const two = nextOfQueue(one.rest);
+    expect([two.turn.message, two.rest.map((x) => x.message)]).toEqual(["/compact", ["c"]]);
+    expect(nextOfQueue(two.rest)).toEqual({ turn: q[3]!, rest: [] });
   });
 
   test("merged: the page's name wins, the runtime's skills before the same skill read from disk", () => {

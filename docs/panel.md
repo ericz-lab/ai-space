@@ -485,6 +485,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET`/`PUT /api/team` | the team: members, the chat models, this Space's agents; changes, additions and removals in one transaction; the owner's only ([orders.md](orders.md#phase-2-as-built)) |
 | `GET`/`POST /api/delegations`, `GET /api/delegations/:id`, `POST …/:id/steer`, `…/:id/stop` | delegations: started and added to by a Director turn's run token only; read and stopped by the owner too ([orders.md](orders.md#phase-2-as-built)) |
 | `POST /api/agents/:app/:agent/chat` | one chat turn as a background run, SSE |
+| `POST /api/agents/:app/:agent/warm` | start the process of a turn still being written; the owner's only ([runtimes.md](runtimes.md#a-process-before-the-turn)) |
 | `GET /api/agents/runs`, `GET /api/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | chat runs: list, one, replay and follow, stop, add a message, answer an approval ([Background runs](#background-runs)) |
 | `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript |
 | `GET /api/sessions/search?q=` | messages of every agent's sessions holding the words, with where they are ([sessions.md](sessions.md#search)) |

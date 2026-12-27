@@ -19,8 +19,8 @@ import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./api.ts";
-import { ConversationService } from "./service.ts";
-import { ConversationStore } from "./store.ts";
+import { type ConversationsOptions, ConversationService } from "./service.ts";
+import { ConversationStore, titleOf } from "./store.ts";
 
 /** The conversation record over the real stores of the three kinds, their turns driven by the test. */
 
@@ -39,9 +39,10 @@ function space(db = new Database(":memory:")) {
   const orders = new OrdersStore(db, { dataDir: "/nonexistent" });
   const develop = new DevelopStore(db);
   const delegations = new DelegationStore(db);
-  const make = (askTitle?: (prompt: string) => Promise<string>) => {
+  const make = (askTitle?: (prompt: string) => Promise<string>, network?: Pick<ConversationsOptions, "spaceId" | "peers">) => {
     const service = new ConversationService({
       store: new ConversationStore(db),
+      ...network,
       ...(askTitle ? { askTitle } : {}),
       runs,
       sessions,
@@ -159,6 +160,62 @@ test("a session an agent started for another is its child, also after the delega
   expect(of("space/engineer").parentId).toBe(of(DIRECTOR_AGENT).id);
 });
 
+test("both ends of a remote delegation group the session only in the merged rail", async () => {
+  const a = space(), b = space();
+  const network = (spaceId: string, name: string, remote: () => ConversationService, id = name) => ({
+    spaceId,
+    peers: {
+      spaceOf: (peer: string) => peer === name ? id : undefined,
+      read: () => ({ machines: [], conversations: remote().local().map((c) => ({ ...c, machine: name, id: name + "/" + c.id })) }),
+      attend: () => () => {}, onChange: () => () => {}, patch: async (): Promise<never> => { throw Error("unused"); },
+    },
+  });
+  const mac: ConversationService = a.make(undefined, network("mac", "seoul", () => seoul));
+  const seoul: ConversationService = b.make(undefined, network("seoul", "mac", () => mac));
+  const parent = a.start(DIRECTOR_AGENT, "Parent");
+  parent.cb.onSession?.("owner");
+  const child = b.start(ASSISTANT, "Child");
+  const d = a.delegations.create({ fromAgent: DIRECTOR_AGENT, fromSession: "owner", fromRun: parent.run.id, toMachine: "seoul", toAgent: ASSISTANT, toRole: "assistant", toTitle: "Assistant", permission: "ask", orderId: null, continued: 0 }, "Child");
+  a.delegations.patch(d.id, { runId: child.run.id });
+  const id = mac.local()[0]!.id;
+  expect(all(mac).find((c) => c.machine)?.railParentId).toBe(id);
+  expect(all(seoul).find((c) => !c.machine)?.railParentId).toBe("mac/" + id);
+  child.cb.onSession?.("remote-session");
+  a.delegations.patch(d.id, { runId: null, toSession: "remote-session" });
+  a.start(ASSISTANT, "Unrelated").cb.onSession?.("remote-session");
+  expect(all(mac).find((c) => c.machine)?.railParentId).toBe(id);
+  expect(all(mac).every((c) => !c.childKeys && (c.machine || !c.railParentId))).toBe(true);
+  expect(seoul.local()[0]!.parentId).toBeNull();
+  expect(seoul.local()[0]!.railParentId).toBeUndefined();
+  // The person goes on in the child, and its runtime gives the session a new id: nothing tells the delegator.
+  await child.end();
+  b.start(ASSISTANT, "and then", "remote-session").cb.onSession?.("renamed");
+  expect(all(mac).find((c) => c.machine)).toMatchObject({ sid: "renamed", railParentId: id });
+  expect(all(seoul).find((c) => !c.machine)?.railParentId).toBe("mac/" + id);
+  // Also after a restart, and while the machine that delegated goes by another name.
+  const again = b.make(undefined, network("seoul", "laptop", () => mac, "mac"));
+  expect(all(again).find((c) => !c.machine)?.railParentId).toBe("laptop/" + id);
+  expect(seoul.local()[0]!.parentId).toBeNull();
+  // The parent archived there: the child stands by itself.
+  a.db.exec("UPDATE conversations SET archived = 1");
+  expect(again.list().conversations.map((c) => c.railParentId)).toEqual([undefined]);
+});
+
+test("an order topic's and a Develop session's delegates on another machine stand under them", () => {
+  const s = space();
+  const topic = s.orders.addTopic("Fix the page"), session = s.develop.addSession({ projectId: s.develop.addProject("/p", "p").id, cwd: "/p", worktreeId: null, title: "Work", model: null, permission: "ask", effort: null });
+  s.orders.patchTopic(topic.id, { sessionId: "lead" });
+  s.develop.updateSession(session.id, { sid: "dev" });
+  const far = (sid: string) => ({ id: `mac/${sid}`, machine: "mac", source: "chat" as const, agent: "space/engineer", sid, ref: null, app: null, title: sid, state: "working" as const, runId: null, unread: false, pinned: false, archived: false, parentId: null, createdAt: 1, lastActiveAt: 1 });
+  const service = s.make(undefined, { spaceId: "hub", peers: { spaceOf: () => "mac-space", read: () => ({ machines: [], conversations: [far("a"), far("b")] }), attend: () => () => {}, onChange: () => () => {}, patch: async (): Promise<never> => { throw Error("unused"); } } });
+  for (const [fromAgent, fromSession, toSession] of [[DIRECTOR_AGENT, "lead", "a"], [DEVELOPER_AGENT, "dev", "b"]] as const) {
+    const d = s.delegations.create({ fromAgent, fromSession, fromRun: null, toMachine: "mac", toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: null }, "Goal: x");
+    s.delegations.patch(d.id, { toSession });
+  }
+  const list = all(service), of = (source: string) => list.find((c) => c.source === source)!.id;
+  expect(list.filter((c) => c.machine).map((c) => [c.sid, c.railParentId]).sort()).toEqual([["a", of("topic")], ["b", of("develop")]]);
+});
+
 test("a turn the last process left running reads as failed after a restart, in Develop too", () => {
   const s = space();
   const before = s.make();
@@ -207,6 +264,10 @@ test("a delegate's conversation is titled by its brief, not by the header before
   s.delegations.create({ fromAgent: DIRECTOR_AGENT, fromSession: "boss", fromRun: null, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: 0 }, "修复登录页在手机上的布局\nand the rest");
   s.db.exec("UPDATE delegations SET to_session = 'sid'");
   expect(all(s.make())[0]!.title).toBe("修复登录页在手机上的布局");
+  // Nor by the label a brief starts with.
+  for (const brief of ["Goal: Make the tests faster\nWhere: app-src/notes", "**Goal:** Make the tests faster", "## Goal\nMake the tests faster", "目标：Make the tests faster"]) expect(titleOf(`〔Delegation #2 · from space/assistant〕\n${brief}`)).toBe("Make the tests faster");
+  expect(titleOf("Goals for next year")).toBe("Goals for next year");
+  expect(titleOf("Goal:")).toBe("Goal:");
 });
 
 test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {

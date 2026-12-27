@@ -837,6 +837,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   let develop: DevelopService | undefined;
   const developTurns = {
     turn: (id: number) => (develop ? develop.turn(id) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
+    place: (at: { session: number } | { project: number }) => (develop ? develop.place(at) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
     started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
@@ -1141,6 +1142,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    spaceId: packageStore.spaceId,
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });

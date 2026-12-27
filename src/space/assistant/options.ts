@@ -1,6 +1,8 @@
 import { type ChoiceOption, type LocalAgentChoices, supportsChatImages } from "../agents/api.ts";
 import type { PeerSnapshot } from "../peers/client.ts";
 import { GATEWAY_RUNTIME, gatewayModelGone, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
+import { SPACE_APP } from "../space-app.ts";
+import { DEVELOPER_NAME, ENGINEER_NAME } from "../agents/builtin.ts";
 import type { AssistantChoice } from "./store.ts";
 
 /**
@@ -57,7 +59,10 @@ export type OptionSources = {
   peers?: PeerSource;
 };
 
-/** Every machine with the agent `app/agent`: this one first, then the peers in the hub's order. Empty when none has it. */
+/**
+ * Every machine with the agent `app/agent`: this one first, then the peers in the hub's order. Empty when none has it.
+ * The Developer is not in a peer's snapshot; it has the models and the default of that Space's Engineer.
+ */
 export function machinesFor(src: OptionSources, app: string, agent: string): MachineOptions[] {
   const out: MachineOptions[] = [];
   const own = src.local(app, agent);
@@ -65,7 +70,8 @@ export function machinesFor(src: OptionSources, app: string, agent: string): Mac
   for (const peer of src.peers?.names() ?? []) {
     const client = src.peers?.get(peer);
     const snap = client?.snapshot;
-    const view = snap?.agents.find((a) => a.app === app && a.name === agent);
+    const listed = app === SPACE_APP && agent === DEVELOPER_NAME ? ENGINEER_NAME : agent;
+    const view = snap?.agents.find((a) => a.app === app && a.name === listed);
     if (!client || !snap || !view) continue;
     const online = client.health() === "ok";
     // The peer's runtimes by kind, from its inventory, for the images rule; an older peer without one: no images.
