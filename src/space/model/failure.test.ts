@@ -145,4 +145,18 @@ describe("cells rest by cause", () => {
     expect(h.list()[0]!.signedIn).toBeUndefined();
     expect(h.resting("", "claude")).toBeUndefined();
   });
+
+  test("a conversation's turn counts as a call does; one that was stopped or ran out of time says nothing", () => {
+    const h = new RuntimeHealth({ now: () => NOW, prober: async () => ({}) });
+    const turn = (status: string, error: string | null = null) => h.noteTurn({ runtime: "claude", status, error });
+    expect(turn("stopped", "stopped")).toBeUndefined();
+    expect(turn("timeout", "timed out after 60 min")).toBeUndefined();
+    expect(h.list()).toEqual([]);
+    expect(turn("error", "Not logged in · Please run /login")).toEqual({ kind: "auth" });
+    expect(turn("error", "You've hit your weekly limit")?.kind).toBe("quota");
+    expect(h.resting("", "claude")?.kind).toBe("quota");
+    turn("done");
+    expect(h.resting("", "claude")).toBeUndefined();
+    expect(h.list()[0]!.lastError).toBeUndefined();
+  });
 });

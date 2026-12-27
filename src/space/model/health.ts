@@ -171,6 +171,16 @@ export class RuntimeHealth {
     return f;
   }
 
+  /**
+   * How a conversation's turn ended, told as a call's outcome is, so the status table and the choices know of an
+   * account that ran out in a conversation. It ran on this machine, whatever host the runtime's answers go to. A
+   * turn that was stopped, or that ran out of time, says nothing of the account.
+   */
+  noteTurn(turn: { runtime: string; status: string; error: string | null }): Failure | undefined {
+    if (turn.status !== "done" && turn.status !== "error") return undefined;
+    return this.note("", turn.runtime, turn.status === "done" ? undefined : turn.error || "failed");
+  }
+
   /** Whether the cell rests now, why, and until when. */
   resting(machine: string, runtime: string): { until: string; kind?: FailureKind } | undefined {
     const c = this.cells.get(`${machine}|${runtime}`);
