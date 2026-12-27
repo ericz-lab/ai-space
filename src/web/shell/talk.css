@@ -24,7 +24,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-icon, .tk .tk-appbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-m); height: var(--ctl-m); padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); cursor: pointer; }
 .tk .tk-icon:hover, .tk .tk-appbtn:hover, .tk .tk-icon[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
 .tk .tk-quiet { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: var(--ctl-s); padding: 0 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
-.tk .tk-quiet:hover, .tk .tk-quiet[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
+.tk .tk-quiet.still { cursor: default; }
+.tk .tk-quiet:not(.still):hover, .tk .tk-quiet[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
 
 .tk-beside svg { transform: scaleX(-1); }
 

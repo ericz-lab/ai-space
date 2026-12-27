@@ -17,7 +17,7 @@ import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
-import { agentOn, firstPlace, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
+import { agentOn, firstPlace, offered, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
 import { AgentMark, Looking } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -269,7 +269,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           heldBy={lack}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
@@ -288,9 +288,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   );
 }
 
-/** Who answers before the first message: the agents, each on the machine the message goes to where that has it. */
-function Who({ agents, talks, who, developer, info, fixed, onWho }: {
+/**
+ * Who answers before the first message: the assistant and the agents the person pinned or talked with, each on
+ * the machine the message goes to where that has it. With no other to choose it is a name, not a menu.
+ */
+export function Who({ agents, rail, talks, who, developer, info, fixed, onWho }: {
   agents: AgentInfo[];
+  rail: string[];
   talks: ConversationView[];
   who: { agent: string; machine: string | null };
   /** In a project the Developer answers. */
@@ -302,7 +306,7 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
 }) {
   const { t, lang } = useLang();
   const title = (g: { primary: AgentInfo }) => localized(lang, g.primary).title;
-  const named = groupAgents(agents).sort((a, b) => title(a).localeCompare(title(b), lang));
+  const named = offered(groupAgents(agents), rail, talks, [ASSISTANT, who.agent]).sort((a, b) => title(a).localeCompare(title(b), lang));
   const groups = byUse(named, talks, Date.now(), FIRST, [ASSISTANT, who.agent]);
   const name = info ? localized(lang, info).title : developer ? "" : who.agent;
   const mark = (a: AgentInfo, size: number) => <AgentMark icon={a.avatar} name={localized(lang, a).title} size={size} />;
@@ -323,12 +327,15 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
     };
   });
   const items: TalkMenuItem[] = [...(developer ? [{ key: DEVELOPER, label: name, lead: info && mark(info, 20), selected: true }] : []), ...(fixed ? [] : rows)];
+  const label = `${t("talk.who")}: ${name}`;
+  const shown = <>{info ? mark(info, 20) : null}<span>{name}</span></>;
+  if (items.every((i) => i.selected)) return <div className="tk-menuwrap tk-who"><span className="tk-quiet still" role="group" aria-label={label}>{shown}</span></div>;
   return (
     <TalkMenu
       className="tk-who"
       buttonClass="tk-quiet"
-      label={`${t("talk.who")}: ${name}`}
-      button={<>{info ? mark(info, 20) : null}<span>{name}</span></>}
+      label={label}
+      button={shown}
       items={items}
       first={FIRST + (developer ? 1 : 0)}
     />

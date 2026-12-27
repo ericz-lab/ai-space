@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
-import { type Place, agentOn, firstPlace, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
+import { groupAgents } from "../agent-groups.ts";
+import { type Place, agentOn, firstPlace, offered, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
+import { agent, talk } from "./test-lists.ts";
 import { findItems } from "./TalkMenu.tsx";
 
 const project = (id: number, day: number, missing = false): ProjectView => ({ id, path: `/Users/ada/code/p${id}`, name: `p${id}`, pinned: false, createdAt: "2026-01-01T00:00:00Z", missing, sessions: 0, lastUsedAt: `2026-02-${String(day).padStart(2, "0")}T00:00:00Z` });
@@ -21,6 +23,17 @@ describe("the projects", () => {
     expect(findItems(items, "srv").length).toBe(2);
     expect(findItems(items, "nothing")).toEqual([]);
   });
+});
+
+test("the list offers the assistant, the chosen one, and who is in the sidebar or was talked with", () => {
+  const all = groupAgents([agent("space/assistant"), agent("space/director"), agent("space/engineer"), agent("todo/planner"), agent("david/todo/planner", { peer: "david" }), agent("notes/writer")]);
+  const keys = (rail: string[], talks: Parameters<typeof offered>[2], who = "space/assistant") => offered(all, rail, talks, ["space/assistant", who]).map((g) => g.key);
+  expect(keys(["builtin:store", "app:todo"], [])).toEqual(["space/assistant"]);
+  // One an address or All opened is there while it is chosen.
+  expect(keys([], [], "space/engineer")).toEqual(["space/assistant", "space/engineer"]);
+  expect(keys(["agent:space/director", "agent:david/todo/planner"], [talk("a", { agent: "notes/writer" })])).toEqual(["space/assistant", "space/director", "todo/planner", "notes/writer"]);
+  // One another agent called was not talked with.
+  expect(keys([], [talk("a", { agent: "space/engineer", parentId: "b" })])).toEqual(["space/assistant"]);
 });
 
 test("a folder's parent, and a home as ~, on any system", () => {

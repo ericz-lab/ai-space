@@ -1,5 +1,6 @@
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
-import { groupKeyOf } from "../agent-groups.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import { type AgentGroup, groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
 import { type ProjectView, projectRow } from "../develop/develop-api.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
@@ -28,6 +29,12 @@ export function shortPath(path: string): string {
 export function agentOn(agents: AgentInfo[], machine: string | null, agent: string, usual: string): string | null {
   const there = agents.filter((a) => (a.peer ?? null) === machine).map(groupKeyOf);
   return [agent, usual].find((k) => there.includes(k)) ?? there[0] ?? null;
+}
+
+/** Who the list offers: those to `keep`, those in the sidebar and those a conversation was with. The rest is in All, or comes when it is needed. */
+export function offered(groups: AgentGroup[], rail: string[], talks: Pick<ConversationView, "agent" | "parentId">[], keep: string[]): AgentGroup[] {
+  const talked = new Set(talks.filter((c) => c.parentId === null).map((c) => c.agent));
+  return groups.filter((g) => keep.includes(g.key) || talked.has(g.key) || g.machines.some((m) => rail.includes(`agent:${m.id}`)));
 }
 
 // ------------------------------------------------------------------ the project a new conversation begins in
