@@ -74,6 +74,8 @@ export type Entry = {
   /** The page to open: the app's `url` or the widget's `link`, `{lang}` and `{accent}` not filled in yet. */
   link?: string;
   reach: Reach;
+  /** A website added by its link, not an app of the Space's. */
+  site?: true;
 };
 
 export const entryKey = (e: Pick<Entry, "kind" | "ref">) => `${e.kind}:${e.ref}`;
@@ -136,7 +138,7 @@ export function decodeCatalogue(raw: { apps: unknown; agents: unknown; widgets: 
       : a.status === "paused" ? "paused"
       : service ? (service.health === "ok" ? "up" : service.health === "down" ? "down" : "unknown")
       : "link";
-    apps.push({ kind: "app", ref: id, title, detail: str(a.description), i18n: i18nOf(a.i18n), icon: str(a.icon), peer, link: url, reach });
+    apps.push({ kind: "app", ref: id, title, detail: str(a.description), i18n: i18nOf(a.i18n), icon: str(a.icon), peer, link: url, reach, ...(a.manifestOnly === true ? { site: true } : {}) });
   }
 
   const agentInfo: Agent[] = [];

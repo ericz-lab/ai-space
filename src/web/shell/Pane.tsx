@@ -13,10 +13,11 @@ import { IconButton } from "../Window.tsx";
 import AppView from "./AppView.tsx";
 import CodeTab from "./CodeTab.tsx";
 import ComponentFrame from "./ComponentFrame.tsx";
+import { useFraming } from "./client-frames.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
 import type { PaneTab } from "./route.ts";
-import { type PaneState, canFrame, tabKey, withoutTab } from "./shell-rules.ts";
+import { type PaneState, tabKey, withoutTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { AgentMark } from "./TalkBlocks.tsx";
 import { agentOf } from "./talk-live.ts";
@@ -65,6 +66,7 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
 }) {
   const { t } = useLang();
   const { apps, appUrl } = useShell();
+  const framing = useFraming();
   const root = useRef<HTMLElement>(null);
   const front = pane.tabs[pane.at] ?? pane.tabs[0];
   const [fresh, setFresh] = useState<Record<string, number>>({});
@@ -124,7 +126,7 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
         <IconButton icon="plus" label={t("shell.pane.add")} onClick={onAdd} />
         <span className="sh-head-actions">
           <span ref={setSlot} className="sh-pane-slot" />
-          {app && url && canFrame(app, url, location) && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
+          {framing(app, url) === "frame" && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
           {url && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
           <IconButton icon="close" label={t("shell.pane.close")} onClick={onClose} />
         </span>

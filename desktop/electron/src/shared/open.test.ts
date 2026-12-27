@@ -44,6 +44,7 @@ describe("the new shell", () => {
   });
   test("an app the shell cannot frame keeps its tab", () => {
     expect(appHome(tab("app:mail", "https://mail.example.org/"), ctx)).toBeNull();
+    expect(appHome(tab("app:mail", "https://mail.example.org/"), { ...ctx, frames: ["https://mail.example.org"] })).toBe("mail");
     expect(appHome(tab("app:mac/todo", "https://space.example.com/_space/open/mac/todo"), ctx)).toBeNull();
     const plain = { ...ctx, space: "http://192.168.1.5:8700" };
     expect(appHome(tab("app:decks", "http://192.168.1.5:8700/_space/apps/decks/"), plain)).toBeNull();

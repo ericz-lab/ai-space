@@ -133,6 +133,9 @@ export type ViewsOptions = {
   shellMic: FollowOptions["mic"];
   /** The client's next version, for every page of a shell. */
   shellUpdate: FollowOptions["update"];
+  shellFrames: (connId: string) => ReturnType<FollowOptions["frames"]>;
+  /** A page of the Space's session was shown, with its status. */
+  onPage: (connId: string, tab: string, url: string, status: number) => void;
   shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
   /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
   ofSpace: (connId: string, url: string) => boolean;
@@ -260,6 +263,20 @@ export class Views {
   /** The client's next version waits, or a restart was asked about: every shell shows it. */
   shellTold(): void {
     for (const t of this.all()) t.shell?.told();
+  }
+
+  /** What the client does for the apps in the shell's frames changed. */
+  shellFrames(connId: string): void {
+    for (const t of this.all()) if (t.connId.toLowerCase() === connId.toLowerCase()) t.shell?.frames();
+  }
+
+  /** The page of a shell with this id, while it stands there: the only one whose frames the client signs in. */
+  shellById(connId: string, id: number | undefined): WebContents | undefined {
+    for (const t of id === undefined ? [] : this.all()) {
+      if (!t.shell || t.connId.toLowerCase() !== connId.toLowerCase() || !this.alive(t) || t.view.webContents.id !== id) continue;
+      return isShellPage(t.view.webContents.getURL(), t.space) ? t.view.webContents : undefined;
+    }
+    return undefined;
   }
 
   /** How large the Space's shell is drawn. */
@@ -799,7 +816,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     if (t.shell) {
-      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, update: this.o.shellUpdate, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, update: this.o.shellUpdate, frames: () => this.o.shellFrames(space.conn.id), said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
       if (t.id === SHELL_TAB) this.o.settings.follow(wc, space.conn.url);
       this.shellRules(space, tab, wc, leave);
     } else this.appRules(space, tab, wc, t, leave);
@@ -928,6 +945,7 @@ export class Views {
       if (t.id === SIGNIN_TAB && sameOrigin(url, space.conn.url) && status >= 200 && status < 300) this.o.onSignInPage?.(space.conn.id);
       this.layout();
       this.o.onChange();
+      this.o.onPage(space.conn.id, t.id, url, status);
     });
     wc.on("did-navigate-in-page", () => this.o.onChange());
     wc.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {

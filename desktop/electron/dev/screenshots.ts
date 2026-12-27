@@ -27,6 +27,7 @@ import { join, resolve } from "node:path";
 import release from "../../../package.json";
 import { buildElectron } from "../build.ts";
 import { CLIENT_SECTIONS } from "../src/shared/client-settings.ts";
+import { ELSEWHERE_FLAGS, startElsewhere } from "./fake-elsewhere.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
 import { captureTargets } from "./fake-voice.ts";
 import { stubPayload } from "./stub-payload.ts";
@@ -73,6 +74,8 @@ type Shot = {
   local?: boolean;
   /** The fake Space has the package app Decks on an origin of its own (fake-space.ts `appOrigin`). */
   appOrigin?: boolean;
+  /** The Space lists an app of another machine, on a site of its own behind an access layer (dev/fake-elsewhere.ts). */
+  elsewhere?: boolean;
   /** The Space's Server is from before the shell, so the window shows the panel this client carries. */
   older?: boolean;
   /** The fake Space has the app Files, each way to download a file (dev/fake-files.ts). */
@@ -103,7 +106,8 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, shell: !s.older, ...(s.latency ? { latency: s.latency } : {}) });
+  const elsewhere = s.elsewhere ? await startElsewhere() : null;
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, shell: !s.older, ...(elsewhere ? { more: [elsewhere.app] } : {}), ...(s.latency ? { latency: s.latency } : {}) });
   if (fake && s.targets) fake.voice.targets = captureTargets(s.targets);
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
@@ -148,6 +152,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         ...(s.open ? [`--open=${s.open}`] : []),
         ...(s.platform ? [`--platform=${s.platform}`] : []),
         ...(s.drive ? [`--drive=${s.drive}`] : []),
+        ...(elsewhere ? ELSEWHERE_FLAGS : []),
         ...(s.extra ?? []),
       ],
       { stdout: "inherit", stderr: process.env.AI_SPACE_CONSOLE === "1" ? "inherit" : "pipe", env: { ...process.env, AI_SPACE_LOGIN_DRY: "1", ...localEnv } },
@@ -156,6 +161,7 @@ async function shot(name: string, s: Shot): Promise<void> {
     if (code !== 0) console.error(`[shot] ${name} exited ${code}`, p.stderr instanceof ReadableStream ? (await new Response(p.stderr).text()).slice(-2000) : "");
   } finally {
     fake?.stop();
+    elsewhere?.stop();
     await rm(userData, { recursive: true, force: true });
   }
 }
@@ -229,6 +235,8 @@ await shot("drive-shell-signin-access", { mode: "access", drive: "shell-signin-a
 await shot("drive-shell-signin-both", { mode: "both", drive: "shell-signin-both" });
 await shot("drive-shell-signin-late", { mode: "access", drive: "shell-signin-late" });
 await shot("drive-shell-offline", { drive: "shell-offline" });
+await shot("drive-shell-elsewhere", { drive: "shell-elsewhere", elsewhere: true });
+await shot("shell-elsewhere-signin-zh", { lang: "zh", drive: "shell-studio/desk", elsewhere: true });
 await shot("drive-shell-mic", { drive: "shell-mic", extra: ["--fake-media=denied"] });
 for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { drive: `shell-${state}` });
 for (const theme of ["light", "dark"] as const) for (const place of ["decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { appOrigin: true, theme, drive: `shell-${place}` });

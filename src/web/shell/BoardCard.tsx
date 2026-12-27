@@ -15,7 +15,8 @@ import { drawnFor } from "./canvas-rules.ts";
 import { type ShellApi, useShell } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
 import type { Route } from "./route.ts";
-import { canFrame, isPackage } from "./shell-rules.ts";
+import { useFraming } from "./client-frames.ts";
+import { isPackage } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
 
 /** One card of a dashboard: a widget, an app, a component, a conversation or another dashboard. */
@@ -191,7 +192,7 @@ function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean;
   const { apps, appUrl } = useShell();
   const url = appUrl(thing.id);
   const app = apps.find((a) => a.id === thing.id);
-  const framed = !!app && url !== undefined && canFrame(app, url, location);
+  const how = useFraming()(app, url), framed = how === "frame";
   // The address stays as it first was: another accent or a nearer road must not reload what the person is doing.
   const first = useRef(url);
   /** The icon with one button: run it here, try again (`no`), or a tab. */
@@ -207,9 +208,9 @@ function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean;
         </>
       ) : (
         <>
-          <span className="bd-quiet">{t("board.noFrame")}</span>
+          <span className="bd-quiet">{how === "signIn" ? t("shell.app.signIn", { name: thing.title }) : t("board.noFrame")}</span>
           <a className="btn2 sm" href={url} target="_blank" rel="noopener noreferrer">
-            {t("board.openTab")}
+            {t(how === "signIn" ? "shell.app.signInGo" : "board.openTab")}
           </a>
         </>
       )}
@@ -218,7 +219,7 @@ function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean;
   return (
     <div className="bd-sheet bd-app">
       <CardHead thing={thing} onOpen={onOpen} />
-      {framed && live && first.current && isPackage(first.current) ? (
+      {app && framed && live && first.current && isPackage(first.current) ? (
         <AppFrame url={first.current} title={thing.title} stale={app.stale === true} fallback={still} />
       ) : framed && live ? (
         <iframe title={thing.title} src={first.current} sandbox={SANDBOX} allow="clipboard-write; fullscreen" loading="lazy" />
