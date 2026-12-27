@@ -8,6 +8,7 @@ import { messageView, threadView, type Conversations, type LiveEvent } from "./c
 import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
 import { assertExportFolder, exportVersion } from "./export.ts";
+import { importBoards } from "./import-boards.ts";
 import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
@@ -297,13 +298,17 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return json({ ok: true, dir, ...r });
       }),
     },
-    // `space pages import wpages`: the app's pages into these tables (import.ts); `from` is a path on this machine.
+    // `space pages import wpages` (import.ts) and `import whiteboard` (import-boards.ts); `from` is a path on this machine.
     "/api/pages/import": {
       POST: wrap(async (req) => {
         const b = (await req.json().catch(() => ({}))) as unknown;
         const f = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
-        if (f.app !== "wpages") throw new PageError("bad_request", 400, "app: wpages is the only source");
+        if (f.app !== "wpages" && f.app !== "whiteboard") throw new PageError("bad_request", 400, "app: wpages or whiteboard");
         if (f.from !== undefined && (typeof f.from !== "string" || !isAbsolute(f.from))) throw new PageError("bad_request", 400, "from: an absolute path");
+        if (f.app === "whiteboard") {
+          if (typeof f.from !== "string") throw new PageError("bad_request", 400, "from: the app's data directory, or its main.db");
+          return json({ ok: true, report: await importBoards({ store, config, from: f.from, dryRun: f.dryRun === true }) });
+        }
         const from = typeof f.from === "string" ? f.from : wpagesData;
         if (!from) throw new PageError("bad_request", 400, "from: the app's data directory");
         const report = await store.exclusive(() => importWpages({ store, config, from, dryRun: f.dryRun === true }));
