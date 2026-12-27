@@ -21,6 +21,7 @@ export type Step =
   | { js: string }
   | { api: { path: string; method?: string; body?: unknown; status?: number; has?: string } }
   | { viewport: number | string }
+  | { safeArea: { top?: number; bottom?: number } }
   | { reload: true }
   | { shot: string };
 
@@ -38,7 +39,7 @@ export type Case = {
   apps?: string[];
 };
 
-export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "reload", "shot"] as const;
+export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "safeArea", "reload", "shot"] as const;
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -105,6 +106,12 @@ function checkStep(s: unknown, where: string): Step {
         throw new Error(`${where}: ${(e as Error).message}`);
       }
       break;
+    case "safeArea": {
+      const o = v as { top?: unknown; bottom?: unknown } | null;
+      const px = (n: unknown) => n === undefined || (typeof n === "number" && n >= 0);
+      if (!o || typeof o !== "object" || !Object.keys(o).length || Object.keys(o).some((k) => k !== "top" && k !== "bottom") || !px(o.top) || !px(o.bottom)) throw new Error(`${where}: safeArea takes top and bottom in pixels`);
+      break;
+    }
     case "reload":
       if (v !== true) throw new Error(`${where}: reload: true`);
       break;

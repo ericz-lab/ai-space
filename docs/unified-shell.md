@@ -176,7 +176,7 @@ Both front ends are in one bundle. The shell draws most of the old windows insid
 
 `src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
 
-- On phones the shell reserves the bottom safe area once. The drawer and chat input add only enough padding to reach their usual minimum spacing.
+- The home indicator is kept clear of once: the shell's sheet, pane and drawer read `env(safe-area-inset-bottom)`, and set `--safe-bottom` to 0 for the pages in them, which use that variable and never `env()` (a page at `/classic` or in a window of its own finds the inset in it). The drawer and the message box add only what is missing to their usual spacing.
 - A follow-up keeps the preceding reply in place. The work summary follows the latest message in the turn, before its reply. Later updates to a delegation refresh its original card.
 - Refreshing the conversation list keeps unchanged reply text in place so a reader can scroll back or select text without losing their position.
 - Long links and inline code wrap within the conversation. Wide code blocks and tables scroll sideways inside their own boundaries. No page scrolls sideways: a box that scrolls up and down is written `overflow: hidden auto`, since `overflow-y: auto` alone lets it pan both ways (`src/web/phone-layout.test.ts` checks the stylesheets).
