@@ -289,7 +289,7 @@ A turn may name directories outside its working directory that the agent reads a
 
 <a id="space-commands"></a>`ChatTurn.spaceCommands` names the `space` commands ai-space asks the person about itself ([permissions.md](permissions.md#switches)), or that change only what the agent may or the person can undo ([interface.md](interface.md#the-way-back)). Claude Code gets them in its allowed tools. Codex's sandbox keeps a command from the Space, so it asks to run one outside; a request for plain calls of named commands (`plain-command.ts`: one, or several joined by `&&` when each is a named one; every word literal, its input at most a here-document with a quoted delimiter or literal words from `printf`) is let through, anything more is asked as before. Codex also keeps variables named TOKEN from the commands it runs: a live turn's `SPACE_RUN_TOKEN` is set in its thread's configuration (`shell_environment_policy.set`), so `space` calls as the turn and not as the owner.
 
-What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all four; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; DeepSeek Harness none, `plan` being its read-only default); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
+What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all of them; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; [compact and side questions](#compact-and-side-questions) all three; DeepSeek Harness none, `plan` being its read-only default); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
 
 A turn with `fork` runs on a copy of the session it names, under a new id ([sessions.md](sessions.md#fork)): Claude Code adds `--fork-session` to `--resume`, Codex's live process calls `thread/fork` instead of `thread/resume` and its one-shot turn runs `codex exec … fork <sid>`. A fork never goes to the live process of the session it copies.
 
@@ -305,11 +305,29 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
 | `{"type":"notice","kind":"limit","text"}` | the agent's turns of its own after background reports are no longer shown ([Background work](#background-work)) |
-| `{"type":"commands","commands":[{name,description,argumentHint}]}` | Claude Code only: the slash commands and skills the CLI named in its answer to `initialize` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
+| `{"type":"commands","commands":[{name,description,argumentHint}]}` | the slash commands and skills the CLI named: Claude Code in its answer to `initialize`, Antigravity in `available_commands_update` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
 
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`; approvals, steering where supported, stop and reuse were also checked against the real CLIs.
+
+## Compact and side questions
+
+Motivation: at 90% of its context a conversation had to be left for a new one, because `/compact` was only a Claude Code word typed as a message (and what ai-space puts before a message kept the CLI from reading it); and a small question in the middle of long work either interrupted it or waited for its end.
+
+Both are fields of the chat request, not words the runtime has to find in a message, and `chatFeatures` says by kind which runtime has them (`compact`, `aside`): Claude Code, Codex and Antigravity both, DeepSeek Harness neither (501). The agent list carries the same table as `chat`, by runtime name, so a page knows what to offer on any machine; a peer too old to send it has only what its runtime reported.
+
+**`command: "compact"`** compacts the conversation it names; `message` says what the summary should keep and may be empty. Nothing goes before it (context, changes, attachments), it takes no message while it runs (the client keeps those for after it), and a conversation with a running turn answers 409. A conversation in which nothing was said answers 409 too. Each adapter asks in its CLI's own way and tells it in one: `system`/`status` with `status: "compacting"`, then `system`/`compact_boundary` with `compact_metadata` (`trigger` `manual`, `pre_tokens` when known). A compaction the runtime starts by itself (`trigger` `auto`) is told the same way.
+
+| | how it is asked | what is particular |
+| --- | --- | --- |
+| Claude Code | the message `/compact <what to keep>` | the summary it writes for the model in the person's name (`isCompactSummary`) is left out of the transcript |
+| Codex | `thread/compact/start` | has no field for what to keep, so those words do nothing there; started during a turn it would replace that turn |
+| Antigravity | the prompt `/compact <what to keep>` | answers with no word at all; with words after it, it compacts and then answers them |
+
+**`aside: true`** answers `message` as a side question: on a fork of the conversation that is thrown away, in a process of its own, reading only (`plan`), whether or not the conversation has a turn running. The run is followed and stopped by its id like any other ([panel.md](panel.md#background-runs)) and is nobody's otherwise: no row in `agent_runs`, no news, no session, no conversation, no run token; what it asks permission for is refused at once. A note before the question tells the model to answer from what it has and not to take up the task. The copy leaves nothing behind: Claude Code gets `--no-session-persistence`, Codex an `ephemeral` fork, and Antigravity, which stores every fork, has it deleted with `agy conversations clean` once it has answered.
+
+Checked with Claude Code, Codex 0.175.0 and Antigravity 1.6.4: a side question answered while the conversation ran a command, the command's turn unharmed; a compaction with words to keep, the next turn still knowing them. The stand-ins (`testing-live.ts`, `testing-agy.ts`) play the same.
 
 ## Background work
 

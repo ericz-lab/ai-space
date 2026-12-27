@@ -21,7 +21,7 @@ import { type AppRegistry, manifestFor } from "../panel/registry.ts";
 import { type AgentView, agentView } from "../panel/view.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ApprovalScope, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
+import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_COMMANDS, CHAT_EFFORTS, MODEL_TIERS, chatFeatures, type ApprovalDecision, type ApprovalScope, type ChatEffort, type QuestionAnswers, type RuntimeKind, type TranscriptMessage } from "../runtimes/types.ts";
 import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
@@ -65,6 +65,9 @@ import { SPACE_ROOT } from "../paths.ts";
  *                                                 id a turn's answer names as x-conversation-id;
  *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot;
  *                                                 `context` (a new conversation only) and `attach`: what the person is looking at, as data (agents/anchor.ts)
+ *                                                 `command: "compact"` compacts the conversation instead, `message` saying what to keep (may be empty);
+ *                                                 `aside: true` answers `message` as a side question on a throwaway copy, whose run no list has;
+ *                                                 both 501 where the runtime cannot (docs/runtimes.md#compact-and-side-questions)
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
  *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query)
  *   GET  /api/agents/:app/:agent/runs/:id          one run
@@ -86,6 +89,9 @@ import { SPACE_ROOT } from "../paths.ts";
  *
  * Like the panel routes these carry no bearer token; see docs/panel.md.
  */
+
+/** Goes before a side question: its copy of the conversation may stop in the middle of a task it must not take up. */
+const ASIDE_NOTE = "[A side question, asked while the conversation goes on without it. Answer it briefly from what this conversation already holds; look something up only when it cannot be answered otherwise. Change nothing, start nothing, and do not go on with the task: the conversation itself does that.]";
 
 export type AgentsApiOptions = {
   ws: Workspace;
@@ -719,6 +725,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const images = parseChatImages(body.images);
         // One more item or a short selection the person attached to this message (agents/anchor.ts).
         const attach = parseAttach(body.attach);
+        // Not the message's words but a field of its own: what goes before a message (what was attached, what a card
+        // changed) would keep the runtime from reading a command in it.
+        const command = CHAT_COMMANDS.find((c) => c === body.command);
+        if (body.command !== undefined && !command) return error(400, `command must be one of ${CHAT_COMMANDS.join(", ")}`);
+        if (body.aside !== undefined && typeof body.aside !== "boolean") return error(400, "aside must be true or false");
+        const aside = body.aside === true;
+        if ((command || aside) && (body.fork !== undefined || images.length || attach || body.context !== undefined || body.intentId !== undefined || (command && aside))) return error(400, `${command ?? "aside"} goes with nothing but its words`);
+        if (command) message = `/${command} ${message.replace(new RegExp(`^/${command}(?=\\s|$)`, "i"), "").trim()}`.trim();
         if (!message && !images.length && !attach) return error(400, "message is required");
         if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
@@ -772,6 +786,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // appears or the app declares an `assistant` of its own.
         const began = !developer && sessionId ? sessions.cwdOf(agent.id, sessionId) : null;
         if (began && existsSync(began)) agent.cwd = began;
+        if ((command || aside) && (!sessionId || fork)) return error(409, `nothing was said in this conversation yet; there is nothing to ${command ?? "ask about"}`);
+        if (aside) fork = true;
         if (fork && !sessionId) return error(400, "a fork needs the sessionId of the conversation to copy");
         // The page context is fixed when a conversation begins: a turn that goes on with one ignores the
         // request's, so a page cannot move it later. The runtime keeps it in the session from the first turn on.
@@ -818,16 +834,19 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!configured) return error(501, `runtime ${selectedName} is not configured on this space`);
         if (!configured.capabilities.chat) return error(501, `runtime ${selectedName} does not support chat`);
         const runtime = configured;
-        if (fork && !chatFeatures(runtime).fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
+        const features = chatFeatures(runtime);
+        if (command && !features[command]) return error(501, `runtime ${runtime.name} cannot ${command} a conversation`);
+        if (aside && !features.aside) return error(501, `runtime ${runtime.name} cannot answer a side question`);
+        if (fork && !aside && !features.fork) return error(501, `runtime ${runtime.name} cannot fork a conversation; start a new one instead`);
         // Claude Code's print mode, and Codex's app-server (a live turn: `thread/fork` through an earlier turn).
         const traits = kindTraits(runtime.kind);
         if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
         const asked = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
         const held = turnOptions(req).held === true;
-        const permissionMode = opts.clipMode && (held || (await opts.callerApp?.(req))) ? opts.clipMode(agent.id, asked) : asked;
+        const permissionMode = aside ? "plan" : opts.clipMode && (held || (await opts.callerApp?.(req))) ? opts.clipMode(agent.id, asked) : asked;
         // ai-space's own turn that gets less than it asked for has to be able to ask the person.
-        const interactive = body.interactive === true || (held && permissionMode !== asked);
+        const interactive = body.interactive === true || !!command || aside || (held && permissionMode !== asked);
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
           return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
@@ -859,7 +878,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // (a delegation's result); a request from outside cannot carry any of them.
         const inProcess = turnOptions(req);
         const delegation = inProcess.delegation;
-        const minted = inProcess.noRunToken || body.delegated === true ? undefined : opts.runTokens?.mint(agent.id, { ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}), level: levelOfMode(permissionMode) });
+        const minted = inProcess.noRunToken || aside || body.delegated === true ? undefined : opts.runTokens?.mint(agent.id, { ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}), level: levelOfMode(permissionMode) });
         if (minted) env.SPACE_RUN_TOKEN = minted.token;
         // The Director's own prompt has its rules; the Fix Engineer and the page editor do their one job themselves.
         const children = !!minted && ![DIRECTOR_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id)
@@ -874,24 +893,25 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const sourceDir = agent.source ? await realDir(agent.source.dir) : undefined;
         const source = sourceDir !== agent.cwd ? sourceDir : undefined;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
-        const changes = cards.changesNote(agent.id, sessionId);
+        const changes = command || aside ? "" : cards.changesNote(agent.id, sessionId);
         let run;
         let current = fork ? undefined : sessionId;
         // Held code cannot be replaced, so an agent that installs its app's next version itself does not hold it.
         const release = agent.implicit || agent.source?.finish === "build" ? undefined : await opts.holdApp?.(agent.app);
         try {
-          conversations?.expect(fork ? null : conversation ?? null);
+          if (!aside) conversations?.expect(fork ? null : conversation ?? null);
           run = runs.start({
             agent: agent.id,
             runtime,
             model,
             ...(trigger ? { trigger } : {}),
-            ...(changes || stamp || anchor || attach ? { message } : {}),
+            ...(changes || stamp || anchor || attach || aside ? { message } : {}),
+            ...(aside ? { aside } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...toolRules(spaceCommands)] : [], ...(minted && !traits?.manifestTools ? { spaceCommands: [...spaceCommands, ...(delegates ? [DELEGATE_COMMAND] : [])] } : {}), ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env },
+            turn: { message: command ? message : [aside ? ASIDE_NOTE : "", anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(command ? { command } : {}), ...(aside ? { aside } : {}), ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...toolRules(spaceCommands)] : [], ...(minted && !traits?.manifestTools ? { spaceCommands: [...spaceCommands, ...(delegates ? [DELEGATE_COMMAND] : [])] } : {}), ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
             // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
-            onSession: (sid) => {
+            onSession: aside ? undefined : (sid) => {
               minted?.session(sid);
               const cwd = developer || agent.implicit ? agent.cwd : undefined;
               const now = current;
@@ -902,7 +922,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
               if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },
           });
-          if (developId !== undefined && (!fork || developFork)) opts.develop?.started(developId, run);
+          if (developId !== undefined && !aside && (!fork || developFork)) opts.develop?.started(developId, run);
           if (release) runs.subscribe(run.id, run.lastSeq, { onEvent() {}, onEnd: release });
           minted?.bind(run.id);
         } catch (e) {
@@ -912,10 +932,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           if (e instanceof RunClosedError) return error(503, e.message);
           throw e;
         } finally {
-          conversations?.expect(null);
+          if (!aside) conversations?.expect(null);
         }
         const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs, acknowledge: true })!;
-        const inConversation = conversations?.ofRun(run);
+        const inConversation = aside ? undefined : conversations?.ofRun(run);
         if (inConversation) res.headers.set("x-conversation-id", inConversation);
         return res;
       }),
