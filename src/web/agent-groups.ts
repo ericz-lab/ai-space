@@ -49,9 +49,9 @@ const HALF_LIFE = 7 * 86_400_000;
  * lately. One another agent started does not count. Those never used keep their order. `keep`
  * (the usual agent, the chosen one) are always among the first `top`.
  */
-export function byUse<T extends { key: string }>(groups: T[], talks: Pick<ConversationView, "agent" | "parentId" | "lastActiveAt">[], now: number, top: number, keep: string[]): T[] {
+export function byUse<T extends { key: string }>(groups: T[], talks: Pick<ConversationView, "agent" | "parentId" | "railParentId" | "lastActiveAt">[], now: number, top: number, keep: string[]): T[] {
   const use = new Map<string, number>();
-  for (const c of talks) if (c.parentId === null) use.set(c.agent, (use.get(c.agent) ?? 0) + 0.5 ** (Math.max(0, now - c.lastActiveAt) / HALF_LIFE));
+  for (const c of talks) if (c.parentId === null && !c.railParentId) use.set(c.agent, (use.get(c.agent) ?? 0) + 0.5 ** (Math.max(0, now - c.lastActiveAt) / HALF_LIFE));
   const order = [...groups].sort((a, b) => (use.get(b.key) ?? 0) - (use.get(a.key) ?? 0));
   const held = order.slice(top).filter((g) => keep.includes(g.key));
   if (!held.length) return order;
