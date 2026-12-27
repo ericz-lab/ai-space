@@ -156,6 +156,9 @@ test("a frame shows the person's own apps on this site or this machine, and noth
   // A peer's app on another domain, plain http inside https, and the other way round.
   expect(canFrame(own, "https://todo.other.net/", https)).toBe(false);
   expect(canFrame(own, "http://todo.example.com/", https)).toBe(false);
+  // The desktop client signs these in (client-frames.ts); a website added by its link stays out.
+  expect(canFrame(own, "https://todo.other.net/x", http, ["https://todo.other.net"])).toBe(true);
+  expect(canFrame({ manifestOnly: true }, "https://todo.other.net/", http, ["https://todo.other.net"])).toBe(false);
   expect(canFrame(own, "https://todo.example.com/", http)).toBe(false);
   // A website added by its link, an address that is no page, and the entry that signs in on the direct origin.
   expect(canFrame({ manifestOnly: true }, "https://todo.example.com/", https)).toBe(false);

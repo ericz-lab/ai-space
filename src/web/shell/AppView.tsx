@@ -20,7 +20,8 @@ import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
-import { canFrame, isPackage } from "./shell-rules.ts";
+import { useFraming } from "./client-frames.ts";
+import { isPackage } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 
 /** What a source app may ask the browser for from inside its frame; a package gets less (AppFrame.tsx). The browser asks in this page's name, so only the person's own apps are framed (`canFrame`). */
@@ -33,6 +34,7 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
   const { lang, t } = useLang();
   const { apps, loaded, appUrl, reload, openTab, putDraft, conversations } = useShell();
   const { scheme } = useAppearance();
+  const framing = useFraming();
   const frame = useRef<HTMLIFrameElement>(null);
   const lends = useRef<AppMic | null>(null);
   const bar = useAppBar(frame, true, lends);
@@ -111,11 +113,11 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
   if (!app) return loaded === false || (loaded === undefined && !apps.length) || (loaded && asked !== id) ? <Loading /> : <EmptyState title={t("shell.app.gone")} />;
 
   const title = localized(lang, app).title;
-  const framed = !!url && canFrame(app, url, location);
+  const how = framing(app, url), framed = how === "frame";
   const ownTab = (no?: NoFrame) => (
     <div className="sh-own-tab">
       <EntryIcon entry={appEntry(app, lang)} />
-      <p>{t(no && !no.blocked ? "shell.app.notNow" : "shell.app.ownTab", { name: title })}</p>
+      <p>{t(no && !no.blocked ? "shell.app.notNow" : how === "signIn" ? "shell.app.signIn" : "shell.app.ownTab", { name: title })}</p>
       <div className="sh-own-acts">
         {no && !no.blocked && (
           <button type="button" className="btn2" onClick={no.again}>
@@ -123,7 +125,7 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
           </button>
         )}
         <a className="btn2 primary" href={url} target="_blank" rel="noopener noreferrer">
-          {t("shell.app.open")}
+          {t(how === "signIn" ? "shell.app.signInGo" : "shell.app.open")}
         </a>
       </div>
     </div>
