@@ -23,6 +23,8 @@ test("accounts first, what is installed before what is not, the key always in si
   expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:settings", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
   expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:page", "codex:page", "dsh:none", "key:settings"]);
+  // Whether it is signed in cannot be told: it is offered as it is, not sent to sign in.
+  expect(keys(r("signed-out", [{ ...CLAUDE, installed: true }, { ...CODEX, ...OUT }]))).toEqual(["claude:settings", "codex:command", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
   expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:page", "codex:page", "key:settings"]);
 });
