@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { buildBarScript } from "../web/app-bar/build.ts";
-import { BAR_LIMITS, barFrameName, barResponse, barTheme, pageMessage, readPage, readShell, shellMessage, trustsParent } from "./app-bar.ts";
+import { BAR_LIMITS, barFrameName, barResponse, barTheme, pageMessage, readPage, readShell, SHELL_HEADER, shellMessage, trustsParent } from "./app-bar.ts";
 
 test("a page's controls read back as sent; what does not read is left out and long lists are cut", () => {
   const add = { id: "i1", kind: "button" as const, label: "Add", role: "main" as const };
@@ -43,6 +43,11 @@ test("the script names the one panel a package's page may answer, as an origin",
   const get = async (embedder: string | null) => (await barResponse(new Request("http://a/_space/bar.js"), script, embedder)).text();
   expect(await get("https://space.example.com/x\"")).toContain('"https://space.example.com"');
   expect(await get(null)).not.toContain("SPACE_BAR_EMBEDDER");
+  // A source app's page inside the desktop client: the shell the client names, and no word a page could not have sent as an origin.
+  const named = async (shell: string, embedder: string | null = null) => (await barResponse(new Request("http://a/_space/bar.js", { headers: { [SHELL_HEADER]: shell } }), script, embedder)).text();
+  expect(await named("http://127.0.0.1:8700")).toContain('"http://127.0.0.1:8700"');
+  expect(await named("https://panel.example.com", "https://space.example.com")).not.toContain("panel.example.com");
+  expect(await named('javascript:"x"')).toBe(await get(null));
   expect((await barResponse(new Request("http://a/_space/bar.js", { method: "POST" }), script, null)).status).toBe(405);
 });
 
