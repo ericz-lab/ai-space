@@ -20,7 +20,7 @@ import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./api.ts";
 import { type ConversationsOptions, ConversationService } from "./service.ts";
-import { ConversationStore } from "./store.ts";
+import { ConversationStore, titleOf } from "./store.ts";
 
 /** The conversation record over the real stores of the three kinds, their turns driven by the test. */
 
@@ -237,6 +237,10 @@ test("a delegate's conversation is titled by its brief, not by the header before
   s.delegations.create({ fromAgent: DIRECTOR_AGENT, fromSession: "boss", fromRun: null, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: 0 }, "修复登录页在手机上的布局\nand the rest");
   s.db.exec("UPDATE delegations SET to_session = 'sid'");
   expect(all(s.make())[0]!.title).toBe("修复登录页在手机上的布局");
+  // Nor by the label a brief starts with.
+  for (const brief of ["Goal: Make the tests faster\nWhere: app-src/notes", "**Goal:** Make the tests faster", "## Goal\nMake the tests faster", "目标：Make the tests faster"]) expect(titleOf(`〔Delegation #2 · from space/assistant〕\n${brief}`)).toBe("Make the tests faster");
+  expect(titleOf("Goals for next year")).toBe("Goals for next year");
+  expect(titleOf("Goal:")).toBe("Goal:");
 });
 
 test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {

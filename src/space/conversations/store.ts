@@ -46,8 +46,13 @@ CREATE TABLE IF NOT EXISTS conversation_peers (
 export type StoredState = "running" | "idle" | "done" | "failed";
 export const endedState = (status: RunStatus): StoredState => (status === "running" ? "running" : status === "done" ? "done" : status === "stopped" ? "idle" : "failed");
 
-/** A chat's title from its first message, without the header line ai-space puts before a delegate's or an order's (`〔Delegation #3 · from the Director〕`). */
-export const titleOf = (message: string): string => titleFrom(message.replace(/^(?:\s*〔[^〕\n]*〕)+/, "")) || titleFrom(message);
+/** The header lines ai-space puts before a delegate's or an order's message (`〔Delegation #3 · from the Director〕`). */
+const HEADER = /^(?:\s*〔[^〕\n]*〕)+/;
+/** The label a brief starts with, as its author was told to write one (orders/prompt.ts): `Goal: …`, `**Goal**: …`, or a heading. */
+const GOAL = /^\s*(?:#+\s*|\*\*)?(?:goal|目标)(?:\*\*)?\s*(?:[:：]|\n)(?:\*\*)?\s*/i;
+
+/** A chat's title from its first message, without the header and the label before what it is about. */
+export const titleOf = (message: string): string => titleFrom(message.replace(HEADER, "").replace(GOAL, "")) || titleFrom(message);
 
 export type ConversationRow = {
   id: string;
