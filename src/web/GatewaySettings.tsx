@@ -56,7 +56,7 @@ export default function GatewaySettings({ onModels }: { onModels?: () => void })
       load();
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setError((e as { code?: string }).code === "key-refused" ? t("gateway.keyNotSaved") : (e as Error).message);
       return false;
     } finally {
       setBusy(false);

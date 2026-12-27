@@ -198,6 +198,24 @@ describe("providers from the page", () => {
     expect(await Bun.file(join(home, ".env")).text()).not.toContain(KEY);
   });
 
+  test("a key the provider refuses is not saved, and the one that worked stays; one that cannot be tried is saved", async () => {
+    const v = vendor();
+    const { call, env } = await setup();
+    const typo = "sk-fake-typo-key-0000-oops";
+    const added = await call("POST", "/api/model/gateway/providers", { name: "ds", preset: "deepseek", messages: v.url, key: typo, models: ["chat-a"] });
+    expect(added.status).toBe(400);
+    expect(added.json).toMatchObject({ ok: false, code: "key-refused", error: expect.stringContaining("HTTP 401") });
+    expect(added.text).not.toContain(typo);
+    expect(env.SPACE_GATEWAY_DS_KEY).toBeUndefined();
+    expect(await Bun.file(join(home, "gateway.yaml")).exists()).toBe(false);
+
+    expect((await call("POST", "/api/model/gateway/providers", { name: "ds", preset: "deepseek", messages: v.url, key: KEY, models: ["chat-a"] })).status).toBe(200);
+    expect((await call("PUT", "/api/model/gateway/providers/ds/key", { key: typo })).json).toMatchObject({ ok: false, code: "key-refused" });
+    expect(env.SPACE_GATEWAY_DS_KEY).toBe(KEY);
+    // Nothing listens there: that says nothing of the key.
+    expect((await call("POST", "/api/model/gateway/providers", { name: "away", messages: "http://127.0.0.1:1", key: typo, models: ["x"] })).status).toBe(200);
+  });
+
   test("edit, turn off, groups, tiers and remove: the hand-written comments stay; removing clears what named it and deletes only the page's key", async () => {
     const v = vendor();
     const { call, env, gateway } = await setup({ env: { MINE_KEY: KEY2 } });

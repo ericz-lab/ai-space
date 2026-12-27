@@ -15,7 +15,7 @@ import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, G
 import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
-import { VENDORS, customList, fetchModelList, presetList, redact, testProvider } from "./vendors.ts";
+import { VENDORS, customList, fetchModelList, presetList, redact, refusesKey, testProvider } from "./vendors.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
@@ -324,6 +324,9 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       variable = pageKeyVar(name);
       const state = await keyState(variable);
       if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there, or remove it, then add the key here` }, 409);
+      const base = preset ? GATEWAY_PRESETS[preset] : undefined;
+      const no = await refusedKey({ messages: str(body.messages) || base?.messages, openai: str(body.openai) || base?.openai, auth: (auth as GatewayAuth | undefined) ?? base?.auth ?? "bearer" }, key, list[0] ?? (preset ? VENDORS[preset]?.defaults[0] : undefined));
+      if (no) return no;
       setKey(variable, key);
       wrote = true;
     }
@@ -392,6 +395,16 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return json({ ok: true, provider: name });
   }
 
+  /**
+   * A typed key is tried before it is saved: one the provider refuses (401) is not, so a slip while pasting is
+   * said at once and a key that works stays. A provider that cannot be reached says nothing of the key.
+   */
+  async function refusedKey(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string, model: string | undefined): Promise<Response | undefined> {
+    const results = await testProvider({ messages: p.messages?.replace(/\/+$/, ""), openai: p.openai?.replace(/\/+$/, ""), auth: p.auth }, key, model, doFetch, Date.now, 10_000);
+    const no = results.find(refusesKey);
+    return no && json({ ok: false, code: "key-refused", error: `the provider refused this key, so it was not saved: ${redact(no.error ?? "HTTP 401", key)}` }, 400);
+  }
+
   async function replaceKey(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
     const body = await bodyFields(req);
@@ -404,6 +417,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const variable = p.apiKeyEnv ?? pageKeyVar(name);
     const state = await keyState(variable);
     if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there` }, 409);
+    const no = await refusedKey(p, key, p.models[0]);
+    if (no) return no;
     const before = o.env[variable];
     setKey(variable, key);
     try {
@@ -494,7 +509,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const key = p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
     const model = (typeof body.model === "string" && GATEWAY_MODEL_PATTERN.test(body.model) ? body.model : undefined) ?? p.models[0];
     const results = await testProvider(p, key, model, doFetch);
-    if (results.some((r) => !r.ok && (r.status === 401 || r.error?.startsWith("HTTP 401")))) o.gateway.keySaid(name, "refused");
+    if (results.some(refusesKey)) o.gateway.keySaid(name, "refused");
     else if (results.some((r) => r.ok)) o.gateway.keySaid(name, "taken");
     return json({ ok: true, provider: name, results: results.map((r) => ({ ...r, ...(r.error ? { error: redact(r.error, key) } : {}) })) });
   }
