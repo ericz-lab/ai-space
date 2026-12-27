@@ -79,8 +79,14 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
     if (!open) return (setWhole(false), setQ(""));
     const measure = () => {
       const r = trigger.current?.getBoundingClientRect();
+      if (!r) return;
+      // The page or the pane it is in cuts it off, and ends under a phone's status bar and over its home indicator.
+      const frame = trigger.current?.closest(".sh-main, .sh-pane");
+      const box = frame?.getBoundingClientRect(), pad = frame && getComputedStyle(frame);
+      const top = box && pad ? box.top + Number.parseFloat(pad.paddingTop) * pageZoom() : 0;
+      const bottom = box && pad ? box.bottom - Number.parseFloat(pad.paddingBottom) * pageZoom() : innerHeight;
       const gap = 12;
-      if (r) setRoom(menuRoom(r.top / pageZoom() - gap, (innerHeight - r.bottom) / pageZoom() - gap, !!up));
+      setRoom(menuRoom((r.top - top) / pageZoom() - gap, (bottom - r.bottom) / pageZoom() - gap, !!up));
     };
     measure();
     addEventListener("resize", measure);
