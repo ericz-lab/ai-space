@@ -334,14 +334,13 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
           <div className="tk-col" ref={col}>
             {history === null && <Loading />}
             {talk.error && !all.length && !talk.running && <p className="tk-note" role="alert">{t("talk.noHistory", { error: talk.error })}</p>}
-            {laid.map((l, i) => (
+            {[...laid, ...(now ? [now] : [])].map((l, i, shown) => (
               <div key={l.turn.id} className="tk-row">
-                {markers.get(l.turn.id)?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === l.turn.uuid} />)}
-                {row(l, !live && i === laid.length - 1)}
+                {(markers.get(l.turn.id) ?? (l === now ? markers.get("end") : undefined))?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === l.turn.uuid} />)}
+                {row(l, i === shown.length - 1)}
               </div>
             ))}
-            {markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
-            {now && row(now, true)}
+            {!now && markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
             {after}
           </div>
         </div>

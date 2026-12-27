@@ -7,6 +7,7 @@ import type { HistoryMessage } from "../develop/develop-api.ts";
 import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
+import type { SeenTurn } from "./talk-state.ts";
 
 /**
  * How the shell draws a conversation's turns (docs/unified-shell.md#the-shell): the work behind one
@@ -132,18 +133,35 @@ export const cleanFor = (agent: string) => (agent === "space/director" ? liveWor
 export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
 
 /**
- * The transcript with the turns seen here to their end: a turn it holds takes what only the stream
- * said (time, tokens, cost, the cards' token, pictures, the error); one it does not hold yet, or
- * never will (a runtime without a transcript), is kept after it.
+ * Where the turn that runs begins in a transcript read while it ran, or its length when it is not in it
+ * yet; `from`: the turns known to be before it, for the same words may have been said earlier.
  */
-export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
-  // From the newest back, for the same words may be said twice; an answer that differs is another turn's.
+export function startOfRun(turns: DevTurn[], message: string | null, from: number): number {
+  const own = (message ?? "").trim();
+  if (!own) return turns.length;
+  const at = turns.findLastIndex((t, i) => i >= from && !!t.person?.includes(own));
+  return at < 0 ? turns.length : at;
+}
+
+/**
+ * The transcript with the turns seen here to their end: a turn it holds takes what only the stream
+ * said (time, tokens, cost, the cards' token, pictures, the error) and the id it was drawn under, so
+ * it stays the same turn on the page; one it does not hold yet, or never will (a runtime without a
+ * transcript), is kept after it. One whose place is known (`at`) is the turn there whatever it says:
+ * a transcript read while the turn ran holds a part of it.
+ */
+export function withEnded(history: DevTurn[], ended: SeenTurn[]): DevTurn[] {
+  // From the newest back, for the same words may be said twice; without a place, an answer that differs is another turn's.
   const at = new Map<DevTurn, number>();
   let before = history.length;
   for (const e of ended.toReversed()) {
     const own = e.person?.trim();
     const closing = closingText(e);
-    const found = history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
+    const from = e.at;
+    const begun = (t: DevTurn | undefined) => !!t && (own ? !!t.person?.includes(own) : t.person === null);
+    const found = from !== undefined
+      ? from < before && begun(history[from]) ? from : history.findLastIndex((t, i) => i > from && i < before && begun(t))
+      : history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
     if (found < 0) continue;
     at.set(e, found);
     before = found;
@@ -152,10 +170,10 @@ export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
   const out: DevTurn[] = [];
   let next = 0;
   let waiting: DevTurn[] = [];
-  for (const [n, e] of ended.entries()) {
+  for (const e of ended) {
     const found = at.get(e);
     if (found === undefined) {
-      waiting.push({ ...e, id: `${e.id}:seen${n}` });
+      waiting.push(e);
       continue;
     }
     // One the transcript lacks stands where it was seen: before the next one it has.
@@ -193,8 +211,9 @@ export function splitAtRuns(history: DevTurn[], said: string[]): DevTurn[] {
 /** A turn of the transcript with what only the stream said of it. */
 const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...t,
+  id: e.id,
   // Read as the turn ends, a transcript may still lack its last steps; some never name a call.
-  ...(e.steps.length > t.steps.length ? { steps: e.steps } : {}),
+  ...(e.steps.length >= t.steps.length ? { steps: e.steps } : {}),
   ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
   ...(t.startedAt === undefined && e.startedAt !== undefined ? { startedAt: e.startedAt, ...(e.endedAt !== undefined ? { endedAt: e.endedAt } : {}) } : {}),
   ...(e.usage ? { usage: e.usage } : {}),

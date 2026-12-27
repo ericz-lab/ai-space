@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, bareCommand, deniedTools, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, bareCommand, deniedTools, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -83,14 +83,30 @@ describe("the transcript with the turns seen here to their end", () => {
     const seen = turn("go", [tool("Bash", { command: "ls" }), text("ok")], { durationMs: 900, costUsd: 0.1 });
     const [t, ...rest] = withEnded([turn("go", [text("ok")], { id: "h" })], [seen]);
     expect(rest).toEqual([]);
-    expect(t).toMatchObject({ id: "h", durationMs: 900, costUsd: 0.1 });
+    expect(t).toMatchObject({ id: seen.id, durationMs: 900, costUsd: 0.1 });
     expect(t!.steps).toHaveLength(2);
   });
 
   test("the same words said twice keep their own ends", () => {
     const history = [turn("wait", [text("heard")], { id: "h1" }), turn("wait", [], { id: "h2" })];
-    const out = withEnded(history, [turn("wait", [text("heard")]), turn("wait", [], { end: "interrupted" })]);
-    expect(out.map((t) => [t.id, t.end])).toEqual([["h1", "done"], ["h2", "interrupted"]]);
+    const out = withEnded(history, [turn("wait", [text("heard")], { id: "r1" }), turn("wait", [], { id: "r2", end: "interrupted" })]);
+    expect(out.map((t) => [t.id, t.end])).toEqual([["r1", "done"], ["r2", "interrupted"]]);
+  });
+
+  test("a transcript read while the turn ran holds a part of it: still one turn", () => {
+    const seen = turn("go", [tool("Bash", { command: "a" }), text("Half."), tool("Bash", { command: "b" }), text("All done.")], { id: "run:1" });
+    const partly = [turn("go", [text("Yes?")], { id: "h0" }), turn("go", [tool("Bash", { command: "a" }), text("Half.")], { id: "h1" })];
+    const out = withEnded(partly, [{ ...seen, at: 1 }]);
+    expect(out.map((t) => [t.id, t.steps.length])).toEqual([["h0", 1], ["run:1", 4]]);
+    // Not in the transcript yet: after what is, not in the place of the older one with the same words.
+    expect(withEnded(partly.slice(0, 1), [{ ...seen, at: 1 }]).map((t) => t.id)).toEqual(["h0", "run:1"]);
+  });
+
+  test("the running turn is cut from the transcript at its own message, not at an older one with the same words", () => {
+    const history = [turn("go on", [text("1")]), turn("other", [text("2")]), turn("go on", [text("3")])];
+    expect(startOfRun(history, "go on", 0)).toBe(2);
+    expect(startOfRun(history.slice(0, 2), "go on", 2)).toBe(2);
+    expect(startOfRun(history, "", 0)).toBe(3);
   });
 
   test("one the transcript never gets is kept where it was seen", () => {
