@@ -278,7 +278,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
               // A person's own puts its words into the box, for them to go on with; it sends nothing.
-              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.${s}`)}</button>,
+              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.begin.${s}`)}</button>,
             )}
           </nav>
         )}

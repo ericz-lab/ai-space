@@ -82,12 +82,14 @@ export default function StartPlace({ read, reload, machines, agents, machine, pr
   };
   const away = machines.some((m) => m.name === machine && !m.online);
   if (fixed && !machines.length) return null;
+  // With none to choose there is nothing to be without.
+  const none = t(read.projects && !listed.length ? "talk.openFolder" : "talk.noProject");
   return (
     <div className="tk-place">
       {!fixed && (
         <TalkMenu
-          label={`${t("talk.project")}: ${project?.name ?? t("talk.noProject")}`}
-          button={<><Glyph name="folder" size={14} /><span>{project?.name ?? t("talk.noProject")}</span><Glyph name="chevron" size={10} /></>}
+          label={`${t("talk.project")}: ${project?.name ?? none}`}
+          button={<><Glyph name="folder" size={14} /><span>{project?.name ?? none}</span><Glyph name="chevron" size={10} /></>}
           items={items}
           first={FIRST + 1}
           tail={tail}
