@@ -176,6 +176,7 @@ Both front ends are in one bundle. The shell draws most of the old windows insid
 
 `src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
 
+- Long links and inline code wrap within the conversation. Wide code blocks and tables scroll sideways inside their own boundaries.
 - **A turn at rest** is the person's words, one line for the work ("Read 3 files, ran a command, 48s", which opens into the steps), and the closing words. What must be seen stands below the line in the order it came: a thing shown, a child, a request.
 - **`[[show kind:id]]`** on a line of a tool's output, or of the agent's words, is drawn there; over the conversation, once, in the newest turn that names it.
 - **A child** is one block: who works on it, how it stands, and what it asks, which is answered on the child's own run. A child no step names stands under the turn it began in. Opened beside, its tab carries the agent's name, and its menu is in the pane's head.

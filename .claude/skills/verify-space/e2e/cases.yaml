@@ -367,6 +367,17 @@ cases:
       - gone: ".gw-add"
 
   # --- The shell ----------------------------------------------------------------------------
+  - id: shell-phone-long-link
+    title: A long link in a reply stays inside the phone transcript
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "Read https://example.com/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz" }
+      - press: Enter
+      - see: .tk-answer a
+      - js: document.querySelector(".tk-scroll").scrollWidth <= document.querySelector(".tk-scroll").clientWidth
+
   - id: shell-start-talk
     title: A first message at the start gets an address of its own and its answer, and stays after a reload
     tags: [shell, smoke]
