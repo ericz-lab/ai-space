@@ -12,10 +12,11 @@
  * sign-in (builtin auth) is the panel's card, inside the frame.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { hostOf, isLoopback } from "../../core/url.ts";
+import { hostOf } from "../../core/url.ts";
 import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Connection, SpaceStatus } from "../../shared/state.ts";
 import { ago, space, useShell } from "./bridge.ts";
+import { ownLine, startOwn, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
 export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void }) {
   const { s } = useShell();
@@ -65,13 +66,17 @@ function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus })
   const { w } = useShell();
   const browser = () => void space.invoke("shell.openExternal", conn.url);
   const retry = () => void space.invoke("space.reload");
+  const own = useOwnDown(conn, status.kind === "unreachable");
   if (status.kind === "unreachable" && status.lastKnownAt) {
+    const mine = own && ownLine(w, own);
     return (
       <div className="dk-banner" role="status">
-        <span>{w.t("lastKnownBanner", { name: conn.name, when: ago(w.lang, status.lastKnownAt) })}</span>
-        <button className="btn2" onClick={retry}>
-          {w.t("retry")}
-        </button>
+        <span>{mine ? mine.say : w.t("lastKnownBanner", { name: conn.name, when: ago(w.lang, status.lastKnownAt) })}</span>
+        {(!mine || mine.start) && (
+          <button className="btn2" onClick={mine ? startOwn : retry}>
+            {w.t(mine ? "localStart" : "retry")}
+          </button>
+        )}
       </div>
     );
   }
@@ -87,15 +92,7 @@ function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus })
       </Card>
     );
   }
-  if (status.kind === "unreachable") {
-    return (
-      <Card title={w.t("unreachableTitle")} body={status.detail} hint={isLoopback(hostOf(conn.url)) ? w.t("unreachableLocalHint") : undefined}>
-        <button className="btn2 primary" onClick={retry}>
-          {w.t("tryAgain")}
-        </button>
-      </Card>
-    );
-  }
+  if (status.kind === "unreachable") return <UnreachableCard conn={conn} detail={status.detail} own={own} />;
   if (status.kind === "incompatible") {
     return (
       <Card title={w.t("incompatibleTitle")} body={status.detail}>
@@ -112,13 +109,14 @@ function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus })
 }
 
 /** The panel's own dialog (src/web/styles.css `.overlay` and `.modal`), held inside the window's body. */
-export function Card({ title, body, hint, children }: { title: string; body?: string; hint?: string | undefined; children?: React.ReactNode }) {
+export function Card({ title, body, hint, more, children }: { title: string; body?: string; hint?: string | undefined; /** Between the words and the buttons. */ more?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="overlay dk-overlay">
       <div className="modal dk-card" role="alertdialog" aria-label={title}>
         <h3>{title}</h3>
         {body && <p className="dk-card-body">{body}</p>}
         {hint && <p className="form-hint">{hint}</p>}
+        {more}
         {children && <div className="actions">{children}</div>}
       </div>
     </div>

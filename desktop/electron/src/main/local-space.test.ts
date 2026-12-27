@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
-import { localControls } from "../shared/local-space.ts";
+import { isOwnSpace, localControls, LOCAL_LOADING, ownDown, startByHand } from "../shared/local-space.ts";
 import { LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
@@ -430,6 +430,40 @@ posix("starting a managed Server", () => {
     } finally {
       fake?.stop();
     }
+  });
+});
+
+describe("a saved Space that cannot be reached", () => {
+  const v = { kind: "managed" as const, running: false, port: 8700, update: { state: "current" as const } };
+  const url = "http://127.0.0.1:8700/";
+
+  test("this computer's own, managed and stopped, can be started; while it is, and when it failed, that is said", () => {
+    expect(ownDown(url, v)).toEqual({ state: "stopped" });
+    expect(ownDown("http://localhost:8700/", v)).toEqual({ state: "stopped" });
+    expect(ownDown(url, { ...v, action: "start" })).toEqual({ state: "starting" });
+    expect(ownDown(url, { ...v, update: { state: "updating", version: "1.1.0" } })).toEqual({ state: "updating", version: "1.1.0" });
+    expect(ownDown(url, { ...v, error: "bootstrap failed: 5", failed: "start" })).toEqual({ state: "stopped", error: "bootstrap failed: 5" });
+    // Another action's error is not why it does not run.
+    expect(ownDown(url, { ...v, error: "x", failed: "uninstall" })).toEqual({ state: "stopped" });
+    expect(startByHand(url, v)).toBe(false);
+  });
+
+  test("any other: a Space elsewhere has no hint, one here the client does not manage names the command", () => {
+    expect(ownDown("https://space.example.com/", v)).toBeUndefined();
+    expect(startByHand("https://space.example.com/", v)).toBe(false);
+    // Another port of this computer (a tunnel, a second Server).
+    expect(isOwnSpace("http://127.0.0.1:8701/", 8700)).toBe(false);
+    expect(ownDown("http://127.0.0.1:8701/", v)).toBeUndefined();
+    expect(startByHand("http://127.0.0.1:8701/", v)).toBe(true);
+    for (const kind of ["source", "unknown", "foreign", "none"] as const) {
+      expect(ownDown(url, { ...v, kind })).toBeUndefined();
+      expect(startByHand(url, { ...v, kind })).toBe(true);
+    }
+    // It runs, but the client cannot reach it: starting it would not help.
+    expect(ownDown(url, { ...v, running: true })).toBeUndefined();
+    // Not looked at yet: nothing is claimed.
+    expect(ownDown(url, LOCAL_LOADING)).toBeUndefined();
+    expect(startByHand(url, LOCAL_LOADING)).toBe(false);
   });
 });
 

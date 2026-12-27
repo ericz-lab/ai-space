@@ -5,13 +5,14 @@
  * here instead (the view is taken away), with Try Again and Open in Browser.
  */
 import { type ReactNode, useEffect, useRef } from "react";
-import { hostOf, isLoopback, sameOrigin } from "../../core/url.ts";
+import { hostOf, sameOrigin } from "../../core/url.ts";
 import type { LoadProblem } from "../../shared/app-view.ts";
 import type { Key } from "../../shared/i18n.ts";
 import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
 import { useFrozenView } from "./frozen-tab.ts";
+import { ownLine, startOwn, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
 const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
@@ -63,26 +64,25 @@ export function ShellHost() {
   const { s, w } = useShell();
   const conn = s.connections.find((c) => c.id === s.selected);
   const tab = s.shell;
+  const status = conn && s.status[conn.id];
+  const failed = tab?.problem === "offline" || (tab?.problem === "error" && status?.kind === "unreachable");
+  const own = useOwnDown(conn, failed || status?.kind === "unreachable");
   if (!conn || !tab) return null;
-  const status = s.status[conn.id];
+  const mine = own && ownLine(w, own);
   const name = conn.name;
   const away = !tab.problem && /^https?:/.test(tab.url) && !sameOrigin(tab.url, conn.url);
   const line = away
     ? { say: `${w.t("signingIn", { name })} · ${hostOf(tab.url)}` }
     : tab.problem
       ? null
-      : status?.kind === "unreachable"
-        ? { say: w.t("outOfReach", { name }), act: w.t("retry"), run: () => void space.invoke("space.look") }
-        : status?.kind === "signin" && status.via === "access"
-          ? { say: w.t("signedOutOf", { name }), act: w.t("signIn"), run: () => void space.invoke("space.signIn") }
-          : null;
-  const unreachable = (tab.problem === "offline" || (tab.problem === "error" && status?.kind === "unreachable")) && (
-    <Card title={w.t("unreachableTitle")} body={status?.kind === "unreachable" ? status.detail : conn.url} hint={isLoopback(hostOf(conn.url)) ? w.t("unreachableLocalHint") : undefined}>
-      <button className="btn2 primary" onClick={() => void space.invoke("space.reload")}>
-        {w.t("tryAgain")}
-      </button>
-    </Card>
-  );
+      : mine
+        ? { say: mine.say, ...(mine.start ? { act: w.t("localStart"), run: startOwn } : {}) }
+        : status?.kind === "unreachable"
+          ? { say: w.t("outOfReach", { name }), act: w.t("retry"), run: () => void space.invoke("space.look") }
+          : status?.kind === "signin" && status.via === "access"
+            ? { say: w.t("signedOutOf", { name }), act: w.t("signIn"), run: () => void space.invoke("space.signIn") }
+            : null;
+  const unreachable = failed && <UnreachableCard conn={conn} detail={status?.kind === "unreachable" ? status.detail : conn.url} own={own} />;
   return (
     <div className="dk-signin">
       {line && (

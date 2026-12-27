@@ -4,6 +4,7 @@
  * without Electron.
  */
 import type { LocalKind } from "../core/first-launch.ts";
+import { hostOf, isLoopback, parseUrl } from "../core/url.ts";
 
 export type LocalUpdate =
   /** Nothing newer in the client, or not the client's to upgrade. */
@@ -32,8 +33,9 @@ export type LocalSpaceView = {
   update: LocalUpdate;
   /** A start, stop, restart or uninstall under way. */
   action?: "start" | "stop" | "restart" | "uninstall";
-  /** The last action's error. */
+  /** The last action's error, and which action it was. */
   error?: string;
+  failed?: "start" | "stop" | "restart" | "uninstall";
 };
 
 export const LOCAL_LOADING: LocalSpaceView = { loading: true, kind: "none", running: false, update: { state: "current" } };
@@ -56,4 +58,29 @@ export function localTrayLine(v: LocalSpaceView | undefined): { status: "running
   if (!v || v.loading || v.kind === "none") return undefined;
   if (v.update.state === "updating") return { status: "updating", start: false };
   return { status: v.running ? "running" : "stopped", start: localControls(v).start };
+}
+
+/** Whether a saved Space's address is the one this computer's own Server listens on. */
+export function isOwnSpace(url: string, port: number | undefined): boolean {
+  return port !== undefined && isLoopback(hostOf(url)) && parseUrl(url)?.port === port;
+}
+
+/** Why this computer's own Space, managed by the client, does not answer: what the window says of it, with Start. */
+export type OwnDown = { state: "stopped"; error?: string } | { state: "starting" } | { state: "updating"; version: string };
+
+/**
+ * A saved Space that cannot be reached, when it is the client's own Server here and is not running;
+ * undefined for any other (one elsewhere, one the client does not manage, one that runs).
+ */
+export function ownDown(url: string, v: LocalSpaceView | undefined): OwnDown | undefined {
+  if (!v || v.loading || v.kind !== "managed" || !isOwnSpace(url, v.port)) return undefined;
+  if (v.update.state === "updating") return { state: "updating", version: v.update.version };
+  if (v.action === "start" || v.action === "restart") return { state: "starting" };
+  if (v.running || v.action) return undefined;
+  return { state: "stopped", ...(v.error && (v.failed === "start" || v.failed === "restart") ? { error: v.error } : {}) };
+}
+
+/** A Space on this computer that is not the client's to start: the person starts it with the `space` command. */
+export function startByHand(url: string, v: LocalSpaceView | undefined): boolean {
+  return isLoopback(hostOf(url)) && !v?.loading && !(v?.kind === "managed" && isOwnSpace(url, v.port));
 }
