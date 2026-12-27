@@ -541,8 +541,8 @@ unit, through `space service info --json`, and the port it names (else `SPACE_PO
 | Nothing, and this copy carries no usable Server | The page says so; its button opens the form for another computer's Space |
 | A stopped Server from a source checkout (`source`), or one the client cannot tell (`unknown`) | Nothing is installed or started; the page says why, names the unit's directory, and has **Check Again** (looks, connects or starts, never installs) |
 
-- **A Space on another computer.** Every page that waits for the person has the link "Already using AI
-  Space on another computer? Connect to it", also after a failure. The address is checked before it is
+- **A Space on another computer.** Every page has the link "Already using AI Space on another computer?
+  Connect to it", also while the client looks, starts or installs, and after a failure. The address is checked before it is
   saved. It must be an ai-space, or a Space behind an access layer's sign-in.
 - **A failure** (the installer, or the Server's start) keeps the page, with Try Again and, under Show
   Details, the installer's code and last lines.
@@ -629,6 +629,8 @@ Get Started ([above](#connections-and-the-first-launch)) on a `none` computer:
 What changes this computer's Space (install, start, stop, restart, upgrade, uninstall) runs one after
 the other: at a launch the first launch may start a stopped Server that the upgrade below is about to
 replace, and then waits for it and finds it running. A Server that answers already is not started again.
+A `space` command that does not end is given up on: after 90 s for a start, after 7 minutes for a stop, a
+restart or an uninstall, which let the Server finish its work first (up to 360 s).
 
 ### The install progress bar
 

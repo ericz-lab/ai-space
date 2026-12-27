@@ -116,7 +116,14 @@ export async function probe(url: string): Promise<{ status: number; body: string
   return { status: r.status, body: await r.text() };
 }
 
-/** Runs a program with node's child_process: no shell, its output split into lines. */
+/**
+ * How long a `space` verb gets. A stop drains the Server's work first, up to 360 s (deploy/ai-space.service
+ * `TimeoutStopSec`), and a restart cut off between its stop and its start would leave the Server down.
+ */
+const START_LIMIT_MS = 90_000;
+const STOP_LIMIT_MS = 7 * 60_000;
+
+/** Runs a program with node's child_process: no shell, its output split into lines. Past `timeoutMs` it is ended and not waited for: what it started may hold its pipes open. */
 export const execProgram: Exec = (argv, o) =>
   new Promise((resolve) => {
     const [cmd, ...args] = argv;
@@ -129,7 +136,13 @@ export const execProgram: Exec = (argv, o) =>
     } catch (e) {
       return resolve({ code: -1, stdout: "", stderr: (e as Error).message });
     }
-    const timer = o.timeoutMs ? setTimeout(() => child.kill(), o.timeoutMs) : undefined;
+    const timer = o.timeoutMs
+      ? setTimeout(() => {
+          child.kill();
+          setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+          resolve({ code: -1, stdout, stderr: `${stderr}\nno end after ${Math.round(o.timeoutMs! / 1000)} s` });
+        }, o.timeoutMs)
+      : undefined;
     // Each pipe keeps its own unfinished line, so a line half written on one is never joined to
     // what the other sends meanwhile. Between the two, lines come in the order they arrive: two pipes
     // have no common order, and arrival is the nearest to the order they were written in.
@@ -440,7 +453,7 @@ export class LocalSpace {
     if (st.kind !== "managed" || !st.info?.prefix) return { ok: false, error: `this computer's Space is ${st.kind}: the client does not manage it` };
     if (enough?.(st)) return { ok: true, state: st };
     const current = join(st.info.prefix, "current");
-    const r = await this.exec(this.space(current, args), { cwd: current, env: this.childEnv({ SPACE_HOME: st.info.workspace }) });
+    const r = await this.exec(this.space(current, args), { cwd: current, env: this.childEnv({ SPACE_HOME: st.info.workspace }), timeoutMs: args[1] === "start" ? START_LIMIT_MS : STOP_LIMIT_MS });
     if (r.code !== 0) {
       const tail = outputTail(`${r.stdout}\n${r.stderr}`.split(/\r?\n/), 8);
       return { ok: false, error: tail.at(-1) ?? `space ${args.join(" ")} exited ${r.code}`, tail };

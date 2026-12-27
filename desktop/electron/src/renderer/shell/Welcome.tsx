@@ -2,7 +2,7 @@
  * The first launch (no saved Space, src/main/first-launch.ts). The client looks at this computer
  * first and opens the Space it finds, so this page asks nothing it can find out: while that goes on
  * it says what happens; with no Space here it has one button, which installs the one the client
- * carries. A link opens the form for a Space on another computer, by its address (checked before it
+ * carries. On every page, also while something is under way, a link opens the form for a Space on another computer, by its address (checked before it
  * is saved). What each state shows is `welcomeScreen` (src/shared/welcome.ts).
  */
 import { type FormEvent, type ReactNode, useState } from "react";
@@ -42,7 +42,6 @@ export function Welcome() {
           {w.t("getStarted")}
         </button>
         <p className="dk-welcome-note">{w.t(scr.note)}</p>
-        {other}
       </>
     );
   } else if (scr.kind === "blocked") {
@@ -56,12 +55,9 @@ export function Welcome() {
             {w.t("connectOther")}
           </button>
         ) : (
-          <>
-            <button className="btn2 primary dk-start" onClick={() => void space.invoke("firstLaunch.again")}>
-              {w.t("checkAgain")}
-            </button>
-            {other}
-          </>
+          <button className="btn2 primary dk-start" onClick={() => void space.invoke("firstLaunch.again")}>
+            {w.t("checkAgain")}
+          </button>
         )}
       </>
     );
@@ -79,7 +75,6 @@ export function Welcome() {
             <pre className="dk-tail">{lines.join("\n")}</pre>
           </details>
         )}
-        {other}
       </>
     );
   }
@@ -96,6 +91,7 @@ export function Welcome() {
         <h2>{w.t(title)}</h2>
         {sub && <p className="dk-welcome-sub">{w.t(sub)}</p>}
         {body}
+        {!remote && !(scr.kind === "blocked" && scr.act === "remote") && other}
       </div>
     </div>
   );

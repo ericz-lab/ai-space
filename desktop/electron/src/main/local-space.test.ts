@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
 import { isOwnSpace, localControls, LOCAL_LOADING, ownDown, startByHand } from "../shared/local-space.ts";
-import { LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
+import { execProgram, LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
 const posix = describe.skipIf(process.platform === "win32");
@@ -411,6 +411,26 @@ posix("starting a managed Server", () => {
     } finally {
       fake.stop();
     }
+  });
+
+  test("a command that does not end is given up on, even when what it started keeps its output open", async () => {
+    const began = Date.now();
+    const r = await execProgram(["/bin/sh", "-c", "echo begun; sleep 6 & wait"], { env: process.env, timeoutMs: 300 });
+    expect(r).toMatchObject({ code: -1, stdout: "begun\n", stderr: expect.stringContaining("no end after") });
+    expect(Date.now() - began).toBeLessThan(5000);
+    // Every verb that changes the Server has a limit, and one that stops it outlasts its drain (360 s).
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    const limits: Record<string, number | undefined> = {};
+    const ls = local(w, { exec: (argv, o) => ((limits[argv.slice(2).join(" ")] = o.timeoutMs), argv.includes("info") || argv[0] === "tar" ? execProgram(argv, o) : Promise.resolve({ code: -1, stdout: "", stderr: "no end after 90 s" })) });
+    expect(await ls.start()).toMatchObject({ ok: false, error: "no end after 90 s" });
+    await ls.stop();
+    await ls.restart();
+    await ls.uninstall();
+    expect(limits["service start --json"]).toBeGreaterThan(0);
+    for (const verb of ["service stop --json", "service restart --json", "uninstall --yes --json"]) expect(limits[verb]).toBeGreaterThan(360_000);
   });
 
   test("a start asked for while an upgrade installs waits for it, and finds it running", async () => {
