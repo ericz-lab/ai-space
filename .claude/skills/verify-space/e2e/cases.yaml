@@ -522,6 +522,27 @@ cases:
       - text: "echo: first"
       - js: document.querySelector("main textarea").value === "second"
 
+  - id: shell-refused-send
+    title: A message the server refuses comes back into the box, at the start and in a conversation
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 503, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
+      - type: { into: main textarea, text: "keep these words" }
+      - press: Enter
+      - js: document.querySelector("main textarea")?.value === "keep these words"
+      - text: not now
+      - js: "((window.fetch = window.real), true)"
+      - press: Enter
+      - text: "echo: keep these words"
+      - js: refuse()
+      - type: { into: main textarea, text: "and these" }
+      - press: Enter
+      - text: not now
+      - js: document.querySelector("main textarea")?.value === "and these"
+
   - id: shell-compact-and-aside
     title: "/compact draws its mark and no message; /btw answers in a card that never enters the conversation"
     tags: [shell, phone, chat]
