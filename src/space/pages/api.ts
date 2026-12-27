@@ -126,6 +126,9 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
   const publish = async (req: Req, name?: string) => {
     const { uploads, fields, hint } = await readUpload(req, limits);
     let warnings: Warning[] = [];
+    // What someone changed by hand is not in the publisher's folder: say so, and where it still is.
+    const target = name ?? fields.get("name");
+    const before = target && store.get(target) ? store.versions(target).find((v) => v.current) : undefined;
     const site = await store.publish({
       warnings: (w) => (warnings = w),
       name: name ?? (fields.get("name") || undefined),
@@ -136,6 +139,9 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
       note: fields.get("note"),
       origin: cleanOrigin(fields.get("origin")),
     });
+    if (before?.edited) {
+      warnings = [...warnings, { code: "edited_by_hand", text: `version ${before.num} was changed by hand in W-Pages and this version replaces it; its files: space pages export ${site.name} --version ${before.num}` }];
+    }
     gcLater();
     return json({ ok: true, site: view(site, config), warnings }, 201);
   };
@@ -262,6 +268,18 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         const kind = kindById(versions.find((x) => x.num === found.num)?.kind ?? "page");
         const readFile = async (path: string) => (found.files[path] ? await store.objects.get(found.files[path]!.sha) : null);
         return json({ ok: true, version: found.num, kind: kind.id, data: kind.viewData ? await kind.viewData({ store, files: found.files, readFile }) : null });
+      }),
+    },
+    // Hand edits from the viewer: the kind's own file replaced (`base`: its sha as it was read), pictures added.
+    "/api/pages/sites/:name/edit": {
+      POST: wrap(async (req) => {
+        const site = must(req.params.name!);
+        const { uploads, fields } = await readUpload(req, limits);
+        const kind = kindById(site.kind);
+        if (!kind.editable || !uploads.some((u) => u.path === kind.marker)) throw new PageError("bad_request", 400, `${kind.name}: nothing to edit by hand`);
+        const r = await store.edit(site.name, { file: kind.marker, base: fields.get("base") ?? "", uploads });
+        gcLater();
+        return json({ ok: true, site: view(r.site, config), rev: r.rev });
       }),
     },
     // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#the-command).

@@ -81,12 +81,18 @@ export const whiteboard: Kind = {
   validate(files) {
     parseBoard(new TextDecoder().decode(files.get(BOARD_FILE)!), (p) => files.has(p));
   },
+  editable: true,
+  title: (files) => parseBoard(new TextDecoder().decode(files.get(BOARD_FILE)!), () => true).title,
   async serveRoot(ctx) {
     const doc = await load(ctx);
     if (!doc) return ctx.notice(502, "This whiteboard cannot be shown right now", "这块白板暂时显示不了");
     return ctx.page({ title: doc.title || ctx.site.name, entry: new URL("../../../../web/pages/kinds/whiteboard/public.ts", import.meta.url), data: doc });
   },
-  viewData: ({ files, readFile }) => readBoard(files, readFile),
+  // `rev`: the board.json this was drawn from, which an edit names as its base (Store.edit).
+  viewData: async ({ files, readFile }) => {
+    const doc = await readBoard(files, readFile);
+    return doc && { ...doc, rev: files[BOARD_FILE]!.sha };
+  },
   // `/_k/board.svg` and `/_k/board-dark.svg`: the whole board as one picture.
   async serveExtra(ctx) {
     const m = /^board(-dark)?\.svg$/.exec(ctx.path);
