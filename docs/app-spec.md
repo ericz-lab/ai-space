@@ -222,7 +222,7 @@ What the runtime may do with the directory (`ChatTurn.addDirs`):
 
 An agent that cannot write its memory in a turn is told to say what it would have saved. Reading the directory works everywhere: Codex's sandboxes read the whole disk, and Claude Code reads what `--add-dir` names.
 
-The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor and the Developer ([develop.md](develop.md#the-agent)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
+The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor, the Developer ([develop.md](develop.md#the-agent)), the Operator and the Platform Engineer ([ops.md](ops.md#the-agents)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
 
 The panel and the command reach the files through owner routes (`src/space/agents/memory-api.ts`):
 
@@ -630,7 +630,7 @@ A package's spec-2 release manifest takes the same section with the same checks.
 
 ### `checks`
 
-The day's work an operator should be able to look at: whether today's import ran, whether today's digest was published. An inspection page (space-ops) reads each check on its own cadence and shows one of **done**, **pending** (not done, not due yet), **late** (not done after `due`, or not done with no `due`), **off** (nothing is due today) and **unknown** (unreachable, or a field is missing). A check is not a fault: it never opens an incident or sends a notification. Execution failures stay with the task; a check says whether the outcome is there.
+The day's work an operator should be able to look at: whether today's import ran, whether today's digest was published. The status page ([ops.md](ops.md#inspections)) reads each check every five minutes and shows one of **done**, **pending** (not done, not due yet), **late** (not done after `due`, or not done with no `due`), **off** (nothing is due today) and **unknown** (unreachable, or a field is missing). A check is not a fault: it never opens an incident or sends a notification. Execution failures stay with the task; a check says whether the outcome is there.
 
 ```yaml
 checks:
@@ -1062,7 +1062,7 @@ notify:
 | `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/widgets/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
 | Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
-| `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); the inspection page is space-ops |
+| `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); read and shown by `src/space/ops/` ([ops.md](ops.md#inspections)) |
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` for sessions started by hand (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |
 | JSON Schema (`schema/space.schema.json`), `validate`, `/api/spec` | Planned |

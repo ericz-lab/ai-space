@@ -6,7 +6,7 @@ Read this before changing code in the ai-space repository. Human contributors fo
 
 ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun.
 
-If you were started inside a checkout on a machine where ai-space is not installed yet, or asked to install it on another machine, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is the reference it points into.
+On a machine without ai-space, or asked to install it on another one, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is the reference it points into.
 
 ## Language
 
@@ -76,6 +76,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/mesh/` - the private network (Tailscale); docs/mesh.md
 - `src/space/model/` - model calls and the usage ledger; docs/model.md
 - `src/space/notify/` - chat notifications; docs/notify.md
+- `src/space/ops/` - the Space's self-watch; docs/ops.md
 - `src/space/orders/` - orders and the Director; docs/orders.md
 - `src/space/packages/` - packages, the catalog; docs/app-packages.md
 - `src/space/pages/` - W-Pages; docs/pages.md
