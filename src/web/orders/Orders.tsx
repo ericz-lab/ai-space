@@ -180,7 +180,33 @@ function saveNewModel(v: string | null): void {
 /** Whether a key press happened while typing in a field. */
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export default function Orders({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { order?: number; group?: number; at: number } | null }) {
+/** Set once the person was told that Orders can stand in the sidebar. */
+const KEEP_TOLD = "orders-keep-told";
+
+/**
+ * Whether to say it: beside the first topic there ever was, while it is the only one, taken by the Director and not failed.
+ * Who has given orders before knows where they are.
+ */
+export const isFirstOrder = (topics: Pick<TopicView, "id" | "lead" | "state">[], groups: number): boolean => topics.length === 1 && !groups && topics[0]!.id === 1 && topics[0]!.state !== "failed" && leadOf(topics[0]!).agent === DIRECTOR_AGENT;
+
+/** Said once, over the first topic: who took the order, and that Orders can stay at hand. */
+export function KeepNote({ name, onKeep, onClose }: { name: string; onKeep: () => void; onClose: () => void }) {
+  const { t } = useLang();
+  // Shown is told: it stays while this page does, and is not there the next time.
+  useEffect(() => stored.set(KEEP_TOLD, "1"), []);
+  return (
+    <div className="orders-keep" role="note">
+      <span>{t("orders.keep", { name })}</span>
+      <button type="button" className="btn2" onClick={onKeep}>
+        {t("orders.keepAdd")}
+      </button>
+      <IconButton icon="close" label={t("common.close")} onClick={onClose} />
+    </div>
+  );
+}
+
+/** `onKeep`: puts Orders in the shell's sidebar; none where there is no such sidebar, or it has Orders or the Director already. */
+export default function Orders({ open, onClose, focus, onKeep }: { open: boolean; onClose: () => void; focus?: { order?: number; group?: number; at: number } | null; onKeep?: (() => void) | undefined }) {
   const { lang, t } = useLang();
   const [archived, setArchived] = useState(false);
   const [list, setList] = useState<ListView | null>(null);
@@ -328,6 +354,8 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   }, [list]);
 
   const topics = list?.topics ?? [];
+  const [keepOpen, setKeepOpen] = useState(() => stored.get(KEEP_TOLD) === null);
+  const keep = open && !!onKeep && keepOpen && sel?.kind === "topic" && !archived && isFirstOrder(topics, list?.groups?.length ?? 0);
   const topic = sel && (sel.kind === "topic" || sel.kind === "delegation") ? topics.find((tp) => tp.id === sel.topic) ?? null : null;
   const groups = list?.groups ?? [];
   const group = sel?.kind === "group" ? groups.find((g) => g.id === sel.group) ?? null : null;
@@ -562,7 +590,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} open={open} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} />
+    <TopicCentre key={`t${topic.id}`} open={open} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} note={keep && onKeep ? <KeepNote name={nameIn(lang, leadOf(topic))} onKeep={onKeep} onClose={() => setKeepOpen(false)} /> : null} />
   ) : (
     <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} extra={<FromIssue onOpened={(id) => void load().then(() => select({ kind: "topic", topic: id }))} />} />
   );

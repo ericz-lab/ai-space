@@ -3135,6 +3135,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-wt-remove { flex: none; border: 0; background: none; padding: 1px 6px; border-radius: 999px; font: inherit; font-size: 11px; font-weight: 600; color: var(--link); cursor: pointer; }
 .orders-wt-remove:hover, .orders-wt-remove.armed { background: color-mix(in srgb, var(--link) 12%, transparent); }
 /* A topic's goal (OrdersGoal.tsx, docs/orders.md#goals): a band under the title bar, its form, a round in the conversation. */
+.orders-keep { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 18px; border-bottom: 1px solid var(--hairline); font-size: 13px; }
+.orders-keep > span { flex: 1; min-width: 0; }
+.orders-keep > button { flex: none; }
 .orders-goal { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 40%; overflow: auto; padding: 8px 14px 10px 18px; border-bottom: 1px solid var(--hairline); font-size: 13px; }
 .orders-goal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 26px; }
 .orders-goal-glyph { flex: none; color: var(--link); }
