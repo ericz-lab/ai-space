@@ -1,4 +1,5 @@
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
+import { SHORTCUTS, type Shortcut } from "../../space/interface/types.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type AgentGroup, groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
@@ -36,6 +37,27 @@ export function offered(groups: AgentGroup[], rail: string[], talks: Pick<Conver
   const talked = new Set(talks.filter((c) => c.parentId === null).map((c) => c.agent));
   return groups.filter((g) => keep.includes(g.key) || talked.has(g.key) || g.machines.some((m) => rail.includes(`agent:${m.id}`)));
 }
+
+// ------------------------------------------------------------------ the first conversation
+
+/** What a new Space's start proposes, in this order; each one's words are `talk.try.<name>.text`. */
+export const EXAMPLES = ["mail", "notes", "compare", "app"] as const;
+export type Example = (typeof EXAMPLES)[number];
+
+/**
+ * What stands under the box: the shortcuts, or in their place the examples, while there was no conversation yet
+ * and `plain`: the assistant answers here, in no project, and nothing is said to be missing. A line of the person's
+ * own stays. Null while it is not known whether there was a conversation, so neither gives way to the other.
+ */
+export function underBox(begun: boolean | null, plain: boolean, shortcuts: Shortcut[]): "examples" | "shortcuts" | null {
+  const own = shortcuts.length !== SHORTCUTS.length || SHORTCUTS.some((s, i) => shortcuts[i] !== s);
+  return begun || !plain || own ? "shortcuts" : begun === null ? null : "examples";
+}
+
+/** Set once this browser saw a conversation: the examples do not come back, and the start need not wait to know. */
+const BEGUN_KEY = "shell.start.begun";
+export const readBegun = (kv: () => KV | null = browserStorage): boolean => storedIn(kv).get(BEGUN_KEY) !== null;
+export const writeBegun = (kv: () => KV | null = browserStorage): void => storedIn(kv).set(BEGUN_KEY, "1");
 
 // ------------------------------------------------------------------ the project a new conversation begins in
 

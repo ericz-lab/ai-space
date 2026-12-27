@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
 import { groupAgents } from "../agent-groups.ts";
-import { type Place, agentOn, firstPlace, offered, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
+import { type Place, agentOn, firstPlace, offered, parentOf, readBegun, readLast, recentProjects, settle, shortPath, underBox, writeBegun, writeLast } from "./start-rules.ts";
 import { agent, talk } from "./test-lists.ts";
 import { findItems } from "./TalkMenu.tsx";
 
@@ -34,6 +34,27 @@ test("the list offers the assistant, the chosen one, and who is in the sidebar o
   expect(keys(["agent:space/director", "agent:david/todo/planner"], [talk("a", { agent: "notes/writer" })])).toEqual(["space/assistant", "space/director", "todo/planner", "notes/writer"]);
   // One another agent called was not talked with.
   expect(keys([], [talk("a", { agent: "space/engineer", parentId: "b" })])).toEqual(["space/assistant"]);
+});
+
+describe("under the box", () => {
+  const own = ["app", "dashboard", "project"] as const;
+  test("examples until the first conversation; nothing while that is not known", () => {
+    expect(underBox(false, true, [...own])).toBe("examples");
+    expect(underBox(null, true, [...own])).toBeNull();
+    expect(underBox(true, true, [...own])).toBe("shortcuts");
+  });
+  test("not with a project, another agent or something missing, and never in place of a line the person chose", () => {
+    expect(underBox(false, false, [...own])).toBe("shortcuts");
+    expect(underBox(null, false, [...own])).toBe("shortcuts");
+    for (const line of [[], ["app"], ["project", "dashboard", "app"], [...own, { label: "Mail", text: "Write a mail" }]] as Parameters<typeof underBox>[2][]) expect(underBox(false, true, line)).toBe("shortcuts");
+  });
+  test("a browser that saw a conversation keeps that", () => {
+    const kept = new Map<string, string>();
+    const kv = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    expect(readBegun(kv)).toBe(false);
+    writeBegun(kv);
+    expect(readBegun(kv)).toBe(true);
+  });
 });
 
 test("a folder's parent, and a home as ~, on any system", () => {
