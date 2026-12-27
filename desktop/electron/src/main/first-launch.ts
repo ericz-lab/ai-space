@@ -9,8 +9,8 @@
  * What takes a while (a start, an install) opens its Space at the end only while nobody chose another:
  * a Space saved meanwhile, or the form for one being open, leaves this one ready behind its button.
  *
- * Acting by itself happens at the start of the client only (`watchConnections`): after the last
- * saved Space is removed the client looks, and waits for a click. The look saves nothing; the caller
+ * Acting by itself happens at the start of a client that has no Space yet (`watchConnections`): after
+ * the last saved Space is removed the client looks, and waits for a click, at its next starts too. The look saves nothing; the caller
  * saves what was found. No Electron here.
  */
 import { InstallProgress, type InstallOutcome } from "../core/first-launch.ts";
@@ -188,18 +188,23 @@ export class FirstLaunch {
   }
 }
 
+/** Whether the last saved Space was removed by the person, kept from one start of the client to the next. */
+export type Removed = { get(): boolean; set(removed: boolean): unknown };
+
 /**
  * When the first launch acts by itself. With no Space saved at the start of the client it opens this
- * computer's; when the last saved one is removed later it only looks, so the Space just removed does
- * not come back by itself (it would, as soon as it answers). With a Space saved it does nothing.
+ * computer's; once the last saved one was removed it only looks, then and at every later start, so a
+ * Space that was removed does not come back by itself (it would, as soon as it answers). A Space
+ * saved, whichever, ends that. With a Space saved it does nothing.
  */
-export function watchConnections(fl: Pick<FirstLaunch, "look" | "open" | "changed">, connections: { all(): readonly unknown[]; onChange(fn: () => void): unknown }): Promise<void> {
+export function watchConnections(fl: Pick<FirstLaunch, "look" | "open" | "changed">, connections: { all(): readonly unknown[]; onChange(fn: () => void): unknown }, removed: Removed): Promise<void> {
   let saved = connections.all().length > 0;
   connections.onChange(() => {
     fl.changed();
     const now = connections.all().length > 0;
+    if (now === removed.get()) removed.set(!now);
     if (saved && !now) void fl.look();
     saved = now;
   });
-  return saved ? Promise.resolve() : fl.open();
+  return saved ? Promise.resolve() : removed.get() ? fl.look() : fl.open();
 }

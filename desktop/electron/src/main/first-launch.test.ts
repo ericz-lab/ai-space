@@ -221,8 +221,9 @@ const URL_HERE = "http://127.0.0.1:8700/";
 
 describe("when the client acts by itself", () => {
   /** The saved Spaces in a folder of their own, and a first launch that saves what it finds there. */
-  async function client(st: ReturnType<typeof stand>, saved: string[] = []) {
-    const c = new Connections(await mkdtemp(join(dir, "conns-")));
+  async function client(st: ReturnType<typeof stand>, saved: string[] = [], had?: { folder: string; removed: boolean }) {
+    const kept = had ?? { folder: await mkdtemp(join(dir, "conns-")), removed: false };
+    const c = new Connections(kept.folder);
     await c.load();
     for (const url of saved) await c.add("", url);
     const states: string[] = [];
@@ -232,13 +233,14 @@ describe("when the client acts by itself", () => {
     const settle = async () => {
       for (let i = 0; i < 200 && (fl.state.phase === "looking" || fl.state.phase === "connecting"); i++) await Bun.sleep(1);
     };
-    return { c, fl, states, urls, settle };
+    const start = () => watchConnections(fl, c, { get: () => kept.removed, set: (v) => (kept.removed = v) });
+    return { c, fl, states, urls, settle, start, kept };
   }
 
   test("a Space that answers here is opened at the start, without a question", async () => {
     const st = stand({ kind: "foreign", url: URL_HERE });
     const k = await client(st);
-    await watchConnections(k.fl, k.c);
+    await k.start();
     expect(k.urls()).toEqual([URL_HERE]);
     expect(k.states).toEqual(["looking", "connecting"]);
     expect(st.calls).toEqual(["look"]);
@@ -247,7 +249,7 @@ describe("when the client acts by itself", () => {
   test("the client's own Server, stopped, is started first and said to be starting", async () => {
     const st = stand({ kind: "managed" }, { ok: true, state: { kind: "managed", update: false, url: URL_HERE } });
     const k = await client(st);
-    await watchConnections(k.fl, k.c);
+    await k.start();
     expect(k.urls()).toEqual([URL_HERE]);
     expect(k.states).toEqual(["looking", "starting"]);
     expect(st.calls).toEqual(["look", "start"]);
@@ -256,7 +258,7 @@ describe("when the client acts by itself", () => {
   test("one that does not start: the reason stays on the page, nothing is saved, and the button tries again", async () => {
     const st = stand({ kind: "managed" }, { ok: false, error: "bootstrap failed: 5" });
     const k = await client(st);
-    await watchConnections(k.fl, k.c);
+    await k.start();
     expect(k.fl.state).toEqual({ phase: "failed", reason: "start", tail: ["bootstrap failed: 5"] });
     expect(k.urls()).toEqual([]);
     await k.fl.connectLocal();
@@ -266,7 +268,7 @@ describe("when the client acts by itself", () => {
   test("nothing here: nothing is installed until the button is clicked; Check Again does not either", async () => {
     const st = stand({});
     const k = await client(st);
-    await watchConnections(k.fl, k.c);
+    await k.start();
     await k.fl.open();
     expect(k.fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: true });
     expect(st.calls).toEqual(["look", "look"]);
@@ -278,7 +280,7 @@ describe("when the client acts by itself", () => {
   test("with a Space saved nothing is looked at, saved or started, whatever is on this computer", async () => {
     for (const here of [stand({ kind: "foreign", url: URL_HERE }), stand({ kind: "managed" }), stand({})]) {
       const k = await client(here, ["https://space.example.com"]);
-      await watchConnections(k.fl, k.c);
+      await k.start();
       await k.c.add("Office", "https://office.example.com");
       await k.c.remove(k.c.all()[0]!.id);
       await Bun.sleep(5);
@@ -291,7 +293,7 @@ describe("when the client acts by itself", () => {
   test("the last Space removed does not come back by itself, running or stopped: only a click opens it again", async () => {
     for (const here of [stand({ kind: "foreign", url: URL_HERE }), stand({ kind: "managed" }, { ok: true, state: { kind: "managed", update: false, url: URL_HERE } })]) {
       const k = await client(here);
-      await watchConnections(k.fl, k.c);
+      await k.start();
       for (let round = 0; round < 2; round++) {
         expect(k.urls()).toEqual([URL_HERE]);
         const before = here.calls.length;
@@ -308,6 +310,36 @@ describe("when the client acts by itself", () => {
     }
   });
 
+  test("nor at the next starts of the client, until any Space was saved again", async () => {
+    for (const here of [stand({ kind: "foreign", url: URL_HERE }), stand({ kind: "managed" }, { ok: true, state: { kind: "managed", update: false, url: URL_HERE } })]) {
+      const first = await client(here);
+      await first.start();
+      expect(first.kept.removed).toBe(false);
+      await first.c.remove(first.c.all()[0]!.id);
+      await first.settle();
+      for (let n = 0; n < 2; n++) {
+        const before = here.calls.length;
+        const next = await client(here, [], first.kept);
+        await next.start();
+        expect(here.calls.slice(before)).toEqual(["look"]);
+        expect(next.fl.state).toMatchObject({ phase: "choose", local: here.now.kind });
+        expect(next.urls()).toEqual([]);
+      }
+      // A Space elsewhere is connected to, and its removal counts as one again.
+      const later = await client(here, [], first.kept);
+      await later.start();
+      const c = await later.c.add("Server", "https://space.example.com");
+      expect(first.kept.removed).toBe(false);
+      await later.c.remove(c.id);
+      await later.settle();
+      expect(first.kept.removed).toBe(true);
+      // The click opens the one here, and with it the client is as new.
+      await later.fl.connectLocal();
+      expect(later.urls()).toEqual([URL_HERE]);
+      expect(first.kept.removed).toBe(false);
+    }
+  });
+
   test("a Space saved while the client still looks is not taken over, nor is it after it was removed again", async () => {
     for (const thenRemoved of [false, true]) {
       const st = stand({ kind: "foreign", url: URL_HERE });
@@ -318,7 +350,7 @@ describe("when the client acts by itself", () => {
         await new Promise<void>((r) => (go = r));
         return look();
       };
-      const opening = watchConnections(k.fl, k.c);
+      const opening = k.start();
       const c = await k.c.add("Server", "https://space.example.com");
       if (thenRemoved) await k.c.remove(c.id);
       go();
@@ -351,7 +383,7 @@ describe("when the client acts by itself", () => {
     for (const way of ways) {
       const st = way.st();
       const k = await client(st, ["https://first.example.com"]);
-      await watchConnections(k.fl, k.c);
+      await k.start();
       await k.c.remove(k.c.all()[0]!.id);
       await k.settle();
       const hold = held(st, way.step);
@@ -392,7 +424,7 @@ describe("when the client acts by itself", () => {
     const st = stand({});
     st.local.inspect = () => Promise.reject(new Error("EIO"));
     const k = await client(st);
-    await watchConnections(k.fl, k.c);
+    await k.start();
     expect(k.fl.state).toMatchObject({ phase: "choose", found: false, local: "unknown" });
     expect(await k.fl.connectLocal()).toMatchObject({ ok: false });
     expect(st.calls).toEqual([]);

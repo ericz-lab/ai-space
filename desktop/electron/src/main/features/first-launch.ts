@@ -27,6 +27,9 @@ export const firstLaunchFeature: Feature = {
     ctx.ipc.handle("firstLaunch.again", () => void fl.open());
     ctx.ipc.handle("firstLaunch.connectLocal", () => void fl.connectLocal());
     ctx.ipc.handle("firstLaunch.elsewhere", (_e, open) => fl.elsewhere(open === true));
-    void watchConnections(fl, ctx.connections);
+    void watchConnections(fl, ctx.connections, {
+      get: () => ctx.settings.feature<{ removed?: unknown }>("first-launch")?.removed === true,
+      set: (removed) => ctx.settings.setFeature("first-launch", { removed }),
+    });
   },
 };

@@ -533,7 +533,7 @@ unit, through `space service info --json`, and the port it names (else `SPACE_PO
 `product: "ai-space"`. While it looks, connects, starts or installs, the page says so
 (`src/shared/welcome.ts` has what each state shows).
 
-| On this computer | At the start of the client |
+| On this computer | At the start of a client that has no Space yet |
 | --- | --- |
 | A Space answers, whoever manages it | It is saved as the default, "This Mac" (on a Mac) or "This Computer", and shown |
 | The client's own Server (`managed`), stopped | It is started (`space service start`), then the same |
@@ -550,9 +550,11 @@ unit, through `space service info --json`, and the port it names (else `SPACE_PO
   Details, the installer's code and last lines.
 - **After the last connection is removed** the client looks at this computer, and does nothing by
   itself: the Space just removed would come back at once otherwise. The page's button opens it (or
-  starts it, or installs one), and says which of these it will do. It opens by itself again at the
-  next start of the client. A Space saved, or saved and removed, while the start's look is still under
-  way ends it the same way (`FirstLaunch.changed` in `src/main/first-launch.ts`).
+  starts it, or installs one), and says which of these it will do. The client
+  keeps this (`features["first-launch"].removed` of its settings): its next starts look and wait for
+  the button too, until a Space is saved again, whichever it is. A Space saved, or saved and removed,
+  while the start's look is still under way ends it the same way (`FirstLaunch.changed` in
+  `src/main/first-launch.ts`).
 
 A development run (`bun run electron:dev`) with nothing saved does the same with the Space on this
 computer; `--local-ports=1` keeps it away from it.
