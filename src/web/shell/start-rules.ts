@@ -1,3 +1,4 @@
+import type { ConversationMachine } from "../../space/conversations/types.ts";
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
 import { groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
@@ -22,6 +23,11 @@ export function shortPath(path: string): string {
   const short = path.replace(/^(?:\/(?:Users|home)\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
   const end = /[\\/][^\\/]+[\\/][^\\/]+$/.exec(short)?.[0];
   return short.length > 24 && end && end.length < short.length ? `…${end}` : short;
+}
+
+/** Keep the peers in their original order within each group. */
+export function onlineFirst(machines: readonly ConversationMachine[]): ConversationMachine[] {
+  return [...machines].sort((a, b) => Number(b.online) - Number(a.online));
 }
 
 /** Who answers when the start goes to `machine`: the same agent where that machine has it, else the `usual` one, else any; null when it offers none. */
