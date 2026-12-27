@@ -308,7 +308,7 @@ function keyText(p: GatewayProviderInfo, t: T): string {
   return p.key.variable ? t("gateway.keyMissing", { variable: p.key.variable }) : t("gateway.keyNone");
 }
 
-function restKind(kind: string, t: T): string {
+export function restKind(kind: string, t: T): string {
   return ["credit", "quota", "rate", "transport"].includes(kind) ? t(`gateway.rest.${kind as "credit" | "quota" | "rate" | "transport"}`) : kind;
 }
 

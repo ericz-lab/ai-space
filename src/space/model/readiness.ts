@@ -47,6 +47,9 @@ export type Readiness = {
   limited?: { name: string; kind?: FailureKind; until: string };
 };
 
+/** What `GET /api/model/readiness` answers. */
+export type ReadinessAnswer = { ok: true; name: string; machines: Readiness[] };
+
 /** What one source of answers is worth now. */
 type Part = "usable" | "unknown" | "limited" | "refused" | "no";
 
@@ -133,7 +136,7 @@ export type ReadinessOptions = {
 };
 
 export function createReadinessRoutes(opts: ReadinessOptions) {
-  const answer = () => json({ ok: true, name: opts.name, machines: [opts.here(), ...opts.peers().map(readinessOfPeer)] });
+  const answer = () => json({ ok: true, name: opts.name, machines: [opts.here(), ...opts.peers().map(readinessOfPeer)] } satisfies ReadinessAnswer);
   return {
     "/api/model/readiness": {
       GET: answer,

@@ -194,7 +194,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .orders-composer-send:has(.chat-send:disabled:not(.orders-stop)) .develop-mic:not(.live) { width: 32px; height: 32px; border-radius: 50%; background: var(--text); color: var(--inverse); opacity: 1; }
 
 /* The start. */
-.tk-start { align-items: center; justify-content: center; overflow-y: auto; }
+/* Its column centres itself by its margin, so one taller than the page still begins at the top. */
+.tk-start { align-items: center; overflow-y: auto; }
 /* The start has no head, only its place above the line. */
 .tk-start-top { position: sticky; z-index: 1; top: 0; flex: none; width: 100%; height: var(--sh-top); background: var(--bg); }
 .phone .tk-start-top { display: none; }
@@ -202,6 +203,29 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
+/* While nothing can answer: the ways to change it, over the box; Send is quiet, and says why when pressed. */
+.tk-setup { padding: 0 28px; }
+.tk-setup h1 { padding: 0; margin-bottom: 20px; }
+.tk-setup .tk-from { margin: -12px 0 20px; text-wrap: balance; }
+.tk-setup-card { margin: 0; padding: 0; list-style: none; border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--solid); overflow: hidden; }
+.tk-setup-card > li { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 16px; }
+.tk-setup-card > li + li { border-top: 1px solid var(--hairline); }
+.tk-setup-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-xs); background: var(--fill-on); }
+.tk-setup-words { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.45; }
+.tk-setup-words strong { font-size: 14px; font-weight: 600; }
+.tk-setup-words small, .tk-setup-run small { font-size: 13px; color: var(--muted); }
+.tk-setup-card .tk-pill { text-decoration: none; }
+.tk-setup-run { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding-left: 44px; }
+.tk-setup-run > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.tk-setup-run code { min-width: 0; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.tk-setup-foot { display: flex; justify-content: center; gap: 20px; margin: 12px 0 16px; }
+.tk-setup-line { margin: 0 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.tk-start h1 + .tk-setup-line { margin-top: -8px; }
+.tk .tk-link { padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.tk .tk-link:disabled { cursor: default; opacity: var(--disabled); text-decoration: none; }
+.tk.held .chat-send:not(:disabled) { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); }
+.tk-model.none { flex-shrink: 0; }
+.tk .tk-model.none > .tk-quiet { color: var(--tone-warning); }
 /* What the app beside it shows, on the box's own line. */
 .tk-looking { display: flex; align-items: center; gap: 4px; box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 6px; padding: 0 32px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .tk-looking > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -241,6 +265,9 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk .develop-todobar { width: calc(100% - 24px); }
   .tk .develop-compose { padding: 0 12px max(12px, env(safe-area-inset-bottom)); }
   .tk-looking { padding: 0 16px; }
+  .tk-setup { padding: 0 12px; }
+  .tk-setup-line { margin-inline: 16px; }
+  .tk-setup-run { padding-left: 0; }
   /* Its menus take the row's width, wherever their buttons stand. */
   .tk-place { position: relative; margin: -4px 12px 20px; }
   .tk-place .tk-menuwrap { position: static; }

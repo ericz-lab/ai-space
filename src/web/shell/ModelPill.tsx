@@ -1,6 +1,6 @@
 import type { AgentInfo, ModelChoice } from "../api.ts";
 import { GATEWAY_RUNTIME, type GatewayChoices, gatewayModelName, gatewayModelOf, goneGatewayModel } from "../../space/runtimes/gateway-models.ts";
-import { useLang } from "../i18n.ts";
+import { type Key, useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { EFFORTS, EFFORT_KEY } from "../run-options.ts";
 import { useShell } from "./context.ts";
@@ -32,7 +32,27 @@ export function modelNow(models: ModelChoice[], picked: string | null, session: 
 }
 
 /** Whether `now` is a gateway's model that this machine offers no more. */
-export const isGone = (now: string, gateway: GatewayChoices | undefined): boolean => !!gatewayModelOf(now) && !gateway?.models.some((m) => m.value === now);
+const isGone = (now: string, gateway: GatewayChoices | undefined): boolean => !!gatewayModelOf(now) && !gateway?.models.some((m) => m.value === now);
+
+/**
+ * Why the model in force cannot answer now, in a word or two; null when it can, or when nothing says so.
+ * A runtime this machine leaves out is not there (docs/model-machines.md#inventory).
+ */
+export function whyNot(now: string, models: ModelChoice[], gateway: GatewayChoices | undefined): Key | null {
+  if (!now) return null;
+  if (gatewayModelOf(now)) {
+    const m = gateway?.models.find((x) => x.value === now);
+    return m ? (m.unavailable ? reasonKey(m.unavailable) : null) : "models.savedMissing";
+  }
+  const own = models.filter((m) => now === m.value || now.startsWith(`${m.runtime}/`));
+  const reason = (own.find((m) => m.value === now) ?? own[0])?.unavailable;
+  if (reason) return reasonKey(reason);
+  return !own.length && models.length && now.includes("/") ? "models.savedMissing" : null;
+}
+
+/** Nothing of what this machine offers can be picked. Not known of an older peer, which lists nothing. */
+export const noneUsable = (agent: Pick<AgentInfo, "modelOptions" | "gateway"> | undefined): boolean =>
+  !!agent?.modelOptions && !agent.modelOptions.some((m) => !m.unavailable) && !agent.gateway?.models.some((m) => !m.unavailable);
 
 /**
  * The models a next message may use, the default marked: the runtimes' tiers, then the model gateway's
@@ -41,9 +61,10 @@ export const isGone = (now: string, gateway: GatewayChoices | undefined): boolea
 export function modelItems(models: ModelChoice[], now: string, fallback: string, locked: string | null, t: T, onPick: (model: string) => void, gateway?: GatewayChoices): TalkMenuItem[] {
   const several = new Set(models.map((m) => m.runtime)).size > 1;
   const hint = (value: string, words: string) => [words, value === fallback ? t("talk.default") : ""].filter(Boolean).join(" · ") || undefined;
+  const not = whyNot(now, models, gateway);
   return [
     // In force but not offered: a model named outright, or one a session began with before the tiers changed.
-    ...(isGone(now, gateway) || (now && !gatewayModelOf(now) && !models.some((m) => m.value === now)) ? [{ key: now, label: nameOf(now, models), hint: hint(now, isGone(now, gateway) ? t("models.savedMissing") : ""), selected: true }] : []),
+    ...(isGone(now, gateway) || (now && !gatewayModelOf(now) && !models.some((m) => m.value === now)) ? [{ key: now, label: nameOf(now, models), hint: hint(now, not ? t(not) : ""), selected: true }] : []),
     ...models.map((m, i) => ({
       key: m.value,
       label: m.model,
@@ -57,9 +78,9 @@ export function modelItems(models: ModelChoice[], now: string, fallback: string,
       key: m.value,
       label: gatewayModelName(m.model),
       title: m.model,
-      hint: hint(m.value, `${t("talk.gateway")} · ${m.vendor}`),
+      hint: m.unavailable ? `${m.vendor} · ${t(reasonKey(m.unavailable))}` : hint(m.value, `${t("talk.gateway")} · ${m.vendor}`),
       selected: m.value === now,
-      disabled: !!locked && locked !== GATEWAY_RUNTIME,
+      disabled: !!m.unavailable || !!locked && locked !== GATEWAY_RUNTIME,
       apart: i === 0 && models.length > 0,
       onPick: () => onPick(m.value),
     })),
@@ -91,20 +112,22 @@ export default function ModelPill({ agent, settings, session = null, begun = fal
   const locked = begun ? (session?.runtime ?? (now.includes("/") ? now.split("/")[0]! : null)) : null;
   // The default is followed, not pinned, while no session holds another.
   const pick = (model: string) => onSettings({ model: model === fallback && !session?.model ? null : model });
-  const name = now ? nameOf(now, models) : t("talk.model");
+  // With nothing to pick, no model's name is shown as if it would answer.
+  const none = noneUsable(agent);
+  const name = none ? t("talk.pickModel") : now ? nameOf(now, models) : t("talk.model");
   const gateway = agent?.gateway;
-  const gone = !!agent && isGone(now, gateway);
+  const not = agent && !none ? whyNot(now, models, gateway) : null;
   // One quiet line: why another kind of model cannot take over, else why the gateway's models are not here.
   const others = models.some((m) => m.runtime !== locked) || (locked !== GATEWAY_RUNTIME && !!gateway?.models.length);
   const noClaude = gateway?.problem === "no-claude" && (!locked || locked === GATEWAY_RUNTIME);
-  const foot = noClaude ? t("talk.gatewayNoClaude", { machine: agent?.peer ?? t("talk.thisMachine") }) : locked && others ? t("talk.nextTurn") : undefined;
+  const foot = noClaude ? t("talk.gatewayNoClaude", { machine: agent?.peer ?? t("talk.thisMachine") }) : none ? t("talk.setup.line") : locked && others ? t("talk.nextTurn") : undefined;
   return (
     <TalkMenu
-      className="tk-model"
+      className={`tk-model${none ? " none" : ""}`}
       up
       align="end"
-      label={now ? `${t("talk.model")}: ${name}${gone ? ` (${t("models.savedMissing")})` : ""}` : name}
-      button={<><span>{name}</span>{gone && <small>{t("models.savedMissing")}</small>}</>}
+      label={now && !none ? `${t("talk.model")}: ${name}${not ? ` (${t(not)})` : ""}` : name}
+      button={<><span>{name}</span>{not && <small>{t(not)}</small>}</>}
       items={[
         ...modelItems(models, now, fallback, locked, t, pick, gateway),
         { key: "effort", label: t("talk.effort"), apart: models.length > 0 || !!gateway?.models.length, hint: t((settings.effort && EFFORT_KEY[settings.effort]) || "talk.default"), sub: { items: effortItems(settings.effort, t, (effort) => onSettings({ effort })) } },
