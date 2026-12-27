@@ -175,7 +175,7 @@ function drawer(o: RenderOptions) {
         else body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${it.shape === "rect" ? 2 : it.shape === "pill" ? n(h / 2) : 14}" ${st}/>`;
         const lh = it.px * LINE;
         const top = y + h / 2 - (it.lines.length * lh) / 2;
-        out.push(open(it), body, text(it.lines, x + 12, top, w - 24, it.px, it.fill === "solid" ? c("shape") : it.color && !it.fill ? c("on") : ink("ink"), "center"), "</g>");
+        out.push(open(it), body, text(it.lines, x + 12, top, w - 24, it.px, it.fill === "solid" ? c("shape") : it.fill ? ink(it.stroke ?? "ink") : it.color ? c("on") : ink("ink"), "center"), "</g>");
         break;
       }
       case "image":
@@ -196,7 +196,7 @@ function drawer(o: RenderOptions) {
       case "stroke": {
         const d = it.straight ? poly(it.points) : smooth(it.points);
         const lines = it.straight && it.dash === "draw" ? [0, 1].map((i) => rounded(wobble(it.points, false, false, `${it.id}${i}`, it.width), it.width * 2)) : [d];
-        const st = `style="fill:none;stroke:${ink(it.color)};stroke-width:${it.width}${it.highlight ? ";stroke-opacity:.42" : ""}" stroke-linecap="round" stroke-linejoin="round"${DASH[it.dash ?? "solid"](it.width)}`;
+        const st = `style="fill:none;stroke:${it.highlight && (it.color === "yellow" || it.color === "ink") ? "#fddd00" : ink(it.color)};stroke-width:${it.width}${it.highlight ? ";stroke-opacity:.5" : ""}" stroke-linecap="round" stroke-linejoin="round"${DASH[it.dash ?? "solid"](it.width)}`;
         out.push(open(it), ...lines.map((l) => `<path d="${l}" ${st}/>`),
           o.hit ? `<path d="${d}" fill="none" stroke="transparent" stroke-width="${Math.max(16, it.width + 10)}" class="wb-hit"/>` : "", "</g>");
         break;
