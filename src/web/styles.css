@@ -3764,7 +3764,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-head-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .develop-branch { display: inline-flex; align-items: center; gap: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--fill-hover); color: var(--text); }
 .develop-drawer-btn { display: none; }
-.develop-empty { margin: auto; max-width: 420px; }
+.develop-empty { margin: auto; box-sizing: border-box; max-width: min(452px, 100%); padding: 0 16px; }
 .develop-quiet { color: var(--muted); font-size: 13px; }
 .develop-err { margin: 8px 0; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; color: var(--tone-negative); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .develop-top-err { margin: 8px 16px 0; }
@@ -3777,7 +3777,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-start { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 8px 0; }
 .develop-start-new { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 .develop-start-project { flex: 0 1 auto; min-width: 0; height: var(--ctl-s); border-color: var(--hairline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.develop-empty .develop-start { justify-content: center; padding: 4px 0 0; }
+.develop-empty .develop-start { flex-wrap: wrap; justify-content: center; padding: 4px 0 0; }
 .develop-side-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 6px 8px 12px; }
 .develop-side-empty { padding: 12px 8px; }
 .develop-group { margin-top: 10px; }
