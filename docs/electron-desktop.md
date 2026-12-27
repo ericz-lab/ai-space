@@ -528,8 +528,9 @@ finds their Spaces here:
 
 With a Space saved, the client opens the default one and none of the following happens. With none
 saved it looks at this computer's Space ([below](#this-computers-space)) before it asks anything: the
-unit, through `space service info --json`, and the port it names (else `SPACE_PORT` from
-`$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700), where `GET /api/space` must say
+unit, through `space service info --json`, and the port it names (for the client's own Server that port
+alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/.env` or
+`~/.ai-space/.env`, then 8700), where `GET /api/space` must say
 `product: "ai-space"`. While it looks, connects, starts or installs, the page says so
 (`src/shared/welcome.ts` has what each state shows).
 

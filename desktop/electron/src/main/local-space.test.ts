@@ -395,6 +395,34 @@ posix("a managed Server", () => {
 });
 
 posix("starting a managed Server", () => {
+  test("on a port of its own, it is stopped whatever answers on the standard one, and Start waits for its own", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    // Stand-ins only: nothing here asks the real 8700.
+    const at = new Set([8700]);
+    const asked: string[] = [];
+    const probe = async (u: string) => {
+      asked.push(u);
+      if (!at.has(Number(new URL(u).port))) throw new Error("refused");
+      return { status: 200, body: JSON.stringify({ product: "ai-space", version: "9.9.9" }) };
+    };
+    const ls = new LocalSpace({ platform: "darwin", home: w.home, env: w.env, payloadDir: w.payloadDir, tmp: w.home, probe, clock: clock(() => void at.add(w.port)) });
+    const st = await ls.inspect();
+    expect(st.kind).toBe("managed");
+    expect(st.url).toBeUndefined();
+    const v = localView(st);
+    expect(v).toMatchObject({ running: false, port: w.port });
+    expect(localControls(v).start).toBe(true);
+    expect(ownDown(`http://127.0.0.1:${w.port}/`, v)).toEqual({ state: "stopped" });
+    expect(await ls.start()).toMatchObject({ ok: true, state: { url: `http://127.0.0.1:${w.port}/` } });
+    expect(asked.some((u) => u.includes(":8700/"))).toBe(false);
+    // One the client does not manage is still looked for on both.
+    await w.setInfo({ installed: true, running: false, root: "/x/core", source: "checkout", workspace: w.ws, port: 1, logs: "" });
+    expect((await ls.inspect()).url).toBe("http://127.0.0.1:8700/");
+  });
+
   test("one that was told to start and never answers is a failure that says so; one that answers is left alone", async () => {
     const w = await world();
     await installed(w);

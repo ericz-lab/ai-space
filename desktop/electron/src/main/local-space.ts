@@ -311,6 +311,8 @@ export class LocalSpace {
 
   private async ports(info?: ServiceInfo): Promise<number[]> {
     if (this.o.ports) return this.o.ports;
+    // The client's own Server is on its unit's port alone: another one answering on the standard port says nothing of it.
+    if (info && classifyLocal(info, false, true) === "managed") return [info.port];
     if (info) return [...new Set([info.port, STANDARD_PORT])];
     const env = await readFile(workspaceEnvFile(this.o.home, this.o.env.SPACE_HOME), "utf8").catch(() => undefined);
     return candidatePorts(env);
