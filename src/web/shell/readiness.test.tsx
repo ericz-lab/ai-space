@@ -20,7 +20,7 @@ const keys = (x: Readiness, others = false) => setupRows(x, others).map((row) =>
 test("accounts first, what is installed before what is not, the key always in sight", () => {
   expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["claude:page", "codex:page", "key:settings"]);
   expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "claude:page", "key:settings"]);
-  expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:settings", "claude:command", "key:settings"]);
+  expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:use", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
   expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:page", "codex:page", "dsh:none", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
@@ -44,7 +44,7 @@ test("another computer is named, whatever it lacks; a refused key is the vendor'
 });
 
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents: [], conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
-const ready: ReadinessNow = { space: "study", now: undefined, checking: false, failed: "", read: async () => undefined, recheck: async () => undefined };
+const ready: ReadinessNow = { space: "study", now: undefined, checking: false, failed: "", read: async () => undefined, recheck: async () => undefined, use: async () => undefined };
 const card = (now: Readiness, over: { there?: boolean; name?: string; open?: boolean } = {}) =>
   renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(ShellContext.Provider, { value: shell }, h(StartSetup, { now, ready, there: false, name: "study", open: true, onOpen: noop, heading: "想做什么？", ...over }) as ReactElement)));
 const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();

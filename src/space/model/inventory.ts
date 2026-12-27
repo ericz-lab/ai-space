@@ -4,7 +4,7 @@ import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import { addRuntimeText } from "../runtimes/edit.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import type { RuntimesConfig } from "../runtimes/types.ts";
+import type { RuntimeSpec, RuntimesConfig } from "../runtimes/types.ts";
 import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -17,9 +17,9 @@ import { bodyFields } from "../decode.ts";
  *   GET  /api/model/inventory          { ok, machines: MachineInventory[] }
  *   POST /api/model/status/probe       probe every runtime and CLI again now, refresh the peers; answers as GET
  *   POST /api/model/runtimes {kind}    add the CLI found here as a runtime in runtimes.yaml (operator only);
- *                                      { ok, runtime, restart: true }: it is offered after ai-space restarts
+ *                                      { ok, runtime }: it is offered at once
  * On this space's own row a CLI's `pending` names the runtimes of its kind runtimes.yaml has and
- * this space does not run yet (added, waiting for a restart).
+ * this space does not run yet (written there by hand, waiting for a restart).
  * The inventory's `gatewayRuntimes` names the runtimes through the built-in model gateway.
  */
 
@@ -106,6 +106,8 @@ export type InventoryOptions = {
   peers: () => { machine: string; stale: boolean; inventory?: MachineInventory }[];
   /** Probe every runtime and CLI here again, and refresh the peers' snapshots. */
   probe: () => Promise<void>;
+  /** A runtime was added while ai-space runs: give it a status and its tiers before it is offered. */
+  onRuntimeAdded?: (spec: RuntimeSpec) => Promise<void>;
   /** The workspace, where runtimes.yaml lives. */
   home: string;
   /** Operator token; with the owner's session it is who may change runtimes.yaml. */
@@ -171,12 +173,15 @@ export function createInventoryRoutes(opts: InventoryOptions) {
         const f = Bun.file(file);
         let next: { text: string; name: string };
         try {
-          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path }, opts.env);
+          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path }, env);
         } catch (e) {
           return json({ ok: false, error: (e as Error).message }, 409);
         }
+        const spec = parseRuntimesYaml(next.text, env).config.runtimes.find((r) => r.name === next.name)!;
         await writeFileAtomic(file, next.text);
-        return json({ ok: true, runtime: next.name, restart: true });
+        opts.runtimes.add(spec);
+        await opts.onRuntimeAdded?.(spec);
+        return json({ ok: true, runtime: next.name });
       },
     },
   };

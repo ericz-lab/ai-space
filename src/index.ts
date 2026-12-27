@@ -22,7 +22,7 @@ import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAs
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
-import { chatFeatures } from "./space/runtimes/types.ts";
+import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
 import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
@@ -457,6 +457,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         return info ? [{ machine: name, cells: info.cells, serves: info.serves }] : [];
       }),
     });
+  const codexTiers = (specs: RuntimeSpec[]) => refreshCodexTiers(runtimes, specs, (l) => console.log(`[runtimes] ${l}`), undefined, runtimes.machineList().map((m) => m.ssh));
   const probeAll = () =>
     Promise.all([
       runtimeHealth.probe(probeTargets(runtimes)),
@@ -1304,6 +1305,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runtimes,
         peers: () => peers.names().map((name) => ({ machine: name, stale: peers.get(name)?.health() !== "ok", inventory: peers.get(name)?.snapshot?.inventory })),
         probe: () => Promise.all([probeAll(), peers.refreshAll()]).then(() => undefined),
+        onRuntimeAdded: async (spec) => {
+          await Promise.all([probeAll(), codexTiers([spec])]);
+        },
         home: ws.home,
         token: config.apiToken,
         env,
