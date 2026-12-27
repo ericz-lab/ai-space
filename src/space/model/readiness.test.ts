@@ -134,10 +134,11 @@ describe("a peer", () => {
   });
 
   test("an older one is read from its choices and its inventory", () => {
-    const of = (options: ReturnType<typeof option>[], inv = inventory(true, false)) => readinessOfPeer({ machine: "box", stale: false, inventory: inv, assistant: { modelOptions: options } }).state;
-    expect(of([option()])).toBe("ready");
-    expect(of([option("signed-out")])).toBe("signed-out");
-    expect(of([], inventory(false, false))).toBe("none");
+    const of = (options: ReturnType<typeof option>[], inv = inventory(true, false)) => readinessOfPeer({ machine: "box", stale: false, inventory: inv, assistant: { modelOptions: options } });
+    expect(of([option()])).toMatchObject({ state: "ready", canSend: true });
+    // Worked out here, not said by it: told, and nothing is held for it.
+    expect(of([option("signed-out")])).toMatchObject({ state: "signed-out", canSend: true });
+    expect(of([], inventory(false, false))).toMatchObject({ state: "none", canSend: true });
     expect(readinessOfPeer({ machine: "box", stale: false })).toMatchObject({ state: "unknown", canSend: true });
   });
 });

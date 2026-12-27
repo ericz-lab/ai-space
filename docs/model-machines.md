@@ -218,7 +218,7 @@ The first line that fits is the state:
 | `signed-out` | a CLI is installed, and none is signed in and used by a runtime | no |
 | `none` | no CLI and no gateway model | no |
 
-`canSend` is false only where it is certain that nothing answers: what is not known never holds a person up. The route does not refuse a run; the page holds the message. A peer sends its own answer in its snapshot (`readiness`); for an older one it is worked out from the choices and the inventory the snapshot has.
+`canSend` is false only where it is certain that nothing answers: what is not known never holds a person up. The route does not refuse a run; the page holds the message. A peer sends its own answer in its snapshot (`readiness`); for an older one it is worked out from the choices and the inventory the snapshot has, and since that is no more than a guess, `canSend` is then always true.
 
 ## Fallback
 
