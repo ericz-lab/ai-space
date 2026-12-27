@@ -394,6 +394,45 @@ posix("a managed Server", () => {
   });
 });
 
+posix("starting a managed Server", () => {
+  test("one that was told to start and never answers is a failure that says so; one that answers is left alone", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    const r = await local(w).start();
+    expect(r).toMatchObject({ ok: false, silent: true, error: expect.stringContaining(String(w.port)) });
+    const starts = async () => (await w.marks()).filter((m) => m.includes(" service start")).length;
+    expect(await starts()).toBe(1);
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      expect(await local(w).start()).toMatchObject({ ok: true, state: { url: `http://127.0.0.1:${w.port}/` } });
+      expect(await starts()).toBe(1);
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("a start asked for while an upgrade installs waits for it, and finds it running", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.1.0", install: `#!/bin/bash\necho "installer begins" >> "$STUB_LOG"\nsleep 0.3\necho "installer ends" >> "$STUB_LOG"\n` });
+    await w.setInfo(managedInfo(w, { running: false }));
+    let fake: FakeSpace | undefined;
+    const ls = local(w, { clock: clock(() => void (fake ??= startFakeSpace({ port: w.port }))) });
+    try {
+      const [up, started] = await Promise.all([ls.upgradeIfIdle(), ls.start()]);
+      expect(up).toMatchObject({ result: "upgraded" });
+      expect(started).toMatchObject({ ok: true });
+      const marks = await w.marks();
+      expect(marks.filter((m) => m.startsWith("installer"))).toEqual(["installer begins", "installer ends"]);
+      expect(marks.some((m) => m.includes(" service start"))).toBe(false);
+    } finally {
+      fake?.stop();
+    }
+  });
+});
+
 describe("what the window shows", () => {
   const base = { workspace: "/w", port: 8700, logs: "/w/logs/space.log" };
   const managedSt = (o: Partial<LocalState> = {}): LocalState => ({ kind: "managed", info: { installed: true, running: true, source: "release", prefix: "/p", root: "/p/current", release: { version: "1.0.0", commit: "a" }, ...base }, url: "http://127.0.0.1:8700/", version: "1.0.0", payload: { version: "1.1.0", commit: "b" }, update: true, ...o });
