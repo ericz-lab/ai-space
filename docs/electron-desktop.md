@@ -564,14 +564,20 @@ computer; `--local-ports=1` keeps it away from it.
 
 A Space that cannot be reached has a card over its page, or a line over a page that is still open:
 
-- **This computer's own Server, managed by the client, and stopped** (a loopback address with the
-  unit's port; `ownDown` in `src/shared/local-space.ts`): "AI Space is not running", with **Start**
+- **This computer's own Server, managed by the client, and stopped** (`ownDown` in
+  `src/shared/local-space.ts`): "AI Space is not running", with **Start**
   (`space service start`, as in Settings); the network's error is behind Show Details. While it starts,
   or while the client installs its newer version, the card says so; a start that failed, or after
   which nothing answered in 30 s, says why. Once the Space answers its page loads by itself.
-- **A Space on this computer the client does not manage**: the error, the `space start` command, and
-  Try Again.
+- **A Space on this computer the client does not manage**, or cannot tell from a tunnel to another
+  one's: the error, the `space start` command, and Try Again.
 - **A Space elsewhere**: the error and Try Again.
+
+An address on this computer does not say whose Space it is: a tunnel may use the Server's port while the
+Server is stopped, and Start would then open this computer's Space in place of the other one. So a saved
+Space is the client's own Server only once a look saw the unit run and answer at `127.0.0.1` with its port
+(`seenOwn`; kept as `features["local-space"].own` of the client's settings), and no longer once something
+answers there while the unit does not run. One saved as `localhost` never counts.
 
 The client looks at this computer again when such a Space goes out of reach, so a Server stopped a
 moment ago is known to be stopped.

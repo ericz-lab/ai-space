@@ -20,7 +20,7 @@ export function useOwnDown(conn: Connection | undefined, away: boolean): OwnDown
   useEffect(() => {
     if (away && here) void space.invoke("localSpace.refresh");
   }, [conn?.id, away, here]);
-  return away && conn ? ownDown(conn.url, s.features["local-space"] as LocalSpaceView | undefined) : undefined;
+  return away && conn ? ownDown(conn, s.features["local-space"] as LocalSpaceView | undefined) : undefined;
 }
 
 /** The same in one line, over what stays open of it, and whether it offers Start. */
@@ -60,7 +60,7 @@ export function UnreachableCard({ conn, detail, own }: { conn: Connection; detai
   if (own)
     return <Card title={w.t(own.state === "starting" ? "startingLocal" : "ownUpdatingTitle")} body={own.state === "starting" ? w.t("ownStartingBody") : w.t("localUpdating", { v: own.version })} more={<Progress />} />;
   return (
-    <Card title={w.t("unreachableTitle")} body={detail} hint={startByHand(conn.url, s.features["local-space"] as LocalSpaceView | undefined) ? w.t("unreachableLocalHint") : undefined}>
+    <Card title={w.t("unreachableTitle")} body={detail} hint={startByHand(conn, s.features["local-space"] as LocalSpaceView | undefined) ? w.t("unreachableLocalHint") : undefined}>
       <button className="btn2 primary" onClick={() => void space.invoke("space.reload")}>
         {w.t("tryAgain")}
       </button>

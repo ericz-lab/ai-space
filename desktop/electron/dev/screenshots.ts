@@ -115,6 +115,9 @@ type Shot = {
   latency?: number;
 };
 
+/** The id of the run's saved Space. */
+const SAVED = "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10";
+
 function freePort(): number {
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
   const p = s.port!;
@@ -133,28 +136,31 @@ async function shot(name: string, s: Shot): Promise<void> {
   /** The port of this computer's Space: never 8700, where the person's own may listen. */
   const port = fake ? Number(new URL(fake.url).port) : here?.start || here?.saved ? freePort() : 1;
   const timers: ReturnType<typeof setInterval>[] = [];
-  if (s.stops) timers.push(setTimeout(() => fake?.stop(), s.stops));
   try {
     if (mode !== "none") {
       const url = fake?.url ?? `http://127.0.0.1:${port}`;
-      const conns = [{ id: "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10", name: here?.saved ? "This Mac" : mode === "down" ? "Home Server" : "Studio", url, isDefault: true }];
+      const conns = [{ id: SAVED, name: here?.saved ? "This Mac" : mode === "down" ? "Home Server" : "Studio", url, isDefault: true }];
       if (s.two) conns.push({ id: "A1B2C3D4-0000-4000-8000-000000000002", name: "Office", url: "https://office.example.invalid", isDefault: false });
       await Bun.write(join(userData, "config", "connections.json"), JSON.stringify(conns, null, 2));
     }
-    if (s.settings) await Bun.write(join(userData, "config", "desktop-settings.json"), JSON.stringify(s.settings));
+    // The saved Space was seen to be this computer's own Server before (src/shared/local-space.ts `seenOwn`).
+    const settings = here?.saved && here.start ? { features: { "local-space": { own: [SAVED] } }, ...s.settings } : s.settings;
+    if (settings) await Bun.write(join(userData, "config", "desktop-settings.json"), JSON.stringify(settings));
     const localEnv: Record<string, string> = {};
     const localFlags: string[] = [];
     if (here) {
       const info = join(userData, "local-info.json");
       const prefix = join(userData, "prefix");
       if (here.start) await stubRelease(prefix);
-      await Bun.write(info, JSON.stringify({ ok: true, workspace: "/Users/you/.ai-space", port: here.start || here.saved ? port : 8700, logs: "", ...here.info, ...(here.start ? { prefix, root: join(prefix, "current") } : {}) }));
+      const say = (now: object = {}) => Bun.write(info, JSON.stringify({ ok: true, workspace: "/Users/you/.ai-space", port: here.start || here.saved ? port : 8700, logs: "", ...here.info, ...(here.start ? { prefix, root: join(prefix, "current") } : {}), ...now }));
+      await say();
+      if (s.stops) timers.push(setTimeout(() => (fake?.stop(), void say({ running: false })), s.stops));
       localFlags.push(`--payload=${await stubPayload(userData, { ...(here.version ? { version: here.version } : {}), ...(here.install ? { install: here.install } : {}) })}`);
       if (here.answering || here.start || here.saved) localFlags.push(`--local-ports=${port}`);
       const began = join(userData, "service-start");
       localEnv.AI_SPACE_SHOT_START = began;
       if (here.start === "fails") localEnv.AI_SPACE_SHOT_START_FAILS = "1";
-      if (here.start === "up") timers.push(setInterval(() => void Bun.file(began).exists().then((yes) => void (yes && (fake ??= startFakeSpace({ port })))), 200));
+      if (here.start === "up") timers.push(setInterval(() => void Bun.file(began).exists().then((yes) => void (yes && !fake && ((fake = startFakeSpace({ port })), say({ running: true })))), 200));
       localEnv.AI_SPACE_SHOT_INFO = info;
       // The payload is unpacked under the run's own folder, removed with it.
       await mkdir(join(userData, "tmp"), { recursive: true });
@@ -219,7 +225,7 @@ for (const theme of ["light", "dark"] as const) {
     await shot(`own-down-starting-${theme}`, { mode: "down", theme, drive: "own-down-starting", localSpace: own("never") });
     await shot(`own-down-failed-${theme}`, { mode: "down", theme, drive: "own-down-failed", localSpace: own("fails") });
     await shot(`own-down-start-${theme}`, { mode: "down", theme, drive: "own-down-start", localSpace: own("up") });
-    await shot(`own-down-line-${theme}`, { theme, drive: "own-down-line", stops: 9000, localSpace: { info: managed(release.version, false), start: "never" } });
+    await shot(`own-down-line-${theme}`, { theme, drive: "own-down-line", stops: 9000, localSpace: { info: managed(release.version), start: "never" } });
     await shot(`own-down-other-${theme}`, { mode: "down", theme, drive: "own-down-other", localSpace: { info: { installed: true, running: false, root: "/Users/you/.ai-space/core", source: "checkout" }, saved: true } });
     await shot(`first-launch-installing-${theme}`, { mode: "none", theme, drive: "first-launch-install", localSpace: { info: nothing } });
     await shot(`settings-local-space-running-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed(release.version), answering: true } });

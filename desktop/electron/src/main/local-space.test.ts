@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
-import { isOwnSpace, localControls, LOCAL_LOADING, ownDown, startByHand } from "../shared/local-space.ts";
+import { isOwnSpace, localControls, LOCAL_LOADING, ownDown, seenOwn, startByHand } from "../shared/local-space.ts";
 import { execProgram, LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
@@ -415,7 +415,7 @@ posix("starting a managed Server", () => {
     const v = localView(st);
     expect(v).toMatchObject({ running: false, port: w.port });
     expect(localControls(v).start).toBe(true);
-    expect(ownDown(`http://127.0.0.1:${w.port}/`, v)).toEqual({ state: "stopped" });
+    expect(ownDown({ id: "x", url: `http://127.0.0.1:${w.port}/` }, { ...v, own: ["x"] })).toEqual({ state: "stopped" });
     expect(await ls.start()).toMatchObject({ ok: true, state: { url: `http://127.0.0.1:${w.port}/` } });
     expect(asked.some((u) => u.includes(":8700/"))).toBe(false);
     // One the client does not manage is still looked for on both.
@@ -482,36 +482,59 @@ posix("starting a managed Server", () => {
 });
 
 describe("a saved Space that cannot be reached", () => {
-  const v = { kind: "managed" as const, running: false, port: 8700, update: { state: "current" as const } };
+  const v = { kind: "managed" as const, running: false, port: 8700, update: { state: "current" as const }, own: ["here"] };
+  const at = (url: string, id = "here") => ({ id, url });
   const url = "http://127.0.0.1:8700/";
 
   test("this computer's own, managed and stopped, can be started; while it is, and when it failed, that is said", () => {
-    expect(ownDown(url, v)).toEqual({ state: "stopped" });
-    expect(ownDown("http://localhost:8700/", v)).toEqual({ state: "stopped" });
-    expect(ownDown(url, { ...v, action: "start" })).toEqual({ state: "starting" });
-    expect(ownDown(url, { ...v, update: { state: "updating", version: "1.1.0" } })).toEqual({ state: "updating", version: "1.1.0" });
-    expect(ownDown(url, { ...v, error: "bootstrap failed: 5", failed: "start" })).toEqual({ state: "stopped", error: "bootstrap failed: 5" });
+    expect(ownDown(at(url), v)).toEqual({ state: "stopped" });
+    expect(ownDown(at(url), { ...v, action: "start" })).toEqual({ state: "starting" });
+    expect(ownDown(at(url), { ...v, update: { state: "updating", version: "1.1.0" } })).toEqual({ state: "updating", version: "1.1.0" });
+    expect(ownDown(at(url), { ...v, error: "bootstrap failed: 5", failed: "start" })).toEqual({ state: "stopped", error: "bootstrap failed: 5" });
     // Another action's error is not why it does not run.
-    expect(ownDown(url, { ...v, error: "x", failed: "uninstall" })).toEqual({ state: "stopped" });
-    expect(startByHand(url, v)).toBe(false);
+    expect(ownDown(at(url), { ...v, error: "x", failed: "uninstall" })).toEqual({ state: "stopped" });
+    expect(startByHand(at(url), v)).toBe(false);
   });
 
   test("any other: a Space elsewhere has no hint, one here the client does not manage names the command", () => {
-    expect(ownDown("https://space.example.com/", v)).toBeUndefined();
-    expect(startByHand("https://space.example.com/", v)).toBe(false);
+    expect(ownDown(at("https://space.example.com/"), v)).toBeUndefined();
+    expect(startByHand(at("https://space.example.com/"), v)).toBe(false);
     // Another port of this computer (a tunnel, a second Server).
     expect(isOwnSpace("http://127.0.0.1:8701/", 8700)).toBe(false);
-    expect(ownDown("http://127.0.0.1:8701/", v)).toBeUndefined();
-    expect(startByHand("http://127.0.0.1:8701/", v)).toBe(true);
+    expect(ownDown(at("http://127.0.0.1:8701/"), v)).toBeUndefined();
+    expect(startByHand(at("http://127.0.0.1:8701/"), v)).toBe(true);
     for (const kind of ["source", "unknown", "foreign", "none"] as const) {
-      expect(ownDown(url, { ...v, kind })).toBeUndefined();
-      expect(startByHand(url, { ...v, kind })).toBe(true);
+      expect(ownDown(at(url), { ...v, kind })).toBeUndefined();
+      expect(startByHand(at(url), { ...v, kind })).toBe(true);
     }
     // It runs, but the client cannot reach it: starting it would not help.
-    expect(ownDown(url, { ...v, running: true })).toBeUndefined();
+    expect(ownDown(at(url), { ...v, running: true })).toBeUndefined();
     // Not looked at yet: nothing is claimed.
-    expect(ownDown(url, LOCAL_LOADING)).toBeUndefined();
-    expect(startByHand(url, LOCAL_LOADING)).toBe(false);
+    expect(ownDown(at(url), LOCAL_LOADING)).toBeUndefined();
+    expect(startByHand(at(url), LOCAL_LOADING)).toBe(false);
+  });
+
+  test("one on this computer's port that was never seen to be this Server has no Start: it may be a tunnel's", () => {
+    for (const u of [url, "http://localhost:8700/"]) {
+      expect(ownDown(at(u, "tunnel"), v)).toBeUndefined();
+      expect(ownDown(at(u, "tunnel"), { ...v, action: "start" })).toBeUndefined();
+      expect(startByHand(at(u, "tunnel"), v)).toBe(true);
+    }
+    expect(ownDown(at(url), { ...v, own: undefined })).toBeUndefined();
+  });
+
+  test("a saved Space is seen to be this Server while the unit runs and answers, and not to be while something answers without it", () => {
+    const saved = [at(url), at("http://localhost:8700/", "name"), at("http://127.0.0.1:8701/", "port"), at("https://space.example.com/", "far")];
+    const look = { managed: true, port: 8700, unitRuns: true, answers: true };
+    expect(seenOwn([], saved, look)).toEqual(["here"]);
+    // Stopped, or not answering yet: what was seen stays, and nothing new is claimed.
+    expect(seenOwn(["here"], saved, { ...look, unitRuns: false, answers: false })).toEqual(["here"]);
+    expect(seenOwn([], saved, { ...look, answers: false })).toEqual([]);
+    // Something answers on the port of a stopped Server: a tunnel.
+    expect(seenOwn(["here"], saved, { ...look, unitRuns: false })).toEqual([]);
+    expect(seenOwn([], saved, { ...look, managed: false })).toEqual([]);
+    // Removed since.
+    expect(seenOwn(["here", "gone"], saved, { ...look, answers: false })).toEqual(["here"]);
   });
 });
 

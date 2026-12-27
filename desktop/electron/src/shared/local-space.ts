@@ -36,6 +36,8 @@ export type LocalSpaceView = {
   /** The last action's error, and which action it was. */
   error?: string;
   failed?: "start" | "stop" | "restart" | "uninstall";
+  /** The saved Spaces (their ids) seen to be this Server (`seenOwn`). */
+  own?: readonly string[];
 };
 
 export const LOCAL_LOADING: LocalSpaceView = { loading: true, kind: "none", running: false, update: { state: "current" } };
@@ -65,22 +67,39 @@ export function isOwnSpace(url: string, port: number | undefined): boolean {
   return port !== undefined && isLoopback(hostOf(url)) && parseUrl(url)?.port === port;
 }
 
+/**
+ * Which saved Spaces are this computer's own Server, after a look: an address on this computer may as
+ * well be a tunnel to another one's Space, on the same port while the Server here is stopped. So a
+ * Space is its own only once it was seen at 127.0.0.1 and the unit's port while the unit ran and
+ * something answered there, and no longer once something answers there while the unit does not run.
+ * `localhost` proves nothing: a tunnel may hold its IPv6 side.
+ */
+export function seenOwn(own: readonly string[], saved: readonly { id: string; url: string }[], look: { managed: boolean; port?: number | undefined; unitRuns: boolean; answers: boolean }): string[] {
+  const kept = own.filter((id) => saved.some((c) => c.id === id));
+  if (!look.managed || !look.answers) return kept;
+  const there = saved.filter((c) => isOwnSpace(c.url, look.port) && hostOf(c.url) === "127.0.0.1").map((c) => c.id);
+  return look.unitRuns ? [...new Set([...kept, ...there])] : kept.filter((id) => !there.includes(id));
+}
+
 /** Why this computer's own Space, managed by the client, does not answer: what the window says of it, with Start. */
 export type OwnDown = { state: "stopped"; error?: string } | { state: "starting" } | { state: "updating"; version: string };
 
 /**
  * A saved Space that cannot be reached, when it is the client's own Server here and is not running;
- * undefined for any other (one elsewhere, one the client does not manage, one that runs).
+ * undefined for any other (one elsewhere, one the client does not manage, one that runs, one that was
+ * never seen to be it: started, this computer's Space would open in its place).
  */
-export function ownDown(url: string, v: LocalSpaceView | undefined): OwnDown | undefined {
-  if (!v || v.loading || v.kind !== "managed" || !isOwnSpace(url, v.port)) return undefined;
+export function ownDown(conn: { id: string; url: string }, v: LocalSpaceView | undefined): OwnDown | undefined {
+  if (!v || v.loading || !isOwn(conn, v)) return undefined;
   if (v.update.state === "updating") return { state: "updating", version: v.update.version };
   if (v.action === "start" || v.action === "restart") return { state: "starting" };
   if (v.running || v.action) return undefined;
   return { state: "stopped", ...(v.error && (v.failed === "start" || v.failed === "restart") ? { error: v.error } : {}) };
 }
 
+const isOwn = (conn: { id: string; url: string }, v: LocalSpaceView) => v.kind === "managed" && isOwnSpace(conn.url, v.port) && !!v.own?.includes(conn.id);
+
 /** A Space on this computer that is not the client's to start: the person starts it with the `space` command. */
-export function startByHand(url: string, v: LocalSpaceView | undefined): boolean {
-  return isLoopback(hostOf(url)) && !v?.loading && !(v?.kind === "managed" && isOwnSpace(url, v.port));
+export function startByHand(conn: { id: string; url: string }, v: LocalSpaceView | undefined): boolean {
+  return isLoopback(hostOf(conn.url)) && !v?.loading && !(v && isOwn(conn, v));
 }

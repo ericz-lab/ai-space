@@ -14,7 +14,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, clipboard, shell } from "electron";
-import { isOwnSpace, LOCAL_LOADING, type LocalSpaceView, type LocalUpdate } from "../../shared/local-space.ts";
+import { isOwnSpace, LOCAL_LOADING, type LocalSpaceView, type LocalUpdate, seenOwn } from "../../shared/local-space.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { type ActionResult, type InstallHooks, LocalSpace, type LocalState, localView } from "../local-space.ts";
 
@@ -76,7 +76,16 @@ export const localSpaceFeature: Feature = {
     let failed: LocalSpaceView["action"];
     /** An upgrade is installing: one installer over the prefix at a time, and no Start/Stop meanwhile. */
     let upgrading = false;
-    const publish = () => ctx.state.feature("local-space", last ? localView(last, { ...(update ? { update } : {}), ...(action ? { action } : {}), ...(error ? { error } : {}), ...(failed ? { failed } : {}) }) : LOCAL_LOADING);
+    /** The saved Spaces seen to be this Server, kept: it may be stopped at the next start of the client. */
+    const kept = ctx.settings.feature<{ own?: unknown }>("local-space")?.own;
+    let own = Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : [];
+    const learn = (st: LocalState) => {
+      const now = seenOwn(own, ctx.connections.all(), { managed: st.kind === "managed", port: st.info?.port, unitRuns: st.info?.running === true, answers: !!st.url });
+      if (JSON.stringify(now) === JSON.stringify(own)) return;
+      own = now;
+      void ctx.settings.setFeature("local-space", { own });
+    };
+    const publish = () => ctx.state.feature("local-space", last ? localView(last, { own, ...(update ? { update } : {}), ...(action ? { action } : {}), ...(error ? { error } : {}), ...(failed ? { failed } : {}) }) : LOCAL_LOADING);
     publish();
 
     let looking: Promise<LocalState> | undefined;
@@ -85,6 +94,7 @@ export const localSpaceFeature: Feature = {
         .inspect({ reuse })
         .then((st) => {
           last = st;
+          learn(st);
           // The update was installed by someone else, or the payload is no longer newer.
           if (!st.update && update?.state !== "updating") update = undefined;
           // It answers: an earlier start that failed says nothing any more.
@@ -205,6 +215,8 @@ export const localSpaceFeature: Feature = {
     // The first launch installed or started it.
     ctx.commands.register("localSpace.look", () => void look());
 
+    // One saved now may be this Server: seen before it is next missed.
+    ctx.connections.onChange(() => void look(true));
     void look().then((st) => {
       // Screenshots show the states; they never install.
       if (st.update && !ctx.flags.screenshot) void upgrade(true);

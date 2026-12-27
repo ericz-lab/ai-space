@@ -527,7 +527,7 @@ export class LocalSpace {
 }
 
 /** What the window and the tray show of one look, with the update and action the feature tracks. */
-export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string; failed?: LocalSpaceView["action"] } = {}): LocalSpaceView {
+export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string; failed?: LocalSpaceView["action"]; own?: readonly string[] } = {}): LocalSpaceView {
   const info = st.info;
   const update: LocalUpdate = o.update && o.update.state !== "current" ? o.update : st.update && st.payload ? { state: "available", version: st.payload.version } : { state: "current" };
   return {
@@ -542,6 +542,7 @@ export function localView(st: LocalState, o: { update?: LocalUpdate; action?: Lo
     // A Server that is no longer older than the payload has nothing to update.
     update: st.kind === "managed" && (st.update || update.state === "updating" || update.state === "failed") ? update : { state: "current" },
     ...(o.action ? { action: o.action } : {}),
+    ...(o.own?.length ? { own: o.own } : {}),
     ...(o.error ? { error: o.error, ...(o.failed ? { failed: o.failed } : {}) } : {}),
   };
 }
