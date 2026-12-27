@@ -13,7 +13,7 @@
   position: relative; flex: 1; min-width: 0; display: flex; overflow: hidden;
   background: var(--bg); box-shadow: 0 0 0 1px var(--hairline);
 }
-.sh { --sh-top: 44px; }
+.sh { --sh-top: 44px; --sh-safe-bottom: env(safe-area-inset-bottom, 0px); }
 .sh:not(.phone)::after { content: ""; position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + var(--sh-top) - 1px); left: 0; right: 0; height: 1px; background: var(--hairline); pointer-events: none; }
 .sh-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sh-main > * { flex: 1; min-height: 0; }
@@ -258,9 +258,9 @@
 /* A phone, or a narrow window: one page at a time, the rail a drawer, the pane over the page. */
 .sh-bar, .sh-drawer { display: none; }
 .sh.phone { --sh-top: 52px; --sh-lead: 36px; }
-.phone .sh-sheet { flex-direction: column; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.phone .sh-sheet { flex-direction: column; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
 /* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
-.sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); }
 /* The menu button lies over the start of the page's own head, which leaves room for it (`--sh-lead`). */
 .phone .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); display: flex; padding: 8px 12px; }
 .phone .sh-all .sh-head { padding: 0 16px 0 calc(16px + var(--sh-lead)); }
@@ -268,7 +268,7 @@
 .phone .sh-all-body { padding: 12px 12px 48px; }
 .phone .sh-group { padding: 12px 8px; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); }
 .phone .sh-pane-edge, .phone .sh-pane::before { display: none; }
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
@@ -282,9 +282,9 @@
 .phone .sh-talk span { display: none; }
 .phone .sh-head .sh-talk { width: 28px; padding: 0; border: 0; }
 .phone .sh-drawer { position: fixed; z-index: 30; inset: 0; display: flex; background: var(--scrim); animation: fadeIn var(--dur-1) ease; }
-.sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
+.sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); }
 .rail-right .sh-drawer > div { padding-right: env(safe-area-inset-right); padding-left: 0; }
-.sh-drawer .sh-rail { flex: 1; width: auto; }
+.sh-drawer .sh-rail { flex: 1; width: auto; padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
 .phone :is(.sh-row-main, .sh-new, .sh-update-pill, .sh-foot-item) { height: 44px; }
 /* The phone clients' foot has a fourth item: each name goes under its icon, since beside it none would fit. */
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { position: relative; flex: 1 1 0; flex-direction: column; gap: 4px; height: 48px; padding: 0 2px; font-size: 11px; }

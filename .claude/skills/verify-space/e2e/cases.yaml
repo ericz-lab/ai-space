@@ -378,6 +378,23 @@ cases:
       - see: .tk-answer a
       - js: document.querySelector(".tk-scroll").scrollWidth <= document.querySelector(".tk-scroll").clientWidth
 
+  - id: shell-phone-safe-area
+    title: The reply box and drawer reserve the bottom safe area only once
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "phone safe area" }
+      - press: Enter
+      - text: "echo: phone safe area"
+      - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 12
+      # Model a phone with a home indicator in the isolated page.
+      - js: (document.querySelector(".sh").style.setProperty("--sh-safe-bottom", "34px"), true)
+      - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 34
+      - click: .sh-bar button
+      - see: .sh-drawer .sh-rail-foot
+      - js: innerHeight - document.querySelector(".sh-rail-foot").getBoundingClientRect().bottom === 34
+
   - id: shell-phone-follow-up
     title: A running turn keeps its work below the latest follow-up on a phone
     tags: [shell, phone, chat]

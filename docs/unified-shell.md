@@ -176,6 +176,7 @@ Both front ends are in one bundle. The shell draws most of the old windows insid
 
 `src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
 
+- On phones the shell reserves the bottom safe area once. The drawer and chat input add only enough padding to reach their usual minimum spacing.
 - A follow-up keeps the preceding reply in place. The work summary follows the latest message in the turn, before its reply. Later updates to a delegation refresh its original card.
 - Long links and inline code wrap within the conversation. Wide code blocks and tables scroll sideways inside their own boundaries.
 - **A turn at rest** is the person's words, one line for the work ("Read 3 files, ran a command, 48s", which opens into the steps), and the closing words. What must be seen stands below the line in the order it came: a thing shown, a child, a request.
