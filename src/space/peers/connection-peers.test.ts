@@ -461,6 +461,30 @@ test("a legacy peer that is the same Space as a connection wins under its own na
   expect(s.connectionPeers.status()[0]).toMatchObject({ name: "box", state: "shadowed", reason: expect.stringContaining("david") });
 });
 
+test("a hub that starts while the machine is asleep still has it, from what it last said; a revoked scope is not brought back", async () => {
+  const s = await setup({ scopes: ["panel"] });
+  await s.peers.get("box")!.refresh();
+  /** The hub started again on the same database, with no channel open. */
+  const again = () => {
+    const links = new PackageLinks(s.hubConns, { env: {}, name: "hub", apps: () => [] });
+    const hub = new PeerHub([], { store: s.store, channel: (id, meta, body, signal, o) => links.request(id, meta, body, signal, o) }, ["box"]);
+    const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+    const peers = new ConnectionPeers({ hub, catalogue, connections: s.hubConns, refreshMs: 3_600_000 });
+    cleanups.push(() => { peers.close(); catalogue.close(); hub.stop(); links.close(); });
+    return { hub, catalogue, peers };
+  };
+  const asleep = again();
+  expect(asleep.peers.status()).toEqual([{ connection: s.connection, name: "box", state: "peer", granted: { scopes: ["panel"], fullTrust: false } }]);
+  expect(asleep.hub.apps(new Set()).map((a) => [a.id, a.stale])).toEqual([["box/media", true]]);
+  await asleep.catalogue.refresh();
+  expect(asleep.hub.names()).toEqual(["box"]);
+  s.peerConns.update(s.outgoing.id, { scopes: [] });
+  await s.catalogue.refresh();
+  expect(again().hub.names()).toEqual([]);
+  s.hubConns.update(s.connection, { enabled: false });
+  expect(again().peers.status()).toEqual([]);
+});
+
 test("a machine moved from a legacy peer to a connection under the same name keeps its stored snapshot", async () => {
   const snapshot: PeerSnapshot = { name: "box", id: "box-space-id", apps: [{ id: "old", name: "old", title: "Old", icon: "", status: "active", manifestOnly: false, hidden: false, agents: [], widgets: [] } as never], services: [], widgets: [], agents: [], terminal: false, capabilities: [], asOf: "2026-01-01T00:00:00.000Z" };
   const s = await setup({ scopes: [], alias: "office", stored: { name: "office", snapshot } });
