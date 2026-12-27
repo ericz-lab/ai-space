@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Readiness, ReadinessAnswer, ReadinessCli } from "../../space/model/readiness.ts";
 import { getJson, sendJson } from "../api.ts";
 import type { Key } from "../i18n.ts";
+import { SIGN_IN } from "../CliSignIn.tsx";
 import { pollWhileVisible } from "../poll.ts";
 
 /**
@@ -95,7 +96,7 @@ export type SetupRow = {
   name?: string;
   title?: Key;
   says: Key;
-  act?: { kind: "command"; label: Key; name: string; command: string } | { kind: "page"; label: Key; href: string } | { kind: "settings"; label: Key; section: "gateway" } | { kind: "use"; label: Key; runtime: string } | { kind: "others"; label: Key };
+  act?: { kind: "command"; label: Key; name: string; command: string; /** The runtime kind a sign-in from here works for. */ signIn?: string } | { kind: "page"; label: Key; href: string } | { kind: "settings"; label: Key; section: "gateway" } | { kind: "use"; label: Key; runtime: string } | { kind: "others"; label: Key };
 };
 
 /** The agent CLIs whose account a person is likely to have, the likelier first, and the others by the name they go by. */
@@ -114,7 +115,7 @@ function cliRow(c: ReadinessCli): SetupRow[] {
   const { mark, name } = known;
   if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
   if (c.installed && !known.login) return [{ key: c.cli, mark, name, says: "talk.setup.ownSignIn" }];
-  if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login } }];
+  if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login, ...(SIGN_IN[c.kind] ? { signIn: c.kind } : {}) } }];
   return known.title && known.uses && known.page ? [{ key: c.cli, mark, title: known.title, says: known.uses, act: { kind: "page", label: "talk.setup.install", href: known.page } }] : [];
 }
 

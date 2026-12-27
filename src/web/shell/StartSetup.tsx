@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Readiness } from "../../space/model/readiness.ts";
+import CliSignIn, { useCliSignIn } from "../CliSignIn.tsx";
 import { CopyButton } from "../develop/transcript/Markdown.tsx";
 import { untilTime } from "../format.ts";
 import { restKind } from "../GatewaySettings.tsx";
@@ -31,6 +32,9 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   const [others, setOthers] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
+  const check = (looking: Promise<unknown>) => void looking.then(() => setAsked(true));
+  // The Space looked again already. One nobody runs yet is run: that is what the person signed in for.
+  const signIn = useCliSignIn((kind) => check(ready.read().then((r) => (r?.clis.some((c) => c.kind === kind && c.signedIn && !c.configured) ? ready.use(kind) : r))));
   if (!open)
     return (
       <>
@@ -41,7 +45,6 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   const words = setupWords(now, there);
   const vars = { name, vendor: now.refused.map((p) => p.vendor).join(", ") };
   const peer = now.machine !== "";
-  const check = (looking: Promise<unknown>) => void looking.then(() => setAsked(true));
   const act = (row: SetupRow, first: boolean) => {
     const { act } = row;
     if (!act) return null;
@@ -51,6 +54,11 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
     if ((act.kind === "settings" || act.kind === "use") && peer) return null;
     const label = act.kind === "command" ? t(act.label, { name: act.name }) : t(act.label);
     if (act.kind === "use") return <button type="button" className={cls} disabled={ready.checking} onClick={() => check(ready.use(act.runtime))}>{label}</button>;
+    // A peer's sign-in is on the peer: there, the command is shown.
+    if (act.kind === "command" && act.signIn && !peer) {
+      const { signIn: kind } = act;
+      return signIn.login?.kind === kind ? null : <button type="button" className={cls} onClick={() => void signIn.start(kind)}>{label}</button>;
+    }
     if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
     return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
   };
@@ -65,6 +73,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
             <span className="tk-setup-mark" aria-hidden="true">{row.mark ? <VendorMark preset={row.mark} size={18} /> : <Glyph name={row.act?.kind === "others" ? "more" : "key"} size={16} />}</span>
             <div className="tk-setup-words"><strong>{row.name ?? (row.title && t(row.title))}</strong><small>{says(row)}</small></div>
             {act(row, i === 0)}
+            {row.act?.kind === "command" && !peer && row.act.signIn && signIn.login?.kind === row.act.signIn && <div className="tk-setup-signin"><CliSignIn now={signIn} there={there ? name : ""} /></div>}
             {row.act?.kind === "command" && shown === row.key && (
               <div className="tk-setup-run">
                 <small>{t(there ? "talk.setup.runThere" : "talk.setup.run", vars)}</small>
@@ -78,6 +87,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
         <button type="button" className="tk-link" disabled={ready.checking} onClick={() => check(ready.recheck())}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
+      {!signIn.login && <CliSignIn now={signIn} there="" />}
       {asked && !ready.checking && <p className="tk-setup-line" role="status">{ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)}</p>}
     </section>
   );

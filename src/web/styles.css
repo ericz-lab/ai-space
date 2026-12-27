@@ -394,6 +394,17 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .cli-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .cli-cell b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .cli-cell small { font-size: 12px; color: var(--muted); }
+/* A sign-in under way, where it was begun (CliSignIn.tsx). */
+.cli-signin { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 5%, transparent); font-size: 13px; line-height: 1.5; }
+.cli-signin b { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.cli-signin small { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.cli-signin .err, .cli-signin.err { color: var(--tone-negative); }
+.cli-signin-code { display: flex; align-items: center; gap: 12px; }
+.cli-signin-code code { font-size: 22px; font-weight: 600; letter-spacing: 0.06em; user-select: all; }
+.cli-signin form { display: flex; gap: 8px; width: 100%; max-width: 420px; }
+.cli-signin form .field { flex: 1; min-width: 0; }
+.cli-signin-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.machine-clis > .cli-signin { margin: 8px 16px; }
 .cli-dim { color: var(--muted); }
 .gateway-link { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 4px 16px 0; padding: 10px 0 2px; border-top: 1px solid var(--hairline); font-size: 13px; }
 .gateway-link > b { font-weight: 500; }

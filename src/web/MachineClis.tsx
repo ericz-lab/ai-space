@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory } from "./api.ts";
 import { relTime } from "./format.ts";
+import CliSignIn, { SIGN_IN, useCliSignIn } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";
@@ -34,6 +35,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
     getJson<Inventory>("/api/model/inventory").then(show).catch((e) => setError((e as Error).message));
   }, []);
   useEffect(load, [load]);
+  const signIn = useCliSignIn(load);
   const recheck = async () => {
     setBusy(true);
     setError("");
@@ -85,7 +87,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
                   </th>
                   {clis.map((name) => {
                     const c = r.clis.find((x) => x.cli === name);
-                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} t={t} />}</td>;
+                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} onSignIn={signIn.login ? undefined : (kind) => void signIn.start(kind)} t={t} />}</td>;
                   })}
                 </tr>
               ))}
@@ -93,6 +95,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
           </table>
         </div>
       )}
+      <CliSignIn now={signIn} there="" />
       {onGateway && rows !== null && <GatewayLink names={through} onOpen={onGateway} t={t} />}
       <div className="setbtns">
         {checked && <span className="setnote">{t("clis.checked", { time: relTime(checked, lang) })}</span>}
@@ -190,7 +193,7 @@ function machineNote(r: MachineInventory, t: T): string {
   return r.via === "local" ? "" : r.via === "ssh" ? "ssh" : t("clis.peer");
 }
 
-export function CliCell({ c, local, busy, onAdd, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; t: T }) {
+export function CliCell({ c, local, busy, onAdd, onSignIn, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; /** Absent while one is under way. */ onSignIn?: (kind: string) => void; t: T }) {
   if (!c || c.installed === undefined) return <span className="cli-dim" title={c?.detail}>{t("clis.unknown")}</span>;
   if (!c.installed) return <span className="cli-dim" title={c.detail}>{t("clis.missing")}</span>;
   return (
@@ -200,6 +203,7 @@ export function CliCell({ c, local, busy, onAdd, t }: { c?: CliInfo; local: bool
         <i />
         {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : "clis.unknown")}
       </span>
+      {local && c.signedIn === false && onSignIn && SIGN_IN[c.kind] && <button className="btn2" disabled={busy} onClick={() => onSignIn(c.kind)}>{t("clis.signIn")}</button>}
       {c.configured ? (
         <small>{t("clis.runtime", { names: c.runtimes.join(", ") })}</small>
       ) : c.pending?.length ? (
