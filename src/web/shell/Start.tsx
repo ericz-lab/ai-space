@@ -5,6 +5,7 @@ import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
+import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
@@ -22,7 +23,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -168,11 +169,14 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     warmUp(reachOf({ id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref: null }, forkOf?.sid ?? null), settings, project?.id ?? null);
   };
   const [sending, setSending] = useState(false);
+  // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
+  const [going, setGoing] = useState<Turn | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
     setSending(true);
     try {
       const held = await heldBack();
       if (held) return held;
+      setGoing(turn);
       // What is on the page now is what goes.
       goTo(who.agent, who.machine, project);
       let ref: number | null = null;
@@ -189,7 +193,10 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       const id = r.conversation ?? `${STAND_IN}${r.run}`;
       const now = Date.now();
       setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
-      if (r.run) started(id, r.run, null);
+      if (r.run) {
+        started(id, r.run, null);
+        setSaying(id, turn);
+      }
       const item = openItem(looking ?? front);
       if (item) setTold(id, itemKey(item));
       // Only what the person picked: the rest follows the Space, and a session here keeps its own.
@@ -205,6 +212,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       return (e as Error).message;
     } finally {
       setSending(false);
+      setGoing(null);
     }
   };
 
@@ -259,7 +267,17 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`}>
+      {going && (
+        <div className="tk-scrollwrap">
+          <div className="tk-scroll">
+            <div className="tk-col">
+              <PersonMessage text={going.message} images={going.images} />
+              <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+            </div>
+          </div>
+        </div>
+      )}
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
         {lacks ? (
@@ -277,7 +295,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           </p>
         )}
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
-        {sending && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
+        {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
         <TalkComposer
           session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
@@ -289,6 +307,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
+          going={!!going}
           onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}

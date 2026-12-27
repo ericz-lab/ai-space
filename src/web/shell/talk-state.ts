@@ -46,6 +46,8 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
 type Known = {
   started?: Started;
+  /** What the person just sent, from the press until its turn tells it. */
+  saying?: Turn;
   /** Read off the stream, before the list has it. */
   sid?: string;
   /** Turns seen to their end, oldest first. */
@@ -88,6 +90,10 @@ export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Know
 export function started(key: string, runId: string, over: string | null): void {
   put(key, { started: { runId, over }, refused: undefined });
 }
+/** A message is on its way; undefined once its turn says it, or when it was refused. */
+export function setSaying(key: string, turn: Turn | undefined): void {
+  if (knownOf(key).saying !== turn) put(key, { saying: turn });
+}
 export function sawSid(key: string, sid: string): void {
   if (knownOf(key).sid !== sid) put(key, { sid });
 }
@@ -97,7 +103,7 @@ const ENDED_MAX = 20;
 export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
   const k = knownOf(key);
   if (k.over.has(runId)) return;
-  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]) });
+  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]), saying: undefined });
 }
 /** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
 export const forgetEnded = (key: string) => put(key, { ended: [] });

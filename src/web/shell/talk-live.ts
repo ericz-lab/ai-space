@@ -91,7 +91,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     },
     whole: reportTap.whole,
   }), [view.id, reportTap]);
-  const run: DevelopRun = useDevelopRun(c.base, runId, running, onChange, tap, true);
+  const run: DevelopRun = useDevelopRun(c.base, runId, running, onChange, tap, true, k.started?.runId === runId ? k.saying?.message : undefined);
   useEffect(() => {
     if (run.over) sawEnd(view.id, run.over, run.ended);
   }, [run.over]);

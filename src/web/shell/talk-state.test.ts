@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, childLevel, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, childLevel, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -126,6 +126,14 @@ describe("the process of a message being written is asked for", () => {
     warmUp(reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 }), settings);
     expect(calls).toHaveLength(3);
   });
+});
+
+test("what the person just sent is kept until its turn is over", () => {
+  setSaying("s9", say("hi"));
+  started("s9", "r1", null);
+  expect(knownOf("s9").saying?.message).toBe("hi");
+  sawEnd("s9", "r1", null);
+  expect(knownOf("s9").saying).toBeUndefined();
 });
 
 describe("messages that wait for a turn to end", () => {
