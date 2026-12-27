@@ -17,8 +17,9 @@ import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { FirstLaunchView } from "../shared/state.ts";
 import { INSTALL_STAGES } from "../core/first-launch.ts";
-import { FirstLaunch } from "./first-launch.ts";
-import { LocalSpace } from "./local-space.ts";
+import { Connections } from "./connections.ts";
+import { FirstLaunch, watchConnections } from "./first-launch.ts";
+import { LocalSpace, type LocalState } from "./local-space.ts";
 
 const posix = describe.skipIf(process.platform === "win32");
 
@@ -181,9 +182,13 @@ posix("the first launch, installing from the bundle", () => {
     const f = await fixture({ info: { installed: true, running: false, root: "/home/a/.ai-space/core", source: "checkout" } });
     const r = run(f);
     await r.fl.look();
-    expect(r.fl.state).toEqual({ phase: "choose", found: false, local: "source", bundled: true });
+    const said: FirstLaunchView = { phase: "choose", found: false, local: "source", bundled: true, detail: "/home/a/.ai-space/core" };
+    expect(r.fl.state).toEqual(said);
+    // Neither the start of the client nor the button does anything to it.
+    await r.fl.open();
+    expect(r.fl.state).toEqual(said);
     expect(await r.fl.connectLocal()).toMatchObject({ ok: false });
-    expect(r.fl.state).toEqual({ phase: "failed", reason: "source", tail: [], detail: "/home/a/.ai-space/core" });
+    expect(r.fl.state).toEqual(said);
     expect(await readFile(f.log, "utf8").catch(() => "never ran")).toBe("never ran");
     expect(bars(r.states)).toEqual([]);
   });
@@ -195,6 +200,140 @@ posix("the first launch, installing from the bundle", () => {
     await fl.look();
     expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
     expect(await fl.connectLocal()).toMatchObject({ ok: false, reason: "payload" });
-    expect(fl.state).toMatchObject({ phase: "failed", reason: "payload" });
+    expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
+    expect(states.some((s) => s.phase === "installing")).toBe(false);
+  });
+});
+
+/** A stand-in for this computer's Space: what a look says, and what a start leaves; every call is kept. */
+function stand(st: Partial<LocalState>, started: { ok: true; state: LocalState } | { ok: false; error: string } = { ok: false, error: "no" }) {
+  const calls: string[] = [];
+  const now: LocalState = { kind: "none", update: false, payload: { version: "1.0.0", commit: "a" }, ...st };
+  const local = {
+    inspect: async () => (calls.push("look"), now),
+    start: async () => (calls.push("start"), started),
+    install: async () => (calls.push("install"), { ok: true as const, url: URL_HERE }),
+  } as unknown as LocalSpace;
+  return { local, calls, now };
+}
+const URL_HERE = "http://127.0.0.1:8700/";
+
+describe("when the client acts by itself", () => {
+  /** The saved Spaces in a folder of their own, and a first launch that saves what it finds there. */
+  async function client(st: ReturnType<typeof stand>, saved: string[] = []) {
+    const c = new Connections(await mkdtemp(join(dir, "conns-")));
+    await c.load();
+    for (const url of saved) await c.add("", url);
+    const states: string[] = [];
+    const fl = new FirstLaunch({ local: st.local, tick: 0, onState: (v) => states.push(v.phase === "connecting" && v.starting ? "starting" : v.phase), onFound: async (url) => void (await c.add("This Mac", url, { makeDefault: true })) });
+    const urls = () => c.all().map((x) => x.url);
+    /** What a removal set going has settled. */
+    const settle = async () => {
+      for (let i = 0; i < 200 && (fl.state.phase === "looking" || fl.state.phase === "connecting"); i++) await Bun.sleep(1);
+    };
+    return { c, fl, states, urls, settle };
+  }
+
+  test("a Space that answers here is opened at the start, without a question", async () => {
+    const st = stand({ kind: "foreign", url: URL_HERE });
+    const k = await client(st);
+    await watchConnections(k.fl, k.c);
+    expect(k.urls()).toEqual([URL_HERE]);
+    expect(k.states).toEqual(["looking", "connecting"]);
+    expect(st.calls).toEqual(["look"]);
+  });
+
+  test("the client's own Server, stopped, is started first and said to be starting", async () => {
+    const st = stand({ kind: "managed" }, { ok: true, state: { kind: "managed", update: false, url: URL_HERE } });
+    const k = await client(st);
+    await watchConnections(k.fl, k.c);
+    expect(k.urls()).toEqual([URL_HERE]);
+    expect(k.states).toEqual(["looking", "starting"]);
+    expect(st.calls).toEqual(["look", "start"]);
+  });
+
+  test("one that does not start: the reason stays on the page, nothing is saved, and the button tries again", async () => {
+    const st = stand({ kind: "managed" }, { ok: false, error: "bootstrap failed: 5" });
+    const k = await client(st);
+    await watchConnections(k.fl, k.c);
+    expect(k.fl.state).toEqual({ phase: "failed", reason: "start", tail: ["bootstrap failed: 5"] });
+    expect(k.urls()).toEqual([]);
+    await k.fl.connectLocal();
+    expect(st.calls).toEqual(["look", "start", "look", "start"]);
+  });
+
+  test("nothing here: nothing is installed until the button is clicked; Check Again does not either", async () => {
+    const st = stand({});
+    const k = await client(st);
+    await watchConnections(k.fl, k.c);
+    await k.fl.open();
+    expect(k.fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: true });
+    expect(st.calls).toEqual(["look", "look"]);
+    await k.fl.connectLocal();
+    expect(st.calls).toEqual(["look", "look", "look", "install"]);
+    expect(k.urls()).toEqual([URL_HERE]);
+  });
+
+  test("with a Space saved nothing is looked at, saved or started, whatever is on this computer", async () => {
+    for (const here of [stand({ kind: "foreign", url: URL_HERE }), stand({ kind: "managed" }), stand({})]) {
+      const k = await client(here, ["https://space.example.com"]);
+      await watchConnections(k.fl, k.c);
+      await k.c.add("Office", "https://office.example.com");
+      await k.c.remove(k.c.all()[0]!.id);
+      await Bun.sleep(5);
+      expect(here.calls).toEqual([]);
+      expect(k.states).toEqual([]);
+      expect(k.urls()).toEqual(["https://office.example.com/"]);
+    }
+  });
+
+  test("the last Space removed does not come back by itself, running or stopped: only a click opens it again", async () => {
+    for (const here of [stand({ kind: "foreign", url: URL_HERE }), stand({ kind: "managed" }, { ok: true, state: { kind: "managed", update: false, url: URL_HERE } })]) {
+      const k = await client(here);
+      await watchConnections(k.fl, k.c);
+      for (let round = 0; round < 2; round++) {
+        expect(k.urls()).toEqual([URL_HERE]);
+        const before = here.calls.length;
+        await k.c.remove(k.c.all()[0]!.id);
+        await k.settle();
+        await Bun.sleep(5);
+        // One look, so the page can say what its button does.
+        expect(here.calls.slice(before)).toEqual(["look"]);
+        expect(k.fl.state).toMatchObject({ phase: "choose", local: here.now.kind });
+        expect(k.urls()).toEqual([]);
+        await k.fl.connectLocal();
+      }
+      expect(k.urls()).toEqual([URL_HERE]);
+    }
+  });
+
+  test("a Space saved while the client still looks is not taken over, nor is it after it was removed again", async () => {
+    for (const thenRemoved of [false, true]) {
+      const st = stand({ kind: "foreign", url: URL_HERE });
+      const k = await client(st);
+      let go = () => {};
+      const look = st.local.inspect.bind(st.local);
+      st.local.inspect = async () => {
+        await new Promise<void>((r) => (go = r));
+        return look();
+      };
+      const opening = watchConnections(k.fl, k.c);
+      const c = await k.c.add("Server", "https://space.example.com");
+      if (thenRemoved) await k.c.remove(c.id);
+      go();
+      await opening;
+      expect(k.urls()).toEqual(thenRemoved ? [] : ["https://space.example.com/"]);
+      expect(k.fl.state).toMatchObject({ phase: "choose", found: true });
+    }
+  });
+
+  test("a look that fails says it cannot tell, and installs nothing", async () => {
+    const st = stand({});
+    st.local.inspect = () => Promise.reject(new Error("EIO"));
+    const k = await client(st);
+    await watchConnections(k.fl, k.c);
+    expect(k.fl.state).toMatchObject({ phase: "choose", found: false, local: "unknown" });
+    expect(await k.fl.connectLocal()).toMatchObject({ ok: false });
+    expect(st.calls).toEqual([]);
   });
 });

@@ -289,6 +289,8 @@ describe("first launch", () => {
     const fl = new FirstLaunch({ local, onState: (v) => states.push(v.phase), onFound: (u) => void (found = u) });
     await fl.look();
     expect(fl.state).toEqual({ phase: "choose", found: true, local: "foreign", bundled: false });
+    // A look saves nothing.
+    expect(found).toBe("");
     const r = await fl.connectLocal();
     expect(r).toEqual({ ok: true, url: `http://127.0.0.1:${fake.port}/` });
     expect(found).toBe(`http://127.0.0.1:${fake.port}/`);

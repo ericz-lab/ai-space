@@ -2,11 +2,10 @@ import { DEFAULT_PORT } from "../../../../src/space/port.ts";
 import { newerVersion } from "../../../../src/space/version-compare.ts";
 
 /**
- * The rules of AI Space Desktop's Space on this computer: two entries at the first launch, the AI
- * Space on this computer or one on another machine. The first connects straight to the one found
- * here; with none it installs the Server the client carries (its payload, src/main/local-space.ts)
- * behind a single progress bar (`InstallProgress`). Who may manage the Server here is decided by
- * its unit (`classifyLocal`). Everything here is text and pure rules; src/main/local-space.ts runs
+ * The rules of AI Space Desktop's Space on this computer: at the first launch the client connects
+ * straight to the one found here; with none its one button installs the Server the client carries
+ * (its payload, src/main/local-space.ts) behind a single progress bar (`InstallProgress`). Who may
+ * manage the Server here is decided by its unit (`classifyLocal`). Everything here is text and pure rules; src/main/local-space.ts runs
  * the programs and src/main/first-launch.ts drives the first launch.
  */
 

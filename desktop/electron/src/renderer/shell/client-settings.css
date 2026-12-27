@@ -28,7 +28,7 @@
 .sethost .dk-form { background: color-mix(in srgb, var(--text) 2%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .dk-welcome-msg { padding: 20px 22px; display: flex; flex-direction: column; gap: 6px; }
 .dk-welcome-msg > b { font-size: 16px; }
-.dk-welcome-msg .setnote { margin: 0; font-size: 13px; }
+.dk-welcome-card .dk-welcome-msg .setnote { margin: 0; font-size: 13px; }
 .dk-welcome-msg .actions { margin-top: 14px; }
 .sethost .dk-welcome-msg { padding: 14px 16px; }
 .sethost .dk-welcome-msg > b { font-size: 14px; font-weight: 600; }

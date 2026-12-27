@@ -54,8 +54,10 @@ export interface Invokes {
   "clientSettings.leave": (edge: "start" | "end") => void;
   /** A panel's `__panelHost.direct.confirm(targets)` (src/main/direct.ts): the ids of the Spaces whose direct site is this computer; the window's page adds that panel's Space first. */
   "direct.confirm": (conn: string, targets: unknown) => string[];
+  /** Get Started: connects to this computer's Space, starts it, or installs the one the client carries. */
   "firstLaunch.connectLocal": () => void;
-  "firstLaunch.look": () => void;
+  /** Check Again: the same, but never installs. */
+  "firstLaunch.again": () => void;
   "tabs.select": (id: string) => void;
   "tabs.command": (id: string, command: TabCommand) => void;
   /** Where the shown tab's page goes in the window (CSS px); null hides it. */
