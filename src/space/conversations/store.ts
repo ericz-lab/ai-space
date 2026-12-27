@@ -96,6 +96,11 @@ export class ConversationStore {
     return this.db.query<Read, []>(SELECT).all().map(rowOf);
   }
 
+  /** Whether this Space ever kept a conversation. */
+  any(): boolean {
+    return this.db.query("SELECT 1 FROM conversations LIMIT 1").get() !== null;
+  }
+
   get(id: string): ConversationRow | undefined {
     return this.one("id = ?", id);
   }

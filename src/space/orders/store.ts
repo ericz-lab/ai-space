@@ -156,6 +156,11 @@ export class OrdersStore {
     return { order, created: true };
   }
 
+  /** Whether this Space ever took an order, or has one scheduled. */
+  any(): boolean {
+    return this.db.query("SELECT 1 FROM orders UNION ALL SELECT 1 FROM order_topics UNION ALL SELECT 1 FROM order_schedules LIMIT 1").get() !== null;
+  }
+
   get(id: number): Order | undefined {
     const row = this.db.query<OrderRow, [number]>("SELECT * FROM orders WHERE id = ?").get(id);
     return row ? orderOf(row) : undefined;

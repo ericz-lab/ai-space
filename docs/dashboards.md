@@ -8,7 +8,11 @@ The first read makes them from the panel's screens, which stay as they are:
 
 - **Home** holds the home screen's widgets, or the first six widgets when it has none.
 - Every other screen becomes a dashboard with its widgets, and its apps as icons.
-- **The rail** starts with Home, the Director, the Engineer, then the home screen's first apps, ten entries in all. An app that is installed later, by the person or an agent, joins its end.
+- **The rail** of a new Space starts with Home and the App Store. A Space counts as new while it has no screens, no app (a connected Space's included), no conversation and no order. The Director and the Engineer are there and work all the same ([orders.md](orders.md#built-in-members)); All lists them, and the person can pin them.
+- The rail of a Space that was in use before it had dashboards starts with Home, the Director, the Engineer, then the home screen's first apps, ten entries in all.
+- An app that is installed later, by the person or an agent, joins the rail's end.
+
+This happens once. A Space that has its dashboards keeps them, its rail and its order, whatever a later version would begin with.
 
 Home cannot be deleted. Deleting a dashboard or a component takes it off the rail and every dashboard.
 
