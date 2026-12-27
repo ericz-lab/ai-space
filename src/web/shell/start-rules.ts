@@ -82,6 +82,9 @@ export const writeLast = (last: LastPlace, kv: () => KV | null = browserStorage)
 /** What is missing on a machine, as `machine:state`; "" while a message may go. */
 export const lackOf = (r: Pick<Readiness, "machine" | "state" | "canSend">): string => (r.canSend ? "" : `${r.machine}:${r.state}`);
 
+/** Whether the card about `lack` stands on the page: not once it was put away for that, nor once the person has messages sent all the same. */
+export const cardOpen = (lack: string, later: string, anyway: string): boolean => lack !== "" && lack !== later && lack !== anyway;
+
 /** What was missing when the card about it was put away (`lackOf`): it stays away for that, not for something else. */
 const LATER_KEY = "shell.start.later";
 export const readLater = (kv: () => KV | null = browserStorage): string => storedIn(kv).get(LATER_KEY) ?? "";

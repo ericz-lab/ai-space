@@ -18,7 +18,7 @@ import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
-import { EXAMPLES, type Example, agentOn, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
+import { EXAMPLES, type Example, agentOn, cardOpen, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
 import { AgentMark, Looking } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -273,7 +273,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     const timer = setTimeout(() => setLate(true), WAIT_MS);
     return () => clearTimeout(timer);
   }, []);
-  const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !(lacks && later !== lack), shortcuts);
+  const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.

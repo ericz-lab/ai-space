@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
 import { groupAgents } from "../agent-groups.ts";
-import { type Place, agentOn, firstPlace, offered, parentOf, readBegun, readLast, recentProjects, settle, shortPath, underBox, writeBegun, writeLast } from "./start-rules.ts";
+import { type Place, agentOn, cardOpen, firstPlace, lackOf, offered, parentOf, readBegun, readLast, recentProjects, settle, shortPath, underBox, writeBegun, writeLast } from "./start-rules.ts";
 import { agent, talk } from "./test-lists.ts";
 import { findItems } from "./TalkMenu.tsx";
 
@@ -47,6 +47,18 @@ describe("under the box", () => {
     expect(underBox(false, false, [...own])).toBe("shortcuts");
     expect(underBox(null, false, [...own])).toBe("shortcuts");
     for (const line of [[], ["app"], ["project", "dashboard", "app"], [...own, { label: "Mail", text: "Write a mail" }]] as Parameters<typeof underBox>[2][]) expect(underBox(false, true, line)).toBe("shortcuts");
+  });
+  test("only an open card about something missing keeps them away", () => {
+    const line = (r: Parameters<typeof lackOf>[0], later = "", anyway = "") => underBox(false, !cardOpen(lackOf(r), later, anyway), [...own]);
+    const out = { machine: "", state: "signed-out", canSend: false } as const;
+    expect(line(out)).toBe("shortcuts");
+    // Put away, or the person has messages sent all the same.
+    expect(line(out, ":signed-out")).toBe("examples");
+    expect(line(out, "", ":signed-out")).toBe("examples");
+    // That was said of something else.
+    expect(line(out, ":none", "peer:signed-out")).toBe("shortcuts");
+    // A CLI whose sign-in is not known holds nothing.
+    expect(line({ machine: "", state: "unknown", canSend: true })).toBe("examples");
   });
   test("a browser that saw a conversation keeps that", () => {
     const kept = new Map<string, string>();
