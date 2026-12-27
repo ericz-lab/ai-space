@@ -253,7 +253,7 @@ A Claude Code process holds its token in its environment, so commands that proce
 - Only before the first byte of the answer is sent back. A failure in the middle of a stream ends that stream.
 - Only for the failure kinds in `REST_KINDS` (`credit`, `quota`, `rate`, `transport`), classified by `classifyFailure` (`src/space/model/failure.ts`) from `API <status>: <the vendor's message>`. A refused `Retry-After` is read as there (`(retry after 30s)`). An unreachable provider is a transport failure. Any other refusal, a 400 about the request say, goes back to the caller as the provider wrote it.
 - A provider that failed for one of those kinds rests, for as long as `restFor` says (the times in [model-machines.md](model-machines.md#status), or what the error named). While it rests it goes after the others in every group, never dropped. A success ends its rest. Rests live in memory.
-- When every member has failed, the last refusal goes back unchanged.
+- When every member has failed, the last refusal goes back unchanged. One exception: a 401 to Claude Code (its `user-agent` says so) goes back as a 400 that names the model and says the provider refused its key. Claude Code takes a 401 for its own sign-in, asks again for about three minutes and then says "Please run /login".
 - **One conversation, one vendor.** Within a run token, a group keeps the member that first answered it, and that member is tried first afterwards. A request whose messages carry `thinking` or `redacted_thinking` blocks goes to that member only and never fails over, since another vendor would refuse a thinking block whose signature it did not make. Without such blocks the run may move on when its member fails.
 
 ## Trace, not a second ledger

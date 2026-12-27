@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { GATEWAY_PREFIX, createGatewayRoutes, gatewayBase } from "./api.ts";
 import { IMAGE_TIER_IGNORED, parseGatewayYaml, setGatewayTiersText } from "./config.ts";
 import { PriceBook, PRICES_FILE } from "../prices/index.ts";
+import { classifyFailure } from "../model/failure.ts";
 import { ModelGateway } from "./service.ts";
 import { GatewayTokens } from "./tokens.ts";
 import { TraceStore } from "./trace.ts";
@@ -342,6 +343,19 @@ describe("failover", () => {
     good = true;
     await post("/v1/messages", { model: "a/x", messages: [] });
     expect(said().refused).toBe("undefined");
+  });
+
+  test("Claude Code is told of a refused key as an error it does not repeat; anyone else gets the provider's 401", async () => {
+    const a = vendor(() => json({ error: { type: "authentication_error", message: "invalid x-api-key" } }, 401));
+    started.push(a);
+    const { post } = serve(`providers:\n  a: { messages: '${a.url}' }\n`);
+    const plain = await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(plain.status).toBe(401);
+    const cli = await post("/v1/messages", { model: "a/x", messages: [] }, { "user-agent": "claude-cli/2.1.99 (external, cli)" });
+    expect(cli.status).toBe(400);
+    const said = ((await cli.json()) as { error: { message: string } }).error.message;
+    expect(said).toBe("a/x: the provider refused its key (API 401: invalid x-api-key)");
+    expect(classifyFailure(`API Error: 400 ${said}`)).toEqual({ kind: "auth" });
   });
 
   test("a run keeps the member that first answered; a request with its thinking blocks goes to no other", async () => {

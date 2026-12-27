@@ -54,6 +54,9 @@ const AUTH = /not logged in|please (?:run )?\/?login|log ?in again|unauthori[sz]
 const TRANSPORT =
   /broken pipe|connection (?:reset|closed|refused|timed out|lost)|connection to \S+ closed|network is unreachable|no route to host|could not resolve (?:hostname|host)|name or service not known|temporary failure in name resolution|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|EPIPE|socket hang up|fetch failed|unable to connect|stream disconnected|error sending request|kex_exchange_identification|ssh_exchange_identification|^ssh: |the link dropped|peer stream:|operation timed out|\b(?:API|HTTP)(?: Error)?:? (?:50[0234]|52\d|530)\b|internal server error|bad gateway|service unavailable|gateway time-?out/i;
 
+/** How the model gateway says a provider refused its key (gateway/service.ts), before the provider's own words. */
+export const KEY_REFUSED = "the provider refused its key";
+
 /** Why a call failed, and when the account is back if the error said so. */
 export function classifyFailure(error: string, now = Date.now()): Failure {
   const text = error.trim();
@@ -66,6 +69,7 @@ export function classifyFailure(error: string, now = Date.now()): Failure {
 function kindOf(text: string): FailureKind {
   // Words inside a link are its path, not what the vendor said (a quota-increase URL on a rate limit).
   const words = text.replace(/https?:\/\/\S+/g, "");
+  if (words.includes(KEY_REFUSED)) return "auth";
   if (CREDIT.test(words)) return "credit";
   const minuteOnly = MINUTE.test(words) && !LONG.test(words);
   if (QUOTA.test(words) && !minuteOnly) return "quota";

@@ -1,4 +1,4 @@
-import { classifyFailure, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
+import { classifyFailure, KEY_REFUSED, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
 import { retryAfterSeconds } from "../runtimes/anthropic-api.ts";
 import { REALTIME_AUTH, realtimeProtocolOf, splitModelId } from "./config.ts";
 import { carriesThinking, downstreamHeaders, errorText, readUsage, tapMessagesStream, upstreamHeaders } from "./forward.ts";
@@ -89,6 +89,9 @@ export type GatewayView = {
 type Target = { id: string; provider: GatewayProvider; model: string };
 
 type Body = { kind: "json"; value: Record<string, unknown> } | { kind: "form"; value: FormData };
+
+/** Claude Code names itself so in every request it makes. */
+const isClaudeCode = (req: Request): boolean => /^claude-cli\//.test(req.headers.get("user-agent") ?? "");
 
 export class ModelGateway {
   readonly tokens: GatewayTokens;
@@ -415,6 +418,9 @@ export class ModelGateway {
       if (i < plan.targets.length - 1) this.log(`${t.id} failed (${failure.kind}); trying ${plan.targets[i + 1]!.id}`);
     }
     this.traces.note(run, { tried, error: lastError || "aborted" });
+    // Claude Code takes a 401 for its own sign-in: it asks again for minutes, then says "Please run /login". It is told
+    // whose key was refused, as an error it does not repeat.
+    if (last?.status === 401 && isClaudeCode(req)) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError})`);
     // Every provider refused: the last refusal goes back as the provider wrote it.
     if (last) return new Response(last.bytes, { status: last.status, headers: downstreamHeaders(last.headers, last.served) });
     if (req.signal.aborted) return this.refuse(op, 499, "the caller went away");
