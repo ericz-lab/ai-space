@@ -8,6 +8,7 @@ import { type WebContents, WebContentsView } from "electron";
 import type { ClientMic } from "../../../../src/web/mic.ts";
 import { spaceOrigin } from "../shared/scheme.ts";
 import { CARRIED_SCRIPT, carryScript, isPanelAddress, keptChoices, micScript, NO_PET_CSS, readSay, type ShellSay, type ShellWindow, takeScript, watchScript, windowScript } from "../shared/shell-page.ts";
+import { framesScript, type ShellFrames } from "../shared/app-frames.ts";
 import { type ShellUpdate, updateScript } from "../shared/update.ts";
 
 export type ShellWants = { mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; noPet: boolean };
@@ -22,6 +23,8 @@ export type FollowOptions = {
   mic: () => ClientMic;
   /** The client's next version, when one waits for a restart. */
   update: () => ShellUpdate | null;
+  /** The apps on other sites this client signs in inside the page. */
+  frames: () => ShellFrames;
   /** What the page says, first as it loads and then at each change; `picked`: what the person changed there since. */
   said: (say: ShellSay, picked: { mode?: ShellSay["mode"]; lang?: "zh" | "en"; voiceLang?: string }) => void;
 };
@@ -29,7 +32,7 @@ export type FollowOptions = {
 /** The least time between two looks at a page that changes without pause. */
 const EVERY_MS = 100;
 
-export type Followed = { take(): void; top(): void; mic(): void; told(): void };
+export type Followed = { take(): void; top(): void; mic(): void; told(): void; frames(): void };
 
 /**
  * What the person chose in this Space's bundled panel (its theme, its pet, how Develop is laid out):
@@ -82,6 +85,9 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
   const told = () => {
     if (here()) void wc.executeJavaScript(updateScript(o.update())).catch(() => {});
   };
+  const frames = () => {
+    if (here()) void wc.executeJavaScript(framesScript(o.frames())).catch(() => {});
+  };
   /** The first time the shell stands in for the bundled panel: what was chosen there comes along. */
   const carry = async () => {
     if ((await wc.executeJavaScript(CARRIED_SCRIPT).catch(() => true)) !== false) return;
@@ -112,6 +118,8 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     doc++;
     css = null;
     take();
+    // Before the page first draws: an app it opens on would be a card for a moment.
+    frames();
     if (here()) void carry();
   });
   wc.on("dom-ready", () => {
@@ -119,7 +127,8 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     top();
     mic();
     told();
+    frames();
     void listen(doc);
   });
-  return { take, top, mic, told };
+  return { take, top, mic, told, frames };
 }

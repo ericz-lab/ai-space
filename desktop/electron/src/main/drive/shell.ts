@@ -116,6 +116,55 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     out.push(["asked", micAsked.join(", "), "the system's page, restart"], ["the page stays", String(isShellPage(page()?.getURL() ?? "", sp.conn.url)), "true"]);
     return { ok: out.every(([, is, want]) => is === want), detail: out.map(([what, is]) => `${what}: ${is}`).join("; ") };
   }
+  if (name === "shell-elsewhere") {
+    const out: string[] = [];
+    let ok = true;
+    const check = (what: string, yes: boolean, more = "") => {
+      ok &&= yes;
+      out.push(`${what} ${yes ? "ok" : `FAILED ${more}`}`);
+    };
+    const here = "/app/studio%2Fdesk", tab = "app:studio/desk";
+    const app = () => page()?.mainFrame.frames.find((f) => /^https:\/\/desk\.apps\.test/.test(f.url));
+    const said = async () => String(await within(app()?.executeJavaScript("document.getElementById('did')?.textContent ?? ''").catch(() => "") ?? Promise.resolve(""), 2000));
+    const works = () => until(async () => (await said()) === "cookie kept: true, socket: true", 10_000);
+    const card = () => until(async () => (await js("!!document.querySelector('.sh-own-tab') && !document.querySelector('.sh-app iframe')")) === true, 10_000);
+    const reload = () => personClick(page(), "document.querySelector('.sh-head-actions button.icon-btn, .sh-head-actions button:not(.sh-talk)')");
+    const sent = async (names: string[]) => {
+      for (const c of await sp.session.cookies.get({})) if (names.includes(c.name)) await sp.session.cookies.remove(`https://${c.domain}/`, c.name);
+    };
+    openKey(tab);
+    check("inside the shell", await at(here), hash());
+    check("signed out: a card, no dead frame", await card(), await text());
+    await personClick(page(), "document.querySelector('.sh-own-acts a')");
+    const wc = () => views.tab(conn, tab)?.view.webContents;
+    check("its tab has the sign-in", await until(() => /login\.access\.test/.test(wc()?.getURL() ?? ""), 10_000), wc()?.getURL());
+    await wc()?.executeJavaScript("document.getElementById('signin').click()");
+    check("signed in: back in the shell, the tab gone", (await at(here, 10_000)) && !views.tab(conn, tab), hub.get().route);
+    check("the app works in its frame", await works(), await said());
+    check("its header is the shell's bar", await until(async () => String(await js("document.querySelector('.sh-app .sh-bar-items')?.textContent + [...document.querySelectorAll('.sh-app .sh-bar-items button')].map((b) => b.getAttribute('aria-label')).join()")).includes("Refresh the digest")), String(await js("document.querySelector('.sh-app .sh-head')?.outerHTML")).slice(0, 600));
+    await personClick(page(), "document.querySelector('.sh-app .sh-bar-items button')");
+    check("a press there reaches it", await until(async () => (await app()?.executeJavaScript("document.querySelector('h1').textContent")) === "Refreshed"));
+    // Another site's page, in a frame of its own beside the app, gets nothing of the app's.
+    await js(`(() => { const f = document.createElement("iframe"); f.src = ${JSON.stringify(app()?.url.replace("desk.apps.test", "other.site.test") ?? "")}; document.body.append(f); })()`);
+    await sleep(800);
+    const seen = (await app()?.executeJavaScript("fetch('/seen').then((r) => r.json())")) as { leaked: string } | undefined;
+    check("another site's page gets no cookie", seen?.leaked === "", JSON.stringify(seen));
+    // The app's own sign-in over, the access layer's not: the frame comes back by itself.
+    await sleep(5200);
+    await sent(["desk"]);
+    await reload();
+    await sleep(300);
+    check("signed in again unseen", (await works()) && !views.tab(conn, tab), await said());
+    await sent(["desk", "team"]);
+    await sleep(5200);
+    await reload();
+    check("signed out of both: the card again", await card(), await text());
+    await personClick(page(), "document.querySelector('.sh-own-acts a')");
+    await until(() => /login\.access\.test/.test(wc()?.getURL() ?? ""), 10_000);
+    await wc()?.executeJavaScript("document.getElementById('signin').click()");
+    check("and back", (await at(here, 10_000)) && (await works()), await said());
+    return { ok, detail: out.join("; ") };
+  }
   if (name !== "shell") {
     const place = name.slice("shell-".length);
     if (place === "settings") runCommand("space-settings");

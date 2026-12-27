@@ -303,6 +303,7 @@ An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole 
 - **Today's screens become dashboards.** Home is the first. Library becomes All apps.
 - **A whole app on a dashboard** is a live frame. Four are live at a time; the others show their icon until clicked.
 - **An installed app in a frame has a session of its own.** Its ordinary cookie is `SameSite=Strict` and does not reach a frame on another site, as on loopback, so the panel's own page asks the gateway for a session that only its frame can hold ([app-packages.md](app-packages.md#in-a-frame)). The ordinary session is unchanged.
+- **A source app on another site** (most apps of other machines) opens in a tab in a browser, which sends such a frame no sign-in cookie. The desktop client signs the frame in, so there it is inside the shell ([electron-desktop.md](electron-desktop.md#apps-of-other-machines)).
 
 ## Peers
 
