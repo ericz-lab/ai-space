@@ -546,6 +546,21 @@ export function place(board: Board, imageSize: (file: string) => { w: number; h:
   return { title: board.title, items, bounds: boundsOf(items) ?? { x: 0, y: 0, w: 1, h: 1 }, ...(board.canvas ? { canvas: true as const } : {}) };
 }
 
+/**
+ * An item placed by hand, its words wrapped again after they, their size or its width changed. A
+ * text is as wide as its longest line unless `keepWidth`, and always as high as its lines.
+ */
+export function rewrap<T extends PItem>(p: T, keepWidth = true): T {
+  if (p.type === "text") {
+    const lines = keepWidth ? wrap(p.text, p.px, p.w, p.bold) : p.text.split("\n");
+    const w = keepWidth ? p.w : Math.ceil(Math.max(8, ...lines.map((l) => textWidth(l, p.px, p.bold))) + 2);
+    return { ...p, lines, w, h: Math.ceil(lines.length * p.px * LINE) };
+  }
+  if (p.type === "note") return { ...p, lines: wrap(p.text, p.px, Math.max(p.px, p.w - NOTE.pad * 2)) };
+  if (p.type === "shape") return { ...p, lines: p.text ? wrap(p.text, p.px, Math.max(p.px, p.w * (SHAPE_INNER[p.shape] ?? [1, 1])[0] - 12)) : [] };
+  return p;
+}
+
 /** The box around an item as drawn: a turned one takes more room than its own box. */
 export function drawnBox(p: PItem): Box {
   if (!p.rotation) return p;
