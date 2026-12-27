@@ -80,6 +80,8 @@ export type OpenContext = {
   name?: string;
   /** The direct sites the client confirmed as this computer through this Space's panel (src/main/direct.ts). */
   sites?: readonly DirectSite[];
+  /** The origins on other sites whose frames the client signs in (app-frames.ts). */
+  frames?: readonly string[];
 };
 
 /**
@@ -141,17 +143,17 @@ export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
  * An app's tab as asked for from outside the pages (a link of another program, a notification, the
  * command line): with the new shell, the app's own first page belongs inside it, by the id answered;
  * null for any other page of the app, which the shell has no address for, and for an app the shell
- * cannot frame (on another site, a package's over plain http), whose tab is the shorter way.
+ * cannot frame (a website added by its link, a package's over plain http), whose tab is the shorter way.
  */
 export function appHome(a: OpenAction, ctx: OpenContext): string | null {
   if (a.kind !== "tab" || !a.id.startsWith("app:")) return null;
   const ref = a.id.slice(4);
   const home = pageUrl(ctx.apps.find((e) => e.ref === ref)?.link, ctx.space, ctx.lang);
-  return home && bare(home) === bare(a.url) && framedInShell(home, ctx.space) ? ref : null;
+  return home && bare(home) === bare(a.url) && (framedInShell(home, ctx.space) || !!ctx.frames?.includes(new URL(home).origin)) ? ref : null;
 }
 
-/** Whether a page of the Space can show an app in a frame: the rule of src/web/shell/shell-rules.ts `canFrame`. */
-function framedInShell(home: string, space: string): boolean {
+/** Whether a page of the Space can show an app in a frame in any browser: the rule of src/web/shell/shell-rules.ts `canFrame`. */
+export function framedInShell(home: string, space: string): boolean {
   if (!URL.canParse(home) || !URL.canParse(space)) return false;
   const u = new URL(home), here = new URL(space);
   if (u.origin === here.origin && /^\/_space\/(?:apps|connections\/[^/]+\/apps)\//.test(u.pathname)) return here.protocol === "https:" || LOOPBACK.test(here.hostname);

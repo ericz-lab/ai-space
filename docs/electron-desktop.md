@@ -68,8 +68,8 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
   decides; the page's side is `src/web/shell/client-window.ts`.
 - **Where things open.** What the client itself is asked to open (menus, tray, notifications,
   `aispace://` links, `--open`, Quick Chat) goes into the shell by its links (`#page=inbox`,
-  `#order=7`, `#chat=…`, `#/app/<id>`). An app goes inside by its first page; another page of it, and
-  an app the shell cannot frame (on another site), opens in its tab. What a page opens beside itself
+  `#order=7`, `#chat=…`, `#/app/<id>`). An app goes inside by its first page, one of another machine
+  too ([below](#apps-of-other-machines)); another page of it, and a website added by its link, opens in its tab. What a page opens beside itself
   (`target=_blank`, `window.open`, "Open in a new tab") is a tab of the client, another site the browser.
 - **The Space menu** has All Apps in place of Library, Back and Forward in place of the two page items,
   New Conversation in place of Chat, and no Screens, New Screen or Web Panel.
@@ -485,6 +485,31 @@ the panel's opt-in and Chromium's local network prompt play no part.
   when it is removed or its address changes.
 - Not done: the tray, the launcher and `--open` open an entry at its catalogue address
   (`OpenContext.direct` is unused), since the catalogue the client reads keeps no `direct` field.
+
+### Apps of other machines
+
+A peer's app usually has an address on another site than the panel's, behind an access layer. A browser gives a frame
+there no sign-in cookie, so in a browser the shell offers a tab. An installed package has a session made for its frame
+([app-packages.md](app-packages.md#in-a-frame)) and needs none of this. For the others this client gives the frame what
+the app's own tab has (`src/main/app-frames.ts`, its rules in `src/shared/app-frames.ts`):
+
+- **Which.** The https origins of the Space's own apps that a browser would not frame. Never a website added by its link.
+  The client writes them on the page's `<html>` (`data-client-frames`: `open`, and `signIn` for those that wait for a
+  sign-in), and the shell frames them as any other app (`src/web/shell/client-frames.ts`): as a page, in the right pane, on
+  a dashboard. An older Server's page does not read it and offers the tab.
+- **The cookies.** Only the app's own page in the shell's frame, asking its own origin, has the session's cookies for that
+  address added to a request (sockets too), and the cookies of the answer kept. Each keeps its own `SameSite`: another
+  site's page, beside the app or inside it, still gets none. A form sent into the frame counts only from the app itself.
+- **The access layer.** When the app's cookie is over, the frame is sent to a sign-in that refuses frames. The client goes
+  that way itself, step by step; while the person is signed in to the layer it ends at the app with a new cookie, and the
+  frame loads. Otherwise the shell shows a card with Sign in, which opens the app's tab; once the tab shows the app, it
+  closes and the app is in the shell.
+- **One header.** An app's page tells its header only to a panel it trusts, by default one of its own site. The client names
+  the shell in `X-Space-Shell` on the frame's requests for `/_space/*`, and the app's Server puts it into `bar.js` and
+  `talk.js`, as it does for a package. No page can add a header to a script another page loads. An app on an older Server
+  works, with its own header under the shell's.
+- **Not covered.** A cookie the page sets by script (`document.cookie`) is not kept in the frame. A request that is sent to the
+  access layer while the page is open fails, as in a tab; Reload brings the app back.
 
 ## Connections and the first launch
 
@@ -1699,7 +1724,9 @@ self-test, which checks that it gets the keyboard, and the floating ball in its 
     page, Quick Chat's shortcut set to Off; mode and language both ways, one pet, a reload that keeps the
     place, and the old panel at `/classic` in the same view, and back. `shell-signin-builtin`,
     `-access`, `-both` and `-late` are its sign-ins, `shell-offline` the Space going away and coming
-    back; `shell-mic` (`--fake-media=denied`, a made-up system that refuses) goes from a refused
+    back; `shell-elsewhere` (an app of another machine behind a made-up access layer) signs in once through the
+    app's tab, works in the frame, comes back by itself when only the app's cookie is over, and gives
+    another site's page none; `shell-mic` (`--fake-media=denied`, a made-up system that refuses) goes from a refused
     microphone to the system's page and a restart, neither of them opened; `shell-<place>-*` are the pictures;
   - `older` (the fake Space with `--older`): the panel this client carries opens for a Server from
     before the shell, and an app opens from it;

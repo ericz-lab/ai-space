@@ -16,6 +16,7 @@ import { grantsMicrophone } from "../core/navigation.ts";
 import { origin } from "../core/url.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";
+import { AppFrames } from "./app-frames.ts";
 import { FileCache } from "./files.ts";
 import { microphoneAllowed } from "./microphone.ts";
 import { SpaceMonitor } from "./monitor.ts";
@@ -34,6 +35,8 @@ export type Space = {
   client: SpaceClient;
   monitor: SpaceMonitor;
   cache: FileCache;
+  /** The apps on other sites in its shell. */
+  frames: AppFrames;
 };
 
 export type SpacesOptions = {
@@ -46,6 +49,9 @@ export type SpacesOptions = {
   onWrite?: (connId: string, path: string) => void;
   /** A tab's own origins (src/shared/app-view.ts `tabOrigins`), for its page and the windows it opened. */
   tabOrigins?: (wc: WebContents) => readonly string[] | undefined;
+  /** The Space's shell a request came from, and what the client does for its frames changed (app-frames.ts). */
+  shellById: (connId: string, id: number | undefined) => WebContents | undefined;
+  onFrames: (connId: string) => void;
 };
 
 /** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, HTML fullscreen, nothing else. */
@@ -106,7 +112,7 @@ export class Spaces {
     const fetchImpl: ProxyFetch = sessionFetch(ses);
     const client = new SpaceClient(conn.url, fetchImpl);
     const cache = new FileCache(join(this.o.cacheDir, "panel", key));
-    const space: Space = { conn, session: ses, fetch: fetchImpl, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }) };
+    const space: Space = { conn, session: ses, fetch: fetchImpl, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }), frames: new AppFrames({ session: ses, fetch: fetchImpl, shell: (id) => this.o.shellById(conn.id, id), changed: () => this.o.onFrames(conn.id), log: this.o.log }) };
     this.spaces.set(key, space);
     return space;
   }
