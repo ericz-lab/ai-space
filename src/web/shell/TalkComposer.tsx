@@ -15,7 +15,7 @@ import ModelPill, { refusal } from "./ModelPill.tsx";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, runsOn = null, queue, onQueueChange, prompts, onNew, onFork }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -47,6 +47,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   prompts?: string[];
   onNew?: () => void;
   onFork?: () => void;
+  onAside?: (question: string) => void;
 }) {
   const { t } = useLang();
   const { reload } = useShell();
@@ -68,7 +69,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     if (writing === session.id && !running) onWriting?.();
   }, [writing, session.id, running, settings.model, settings.permission, settings.effort]);
   const [modelAt, setModelAt] = useState<"model" | "effort" | null>(null);
-  const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
+  const tools: ComposerTools = { ...(develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null }), features: agent?.chat };
   const plain: PlainBar = {
     placeholder,
     permissions: LEVELS.map((value) => ({ value, label: t(`perms.level.${value}`), hint: t(`perms.says.${value}`) })),
@@ -98,6 +99,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
         prompts={prompts}
         onNewSession={onNew}
         onFork={onFork}
+        onAside={onAside}
         tools={tools}
         plain={plain}
       />

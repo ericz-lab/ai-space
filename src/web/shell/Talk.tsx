@@ -4,6 +4,8 @@ import { getJson, sendJson } from "../api.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
 import { postAnswer, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Permission, type Turn, forkSession, patchSession } from "../develop/develop-api.ts";
+import SideQuestion from "../develop/composer/SideQuestion.tsx";
+import { commandOf } from "../develop/develop-composer-rules.ts";
 import { type RewindDone, undoRewind } from "../develop/develop-rewind-api.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { toolKind } from "../develop/develop-turns.ts";
@@ -22,7 +24,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, closeAside, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -158,7 +160,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const front = useFront(appOfTalk(shell.apps, view)?.id);
   const item = openItem(front), open = item && itemKey(item) !== k.told ? item : null;
   const withOpen = (turn: Turn): Turn => {
-    if (!open) return turn;
+    if (!open || commandOf(turn.message)) return turn;
     setTold(view.id, itemKey(open));
     return { ...turn, attach: { items: [open] } };
   };
@@ -173,6 +175,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       if (failed && turn.attach) setTold(view.id, told);
       return failed;
     }
+    // Nothing a running turn could take: it goes when that one ends.
+    if (commandOf(turn.message)) return setQueue(view.id, (q) => [...q, turn]), null;
     const refused = await steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined, turn.attach);
     if (refused) setQueue(view.id, (q) => [...q, turn]);
     else setAdded((a) => [...a, { text: turn.message, run: runId }]);
@@ -272,7 +276,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
             </small>
           </div>
         ))}
-        {saying && <PersonMessage text={saying.message} images={saying.images} />}
+        {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
         {!running && view.state === "failed" && talk.error && !turns.at(-1)?.error && <p className="tk-error" role="alert">{talk.error}</p>}
@@ -292,6 +296,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: refusal(k.refused, t) })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
         {note && <p className="tk-error" role="alert">{note}</p>}
         {!closed && open && front && <Looking what={front.summary} onDrop={() => setTold(view.id, itemKey(open))} />}
+        {k.aside && <SideQuestion key={k.aside.question} aside={k.aside} base={reach.base} onClose={() => closeAside(view.id)} />}
         {closed ? <p className="tk-note">{closed}</p> : <TalkComposer
           session={{ id: key, sid: reach.sid, missing: session?.missing ?? false, runtime: session?.runtime ?? sessionModel?.runtime ?? null }}
           develop={typeof key === "number" ? key : null}
@@ -314,6 +319,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           queue={k.queue}
           onQueueChange={(q) => setQueue(view.id, q)}
           prompts={turns.flatMap((x) => personText(x) ?? [])}
+          onAside={(question) => void askAside(reach, settings, question)}
           onNew={() => shell.go({ at: "start", agent: view.agent, ...(view.machine ? { machine: view.machine } : {}) })}
           {...(canFork ? { onFork: fork } : {})}
         />}

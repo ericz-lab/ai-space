@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
+import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /**
  * Stand-in `agy` CLI for tests: supports `--version`, `--help`, `models`,
  * headless `--input-format stream-json --output-format stream-json`, and `acp`
- * (ACP JSON-RPC over stdio). `fakeAgyBin()` returns the command array.
+ * (ACP JSON-RPC over stdio), and `conversations clean --yes <id>`, which adds the id to `$FAKE_AGY_CLEANED`.
+ * Over ACP `/compact` answers with no word, or, with words after it, one line about them, as agy 1.6.4 does.
+ * `fakeAgyBin()` returns the command array.
  */
 
 export function fakeAgyBin(): string[] {
@@ -15,6 +18,8 @@ if (import.meta.main) {
   const argv = process.argv.slice(2);
   if (argv[0] === "acp") {
     await runAcp(argv.slice(1));
+  } else if (argv[0] === "conversations" && process.env.FAKE_AGY_CLEANED) {
+    appendFileSync(process.env.FAKE_AGY_CLEANED, `${argv.slice(1).join(" ")}\n`);
   } else if (argv.includes("--version")) {
     console.log("1.5.25");
   } else if (argv.includes("--help")) {
@@ -183,8 +188,9 @@ async function runAcp(argv: string[]): Promise<void> {
         },
       });
     }
-    if (m.method === "session/resume") {
-      sid = String(m.params?.sessionId ?? sid);
+    if (m.method === "session/resume" || m.method === "session/fork") {
+      sid = `${String(m.params?.sessionId ?? sid)}${m.method === "session/fork" ? "-fork" : ""}`;
+      update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact the conversation" }] });
       return send({
         jsonrpc: "2.0",
         id: m.id,
@@ -202,6 +208,20 @@ async function runAcp(argv: string[]): Promise<void> {
         return send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "session not found" } });
       }
       sid = wanted;
+      if (wanted === "agy-compacted-01") {
+        const said = (sessionUpdate: string, text: string) => update({ sessionUpdate, content: { type: "text", text } });
+        said("user_message_chunk", "/compact");
+        said("agent_message_chunk", "Nothing to compact.");
+        said("user_message_chunk", "one");
+        said("agent_message_chunk", "1");
+        said("user_message_chunk", "/compact");
+        said("user_message_chunk", "two");
+        said("agent_message_chunk", "2");
+        said("user_message_chunk", "/compact");
+        said("user_message_chunk", " keep two");
+        said("agent_message_chunk", "Kept.");
+        return send({ jsonrpc: "2.0", id: m.id, result: {} });
+      }
       update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "What files are here?" } });
       update({ sessionUpdate: "tool_call", toolCallId: "tc-load-1", name: "list_dir", title: "list_dir", rawInput: { path: "." } });
       update({ sessionUpdate: "tool_call_update", toolCallId: "tc-load-1", status: "completed", rawOutput: "README.md" });
@@ -258,6 +278,16 @@ async function runAcp(argv: string[]): Promise<void> {
         update({ sessionUpdate: "tool_call", toolCallId: "tc-c", name: "run_command", title: "run_command", rawInput: { command: "true" } });
         update({ sessionUpdate: "tool_call_update", toolCallId: "tc-c", status: "completed", content: [{ type: "text", text: "" }] });
         for (const piece of ["Done", "."]) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece } });
+        return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+      }
+      if (text.startsWith("/compact")) {
+        if (text !== "/compact") update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `kept:${text.slice(9)}` } });
+        update({ sessionUpdate: "usage_update", used: 9000, size: 100_000 });
+        return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+      }
+      if (text === "usage") {
+        update({ sessionUpdate: "usage_update", used: 5000, size: 100_000 });
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "used" } });
         return send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
       }
       if (text === "refuse") {

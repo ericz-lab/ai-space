@@ -15,6 +15,8 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *   `wait`               a long step: the turn waits for a steered message (answered with
  *                        `heard: <text>`) or a stop; Claude: a steered `keep:<text>` is heard
  *                        and the turn goes on waiting
+ *   `/compact …`         the conversation is compacted, as each CLI tells it; Codex's own is `thread/compact/start`,
+ *                        which waits for a stop while FAKE_LIVE_COMPACT=hold; Claude's takes FAKE_LIVE_COMPACT_MS
  *   `huge`               starts an event line over live chat's limit and never ends it or the turn
  *   anything else        `echo: <text> [pid <pid>]`, so a test can tell whether a process was reused
  * Both read these from the message's last line, so a message under a header line (an order's, a delegation's) asks too.
@@ -68,8 +70,13 @@ let batch: string[] | null = null;
 let recordPath: string | null = null;
 const record = (m: unknown) => {
   const ev = m as Json;
-  if (!recordPath || (ev.type !== "user" && ev.type !== "assistant")) return;
-  const { isReplay: _replay, ...line } = ev;
+  if (!recordPath || (ev.type !== "user" && ev.type !== "assistant" && ev.subtype !== "compact_boundary")) return;
+  const { isReplay: _replay, isSynthetic: summary, compact_metadata: compact, ...rest } = ev;
+  // On disk the CLI writes three things its own way.
+  const c = compact as Json | undefined;
+  const said = (ev.message as Json | undefined)?.content;
+  const command = ev.type === "user" && typeof said === "string" ? /^\/compact\s*([\s\S]*)$/.exec(said) : null;
+  const line = { ...rest, ...(command ? { message: { role: "user", content: `<command-name>/compact</command-name>\n<command-args>${command[1]}</command-args>` } } : {}), ...(summary ? { isCompactSummary: true } : {}), ...(c ? { compactMetadata: { trigger: c.trigger, preTokens: c.pre_tokens } } : {}) };
   appendFileSync(recordPath, JSON.stringify({ ...line, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
 };
 /** A message added to a running turn, recorded as Claude Code 2.1.340 records one: a `queued_command` attachment after the call's result. */
@@ -104,7 +111,7 @@ async function claude(args: string[]): Promise<void> {
   const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1]! : undefined;
   const fresh = process.env.FAKE_LIVE_SESSION === "unique" ? crypto.randomUUID() : process.env.FAKE_LIVE_SESSION || "live-session";
   const sid = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : fresh;
-  if (process.env.FAKE_LIVE_RECORD === "1") {
+  if (process.env.FAKE_LIVE_RECORD === "1" && !args.includes("--no-session-persistence")) {
     const dir = join(homedir(), ".claude", "projects", claudeProjectDir(realpathSync(process.cwd())));
     mkdirSync(dir, { recursive: true });
     recordPath = join(dir, `${sid}.jsonl`);
@@ -242,7 +249,11 @@ async function claude(args: string[]): Promise<void> {
   let calls = 0;
   let began = 0;
   const sums = { in: 0, out: 0 };
-  for await (const m of lines()) {
+  // A turn that is not live (a side question's) has its message on stdin as plain text.
+  const oneShot = async function* (): AsyncGenerator<Json> {
+    yield { type: "user", message: { role: "user", content: await new Response(Bun.stdin.stream()).text() } };
+  };
+  for await (const m of args.includes("--input-format") ? lines() : oneShot()) {
     if (m.type === "control_request") {
       const req = m.request as Json;
       if (req.subtype === "set_model") model = String(req.model);
@@ -339,6 +350,13 @@ async function claude(args: string[]): Promise<void> {
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "AskUserQuestion", input }] }, session_id: sid });
       // The CLI asks the host for this tool in every permission mode.
       out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, requires_user_interaction: true } });
+    } else if (said.startsWith("/compact")) {
+      out({ type: "system", subtype: "status", status: "compacting", session_id: sid });
+      await Bun.sleep(Number(process.env.FAKE_LIVE_COMPACT_MS ?? 0));
+      out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: sid });
+      out({ type: "system", subtype: "compact_boundary", session_id: sid, compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 9000 } });
+      out({ type: "user", message: { role: "user", content: "This session is being continued from a previous conversation." }, session_id: sid, isSynthetic: true });
+      result();
     } else if (asks === "work" || asks.startsWith("work:")) {
       const mine = { waiting: "work" as const };
       turn = mine;
@@ -445,10 +463,25 @@ async function codex(args: string[]): Promise<void> {
       openRollout(thread);
       out({ id: m.id, result: { thread: { id: thread } } });
     } else if (m.method === "thread/fork") {
+      if (p.ephemeral && !p.excludeTurns) {
+        out({ id: m.id, error: { code: -32600, message: "ephemeral paginated thread/fork requires `excludeTurns: true`" } });
+        continue;
+      }
       thread = unique ? crypto.randomUUID() : `${String(p.threadId)}-fork`;
       forkedThrough = typeof p.lastTurnId === "string" ? p.lastTurnId : null;
       openRollout(thread, String(p.threadId), forkedThrough ?? undefined);
       out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/compact/start") {
+      out({ id: m.id, result: {} });
+      turn = { id: unique ? crypto.randomUUID() : `turn-${++serial}`, waiting: null };
+      const item = { type: "contextCompaction", id: "compact-1" };
+      note("turn/started", { turn: { id: turn.id, status: "inProgress" } });
+      note("item/started", { item });
+      if (process.env.FAKE_LIVE_COMPACT === "hold") continue;
+      note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }, last: { totalTokens: 300, inputTokens: 300, cachedInputTokens: 0, outputTokens: 0 }, modelContextWindow: 258000 } });
+      note("item/completed", { item });
+      roll("event_msg", { type: "item_completed", turn_id: turn.id, item: { type: "ContextCompaction", id: item.id } });
+      complete("completed");
     } else if (m.method === "turn/start") {
       const input = p.input as { type: string; text?: string }[];
       const whole = input.map((i) => (i.type === "text" ? i.text : `[${i.type}]`)).join(" ");

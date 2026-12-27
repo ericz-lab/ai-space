@@ -77,7 +77,7 @@ export class RunTokens {
    * refused leaves the running one's rights as they are.
    */
   mint(agent: string, turn: { session?: string; delegation?: number; level: Level }): MintedToken {
-    const known = turn.session ? this.bySession.get(keyOf(agent, turn.session)) : this.spare(agent);
+    const known = turn.session ? this.bySession.get(keyOf(agent, turn.session)) : turn.delegation === undefined ? this.spare(agent) : undefined;
     const c: Conversation = known ?? { token: newToken(), agent, sessions: new Set(), turn: null };
     delete c.warm;
     // Last in the map: the newest used.

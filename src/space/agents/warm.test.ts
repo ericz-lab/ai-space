@@ -65,8 +65,15 @@ test("the process of a new conversation, and of one that goes on, is the one its
   await post("assistant", "warm", on);
   await post("assistant", "chat", { ...on, message: "more" });
   same(warmed[1]!, turns[1]!.turn);
-  // The next new conversation has a token of its own.
+  // A side question goes to a copy, without the conversation's token; a compaction to the conversation itself.
+  turns[1]!.cb.onFinish(null);
   await post("assistant", "warm", { interactive: true });
+  await post("assistant", "chat", { ...on, message: "why?", aside: true });
+  expect(turns[2]!.turn).toMatchObject({ aside: true, fork: true, sessionId: on.sessionId });
+  expect(turns[2]!.turn.env?.SPACE_RUN_TOKEN).toBeUndefined();
+  await post("assistant", "chat", { ...on, command: "compact", message: "" });
+  same(warmed[1]!, turns[3]!.turn);
+  // The next new conversation has a token of its own.
   expect(liveFingerprint(warmed[2]!)).not.toBe(liveFingerprint(warmed[0]!));
 });
 
@@ -82,10 +89,11 @@ test("the Developer's is started in the project's directory before its session i
   expect((await post("developer", "chat", { project: 3, message: "hi", interactive: true })).status).toBe(400);
 });
 
-test("a one-shot turn and a copy have none to start; an app may not ask; a message is still required to chat", async () => {
+test("a one-shot turn and a copy have none to start; an app may not ask; nor for a command; a message is still required to chat", async () => {
   const { warmed, post } = await setup();
   expect(await (await post("assistant", "warm", {})).json()).toEqual({ ok: true, warm: false });
   expect((await post("assistant", "warm", { interactive: true }, { "x-app": "notes" })).status).toBe(403);
+  expect((await post("assistant", "warm", { command: "compact", interactive: true })).status).toBe(400);
   expect((await post("assistant", "chat", { interactive: true })).status).toBe(400);
   expect(warmed).toEqual([]);
 });

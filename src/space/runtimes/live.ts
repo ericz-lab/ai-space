@@ -62,6 +62,23 @@ export function liveFingerprint(turn: ChatTurn): string {
   return String(Bun.hash(JSON.stringify([turn.cwd, turn.systemPrompt ?? "", turn.allowedTools ?? [], env, ...(turn.addDirs?.length ? [turn.addDirs] : []), ...(turn.workDirs?.length ? [{ work: turn.workDirs }] : [])])));
 }
 
+/** The event every runtime's compaction begins with: Claude Code's own, said by the other adapters too. */
+export const COMPACTING = JSON.stringify({ type: "system", subtype: "status", status: "compacting" });
+/** Where the context was compacted, and what it held before when the runtime said. */
+export const compactedLine = (trigger: "manual" | "auto", preTokens?: number): string =>
+  JSON.stringify({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger, ...(preTokens ? { pre_tokens: preTokens } : {}) } });
+
+/** One turn on a process of its own, outside the pool and closed when the turn ends: a side question's. */
+export function runApart(turn: ChatTurn, cb: ChatCallbacks, proc: LiveProcess): ChatHandle {
+  return proc.turn(turn, {
+    ...cb,
+    onFinish: (error) => {
+      proc.close();
+      cb.onFinish(error);
+    },
+  });
+}
+
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */
 export class LivePool {
   private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number; /** Opened before its first turn, and not taken yet. */ warm?: { model?: string; fresh: boolean } }>();

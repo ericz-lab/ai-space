@@ -425,18 +425,33 @@ cases:
       - js: Math.abs(document.querySelector(".tk-scroll").scrollHeight - document.querySelector(".tk-scroll").clientHeight - document.querySelector(".tk-scroll").scrollTop) < 2
 
   - id: shell-phone-long-link
-    title: A long link in a reply stays inside the phone transcript
+    title: Nothing in a reply moves the phone transcript sideways; code and tables scroll in their own boxes
     tags: [shell, phone, chat]
     steps:
       - viewport: 375
       - goto: /
-      - type: { into: main textarea, text: "Read https://example.com/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz" }
+      - type:
+          into: main textarea
+          text: |-
+            Read https://example.com/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+
+            `inline_code_without_a_space_that_is_longer_than_the_line_of_a_phone_and_goes_on`
+
+            ```
+            const line = "a line of code that is a good deal longer than a phone is wide, so its box scrolls";
+            ```
+
+            | first column | second column | third column | fourth column | fifth column | sixth column |
+            | --- | --- | --- | --- | --- | --- |
+            | configuration | configuration | configuration | configuration | configuration | configuration |
       - press: Enter
-      - see: .tk-answer a
+      - see: .tk-answer .tblwrap
       - js: document.querySelector(".tk-scroll").scrollWidth <= document.querySelector(".tk-scroll").clientWidth
+      - js: getComputedStyle(document.querySelector(".tk-scroll")).overflowX === "hidden"
+      - js: '[".tk-answer pre", ".tk-answer .tblwrap"].every((s) => { const e = document.querySelector(s); e.scrollLeft = 40; return e.scrollLeft === 40; })'
 
   - id: shell-phone-safe-area
-    title: The reply box and drawer reserve the bottom safe area only once
+    title: The home indicator is kept clear of once, by the reply box, the drawer and the pages of the tools
     tags: [shell, phone, chat]
     steps:
       - viewport: 375
@@ -445,12 +460,14 @@ cases:
       - press: Enter
       - text: "echo: phone safe area"
       - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 12
-      # Model a phone with a home indicator in the isolated page.
-      - js: (document.querySelector(".sh").style.setProperty("--sh-safe-bottom", "34px"), true)
+      - safeArea: { top: 59, bottom: 34 }
       - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 34
       - click: .sh-bar button
       - see: .sh-drawer .sh-rail-foot
       - js: innerHeight - document.querySelector(".sh-rail-foot").getBoundingClientRect().bottom === 34
+      - goto: "/#/settings/general"
+      - see: .setbody
+      - js: '(() => { const e = document.querySelector(".setbody"); return innerHeight - e.getBoundingClientRect().bottom === 34 && getComputedStyle(e).paddingBottom === "32px"; })()'
 
   - id: shell-phone-follow-up
     title: A running turn keeps its work below the latest follow-up on a phone

@@ -6,20 +6,20 @@ import { LOCALE, useLang } from "../../i18n.ts";
  * The context ring at the composer's edge (docs/develop.md#composer): how full the context window
  * is, from what the runtime reported (tokens of its newest call, the window of its model). Hidden
  * when either is missing: never guessed. Its popover: tokens used and left, the session's cost so
- * far when known, and Compact now where the runtime named a compact command.
+ * far when known, and Compact now where the runtime can (docs/develop.md#compact).
  */
 
 const R = 7;
 
-export default function ContextRing({ tokens, window, costUsd, onCompact, compactWhy, from = 0, initialOpen = false }: {
+export default function ContextRing({ tokens, window, costUsd, onCompact, compactNote, from = 0, initialOpen = false }: {
   tokens?: number;
   window?: number;
   /** The session's cost so far, from the shell's totals; absent when not known. */
   costUsd?: number | null;
-  /** Compact now; absent when the runtime has no compact command. */
+  /** Compact now; absent when the runtime cannot. */
   onCompact?: () => void;
-  /** Why Compact now cannot act now (a message), when it cannot. */
-  compactWhy?: string;
+  /** When it will act, if not at once (a message). */
+  compactNote?: string;
   /** Shown once this share of the window is used. */
   from?: number;
   initialOpen?: boolean;
@@ -66,8 +66,6 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
             <button
               type="button"
               className="btn2 sm ghost develop-ring-compact"
-              disabled={!!compactWhy}
-              title={compactWhy}
               onClick={() => {
                 setOpen(false);
                 onCompact();
@@ -78,7 +76,7 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
           ) : (
             <p className="develop-ring-note">{t("develop.ring.noCompact")}</p>
           )}
-          {onCompact && compactWhy && <p className="develop-ring-note">{compactWhy}</p>}
+          {onCompact && compactNote && <p className="develop-ring-note">{compactNote}</p>}
         </div>
       )}
     </div>

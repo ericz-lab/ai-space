@@ -1,4 +1,5 @@
 import type { Attach } from "../../space/agents/anchor.ts";
+import { commandOf } from "./develop-composer-rules.ts";
 import type { RuntimeFeatures } from "../../space/develop/api.ts";
 import type { CliUnavailable, CliView } from "../../space/develop/cli.ts";
 import type { FileHit, FileSearch } from "../../space/develop/files-search.ts";
@@ -115,10 +116,12 @@ export const warmChat = (base: string, where: Record<string, unknown>, s: TurnSe
  * keeps one (docs/unified-shell.md#conversations).
  */
 export async function startChat(base: string, where: Record<string, unknown>, s: TurnSettings, turn: Turn): Promise<{ runId: string; conversation: string | null }> {
+  // The words stay in the message: a peer too old to know the field hands them to its runtime, which may read them itself.
+  const command = where.aside ? null : commandOf(turn.message);
   const r = await fetch(`${base}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...where, message: turn.message, ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
+    body: JSON.stringify({ ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
   });
   const runId = r.headers.get("x-run-id");
   if (!r.ok || !runId) {
