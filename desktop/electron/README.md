@@ -34,7 +34,9 @@ it with `release/server.ts` into `build/space/<mac|win|linux>-<arch>/` (kept whe
 and puts the archive and `payload.json` in the package's `resources/space/`. A development run
 carries none: `--payload=<dir>` points it at a payload folder, such as one `release/server.ts --out
 <dir>` wrote, or the stand-in of `dev/stub-payload.ts`, which installs nothing. Never let a
-development run install over this computer's own Server: the service's name is fixed per user.
+development run install over this computer's own Server: the service's name is fixed per user. With no
+Space saved a run connects to this computer's own Space by itself, and starts it when it is stopped;
+`--local-ports=1` keeps it away.
 
 ## Layout
 
