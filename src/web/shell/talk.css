@@ -168,6 +168,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .orders-pill { font-size: 13px; }
 .tk .orders-pill .orders-pill-text { display: inline; }
 .tk .orders-pill-chev { display: none; }
+/* The level keeps its width: where the row is short, the agent's and the model's names give way, not the space between them. */
+.tk .orders-pill-perm { flex: none; }
 .tk .orders-composer .orders-pill-perm .orders-menu { left: 0; right: auto; }
 /* A level is its name with what it means under it, both whole. */
 .tk .orders-pill-perm .orders-menu { max-height: min(480px, 75vh / var(--sh-zoom)); }
