@@ -188,7 +188,7 @@ describe("a topic led by a team member", () => {
     expect(h.turns[0]!.steered.map((s) => s.message)).toEqual(["and the footer"]);
     // The view names the lead.
     const list = await h.call("/api/orders");
-    expect(list.body.topics[0]).toMatchObject({ id: 1, lead: { agent: engineer, role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, permission: "edit" }, mode: null, effort: null, queued: 0 });
+    expect(list.body.topics[0]).toMatchObject({ id: 1, lead: { agent: engineer, role: "engineer", title: "App Engineer", i18n: { zh: { title: "应用工程师" } }, permission: "edit" }, mode: null, effort: null, queued: 0 });
     // Ended with no status line: done. The session is the member's, and pinned for that agent only.
     h.turns[0]!.end("Fixed both.", "sid-eng");
     await h.service.idle();
@@ -302,7 +302,7 @@ describe("a topic led by a team member", () => {
     expect((await h.call("/api/orders", "POST", { text: "ok", to: "director", topic: t.id })).status).toBe(201);
     h.team.update("engineer", { enabled: true });
     const led = h.store.addTopic("Engineer's", engineer);
-    await refused({ topic: led.id, to: "director" }, "is led by Engineer");
+    await refused({ topic: led.id, to: "director" }, "is led by App Engineer");
     expect((await h.call("/api/orders", "POST", { text: "ok", to: "engineer", topic: led.id })).status).toBe(201);
     // A removed member's topic: the lead is synthesized from its agent.
     const gone = h.store.addTopic("Gone", "old/agent");
