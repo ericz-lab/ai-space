@@ -125,7 +125,7 @@ A runtime that is there and signed out answers nothing, so what nobody chose fol
 
 - **A conversation that names no model** starts on Settings → Default model. Without one, a bare `SPACE_CHAT_MODEL` (`sonnet` unless set) means Claude Code while that is signed in; once a probe finds it missing or signed out, the first chat runtime of `runtimes.yaml` that is signed in takes its place, at its `intermediate` tier, else a model of the built-in gateway (its `intermediate` tier, or the first model that has not refused its key). Signing in to Claude Code again gives it back. A `SPACE_CHAT_MODEL` with a runtime (`codex/junior`) is kept.
 - **An app's call that names no model** goes to `default:`. `SPACE_MODEL_DEFAULT`'s built-in `sonnet` is a Claude name, so where `default:` is another agent CLI it means that runtime's `junior` tier.
-- **A workspace without `runtimes.yaml`**, and without a runtime in the environment, starts as one Claude Code runtime found on the service's `PATH`. When a probe finds that one missing or signed out and another CLI of this machine signed in, ai-space writes the `runtimes.yaml` that `init` would have written, its `default:` one that is signed in, and runs it at once. So an agent CLI installed after ai-space needs no restart.
+- **A workspace without `runtimes.yaml`**, and without a runtime in the environment, starts as one Claude Code runtime found on the service's `PATH`. When a probe finds that one missing or signed out and another CLI of this machine signed in, ai-space writes the `runtimes.yaml` that `init` would have written, its `default:` one that is signed in, and runs it at once. A Claude Code that is off the service's `PATH` and signed out is run by its path meanwhile, with nothing written. So an agent CLI installed after ai-space needs no restart.
 
 A `runtimes.yaml` that exists is never rewritten for this, and its `default:` is not second-guessed: calls that go to a signed-out `default:` fail as before, or go where `fallback:` says.
 
@@ -146,6 +146,17 @@ The page counts as "at the machine" when it is open at a loopback address. Over 
 - It ends after 16 minutes (the vendors' codes last 15), with the Server, and when it is given up. Once the CLI says it is signed in, every CLI here is probed again before the page is told.
 
 A peer's CLI is signed in to on the peer: the card shows the command to run there. DeepSeek Harness and Antigravity have no such command.
+
+## Installing
+
+Claude Code and Codex are installed from the same two places (`src/space/runtimes/install.ts`, `src/web/CliInstall.tsx`), and only when someone pressed the button: nothing is installed at boot, by a turn or by an app. The Server fetches the vendor's own installer (`https://claude.ai/install.sh`, `https://chatgpt.com/codex/install.sh`; `install.ps1` on Windows) and runs it as the account ai-space runs as, without ai-space's settings and tokens. Both put the CLI under that account's home, with its command in `~/.local/bin`, and need no administrator; Codex's also adds that folder to the shell profile's `PATH`. ai-space finds the CLI there whatever the service's `PATH` is.
+
+- `GET /api/model/install`: `{ installs: [{ kind, state, problem?, said? }] }`; `state` is `downloading`, `installing`, `checking`, `done` or `failed`. `POST {kind}` starts one, and does not start a second; `DELETE {kind}` stops it. All of them the manager's (operator). The request names a kind; the address is a fixed one of `KIND_TRAITS`, and only a CLI the probes know to be missing is installed.
+- A failure is told apart where the installer lets it: the network, a region that is not served (also when a page comes in the installer's place), a full disk, no permission, a damaged download, no `curl`, too little memory, a system without a version. The card offers it again, and the vendor's page for doing it by hand.
+- It ends after 20 minutes, with the Server, and when it is stopped.
+- From the start page it goes on to the [sign-in](#signing-in), except where only the gateway's models need Claude Code, which nobody has to be signed in to for them.
+
+A peer's CLI is installed on the peer: the card links the vendor's page.
 
 ## Model gateways
 

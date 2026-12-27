@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { Readiness } from "../../space/model/readiness.ts";
+import type { Readiness, ReadinessAnswer } from "../../space/model/readiness.ts";
+import { getJson } from "../api.ts";
+import CliInstall, { useCliInstall } from "../CliInstall.tsx";
 import CliSignIn, { useCliSignIn } from "../CliSignIn.tsx";
 import { CopyButton } from "../develop/transcript/Markdown.tsx";
 import { untilTime } from "../format.ts";
@@ -35,6 +37,14 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   const check = (looking: Promise<unknown>) => void looking.then(() => setAsked(true));
   // The Space looked again already. One nobody runs yet is run: that is what the person signed in for.
   const signIn = useCliSignIn((kind) => check(ready.read().then((r) => (r?.clis.some((c) => c.kind === kind && c.signedIn && !c.configured) ? ready.use(kind) : r))));
+  // The Space looked again already, and found it. The sign-in is begun before this page hears of it: the card is
+  // another one from then on, and takes up what is under way.
+  const install = useCliInstall(async (kind) => {
+    const now = await getJson<ReadinessAnswer>("/api/model/readiness").then((a) => a.machines.find((m) => m.machine === ""), () => undefined);
+    const cli = now?.clis.find((c) => c.kind === kind);
+    if (now?.canSend === false && now.state !== "needs-claude" && cli?.installed && !cli.signedIn) await signIn.start(kind);
+    await ready.read();
+  });
   if (!open)
     return (
       <>
@@ -54,6 +64,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
     if ((act.kind === "settings" || act.kind === "use") && peer) return null;
     const label = act.kind === "command" ? t(act.label, { name: act.name }) : t(act.label);
     if (act.kind === "use") return <button type="button" className={cls} disabled={ready.checking} onClick={() => check(ready.use(act.runtime))}>{label}</button>;
+    if (act.kind === "install") return install.install?.kind === act.runtime ? null : <button type="button" className={cls} disabled={install.install !== null} onClick={() => void install.start(act.runtime)}>{t(act.label)}</button>;
     // A peer's sign-in is on the peer: there, the command is shown.
     if (act.kind === "command" && act.signIn && !peer) {
       const { signIn: kind } = act;
@@ -73,6 +84,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
             <span className="tk-setup-mark" aria-hidden="true">{row.mark ? <VendorMark preset={row.mark} size={18} /> : <Glyph name={row.act?.kind === "others" ? "more" : "key"} size={16} />}</span>
             <div className="tk-setup-words"><strong>{row.name ?? (row.title && t(row.title))}</strong><small>{says(row)}</small></div>
             {act(row, i === 0)}
+            {row.act?.kind === "install" && install.install?.kind === row.act.runtime && <div className="tk-setup-signin"><CliInstall now={install} /></div>}
             {row.act?.kind === "command" && !peer && row.act.signIn && signIn.login?.kind === row.act.signIn && <div className="tk-setup-signin"><CliSignIn now={signIn} there={there ? name : ""} /></div>}
             {row.act?.kind === "command" && shown === row.key && (
               <div className="tk-setup-run">
@@ -88,6 +100,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
       {!signIn.login && <CliSignIn now={signIn} there="" />}
+      {!install.install && <CliInstall now={install} />}
       {asked && !ready.checking && <p className="tk-setup-line" role="status">{ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)}</p>}
     </section>
   );

@@ -18,28 +18,36 @@ const r = (state: ReadinessState, clis: ReadinessCli[], over: Partial<Readiness>
 const keys = (x: Readiness, others = false) => setupRows(x, others).map((row) => `${row.key}:${row.act?.kind ?? "none"}`);
 
 test("accounts first, what is installed before what is not, the key always in sight", () => {
-  expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["claude:page", "codex:page", "key:settings"]);
-  expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "claude:page", "key:settings"]);
+  expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["claude:install", "codex:install", "key:settings"]);
+  expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "claude:install", "key:settings"]);
   expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:use", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
-  expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:page", "codex:page", "dsh:none", "key:settings"]);
+  expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:install", "codex:install", "dsh:none", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
-  expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:page", "codex:page", "key:settings"]);
+  expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:install", "codex:install", "key:settings"]);
 });
 
 test("a refused key asks for another; the other ways are one press away", () => {
   const x = r("key-refused", [{ ...CLAUDE, ...OUT }, CODEX], { refused: [{ provider: "deepseek", vendor: "DeepSeek" }] });
   expect(keys(x)).toEqual(["deepseek:settings", "others:others"]);
-  expect(keys(x, true)).toEqual(["deepseek:settings", "claude:command", "codex:page", "key:settings"]);
+  expect(keys(x, true)).toEqual(["deepseek:settings", "claude:command", "codex:install", "key:settings"]);
 });
 
 test("a gateway without Claude Code asks for that first, and for no key: there is one", () => {
-  expect(keys(r("needs-claude", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["claude:page", "codex:command"]);
+  expect(keys(r("needs-claude", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["claude:install", "codex:command"]);
+});
+
+test("installing goes on to the sign-in, except for the gateway's Claude Code; a peer's is done on the peer", () => {
+  const act = (x: Readiness) => setupRows(x, false).find((row) => row.key === "claude")!.act;
+  expect(act(r("none", [CLAUDE]))).toEqual({ kind: "install", label: "talk.setup.installSignIn", runtime: "claude-code" });
+  expect(act(r("needs-claude", [CLAUDE]))).toMatchObject({ kind: "install", label: "talk.setup.installOnly" });
+  expect(act(r("none", [CLAUDE], { machine: "书房" }))).toEqual({ kind: "page", label: "talk.setup.install", href: "https://code.claude.com/docs/en/setup" });
 });
 
 test("another computer is named, whatever it lacks; a refused key is the vendor's matter", () => {
   expect(setupWords(r("signed-out", []), true).title).toBe("talk.setup.there");
-  expect(setupWords(r("signed-out", []), false).title).toBe("talk.setup.signIn");
+  expect(setupWords(r("signed-out", [{ ...CODEX, ...OUT }]), false).title).toBe("talk.setup.signIn");
+  expect(setupWords(r("signed-out", [CLAUDE, cli("dsh", "deepseek-harness", OUT)]), false).title).toBe("talk.setup.connect");
   expect(setupWords(r("key-refused", []), true).title).toBe("talk.setup.key");
 });
 
@@ -51,7 +59,7 @@ const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " 
 
 test("the card: its title, one row for each way, then to look again or put it away", () => {
   expect(words(card(r("signed-out", [{ ...CLAUDE, ...OUT }, CODEX])))).toBe(
-    "还差一步：登录 这台电脑上已经装了下面这些，登录一个就能开始。 Claude Code 已安装，未登录 登录 Claude ChatGPT 账号 用 ChatGPT 订阅，通过官方的 Codex。 安装方法 API 密钥 DeepSeek、Kimi、智谱等，按用量付费。 填写密钥 重新检查 以后再说",
+    "还差一步：登录 这台电脑上已经装了下面这些，登录一个就能开始。 Claude Code 已安装，未登录 登录 Claude ChatGPT 账号 用 ChatGPT 订阅，通过官方的 Codex。 安装并登录 API 密钥 DeepSeek、Kimi、智谱等，按用量付费。 填写密钥 重新检查 以后再说",
   );
   expect(words(card(r("none", [CLAUDE]), { open: false }))).toBe("想做什么？ 还没有连上 AI，暂时不能对话。 现在连接");
 });

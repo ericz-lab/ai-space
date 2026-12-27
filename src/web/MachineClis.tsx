@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory } from "./api.ts";
 import { relTime } from "./format.ts";
+import CliInstall, { INSTALL, useCliInstall } from "./CliInstall.tsx";
 import CliSignIn, { SIGN_IN, useCliSignIn } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
@@ -36,6 +37,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   }, []);
   useEffect(load, [load]);
   const signIn = useCliSignIn(load);
+  const install = useCliInstall(load);
   const recheck = async () => {
     setBusy(true);
     setError("");
@@ -87,7 +89,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
                   </th>
                   {clis.map((name) => {
                     const c = r.clis.find((x) => x.cli === name);
-                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} onSignIn={signIn.login ? undefined : (kind) => void signIn.start(kind)} t={t} />}</td>;
+                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} onSignIn={signIn.login ? undefined : (kind) => void signIn.start(kind)} onInstall={install.install ? undefined : (kind) => void install.start(kind)} t={t} />}</td>;
                   })}
                 </tr>
               ))}
@@ -96,6 +98,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
         </div>
       )}
       <CliSignIn now={signIn} there="" />
+      <CliInstall now={install} />
       {onGateway && rows !== null && <GatewayLink names={through} onOpen={onGateway} t={t} />}
       <div className="setbtns">
         {checked && <span className="setnote">{t("clis.checked", { time: relTime(checked, lang) })}</span>}
@@ -193,9 +196,15 @@ function machineNote(r: MachineInventory, t: T): string {
   return r.via === "local" ? "" : r.via === "ssh" ? "ssh" : t("clis.peer");
 }
 
-export function CliCell({ c, local, busy, onAdd, onSignIn, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; /** Absent while one is under way. */ onSignIn?: (kind: string) => void; t: T }) {
+export function CliCell({ c, local, busy, onAdd, onSignIn, onInstall, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; /** Absent while one is under way. */ onSignIn?: (kind: string) => void; onInstall?: (kind: string) => void; t: T }) {
   if (!c || c.installed === undefined) return <span className="cli-dim" title={c?.detail}>{t("clis.unknown")}</span>;
-  if (!c.installed) return <span className="cli-dim" title={c.detail}>{t("clis.missing")}</span>;
+  if (!c.installed)
+    return (
+      <span className="cli-cell">
+        <span className="cli-dim" title={c.detail}>{t("clis.missing")}</span>
+        {local && onInstall && INSTALL[c.kind] && <button className="btn2" disabled={busy} onClick={() => onInstall(c.kind)}>{t("clis.install")}</button>}
+      </span>
+    );
   return (
     <span className="cli-cell" title={[c.path, c.detail].filter(Boolean).join("\n") || undefined}>
       <b>{c.version ?? "✓"}</b>

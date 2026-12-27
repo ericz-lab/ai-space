@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { isLoopbackHost } from "../space/develop/preview-rules.ts";
 import type { CliLogin } from "../space/runtimes/login.ts";
-import { getJson, sendJson } from "./api.ts";
+import { sendJson } from "./api.ts";
+import { useFollowed } from "./cli-follow.ts";
 import { CopyButton } from "./develop/transcript/Markdown.tsx";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./messages.ts";
-import { pollWhileVisible } from "./poll.ts";
 import { Spinner } from "./States.tsx";
 
 /**
@@ -17,9 +17,6 @@ import { Spinner } from "./States.tsx";
 /** The CLIs it works for, with the command that does the same in a terminal. The others sign in in themselves. */
 export const SIGN_IN: Record<string, string> = { "claude-code": "claude auth login", "codex-cli": "codex login" };
 
-const POLL_MS = 1500;
-const running = (l: CliLogin | null) => l?.state === "starting" || l?.state === "waiting" || l?.state === "checking";
-
 export type SignInNow = {
   login: CliLogin | null;
   /** Why the last request did not go through. */
@@ -29,56 +26,18 @@ export type SignInNow = {
   cancel: () => Promise<void>;
 };
 
+const PATH = "/api/model/login";
+
 /** `onDone` runs once for each sign-in that was finished, with its kind. */
 export function useCliSignIn(onDone: (kind: string) => void): SignInNow {
-  const [login, setLogin] = useState<CliLogin | null>(null);
-  const [error, setError] = useState("");
-  const done = useRef(onDone);
-  done.current = onDone;
-  const kind = login?.kind;
-  const active = running(login);
-  const ask = async (what: () => Promise<unknown>) => {
-    setError("");
-    try {
-      await what();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  // One that was begun before the page was loaded again goes on.
-  useEffect(() => {
-    getJson<{ logins: CliLogin[] }>("/api/model/login").then(
-      (a) => setLogin((now) => now ?? a.logins.find(running) ?? null),
-      () => {},
-    );
-  }, []);
-  useEffect(() => {
-    if (!active) return;
-    let gone = false;
-    const read = () =>
-      getJson<{ logins: CliLogin[] }>("/api/model/login").then(
-        (a) => {
-          if (gone) return;
-          const now = a.logins.find((l) => l.kind === kind) ?? null;
-          setLogin(now?.state === "done" ? null : now);
-          if (now?.state !== "done") return;
-          gone = true;
-          done.current(now.kind);
-        },
-        () => {},
-      );
-    const stop = pollWhileVisible(read, POLL_MS);
-    return () => {
-      gone = true;
-      stop();
-    };
-  }, [active, kind]);
+  const { now, set, error, ask } = useFollowed<CliLogin>(PATH, "logins", onDone);
+  const kind = now?.kind;
   return {
-    login,
+    login: now,
     error,
-    start: (kind, here = isLoopbackHost(location.hostname)) => ask(async () => setLogin((await sendJson<{ login: CliLogin }>("POST", "/api/model/login", { kind, here })).login)),
-    code: (code) => ask(() => sendJson("POST", "/api/model/login/code", { kind, code }).then(() => setLogin((l) => l && { ...l, problem: undefined }))),
-    cancel: () => ask(() => sendJson("DELETE", "/api/model/login", { kind }).finally(() => setLogin(null))),
+    start: (kind, here = isLoopbackHost(location.hostname)) => ask(async () => set((await sendJson<{ login: CliLogin }>("POST", PATH, { kind, here })).login)),
+    code: (code) => ask(() => sendJson("POST", `${PATH}/code`, { kind, code }).then(() => set((l) => l && { ...l, problem: undefined }))),
+    cancel: () => ask(() => sendJson("DELETE", PATH, { kind }).finally(() => set(null))),
   };
 }
 
