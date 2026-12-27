@@ -405,7 +405,7 @@ cases:
             26. History line
       - press: Enter
       - text: "echo: Reading position"
-      - see: .tk-after
+      - see: .tk-after .develop-copy
       - reload: true
       - see: .tk-answer strong
       - js: |-
