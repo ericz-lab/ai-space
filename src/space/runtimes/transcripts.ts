@@ -60,16 +60,22 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
   const msgs: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
   for (const line of jsonl.split("\n")) {
-    let ev: { type?: string; isMeta?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown } };
+    let ev: { type?: string; isMeta?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
     try {
       ev = JSON.parse(line);
     } catch {
       continue;
     }
     const content = ev?.message?.content;
-    // A background job's report taken in during a turn is kept as the queued command it was.
-    if (ev.type === "attachment" && ev.attachment?.type === "queued_command" && ev.attachment.commandMode === "task-notification" && typeof ev.attachment.prompt === "string") {
-      addNotices(msgs, ev.attachment.prompt);
+    // What a turn took in while it ran is kept as the queued command it was: a background job's report, or a message added to it.
+    if (ev.type === "attachment" && ev.attachment?.type === "queued_command") {
+      const { prompt, commandMode, isMeta } = ev.attachment;
+      if (commandMode === "task-notification") {
+        if (typeof prompt === "string") addNotices(msgs, prompt);
+      } else if ((commandMode === undefined || commandMode === "prompt") && !isMeta) {
+        const text = typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.filter((b) => b?.type === "text").map((b) => String(b.text ?? "")).join("") : "";
+        if (text.trim()) msgs.push({ role: "user", text, added: true });
+      }
       continue;
     }
     if (ev.type === "user" && !ev.isMeta) {

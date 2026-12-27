@@ -549,11 +549,11 @@ export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefi
  * runtime keeps no Claude Code transcript: the steps keep their order, a tool's input is the one line
  * the route kept (a command, a path, a query), its output as recorded.
  */
-export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; images?: ChatImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
+export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; added?: true; images?: ChatImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
 /**
  * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
  * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
- * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran. With
+ * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran, as was one marked `added` (Claude Code). With
  * `cutAfter` (a pending conversation rewind) the history stops after that turn.
  */
 export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
@@ -565,7 +565,7 @@ export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<
     if (m.role === "user") {
       if (cutAfter && passed && m.turnId !== cutAfter) break;
       if (cutAfter && m.turnId === cutAfter) passed = true;
-      if (m.turnId && m.turnId === turnId) {
+      if (m.added || (m.turnId && m.turnId === turnId)) {
         out.push({ type: "steer", text: m.text });
         continue;
       }

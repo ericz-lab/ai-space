@@ -351,7 +351,7 @@ export type ImageOutcome =
  * tools it called. `steps` holds the assistant's text and tool calls in the order they happened,
  * with each call's input and output, where the runtime's records have them.
  */
-export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
+export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string; /** Claude Code: added to the turn that ran, and read in it. */ added?: true } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
 
 export type TranscriptStep =
   | { kind: "text"; text: string }
