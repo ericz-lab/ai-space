@@ -35,11 +35,11 @@ export function markOf(c: ConversationView, all: ConversationView[]): Mark {
   return c.unread || c.state === "done" ? "new" : null;
 }
 
-/** Recent search suggestions are the top-level conversations. */
+/** Recent search suggestions are the top-level conversations; one whose parent is archived is one of them. */
 export function railConversations(all: ConversationView[]): ConversationView[] {
-  const ids = new Set(all.map((c) => c.id));
-  return all
-    .filter((c) => !c.archived && !ids.has(parentKey(c) ?? ""))
+  const shown = all.filter((c) => !c.archived), ids = new Set(shown.map((c) => c.id));
+  return shown
+    .filter((c) => !ids.has(parentKey(c) ?? ""))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt);
 }
 

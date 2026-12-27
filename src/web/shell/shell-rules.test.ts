@@ -16,6 +16,8 @@ test("recent suggestions list pinned roots first, the rail nests children", () =
   ];
   expect(railRows(all).map(({ talk, depth }) => [talk.id, depth])).toEqual([["kept", 0], ["old", 0], ["child", 1], ["new", 0], ["orphan", 0]]);
   expect(railConversations(all).map((c) => c.id)).toEqual(["kept", "new", "orphan", "old"]);
+  // Search reads the archived ones too: a child of one is still suggested.
+  expect(railConversations([talk("gone", { archived: true }), talk("left", { parentId: "gone" })]).map((c) => c.id)).toEqual(["left"]);
 });
 
 test("nested delegations across machines stay together and cycles terminate", () => {
