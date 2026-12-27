@@ -249,11 +249,11 @@ async function claude(args: string[]): Promise<void> {
   let calls = 0;
   let began = 0;
   const sums = { in: 0, out: 0 };
-  // A turn that is not live (a side question's) has its message on stdin as plain text.
+  // A side question's turn is not live: its message is on stdin as plain text. Other one-shot calls (a title) get no answer.
   const oneShot = async function* (): AsyncGenerator<Json> {
     yield { type: "user", message: { role: "user", content: await new Response(Bun.stdin.stream()).text() } };
   };
-  for await (const m of args.includes("--input-format") ? lines() : oneShot()) {
+  for await (const m of args.includes("--fork-session") && !args.includes("--input-format") ? oneShot() : lines()) {
     if (m.type === "control_request") {
       const req = m.request as Json;
       if (req.subtype === "set_model") model = String(req.model);
