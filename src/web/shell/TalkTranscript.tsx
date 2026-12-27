@@ -243,7 +243,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, toEnd } = useFollow(sent);
+  const { box, col, away, toEnd, leave } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;
@@ -302,6 +302,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     if (!reveal || !history) return;
     const el = [...(col.current?.querySelectorAll<HTMLElement>("[data-turn]") ?? [])].find((x) => x.dataset.turn === reveal);
     if (el) {
+      leave();
       el.scrollIntoView({ block: "start", behavior: scrollBehavior() });
       el.classList.add("tk-hit");
       setTimeout(() => el.classList.remove("tk-hit"), 2000);

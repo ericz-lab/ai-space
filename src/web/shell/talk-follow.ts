@@ -16,18 +16,24 @@ const SAME = 1.5;
 /** Moves up smaller than this may be the content's own, when it changed since the last look. */
 const OWN = 200;
 
+/** Safari on a phone tells the place of a scroll late: for this long after the page moved the view, it may name one the view just left. */
+const LATE_MS = 600;
+/** The view is taken to the end once such late news stopped for this long. */
+const SETTLE_MS = 150;
+
 export type Place = { top: number; height: number; view: number };
 /**
  * Whether the view still follows the newest words after a scroll: at the end it does, and coming down
  * to it; the smallest move up lets go. Content that got shorter moves the view up too, and may have
  * grown again by the time the scroll is told: with another height a small move says nothing of the
- * person, whose finger and wheel are heard on their own.
+ * person, whose finger and wheel are heard on their own. `passed` is the highest place the view was
+ * lately brought from while nobody touched it: back at one it came through is late news, not a person.
  */
-export function follows(was: boolean, before: Place, now: Place): boolean {
+export function follows(was: boolean, before: Place, now: Place, passed = Number.POSITIVE_INFINITY): boolean {
   const left = now.height - now.view - now.top;
   if (left <= SAME) return true;
   const changed = now.height !== before.height || now.view !== before.view;
-  if (now.top < before.top - (changed && was ? OWN : 0.5)) return false;
+  if (now.top < before.top - (changed && was ? OWN : 0.5)) return was && now.top >= passed - SAME;
   return was || (now.top > before.top && left < NEAR);
 }
 
@@ -60,9 +66,14 @@ export function useFollow(sent: number) {
   const col = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [away, setAway] = useState(false);
+  /** The places the page itself moved the view from, and when. */
+  const from = useRef<{ top: number; at: number }[]>([]);
   const toNewest = () => {
     const el = box.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const now = performance.now();
+    from.current = [...from.current.filter((f) => now - f.at < LATE_MS), { top: el.scrollTop, at: now }];
+    el.scrollTop = el.scrollHeight;
   };
   useLayoutEffect(() => {
     following.current = true;
@@ -77,6 +88,10 @@ export function useFollow(sent: number) {
     let last = place();
     let mark: Mark = [];
     let pulling = false;
+    /** When the person last did something that can move the view; a button held on the scrollbar goes on. */
+    let acted = Number.NEGATIVE_INFINITY;
+    let held = false;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const seen = () => {
       last = place();
       if (last.height - last.view - last.top <= SAME && !pulling) following.current = true;
@@ -91,22 +106,34 @@ export function useFollow(sent: number) {
       pulling = false;
     };
     const onScroll = () => {
-      following.current = follows(following.current, last, place());
+      const now = performance.now();
+      const person = held || finger !== null || now - acted < LATE_MS;
+      const passed = person ? undefined : Math.min(...from.current.filter((f) => now - f.at < LATE_MS).map((f) => f.top));
+      following.current = follows(following.current, last, place(), passed);
       seen();
+      clearTimeout(settle);
+      if (following.current && !person) settle = setTimeout(() => following.current && finger === null && last.height - last.view - last.top > SAME && toNewest(), SETTLE_MS);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (/^(Arrow|Page)(Up|Down)$|^(Home|End| )$/.test(e.key)) acted = performance.now();
+    };
+    const onDown = (e: PointerEvent) => void (held = e.pointerType === "mouse" && e.target === el);
+    const onUp = () => void (held = false);
     // A finger or a wheel that pulls back is heard before the scroll it causes, so no growth in between undoes it.
-    let from: number | null = null;
-    const onTouchStart = (e: TouchEvent) => void (from = e.touches[0]?.clientY ?? null);
+    let finger: number | null = null;
+    const onTouchStart = (e: TouchEvent) => void (finger = e.touches[0]?.clientY ?? null);
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
-      if (from !== null && y !== undefined && y - from > 3) letGo();
+      if (finger !== null && y !== undefined && y - finger > 3) letGo();
     };
     // A tap that shook a little moved nothing.
     const onTouchEnd = () => {
-      from = null;
+      finger = null;
+      acted = performance.now();
       seen();
     };
     const onWheel = (e: WheelEvent) => {
+      acted = performance.now();
       if (e.deltaY < 0) letGo();
     };
     // What the person opens or closes stays where they pressed it.
@@ -116,9 +143,9 @@ export function useFollow(sent: number) {
     const changed = new ResizeObserver(() => {
       if (following.current) toNewest();
       else {
-        const held = mark.findLast((m) => m.el.isConnected);
+        const kept = mark.findLast((m) => m.el.isConnected);
         const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
-        const moved = held ? (held.el.getBoundingClientRect().top - el.getBoundingClientRect().top - held.top) / (scale || 1) : 0;
+        const moved = kept ? (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) : 0;
         if (Math.abs(moved) >= SAME) el.scrollTop += moved;
       }
       seen();
@@ -130,6 +157,9 @@ export function useFollow(sent: number) {
     el.addEventListener("touchcancel", onTouchEnd, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     inner.addEventListener("click", onClick, true);
+    el.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey, true);
     changed.observe(inner);
     changed.observe(el);
     return () => {
@@ -140,6 +170,10 @@ export function useFollow(sent: number) {
       el.removeEventListener("touchcancel", onTouchEnd);
       el.removeEventListener("wheel", onWheel);
       inner.removeEventListener("click", onClick, true);
+      el.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey, true);
+      clearTimeout(settle);
       changed.disconnect();
     };
   }, []);
@@ -148,5 +182,10 @@ export function useFollow(sent: number) {
     setAway(false);
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: scrollBehavior() });
   };
-  return { box, col, away, toEnd };
+  /** The page itself takes the reader somewhere else. */
+  const leave = () => {
+    following.current = false;
+    from.current = [];
+  };
+  return { box, col, away, toEnd, leave };
 }

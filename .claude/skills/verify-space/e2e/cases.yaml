@@ -412,6 +412,7 @@ cases:
           (async () => {
             const box = document.querySelector(".tk-scroll");
             if (box.scrollHeight < 2 * box.clientHeight) return false;
+            box.dispatchEvent(new WheelEvent("wheel", { deltaY: -250 }));
             box.scrollTop = box.scrollHeight - box.clientHeight - 250;
             window.reading = { node: box.querySelector(".tk-answer strong"), top: box.scrollTop };
             const id = location.hash.split("/").at(-1);
