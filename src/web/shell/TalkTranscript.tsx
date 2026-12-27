@@ -82,9 +82,9 @@ function WorkLine({ turn, line, waits, onAnswer, link }: { turn: DevTurn; line: 
   }, [saying]);
   const words = useWorkWords(turn, waits ? { ...line, steps: work.filter((s) => s.kind !== "tool" || s.state !== "running") } : line);
   if (waits && !work.some((s) => s.kind !== "tool" || s.state !== "running")) return null;
-  if (saying && !quiet) return null;
+  if (saying && !quiet && !turn.compacting) return null;
   const time = running && turn.startedAt !== undefined && now - turn.startedAt >= 1000 ? fmtDuration(now - turn.startedAt, lang) : "";
-  const doing = link === "retrying" ? t("talk.retrying") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
+  const doing = link === "retrying" ? t("talk.retrying") : turn.compacting ? t("develop.t.compacting") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
   return (
     <div className={`tk-work ${line.last ? turn.end : "done"}`}>
       <button type="button" ref={keep.ref} className="tk-workline" disabled={!work.length} aria-expanded={work.length ? open : undefined} onClick={() => (keep.mark(), setOpen(!open))}>

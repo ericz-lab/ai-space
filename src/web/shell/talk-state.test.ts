@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, childLevel, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, askAside, childLevel, closeAside, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -109,6 +109,20 @@ describe("messages that wait for a turn to end", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("a command between them goes alone; what is behind it waits for its end, however often the queue is looked at", async () => {
+    const c = reachOf({ ...row, id: "q3" });
+    setQueue("q3", [say("a"), say("/compact keep a"), say("b")]);
+    answer = () => runAnswer("r1");
+    await Promise.all([drain(c, settings, "r0"), drain(c, settings, "r0")]);
+    expect(calls.map((x) => x.body.message)).toEqual(["a"]);
+    await drain(c, settings, "r1");
+    expect(calls[1]!.body).toMatchObject({ message: "/compact keep a", command: "compact" });
+    expect(knownOf("q3").queue).toEqual([say("b")]);
+    answer = () => Response.json({ ok: false, error: "busy" }, { status: 409 });
+    await drain(c, settings, "r2");
+    expect(knownOf("q3")).toMatchObject({ queue: [say("b")], refused: "busy" });
+  });
+
   test("go also when the conversation was left", async () => {
     const c = reachOf({ ...row, id: "q2" });
     setQueue("q2", [say("later")]);
@@ -120,6 +134,23 @@ describe("messages that wait for a turn to end", () => {
     await Bun.sleep(5);
     expect(calls[0]!.body.message).toBe("later");
   });
+});
+
+test("a side question names its conversation and is nothing the conversation knows; a newer one takes its place", async () => {
+  const c = reachOf({ ...row, id: "a1" });
+  answer = (path) => (path.endsWith("/chat") ? runAnswer(`side${calls.length}`) : Response.json({ ok: true }));
+  await askAside(c, settings, "why?");
+  expect(calls[0]).toMatchObject({ body: { message: "why?", aside: true, sessionId: "s1", conversationId: "a1" } });
+  expect(knownOf("a1")).toMatchObject({ aside: { question: "why?", runId: "side1" }, queue: [] });
+  expect(knownOf("a1").started).toBeUndefined();
+  await askAside(c, settings, "/compact is what?");
+  expect(calls[1]!.path).toEndWith("/runs/side1/stop");
+  expect(calls[2]!.body.command).toBeUndefined();
+  closeAside("a1");
+  expect(knownOf("a1").aside).toBeUndefined();
+  answer = () => Response.json({ ok: false, error: "cannot" }, { status: 501 });
+  await askAside(c, settings, "and now?");
+  expect(knownOf("a1").aside).toEqual({ question: "and now?", runId: null, error: "cannot" });
 });
 
 test("a conversation that got its id keeps what is known of it, and an end is taken once", () => {

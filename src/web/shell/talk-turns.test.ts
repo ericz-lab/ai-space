@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
+import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
 import { askWords, bareCommand, deniedTools, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
@@ -113,6 +113,22 @@ describe("the transcript with the turns seen here to their end", () => {
     const out = withEnded([turn("a", [text("1")], { id: "h1" }), turn("c", [text("3")], { id: "h3" })], [turn("a", [text("1")]), turn("b", [], { end: "failed" }), turn("c", [text("3")])]);
     expect(out.map((t) => t.person)).toEqual(["a", "b", "c"]);
   });
+});
+
+test("a compaction seen here and read back is drawn once, and one still running is not drawn from the transcript", () => {
+  const mark = (id: string, pre?: number): DevStep => ({ kind: "compact", id, trigger: "manual", ...(pre ? { preTokens: pre } : {}) });
+  const history = [turn("go", [text("ok")], { id: "h1" }), turn(null, [mark("c")], { id: "h2" })];
+  const seen = turn(null, [mark("c", 900)], { id: "run:2" });
+  for (const e of [seen, { ...seen, at: 1 }]) expect(withEnded(history, [turn("go", [text("ok")], { id: "run:1" }), e]).map((t) => t.id)).toEqual(["run:1", "run:2"]);
+  expect(turnsBeforeRun(history, "/compact keep x").map((t) => t.id)).toEqual(["h1"]);
+  expect([startOfRun(history, "/compact", 1), startOfRun(history, "/compact", 2)]).toEqual([1, 2]);
+  const live = new LiveTurn("/compact keep x", 1);
+  live.apply({ type: "system", subtype: "status", status: "compacting" }, 2);
+  expect(live.turn()).toMatchObject({ person: null, compacting: true });
+  live.apply({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 900 } }, 3);
+  live.end("done");
+  expect(live.turn()).toMatchObject({ end: "done", steps: [{ kind: "compact", preTokens: 900 }] });
+  expect(live.turn().compacting).toBeUndefined();
 });
 
 test("a child no turn names stands under the turn it began in, else under the newest", () => {

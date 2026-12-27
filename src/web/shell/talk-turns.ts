@@ -4,7 +4,8 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AppInfo } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
-import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import { commandOf } from "../develop/develop-composer-rules.ts";
+import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
 import type { SeenTurn } from "./talk-state.ts";
@@ -139,6 +140,8 @@ export const personText = (turn: DevTurn): string | null => (turn.person === nul
 export function startOfRun(turns: DevTurn[], message: string | null, from: number): number {
   const own = (message ?? "").trim();
   if (!own) return turns.length;
+  // A compaction has no message to find: the transcript may end with its mark.
+  if (commandOf(own)) return Math.max(from, turnsBeforeRun(turns, own).length);
   const at = turns.findLastIndex((t, i) => i >= from && !!t.person?.includes(own));
   return at < 0 ? turns.length : at;
 }
@@ -158,10 +161,12 @@ export function withEnded(history: DevTurn[], ended: SeenTurn[]): DevTurn[] {
     const own = e.person?.trim();
     const closing = closingText(e);
     const from = e.at;
-    const begun = (t: DevTurn | undefined) => !!t && (own ? !!t.person?.includes(own) : t.person === null);
+    // A compaction the person asked for says nothing: it is known by its mark.
+    const compacted = !own && !closing && marked(e);
+    const begun = (t: DevTurn | undefined) => !!t && (compacted ? marked(t) : own ? !!t.person?.includes(own) : t.person === null);
     const found = from !== undefined
       ? from < before && begun(history[from]) ? from : history.findLastIndex((t, i) => i > from && i < before && begun(t))
-      : history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
+      : history.findLastIndex((t, i) => i < before && begun(t) && (compacted || (own ? [closing, ""].includes(closingText(t)) : !!closing && closingText(t) === closing)));
     if (found < 0) continue;
     at.set(e, found);
     before = found;
@@ -224,6 +229,7 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
 
+const marked = (t: DevTurn): boolean => t.steps.some((s) => s.kind === "compact");
 const closingText = (t: DevTurn): string => {
   const last = t.steps.findLast((s) => s.kind === "text");
   return last?.kind === "text" ? last.text.trim() : "";
