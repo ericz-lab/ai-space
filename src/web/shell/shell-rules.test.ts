@@ -5,6 +5,10 @@ import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
 
+/** The rail's rows as [id, depth], a fold as [what it says, depth]. */
+const drawn = (all: Parameters<typeof railRows>[0], families = 99, at?: Parameters<typeof railRows>[2]) =>
+  railRows(all, families, at).rows.map((r) => ("under" in r ? [r.open ? "less" : `+${r.hidden} ${r.mark}`, r.depth] : [r.talk.id, r.depth]));
+
 test("recent suggestions list pinned roots first, the rail nests children", () => {
   const all = [
     talk("old", { lastActiveAt: 1 }),
@@ -14,21 +18,38 @@ test("recent suggestions list pinned roots first, the rail nests children", () =
     talk("child", { parentId: "old", lastActiveAt: 30 }),
     talk("orphan", { parentId: "not-listed", lastActiveAt: 5 }),
   ];
-  expect(railRows(all).map(({ talk, depth }) => [talk.id, depth])).toEqual([["kept", 0], ["old", 0], ["child", 1], ["new", 0], ["orphan", 0]]);
+  expect(drawn(all)).toEqual([["kept", 0], ["old", 0], ["child", 1], ["new", 0], ["orphan", 0]]);
   expect(railConversations(all).map((c) => c.id)).toEqual(["kept", "new", "orphan", "old"]);
   // Search reads the archived ones too: a child of one is still suggested.
   expect(railConversations([talk("gone", { archived: true }), talk("left", { parentId: "gone" })]).map((c) => c.id)).toEqual(["left"]);
 });
 
 test("nested delegations across machines stay together and cycles terminate", () => {
-  const rows = railRows([
+  const rows = drawn([
     talk("local", { railParentId: "mac/root", lastActiveAt: 10 }),
     talk("grand", { parentId: "local" }),
     talk("mac/root", { machine: "mac" }),
     talk("x", { parentId: "y" }), talk("y", { parentId: "x" }),
     talk("hidden", { archived: true }), talk("visible", { parentId: "hidden" }),
   ]);
-  expect(rows.map(({ talk, depth }) => [talk.id, depth])).toEqual([["mac/root", 0], ["local", 1], ["grand", 2], ["x", 0], ["y", 1], ["visible", 0]]);
+  expect(rows).toEqual([["mac/root", 0], ["local", 1], ["grand", 2], ["x", 0], ["y", 1], ["visible", 0]]);
+});
+
+test("many children fold into one row that counts them and says what waits there; the current, waiting and working ones stay", () => {
+  const kid = (n: number, over: Parameters<typeof talk>[1] = {}) => talk(`k${n}`, { parentId: "p", lastActiveAt: 100 - n, ...over });
+  const four = [talk("p"), kid(1), kid(2), kid(3), kid(4)];
+  expect(drawn(four)).toEqual([["p", 0], ["k1", 1], ["k2", 1], ["k3", 1], ["k4", 1]]);
+  const many = [...four, kid(5, { state: "working" }), kid(6), kid(7, { state: "failed", unread: true }), talk("under-6", { parentId: "k6", state: "needs-you" }), talk("other", { lastActiveAt: -1 })];
+  expect(drawn(many)).toEqual([["p", 0], ["k5", 1], ["k6", 1], ["under-6", 2], ["k7", 1], ["+4 null", 1], ["other", 0]]);
+  expect(drawn(many, 99, { current: "k4" })).toEqual([["p", 0], ["k4", 1], ["k5", 1], ["k6", 1], ["under-6", 2], ["+4 failed", 1], ["other", 0]]);
+  expect(drawn(many, 99, { open: new Set(["p"]) }).slice(-3)).toEqual([["k7", 1], ["less", 1], ["other", 0]]);
+});
+
+test("the rail's length counts families: none is cut, and a parent older than the cut comes with its child", () => {
+  const all = [talk("old", { lastActiveAt: 1 }), talk("c1", { parentId: "old", lastActiveAt: 50 }), talk("c2", { parentId: "old", lastActiveAt: 40 }), talk("b", { lastActiveAt: 30 }), talk("a", { lastActiveAt: 20 })];
+  expect(drawn(all, 2)).toEqual([["old", 0], ["c1", 1], ["c2", 1], ["b", 0]]);
+  expect(railRows(all, 2).more).toBe(true);
+  expect(railRows(all, 3).more).toBe(false);
 });
 
 test("a peer's child is found under its parent, whose id carries the machine", () => {

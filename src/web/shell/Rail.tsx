@@ -16,13 +16,15 @@ import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
 import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
-import { type Mark, PIN_ROWS, RAIL_ROWS, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
+import { type Mark, PIN_ROWS, RAIL_ROWS, type RailRow, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
 
 const PINS_KEY = "shell-rail-pins";
+/** Kept while the page is open: a phone's drawer makes the rail anew each time, and a person goes through the children one by one. */
+let openedFamilies: ReadonlySet<string> = new Set();
 
 export type RailProps = {
   /** The pinned entries that are here, in the rail's order. */
@@ -75,7 +77,16 @@ export function Rail(p: RailProps) {
   const [width, setWidth] = useState<number | null>(null);
   const [said, setSaid] = useState("");
   const [drag, setDrag] = useState<{ ref: string; to: number } | null>(null);
-  const talks = railRows(conversations);
+  // The families whose folded children are shown.
+  const [opened, setOpened] = useState(openedFamilies);
+  const unfold = (id: string, on: boolean) => {
+    const next = new Set(opened);
+    if (on) next.add(id);
+    else next.delete(id);
+    openedFamilies = next;
+    setOpened(next);
+  };
+  const talks = railRows(conversations, limit, { current: route.at === "talk" ? route.id : undefined, open: opened });
   // Many pinned entries: a part of them in a list of its own that scrolls, or all when opened.
   const [allPins, setAllPins] = useState(() => stored.get(PINS_KEY) === "all");
   const long = !p.narrow && p.pins.length > PIN_ROWS + 2;
@@ -179,29 +190,33 @@ export function Rail(p: RailProps) {
             {allPins ? t("shell.showLess") : t("shell.showAll", { n: p.pins.length })}
           </button>
         )}
-        {talks.length > 0 && !p.narrow && !hidden.has("recent") && (
+        {talks.rows.length > 0 && !p.narrow && !hidden.has("recent") && (
           <>
             <h2 className="sh-quiet">{t("shell.recent")}</h2>
             <ul className="sh-rows" aria-label={t("shell.recent")}>
-              {talks.slice(0, limit).map(({ talk: c, depth }) => (
-                <TalkRow
-                  key={c.id}
-                  talk={c}
-                  depth={depth}
-                  mark={markOf(c, conversations)}
-                  current={route.at === "talk" && route.id === c.id}
-                  offline={!!c.machine && offline.has(c.machine)}
-                  onOpen={() => go({ at: "talk", id: c.id })}
-                  onMenu={(at, under) => p.openMenu(at, talkTitle(c) || t("shell.untitled"), p.talkMenu(c), under)}
-                  renaming={p.renaming === c.id}
-                  onRename={(title) => {
-                    p.onRenamed();
-                    if (title && title !== talkTitle(c)) p.patch(c.id, { title });
-                  }}
-                />
-              ))}
+              {talks.rows.map((r) => {
+                if ("under" in r) return <FoldRow key={`${r.under.id} rest`} row={r} onOpen={() => unfold(r.under.id, !r.open)} />;
+                const c = r.talk;
+                return (
+                  <TalkRow
+                    key={c.id}
+                    talk={c}
+                    depth={r.depth}
+                    mark={markOf(c, conversations)}
+                    current={route.at === "talk" && route.id === c.id}
+                    offline={!!c.machine && offline.has(c.machine)}
+                    onOpen={() => go({ at: "talk", id: c.id })}
+                    onMenu={(at, under) => p.openMenu(at, talkTitle(c) || t("shell.untitled"), p.talkMenu(c), under)}
+                    renaming={p.renaming === c.id}
+                    onRename={(title) => {
+                      p.onRenamed();
+                      if (title && title !== talkTitle(c)) p.patch(c.id, { title });
+                    }}
+                  />
+                );
+              })}
             </ul>
-            {talks.length > limit && (
+            {talks.more && (
               <button type="button" className="sh-more" onClick={() => setMore(more + RAIL_ROWS)}>
                 {t("shell.showMore")}
               </button>
@@ -348,6 +363,21 @@ function PinRow({ entry: e, narrow, badge, current, dragged, onOpen, onMenu, onM
   );
 }
 
+const indentOf = (depth: number) => (depth ? { marginInlineStart: Math.min(depth, 4) * 16 } : undefined);
+
+/** The rest of a conversation's children, in one row that says how many and what the most urgent of them is at. */
+function FoldRow({ row, onOpen }: { row: Extract<RailRow, { under: ConversationView }>; onOpen: () => void }) {
+  const { t } = useLang();
+  return (
+    <li style={indentOf(row.depth)} aria-level={row.depth + 1} className="sh-row">
+      <button type="button" className="sh-row-main talk sh-fold" aria-expanded={row.open} onClick={onOpen}>
+        <span className="sh-label">{row.open ? t("shell.showLess") : t("shell.moreChildren", { n: row.hidden })}</span>
+        <StateMark mark={row.mark} />
+      </button>
+    </li>
+  );
+}
+
 function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renaming, onRename }: {
   talk: ConversationView;
   depth: number;
@@ -369,7 +399,7 @@ function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renam
     if (was.current && !renaming && document.activeElement === document.body) row.current?.focus({ preventScroll: true });
     was.current = renaming;
   }, [renaming]);
-  const indent = depth ? { marginInlineStart: Math.min(depth, 4) * 16 } : undefined;
+  const indent = indentOf(depth);
   if (renaming) return (
       <li className="sh-row" style={indent}>
         <RenameBox title={talkTitle(c)} onDone={onRename} />

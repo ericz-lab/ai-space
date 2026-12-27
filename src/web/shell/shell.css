@@ -36,6 +36,8 @@
 .sh-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: var(--ctl-m); padding: 0 12px; border-radius: var(--radius-xs); }
 .sh-row-main.talk { gap: 8px; }
 .sh-branch { flex: none; width: 9px; height: 12px; margin-top: -8px; border-inline-start: 1px solid var(--muted); border-bottom: 1px solid var(--muted); border-end-start-radius: 4px; }
+/* The other children: as far in as the titles above it, past their branch. */
+.sh-fold { border: 0; padding-inline-start: 29px; background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
 .sh-row-main.unread .sh-label { font-weight: 600; }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item) { transition: background-color var(--dur-1) ease; -webkit-user-select: none; user-select: none; }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item):hover { background: var(--fill-hover); }
