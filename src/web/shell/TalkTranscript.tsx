@@ -98,6 +98,26 @@ function WorkLine({ turn, line, waits, onAnswer, link }: { turn: DevTurn; line: 
   );
 }
 
+/** The height the words of a running turn keep at most, in px: five lines. */
+const HELD = 120;
+/**
+ * What a part of a turn says. While it runs its next words take the place of the last ones, and begin
+ * as one line where several stood: the place keeps its height until the turn ends, so the end of the
+ * conversation does not go up and down with every step.
+ */
+function Say({ text, live, running }: { text: string; live: boolean; running: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const held = useRef(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const words = el?.firstElementChild;
+    if (!el || !(words instanceof HTMLElement)) return;
+    held.current = running ? Math.max(held.current, Math.min(words.offsetHeight, HELD)) : 0;
+    el.style.minHeight = `${held.current}px`;
+  }, [text, running]);
+  return <div className="tk-say" ref={box}><Markdown text={text} live={live} /></div>;
+}
+
 type TurnProps = {
   laid: LaidTurn;
   view: ConversationView;
@@ -134,7 +154,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
       case "work":
         return <WorkLine key={b.id} turn={turn} line={b} waits={b.last && waits} onAnswer={onAnswer} link={link} />;
       case "text":
-        return <Markdown key={b.id} text={b.text} live={b.live} />;
+        return <Say key={b.id} text={b.text} live={b.live} running={running && b === newest} />;
       case "show":
         return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} machine={view.machine} /></div>;
       case "child": {
@@ -172,10 +192,11 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             <button type="button" className="tk-pill" onClick={() => onAllow!(denied)}>{t("talk.allowRetry")}</button>
           </p>
         )}
-        {!running && reply && (
+        {/* Its place is kept while the turn runs: at the end the words stay where they are. */}
+        {(running || reply) && (
           <div className="tk-after">
-            <CopyButton text={reply} label={t("develop.t.copy")} />
-            <TurnFooter turn={turn} />
+            {!running && <CopyButton text={reply} label={t("develop.t.copy")} />}
+            {!running && <TurnFooter turn={turn} />}
           </div>
         )}
       </div>
