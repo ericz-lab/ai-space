@@ -14,6 +14,7 @@ import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
+import { modelToStart } from "./ModelPill.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -131,33 +132,33 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // An app is made with leave to edit where the Space would ask first. The box shows it, and the person can put it back.
   const [edits, setEdits] = useState(false);
   const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
-  const settings = { model: choice.model ?? null, permission: permission ?? level, effort: choice.effort ?? null };
+  const settings = { model: forkOf ? choice.model ?? null : modelToStart(info, choice.model ?? null), permission: permission ?? level, effort: choice.effort ?? null };
 
-  // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
-  // The Developer is absent from assistant choices. Keep its model per machine in this
-  // browser, independently of the permission and effort for any particular conversation.
-  const developerKey = answering.agent === DEVELOPER && !forkOf ? "developer:" + (answering.machine ?? "") : null;
+  // The Space keeps the model picked for each agent on each machine (docs/assistant.md#choices-and-options), the
+  // Developer's too; this browser keeps its last answer, so the box names it at once.
+  const [app0 = "", name0 = ""] = answering.agent.split("/");
+  const pickedAt = `start:${answering.machine ?? ""}:${answering.agent}`;
   const wanted = useRef("");
   useLayoutEffect(() => {
-    const [app, name] = answering.agent.split("/");
-    const at = `${answering.machine ?? ""}:${answering.agent}`;
-    wanted.current = at;
-    const model = developerKey ? readChoice(developerKey).model ?? null : null;
-    setChoice((c) => ({ ...c, model }));
-    if (answering.agent === DEVELOPER || forkOf) return;
-    getJson<AssistantOptionsAnswer>(`/api/assistant/options?app=${encodeURIComponent(app ?? "")}&agent=${encodeURIComponent(name ?? "")}`).then(
-      (d) => wanted.current === at && d.choice?.model && d.choice.machine === (answering.machine ?? "") && setChoice((c) => (c.model ? c : { ...c, model: d.choice!.model })),
-      () => {},
-    );
-  }, [answering.agent, answering.machine, !!forkOf]);
+    wanted.current = pickedAt;
+    setChoice((c) => ({ ...c, model: forkOf ? null : readChoice(pickedAt).model ?? null }));
+    if (forkOf) return;
+    const q = new URLSearchParams({ app: app0, agent: name0 });
+    getJson<AssistantOptionsAnswer>(`/api/assistant/options?${q}`).then((d) => {
+      const model = d.picked?.[answering.machine ?? ""];
+      // Another place is shown by now, or the person picked meanwhile.
+      if (wanted.current !== pickedAt) return;
+      writeChoice(pickedAt, model ? { model } : {});
+      setChoice((c) => ({ ...c, model: model ?? null }));
+    }, () => {});
+  }, [pickedAt, !!forkOf]);
   const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
     setChoice((c) => ({ ...c, ...patch }));
-    if (patch.model === undefined) return;
-    if (developerKey) return writeChoice(developerKey, patch.model ? { model: patch.model } : {});
-    if (answering.agent === DEVELOPER) return;
-    const [app, name] = answering.agent.split("/");
+    if (patch.model === undefined || forkOf) return;
+    wanted.current = "";
+    writeChoice(pickedAt, patch.model ? { model: patch.model } : {});
     setSaveError("");
-    sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
+    sendJson("PUT", "/api/assistant/choice", { app: app0, agent: name0, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
   };
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });

@@ -248,16 +248,16 @@ export function useAgent(agents: AgentInfo[], view: Pick<ConversationView, "agen
   const dev = useDeveloper(view.agent === DEVELOPER, agents);
   const listed = agentOf(agents, view);
   if (listed || !dev || !view.machine) return listed ?? dev;
-  // A peer's goes by the same name and picture, and has the models every agent of that machine has; its default it does not tell.
-  const there = agentOf(agents, { agent: "space/assistant", machine: view.machine });
-  return { ...dev, peer: view.machine, runtime: "", defaultModel: undefined, modelOptions: there?.modelOptions, gateway: there?.gateway };
+  // A peer's goes by the same name and picture. That machine does not list it, but its Engineer has the same models and default.
+  const there = agentOf(agents, { agent: "space/engineer", machine: view.machine }) ?? agentOf(agents, { agent: "space/assistant", machine: view.machine });
+  return { ...dev, peer: view.machine, runtime: there?.runtime ?? "", defaultModel: there?.defaultModel, modelOptions: there?.modelOptions, gateway: there?.gateway };
 }
 
-/** The runtime and model an agent's session runs on: it keeps the model it last ran on. A Develop session says its own. */
+/** The runtime and model an agent's session runs on: it keeps the model it last ran on. A Develop session here says its own; a peer's is read as its agent's. */
 export function useSessionModel(c: Reach): Pick<ChatSession, "runtime" | "model"> | null {
   const [held, setHeld] = useState<{ key: string; session: ChatSession | null }>({ key: "", session: null });
   useEffect(() => {
-    if (!c.sid || c.source === "develop") return;
+    if (!c.sid || (c.source === "develop" && !c.machine)) return;
     let gone = false;
     getJson<{ sessions: ChatSession[] }>(`${c.base}/sessions`).then((d) => !gone && setHeld({ key: c.key, session: d.sessions.find((s) => s.sid === c.sid) ?? null }), () => {});
     return () => {
