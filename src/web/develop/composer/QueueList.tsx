@@ -10,7 +10,7 @@ import { useLang } from "../../i18n.ts";
  * up and down, edit in place, and remove. The list belongs to the page (`Develop.tsx`), which
  * sends it when the turn ends; this only shows and changes it.
  */
-export default function QueueList({ queue, onChange, onSendNow, running, title }: { /** In place of "sent when the turn ends", where it is not. */ title?: ReactNode; queue: Turn[]; onChange: (q: Turn[]) => void; onSendNow: (turn: Turn, index: number) => void; running: boolean }) {
+export default function QueueList({ queue, onChange, onSendNow, running, title }: { /** In place of "sent when the turn ends", where it is not. */ title?: ReactNode; queue: Turn[]; onChange: (q: Turn[]) => void; /** Absent while another message is on its way. */ onSendNow?: (turn: Turn, index: number) => void; running: boolean }) {
   const { t } = useLang();
   const [editing, setEditing] = useState<{ i: number; text: string } | null>(null);
   if (!queue.length) return null;
@@ -57,7 +57,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
             )}
             <span className="develop-queued-tools">
               {/* A command is no message a running turn could take. */}
-              {!(running && commandOf(q.message)) && <button type="button" className="develop-queued-now" title={t(running ? "develop.queue.nowRunning" : "develop.queue.now")} onClick={() => onSendNow(q, i)}>
+              {onSendNow && !(running && commandOf(q.message)) && <button type="button" className="develop-queued-now" title={t(running ? "develop.queue.nowRunning" : "develop.queue.now")} onClick={() => onSendNow(q, i)}>
                 {t("develop.queue.now")}
               </button>}
               <button type="button" className="develop-icon-btn" title={t("develop.queue.up")} aria-label={t("develop.queue.up")} disabled={i === 0} onClick={() => onChange(moveItem(queue, i, -1))}>

@@ -525,6 +525,29 @@ cases:
       - text: "echo: first"
       - js: document.querySelector("main textarea").value === "second"
 
+  - id: shell-send-behind
+    title: What is sent while a message has no answer yet is taken, and goes after it in its order, from the start on
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { const f = window.fetch; window.held = []; window.asked = []; window.fetch = async (u, o) => { if (/\\/(chat|steer)$/.test(String(u))) { asked.push(JSON.parse(o.body)); if (held) await new Promise((r) => held.push(r)); } return f(u, o); }; window.free = () => { const h = held; window.held = null; h.forEach((r) => r()); return h.length === 1; }; return true; })()"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - type: { into: main textarea, text: "keep:the second" }
+      - press: Enter
+      - type: { into: main textarea, text: "keep:the third" }
+      - press: Enter
+      - type: { into: main textarea, text: "being written" }
+      - text: Goes once the message before it has arrived
+      - js: document.querySelectorAll(".develop-queued").length === 2
+      - js: free()
+      - text: "heard: keep:the third"
+      - js: asked.map((x) => x.message).join() === "wait,keep:the second,keep:the third" && new Set(asked.map((x) => x.requestId)).size === 3
+      - js: document.querySelector("main textarea").value === "being written" && getComputedStyle(document.querySelector("main textarea")).color !== "rgba(0, 0, 0, 0)"
+      - js: "!document.querySelector('.develop-queued')"
+
   - id: shell-refused-send
     title: A message the server refuses comes back into the box, at the start and in a conversation
     tags: [shell, phone, chat]
