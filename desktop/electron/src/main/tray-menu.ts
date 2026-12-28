@@ -70,7 +70,7 @@ export type TrayActions = {
   quit: () => void;
 };
 
-const LOCAL_STATUS = { running: "localTrayRunning", stopped: "localTrayStopped", updating: "localTrayUpdating" } as const satisfies Record<string, Key>;
+const LOCAL_STATUS = { running: "localTrayRunning", silent: "localTraySilent", stopped: "localTrayStopped", updating: "localTrayUpdating" } as const satisfies Record<string, Key>;
 
 const STATUS: Record<string, Key> = { connecting: "statusConnecting", unreachable: "trayOffline", incompatible: "statusIncompatible" };
 
