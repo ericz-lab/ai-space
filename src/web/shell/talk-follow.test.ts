@@ -32,4 +32,9 @@ test("only coming down to the end follows again: an end that came up to the read
   expect(follows(true, at(600), at(300, 700))).toBe(true);
   // Pulled past the end, a phone's view springs back up to it.
   expect(follows(true, at(640), at(600))).toBe(true);
+  // And goes on doing so when the end moved on meanwhile and the page went there.
+  expect(follows(true, at(650, 1050), at(645, 1050), true)).toBe(true);
+  expect(follows(true, at(650, 1050), at(645, 1050))).toBe(false);
+  // That takes nobody along who had let go.
+  expect(follows(false, at(650, 1050), at(645, 1050), true)).toBe(false);
 });

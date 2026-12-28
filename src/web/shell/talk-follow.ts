@@ -19,17 +19,21 @@ const OWN = 200;
 /** A finger that went this far is not a tap that shook: browsers begin to scroll at about 10. */
 const PULL = 8;
 
+/** A view that sprang back from past its end (iOS) is at rest when no scroll was told for this long. */
+const REST_MS = 150;
+
 export type Place = { top: number; height: number; view: number };
 /**
  * Whether the view follows the newest words after a scroll. Coming down to the end it does again, and
  * only so: at the end because what stood there got shorter, a reader who had let go stays let go. The
  * smallest move up lets go. Content that got shorter moves the view up too, and may have
  * grown again by the time the scroll is told: with another height a small move says nothing of the
- * person, whose finger and wheel are heard on their own.
+ * person, whose finger and wheel are heard on their own. Nor does one while the view springs back
+ * from past its end: the browser goes on from where it was, over a new end the page has moved to.
  */
-export function follows(was: boolean, before: Place, now: Place): boolean {
+export function follows(was: boolean, before: Place, now: Place, springing = false): boolean {
   const left = now.height - now.view - now.top;
-  if (was && left <= SAME) return true;
+  if (was && (springing || left <= SAME)) return true;
   const changed = now.height !== before.height || now.view !== before.view;
   if (now.top < before.top - (changed && was ? OWN : 0.5)) return false;
   return was || (now.top > before.top + SAME && left < NEAR);
@@ -89,6 +93,14 @@ export function useFollow(sent: number) {
     const place = (): Place => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight });
     let last = place();
     let mark: Mark = [];
+    /** Where the finger on the glass came down. */
+    let finger: number | null = null;
+    /** Set while the view springs back from past its end. The browser moves it then, and takes back what the page writes. */
+    let spring: ReturnType<typeof setTimeout> | null = null;
+    const still = () => {
+      if (spring) clearTimeout(spring);
+      spring = null;
+    };
     const seen = () => {
       last = place();
       mark = following.current ? [] : markOf(el, inner);
@@ -113,14 +125,26 @@ export function useFollow(sent: number) {
       if (Math.abs(moved) >= SAME) el.scrollTop += moved;
     };
     const onScroll = () => {
-      following.current = follows(following.current, last, place());
+      const now = place();
+      following.current = follows(following.current, last, now, spring !== null);
+      if (spring || now.height - now.view - now.top < -SAME) {
+        still();
+        spring = setTimeout(() => {
+          still();
+          if (!following.current || finger !== null) return;
+          toNewest();
+          seen();
+        }, REST_MS);
+      }
       // A scroll is told before the observer is: a picture that loaded under a moving finger is seen here.
       if (!following.current && el.scrollHeight !== last.height) keep();
       seen();
     };
     // A finger or a wheel that pulls back is heard before the scroll it causes, so no growth in between undoes it.
-    let finger: number | null = null;
-    const onTouchStart = (e: TouchEvent) => void (finger = e.touches[0]?.clientY ?? null);
+    const onTouchStart = (e: TouchEvent) => {
+      finger = e.touches[0]?.clientY ?? null;
+      still();
+    };
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
       if (finger === null || y === undefined) return;
@@ -143,8 +167,8 @@ export function useFollow(sent: number) {
       if (!following.current) mark = [{ el: pressed, top: pressed.getBoundingClientRect().top - el.getBoundingClientRect().top }];
     };
     const changed = new ResizeObserver(() => {
-      if (following.current) toNewest();
-      else keep();
+      if (!following.current) keep();
+      else if (!spring) toNewest();
       seen();
     });
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -157,6 +181,7 @@ export function useFollow(sent: number) {
     changed.observe(inner);
     changed.observe(el);
     return () => {
+      still();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
