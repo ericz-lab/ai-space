@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
 import { isVendorPage, lastWords, personsEnv } from "./cli-run.ts";
 import { kindTraits } from "./kinds.ts";
@@ -150,22 +150,23 @@ function problemOf(text: string): InstallProblem {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-export function createCliInstallRoutes(opts: { installs: CliInstalls; token: string }) {
-  const { installs } = opts;
-  const manager = (h: (kind: RuntimeKind) => Response) => async (req: Request) => {
-    if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+export function createCliInstallRoutes(opts: { installs: CliInstalls; manager: ManagerGuard }) {
+  const { installs, manager } = opts;
+  const managers = (h: (kind: RuntimeKind) => Response) => async (req: Request) => {
+    const no = await manager(req);
+    if (no) return no;
     const kind = (await bodyFields(req))?.kind;
     if (typeof kind !== "string" || !kindTraits(kind)?.cli?.installer) return json({ ok: false, error: "kind must be one that has an installer" }, 400);
     return h(kind as RuntimeKind);
   };
   return {
     "/api/model/install": {
-      GET: (req: Request) => (isOperator(req, opts.token) ? json({ ok: true, installs: installs.list() }) : json({ ok: false, error: "unauthorized" }, 401)),
-      POST: manager((kind) => {
+      GET: async (req: Request) => (await manager(req)) ?? json({ ok: true, installs: installs.list() }),
+      POST: managers((kind) => {
         const install = installs.start(kind);
         return install ? json({ ok: true, install }) : json({ ok: false, error: "it is on this machine already, or was not looked for yet; check again" }, 409);
       }),
-      DELETE: manager((kind) => {
+      DELETE: managers((kind) => {
         installs.cancel(kind);
         return json({ ok: true });
       }),

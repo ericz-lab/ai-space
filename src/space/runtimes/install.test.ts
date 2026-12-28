@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { managerGuard } from "../auth/manager.ts";
 import { type CliInstall, CliInstalls, type InstallProblem, createCliInstallRoutes } from "./install.ts";
 
 /** Installing an agent CLI from the panel, with stand-ins for the vendors' installers. */
@@ -120,7 +121,7 @@ describe.skipIf(process.platform === "win32")("an install", () => {
 test("the routes are the manager's, for the kinds that have an installer, and take no address", async () => {
   const started: unknown[] = [];
   const installs = { list: () => [], start: (kind: string) => (started.push(kind), kind === "codex-cli" ? undefined : { kind, state: "downloading" }), cancel: () => {} } as unknown as CliInstalls;
-  const { "/api/model/install": route } = createCliInstallRoutes({ installs, token: "op" });
+  const { "/api/model/install": route } = createCliInstallRoutes({ installs, manager: managerGuard({ token: "op", isOther: () => false }) });
   const call = (h: (r: Request) => Response | Promise<Response>, method: string, body?: unknown, token = "op") => h(new Request("http://x/", { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }));
   for (const [h, method] of [[route.GET, "GET"], [route.POST, "POST"], [route.DELETE, "DELETE"]] as const) expect((await call(h, method, method === "GET" ? undefined : { kind: "claude-code" }, "wrong")).status).toBe(401);
   for (const kind of ["deepseek-harness", "agy-cli", "constructor", "x; id", null]) expect((await call(route.POST, "POST", { kind })).status).toBe(400);

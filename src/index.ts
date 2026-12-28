@@ -1350,7 +1350,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         manager: spaceManager,
         env,
       })],
-      ["owner", createCliInstallRoutes({ installs: cliInstalls, token: config.apiToken })],
+      ["owner", createCliInstallRoutes({ installs: cliInstalls, manager: spaceManager })],
       ["owner", createCliLoginRoutes({ logins: cliLogins, manager: spaceManager })],
       ["owner", createReadinessRoutes({
         name: config.name,
