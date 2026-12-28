@@ -3,6 +3,7 @@ import type { DelegationView } from "../agents/delegation-view.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
+import type { ReplyTarget } from "../notify/reply.ts";
 import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
@@ -19,7 +20,7 @@ import type { ConversationRow } from "./store.ts";
  * answer; a side question is in no list this reads.
  */
 
-export type ConversationNotice = TurnWords & { url: string; key: string };
+export type ConversationNotice = TurnWords & { url: string; key: string; reply?: ReplyTarget };
 
 export type ConversationNoticesOptions = {
   runs: Pick<RunRegistry, "watch" | "onChange" | "askingOf" | "openRequests" | "unattended">;
@@ -112,7 +113,7 @@ export class ConversationNotices {
     if (row?.source !== "chat" || this.opts.isTalk(row.id)) return undefined;
     const from = this.rootOf(run.id);
     if (from?.source === "topic") return undefined;
-    return { at: [row.id, ...(from ? [from.id] : [])], notice: () => this.noticeOf(row, "needs", needsWords(nameOf(row), runs.openRequests(run.id), "The agent asks you something.")) };
+    return { at: [row.id, ...(from ? [from.id] : [])], notice: () => this.noticeOf(row, run, "needs", needsWords(nameOf(row), runs.openRequests(run.id), "The agent asks you something.")) };
   }
 
   /** A delegate on another machine: that machine says nothing, and the answer is given where the delegator is. */
@@ -132,7 +133,7 @@ export class ConversationNotices {
     if (opts.setting() !== "all" || run.status === "stopped" || run.runtime === NO_RUNTIME || opts.runs.unattended(run.id) || opts.delegationOf(run.id)) return;
     const row = opts.conversations.rowOf(run);
     if (row?.source !== "chat" || this.seen([row.id])) return;
-    this.send(this.noticeOf(row, "end", endWords(nameOf(row), run, "The turn ended.")));
+    this.send(this.noticeOf(row, run, "end", endWords(nameOf(row), run, "The turn ended.")));
   }
 
   // ------------------------------------------------------------------ internals
@@ -147,8 +148,9 @@ export class ConversationNotices {
     return ids.some((id) => this.opts.open.has(id));
   }
 
-  private noticeOf(row: ConversationRow, kind: "needs" | "end", words: TurnWords): ConversationNotice {
-    return { ...words, url: this.url(row.id), key: `conversation:${row.id}:${kind}` };
+  private noticeOf(row: ConversationRow, run: RunInfo, kind: "needs" | "end", words: TurnWords): ConversationNotice {
+    const session = run.sid ?? run.sessionId ?? row.sid;
+    return { ...words, url: this.url(row.id), key: `conversation:${row.id}:${kind}`, ...(session ? { reply: { kind: "session", agent: row.agent, session } } : {}) };
   }
 
   private url(id: string): string {

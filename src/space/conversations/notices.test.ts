@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createAgents } from "../agents/api.ts";
 import { DelegationStore } from "../agents/delegation-store.ts";
 import type { DelegationView } from "../agents/delegation-view.ts";
+import { sessionReplyPort } from "../agents/inbox-reply.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
 import { DevelopStore, type NotifySetting } from "../develop/store.ts";
@@ -34,6 +35,7 @@ const WAIT = 25;
 
 function space(setting: NotifySetting = "needs-you") {
   const db = new Database(":memory:");
+  const answered: unknown[][] = [];
   const turns: ChatCallbacks[] = [];
   const runtime = {
     name: "fake",
@@ -44,6 +46,7 @@ function space(setting: NotifySetting = "needs-you") {
       return {
         kill: () => queueMicrotask(() => cb.onFinish("aborted")),
         respond: (id: string, decision: string) => {
+          answered.push([id, decision]);
           cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision }));
           return true;
         },
@@ -77,19 +80,25 @@ function space(setting: NotifySetting = "needs-you") {
       answer: (id = "a1") => cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision: "allow" })),
     };
   };
-  return { runs, orders, develop, delegations, conversations, sent, talks, now, start, delegated: (d: unknown) => delegated(d as DelegationView) };
+  return { runs, orders, develop, delegations, conversations, sent, talks, now, start, answered, delegated: (d: unknown) => delegated(d as DelegationView) };
 }
 const later = () => Bun.sleep(WAIT * 2);
 
-test("a turn that waits is told of once, with the conversation as its link", async () => {
+test("a turn that waits is told of once, with the conversation as its link and the session as its reply target", async () => {
   const s = space();
   const t = s.start(ASSISTANT, "Clean the build");
   t.cb.onSession?.("sess-0001");
   t.ask();
   t.ask("a2"); // still the same wait
   await later();
-  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs` }]);
-  t.answer("a1");
+  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs`, reply: { kind: "session", agent: ASSISTANT, session: "sess-0001" } }]);
+  // The approval is answered through the target, from the inbox.
+  const { reply } = s.sent[0]!;
+  const port = sessionReplyPort({ chat: async () => new Response(), runs: s.runs });
+  const waiting = (await port.view(reply!))!.waiting;
+  expect(waiting.map((w) => w.id)).toEqual(["a1", "a2"]);
+  expect(await port.answer(reply!, waiting[0]!.run, "a1", "allow")).toBe(true);
+  expect(s.answered).toEqual([["a1", "allow"]]);
   t.answer("a2");
   // A later wait is another one; a question's own words are the text.
   t.ask("q", { tool: "AskUserQuestion", title: "Which one?", questions: [{ id: "x", header: "", question: "Which one?", options: [], multiSelect: false }] });
