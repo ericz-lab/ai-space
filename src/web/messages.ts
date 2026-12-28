@@ -3628,7 +3628,7 @@ const zh: Record<Key, string> = {
   "chat.detached": "⏹ 已离开本轮",
   "chat.reconnecting": "重新连接中…",
   "chat.streamLost": "与本轮的连接已断开；重新打开页面即可继续查看",
-  "chat.mayHave": "没有等到回答，这条消息可能已经送到。再发之前，先看看对话里有没有。",
+  "chat.mayHave": "没收到回应，这条消息可能已经送到了。重发之前，先看看对话里有没有。",
   "chat.noOutput": "（无输出）",
   "chat.fork": "分叉这段对话",
   "chat.forkCancel": "不分叉，继续原对话",
