@@ -83,6 +83,8 @@ export type StartRun = {
    * no row, no news, no conversation, and nothing it asks reaches the person: it is refused at once.
    */
   aside?: boolean;
+  /** Nobody talks with it here: an app's, a script's, or another Space's, which tells its own person (conversations/notices.ts). */
+  unattended?: boolean;
 };
 
 /**
@@ -179,6 +181,7 @@ type Row = {
 type Live = {
   info: RunInfo;
   aside: boolean;
+  unattended: boolean;
   events: (RunEvent & { kind: string })[];
   bytes: number;
   listeners: Set<RunListener>;
@@ -255,7 +258,7 @@ export class RunRegistry {
         }
       }
     }
-    const run = this.open({ agent: spec.agent, sessionId, message: spec.message ?? spec.turn.message, runtime: spec.runtime.name, model: spec.model ?? null, trigger: spec.trigger ?? "user" }, spec.aside === true);
+    const run = this.open({ agent: spec.agent, sessionId, message: spec.message ?? spec.turn.message, runtime: spec.runtime.name, model: spec.model ?? null, trigger: spec.trigger ?? "user" }, spec);
     try {
       run.handle = spec.runtime.chat(spec.turn, {
         ...this.callbacks(run, spec.onSession),
@@ -418,6 +421,11 @@ export class RunRegistry {
     return true;
   }
 
+  /** Whether nobody talks with the run here (`StartRun.unattended`); a run no longer in memory counts as one. */
+  unattended(id: string): boolean {
+    return this.live.get(id)?.unattended ?? true;
+  }
+
   /** The approval requests and questions the running run waits on, by id. */
   askingOf(id: string): string[] {
     const r = this.live.get(id);
@@ -499,12 +507,12 @@ export class RunRegistry {
   // ------------------------------------------------------------------ internals
 
   /** A new running run: in memory, in its row, its timeout armed, its start told. */
-  private open(fields: Pick<RunInfo, "agent" | "sessionId" | "message" | "runtime" | "model" | "trigger">, aside = false): Live {
+  private open(fields: Pick<RunInfo, "agent" | "sessionId" | "message" | "runtime" | "model" | "trigger">, { aside = false, unattended = false }: Pick<StartRun, "aside" | "unattended"> = {}): Live {
     const source = fields.runtime === NO_RUNTIME ? undefined : this.hooks.sourceOf?.(fields.runtime, fields.model);
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, aside, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
+    const run: Live = { info, aside, unattended, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
     if (!aside) this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
@@ -534,7 +542,7 @@ export class RunRegistry {
   /** The runtime answers a background report by itself: a run of its own on the conversation of `origin`. */
   private wake(spec: StartRun, origin: Live, handle: ChatHandle): ChatCallbacks | null {
     if (this.closing) return null;
-    const run = this.open({ agent: spec.agent, sessionId: origin.info.sid ?? origin.info.sessionId, message: "", runtime: spec.runtime.name, model: spec.model ?? null, trigger: "background" });
+    const run = this.open({ agent: spec.agent, sessionId: origin.info.sid ?? origin.info.sessionId, message: "", runtime: spec.runtime.name, model: spec.model ?? null, trigger: "background" }, { unattended: spec.unattended });
     run.handle = handle;
     return this.callbacks(run, spec.onSession);
   }

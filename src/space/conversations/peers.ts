@@ -79,7 +79,7 @@ export class PeerConversations {
   constructor(
     private readonly hub: PeerHub,
     private readonly store: Pick<ConversationStore, "peerRows" | "setPeerRows">,
-    private readonly opts: { timeoutMs?: number; now?: () => number } = {},
+    private readonly opts: { timeoutMs?: number; now?: () => number; /** What the pages here show, by the list's ids: told to the machine of each. */ open?: () => string[] } = {},
   ) {}
 
   start(): void {
@@ -198,7 +198,9 @@ export class PeerConversations {
     const before = this.of(name);
     before.askedAt = this.now();
     try {
-      const r = await client.request(`${PATH}${before.digest ? `?known=${encodeURIComponent(before.digest)}` : ""}`, { signal: AbortSignal.timeout(this.timeout) });
+      const mine = `${name}/`;
+      const q = new URLSearchParams([...(before.digest ? [["known", before.digest]] : []), ...(this.opts.open?.() ?? []).filter((id) => id.startsWith(mine)).map((id) => ["open", id.slice(mine.length)])]);
+      const r = await client.request(`${PATH}${q.size ? `?${q}` : ""}`, { signal: AbortSignal.timeout(this.timeout) });
       if (r.status === 403 || r.status === 404) {
         const error = fieldsOrNull(await r.json().catch(() => null))?.error;
         // Over HTTPS a route it lacks is 404; over a connection it is a 403 that says so, unlike a scope not granted.

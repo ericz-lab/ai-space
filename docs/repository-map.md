@@ -376,6 +376,7 @@ The person's conversations as one list: chat sessions, Orders topics and Develop
 - `store.ts` (the `conversations` table in `space.db` beside the three stores: ids, the backfill, which session belongs to which record)
 - `service.ts` (the list, its changes written where they belong, the runs followed, the watch) with `service.test.ts` (the record over the real stores, and the routes)
 - `names.ts` (a chat's title by a model once its first turn ended, and the older ones after a start)
+- `open.ts` (what someone looks at now) and `notices.ts` (the notification of a conversation that waits or ended, docs/notify.md#conversations) with `notices.test.ts`
 - `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
 - `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
 
@@ -581,6 +582,7 @@ Chat notifications:
 - `tasks.ts` (scheduler hook)
 - `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only, what was sent from a thread)
 - `reply.ts` (a notification's reply target and actions, their checks, the port a kind of target is handed to; docs/notify.md#replying-from-the-inbox)
+- `turn.ts` (the words of a conversation's notification, Develop's and any other's)
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.

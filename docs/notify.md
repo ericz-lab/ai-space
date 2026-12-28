@@ -303,6 +303,19 @@ Verified: the request checks, storage and the four routes with stand-in targets 
 
 Not verified: an approval or a question answered from the thread on a real agent's run (the instance has no model login; the stand-in runtimes in the tests answer as Claude Code's live protocol does), a delegate's approval on another machine (not listed in the thread: it is answered on the Orders page), and an app consuming `space/inbox.action` on its own service.
 
+## Conversations
+
+A conversation tells the person when it needs them, whoever it is with: an ordinary chat with an agent (`src/space/conversations/notices.ts`) as a Develop session does ([develop.md](develop.md#notifications)). Sent as app `space` through the `default` channel; without one, the inbox alone has it.
+
+- **When.** A turn waits for the person, on an approval or a question: level `warn`, what is asked. With the setting `all` also when a turn ends (`success`) or fails (`warn`); never when the person stopped it. One message per wait, keyed `conversation:<id>:needs` and `conversation:<id>:end`, so each is one thread in the inbox.
+- **One setting.** `all`, `needs-you` (default) or `off`, the Develop page's own (`/api/develop/settings`), in Settings › Notifications and in the Develop sidebar: a person who wants to hear of an agent that waits wants it of every agent.
+- **After 20 seconds.** A request is told of when it still waits after that long. The shell says which conversation it shows; the old panel, an app's assistant and the phone apps' own chat do not, and whoever sits in front of one of those has answered by then. An end is told of at once.
+- **Not while it is open** in a page someone looks at. The shell names what it shows on its stream (`GET /api/conversations/watch?open=<id>`), which closes when the page is hidden; a hub passes it on to the machine of the conversation with each reading of its list (`GET /api/peer/conversations?open=<id>`, every 5 s, good for 15 s). A page that goes away and leaves the request unanswered starts the 20 seconds again. A Develop session open in the shell counts as open for its own notifications too.
+- **No second message.** Orders tells of its topics and groups, Develop of its sessions, [talks](talks.md) of what a conversation an app started asks. A delegate's end is its delegator's to hear; a delegate that waits is told of here, as its own conversation, unless a topic started it. One on another machine is told of by the Space that delegated, not by the machine it runs on: the message leads to the delegator's conversation and has no reply target. A run nobody talks with (not `interactive`, so a script's or a scheduled one's, or an app's by its token) tells of nothing, except a question of ai-space's own, which only the person may answer. A side question is no conversation.
+- **The way back.** The link is `<panel address>/#/talk/<conversation id>`, the conversation in the shell. The address is `SPACE_PANEL_HOST`'s; without one the link is relative, right in the inbox and of no use in a chat app, as every link of ai-space's own.
+
+An https link opens in the phone's browser, not in the ai-space app.
+
 ## Scheduler integration
 
 The scheduler is the first sender and needs no app cooperation. Two hooks:
@@ -365,6 +378,7 @@ One file per concern in `src/space/notify/`, tests next to each:
 | `api.ts` | The routes; app identity from `SPACE_APP_TOKEN` (resolved by the storage service) or the operator token plus `app`. |
 | `tasks.ts` | The scheduler hook that turns run results into messages. |
 | `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), apps set to alerts only or off (`inbox_quiet`), the summary, what was sent from a thread (`inbox_replies`). |
+| `turn.ts` | The words of a conversation's notification, shared by `src/space/develop/status.ts` and `src/space/conversations/notices.ts`. |
 | `reply.ts` | A notification's reply target and actions, their checks and stored form, the `ReplyPort` a kind of target is handed to, an approval request as the thread shows it. The ports are `src/space/orders/inbox.ts` (a topic) and `src/space/agents/inbox-reply.ts` (a session), wired by the entry point. |
 
 The scheduler exposes an `onFinish` callback and stores `tasks[].notify`; the storage service issues the per-app token (`app_tokens` table) and writes it into `space.env`; the entry point wires the three together and adds the `notify` subcommand. The shared skill lives in `skills/notify/SKILL.md`.

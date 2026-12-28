@@ -73,6 +73,9 @@ const RETRY_MS = 5_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** The conversation stream's address, with what the page shows: that sends no notification meanwhile. */
+export const conversationsWatch = (open: readonly string[]) => `/api/conversations/watch${open.length ? `?${new URLSearchParams(open.map((id) => ["open", id]))}` : ""}`;
+
 export function useShellData() {
   const [apps, setApps] = useState<AppInfo[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -160,6 +163,22 @@ export function useShellData() {
     };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
+    const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+      clearTimeout(retry.current);
+      unpoll();
+    };
+  }, []);
+
+  // The stream says what the page shows, so another conversation is another stream.
+  const [watching, setWatching] = useState<string | null>(null);
+  /** Say which conversations the page shows; the stream begins with the first word. */
+  const showing = useCallback((ids: readonly string[]) => setWatching(conversationsWatch(ids)), []);
+  const watched = useRef(false);
+  useEffect(() => {
+    if (watching === null) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const news = () => {
       timer ??= setTimeout(() => {
@@ -167,17 +186,15 @@ export function useShellData() {
         void readConversations();
       }, NEWS_MS);
     };
-    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: () => (setReturns((n) => n + 1), reload()) });
-    const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
+    // Between two streams something may have changed.
+    if (watched.current) news();
+    watched.current = true;
+    const unwatch = watchWhileVisible(watching, { news, resync: () => (setReturns((n) => n + 1), reload()) });
     return () => {
-      document.removeEventListener("visibilitychange", back);
-      window.removeEventListener("focus", back);
       clearTimeout(timer);
-      clearTimeout(retry.current);
       unwatch();
-      unpoll();
     };
-  }, []);
+  }, [watching]);
 
   // An agent, or another window, changed a dashboard or the rail.
   useBoardNews(() => void readDashboards());
@@ -235,6 +252,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard };
+  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard, showing };
 }
 

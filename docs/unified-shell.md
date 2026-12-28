@@ -234,7 +234,7 @@ The first step does not fold anything in. `conversations` (`src/space/conversati
 | --- | --- |
 | `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines }`, this machine's and its peers', newest activity first; the archived ones too when asked |
 | `PATCH /api/conversations/:id` | `{ title?, pinned?, archived?, read?: true }` → `{ ok, conversation }`. A peer's id is `<machine>/<id>`, sent as one encoded segment (`david%2F…`) |
-| `GET /api/conversations/watch` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it |
+| `GET /api/conversations/watch[?open=<id>]` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it. `open`, once for each: the conversations the page shows, which send no notification meanwhile ([notify.md](notify.md#conversations)) |
 
 All three are the owner's; an app's token gets 403. The types are in `src/space/conversations/types.ts`.
 

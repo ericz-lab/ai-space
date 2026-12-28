@@ -917,8 +917,9 @@ and `develop:<id>:end`):
 - when a session starts to need the person: level `warn`, the tool and its command;
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
-Not while the session is open in a visible page (the watch stream's `open`). The setting is in
-the sidebar's view options: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
+Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
+as a conversation). The setting is in the sidebar's view options and in Settings › Notifications:
+all, needs-you (default), off; it is the one of every conversation ([notify.md](notify.md#conversations)). The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
 with "Allow for this session" when the request offers that scope, as on the page.
