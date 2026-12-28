@@ -12,7 +12,10 @@ import { error } from "../http.ts";
  * refusal is not kept: nothing was done, and the same message may be taken a moment later.
  */
 
-/** The run that has the message, and its conversation where the Space names one. */
+/**
+ * The run that has the message, and its conversation where the Space names one. The hub keeps an empty `runId` for a
+ * message whose fate it cannot know (peers/sent.ts).
+ */
 export type Taken = { runId: string; conversation: string | null };
 
 /** The code of the refusal of an id that another message has. The answer names the run that has it, as every answer that took a message does. */
@@ -65,7 +68,8 @@ export class SentMessages {
   }
 
   /**
-   * Take a message once. `take` does the work and its answer is the first asker's; one that asks again, also while the
+   * Take a message once. `take` does the work and its answer is the first asker's; `takenBy` reads from it which run has
+   * the message, null for a refusal. One that asks again, also while the
    * first is being handled, gets `again` for the run that has it, or the first one's refusal. The same id with
    * another message is refused.
    */
@@ -82,7 +86,7 @@ export class SentMessages {
     }
     const work = (async () => {
       const res = await take();
-      const taken = res.ok ? takenBy(res) : null;
+      const taken = takenBy(res);
       if (taken) this.keep(m, print, taken);
       return { res, came: taken ?? { status: res.status, headers: res.headers, body: await res.clone().text() } };
     })();
@@ -117,6 +121,6 @@ export class SentMessages {
 
 /** Another message under an id that has a run. The run is named, so whoever asked can tell that its message arrived in the first form. */
 function used(taken: Taken): Response {
-  const headers = { "x-run-id": taken.runId, ...(taken.conversation ? { "x-conversation-id": taken.conversation } : {}) };
+  const headers = { ...(taken.runId ? { "x-run-id": taken.runId } : {}), ...(taken.conversation ? { "x-conversation-id": taken.conversation } : {}) };
   return Response.json({ ok: false, error: "this requestId is another message's, which this Space has taken", code: ID_USED }, { status: 409, headers: { "cache-control": "no-store", ...headers } });
 }

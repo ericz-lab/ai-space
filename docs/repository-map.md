@@ -701,6 +701,7 @@ Design notes in `docs/panel.md`.
 - `connection-peers.ts` (which connections are peers here, under which name, and why the others are not)
 - `serve.ts` (this space as a peer: `/api/peer/*` handlers, including the GET and WebSocket proxy to a local app's own `/api/*`, behind the token over HTTPS)
 - `connection-serve.ts` (the same handlers answering a connection's `peer` operation under its scopes)
+- `sent.ts` (a message to a peer taken once by its `requestId`, whatever the peer's age; docs/peers.md#a-message-to-a-peer)
 - `scopes.ts` (every `/api/peer/*` route with its one scope, and the legacy-only ones no connection reaches)
 - `delegates.ts` (which peers this Space may run delegates on, and what is missing: docs/orders.md#on-another-machine)
 - `rename.ts` (renaming a peer, docs/peers.md#renaming-a-peer: its `.env` lines and every row the hub keys by its name moved, so it keeps its apps, order, ledger and event cursor)

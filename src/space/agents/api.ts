@@ -471,6 +471,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         { agent: `${req.params.app}/${req.params.agent}`, id, asks: [run ?? null, asks] },
         () => h(req, body),
         (res) => {
+          if (!res.ok) return null;
           const runId = run ?? res.headers.get("x-run-id");
           return runId ? { runId, conversation: res.headers.get("x-conversation-id") } : null;
         },

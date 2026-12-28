@@ -298,6 +298,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           terminal: opts.terminal !== undefined,
           desktop: opts.desktop !== undefined,
           pages: opts.pages !== undefined,
+          requestIds: true,
           capabilities: (opts.bus?.capabilities() ?? []).filter((c) => opts.allowApp?.(c.app) !== false),
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),

@@ -1243,7 +1243,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return route(new Request(req, { headers }));
   };
   // The hub's forwarding to its peers' agents and apps (docs/peers.md), here because the assistant reaches its agent on a peer through it.
-  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
+  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, sent: sentMessages, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
   // The assistant on every app's own origin (docs/assistant.md#routes): bound to the manifest's agent and permission, through the router or the package gateway.
   const assistantChoiceSources = { choices: new AssistantChoices(store.db), name: config.name, local: (app: string, agent: string) => agents.localChoices(app, agent), peers };
   // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
