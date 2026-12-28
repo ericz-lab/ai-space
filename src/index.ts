@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -384,7 +384,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const uptime = new UptimeStore(store.db);
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
-  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)) });
+  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)), sourceOf: (runtime, model) => runSource({ runtimes, signedIn: (name) => runtimeHealth.get("", name)?.signedIn }, runtime, model) });
   /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
   const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
     // A refused sign-in: what the probe said an hour ago may not hold.

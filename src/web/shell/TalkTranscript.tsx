@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type DelegationView, parseResultHeader } from "../../space/agents/delegation-view.ts";
+import type { RunSource } from "../../space/agents/run-source.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type AgentInfo, type AppInfo, getJson, peerApi } from "../api.ts";
 import { ChatCards, cardApp } from "../ChatCards.tsx";
@@ -107,12 +108,13 @@ type TurnProps = {
   onAllow?: (tools: string[]) => void;
   /** How it failed, where it did. */
   error: string;
-  pick: string;
+  /** On whose account it ran, as its run recorded it. */
+  source: RunSource | undefined;
   acts?: FailureActs;
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow, error: told, pick, acts }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
   const { t, lang } = useLang();
   const { turn } = laid;
   const running = turn.end === "running";
@@ -156,7 +158,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             <PlusMinus added={files.reduce((n, f) => n + f.added, 0)} removed={files.reduce((n, f) => n + f.removed, 0)} />
           </button>
         )}
-        {!running && (error || turn.end === "failed") && <TurnFailure error={error} source={sourceOf(pick, agent?.gateway, turn.model)} machine={view.machine} acts={last ? acts : undefined} />}
+        {!running && (error || turn.end === "failed") && <TurnFailure error={error} source={sourceOf(source, turn.model, agent?.gateway)} machine={view.machine} acts={last ? acts : undefined} />}
         {denied.length > 0 && (
           <p className="tk-note">
             {t("talk.notAllowed", { names: denied.join(", ") })}
@@ -229,7 +231,7 @@ function useFollow(key: string) {
 const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 
-export default function TalkTranscript({ view, reach, session, talk, agent, pick, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
+export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
   reach: Reach;
   session: SessionView | null;
@@ -237,8 +239,6 @@ export default function TalkTranscript({ view, reach, session, talk, agent, pick
   agent: AgentInfo | undefined;
   onAnswer: Answer;
   onAllow: (tools: string[]) => void;
-  /** The model the next message takes. */
-  pick: string;
   /** Open the model menu. */
   onModel: () => void;
   /** Send a turn's message again. */
@@ -324,10 +324,10 @@ export default function TalkTranscript({ view, reach, session, talk, agent, pick
     onRevealed();
   }, [reveal, history]);
   // The transcript may not say that its newest turn failed: its run does.
-  const failure = view.state === "failed" && !talk.running ? talk.failure : "";
+  const failure = view.state === "failed" && !talk.running ? talk.failure : null;
   const row = (l: LaidTurn, last: boolean) => (
-    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} pick={pick}
-      error={l.turn.error || (last && l.turn.end !== "running" ? failure : "")} acts={stable.acts}
+    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
+      error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={stable.acts}
       {...(l === now ? { onAnswer: stable.answer } : { onAllow: stable.allow })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );

@@ -9,6 +9,7 @@
  * Pure: no React, no fetch. Every value is read from `unknown` with the guards below, since the
  * events come from outside the page.
  */
+import type { RunSource } from "../../space/agents/run-source.ts";
 import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
@@ -100,6 +101,8 @@ export type DevTurn = {
   usage?: TurnUsage;
   costUsd?: number;
   error?: string;
+  /** Seen here to its end: its run, and on whose account that ran, where the Space was certain (src/space/agents/run-source.ts). */
+  run?: { id: string; source?: RunSource };
   // Rewind (docs/develop.md#checkpoints-and-rewind)
   /** The id of the person's message that started the turn (Claude Code's record), what a rewind names. */
   uuid?: string;

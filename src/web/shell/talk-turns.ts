@@ -156,6 +156,7 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.cards ? { cards: e.cards } : {}),
   ...(!t.images && e.images ? { images: e.images } : {}),
   ...(e.error ? { error: e.error } : {}),
+  ...(e.run ? { run: e.run } : {}),
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
 

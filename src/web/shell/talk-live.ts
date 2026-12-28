@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { array, decodeValue, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
+import type { RunSource } from "../../space/agents/run-source.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
 import { type AgentInfo, type ChatSession, getJson } from "../api.ts";
@@ -57,6 +58,9 @@ function useHistory(c: Reach, sid: string | null, mark: string): { history: Hist
   return held.key === c.key ? held : { history: null, error: "" };
 }
 
+/** A run that failed, with what was asked and on whose account it ran. */
+export type FailedRun = { id: string; error: string; message: string; startedAt: number; source?: RunSource };
+
 export type Live = {
   /** Every turn before the running one; null while they are read. */
   history: DevTurn[] | null;
@@ -72,8 +76,8 @@ export type Live = {
   kept: boolean;
   /** Why there is no transcript. */
   error: string;
-  /** How the newest turn failed, as its run tells it: a transcript may not. */
-  failure: string;
+  /** The newest run where it failed: a transcript may not tell it. */
+  failure: FailedRun | null;
   report: ReturnType<typeof useSessionReport>["report"];
 };
 
@@ -101,12 +105,12 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   useEffect(() => {
     if (run.error && runId && runId === view.runId && view.state !== "working" && view.state !== "needs-you") sawEnd(view.id, runId, null);
   }, [run.error, runId, view.runId, view.state]);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<FailedRun | null>(null);
   useEffect(() => {
-    setFailure("");
+    setFailure(null);
     if (view.state !== "failed" || !view.runId || running) return;
     let gone = false;
-    loadRun(view.runId, c.base).then((d) => !gone && setFailure(d.run.error ?? ""), () => {});
+    loadRun(view.runId, c.base).then((d) => !gone && setFailure({ id: d.run.id, error: d.run.error ?? "", message: d.run.message, startedAt: d.run.startedAt, source: d.run.source }), () => {});
     return () => {
       gone = true;
     };

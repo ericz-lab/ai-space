@@ -1,7 +1,8 @@
+import type { RunSource } from "../../space/agents/run-source.ts";
 import { localTime } from "../format.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { useShell } from "./context.ts";
-import { type FailureAct, type Source, failureWords } from "./failure-words.ts";
+import { type FailureAct, failureWords } from "./failure-words.ts";
 
 const LABEL: Record<FailureAct, Key> = { "sign-in": "talk.fail.doSignIn", key: "talk.setup.changeKey", model: "talk.fail.doModel", retry: "talk.again" };
 
@@ -14,7 +15,7 @@ export type FailureActs = {
 };
 
 /** How a turn failed, once: the cause, the one thing that helps with asking again beside it, and what the runtime wrote behind them. */
-export default function TurnFailure({ error, source, machine, acts }: { error: string; source: Source; /** The peer it ran on. */ machine: string | null; acts?: FailureActs }) {
+export default function TurnFailure({ error, source, machine, acts }: { error: string; source: RunSource | undefined; /** The peer it ran on. */ machine: string | null; acts?: FailureActs }) {
   const { t, lang } = useLang();
   const shell = useShell();
   const { says, act, resetsAt } = failureWords(error, source);
@@ -26,7 +27,7 @@ export default function TurnFailure({ error, source, machine, acts }: { error: s
     <div className="tk-fail" role="alert">
       <p>
         <span>
-          {t(says, { name: source.name || t("talk.fail.someone"), time: resetsAt === undefined ? "" : localTime(resetsAt, lang) })}
+          {t(says, { name: source?.name || t("talk.fail.someone"), time: resetsAt === undefined ? "" : localTime(resetsAt, lang) })}
           {there && ` ${t(there, { name: machine })}`}
         </span>
         {on && <button type="button" className="tk-pill" onClick={on}>{t(LABEL[act])}</button>}

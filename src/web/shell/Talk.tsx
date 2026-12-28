@@ -17,9 +17,8 @@ import { useShell } from "./context.ts";
 import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
 import { Looking, StateMark } from "./TalkBlocks.tsx";
-import { modelNow, refusal } from "./ModelPill.tsx";
+import { refusal } from "./ModelPill.tsx";
 import TurnFailure from "./TurnFailure.tsx";
-import { sourceOf } from "./failure-words.ts";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
@@ -209,7 +208,6 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   };
 
   // A turn that failed: another model for the next one, or the same words again.
-  const pick = modelNow(agent?.modelOptions ?? [], settings.model, session ?? sessionModel, agent?.defaultModel ?? "");
   const [modelAsked, setModelAsked] = useState(0);
   const openModel = () => setModelAsked((n) => n + 1);
   const again = (turn: DevTurn) => {
@@ -264,7 +262,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} pick={pick} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
@@ -277,7 +275,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         ))}
         {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
-        {!running && view.state === "failed" && talk.failure && !turns.length && <TurnFailure error={talk.failure} source={sourceOf(pick, agent?.gateway)} machine={view.machine} acts={{ onModel: openModel }} />}
+        {!running && view.state === "failed" && talk.failure && !turns.length && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
       </TalkTranscript>
       {!compact && <Parts place="talk" />}
       <div className="tk-foot">

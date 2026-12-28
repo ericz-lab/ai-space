@@ -261,6 +261,7 @@ Chat with agents:
 - `anchor.ts` (the page context a chat carries, docs/panel.md#page-context: the anchor a new conversation begins with and one message's attachment, cleaned (shape, limits, `redact`), the marked data blocks put before the message, and taken back off a restored transcript)
 - `reply-images.ts` (a picture an agent's reply names by its path on this machine, served through its conversation: picture types by absolute path only, the size cap; the route checks the agent's own output named it)
 - `runtime.ts` (a run's events as SSE)
+- `run-source.ts` (on whose account a turn runs, kept with its run: what a failure is told by)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
 - `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
 - `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)

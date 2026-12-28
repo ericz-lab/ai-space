@@ -82,12 +82,12 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       });
       report?.whole(runId);
       if (gone) return;
-      const status = await loadRun(runId, base).then((d) => d.run.status, () => undefined);
+      const { status, source } = await loadRun(runId, base).then((d) => d.run, () => ({ status: undefined, source: undefined }));
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
       turn.end(endOf(status));
       // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
-      const ended = run.runtime === NO_RUNTIME && status === "done" ? null : turn.turn();
+      const ended = run.runtime === NO_RUNTIME && status === "done" ? null : { ...turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
       setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {

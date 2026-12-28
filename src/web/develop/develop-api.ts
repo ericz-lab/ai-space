@@ -1,3 +1,4 @@
+import type { RunSource } from "../../space/agents/run-source.ts";
 import type { Attach } from "../../space/agents/anchor.ts";
 import type { RuntimeFeatures } from "../../space/develop/api.ts";
 import type { CliUnavailable, CliView } from "../../space/develop/cli.ts";
@@ -47,7 +48,7 @@ export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?o
 export type HistoryMessage = HistoryMessageLike;
 
 /** A run as `GET …/runs/:id` answers it. */
-export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
+export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; source?: RunSource; startedAt: number; finishedAt: number | null };
 
 /** The Developer's routes on this Space. */
 export const DEVELOPER = "space/developer";
