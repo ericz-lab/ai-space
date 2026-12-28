@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { array, decodeValue, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
-import { type AgentInfo, type ChatSession, getJson } from "../api.ts";
+import { type AgentInfo, type ChatSession, getJson, peerApi } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import { DEVELOPER, type HistoryMessage, type SessionView, loadDevelopTranscript, loadRun, loadSession, loadTranscript } from "../develop/develop-api.ts";
 import { useSessionReport } from "../develop/composer/session-report.ts";
 import { type DevTurn, buildTurns, messagesToEvents } from "../develop/develop-turns.ts";
 import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
 import { agentPath } from "../run-follow.ts";
+import { browserStorage, storedIn } from "../storage.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, childLevel, delegated, followed, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
 import { splitAtRuns, startOfRun, withEnded, withJobs } from "./talk-turns.ts";
@@ -184,38 +185,58 @@ export function useAsking(view: ConversationView | undefined): DevelopRun {
 // ------------------------------------------------------------------ settings
 
 const resolved = object({ resolved: object({ level: oneOf(LEVELS) }) });
-/** The level the Space sets for this place; "Ask first" where it does not say (docs/unified-shell.md#permissions). */
+/** Where a place's level is asked: the machine the agent runs on decides for its own agents. */
+const levelPath = (agent: string, project: number | null, machine: string | null) =>
+  peerApi(machine, `/permissions/resolve?${new URLSearchParams({ agent, ...(project !== null ? { project: String(project) } : {}) })}`);
+const LEVEL_AGAIN_MS = 1000;
+const levels = storedIn(browserStorage);
+const levelKey = (path: string) => `shell.level.${path}`;
+/** The place's level as this browser last heard it; "Ask first" where it never did. */
+const lastLevel = (path: string): Level => {
+  const known = levels.get(levelKey(path));
+  return LEVELS.find((l) => l === known) ?? "ask";
+};
+/** Asked twice, as a phone's connection drops one now and then. "Ask first" where nothing says (an older peer, one out of reach): never more than was set. */
+async function readLevel(path: string): Promise<Level> {
+  const ask = async () => decodeValue(await getJson<unknown>(path), resolved, `GET ${path}`).resolved.level;
+  try {
+    const level = await ask().catch(() => new Promise((r) => setTimeout(r, LEVEL_AGAIN_MS)).then(ask));
+    levels.set(levelKey(path), level);
+    return level;
+  } catch {
+    return "ask";
+  }
+}
+/** The level set for this place (docs/permissions.md#the-level): the last one heard at once, then what its machine says. */
 export function useLevel(agent: string, project: number | null, machine: string | null): Level {
-  const [level, setLevel] = useState<Level>("ask");
+  const path = levelPath(agent, project, machine);
+  const [heard, setHeard] = useState<{ path: string; level: Level } | null>(null);
   useEffect(() => {
-    setLevel("ask");
-    // A peer decides for its own agents; what this Space sets says nothing of them.
-    if (machine) return;
     let gone = false;
-    const q = new URLSearchParams({ agent, ...(project !== null ? { project: String(project) } : {}) });
-    getJson<unknown>(`/api/permissions/resolve?${q}`).then((raw) => !gone && setLevel(decodeValue(raw, resolved, "GET /api/permissions/resolve").resolved.level), () => {});
+    void readLevel(path).then((level) => !gone && setHeard({ path, level }));
     return () => {
       gone = true;
     };
-  }, [agent, project, machine]);
-  return level;
+  }, [path]);
+  return heard?.path === path ? heard.level : lastLevel(path);
 }
 
 /** The level a conversation's next message begins with: a child's is the one it was started with, which writing to it must not raise. */
 export function useTalkLevel(view: ConversationView, project: number | null, parent: ConversationView | undefined): Level {
   const space = useLevel(view.agent, project, view.machine);
-  const child = view.parentId !== null && !view.machine;
+  const child = view.parentId !== null || !!view.railParentId;
   const [own, setOwn] = useState<Level | null>(null);
   useEffect(() => {
     setOwn(null);
-    if (!child) return;
+    // What was given to a child elsewhere is on the machine that gave it.
+    if (!child || view.machine) return;
     let gone = false;
     const path = `/api/delegations${parent?.sid ? `?session=${encodeURIComponent(parent.sid)}` : ""}`;
     getJson<unknown>(path).then((raw) => !gone && setOwn(childLevel(decodeValue(raw, delegated, path).delegations, view)), () => {});
     return () => {
       gone = true;
     };
-  }, [child, parent?.sid, view.id, view.sid, view.runId]);
+  }, [child, parent?.sid, view.id, view.sid, view.runId, view.machine]);
   return child ? (own ?? narrower("ask", space)) : space;
 }
 
