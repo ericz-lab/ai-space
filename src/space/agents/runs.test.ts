@@ -203,6 +203,46 @@ describe("run registry", () => {
     expect(sub.seen.reduce((n, e) => n + e.line.length, 0)).toBeLessThanOrEqual(400);
   });
 
+  test("a tail replays the newest events that fit, with what a page needs of the older ones; the rest is read up to where it ends", () => {
+    const { runtime, turns } = scriptedRuntime();
+    const db = new Database(":memory:");
+    const runs = new RunRegistry(db);
+    const run = runs.start({ agent: "a/x", runtime, turn: { message: "hi", cwd: "/" } });
+    const { cb } = turns[0]!;
+    cb.onEvent('{"type":"system","subtype":"init","session_id":"s"}');
+    cb.onEvent('{"type":"commands","commands":[]}');
+    cb.onEvent('{"type":"approval_request","id":"open","tool":"Bash"}');
+    cb.onEvent('{"type":"approval_request","id":"shut","tool":"Bash"}');
+    cb.onEvent('{"type":"approval_resolved","id":"shut"}');
+    for (let i = 6; i <= 40; i++) cb.onEvent(text(`line ${i}`));
+    cb.onEvent(delta("being "));
+    cb.onEvent(delta("written"));
+    const tailOf = (tail: number, after = 0) => {
+      const seqs: (number | string)[] = [];
+      runs.subscribe(run.id, after, { onEarlier: (to) => seqs.push(`to ${to}`), onEvent: (ev) => seqs.push(ev.seq), onEnd() {} }, tail)!();
+      return seqs;
+    };
+    // A bound too small for one event still sends the newest, and never cuts words that are being written.
+    expect(tailOf(1)).toEqual(["to 40", 1, 2, 3, 41, 42]);
+    const some = tailOf(500);
+    expect(some.slice(0, 4)).toEqual([`to ${(some[4] as number) - 1}`, 1, 2, 3]);
+    expect(some.slice(4)).toEqual(Array.from({ length: some.length - 4 }, (_, i) => 43 - (some.length - 4) + i));
+    expect(some.length).toBeGreaterThan(6);
+    // All of it fits: nothing is said to be left out.
+    expect(tailOf(1_000_000)).toHaveLength(42);
+    expect(tailOf(1_000_000, 40)).toEqual([41, 42]);
+    expect(runs.upTo(run.id, 4)!.map((ev) => ev.seq)).toEqual([1, 2, 3, 4]);
+    expect(runs.upTo("nope", 4)).toBeNull();
+    // The same from the row of a run that ended.
+    cb.onEvent(text("being written"));
+    cb.onFinish(null);
+    const later = new RunRegistry(db);
+    const seqs: (number | string)[] = [];
+    later.subscribe(run.id, 0, { onEarlier: (to) => seqs.push(`to ${to}`), onEvent: (ev) => seqs.push(ev.seq), onEnd: (r) => seqs.push(r.status) }, 1);
+    expect(seqs).toEqual(["to 40", 1, 2, 43, "done"]);
+    expect(later.upTo(run.id, 3)!.map((ev) => ev.seq)).toEqual([1, 2, 3]);
+  });
+
   test("a turn the runtime starts by itself is a background run of the same conversation; watch tells about it and the jobs", () => {
     const { runtime, turns } = scriptedRuntime();
     const db = new Database(":memory:");
@@ -371,6 +411,17 @@ describe("background runs over HTTP", () => {
     expect(ev.at(-1)![1]).toEqual({ type: "done" });
     await until(() => !alive(pid));
     expect(runs.get(id)!.status).toBe("stopped");
+  });
+
+  test("a run that says nothing answers a page that follows it at once, not with its first heartbeat", async () => {
+    const pidFile = join(home, "quiet.pid");
+    const r = await startChat(`hang ${pidFile}`);
+    const id = r.headers.get("x-run-id")!;
+    const follow = await fetch(`${base}/space/assistant/runs/${id}/events?after=0`, { signal: AbortSignal.timeout(3_000) });
+    expect(follow.status).toBe(200);
+    expect(new TextDecoder().decode((await follow.body!.getReader().read()).value)).toBe(": keepalive\n\n");
+    runs.stop(id);
+    await until(() => runs.get(id)!.status === "stopped");
   });
 
   test("unknown runs are 404", async () => {

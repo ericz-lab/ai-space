@@ -1073,6 +1073,7 @@ The web UI, bundled by Bun's HTML import:
 - `chat-steps.ts` (a turn's ordered work from Claude's and Codex's normalized events: tool calls, approvals and questions, added messages, background jobs)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
+- `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page), `connection.ts` (whether what the page wants of its Space comes, which leg is down when not, and when that is worth a word)
 - `watch-stream.ts` (the chat's watch streams held only while the page is visible, so hidden tabs free their connections)
 - `voice.ts` (voice input: the live transcript, the capture worklet, the language setting, `LiveVoice` over the speech socket)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)
@@ -1142,7 +1143,7 @@ The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.t
 ### src/web/develop/transcript/
 
 The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop/develop-turns.ts`, without React:
-- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
+- `live.ts` (the session's history and its live run as raw events, `useTranscript`), `run-copy.ts` (a running turn as far as the page read it, kept to go on from, without React)
 - `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
 - `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
 - `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`
@@ -1154,7 +1155,7 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 
 The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bundle with the old panel (`/classic`): a rail, one page, and a pane beside it. The older windows are drawn inside it through `PageContext`'s `embedded` (`src/web/page-context.ts`).
 
-- `Shell.tsx` (the frame: the route in the fragment, the old panel's links, what the lists give the regions, the keys, dialogs and notices), `context.ts` (`useShell`, what a region reads and asks for), `route.ts` (routes, their fragments, the pane's tabs)
+- `Shell.tsx` (the frame: the route in the fragment, the old panel's links, what the lists give the regions, the keys, dialogs and notices), `ConnectionLine.tsx` (the one line that says the page is cut off), `context.ts` (`useShell`, what a region reads and asks for), `route.ts` (routes, their fragments, the pane's tabs)
 - `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `AppBar.tsx` (an app's own controls in the bar over it), `AppFrame.tsx` (an installed package's frame: opening, renewal, what it says when it cannot), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them), `ShellPet.tsx` (the desk pet where the page has free floor)

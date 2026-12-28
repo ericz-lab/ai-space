@@ -64,6 +64,8 @@ export type RunNews = { type: "run"; run: RunInfo } | { type: "jobs"; agent: str
 export type RunChange = "session" | "asking";
 
 export type RunListener = {
+  /** Only the newest events follow (`tail`): the ones left out end at seq `to`. */
+  onEarlier?: (to: number) => void;
   onEvent: (ev: RunEvent) => void;
   onEnd: (run: RunInfo) => void;
 };
@@ -362,12 +364,19 @@ export class RunRegistry {
   /**
    * Replay the events after `after`, then follow the run live; a finished run ends right after
    * its replay. Returns the function that unsubscribes, or null for an unknown run. Unsubscribing
-   * never touches the run itself.
+   * never touches the run itself. Deltas a finished message repeats are not replayed. `tail` bounds the replay to about that many characters of the
+   * newest events (`newestOf`).
    */
-  subscribe(id: string, after: number, listener: RunListener): (() => void) | null {
+  subscribe(id: string, after: number, listener: RunListener, tail?: number): (() => void) | null {
+    const replay = (events: (RunEvent & { kind: string })[], asking: ReadonlyMap<string, string>) => {
+      const all = events.filter((ev) => ev.seq > after);
+      const part = tail === undefined ? { left: null, events: dropRepeatedDeltas(all) } : newestOf(all, tail, new Set(asking.values()));
+      if (part.left !== null) listener.onEarlier?.(part.left);
+      for (const ev of part.events) listener.onEvent({ seq: ev.seq, line: ev.line });
+    };
     const r = this.live.get(id);
     if (r) {
-      for (const ev of r.events) if (ev.seq > after) listener.onEvent({ seq: ev.seq, line: ev.line });
+      replay(r.events, r.asking);
       if (r.info.status !== "running") {
         listener.onEnd({ ...r.info });
         return () => {};
@@ -377,9 +386,18 @@ export class RunRegistry {
     }
     const row = this.db.query<Row, [string]>("SELECT * FROM agent_runs WHERE id = ?").get(id);
     if (!row) return null;
-    for (const ev of parseEvents(row.events)) if (ev.seq > after) listener.onEvent(ev);
+    replay(parseEvents(row.events).map((ev) => ({ ...ev, kind: kindOf(ev.line) })), new Map());
     listener.onEnd(fromRow(row));
     return () => {};
+  }
+
+  /** The events a run holds up to seq `to`, what a `tail` left out; null for an unknown run. */
+  upTo(id: string, to: number): RunEvent[] | null {
+    const r = this.live.get(id);
+    const row = r ? null : this.db.query<Row, [string]>("SELECT * FROM agent_runs WHERE id = ?").get(id);
+    if (!r && !row) return null;
+    const events = r ? dropRepeatedDeltas(r.events) : parseEvents(row!.events);
+    return events.filter((ev) => ev.seq <= to).map(({ seq, line }) => ({ seq, line }));
   }
 
   /** Stop a running turn; false when it is unknown or already over. */
@@ -721,6 +739,29 @@ function dropRepeatedDeltas<T extends { kind: string }>(events: T[]): T[] {
   }
   if (lastAssistant < 0) return events;
   return events.filter((e, i) => i > lastAssistant || e.kind !== "stream_event");
+}
+
+/**
+ * The newest events that fit in `room` characters, for a page that opens a long turn: without the
+ * deltas a finished message repeats, the newest event and the words being written always among them.
+ * Of the older ones it keeps what a page cannot do without: the runtime's session and commands, and
+ * the requests that still wait (`asking`, their lines). `left`: the last seq left out, null when none was.
+ */
+function newestOf<T extends { seq: number; line: string; kind: string }>(all: T[], room: number, asking: ReadonlySet<string>): { left: number | null; events: T[] } {
+  const events = dropRepeatedDeltas(all);
+  let at = events.length;
+  let size = 0;
+  while (at > 0) {
+    const ev = events[at - 1]!;
+    if (at < events.length && ev.kind !== "stream_event" && size + ev.line.length > room) break;
+    size += ev.line.length;
+    at--;
+  }
+  const older = events.slice(0, at);
+  const commands = older.findLast((ev) => ev.kind === "commands");
+  const needed = (ev: T) => ev === commands || asking.has(ev.line) || (ev.kind === "system" && /"subtype"\s*:\s*"init"/.test(ev.line));
+  const left = older.findLast((ev) => !needed(ev));
+  return left ? { left: left.seq, events: [...older.filter(needed), ...events.slice(at)] } : { left: null, events };
 }
 
 /** A cards event as the run's row keeps it: the token is for whoever followed the turn live (agents/cards.ts). */

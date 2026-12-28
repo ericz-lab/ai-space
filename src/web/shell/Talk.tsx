@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationList, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
 import { getJson, sendJson } from "../api.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
+import { keepAsking } from "../live-stream.ts";
 import { postAnswer, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Permission, type Turn, forkSession, patchSession } from "../develop/develop-api.ts";
 import SideQuestion from "../develop/composer/SideQuestion.tsx";
@@ -68,18 +69,16 @@ export default function Talk({ id, agent, machine, about, onBegun, compact = fal
   return <div className="tk"><EmptyState title={t("talk.gone")} hint={t("talk.goneHint")} action={{ label: t("talk.startNew"), onClick: () => shell.go({ at: "start" }) }} /></div>;
 }
 
-/** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for. */
+/** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for, for as long as that takes: a read that failed does not say it is gone. */
 function useUnlisted(id: string | null): ConversationView | null | undefined {
   const { conversations } = useShell();
   const [held, setHeld] = useState<{ id: string; view: ConversationView | null } | null>(null);
   useEffect(() => {
     if (!id) return;
-    let gone = false;
-    // One that was found stays when a later read fails.
-    getJson<ConversationList>("/api/conversations?archived=1").then((d) => !gone && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => !gone && setHeld((h) => (h?.id === id ? h : { id, view: null })));
-    return () => {
-      gone = true;
-    };
+    const ctrl = new AbortController();
+    const path = "/api/conversations?archived=1";
+    keepAsking(path, () => getJson<ConversationList>(path), { signal: ctrl.signal }).then((d) => !ctrl.signal.aborted && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => {});
+    return () => ctrl.abort();
   }, [id, conversations]);
   return held?.id === id ? held?.view : undefined;
 }
@@ -301,7 +300,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId), refresh())} />)}
         {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
-        {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
+        {talk.earlier && live && <p className="tk-note">{t("talk.earlierLeft")}<button type="button" className="tk-pill" disabled={talk.earlier === "reading"} onClick={talk.readEarlier}>{t(talk.earlier === "reading" ? "talk.stepsReading" : "talk.steps")}</button></p>}
+        {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost", { error: talk.reason })}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
         {/* It died before its message reached the transcript: told on its own, and there is no turn here to send again. */}
         {!running && view.state === "failed" && talk.failure && (talk.history || talk.error) && !isTurnOf(turns.at(-1), talk.failure) && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
       </TalkTranscript>
