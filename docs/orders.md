@@ -192,7 +192,7 @@ Who can do work, and with what rights. This is what `agent-org` (positions and b
 | member | agent | what it is |
 | --- | --- | --- |
 | Director | `space/director` | takes every order; described [above](#the-built-in-director) |
-| Engineer | `space/engineer` | a fourth built-in agent: changes an app's source in a new worktree of `app-src/<app>/`, runs its checks, opens a pull request, and deploys by the app's own channel only when briefed to (as built: [Phase 2 as built](#phase-2-as-built)). Its prompt is in `src/space/orders/prompt.ts` and reuses the shared skill the Fix Engineer uses for a fix (`skills/app-fix/SKILL.md`); its working directory is the workspace root |
+| Engineer (shown as App Engineer, 应用工程师) | `space/engineer` | a fourth built-in agent: changes an app's source in a new worktree of `app-src/<app>/`, runs its checks, opens a pull request, and deploys by the app's own channel only when briefed to (as built: [Phase 2 as built](#phase-2-as-built)). Its prompt is in `src/space/orders/prompt.ts` and reuses the shared skill the Fix Engineer uses for a fix (`skills/app-fix/SKILL.md`); its working directory is the workspace root |
 
 | Fix Engineer | `space/ui-fixer` | the agent behind "Fix this" on an app's page ([feedback.md](feedback.md)), a member (role `fixer`) since a fix on this machine is an order ([feedback.md](feedback.md#through-orders)): it leads the topics of those orders and takes the person's own orders. Seeded with Full, the permission Fix this always ran it with. The Director's roster leaves it out and `POST /api/delegations` refuses it (`delegable` in `src/space/team/store.ts`): app work the Director hands out is the Engineer's |
 
@@ -212,7 +212,7 @@ Any agent of this Space (phase 4: or of a peer), for example `ai-design/designer
 | `permission` | see below |
 | `enabled` | a disabled member is not offered to the Director |
 
-Table `team_members` in `space.db` (`src/space/team/store.ts`), seeded with the three built-in rows (the Director, the Engineer, the Fix Engineer); routes `GET/PUT /api/team` (owner only). The team is flat: no reporting lines are stored. The organisation chart `agent-org` draws is not carried over.
+Table `team_members` in `space.db` (`src/space/team/store.ts`), seeded with the three built-in rows (the Director, the Engineer, the Fix Engineer); routes `GET/PUT /api/team` (owner only). Up to 0.6.1 the Engineer was named "Engineer" / 工程师: a row that still has that name is renamed once, when the column `former` is added, which keeps 工程师 as a name `@` finds in a group; a name the person set stays. The team is flat: no reporting lines are stored. The organisation chart `agent-org` draws is not carried over.
 
 ### Permission
 

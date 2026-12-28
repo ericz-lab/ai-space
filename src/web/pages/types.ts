@@ -5,8 +5,8 @@ export type Origin = { claudeSession?: string; codexThread?: string; spaceAgent?
  * `id` is what the app page calls it by: its name, or `<machine>/<name>` for a page on another machine
  * (`peer`), which is shown here read only and whose `url` is this Space's view of it (sites.ts).
  */
-export type Site = { id: string; peer?: string; name: string; url: string; visibility: "public" | "unlisted"; spa: boolean; current: number; versions: number; bytes: number; files: number; kind: string; updatedAt: string };
-export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: string; current: boolean; kind: string };
+export type Site = { id: string; peer?: string; name: string; url: string; visibility: "public" | "unlisted"; spa: boolean; current: number; versions: number; bytes: number; files: number; kind: string; /** Its own title, for a kind that has one. */ title?: string; updatedAt: string };
+export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: string; current: boolean; kind: string; edited?: boolean };
 export type Rect = { x: number; y: number; w: number; h: number };
 /**
  * A comment's target: an element or text in a framed page (or in a part of it), a whole part, the

@@ -335,7 +335,7 @@ describe("the switch for children", () => {
     const a = await says("space/assistant");
     const first = start(a, "engineer");
     await until(() => asked.length === 1);
-    expect(asked[0]).toMatchObject({ runId: runs.running()[0]!.id, title: "Start Engineer?" });
+    expect(asked[0]).toMatchObject({ runId: runs.running()[0]!.id, title: "Start App Engineer?" });
     const again = start(a, "engineer");
     // The server ends a silent connection after a second or so here.
     await Bun.sleep(2600);
@@ -361,7 +361,7 @@ describe("the switch for children", () => {
     const a = await says("space/assistant");
     const race = api(a, "POST", "/races", { to: "engineer", models: ["claude/advanced", "claude/basic"], brief: "x" });
     await until(() => asked.length === 1);
-    expect(asked[0]!.title).toBe("Race Engineer on 2 models?");
+    expect(asked[0]!.title).toBe("Race App Engineer on 2 models?");
     asked[0]!.answer("allow");
     expect((await race).status).toBe(201);
     expect(asked).toHaveLength(1);

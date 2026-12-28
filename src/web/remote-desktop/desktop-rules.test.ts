@@ -28,6 +28,7 @@ import {
   sourceKinds,
   sourceReasonKey,
   whereKey,
+  videoDoesNotFit,
 } from "./desktop-rules.ts";
 
 const st = (patch: Partial<DeskStatus> = {}): DeskStatus => ({ enabled: true, modes: ["video", "pictures"], missing: [], viewOnly: false, passphrase: false, machines: [], ...patch });
@@ -282,4 +283,11 @@ describe("the cursor the viewer draws", () => {
     // At half size it would be under 12 CSS pixels: held at 12, the hot spot with it.
     expect(cursorCss(arrow, 0.5, "default")).toEndWith(" 6 6, default");
   });
+});
+
+test("only video that does not fit at the lowest bitrate is given up for pictures, not a far path", () => {
+  expect(videoDoesNotFit({ held: 0.9, targetKbps: 300 })).toBe(true);
+  expect(videoDoesNotFit({ held: 0.9, targetKbps: 1500 })).toBe(false);
+  expect(videoDoesNotFit({ held: 0, targetKbps: 300 })).toBe(false);
+  expect(videoDoesNotFit({ held: 1 })).toBe(false);
 });

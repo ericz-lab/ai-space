@@ -371,7 +371,7 @@ describe("racers that fail, stop and restart", () => {
     const before = raceTurns().length;
     await call(null, "POST", `/api/delegations/races/${id}/stop`);
     await until(() => raceTurns().length === before + 1);
-    expect(raceTurns().at(-1)!.message).toStartWith(`〔Race #${id} · engineer · stopped〕\nRace #${id} to Engineer was stopped by the person`);
+    expect(raceTurns().at(-1)!.message).toStartWith(`〔Race #${id} · engineer · stopped〕\nRace #${id} to App Engineer was stopped by the person`);
   });
 
   test("a race follows its delegator's session when the runtime renames it", () => {

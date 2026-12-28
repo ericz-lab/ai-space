@@ -57,6 +57,7 @@ final class DesktopStore: HubStore {
     private let openSocket: (URL) async -> DesktopSocket
     private let end: (String) async -> Void
     private let sleep: (Double) async -> Void
+    private let direct: (() -> DesktopDirectPath)?
 
     private var passphrases: [String: String] = [:]
     private var gen = 0
@@ -74,8 +75,10 @@ final class DesktopStore: HubStore {
          ticket: ((String, [String: Any], [String: String]) async throws -> (status: Int, data: Data))? = nil,
          openSocket: ((URL) async -> DesktopSocket)? = nil,
          end: ((String) async -> Void)? = nil,
-         sleep: ((Double) async -> Void)? = nil) {
+         sleep: ((Double) async -> Void)? = nil,
+         direct: (() -> DesktopDirectPath)? = nil) {
         self.sink = sink
+        self.direct = direct
         prefsStore = DesktopPrefsStore(defaults: defaults, space: space)
         self.fetch = fetch ?? { [api] path in try await api.get(path, as: DeskStatus.self) }
         self.ticket = ticket ?? { [api] path, body, headers in try await api.answer("POST", path, json: body, headers: headers) }
@@ -188,7 +191,7 @@ final class DesktopStore: HubStore {
                     socket.close()
                     return
                 }
-                let s = DesktopSession(id: id, socket: socket, sink: sink, viewOnly: p.viewOnly)
+                let s = DesktopSession(id: id, socket: socket, sink: sink, viewOnly: p.viewOnly, direct: direct)
                 s.onInfo = { [weak self] i in self?.sessionChanged(g, v.machine, i) }
                 session = s
                 s.start()
@@ -373,7 +376,7 @@ final class DesktopStore: HubStore {
             askedSources = true
             session?.send(.sources)
         }
-        if slow.feed(mode: i.mode, remote: m.peer != nil || i.path == "channel", delayMs: i.delayMs, picturesOffered: i.modes.contains(.pictures)) {
+        if slow.feed(mode: i.mode, remote: m.peer != nil || i.path == "channel", held: i.held, targetKbps: i.targetKbps, picturesOffered: i.modes.contains(.pictures)) {
             say(String(localized: "Slow path: switched to pictures"))
             session?.setMode(.pictures)
         }

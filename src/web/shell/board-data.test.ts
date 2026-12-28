@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Shared } from "./board-data.ts";
+import { Shared, missingWidgets } from "./board-data.ts";
 
 test("news during a read makes one more read, so an answer from before it does not stay", async () => {
   const answers: ((v: string) => void)[] = [];
@@ -12,4 +12,8 @@ test("news during a read makes one more read, so an answer from before it does n
   answers[1]!("version 2");
   await all;
   expect([answers.length, list.get().data]).toEqual([2, "version 2"]);
+});
+
+test("a card's widget the list does not have is looked for again; other cards are not widgets", () => {
+  expect(missingWidgets(["widget:todo/today", "widget:new/first", "app:new", "component:c1"], [{ id: "todo/today" }])).toEqual(["widget:new/first"]);
 });

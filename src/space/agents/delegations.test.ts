@@ -491,7 +491,7 @@ describe("an order's topic", () => {
     runs.stop(dRun.id);
     await until(() => view(a.body.delegation.id).state === "waiting");
     await until(() => ordersStore.topic(topic.id)!.state === "needs-you");
-    expect(orders.asking(ordersStore.topic(topic.id)!)).toEqual(["Engineer: deploy it"]);
+    expect(orders.asking(ordersStore.topic(topic.id)!)).toEqual(["App Engineer: deploy it"]);
     // The person answers it on the delegate's own route.
     const rid = linesOf(a.body.delegation.to.runId!).find((l) => l.type === "approval_request")!.id as string;
     expect((await call(null, "POST", `/api/agents/space/engineer/runs/${a.body.delegation.to.runId}/approvals/${encodeURIComponent(rid)}`, { decision: "allow" })).status).toBe(200);

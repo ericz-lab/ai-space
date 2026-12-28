@@ -22,7 +22,7 @@ export const ASSISTANT_AGENT = `${SPACE_APP}/${ASSISTANT_NAME}` as const;
 export const DIRECTOR_NAME = "director";
 export const DIRECTOR_AGENT = `${SPACE_APP}/${DIRECTOR_NAME}` as const;
 
-/** The Engineer (docs/orders.md#built-in-members): changes an app's source, briefed by the Director. */
+/** The Engineer, "App Engineer" to the person (docs/orders.md#built-in-members): changes an app's source, briefed by the Director. */
 export const ENGINEER_NAME = "engineer";
 export const ENGINEER_AGENT = `${SPACE_APP}/${ENGINEER_NAME}` as const;
 
@@ -97,8 +97,8 @@ export function fixerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string
     app: SPACE_APP,
     name: FIXER_NAME,
     title: "Fix Engineer",
-    description: "Fixes apps from what people send with the Fix this button on their pages: changes only that app's source, runs its checks, deploys, and hands the result back for review.",
-    i18n: { zh: { title: "修复工程师", description: "处理 app 页面上「随手改」按钮发来的问题：只改这个 app 的源码，跑检查、部署，再交回给你验收。" } },
+    description: "Makes the change when you press Fix this on an app's page.",
+    i18n: { zh: { title: "修复工程师", description: "在应用页面点「随手改」以后，由它来修。" } },
     avatar: avatarOf(FIXER_NAME),
     appIcon: "🛠",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
@@ -116,8 +116,8 @@ export function directorAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     app: SPACE_APP,
     name: DIRECTOR_NAME,
     title: "Director",
-    description: "Takes your orders, spoken or typed, one conversation per topic: answers, looks things up, records to-dos, and asks you when an order needs more.",
-    i18n: { zh: { title: "总管", description: "接你的口谕（说的或打的），一个话题一个对话：回答、查资料、记待办，需要你拿主意时会问你。" } },
+    description: "Give it your orders: it works out what each one is about, does it or hands it on, and asks you when it is not sure.",
+    i18n: { zh: { title: "总管", description: "口谕交给它：分清是哪件事，自己办或派给别人，拿不准会来问你。" } },
     avatar: avatarOf(DIRECTOR_NAME),
     appIcon: "📜",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
@@ -134,9 +134,9 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     id: ENGINEER_AGENT,
     app: SPACE_APP,
     name: ENGINEER_NAME,
-    title: "Engineer",
-    description: "Changes an app's source in app-src/<app>/ as the Director briefs it: in a worktree, checked, up to a pull request; it deploys only when the brief says so.",
-    i18n: { zh: { title: "工程师", description: "按总管的交代改一个 app 的源码（app-src/<app>/）：在工作树里改、跑检查、开 PR；交代里说了部署才部署。" } },
+    title: "App Engineer",
+    description: "Changes the code when you ask an assistant to change an app.",
+    i18n: { zh: { title: "应用工程师", description: "你让助手改一个应用时，由它去改代码。" } },
     avatar: avatarOf(ENGINEER_NAME),
     appIcon: "🧰",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
@@ -155,8 +155,8 @@ export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: s
     app: SPACE_APP,
     name: PAGE_EDITOR_NAME,
     title: "Page Editor",
-    description: "Changes one page in W-Pages: edits its exported files, publishes them again under the same name and says what changed.",
-    i18n: { zh: { title: "网页编辑", description: "改 W-Pages 里的一个网页：编辑导出的文件，按原名重新发布，并说明改了什么。" } },
+    description: "Changes the web pages you have published.",
+    i18n: { zh: { title: "网页编辑", description: "改你发布过的网页。" } },
     avatar: avatarOf(PAGE_EDITOR_NAME),
     appIcon: "🌐",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",

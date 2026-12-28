@@ -224,7 +224,7 @@ describe("a group", () => {
     const again = String(h.bodies[3]!.message);
     expect(again).not.toContain("what should the landing page say?");
     expect(again).toContain("[Designer] Drawn: a blue hero.");
-    expect(again).toContain("[Engineer] Built.");
+    expect(again).toContain("[App Engineer] Built.");
     expect(again).toContain("▶ [Person] @director wrap up");
     h.turns[3]!.end("All done.");
     await h.settle();
@@ -240,6 +240,24 @@ describe("a group", () => {
     ]);
     expect(end.body.group).toMatchObject({ state: "done", summary: "Director: All done.", messages: 7 });
     expect(h.events.filter((e) => e.name === "order.state").every((e) => e.data.kind === "group")).toBe(true);
+  });
+
+  test("in a Space from before its new name, @工程师 still finds the Engineer, unless another member has that name", async () => {
+    const db = new Database(":memory:");
+    new TeamStore(db);
+    db.exec("ALTER TABLE team_members DROP COLUMN former");
+    db.exec(`UPDATE team_members SET title = 'Engineer', i18n = '{"zh":{"title":"工程师"}}' WHERE role = 'engineer'`);
+    const h = harness({ db });
+    const g = (await h.call("/api/orders/groups", "POST", { title: "Fix", members: ["director", "engineer", "designer"] })).body.group;
+    await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text: "@工程师 看一下" });
+    await h.settle();
+    expect(h.turns.map((t) => t.agent)).toEqual(["space/engineer"]);
+    h.turns[0]!.end("好了");
+    await h.settle();
+    h.team.update("designer", { i18n: { zh: { title: "工程师" } } });
+    await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text: "@工程师 再看一下" });
+    await h.settle();
+    expect(h.turns.map((t) => t.agent)).toEqual(["space/engineer", DESIGNER]);
   });
 
   test("a reply that starts a line with @member hands over; a mention mid-sentence does not", async () => {
@@ -275,7 +293,7 @@ describe("a group", () => {
     expect(show.body.messages.at(-1)).toMatchObject({ speaker: "space", status: "held", text: "engineer" });
     expect(h.notes).toHaveLength(1);
     expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Ping", url: `/#group=${g.id}` });
-    expect(h.notes[0]!.text).toContain("Director handed over to Engineer");
+    expect(h.notes[0]!.text).toContain("Director handed over to App Engineer");
     // The person writes: the count starts again.
     await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text: "go on" });
     await h.settle();
@@ -293,9 +311,9 @@ describe("a group", () => {
     h.turns[0]!.ask("ap1", "rm -rf build");
     await h.settle();
     let show = await h.call(`/api/orders/groups/${g.id}`);
-    expect(show.body.group).toMatchObject({ state: "needs-you", asking: ["Engineer: rm -rf build"] });
+    expect(show.body.group).toMatchObject({ state: "needs-you", asking: ["App Engineer: rm -rf build"] });
     expect(show.body.group.members.find((m: { role: string }) => m.role === "engineer")).toMatchObject({ status: "waiting", runId: expect.any(String) });
-    expect(h.notes[0]!.text).toBe("Engineer: rm -rf build");
+    expect(h.notes[0]!.text).toBe("App Engineer: rm -rf build");
     h.turns[0]!.answered("ap1");
     await h.settle();
     expect((await h.call(`/api/orders/groups/${g.id}`)).body.group.state).toBe("working");
