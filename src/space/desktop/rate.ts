@@ -116,8 +116,15 @@ export function rateStep(st: RateState, tick: { held: number; delayMs: number | 
   return { ...next, targetKbps: target, lastStepAt: tick.now, calm: 0 };
 }
 
-/** The bytes sent and not yet acknowledged a session allows: one second of its target, and always a keyframe's worth. */
+/** The most of a path's own delay the budget makes up for. */
+const BUDGET_DELAY_MAX_MS = 2000;
+/**
+ * The bytes sent and not yet acknowledged a session allows: one second of its target on top of what the
+ * path itself keeps on the way (its lowest delay seen), and always a keyframe's worth. Without the path's
+ * share a path with a second of delay is held all the time at a rate it carries well.
+ */
 export const BUDGET_FLOOR_BYTES = 128 * 1024;
-export function budgetOf(targetKbps: number): number {
-  return Math.max(BUDGET_FLOOR_BYTES, Math.round((targetKbps * 1000) / 8));
+export function budgetOf(targetKbps: number, pathDelayMs: number | null = null): number {
+  const seconds = 1 + Math.min(Math.max(0, pathDelayMs ?? 0), BUDGET_DELAY_MAX_MS) / 1000;
+  return Math.max(BUDGET_FLOOR_BYTES, Math.round(((targetKbps * 1000) / 8) * seconds));
 }

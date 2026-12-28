@@ -356,3 +356,14 @@ export function savePrefs(store: Store | undefined, machine: string, prefs: Pref
     /* storage blocked: the choice lasts for this page */
   }
 }
+
+/** The host's lowest video bitrate (rate.ts RATE_FLOOR_KBPS). */
+const LOWEST_KBPS = 300;
+/**
+ * Whether the path cannot carry even the lowest video: the host is at its floor and still held for more
+ * than half the time. A long delay alone is not that: video over a far path arrives late but moves, and
+ * pictures would arrive as late and move less (docs/desktop.md#two-modes).
+ */
+export function videoDoesNotFit(i: { held?: number; targetKbps?: number }): boolean {
+  return i.targetKbps !== undefined && i.targetKbps <= LOWEST_KBPS && (i.held ?? 0) > 0.5;
+}
