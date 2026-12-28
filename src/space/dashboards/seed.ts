@@ -17,8 +17,8 @@ export type Seed = { dashboards: { id: string; title: string; items: DashboardIt
 const HOME_WIDGETS = 6;
 const RAIL_MAX = 10;
 
-/** `zh`: the person reads Chinese; a title is the person's to change after. */
-export function seedDashboards(screens: Layout["screens"], catalogue: Catalogue, opts: { zh: boolean; newId: () => string }): Seed {
+/** `fresh`: nobody has used this Space yet. `zh`: the person reads Chinese; a title is the person's to change after. */
+export function seedDashboards(screens: Layout["screens"], catalogue: Catalogue, opts: { fresh: boolean; zh: boolean; newId: () => string }): Seed {
   const size = new Map(catalogue.widgets.map((w) => [w.id, w.size]));
   const itemsOf = (refs: string[]): DashboardItem[] =>
     refs.flatMap((ref) => {
@@ -35,8 +35,9 @@ export function seedDashboards(screens: Layout["screens"], catalogue: Catalogue,
       { id: HOME_DASHBOARD, title: firstTitle(opts.zh), items: itemsOf(widgets.length ? widgets : catalogue.widgets.slice(0, HOME_WIDGETS).map((w) => `widget:${w.id}`)) },
       ...rest.map((s, i) => ({ id: opts.newId(), title: s.name || firstTitle(opts.zh, i + 2), items: itemsOf(of(s, "widget", "app")) })),
     ],
-    // Space Assistant is what "New" opens, so it has no line of its own.
-    rail: [`dashboard:${HOME_DASHBOARD}`, ...[DIRECTOR_AGENT, ENGINEER_AGENT].map((a) => `agent:${a}`), ...(apps.length ? apps : catalogue.apps.map((a) => `app:${a}`))].slice(0, RAIL_MAX),
+    // Space Assistant is what "New" opens, so it has no line of its own. The Director and the Engineer work
+    // without one: a person who has not met them yet finds the App Store instead.
+    rail: opts.fresh ? [`dashboard:${HOME_DASHBOARD}`, "builtin:store"] : [`dashboard:${HOME_DASHBOARD}`, ...[DIRECTOR_AGENT, ENGINEER_AGENT].map((a) => `agent:${a}`), ...(apps.length ? apps : catalogue.apps.map((a) => `app:${a}`))].slice(0, RAIL_MAX),
   };
 }
 

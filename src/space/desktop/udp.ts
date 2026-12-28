@@ -29,12 +29,16 @@ export type UdpEvents = {
   onClosed: (why: string) => void;
   /** A text message from the viewer on the channel (acknowledgements). */
   onText: (text: string) => void;
+  /** A text message on the viewer's second channel, `input`: the pointer and the keys. */
+  onInput: (text: string) => void;
 };
 
 /** How long the viewer's channel has to open before the path is given up. */
 export const UDP_OPEN_MS = 10_000;
 /** A gathering of this host's candidates that takes longer is cut short (a STUN server that does not answer). */
 const GATHER_MS = 3000;
+/** The label of the viewer's reliable channel for input; every other label is the frames' channel. */
+export const INPUT_CHANNEL = "input";
 /** The largest offer taken from a viewer. */
 export const MAX_SDP = 20_000;
 
@@ -63,6 +67,12 @@ export async function answerUdp(offerSdp: string, stun: string[], ev: UdpEvents)
     if (st === "disconnected" || st === "failed") closed(`the path ${st}`);
   });
   pc.onDataChannel.subscribe((ch) => {
+    if (ch.label === INPUT_CHANNEL) {
+      ch.onMessage.subscribe((m) => {
+        if (!done && typeof m === "string") ev.onInput(m);
+      });
+      return;
+    }
     if (channel) return;
     channel = ch;
     const opened = () => {

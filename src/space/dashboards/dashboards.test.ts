@@ -21,7 +21,7 @@ const newId = () => `i${++n}`;
 
 describe("the first dashboards", () => {
   test("the home screen's widgets become Home, every other screen a dashboard with its apps as icons, and the rail opens with Home and the agents", () => {
-    const s = seedDashboards(SCREENS, CATALOGUE, { zh: false, newId });
+    const s = seedDashboards(SCREENS, CATALOGUE, { fresh: false, zh: false, newId });
     expect(s.dashboards.map((d) => [d.title, d.items.map((i) => [i.ref, i.w, i.h])])).toEqual([
       ["Home", [["widget:todo/today", 2, 2]]],
       ["Work", [["widget:w/1", 1, 2], ["app:todo", 1, 1]]],
@@ -32,7 +32,7 @@ describe("the first dashboards", () => {
 
   test("without screens, or without widgets on the home screen, Home takes the first six widgets and the rail the first apps, ten entries in all", () => {
     for (const screens of [null, [{ id: "home", name: "", items: [] }]]) {
-      const s = seedDashboards(screens, CATALOGUE, { zh: true, newId });
+      const s = seedDashboards(screens, CATALOGUE, { fresh: false, zh: true, newId });
       expect(s.dashboards).toHaveLength(1);
       expect(s.dashboards[0]!.title).toBe("主页");
       expect(s.dashboards[0]!.items.map((i) => i.ref)).toEqual(CATALOGUE.widgets.slice(0, 6).map((w) => `widget:${w.id}`));
@@ -54,9 +54,11 @@ describe("the first dashboards", () => {
 
 const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { "srt_dir": { agent: "space/director", runId: "r1" }, "srt_other": { agent: "space/engineer", runId: "r2" }, "srt_old": "stale" };
 
-function boards(screens: Layout["screens"] = SCREENS) {
+type World = { screens?: Layout["screens"]; catalogue?: Catalogue; used?: (arriving?: string) => boolean; db?: Database };
+function boards(world: World = {}) {
   let at = 1000;
-  const service = new DashboardService({ store: new DashboardStore(new Database(":memory:")), screens: () => screens, catalogue: () => CATALOGUE, componentExists: (id) => id === "c1", now: () => ++at });
+  const { screens = SCREENS, catalogue = CATALOGUE, used = () => true, db = new Database(":memory:") } = world;
+  const service = new DashboardService({ store: new DashboardStore(db), screens: () => screens, catalogue: () => catalogue, componentExists: (id) => id === "c1", used, now: () => ++at });
   const routes = createDashboardRoutes({ service, runCaller: (t) => TOKENS[t], owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
   async function call<T = { ok: boolean; error?: string; dashboard: DashboardView }>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, token?: string): Promise<{ status: number; body: T }> {
     const known = path in routes;
@@ -68,6 +70,69 @@ function boards(screens: Layout["screens"] = SCREENS) {
   const list = async () => (await call<DashboardList>("GET", "/api/dashboards")).body;
   return { service, routes, call, list };
 }
+
+/** What an earlier version left in `space.db`: its tables as they were, a Home, and the rail given. */
+function kept(rail: readonly string[]): Database {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE dashboards (id TEXT PRIMARY KEY, title TEXT NOT NULL, items TEXT NOT NULL, agent TEXT, layout TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+  db.exec("CREATE TABLE dashboard_rail (pos INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE)");
+  db.exec(`INSERT INTO dashboards VALUES ('home', 'Home', '[{"id":"a","ref":"widget:todo/today","w":2,"h":2,"x":1,"y":3}]', NULL, 'canvas', 1, 5), ('d2', 'Work', '[]', NULL, NULL, 2, 2)`);
+  rail.forEach((ref, i) => db.query("INSERT INTO dashboard_rail VALUES (?, ?)").run(i, ref));
+  return db;
+}
+
+const NEW = { screens: null, catalogue: { apps: [], widgets: [] }, used: () => false } satisfies World;
+const TODO: Catalogue = { apps: ["todo"], widgets: [{ id: "todo/today", size: "2x1" }] };
+
+describe("a new Space", () => {
+  test("its rail is Home and the App Store; the Director and the Engineer are not in it", async () => {
+    expect((await boards(NEW).list()).rail).toEqual(["dashboard:home", "builtin:store"]);
+  });
+
+  test("the app whose installation comes before the page was ever opened does not make it a used one; another app does", async () => {
+    const one = boards({ ...NEW, catalogue: TODO, used: (arriving) => arriving !== "todo" });
+    one.service.arrived("todo");
+    expect((await one.list()).rail).toEqual(["dashboard:home", "builtin:store", "app:todo"]);
+    const two = boards({ ...NEW, catalogue: { ...TODO, apps: ["calendar", "todo"] } });
+    two.service.arrived("todo");
+    expect((await two.list()).rail).toEqual(["dashboard:home", "agent:space/director", "agent:space/engineer", "app:calendar", "app:todo"]);
+  });
+});
+
+describe("a Space that was in use keeps what it had", () => {
+  const RAILS: [string, string[]][] = [
+    ["the first rail of earlier versions", ["dashboard:home", "agent:space/director", "agent:space/engineer", "app:todo"]],
+    ["a rail in the person's own order", ["app:todo", "builtin:tasks", "agent:space/engineer", "dashboard:d2", "dashboard:home"]],
+    ["one the Director was taken off", ["dashboard:home", "agent:space/engineer"]],
+    ["one Home and both agents were taken off", ["app:todo"]],
+    ["an empty one", []],
+  ];
+  for (const [what, rail] of RAILS)
+    test(`${what}: its order, and every card's size and place`, async () => {
+      // Also where nothing else would show that it was used.
+      for (const world of [{}, NEW]) {
+        const { list, service } = boards({ ...world, db: kept(rail) });
+        const now = await list();
+        expect(now.rail).toEqual(rail);
+        expect(now.dashboards.map((d) => [d.id, d.title, d.layout, d.items, d.updatedAt])).toEqual([
+          ["home", "Home", "canvas", [{ id: "a", ref: "widget:todo/today", w: 2, h: 2, x: 1, y: 3 }], 5],
+          ["d2", "Work", "page", [], 2],
+        ]);
+        // A new app joins the rail's end, as before, and nothing else moves.
+        service.arrived("calendar");
+        const after = await list();
+        expect(after.rail).toEqual([...rail, "app:calendar"]);
+        expect(after.dashboards).toEqual(now.dashboards);
+      }
+    });
+
+  test("one from before there were dashboards begins as it always did, whatever shows its use: screens, an app, a conversation or an order", async () => {
+    const agents = ["dashboard:home", "agent:space/director", "agent:space/engineer"];
+    expect((await boards({ ...NEW, screens: SCREENS }).list()).rail).toEqual([...agents, "app:calendar"]);
+    expect((await boards({ ...NEW, catalogue: TODO }).list()).rail).toEqual([...agents, "app:todo"]);
+    expect((await boards({ ...NEW, used: () => true }).list()).rail).toEqual(agents);
+  });
+});
 
 describe("the routes", () => {
   test("a new card must exist and gets its size; a card whose app left stays", async () => {
@@ -109,7 +174,7 @@ describe("the routes", () => {
   });
 
   test("a dashboard made from a screen with more cards than one may hold can be tidied, not filled further", async () => {
-    const { call, list } = boards([{ id: "big", name: "Big", items: Array.from({ length: 70 }, (_, i) => `app:a${i}`) }]);
+    const { call, list } = boards({ screens: [{ id: "big", name: "Big", items: Array.from({ length: 70 }, (_, i) => `app:a${i}`) }] });
     const big = (await list()).dashboards.find((d) => d.title === "Big")!;
     expect(big.items).toHaveLength(70);
     expect((await call("PATCH", `/api/dashboards/${big.id}`, { items: [...big.items, { ref: "app:todo" }] })).status).toBe(400);
