@@ -548,6 +548,26 @@ cases:
       - js: document.querySelector("main textarea").value === "being written" && getComputedStyle(document.querySelector("main textarea")).color !== "rgba(0, 0, 0, 0)"
       - js: "!document.querySelector('.develop-queued')"
 
+  - id: shell-answer-stays
+    title: An answer on the page stays there when its run cannot be had any more, until the transcript is read and after
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { const f = window.fetch, gone = () => Response.json({ ok: false, error: 'gone' }, { status: 404 }); window.lose = () => {}; window.fetch = async (u, o) => { const p = String(u); if (window.lost && /\\/runs\\/[^/]+\\/events/.test(p)) return gone(); if (window.lost && /\\/sessions\\//.test(p)) { window.asked = true; await window.lost; } const r = await f(u, o); if (!/\\/events/.test(p) || !r.body) return r; const cut = new TransformStream({ start: (c) => { window.lose = () => { let go; window.lost = new Promise((y) => (go = y)); window.read = go; c.error(new TypeError('cut')); return true; }; } }); return new Response(r.body.pipeThrough(cut), { status: r.status, headers: r.headers }); }; return true; })()"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - see: .tk-work.running
+      - type: { into: main textarea, text: "keep:an answer that is here" }
+      - press: Enter
+      - text: "heard: keep:an answer that is here"
+      - js: "(() => { window.missed = 0; const look = () => { if (!document.querySelector('.tk-col')?.textContent.includes('heard: keep:an answer')) window.missed++; requestAnimationFrame(look); }; look(); return lose(); })()"
+      - js: window.asked === true
+      - gone: .tk-work.running
+      - js: "new Promise((r) => setTimeout(() => r(window.missed === 0), 500))"
+      - js: "(window.read(), new Promise((r) => setTimeout(() => r(window.missed === 0), 1000)))"
+
   - id: shell-refused-send
     title: A message the server refuses comes back into the box, at the start and in a conversation
     tags: [shell, phone, chat]

@@ -213,6 +213,7 @@ What the page follows and the conversations it reads tell `src/web/connection.ts
 - **A sign-in that has expired** at an access layer is none of these: the line says so at once, with "Sign in again", which comes back to the same place with the box and the unsent messages kept ([auth.md](auth.md#a-sign-in-that-expired)). The Space's own sign-in card says it itself.
 - **Where.** It lies under the top line, over the page and through a press but for its button, so nothing moves as it comes and goes.
 - A read that failed is not an answer: a conversation the list does not have is "not here" only once the Space has said so, and a transcript that could not be read is asked for again.
+- **An answer on the page stays there** (`src/web/shell/talk-seen.ts`). A turn whose end the page did not see, since the Space no longer has its run or refuses it, is kept as far as it came until the transcript tells it: one read as the turn began has only the person's message. A long turn of which only the newest part was read gives way to the transcript's the same way.
 
 ## Conversations
 

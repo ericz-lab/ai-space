@@ -14,6 +14,7 @@ import { browserStorage, storedIn } from "../storage.ts";
 import { keepAsking } from "../live-stream.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, childLevel, delegated, followed, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
+import { seenIn } from "./talk-seen.ts";
 import { splitAtRuns, startOfRun, withEnded, withJobs } from "./talk-turns.ts";
 
 /** What a conversation on screen reads (docs/unified-shell.md#the-shell): its history, its running turn, its settings. */
@@ -147,14 +148,18 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [running, runId]);
   /** Where the running turn stands in the transcript, for when it ended. */
   const begins = useRef<{ run: string | null; at: number | undefined }>({ run: null, at: undefined });
+  const sawOver = (id: string, ended: DevTurn | null) => {
+    const at = begins.current.run === id ? begins.current.at : undefined;
+    // Its end was not seen, or not its beginning: what is on the page stays there until the transcript tells it.
+    const seen: DevTurn | null = ended ?? (run.turn?.steps.length ? { ...run.turn, end: "done" } : null);
+    sawEnd(view.id, id, seen && { ...seen, id: turnId(id), ...(at !== undefined ? { at } : {}), ...(!ended || run.earlier ? { partial: true } : {}) });
+  };
   useEffect(() => {
-    if (!run.over) return;
-    const at = begins.current.run === run.over ? begins.current.at : undefined;
-    sawEnd(view.id, run.over, run.ended && { ...run.ended, id: turnId(run.over), ...(at !== undefined ? { at } : {}) });
+    if (run.over) sawOver(run.over, run.ended);
   }, [run.over]);
-  // A lost run the list says is over: nobody here saw its end, and the transcript tells it.
+  // A lost run the list says is over: nobody here saw its end either.
   useEffect(() => {
-    if (run.error && runId && runId === view.runId && view.state !== "working" && view.state !== "needs-you") sawEnd(view.id, runId, null);
+    if (run.error && runId && runId === view.runId && view.state !== "working" && view.state !== "needs-you") sawOver(runId, null);
   }, [run.error, runId, view.runId, view.state]);
   const [failure, setFailure] = useState<FailedRun | null>(null);
   useEffect(() => {
@@ -186,7 +191,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     // Known here before its transcript is: what was seen of it.
     if (!history && sid && !error) return k.ended.length ? k.ended : null;
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
-    return withEnded(turns, k.ended).map((x) => withJobs(x, jobs));
+    return withEnded(turns, seenIn(turns, k.ended)).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, sid, error, jobs]);
   return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.kept, error: history ? "" : error, failure, report };
 }
