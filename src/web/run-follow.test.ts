@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { SILENT_MS } from "./live-stream.ts";
 import { agentPath, followRun, historyBeforeRun, postAnswer, routeAt, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
 
 test("a route under a base: the panel's as before, a base's own query after the route's", () => {
@@ -108,8 +109,12 @@ function chatCases(name: string, follow: ChatFollow) {
     let waits: number[] = [];
     beforeEach(() => {
       waits = [];
-      // The backoff is recorded, not waited for.
-      globalThis.setTimeout = ((fn: () => void, ms: number) => { waits.push(ms); return realTimeout(fn, 0); }) as unknown as typeof setTimeout;
+      // The backoff is recorded, not waited for; the watch over a silent stream is not a wait.
+      globalThis.setTimeout = ((fn: () => void, ms: number) => {
+        if (ms === SILENT_MS) return realTimeout(fn, ms);
+        waits.push(ms);
+        return realTimeout(fn, 0);
+      }) as unknown as typeof setTimeout;
     });
     afterEach(() => { globalThis.setTimeout = realTimeout; });
 
@@ -230,14 +235,14 @@ function chatCases(name: string, follow: ChatFollow) {
       expect(urls).toEqual([]);
     });
 
-    test("an abort while waiting to reattach rejects with an AbortError at the next open", async () => {
+    test("an abort while waiting to reattach rejects with an AbortError, and nothing more is asked", async () => {
       const ctrl = new AbortController();
       answer([new TypeError("network")]);
       const t = run({ ctrl, runId: "r1" });
       ctrl.abort();
       const e = await t.done.catch((x: Error) => x);
       expect((e as Error).name).toBe("AbortError");
-      expect(urls).toHaveLength(2);
+      expect(urls).toHaveLength(1);
     });
   });
 }

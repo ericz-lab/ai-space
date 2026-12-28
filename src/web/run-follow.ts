@@ -3,6 +3,7 @@ import { fieldsOrNull } from "../space/decode.ts";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
+import { readStream } from "./live-stream.ts";
 
 /**
  * Following an agent's run from outside its chat window (docs/panel.md#chat): the run's events
@@ -84,7 +85,7 @@ export type FollowOptions = {
 };
 
 /**
- * Follow a run until its `done` event: every event to `onEvent`, a dropped connection reattached
+ * Follow a run until its `done` event: every event to `onEvent`, a connection that dropped or fell silent (live-stream.ts) reattached
  * after the last seq up to five times in a row (1 s·n after a failed open or a 502 to 504, 500 ms·n after a stream
  * that ended early; the count starts again once data arrives). Nothing is retried before the run
  * has an id. Rejects when the run is unknown or refused (the Space's reason), or the stream cannot
@@ -96,55 +97,46 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
   let id = runId;
   let finished = false;
   let retries = 0;
-  const open = () => (id === null && start ? start(signal) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`), { signal }));
   while (!finished) {
-    let r: Response;
+    let step = 1000;
+    let failed: unknown;
+    const first = id === null ? start : undefined;
     try {
-      r = await open();
+      await readStream({
+        signal,
+        once: first !== undefined,
+        open: (s) => (first ? first(s) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`), { signal: s })),
+        onOpen: async (r) => {
+          if (!r.ok || !r.body) {
+            const j = (await r.json().catch(() => ({}))) as { error?: string };
+            // Its machine is away or starting: the run may still be there when it answers.
+            const e = new Error(j.error || `HTTP ${r.status}`);
+            throw id && r.status >= 502 && r.status <= 504 ? e : Object.assign(e, { refused: true });
+          }
+          step = 500;
+          id ||= r.headers.get("x-run-id");
+          onResponse?.(id);
+          parser.reset();
+        },
+        onText: (text) => {
+          retries = 0;
+          for (const ev of parser.push(text)) {
+            if (!ev || typeof ev !== "object") continue;
+            onEvent(ev as Record<string, unknown>);
+            if ((ev as { type?: unknown }).type === "done") finished = true;
+          }
+          return finished;
+        },
+      });
     } catch (e) {
-      if ((e as Error).name === "AbortError" || !id || retries >= RECONNECT_TRIES) throw e;
-      retries++;
-      onRetry?.();
-      await new Promise((res) => setTimeout(res, 1000 * retries));
-      continue;
+      if ((e as Error).name === "AbortError" || !id || (e as { refused?: true }).refused) throw e;
+      failed = e;
     }
-    // Its machine is away or starting: the run may still be there when it answers.
-    if (id && r.status >= 502 && r.status <= 504 && retries < RECONNECT_TRIES) {
-      retries++;
-      onRetry?.();
-      await r.body?.cancel();
-      await new Promise((res) => setTimeout(res, 1000 * retries));
-      continue;
-    }
-    if (!r.ok || !r.body) {
-      const j = (await r.json().catch(() => ({}))) as { error?: string };
-      throw new Error(j.error || `HTTP ${r.status}`);
-    }
-    id ||= r.headers.get("x-run-id");
-    onResponse?.(id);
-    parser.reset();
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        retries = 0;
-        for (const ev of parser.push(dec.decode(value, { stream: true }))) {
-          if (!ev || typeof ev !== "object") continue;
-          onEvent(ev as Record<string, unknown>);
-          if ((ev as { type?: unknown }).type === "done") finished = true;
-        }
-      }
-    } catch (e) {
-      if ((e as Error).name === "AbortError" || !id || retries >= RECONNECT_TRIES) throw e;
-    }
-    if (!finished) {
-      if (!id || retries >= RECONNECT_TRIES) throw new Error(opts.lost?.() ?? "the run's stream was lost");
-      retries++;
-      onRetry?.();
-      await new Promise((res) => setTimeout(res, 500 * retries));
-    }
+    if (finished) break;
+    if (!id || retries >= RECONNECT_TRIES) throw failed ?? new Error(opts.lost?.() ?? "the run's stream was lost");
+    retries++;
+    onRetry?.();
+    await new Promise((res) => setTimeout(res, step * retries));
   }
   return id;
 }

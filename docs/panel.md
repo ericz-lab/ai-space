@@ -381,6 +381,14 @@ A run has a `trigger`: `user` for a message, `background` for a turn the agent s
 
 Transcripts are read back from the runtime's own store (Claude Code: `~/.claude/projects/<cwd>/<sid>.jsonl`; Codex: `$CODEX_HOME/sessions/**/rollout-*-<sid>.jsonl`; DeepSeek Harness: its session log; Antigravity CLI: loaded via `agy acp`), so restoring a past session costs no extra storage. Every agent accepts a `runtime/tier` or `runtime/model` in the request's `model` field ([Agent models](#agent-models)). A resumed session stays on its recorded runtime; changing runtimes requires a new conversation. A requested runtime the space lacks, or one without chat, answers 501. The browser reads Claude Code's `stream-json` events; another runtime's adapter translates its own events into that shape.
 
+#### Following over a poor network
+
+A phone's network can leave a connection open that nothing will come through again, and the browser does not say so. Every stream of the Space writes a comment line at least every 25 s; the page reads its streams with `fetch` (`src/web/live-stream.ts`), because an `EventSource` keeps comments to itself, and so sees each beat:
+
+- **Silence.** A run's stream (`followRun`) or a watch stream (`watchWhileVisible`) that brought nothing for 45 s is dropped and opened again, a run's after its last seq.
+- **Sleep is not silence.** A phone suspends a hidden page. When it wakes, or its network changes (`online`, `offline`), a stream that is due a beat has 2 s to bring what was held back for it, and is opened again when nothing comes. A stream that lives is kept.
+- The request that starts a turn (`POST …/chat`) is never given up or sent again by this; once it is answered, its stream is watched like any other.
+
 ### Apps and their agents
 
 An app's page can hold a conversation with the app's own agent, as the panel does: the app's server proxies the agent routes to ai-space with its `SPACE_APP_TOKEN`, and the page reads the same stream. The routes an app may reach this way are its agents' `chat`, `runs`, `runs/:id`, `runs/:id/events`, `runs/:id/stop`, `runs/:id/steer`, `runs/:id/approvals/:rid`, `watch`, `sessions` and `sessions/:sid` (policy `app` in the route table); an app's token on another app's agent, or on a route without `:app` such as `/api/agents/runs`, is a 403. The proxy should pin the agent (`/api/agents/<app>/<agent>/…`) rather than pass any path through, and it decides the permission mode, since the agent works in the app's own directory with the app's own variables. Nothing else changes: the run is a background run, the model is chosen as below, the turn is in the ledger, and the conversation shows in the panel's history for that agent. An app that declares `assistant:` needs no proxy for this: the Space serves the same routes on the app's own origin under `/_space/assistant/*`, bound to the manifest's agent and permission tier ([assistant.md](assistant.md#routes)).
