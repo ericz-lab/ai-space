@@ -87,6 +87,7 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
 
   { method: "GET", path: "/api/peer/terminal", scope: "terminal" },
   { method: "POST", path: "/api/peer/terminal/sessions", scope: "terminal" },
+  { method: "POST", path: "/api/peer/terminal/sessions/:id/resume", scope: "terminal" },
   { method: "DELETE", path: "/api/peer/terminal/sessions/:id", scope: "terminal" },
   { method: "GET", path: "/api/peer/terminal/ws", scope: "terminal" },
 

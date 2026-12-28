@@ -128,7 +128,7 @@ describe("why the switch cannot open the CLI", () => {
 // ------------------------------------------------------------------ through the terminal
 
 const backend = WINDOWS ? undefined : detectPtyBackend();
-const CONFIG: TerminalConfig = { enabled: true, shell: ["/bin/sh"], passphrase: "", idleMs: 0, maxSessions: 4 };
+const CONFIG: TerminalConfig = { enabled: true, shell: ["/bin/sh"], passphrase: "", idleMs: 0, keepMs: 0, maxSessions: 4 };
 
 type Client = { out: () => string; waitFor: (re: RegExp, ms?: number) => Promise<void>; send: (s: string) => void; closed: Promise<unknown> };
 function connect(url: string): Client {

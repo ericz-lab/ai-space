@@ -500,6 +500,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     />
   );
   const paneShown = pane.tabs.length > 0 && (!phone || over);
+  const beside = paneShown ? (pane.tabs[pane.at] ?? pane.tabs[0]) : undefined;
+  const shownTalks = [...(route.at === "talk" ? [route.id] : []), ...(beside?.kind === "talk" ? [beside.id] : [])];
+  useEffect(() => data.showing(shownTalks), [shownTalks.join(" ")]);
   return (
     <DirectContext.Provider value={direct}>
       <ShellContext.Provider value={api}>

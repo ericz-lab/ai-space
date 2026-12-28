@@ -311,7 +311,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
-- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, `callerName` (who a request comes from, to compare with an earlier one's: a kept terminal session is its opener's), and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
 - `manager.ts` (`managerGuard`: the Space's manager and nobody else, for the routes that change what it runs on)
 - `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
@@ -377,6 +377,7 @@ The person's conversations as one list: chat sessions, Orders topics and Develop
 - `store.ts` (the `conversations` table in `space.db` beside the three stores: ids, the backfill, which session belongs to which record)
 - `service.ts` (the list, its changes written where they belong, the runs followed, the watch) with `service.test.ts` (the record over the real stores, and the routes)
 - `names.ts` (a chat's title by a model once its first turn ended, and the older ones after a start)
+- `open.ts` (what someone looks at now) and `notices.ts` (the notification of a conversation that waits or ended, docs/notify.md#conversations) with `notices.test.ts`
 - `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
 - `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
 
@@ -582,6 +583,7 @@ Chat notifications:
 - `tasks.ts` (scheduler hook)
 - `inbox.ts` (the panel's inbox: threads by app and key, read and done state, apps set to alerts only, what was sent from a thread)
 - `reply.ts` (a notification's reply target and actions, their checks, the port a kind of target is handed to; docs/notify.md#replying-from-the-inbox)
+- `turn.ts` (the words of a conversation's notification, Develop's and any other's)
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.
@@ -921,9 +923,11 @@ The web terminal (docs/terminal.md):
 - `index.ts` (what the rest of ai-space imports)
 - `config.ts` (`SPACE_TERMINAL_*`, the environment strip)
 - `pty.ts` (the forkpty helper, `Bun.Terminal` and `python3` PTY backends; `pty_helper.py`, and `pty_helper.c`, used when a release carries it built as `runtime/space-pty` or `SPACE_PTY_HELPER` names it; on Windows `conpty_helper.ts`, the same frame protocol over a pseudoconsole through `kernel32`)
-- `service.ts` (sessions, cap, idle sweep; its tickets and passphrase lockout through `auth/passphrase.ts`)
+- `service.ts` (sessions, cap, idle sweep, a shell kept while its connection is lost and taken up again; its tickets and passphrase lockout through `auth/passphrase.ts`)
+- `output.ts` (a session's recent output, bounded and in memory, and the screen modes that were on where it starts)
 - `store.ts` (audit rows in `space.db`)
-- `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal).
+- `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal)
+- `testing.ts` (tests only: a page's end of a session).
 
 ### src/space/usage/
 
@@ -1090,7 +1094,7 @@ The web UI, bundled by Bun's HTML import:
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
 - `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
-- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
+- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-link.ts` (one session as a page holds it: its connection and taking it up again after a lost one, for Develop's terminals too), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `CliInstall.tsx` (installing an agent CLI, in the same places), `cli-follow.ts` (following a sign-in or an install to its end)
@@ -1132,7 +1136,7 @@ The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.t
 
 - `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DirectoryPicker.tsx` (a folder to add as a project, or to make a new one in, here or on a peer), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points), `DevelopStatus.tsx` (session search, Needs you, the limit meter, the status bar, why a session cannot go on), `DevelopPalette.tsx` (the jump palette on ⌘/Ctrl K) and `DevelopCentre.tsx` with `centre-rules.ts` (the centre's tabs and its one split: the conversation, the terminal, the preview))
 - its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
-- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
+- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its theme and key row; `api.ts` their routes, and their rules without React)
 
 
 ### src/web/develop/transcript/

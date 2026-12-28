@@ -67,6 +67,7 @@ import type { OpsView } from "../ops/types.ts";
  *   POST /api/peer/develop/sessions                = /api/develop/sessions    ┘ Develop stays local (docs/develop.md#from-another-machine)
  *   GET  /api/peer/terminal                       = /api/terminal            ┐ only when the terminal is
  *   POST /api/peer/terminal/sessions               = /api/terminal/sessions   │ enabled here; the snapshot
+ *   POST /api/peer/terminal/sessions/:id/resume    = /api/terminal/sessions/:id/resume │
  *   DELETE /api/peer/terminal/sessions/:id         = /api/terminal/sessions/:id │ says so with `terminal: true`
  *   GET  /api/peer/terminal/ws                     = /api/terminal/ws         ┘ (docs/terminal.md)
  *   GET  /api/peer/desktop[/sessions[/:id]|/ws]    = /api/desktop…, the same way under `desktop: true`; a session asked for
@@ -498,6 +499,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       ? {
           "/api/peer/terminal": { GET: guard(mirror(opts.terminal, "/api/terminal", "GET")) },
           "/api/peer/terminal/sessions": { POST: guard(mirror(opts.terminal, "/api/terminal/sessions", "POST")) },
+          "/api/peer/terminal/sessions/:id/resume": { POST: guard(mirror(opts.terminal, "/api/terminal/sessions/:id/resume", "POST")) },
           "/api/peer/terminal/sessions/:id": { DELETE: guard(mirror(opts.terminal, "/api/terminal/sessions/:id", "DELETE")) },
           "/api/peer/terminal/ws": { GET: guard(mirror(opts.terminal, "/api/terminal/ws", "GET")) },
         }

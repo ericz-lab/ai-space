@@ -937,6 +937,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const spaceCommands = minted && permissionMode !== "plan" ? SPACE_COMMANDS : [];
         const delegates = children || (!!minted && agent.id === DIRECTOR_AGENT);
         const trigger = inProcess.trigger;
+        // A client that answers approvals is a person's; an app does it for itself, and another Space's delegate is told of there.
+        const unattended = !interactive || body.delegated === true || ((await opts.callerApp?.(req)) ?? null) !== null;
         // The app's source beside the installed copy the agent runs in: that directory of app-src/ and no other.
         const sourceDir = agent.source ? await realDir(agent.source.dir) : undefined;
         const source = sourceDir !== agent.cwd ? sourceDir : undefined;
@@ -962,6 +964,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach || aside ? { message } : {}),
             ...(aside ? { aside } : {}),
+            unattended,
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
             turn: { message: command ? message : [aside ? ASIDE_NOTE : "", anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, ...(command ? { command } : {}), ...(aside ? { aside } : {}), ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), ...base },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports

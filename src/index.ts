@@ -110,6 +110,8 @@ import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
 import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
+import { ConversationNotices } from "./space/conversations/notices.ts";
+import { OpenConversations } from "./space/conversations/open.ts";
 import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
@@ -122,7 +124,7 @@ import { buildTalkScript } from "./web/talk/build.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
@@ -428,7 +430,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   }, packageConnections.list().map(peerLabel));
   // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record, and the peers' lists; the service is made below, once Orders and Develop exist.
   const conversationStore = new ConversationStore(store.db);
-  const conversationPeers = new PeerConversations(peers, conversationStore);
+  const openConversations = new OpenConversations();
+  const conversationPeers = new PeerConversations(peers, conversationStore, { open: () => openConversations.all() });
   let conversations: ConversationService | undefined;
   // A connection whose other Space grants this one its panel scope is a peer here, under the connection's label.
   const connectionPeers = new ConnectionPeers({ hub: peers, catalogue: packageCatalogue, connections: packageConnections, reserved: (name) => Boolean(registry.get(name)) });
@@ -1079,6 +1082,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
       return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: spaceModel(DEVELOP_TITLE_TAG), mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
+    shown: (session) => conversations !== undefined && openConversations.has(conversations.ofSession(session)),
     panelBase,
     turns: developTurnLog,
   });
@@ -1169,6 +1173,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   conversations = new ConversationService({
     store: conversationStore,
+    open: openConversations,
     origins: () => talkStore.origins(),
     runs: agentRuns,
     sessions,
@@ -1194,6 +1199,18 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     notify: async (n) => void (await notify.sendSpace(n)),
   });
   talks.resume();
+  // A conversation that waits for the person, or ended (docs/notify.md#conversations), by the Develop page's setting.
+  new ConversationNotices({
+    runs: agentRuns,
+    conversations,
+    open: openConversations,
+    delegationOf: (run) => delegationStore.ofRun(run),
+    onDelegation: (fn) => delegations.onChange(fn),
+    isTalk: (id) => talkStore.origins().has(id),
+    setting: () => developStatus.notifySetting(),
+    notify: async (n) => void (await notify.sendSpace(n)),
+    panelBase,
+  });
   // Once the start is over: a call for each, one after the other.
   setTimeout(() => conversations?.nameOlder(), 20_000).unref();
   orders.start();
@@ -1270,6 +1287,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
+  // A shell kept for a hub to come back to ends with the grant it was opened under (docs/terminal.md#peers), as its open sockets do.
+  packageConnections.onChange((id, change) => { if (change.kind === "reset" || (change.kind === "grants" && change.revokedScopes.includes("terminal"))) terminal.endOf(connectionCaller(id)); });
   // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
     // Chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side

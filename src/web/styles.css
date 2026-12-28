@@ -695,6 +695,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .runrow:hover { background: var(--glass-strong); }
 .run-line { display: flex; align-items: center; gap: 10px; }
 .run-line .status { font-size: 11px; width: 64px; }
+.term-hist .run-line .status { width: auto; max-width: 60%; }
 .run-time { color: var(--muted); }
 .run-dur { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .run-err { margin-top: 4px; word-break: break-word; }
@@ -865,6 +866,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .term-pane.hidden { visibility: hidden; pointer-events: none; }
 .term-pane .xterm { height: 100%; }
 .term-state { position: absolute; right: 10px; top: 8px; font-size: 11px; color: var(--muted); }
+.term-state.lost { max-width: calc(100% - 20px); padding: 4px 10px; border-radius: 8px; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--hairline); }
 .term-note { flex: none; margin: 0; padding: 6px 14px calc(8px + var(--safe-bottom)); font-size: 11px; color: var(--muted); }
 /* The Remote Desktop window (Desktop.tsx, DesktopViews.tsx), modelled on RustDesk: a home of machine
    cards and recent sessions, then a session where the picture owns the window and a floating pill

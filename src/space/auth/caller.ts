@@ -93,6 +93,29 @@ export function sameOrigin(req: Request): boolean {
   return host === req.headers.get("host") || (!!forwarded && host === forwarded);
 }
 
+const connections = new WeakMap<Request, string>();
+
+/** This request came over a package connection (peers/connection-serve.ts), which carries no token of its own. */
+export function markConnection(req: Request, connection: string): void {
+  connections.set(req, connection);
+}
+
+/** The caller name of everything that comes over one package connection. */
+export const connectionCaller = (connection: string): string => `connection:${connection}`;
+
+/**
+ * Who a request comes from, as a name to compare with an earlier request's: the package connection, the
+ * bearer credential it presents (a device's, a hub's, the operator's; hashed), or the page of this Space's
+ * owner. It says who may take up again what a caller opened (a kept terminal session), nothing about what
+ * the caller may do.
+ */
+export function callerName(req: Request): string {
+  const connection = connections.get(req);
+  if (connection !== undefined) return connectionCaller(connection);
+  const token = bearer(req);
+  return token ? `bearer:${createHash("sha256").update(token).digest("hex")}` : "page";
+}
+
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**

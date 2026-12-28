@@ -1,4 +1,5 @@
 import { peerLabel, type Connection } from "../packages/connections.ts";
+import { markConnection } from "../auth/caller.ts";
 import { mapping } from "../decode.ts";
 import type { LinkHandler } from "../packages/links.ts";
 import { attachmentResponse } from "../packages/socket.ts";
@@ -74,6 +75,7 @@ export function createConnectionPeerServe(opts: ConnectionPeerServeOptions): Lin
     if (LEDGER_ROUTES.includes(route.path) && url.searchParams.has("skip")) url.searchParams.set("skip", peerLabel(connection));
     if (socket) { headers.set("upgrade", "websocket"); headers.set("connection", "Upgrade"); }
     const req = Object.assign(new Request(url, { method, headers, signal, ...(method === "GET" || method === "HEAD" || socket ? {} : { body }) }), { params: route.params });
+    markConnection(req, connection.id);
 
     // A route that upgrades hands its socket handler to this stand-in for the server; nothing else is upgraded.
     let attachment: WsAttachment | undefined;

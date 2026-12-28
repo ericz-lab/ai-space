@@ -917,8 +917,9 @@ and `develop:<id>:end`):
 - when a session starts to need the person: level `warn`, the tool and its command;
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
-Not while the session is open in a visible page (the watch stream's `open`). The setting is in
-the sidebar's view options: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
+Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
+as a conversation). The setting is in the sidebar's view options and in Settings › Notifications:
+all, needs-you (default), off; it is the one of every conversation ([notify.md](notify.md#conversations)). The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
 with "Allow for this session" when the request offers that scope, as on the page.
@@ -1201,8 +1202,10 @@ user); never in the terminal's text or the page.
 - **Back to chat** (`POST /api/develop/sessions/:id/cli/close`, the owner's only): Ctrl-C twice (both
   CLIs' own exit at their prompt), after 3 s SIGTERM to the process group in the pid file, after 2 s
   more the terminal's hang-up and kill of its own session. Never a broad kill. The CLI exiting by
-  itself, the browser leaving (a closed tab, a reload: the terminal never reconnects) and the
-  terminal's idle limit end it the same way. The route answers once the chat caught up.
+  itself, the browser leaving (a closed tab, a reload) and the terminal's idle limit end it the same
+  way. A lost connection does not: the CLI goes on, the page says so and takes it up again by itself
+  ([terminal.md](terminal.md#taking-a-session-up-again)); nobody back within `SPACE_TERMINAL_KEEP`
+  ends it like the idle limit. The route answers once the chat caught up.
 
 ### Catching up
 

@@ -66,6 +66,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
   const terminal = {
     "/api/terminal": { GET: echo("terminal") },
     "/api/terminal/sessions": { POST: echo("terminal session") },
+    "/api/terminal/sessions/:id/resume": { POST: echo("terminal resume") },
     "/api/terminal/sessions/:id": { DELETE: echo("terminal kill") },
     "/api/terminal/ws": { GET: (req: Req, server: { upgrade: (r: Request, o: unknown) => boolean }) => {
       if (new URL(req.url).searchParams.get("ticket") !== "t1") return Response.json({ ok: false, error: "ticket is unknown" }, { status: 401 });

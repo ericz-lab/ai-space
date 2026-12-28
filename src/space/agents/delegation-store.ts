@@ -204,6 +204,12 @@ export class DelegationStore {
     return row ? delegationOf(row) : undefined;
   }
 
+  /** The delegation a run of this Space is the delegate's turn of. */
+  ofRun(runId: string): Delegation | undefined {
+    const row = this.db.query<Row, [string]>("SELECT * FROM delegations WHERE run_id = ? AND to_machine = '' ORDER BY id DESC LIMIT 1").get(runId);
+    return row ? delegationOf(row) : undefined;
+  }
+
   /** What a delegate started that still has something to tell it: running, or ended with its result not handled yet. */
   openChildren(id: number): Delegation[] {
     return this.db.query<Row, [number]>("SELECT * FROM delegations WHERE parent_id = ? AND delivered IS NULL ORDER BY id").all(id).map(delegationOf);
