@@ -855,9 +855,12 @@ final class AppModel: ObservableObject {
         let shell = showsShell(c) ? shells[c.id] : nil
         shell?.recoverIfFailed()
         Task {
-            await l.refresh()
+            await l.refresh(askingFirst: true)
             // The session ended while the app was away; its page would only say that nothing answers.
-            if l.status == .signInNeeded, let shell, shell.state == .ready { shell.load() }
+            if l.status == .signInNeeded {
+                if let shell, shell.state == .ready { shell.load() }
+                return
+            }
             await askFront(c)
         }
     }

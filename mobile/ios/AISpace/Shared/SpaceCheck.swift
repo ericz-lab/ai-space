@@ -34,8 +34,17 @@ enum SpaceCheck {
         status >= 500 || status == 408 || status == 425 || status == 429
     }
 
+    /// The Space's own words in a refusal (`{ "ok": false, "error": "…" }`): it knows who asks and says no. An
+    /// access layer's 403 is a page or nothing, and means that nobody is signed in.
+    static func refusal(_ status: Int, _ body: Data) -> String? {
+        guard status == 403 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? String
+    }
+
     /// `unreachable` when nobody answered the question, which is no verdict on the page that asked it.
     static func classify(status: Int, contentType: String, body: String) -> SpaceState {
+        // The page is the Space's own, whatever this route says to this person.
+        if refusal(status, Data(body.utf8)) != nil { return .ready }
         // A redirect away from the API, typically to an access layer's login page.
         if status == 0 || (300..<400).contains(status) || status == 401 || status == 403 {
             return .authenticationRequired

@@ -28,6 +28,21 @@ struct SpaceCheckTests {
         #expect(SpaceCheck.classify(status: 200, contentType: "text/html", body: "<html>") == .incompatible("not an ai-space response"))
     }
 
+    @Test func theSpacesOwnRefusalIsNoSignOut() throws {
+        let refused = #"{"ok":false,"error":"only the owner may see this"}"#
+        #expect(SpaceCheck.classify(status: 403, contentType: "application/json", body: refused) == .ready)
+        #expect(SpaceCheck.classify(status: 403, contentType: "text/html", body: "<html>Forbidden") == .authenticationRequired)
+        // Its 401 is one, whatever it says.
+        #expect(SpaceCheck.classify(status: 401, contentType: "application/json", body: refused) == .authenticationRequired)
+        let base = URL(string: "https://space.example.com/")!
+        func check(_ status: Int, _ body: String) throws {
+            try SpaceAPI.check(HTTPURLResponse(url: base, statusCode: status, httpVersion: nil, headerFields: nil)!, data: Data(body.utf8), expected: base)
+        }
+        #expect(throws: SpaceAPIError.http(403, "only the owner may see this")) { try check(403, refused) }
+        #expect(throws: SpaceAPIError.authenticationRequired) { try check(403, "<html>Forbidden") }
+        #expect(throws: SpaceAPIError.authenticationRequired) { try check(401, refused) }
+    }
+
     @Test func accessLayerAnswersMeanSignIn() {
         for status in [0, 302, 401, 403] {
             #expect(SpaceCheck.classify(status: status, contentType: "", body: "") == .authenticationRequired)

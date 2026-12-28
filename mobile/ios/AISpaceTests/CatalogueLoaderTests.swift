@@ -221,6 +221,20 @@ struct CatalogueLoaderTests {
         #expect(!l.isLastKnown)
     }
 
+    @Test func anExpiredSignInIsFoundWithOneRequest() async {
+        let l = loader()
+        space.answer = .signIn
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 1 && l.status == .signInNeeded)
+        space.answer = .offline
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 2)
+        // The answer is one of the six the catalogue is made of, so asking first costs none.
+        space.answer = .catalogue
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 8 && l.status == .ok)
+    }
+
     @Test func aGatewaysErrorIsASpaceThatIsAwayNotAnotherSite() async {
         let l = loader()
         space.answer = .badGateway
