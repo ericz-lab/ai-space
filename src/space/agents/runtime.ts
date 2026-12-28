@@ -27,7 +27,7 @@ export const HEARTBEAT_MS = 20_000;
  * Closing the response (client gone) only unsubscribes: the run goes on, and `runs.stop` is
  * what ends it. Null for an unknown run.
  */
-export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { heartbeatMs?: number; acknowledge?: boolean } = {}): Response | null {
+export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { heartbeatMs?: number } = {}): Response | null {
   if (!runs.get(id)) return null;
   const enc = new TextEncoder();
   let unsubscribe: (() => void) | null = null;
@@ -44,9 +44,10 @@ export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { he
         }
       };
       const send = (line: string) => write(`data: ${line}\n\n`);
-      // Bun flushes headers with the first bytes. Give a new chat its run and conversation ids
-      // before the runtime speaks, even when it is still starting. A comment takes no event id.
-      if (opts.acknowledge) write(": keepalive\n\n");
+      // Bun flushes headers with the first bytes. A new chat has its run and conversation ids before
+      // the runtime speaks, and a page that comes back to a quiet run knows at once that it is
+      // connected. A comment takes no event id.
+      write(": keepalive\n\n");
       beat = setInterval(() => write(": keepalive\n\n"), opts.heartbeatMs ?? HEARTBEAT_MS);
       unsubscribe = runs.subscribe(id, after, {
         onEvent: (ev) => write(`id: ${ev.seq}\ndata: ${ev.line}\n\n`),

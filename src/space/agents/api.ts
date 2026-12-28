@@ -958,7 +958,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         } finally {
           if (!aside) conversations?.expect(null);
         }
-        const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs, acknowledge: true })!;
+        const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs })!;
         const inConversation = aside ? undefined : conversations?.ofRun(run);
         if (inConversation) res.headers.set("x-conversation-id", inConversation);
         return res;

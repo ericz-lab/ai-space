@@ -373,6 +373,17 @@ describe("background runs over HTTP", () => {
     expect(runs.get(id)!.status).toBe("stopped");
   });
 
+  test("a run that says nothing answers a page that follows it at once, not with its first heartbeat", async () => {
+    const pidFile = join(home, "quiet.pid");
+    const r = await startChat(`hang ${pidFile}`);
+    const id = r.headers.get("x-run-id")!;
+    const follow = await fetch(`${base}/space/assistant/runs/${id}/events?after=0`, { signal: AbortSignal.timeout(3_000) });
+    expect(follow.status).toBe(200);
+    expect(new TextDecoder().decode((await follow.body!.getReader().read()).value)).toBe(": keepalive\n\n");
+    runs.stop(id);
+    await until(() => runs.get(id)!.status === "stopped");
+  });
+
   test("unknown runs are 404", async () => {
     expect((await fetch(`${base}/space/assistant/runs/nope/events`)).status).toBe(404);
     expect((await fetch(`${base}/space/assistant/runs/nope/stop`, { method: "POST" })).status).toBe(404);
