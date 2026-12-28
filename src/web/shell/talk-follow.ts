@@ -16,19 +16,23 @@ const SAME = 1.5;
 /** Moves up smaller than this may be the content's own, when it changed since the last look. */
 const OWN = 200;
 
+/** A finger that went this far is not a tap that shook: browsers begin to scroll at about 10. */
+const PULL = 8;
+
 export type Place = { top: number; height: number; view: number };
 /**
- * Whether the view still follows the newest words after a scroll: at the end it does, and coming down
- * to it; the smallest move up lets go. Content that got shorter moves the view up too, and may have
+ * Whether the view follows the newest words after a scroll. Coming down to the end it does again, and
+ * only so: at the end because what stood there got shorter, a reader who had let go stays let go. The
+ * smallest move up lets go. Content that got shorter moves the view up too, and may have
  * grown again by the time the scroll is told: with another height a small move says nothing of the
  * person, whose finger and wheel are heard on their own.
  */
 export function follows(was: boolean, before: Place, now: Place): boolean {
   const left = now.height - now.view - now.top;
-  if (left <= SAME) return true;
+  if (was && left <= SAME) return true;
   const changed = now.height !== before.height || now.view !== before.view;
   if (now.top < before.top - (changed && was ? OWN : 0.5)) return false;
-  return was || (now.top > before.top && left < NEAR);
+  return was || (now.top > before.top + SAME && left < NEAR);
 }
 
 type Mark = { el: Element; top: number }[];
@@ -76,19 +80,19 @@ export function useFollow(sent: number) {
     const place = (): Place => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight });
     let last = place();
     let mark: Mark = [];
-    let pulling = false;
     const seen = () => {
       last = place();
-      if (last.height - last.view - last.top <= SAME && !pulling) following.current = true;
       mark = following.current ? [] : markOf(el, inner);
       setAway(!following.current && last.height - last.view - last.top >= NEAR);
     };
     const letGo = () => {
       if (!following.current || el.scrollHeight - el.clientHeight <= SAME) return;
       following.current = false;
-      pulling = true;
       seen();
-      pulling = false;
+    };
+    // The person goes on down where there is no more to scroll: they are at the end, and mean it.
+    const atEnd = () => {
+      if (!following.current && el.scrollHeight - el.clientHeight - el.scrollTop <= SAME) following.current = true;
     };
     const onScroll = () => {
       following.current = follows(following.current, last, place());
@@ -99,15 +103,17 @@ export function useFollow(sent: number) {
     const onTouchStart = (e: TouchEvent) => void (finger = e.touches[0]?.clientY ?? null);
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
-      if (finger !== null && y !== undefined && y - finger > 3) letGo();
+      if (finger === null || y === undefined) return;
+      if (y - finger > PULL) letGo();
+      else if (y - finger < -PULL) atEnd();
     };
-    // A tap that shook a little moved nothing.
     const onTouchEnd = () => {
       finger = null;
       seen();
     };
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) letGo();
+      else if (e.deltaY > 0) atEnd();
     };
     // What the person opens or closes stays where they pressed it.
     const onClick = (e: MouseEvent) => {

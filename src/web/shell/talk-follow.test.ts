@@ -21,3 +21,15 @@ test("growth and a shorter end do not let go of the newest words", () => {
   // The way down after the button was pressed is followed all along.
   expect(follows(true, at(100), at(200))).toBe(true);
 });
+
+test("only coming down to the end follows again: an end that came up to the reader does not", () => {
+  // The words under the reader were folded away: the view is at the end, moved up by it or not moved at all.
+  expect(follows(false, at(500), at(300, 700))).toBe(false);
+  expect(follows(false, at(500), at(500, 900))).toBe(false);
+  // The place as the browser rounds it is not a way down.
+  expect(follows(false, at(599.7), at(600))).toBe(false);
+  // Followed all along, it still is, however much went.
+  expect(follows(true, at(600), at(300, 700))).toBe(true);
+  // Pulled past the end, a phone's view springs back up to it.
+  expect(follows(true, at(640), at(600))).toBe(true);
+});
