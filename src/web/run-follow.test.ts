@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { agentPath, followRun, historyBeforeRun, postAnswer, routeAt, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
+import { AnswerLost, sendOnce } from "./send-once.ts";
 
 test("a route under a base: the panel's as before, a base's own query after the route's", () => {
   expect(routeAt("/api/agents/a/b", "/runs/r1/events?after=3")).toBe("/api/agents/a/b/runs/r1/events?after=3");
@@ -262,5 +263,6 @@ test("a steer posts the message, and its pictures when there are any; null when 
   expect(new Set((bodies as { body: { requestId: string } }[]).map((b) => b.body.requestId)).size).toBe(4);
   expect(sent.every((r) => r.bodyUsed)).toBe(true);
   globalThis.fetch = (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch;
-  expect(await steerRun("/api/x", "r", "x")).toBe("offline");
+  // No answer is no refusal: nobody can say whether it arrived.
+  expect(steerRun("/api/x", "r", "x", undefined, undefined, (post) => sendOnce(post, { forMs: 0 }))).rejects.toBeInstanceOf(AnswerLost);
 });

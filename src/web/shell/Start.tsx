@@ -14,7 +14,8 @@ import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
-import { modelToStart } from "./ModelPill.tsx";
+import { modelToStart, refusal } from "./ModelPill.tsx";
+import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
@@ -25,7 +26,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, deliver, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -194,6 +195,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const [sending, setSending] = useState(false);
   // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
   const [going, setGoing] = useState<Turn | null>(null);
+  const box = app ? `new ${app}` : "new";
+  const asking = useKnown(box).going.find((g) => g.asking && g.turn === going);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
     setSending(true);
     try {
@@ -212,7 +215,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         ref = made.current.session;
       }
       const row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref"> = { id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref };
-      const r = await startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, { ...(intentId ? { intentId, timezone: browserZone() } : {}), ...(looking && !project ? { context: looking } : {}) });
+      const r = await deliver(box, turn, (ask) => startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, { ...(intentId ? { intentId, timezone: browserZone() } : {}), ...(looking && !project ? { context: looking } : {}) }, ask));
       const id = r.conversation ?? `${STAND_IN}${r.run}`;
       const now = Date.now();
       setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
@@ -247,7 +250,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     if (!prime || took.current === prime.at) return;
     took.current = prime.at;
     if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => {
-        setError(e ?? "");
+        setError(e ? refusal(e, t) : "");
         // Not sent: the words wait in the box.
         if (e) setPrefill({ text: prime.text! });
       });
@@ -309,8 +312,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         <div className="tk-scrollwrap">
           <div className="tk-scroll">
             <div className="tk-col">
-              <PersonMessage text={going.message} images={going.images} />
-              <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+              {asking ? <OnItsWay going={asking} /> : (
+                <>
+                  <PersonMessage text={going.message} images={going.images} />
+                  <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -334,7 +341,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
         {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
         <TalkComposer
-          session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
+          session={{ id: box, sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
           settings={settings}
           agent={info}

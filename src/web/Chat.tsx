@@ -5,7 +5,6 @@ import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
-import { requestId } from "./request-id.ts";
 import { agentPath, followRun, historyBeforeRun, postAnswer, steerRun, stopRunAt } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";
 import { cardApp, ChatCards, type ShownCard } from "./ChatCards.tsx";
@@ -22,6 +21,7 @@ import { localized, useLang } from "./i18n.ts";
 import { chatHref, withDraft } from "./panel-link.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { EmptyState, Notice } from "./States.tsx";
+import { AnswerLost, postOf, sendOnce } from "./send-once.ts";
 import { stored } from "./storage.ts";
 import { type AssistantOptionsAnswer, type AssistantPick, forgetLegacy, legacyPick, pickFor } from "./assistant-choice.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
@@ -467,12 +467,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         ...(source.kind === "new"
           ? {
               start: (signal) =>
-                fetch(`${chatBase}/chat`, {
-                  method: "POST",
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ requestId: requestId(), ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
-                  signal,
-                }),
+                sendOnce(postOf(`${chatBase}/chat`, { ...source.turn, ...turnSession(convsRef.current[turnKey]) }), { signal, onLost: () => upd((x) => ({ ...x, status: tRef.current("chat.reconnecting") })) }),
             }
           : {}),
         onResponse: (runId) => {
@@ -487,7 +482,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     } catch (e) {
       const err = e as Error;
       if (err.name === "AbortError") setNote(tRef.current("chat.detached"));
-      else setNote(`⚠️ ${err.message || err}`);
+      else setNote(`⚠️ ${err instanceof AnswerLost ? tRef.current("chat.mayHave") : err.message || err}`);
     }
     steps.finish();
     const snapshot = steps.snapshot();
@@ -731,9 +726,16 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         return { ...v, msgs };
       });
     mark((p) => [...p, label]);
-    // Refused, or the network failed: it goes as the next message.
-    if ((await steerRun(a.base, a.runId!, text, images)) === null) return;
+    // Refused: it goes as the next message. Without an answer nobody can say: the words are in the box again, for the person.
+    const refused = await steerRun(a.base, a.runId!, text, images).catch((e: unknown) => e);
+    if (refused === null) return;
+    if (refused instanceof AnswerLost) {
+      setInput((cur) => withDraft(cur, text));
+      setImageDrafts((drafts) => ({ ...drafts, [k]: [...images, ...(drafts[k] ?? [])] }));
+      setImageError(t("chat.mayHave"));
+    }
     mark((p) => { const i = p.lastIndexOf(label); return i < 0 ? p : p.filter((_, j) => j !== i); });
+    if (refused instanceof AnswerLost) return;
     if (runner(k).active === a || runner(k).running) {
       patch(k, (v) => ({ ...v, msgs: [...v.msgs, { role: "user", text, images }] }));
       runner(k).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(agent), turnPerm(agent)), images });

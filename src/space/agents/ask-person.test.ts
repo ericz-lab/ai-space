@@ -40,8 +40,10 @@ test("the question is an approval of the turn: it waits on the person, and the a
   expect(await asked).toBe("allow");
   expect(events[1]).toEqual({ type: "approval_resolved", id: rid, decision: "allow" });
   expect(runs.waiting()).toEqual([]);
-  expect(runs.respond(id, rid, "allow")).toBe(true); // no longer ours: the runtime's to judge
-  expect(answered).toEqual([rid]);
+  // The same answer again (its receipt was lost) is taken as given, another one is not; the runtime hears of neither.
+  expect(runs.respond(id, rid, "allow")).toBe(true);
+  expect(runs.respond(id, rid, "deny")).toBe(false);
+  expect(answered).toEqual([]);
 });
 
 test("\"always\" is told to the asker before the turn goes on, and never reaches a runtime's own request", async () => {

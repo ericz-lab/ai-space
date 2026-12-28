@@ -3,7 +3,7 @@ import { fieldsOrNull } from "../space/decode.ts";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
-import { requestId } from "./request-id.ts";
+import { type Send, postOf, sendOnce, taken } from "./send-once.ts";
 
 /**
  * Following an agent's run from outside its chat window (docs/panel.md#chat): the run's events
@@ -160,29 +160,27 @@ export async function stopRunAt(base: string, runId: string): Promise<void> {
 
 /**
  * Add a message to a running turn (the run's steer route), with what the person attached to it
- * (docs/panel.md#page-context); null when it went through, else why not.
+ * (docs/panel.md#page-context); null when it went through, else why not. Rejects with `AnswerLost`
+ * when nobody can say: it is no message for the next turn then, which might say it a second time.
  * The runtime reports it as a `steer` event once it has read it.
  */
-export async function steerRun(base: string, runId: string, message: string, images?: unknown[], attach?: unknown): Promise<string | null> {
-  try {
-    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/steer`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: requestId(), message, ...(images ? { images } : {}), ...(attach ? { attach } : {}) }) });
-    // Read either way, so the request is finished for the browser and its tools.
-    const error = fieldsOrNull(await r.json().catch(() => null))?.error;
-    if (r.ok) return null;
-    return (typeof error === "string" && error) || `HTTP ${r.status}`;
-  } catch (e) {
-    return (e as Error).message;
-  }
+export async function steerRun(base: string, runId: string, message: string, images?: unknown[], attach?: unknown, send: Send = sendOnce): Promise<string | null> {
+  const r = await send(postOf(routeAt(base, `/runs/${encodeURIComponent(runId)}/steer`), { message, ...(images ? { images } : {}), ...(attach ? { attach } : {}) }));
+  // Read either way, so the request is finished for the browser and its tools.
+  const error = fieldsOrNull(await r.json().catch(() => null))?.error;
+  if (r.ok || taken(r)) return null;
+  return (typeof error === "string" && error) || `HTTP ${r.status}`;
 }
 
 /**
  * Answer a run's approval or question; null when it went through, else why not. `scope: "session"`
  * allows for the rest of the session, `"always"` from now on, when the request offered it
- * (docs/develop.md#transcript, docs/permissions.md#asking).
+ * (docs/develop.md#transcript, docs/permissions.md#asking). The Space takes the same answer twice, so it
+ * is sent again while none comes back.
  */
 export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): Promise<string | null> {
   try {
-    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
+    const r = await sendOnce({ url: routeAt(base, `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`), body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
     // The body is read either way: an answer left unread keeps the request open for the browser and its tools.
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     if (r.ok) return null;

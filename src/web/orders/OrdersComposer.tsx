@@ -11,6 +11,7 @@ import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, memberOff, nameIn, pickableAt, sendWhen, slashMatches, slashQuery, slashWithText } from "../orders-rules.ts";
 import { requestId } from "../request-id.ts";
 import { steerRun } from "../run-follow.ts";
+import { AnswerLost } from "../send-once.ts";
 
 /**
  * The Orders window's message box (docs/orders.md#the-command-desk-page-as-built), one component for
@@ -494,11 +495,12 @@ export function SayBox({ base, runId }: { base: string; runId: string }) {
     const message = text.trim();
     if (!message || busy) return;
     setBusy(true);
-    const error = await steerRun(base, runId, message);
-    if (error === null) {
+    const error = await steerRun(base, runId, message).catch((e: unknown) => e);
+    if (error instanceof AnswerLost) setErr(t("chat.mayHave"));
+    else if (error === null) {
       setText("");
       setErr("");
-    } else setErr(t("orders.sayFailed", { error }));
+    } else setErr(t("orders.sayFailed", { error: String(error) }));
     setBusy(false);
   };
   return (

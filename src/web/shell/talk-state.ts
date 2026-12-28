@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from "react";
-import { array, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
+import { array, bodyFields, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
 import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
 import { nextOfQueue } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
-import { sendJson } from "../api.ts";
 import { atRisk } from "../leaving.ts";
+import { requestId } from "../request-id.ts";
 import { agentPath, followRun, stopRunAt } from "../run-follow.ts";
+import { AnswerLost, type Send, type SendOptions, sendOnce } from "../send-once.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
 
 /**
@@ -51,6 +52,8 @@ type Known = {
   started?: Started;
   /** What the person just sent, from the press until its turn tells it. */
   saying?: Turn;
+  /** The messages on their way, oldest first: from the press until the Space has them, or says no. */
+  going: Going[];
   /** Read off the stream, before the list has it. */
   sid?: string;
   /** Turns seen to their end, oldest first. */
@@ -67,10 +70,19 @@ type Known = {
   /** The question asked beside it, until it is closed. */
   aside?: Aside;
 };
-const EMPTY: Known = { ended: [], over: new Set(), queue: [] };
+/** A message on its way. */
+export type Going = {
+  id: number;
+  turn: Turn;
+  /** No answer came at least twice: it may or may not have arrived, and the page asks again. */
+  asking: boolean;
+  /** Ask no more: whoever sent it has the words again, and is told that they may have arrived. */
+  stop: () => void;
+};
+const EMPTY: Known = { ended: [], over: new Set(), queue: [], going: [] };
 const known = new Map<string, Known>();
 const listeners = new Set<() => void>();
-atRisk(() => [...known.values()].some((k) => k.queue.length > 0));
+atRisk(() => [...known.values()].some((k) => k.queue.length > 0 || k.going.length > 0));
 
 export const knownOf = (key: string): Known => known.get(key) ?? EMPTY;
 function put(key: string, patch: Partial<Known>): void {
@@ -142,6 +154,26 @@ export function sidIn(ev: Record<string, unknown>): string | null {
 /** Ids of a peer's conversations carry its name; its chat route answers its own id. */
 export const conversationId = (machine: string | null, id: string) => (machine && !id.startsWith(`${machine}/`) ? `${machine}/${id}` : id);
 
+/** Answers lost before the page says so: the first is asked again within a second. */
+const TELL_AFTER = 2;
+let lastGoing = 0;
+/**
+ * One message on its way for a conversation: `work` makes the request and sends it with what it is given, which asks
+ * until the Space answers (send-once.ts), for as long as the page is open or until the person has it back.
+ */
+export async function deliver<T>(key: string, turn: Turn, work: (send: Send) => Promise<T>, asks: Pick<SendOptions, "waitsMs"> = {}): Promise<T> {
+  const ctrl = new AbortController();
+  const id = ++lastGoing;
+  const at = () => [...known].find(([, k]) => k.going.some((g) => g.id === id))?.[0] ?? key;
+  const change = (next: (all: Going[]) => Going[]) => put(at(), { going: next(knownOf(at()).going) });
+  change((all) => [...all, { id, turn, asking: false, stop: () => ctrl.abort(new AnswerLost()) }]);
+  try {
+    return await work((post) => sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost: (times) => times === TELL_AFTER && change((all) => all.map((g) => (g.id === id ? { ...g, asking: true } : g))) }));
+  } finally {
+    change((all) => all.filter((g) => g.id !== id));
+  }
+}
+
 /** How a turn names the conversation it goes on with. */
 const whereOf = (c: Reach): Record<string, unknown> =>
   c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : c.source === "develop" && c.ref !== null ? { develop: c.ref } : {}) };
@@ -163,21 +195,23 @@ export async function askAside(c: Reach, settings: TurnSettings, question: strin
 export const closeAside = (key: string) => put(key, { aside: undefined });
 
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
-export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
+export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}, send: Send = sendOnce): Promise<{ run: string | null; conversation: string | null }> {
   // The process started for this message is taken: the next one has another.
   warmed.clear();
   // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too. The
   // first turn of a session made there has no id yet, and that Space's number is what names it.
-  if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
+  if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn, send), conversation: null };
   if (c.source === "topic" && !c.sid && c.ref !== null && !c.machine) {
     // The topic has no conversation yet: its lead gets the words as an order, with one picture (docs/orders.md).
     const image = turn.images[0];
-    await sendJson("POST", "/api/orders", { text: turn.message, topic: c.ref, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}), ...(settings.permission === "plan" ? { mode: "plan" } : {}) });
+    const id = requestId();
+    const r = await send({ id, url: "/api/orders", body: JSON.stringify({ id, text: turn.message, topic: c.ref, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}), ...(settings.permission === "plan" ? { mode: "plan" } : {}) }) });
+    if (!r.ok) throw new Error((await bodyFields(r))?.error?.toString() || `HTTP ${r.status}`);
     return { run: null, conversation: null };
   }
   // The Space knows the session's newest id better than a page that was left open, and a conversation whose first turn named none.
   // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
-  const r = await startChat(c.base, { permissionMode: "default", ...extra, ...whereOf(c) }, settings, turn);
+  const r = await startChat(c.base, { permissionMode: "default", ...extra, ...whereOf(c) }, settings, turn, send);
   return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };
 }
 
@@ -205,15 +239,16 @@ export function warmUp(c: Reach, settings: TurnSettings, project: number | null 
 const draining = new Set<string>();
 /** The queue as one message once the turn it waited for ended (a command in it as a turn of its own). What the Space refuses goes back, and waits for the person. */
 export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
-  const { queue, refused } = knownOf(c.key);
-  if (!queue.length || refused !== undefined || draining.has(c.key)) return;
+  const { queue, refused, going: before } = knownOf(c.key);
+  // One that is still on its way may turn out to be for this queue, or the turn it waits for.
+  if (!queue.length || refused !== undefined || before.length || draining.has(c.key)) return;
   const { turn, rest } = nextOfQueue(queue);
   const going = queue.slice(0, queue.length - rest.length);
   // What stays behind must not go while this one is on its way.
   draining.add(c.key);
   put(c.key, { queue: rest });
   try {
-    const { run } = await startOn(c, settings, turn);
+    const { run } = await deliver(c.key, turn, (send) => startOn(c, settings, turn, {}, send));
     if (run) started(c.key, run, over);
   } catch (e) {
     put(c.key, { queue: [...going, ...knownOf(c.key).queue], refused: (e as Error).message });

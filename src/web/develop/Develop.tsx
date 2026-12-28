@@ -19,6 +19,7 @@ import DevelopSidebar, { NewSession, NewSessionStart } from "./DevelopSidebar.ts
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
 import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { atRisk } from "../leaving.ts";
+import { AnswerLost } from "../send-once.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
@@ -313,17 +314,13 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     try {
       if (running && commandOf(turn.message)) setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
       else if (running && session.runId) {
-        try {
-          await steerTurn(session.runId, turn);
-        } catch {
-          // The turn cannot take words now (it is ending): they go after it.
-          setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
-        }
+        // The turn cannot take words now (it is ending): they go after it.
+        if (await steerTurn(session.runId, turn)) setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
       } else await startTurn(session, turn);
       await reload();
       return null;
     } catch (e) {
-      return (e as Error).message;
+      return e instanceof AnswerLost ? t("chat.mayHave") : (e as Error).message;
     }
   };
   // A question beside the session (docs/develop.md#side-questions), one at a time.

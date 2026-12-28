@@ -189,3 +189,19 @@ test("a transcript that comes after a new conversation was started is left out",
   await restoring;
   expect(c.state).toMatchObject({ sid: null, msgs: [], started: false });
 });
+
+test("a message nobody can tell the fate of: the reply says it may have arrived, and Retry is the same message", async () => {
+  const ids: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    ids.push(JSON.parse(String(init?.body)).requestId);
+    if (ids.length === 1) return Response.json({ ok: false, error: "no answer", code: "unsure" }, { status: 502 });
+    return new Response('id: 1\ndata: {"type":"done"}\n\n', { headers: { "x-run-id": "r1" } });
+  }) as unknown as typeof fetch;
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.send({ message: "x" });
+  expect(c.state.msgs[1]).toMatchObject({ failed: true, note: "⚠️ chat.mayHave" });
+  await c.retry(1);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  expect(c.state.msgs[1]).toMatchObject({ live: false });
+});

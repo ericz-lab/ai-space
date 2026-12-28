@@ -12,6 +12,7 @@ import { isFields } from "../../space/decode.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
 import { requestId } from "../request-id.ts";
 import { followRun, postAnswer, routeAt, steerRun, stopRunAt } from "../run-follow.ts";
+import { AnswerLost, postOf, sendOnce } from "../send-once.ts";
 import { type Anchor, type ChatImage, carriedParts, chatBody, parseAnchor, parseAttached, type Turn } from "./rules.ts";
 
 export type StatusLine = { key: string; vars?: Record<string, string> } | null;
@@ -90,7 +91,12 @@ export class Conversation {
     if (turn.context) this.set({ anchor: turn.context });
     if (this.state.busy) {
       const epoch = this.epoch;
-      const failed = this.runId ? await steerRun(this.base, this.runId, turn.message, turn.images, turn.attach) : "no run yet";
+      const failed = this.runId ? await steerRun(this.base, this.runId, turn.message, turn.images, turn.attach).catch((e: unknown) => e) : "no run yet";
+      if (failed instanceof AnswerLost) {
+        // Neither the running turn's nor the next one's for sure: the person decides, with Retry.
+        if (epoch === this.epoch) this.set({ msgs: [...this.state.msgs, { role: "user", text: turn.message, ...(turn.images?.length ? { images: turn.images } : {}), carried }, { role: "ai", steps: [], cards: [], live: false, status: null, note: `⚠️ ${this.t("chat.mayHave")}`, failed: true, retry: turn }] });
+        return;
+      }
       if (!failed) {
         // Shown in the running reply only, as the panel does: waiting until the agent reads it, then as the
         // reply's own steer step. A bubble of its own would repeat it, below the reply it went into.
@@ -181,31 +187,35 @@ export class Conversation {
         else { failed = true; upd((m) => ({ ...m, note: `⚠️ ${text(ev.error)}` })); }
       }
     };
+    const reconnecting = () => upd((m) => ({ ...m, status: { key: "chat.reconnecting" } }));
+    // Asked for again after its answer was lost, it is the same message still.
+    const id = turn.requestId ?? requestId();
+    let again = turn;
     try {
       await followRun(this.base, null, handle, {
         signal: ctrl.signal,
         start: (signal) =>
-          fetch(routeAt(this.base, "/chat"), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ requestId: requestId(), ...chatBody(turn, this.state.sid, this.model()) }),
-            signal,
-          }),
+          sendOnce(postOf(routeAt(this.base, "/chat"), chatBody(turn, this.state.sid, this.model()), id), { signal, onLost: reconnecting }),
         onResponse: (id) => {
           this.runId ||= id;
           if (this.stopAsked && this.runId) void stopRunAt(this.base, this.runId).catch(() => {});
         },
-        onRetry: () => upd((m) => ({ ...m, status: { key: "chat.reconnecting" } })),
+        onRetry: reconnecting,
         lost: () => this.t("chat.streamLost"),
       });
     } catch (e) {
       const err = e as Error;
       if (err.name === "AbortError") upd((m) => ({ ...m, note: "chat.detached" }));
-      else { failed = true; upd((m) => ({ ...m, note: `⚠️ ${err.message || String(err)}` })); }
+      else {
+        failed = true;
+        const unknown = err instanceof AnswerLost;
+        again = { ...turn, requestId: unknown ? id : undefined };
+        upd((m) => ({ ...m, note: `⚠️ ${unknown ? this.t("chat.mayHave") : err.message || String(err)}` }));
+      }
     }
     steps.finish();
     const snapshot = steps.snapshot();
-    upd((m) => ({ ...m, steps: snapshot, live: false, status: null, pending: [], ...(failed ? { failed: true, retry: turn } : {}) }));
+    upd((m) => ({ ...m, steps: snapshot, live: false, status: null, pending: [], ...(failed ? { failed: true, retry: again } : {}) }));
     if (this.ctrl === ctrl) this.ctrl = null;
     this.runId = null;
   }
