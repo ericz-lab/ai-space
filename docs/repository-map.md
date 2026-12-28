@@ -309,6 +309,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
 - `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `manager.ts` (`managerGuard`: the Space's manager and nobody else, for the routes that change what it runs on)
 - `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
@@ -752,6 +753,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
+- `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
 - `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)

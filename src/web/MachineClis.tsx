@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory } from "./api.ts";
 import { relTime } from "./format.ts";
 import CliInstall, { INSTALL, useCliInstall } from "./CliInstall.tsx";
-import CliSignIn, { SIGN_IN, useCliSignIn } from "./CliSignIn.tsx";
+import CliSignIn, { SIGN_IN, SignInRefused, refusedWords, useCliSignIn } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";
@@ -89,7 +89,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
                   </th>
                   {clis.map((name) => {
                     const c = r.clis.find((x) => x.cli === name);
-                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} onSignIn={signIn.login ? undefined : (kind) => void signIn.start(kind)} onInstall={install.install ? undefined : (kind) => void install.start(kind)} t={t} />}</td>;
+                    return <td key={name}>{r.old ? <span className="cli-dim">—</span> : <CliCell c={c} local={r.via === "local"} busy={busy} onAdd={(kind) => void add(kind)} onSignIn={signIn.logins.some((l) => l.kind === c?.kind) ? undefined : (kind) => void signIn.start(kind)} onInstall={install.installs.some((l) => l.kind === c?.kind) ? undefined : (kind) => void install.start(kind)} t={t} />}</td>;
                   })}
                 </tr>
               ))}
@@ -97,8 +97,10 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
           </table>
         </div>
       )}
-      <CliSignIn now={signIn} there="" />
-      <CliInstall now={install} />
+      {signIn.logins.map((l) => <CliSignIn key={l.kind} now={signIn} login={l} there="" />)}
+      {signIn.failed && !signIn.logins.some((l) => l.kind === signIn.failed?.kind) && <SignInRefused failed={signIn.failed} />}
+      {install.installs.map((i) => <CliInstall key={i.kind} now={install} install={i} />)}
+      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <p className="cli-signin err" role="alert">{install.failed.error}</p>}
       {onGateway && rows !== null && <GatewayLink names={through} onOpen={onGateway} t={t} />}
       <div className="setbtns">
         {checked && <span className="setnote">{t("clis.checked", { time: relTime(checked, lang) })}</span>}
@@ -106,7 +108,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
         <button className="btn2" disabled={busy} onClick={() => void recheck()}>{busy ? t("clis.checking") : t("clis.recheck")}</button>
       </div>
       {added && <p className="setnote" role="status">{t("clis.added", { name: added })}</p>}
-      {error && <p className="setnote err" role="alert">{error}</p>}
+      {error && <p className="setnote err" role="alert">{refusedWords(error, t)}</p>}
     </div>
   );
 }
@@ -196,7 +198,7 @@ function machineNote(r: MachineInventory, t: T): string {
   return r.via === "local" ? "" : r.via === "ssh" ? "ssh" : t("clis.peer");
 }
 
-export function CliCell({ c, local, busy, onAdd, onSignIn, onInstall, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; /** Absent while one is under way. */ onSignIn?: (kind: string) => void; onInstall?: (kind: string) => void; t: T }) {
+export function CliCell({ c, local, busy, onAdd, onSignIn, onInstall, t }: { c?: CliInfo; local: boolean; busy: boolean; onAdd: (kind: string) => void; /** Absent while its sign-in is under way. */ onSignIn?: (kind: string) => void; onInstall?: (kind: string) => void; t: T }) {
   if (!c || c.installed === undefined) return <span className="cli-dim" title={c?.detail}>{t("clis.unknown")}</span>;
   if (!c.installed)
     return (
@@ -210,7 +212,7 @@ export function CliCell({ c, local, busy, onAdd, onSignIn, onInstall, t }: { c?:
       <b>{c.version ?? "✓"}</b>
       <span className={`status ${c.signedIn === false ? "paused" : c.signedIn ? "ok" : ""}`}>
         <i />
-        {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : "clis.unknown")}
+        {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : c.checkedAt ? "clis.unsure" : "clis.unknown")}
       </span>
       {local && c.signedIn === false && onSignIn && SIGN_IN[c.kind] && <button className="btn2" disabled={busy} onClick={() => onSignIn(c.kind)}>{t("clis.signIn")}</button>}
       {c.configured ? (

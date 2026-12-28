@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
+import { refusedWords } from "./CliSignIn.tsx";
 import Fold from "./Fold.tsx";
 import { untilTime } from "./format.ts";
 import { ImageLine, SpeechLines } from "./GatewayMedia.tsx";
@@ -62,12 +63,12 @@ export default function GatewaySettings({ onModels }: { onModels?: () => void })
       setBusy(false);
     }
   };
-  if (!g) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
+  if (!g) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error: refusedWords(error, t) })}</p> : <Loading small />}</div>;
   const editable = !g.readOnly && !g.unavailable;
   const messages = (card: Card) => where === card && (
     <>
       {status && <p className="setnote" role="status">{status}</p>}
-      {error && <p className="setnote err" role="alert">{error}</p>}
+      {error && <p className="setnote err" role="alert">{refusedWords(error, t)}</p>}
     </>
   );
   return (
@@ -187,7 +188,7 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
       setTesting(false);
     }
   };
-  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? t("gateway.refused") : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
+  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? refusedText(p, t) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
   const title = vendorName(p.preset, p.label || p.name, t);
   return (
     // The name apps write, where the title does not already say it.
@@ -308,6 +309,12 @@ function keyText(p: GatewayProviderInfo, t: T): string {
   return p.key.variable ? t("gateway.keyMissing", { variable: p.key.variable }) : t("gateway.keyNone");
 }
 
+/** Which of a provider's addresses refuses the key, where it is not all it has. */
+function refusedText(p: GatewayProviderInfo, t: T): string {
+  const at = p.refusedAt?.length === 1 && p.messages && p.openai ? p.refusedAt[0] : undefined;
+  return at ? t("gateway.refusedAt", { base: t(at === "messages" ? "gateway.messagesBase" : "gateway.openaiBase") }) : t("gateway.refused");
+}
+
 export function restKind(kind: string, t: T): string {
   return ["credit", "quota", "rate", "transport"].includes(kind) ? t(`gateway.rest.${kind as "credit" | "quota" | "rate" | "transport"}`) : kind;
 }
@@ -389,7 +396,7 @@ export function ModelChooser({ selected, onChange, fetchList, asks, kinds, onKin
       </div>
       {list?.source === "vendor" && <small className="cli-dim">{t("gateway.fromVendor", { n: list.models.length })}</small>}
       {list?.source === "defaults" && <small className={list.error ? "err" : "cli-dim"}>{list.error ? t("gateway.listFailed", { error: list.error }) : t("gateway.noList")}</small>}
-      {error && <small className="err">{error}</small>}
+      {error && <small className="err">{refusedWords(error, t)}</small>}
       {all.length > 0 && (
         <div className="gw-model-list">
           {all.map((m) => (

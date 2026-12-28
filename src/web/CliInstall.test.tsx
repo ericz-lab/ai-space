@@ -6,7 +6,7 @@ import CliInstall from "./CliInstall.tsx";
 import { LangContext } from "./i18n.ts";
 
 const nothing = async () => {};
-const html = (install: Install | null, error = "") => renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(CliInstall, { now: { install, error, start: nothing, cancel: nothing } }) as ReactElement));
+const html = (install: Install) => renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(CliInstall, { now: { installs: [install], failed: null, start: nothing, cancel: nothing }, install }) as ReactElement));
 const words = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 test("how it goes, what it does to the computer, and a way to stop it", () => {
@@ -20,5 +20,4 @@ test("a failure says why, and offers it again or by hand", () => {
   expect(words(f)).toBe("Codex 没有装上 官方在那台电脑所在的地区不提供下载。 再试一次 手动安装 取消");
   expect(f).toContain('href="https://developers.openai.com/codex/cli"');
   expect(words(html({ kind: "claude-code", state: "failed", problem: "other", said: "Odd" }))).toContain("它说：Odd");
-  expect(html(null)).toBe("");
 });

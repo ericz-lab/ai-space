@@ -1,4 +1,4 @@
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
 import { isVendorPage, lastWords, personsEnv } from "./cli-run.ts";
 import { kindTraits } from "./kinds.ts";
@@ -12,16 +12,20 @@ import type { RuntimeKind } from "./types.ts";
  * the vendor's, and what the CLI prints is neither logged nor stored.
  *
  *   GET    /api/model/login               { logins: CliLogin[] }
- *   POST   /api/model/login {kind, here}  start one, in place of the one of that kind that still runs
+ *   POST   /api/model/login {kind, here, instead?}  start one; one of that kind that still runs is answered instead,
+ *                                         unless `instead` (the other way to sign in, picked in it)
  *   POST   /api/model/login/code {kind, code}  the code its page showed
  *   DELETE /api/model/login {kind}        give up
  *
- * All of them the Space's manager's. The commands are `KIND_TRAITS`' and the path is what the probes found:
+ * All of them the Space's manager's, the reading too (auth/manager.ts). The commands are `KIND_TRAITS`' and the path is what the probes found:
  * nothing of either comes from a request.
  */
 
-/** Why a sign-in did not go on, as far as it can be told apart; `other` comes with the CLI's own words. */
-export type LoginProblem = "code-incomplete" | "code-refused" | "expired" | "network" | "region" | "other";
+/**
+ * Why a sign-in did not go on, as far as it can be told apart; `other` comes with the CLI's own words. `unsure`: the
+ * CLI did not say in time whether it is signed in already, so nothing was started.
+ */
+export type LoginProblem = "code-incomplete" | "code-refused" | "expired" | "network" | "region" | "unsure" | "other";
 
 export type CliLogin = {
   kind: RuntimeKind;
@@ -44,6 +48,8 @@ type Entry = { login: CliLogin; stop: AbortController; write?: (text: string) =>
 export type CliLoginOptions = {
   /** The CLI's path on this machine, as the probes found it. */
   pathOf: (kind: RuntimeKind) => string | undefined;
+  /** Whether it is signed in, asked of the CLI at that path now; undefined when it cannot be told in time. */
+  signedIn: (kind: RuntimeKind, path: string) => Promise<boolean | undefined>;
   /** Someone signed in: look again, before the page is told. */
   onSignedIn: () => Promise<void>;
   env?: Record<string, string | undefined>;
@@ -65,15 +71,26 @@ export class CliLogins {
     return [...this.entries.values()].map((e) => ({ ...e.login }));
   }
 
-  /** Undefined when the kind has no such command or its CLI is not on this machine. */
-  start(kind: RuntimeKind, here: boolean): CliLogin | undefined {
+  /**
+   * Undefined when the kind has no such command or its CLI is not on this machine. One that still runs is answered as
+   * it is: its page may be open on another device. `instead` begins anew, the other way. A CLI that is signed in
+   * already is left alone and answered as `done`: its sign-in command would sign it out first.
+   */
+  async start(kind: RuntimeKind, here: boolean, instead = false): Promise<CliLogin | undefined> {
     const args = kindTraits(kind)?.cli?.loginArgs;
     const path = args && this.opts.pathOf(kind);
     if (!args || !path) return undefined;
+    const running = this.entries.get(kind);
+    if (running && running.login.state !== "done" && running.login.state !== "failed" && !(instead && running.login.here !== here && running.login.state !== "checking")) return { ...running.login };
     this.cancel(kind);
     const entry: Entry = { login: { kind, state: "starting", here }, stop: new AbortController(), text: "" };
     this.entries.set(kind, entry);
-    void this.run(entry, [path, ...(here ? args.here : args.elsewhere)]);
+    const already = await this.opts.signedIn(kind, path).catch(() => undefined);
+    // Given up meanwhile, or begun the other way.
+    if (entry.stop.signal.aborted) return this.entries.has(kind) ? { ...this.entries.get(kind)!.login } : { ...entry.login, state: "failed" };
+    if (already === undefined) Object.assign(entry.login, { state: "failed", problem: "unsure" });
+    else if (already) await this.signedIn(entry.login);
+    else void this.run(entry, [path, ...(here ? args.here : args.elsewhere)]);
     return { ...entry.login };
   }
 
@@ -97,6 +114,12 @@ export class CliLogins {
     for (const kind of [...this.entries.keys()]) this.cancel(kind);
   }
 
+  private async signedIn(login: CliLogin): Promise<void> {
+    login.state = "checking";
+    await this.opts.onSignedIn().catch(() => {});
+    login.state = "done";
+  }
+
   private async run(entry: Entry, cmd: string[]): Promise<void> {
     const { login, stop } = entry;
     const { home, env } = personsEnv(this.opts.env ?? process.env, this.opts.home);
@@ -112,15 +135,15 @@ export class CliLogins {
         onOutput: (text) => this.heard(entry, text),
       });
       delete entry.write;
+      // Spent, whatever came of it.
+      for (const k of ["url", "code", "takesCode"] as const) delete login[k];
       if (r.aborted) return;
       if (r.timedOut) return void fail("expired");
       if (r.code !== 0) {
         const problem = problemOf(entry.text) ?? "other";
         return void fail(problem, problem === "other" ? lastWords(entry.text) : undefined);
       }
-      login.state = "checking";
-      await this.opts.onSignedIn().catch(() => {});
-      login.state = "done";
+      await this.signedIn(login);
     } catch (e) {
       fail("other", lastWords((e as Error).message));
     }
@@ -154,10 +177,11 @@ function problemOf(text: string): LoginProblem | undefined {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-export function createCliLoginRoutes(opts: { logins: CliLogins; token: string }) {
-  const { logins } = opts;
-  const manager = (h: (body: Record<string, unknown>, kind: RuntimeKind) => Response) => async (req: Request) => {
-    if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+export function createCliLoginRoutes(opts: { logins: CliLogins; manager: ManagerGuard }) {
+  const { logins, manager } = opts;
+  const managers = (h: (body: Record<string, unknown>, kind: RuntimeKind) => Response | Promise<Response>) => async (req: Request) => {
+    const no = await manager(req);
+    if (no) return no;
     const body = (await bodyFields(req)) ?? {};
     const kind = body.kind;
     if (typeof kind !== "string" || !kindTraits(kind)?.cli?.loginArgs) return json({ ok: false, error: "kind must be one that has a sign-in command" }, 400);
@@ -165,18 +189,18 @@ export function createCliLoginRoutes(opts: { logins: CliLogins; token: string })
   };
   return {
     "/api/model/login": {
-      GET: (req: Request) => (isOperator(req, opts.token) ? json({ ok: true, logins: logins.list() }) : json({ ok: false, error: "unauthorized" }, 401)),
-      POST: manager((body, kind) => {
-        const login = logins.start(kind, body.here === true);
+      GET: async (req: Request) => (await manager(req)) ?? json({ ok: true, logins: logins.list() }),
+      POST: managers(async (body, kind) => {
+        const login = await logins.start(kind, body.here === true, body.instead === true);
         return login ? json({ ok: true, login }) : json({ ok: false, error: "it was not found on this machine; install it, then check again" }, 409);
       }),
-      DELETE: manager((_, kind) => {
+      DELETE: managers((_, kind) => {
         logins.cancel(kind);
         return json({ ok: true });
       }),
     },
     "/api/model/login/code": {
-      POST: manager((body, kind) => {
+      POST: managers((body, kind) => {
         const code = typeof body.code === "string" ? body.code.trim() : "";
         return logins.code(kind, code) ? json({ ok: true }) : json({ ok: false, error: "no sign-in waits for this code" }, 409);
       }),

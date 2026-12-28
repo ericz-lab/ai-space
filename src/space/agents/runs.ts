@@ -208,6 +208,17 @@ export class RunRegistry {
     db.query("UPDATE agent_runs SET status = 'interrupted', error = 'ai-space restarted during the turn', finished_at = COALESCE(finished_at, ?) WHERE status = 'running'").run(this.now());
   }
 
+  /** The newest turn that was answered, by runtime as the status table names its cells (`|claude`), for its boot. */
+  lastOk(): Map<string, number> {
+    const rows = this.db.query<{ runtime: string; t: number }, []>("SELECT runtime, MAX(finished_at) AS t FROM agent_runs WHERE status = 'done' AND finished_at IS NOT NULL GROUP BY runtime").all();
+    return new Map(rows.map((r) => [`|${r.runtime}`, r.t]));
+  }
+
+  /** The turns that failed, of the rows kept. */
+  failures(): { machine: string; runtime: string; at: number; error: string }[] {
+    return this.db.query<{ runtime: string; at: number; error: string }, []>("SELECT runtime, finished_at AS at, error FROM agent_runs WHERE status = 'error' AND error IS NOT NULL AND finished_at IS NOT NULL").all().map((r) => ({ machine: "", ...r }));
+  }
+
   /** The turns running now (GET /api/space/activity, src/space/activity.ts). */
   running(): RunInfo[] {
     return [...this.live.values()].filter((l) => l.info.status === "running").map((l) => l.info);

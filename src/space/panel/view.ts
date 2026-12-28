@@ -30,6 +30,11 @@ export type AgentView = {
   runtime?: string;
   /** The model a new chat runs on when the person picks none, `runtime/tier` or `runtime/model` (docs/panel.md#agent-models). */
   defaultModel?: string;
+  /**
+   * What a new conversation starts on instead while `defaultModel` certainly cannot answer (docs/runtimes.md#when-nobody-chose).
+   * The page shows it beside Send and sends it as its model; a request that names none keeps the default.
+   */
+  standIn?: string;
   /** Runtime/tier values the chat may pick (docs/panel.md#agent-models). */
   modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
   /** The model gateway's own models the chat may pick besides (docs/model-gateway.md#in-a-conversation); absent when it has none. */

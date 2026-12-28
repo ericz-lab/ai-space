@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { Database } from "bun:sqlite";
 import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,7 +27,7 @@ afterAll(() => {
 });
 
 /** A vendor stand-in: Messages, an OpenAI-style list at /models and /v1/models; it echoes the key it got in its errors, as some vendors do. */
-function vendor(opts: { lists?: boolean } = {}) {
+function vendor(opts: { lists?: boolean; revoked?: Set<string> } = {}) {
   const seen: { path: string; auth: string | null; xkey: string | null; body?: Record<string, unknown> }[] = [];
   const server = Bun.serve({
     port: 0,
@@ -38,7 +39,7 @@ function vendor(opts: { lists?: boolean } = {}) {
       const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
       seen.push({ path, auth, xkey, ...(body ? { body } : {}) });
       const presented = auth?.replace(/^Bearer /, "") ?? xkey ?? "";
-      if (presented !== KEY && presented !== KEY2) return Response.json({ error: { message: `Incorrect API key provided: ${presented}` } }, { status: 401 });
+      if ((presented !== KEY && presented !== KEY2) || opts.revoked?.has(presented)) return Response.json({ error: { message: `Incorrect API key provided: ${presented}` } }, { status: 401 });
       if (path.endsWith("/v1/messages")) return Response.json({ type: "message", role: "assistant", content: [{ type: "text", text: `ok from ${String(body?.model)}` }], usage: { input_tokens: 1, output_tokens: 1 } });
       if (opts.lists !== false && (path.endsWith("/models"))) return Response.json({ object: "list", data: [{ id: "chat-b" }, { id: "chat-a" }, { id: "gpt-image-1" }] });
       return new Response("not here", { status: 404 });
@@ -73,8 +74,7 @@ async function setup(o: { token?: string; env?: Record<string, string | undefine
     home,
     envFile: join(home, ".env"),
     env,
-    token: o.token ?? "op",
-    isAppCredential: async (t) => t === "app-token" || t === "consumer-key",
+    manager: managerGuard({ token: o.token ?? "op", isOther: (t) => t === "app-token" || t === "consumer-key" }),
     claude: () => o.claude,
     ...(o.unavailable ? { unavailable: o.unavailable } : {}),
     log: (l) => lines.push(l),
@@ -291,8 +291,9 @@ describe("models and the test", () => {
   });
 
   test("Test: one token on messages, the free list on openai, with latency; a refusal shows the vendor's error without the key", async () => {
-    const v = vendor();
-    const { call, env, gateway } = await setup();
+    const revoked = new Set<string>();
+    const v = vendor({ revoked });
+    const { call, gateway } = await setup();
     await call("POST", "/api/model/gateway/providers", { name: "both", messages: v.url, openai: `${v.url}/v1`, key: KEY, models: ["chat-a"] });
     const seenBefore = v.seen.length;
     const ok = await call("POST", "/api/model/gateway/providers/both/test", {});
@@ -301,15 +302,15 @@ describe("models and the test", () => {
     const calls = v.seen.slice(seenBefore);
     expect(calls.map((c) => c.path)).toEqual(["/v1/messages", "/v1/models"]);
     expect(calls[0]!.body).toEqual({ model: "chat-a", max_tokens: 1, messages: [{ role: "user", content: "Hi" }] });
-    env.SPACE_GATEWAY_BOTH_KEY = "sk-revoked-key-000011112222";
+    revoked.add(KEY);
     const refused = await call("POST", "/api/model/gateway/providers/both/test", {});
     expect(refused.json.results[0]).toMatchObject({ base: "messages", ok: false, status: 401 });
     expect(refused.json.results[0].error).toContain("Incorrect API key provided: [key]");
-    expect(refused.text).not.toContain("sk-revoked-key-000011112222");
+    expect(refused.text).not.toContain(KEY);
     // The refusal is kept: the page and the model choices say so until the key is taken.
     expect(gateway.view().providers[0]!.refused).toBeString();
     expect((await call("GET", "/api/model/gateway")).json.providers[0].refused).toBeString();
-    env.SPACE_GATEWAY_BOTH_KEY = KEY;
+    revoked.delete(KEY);
     await call("POST", "/api/model/gateway/providers/both/test", {});
     expect(gateway.view().providers[0]!.refused).toBeUndefined();
   });

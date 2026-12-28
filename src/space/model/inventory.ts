@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import { addRuntimeText } from "../runtimes/edit.ts";
@@ -111,7 +111,8 @@ export type InventoryOptions = {
   /** The workspace, where runtimes.yaml lives. */
   home: string;
   /** Operator token; with the owner's session it is who may change runtimes.yaml. */
-  token: string;
+  /** The Space's manager only (auth/manager.ts). */
+  manager: ManagerGuard;
   env?: Record<string, string | undefined>;
 };
 
@@ -154,14 +155,16 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/inventory": { GET: list },
     "/api/model/status/probe": {
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         await opts.probe();
         return list();
       },
     },
     "/api/model/runtimes": {
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         const body = await bodyFields(req);
         const known = AGENT_CLIS.find((c) => c.kind === body?.kind);
         if (!known) return json({ ok: false, error: `kind must be one of ${AGENT_CLIS.map((c) => c.kind).join(", ")}` }, 400);

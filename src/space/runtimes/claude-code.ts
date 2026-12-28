@@ -155,6 +155,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     },
 
     closeLive: () => live.closeAll(),
+    retireLive: () => live.retire(),
 
     transcript: (cwd, sid) => readClaudeTranscript(cwd, sid, spec.transcriptHome),
 

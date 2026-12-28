@@ -1,8 +1,10 @@
 import { useState } from "react";
 import type { Readiness, ReadinessAnswer } from "../../space/model/readiness.ts";
+import type { CliInstall as Install } from "../../space/runtimes/install.ts";
+import type { CliLogin } from "../../space/runtimes/login.ts";
 import { getJson } from "../api.ts";
 import CliInstall, { useCliInstall } from "../CliInstall.tsx";
-import CliSignIn, { useCliSignIn } from "../CliSignIn.tsx";
+import CliSignIn, { SignInRefused, refusedWords, useCliSignIn } from "../CliSignIn.tsx";
 import { CopyButton } from "../develop/transcript/Markdown.tsx";
 import { untilTime } from "../format.ts";
 import { restKind } from "../GatewaySettings.tsx";
@@ -17,7 +19,7 @@ import { type ReadinessNow, type SetupRow, setupRows, setupWords } from "./readi
  * question, and the ways to change it, over the box (docs/unified-shell.md#as-built-the-start). The box
  * keeps what is written; only sending waits.
  */
-export default function StartSetup({ now, ready, there, name, open, onOpen, heading }: {
+export default function StartSetup({ now, ready, there, name, open, onOpen, refused, anyway, onAnyway, heading }: {
   now: Readiness;
   ready: ReadinessNow;
   /** The conversation runs on another computer than the one in front of the person. */
@@ -26,6 +28,11 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   name: string;
   open: boolean;
   onOpen: (open: boolean) => void;
+  /** A message was just held after another look. */
+  refused: boolean;
+  /** The person had messages sent all the same: what this machine says of itself may be wrong. */
+  anyway: boolean;
+  onAnyway: () => void;
   /** The page's own heading, kept while the card is put away; none beside an app. */
   heading: string | null;
 }) {
@@ -45,6 +52,13 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
     if (now?.canSend === false && now.state !== "needs-claude" && cli?.installed && !cli.signedIn) await signIn.start(kind);
     await ready.read();
   });
+  if (anyway)
+    return (
+      <>
+        {heading !== null && <h1>{heading}</h1>}
+        <p className="tk-setup-line" role="status">{t("talk.setup.anywayOn")}</p>
+      </>
+    );
   if (!open)
     return (
       <>
@@ -64,28 +78,33 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
     if ((act.kind === "settings" || act.kind === "use") && peer) return null;
     const label = act.kind === "command" ? t(act.label, { name: act.name }) : t(act.label);
     if (act.kind === "use") return <button type="button" className={cls} disabled={ready.checking} onClick={() => check(ready.use(act.runtime))}>{label}</button>;
-    if (act.kind === "install") return install.install?.kind === act.runtime ? null : <button type="button" className={cls} disabled={install.install !== null} onClick={() => void install.start(act.runtime)}>{t(act.label)}</button>;
+    if (act.kind === "install") return install.installs.some((i) => i.kind === act.runtime) ? null : <button type="button" className={cls} onClick={() => void install.start(act.runtime)}>{label}</button>;
     // A peer's sign-in is on the peer: there, the command is shown.
     if (act.kind === "command" && act.signIn && !peer) {
       const { signIn: kind } = act;
-      return signIn.login?.kind === kind ? null : <button type="button" className={cls} onClick={() => void signIn.start(kind)}>{label}</button>;
+      return signIn.logins.some((l) => l.kind === kind) ? null : <button type="button" className={cls} onClick={() => void signIn.start(kind)}>{label}</button>;
     }
     if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
     return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
   };
   const says = (row: SetupRow) => (peer && row.act?.kind === "settings" ? t("talk.setup.keyThere", vars) : peer && row.act?.kind === "use" ? t("talk.setup.useThere", vars) : t(row.says));
+  const rows = setupRows(now, others);
+  const signIns = (of: CliLogin[]) => of.map((l) => <div key={l.kind} className="tk-setup-signin"><CliSignIn now={signIn} login={l} there={there ? name : ""} /></div>);
+  const kindOf = (row: SetupRow) => (row.act?.kind === "command" ? row.act.signIn : undefined);
+  const signingIn = (row: SetupRow) => signIns(signIn.logins.filter((l) => l.kind === kindOf(row)));
+  const installing = (of: Install[]) => of.map((i) => <div key={i.kind} className="tk-setup-signin"><CliInstall now={install} install={i} /></div>);
   return (
     <section className="tk-setup" aria-labelledby="tk-setup-title">
       <h1 id="tk-setup-title">{t(words.title, vars)}</h1>
       <p className="tk-from">{t(words.says, vars)}</p>
       <ul className="tk-setup-card">
-        {setupRows(now, others).map((row, i) => (
+        {rows.map((row, i) => (
           <li key={row.key}>
             <span className="tk-setup-mark" aria-hidden="true">{row.mark ? <VendorMark preset={row.mark} size={18} /> : <Glyph name={row.act?.kind === "others" ? "more" : "key"} size={16} />}</span>
             <div className="tk-setup-words"><strong>{row.name ?? (row.title && t(row.title))}</strong><small>{says(row)}</small></div>
             {act(row, i === 0)}
-            {row.act?.kind === "install" && install.install?.kind === row.act.runtime && <div className="tk-setup-signin"><CliInstall now={install} /></div>}
-            {row.act?.kind === "command" && !peer && row.act.signIn && signIn.login?.kind === row.act.signIn && <div className="tk-setup-signin"><CliSignIn now={signIn} there={there ? name : ""} /></div>}
+            {!peer && signingIn(row)}
+            {row.act?.kind === "install" && installing(install.installs.filter((i) => row.act?.kind === "install" && i.kind === row.act.runtime))}
             {row.act?.kind === "command" && shown === row.key && (
               <div className="tk-setup-run">
                 <small>{t(there ? "talk.setup.runThere" : "talk.setup.run", vars)}</small>
@@ -99,9 +118,16 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
         <button type="button" className="tk-link" disabled={ready.checking} onClick={() => check(ready.recheck())}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
-      {!signIn.login && <CliSignIn now={signIn} there="" />}
-      {!install.install && <CliInstall now={install} />}
-      {asked && !ready.checking && <p className="tk-setup-line" role="status">{ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)}</p>}
+      {/* One begun from a row that is not shown now goes on, with its Cancel. */}
+      {!peer && signIns(signIn.logins.filter((l) => !rows.some((row) => kindOf(row) === l.kind)))}
+      {!peer && installing(install.installs.filter((i) => !rows.some((row) => row.act?.kind === "install" && row.act.runtime === i.kind)))}
+      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <p className="cli-signin err" role="alert">{install.failed.error}</p>}
+      {signIn.failed && !signIn.logins.some((l) => l.kind === signIn.failed?.kind) && <SignInRefused failed={signIn.failed} />}
+      {(asked || refused) && !ready.checking && (
+        <p className="tk-setup-line" role="status">
+          {ready.failed ? t("talk.setup.checkFailed", { error: refusedWords(ready.failed, t) }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)} <button type="button" className="tk-link" onClick={onAnyway}>{t("talk.setup.anyway")}</button>
+        </p>
+      )}
     </section>
   );
 }

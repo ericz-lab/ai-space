@@ -1,6 +1,6 @@
 import type { CliInstall as Install } from "../space/runtimes/install.ts";
 import { sendJson } from "./api.ts";
-import { useFollowed } from "./cli-follow.ts";
+import { type StepError, useFollowed } from "./cli-follow.ts";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./messages.ts";
 import { Spinner } from "./States.tsx";
@@ -18,16 +18,16 @@ export const INSTALL: Record<string, { name: string; page: string }> = {
 
 const PATH = "/api/model/install";
 
-export type InstallNow = { install: Install | null; error: string; start: (kind: string) => Promise<void>; cancel: () => Promise<void> };
+export type InstallNow = { installs: Install[]; failed: StepError | null; start: (kind: string) => Promise<void>; cancel: (kind: string) => Promise<void> };
 
 /** `onDone` runs once for each install that ended well, with its kind. */
 export function useCliInstall(onDone: (kind: string) => void): InstallNow {
-  const { now, set, error, ask } = useFollowed<Install>(PATH, "installs", onDone);
+  const { steps, failed, set, ask } = useFollowed<Install>(PATH, "installs", onDone);
   return {
-    install: now,
-    error,
-    start: (kind) => ask(async () => set((await sendJson<{ install: Install }>("POST", PATH, { kind })).install)),
-    cancel: () => ask(() => sendJson("DELETE", PATH, { kind: now?.kind }).finally(() => set(null))),
+    installs: steps,
+    failed,
+    start: (kind) => ask(kind, async () => set(kind, (await sendJson<{ install: Install }>("POST", PATH, { kind })).install)),
+    cancel: (kind) => ask(kind, () => sendJson("DELETE", PATH, { kind }).finally(() => set(kind, null))),
   };
 }
 
@@ -45,12 +45,10 @@ const PROBLEMS: Record<NonNullable<Install["problem"]>, Key> = {
 };
 
 /** How it goes, under the row it was begun from. */
-export default function CliInstall({ now }: { now: InstallNow }) {
+export default function CliInstall({ now, install }: { now: InstallNow; install: Install }) {
   const { t } = useLang();
-  const { install, error } = now;
-  if (!install) return error ? <p className="cli-signin err" role="alert">{error}</p> : null;
   const { name, page } = INSTALL[install.kind]!;
-  const cancel = <button type="button" className="btn2" onClick={() => void now.cancel()}>{t("signin.cancel")}</button>;
+  const cancel = <button type="button" className="btn2" onClick={() => void now.cancel(install.kind)}>{t("signin.cancel")}</button>;
   if (install.state === "failed")
     return (
       <div className="cli-signin" role="alert">

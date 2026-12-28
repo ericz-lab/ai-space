@@ -261,6 +261,7 @@ export function createDeepseekHarness(spec: DeepseekHarnessSpec): RuntimeAdapter
     },
 
     closeLive: () => live.closeAll(),
+    retireLive: () => live.retire(),
 
     transcript: (cwd, sid) => readDshTranscript(localHome, cwd, sid),
   };

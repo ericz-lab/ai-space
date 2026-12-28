@@ -1,4 +1,4 @@
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
 import { json } from "../http.ts";
 import type { AgentView } from "../panel/view.ts";
@@ -37,7 +37,7 @@ export type Readiness = {
   state: ReadinessState;
   /**
    * Whether a message may go. False only when it is certain that nothing answers: what is not known,
-   * or may have come back since, never holds a person up.
+   * may have come back since, or was only worked out for an older peer, never holds a person up.
    */
   canSend: boolean;
   clis: ReadinessCli[];
@@ -116,11 +116,12 @@ export function readinessOfPeer(p: PeerReadinessSource): Readiness {
   const none = { machine: p.machine, clis, refused: p.readiness?.refused ?? refusedOf(p.assistant?.gateway) };
   if (p.stale) return { ...none, state: "unknown", canSend: true };
   if (p.readiness) return { ...p.readiness, machine: p.machine };
-  // An older peer: a choice it offers without a reason against it is one it can run.
+  // An older peer: a choice it offers without a reason against it is one it can run. That is worked out, not said by it
+  // (its "signed out" may be a CLI with a key of its own), so it is told and holds nothing.
   if (!p.inventory || !p.assistant?.modelOptions) return { ...none, state: "unknown", canSend: true };
   const parts: Part[] = [...p.assistant.modelOptions.map((o): Part => (o.unavailable ? "no" : "usable")), ...(p.assistant.gateway?.models ?? []).map((m): Part => (m.unavailable ? "refused" : "usable"))];
   const state = stateOf(parts, clis, p.assistant.gateway);
-  return { ...none, state, canSend: !HELD.has(state) };
+  return { ...none, state, canSend: true };
 }
 
 export type ReadinessOptions = {
@@ -132,7 +133,8 @@ export type ReadinessOptions = {
   recheck: () => Promise<void>;
   /** Have a peer look again and read its snapshot; false when there is no such peer. One that does not answer is left as it is known. */
   recheckPeer: (machine: string) => Promise<boolean>;
-  token: string;
+  /** The Space's manager only (auth/manager.ts). */
+  manager: ManagerGuard;
 };
 
 export function createReadinessRoutes(opts: ReadinessOptions) {
@@ -141,7 +143,8 @@ export function createReadinessRoutes(opts: ReadinessOptions) {
     "/api/model/readiness": {
       GET: answer,
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         const machine = (await bodyFields(req))?.machine;
         if (typeof machine !== "string" || !machine) await opts.recheck();
         else if (!(await opts.recheckPeer(machine))) return json({ ok: false, error: `no machine named ${machine}` }, 404);

@@ -102,6 +102,8 @@ export class RuntimeRegistry {
   private foundClaude: (() => string | undefined) | undefined;
   /** The gateway's own models' runtime, by the command it starts; each may still hold live conversations. */
   private readonly ofGateway = new Map<string, RuntimeAdapter>();
+  /** The runtimes of a configuration that was replaced: turns may still run on them. */
+  private readonly retired: RuntimeAdapter[] = [];
   private readonly deps: RegistryDeps;
   private byDefault: RuntimeAdapter | undefined;
 
@@ -115,9 +117,11 @@ export class RuntimeRegistry {
     return this.byDefault;
   }
 
-  /** Run another configuration in place of this one: of a workspace that had none (model/unchosen.ts). Live processes of the old one end. */
+  /** Run another configuration in place of this one: of a workspace that had none (model/unchosen.ts). A turn that runs goes on where it began; the gateway's own models' runtime does not change. */
   reset(config: RuntimesConfig): void {
-    void this.closeLive();
+    const old = [...this.byName.values(), ...this.machineAdapters.values()];
+    for (const r of old) r.retireLive?.();
+    this.retired.push(...old.filter((r) => r.closeLive));
     for (const m of [this.byName, this.specs, this.models, this.machines, this.machineAdapters, this.fallback]) m.clear();
     this.load(config);
   }
@@ -344,7 +348,7 @@ export class RuntimeRegistry {
 
   /** Close every runtime's live chat processes (service shutdown; docs/runtimes.md#live-chat). */
   closeLive(): Promise<void> {
-    const closing = [...this.byName.values(), ...this.machineAdapters.values(), ...this.ofGateway.values()].map((r) => r.closeLive?.());
+    const closing = [...this.byName.values(), ...this.machineAdapters.values(), ...this.ofGateway.values(), ...this.retired].map((r) => r.closeLive?.());
     return Promise.all(closing).then(() => {});
   }
 
