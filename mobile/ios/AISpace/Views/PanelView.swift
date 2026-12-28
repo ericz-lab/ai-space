@@ -47,7 +47,7 @@ struct PanelView: View {
                 Theme.ground.ignoresSafeArea()
                 WebContainer(session: session)
                     .opacity(session.state.isFailure ? 0 : 1)
-                WebFailure(session: session)
+                WebFailure(session: session, network: model.network)
                 if session.state == .connecting && session.currentURL == nil { ProgressView() }
             }
         }
@@ -76,6 +76,7 @@ struct SignInBar: View {
 /// What a page shows in place of its content when it could not be loaded.
 struct WebFailure: View {
     @ObservedObject var session: WebSession
+    @ObservedObject var network: NetworkWatch
 
     /// Pressed, the page starts over; it is also tried again by itself, which the mark beside it shows.
     private var retry: some View {
@@ -90,10 +91,21 @@ struct WebFailure: View {
 
     var body: some View {
         switch session.state {
+        case .unreachable where network.isOffline:
+            // Not the Space's fault, and nothing to do about there.
+            ContentUnavailableView {
+                Label("This device is offline", systemImage: "wifi.slash")
+            } description: {
+                Text("The page loads by itself once there is a network.")
+            } actions: {
+                retry
+            }
         case .unreachable(let reason):
             ContentUnavailableView {
-                Label("Cannot load this page", systemImage: "wifi.exclamationmark")
+                // The Space's own page, or one of an app or of another site.
+                Label(session.verifiesSpace ? "The Space does not answer" : "Cannot load this page", systemImage: "wifi.exclamationmark")
             } description: {
+                if session.verifiesSpace { Text("This device has a network. The Space, or the way to it, may be down or starting; it is tried again by itself.") }
                 Text(verbatim: reason)
             } actions: {
                 retry

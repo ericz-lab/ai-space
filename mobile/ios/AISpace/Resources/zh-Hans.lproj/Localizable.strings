@@ -352,6 +352,11 @@
 "the connection was lost, and the session has ended meanwhile" = "连接断开过，会话在这期间已经结束";
 "Connection lost. The shell keeps running; reconnecting…" = "连接断开，shell 仍在运行，正在重新连接…";
 "The Space does not answer." = "Space 没有应答。";
+"The Space does not answer" = "Space 没有应答";
+"This device is offline" = "这台设备没有网络";
+"The page loads by itself once there is a network." = "网络恢复后，页面会自动载入。";
+"This device has a network. The Space, or the way to it, may be down or starting; it is tried again by itself." = "这台设备有网络。Space 或通往它的线路可能停了，或正在启动；会自动重试。";
+"This takes longer than usual: the connection is slow, or the Space is busy." = "比平时慢：网络较慢，或 Space 正忙。";
 "Connection lost. Reconnecting…" = "连接断开，正在重新连接…";
 "%@ does not answer. This picture is not live." = "%@ 没有应答，这不是实时画面。";
 "Reconnect to %@" = "重新连接 %@";

@@ -15,8 +15,9 @@ struct ShellView: View {
         let failed = session.state.isFailure
         // A sign-in in front of the Space is a page like any other: it keeps clear of the bars and scrolls.
         let away = session.hasContent && !failed && !session.showsSpacePage
-        // An older Space has no page here; what it is asked for the first time is not shown before it answered.
-        let waiting = !failed && (!session.hasContent || (fronts.asking.contains(connection.id) && !away))
+        // An older Space has no page here; what it is asked for the first time is not shown before it answered,
+        // or has had time to.
+        let waiting = !failed && (!session.hasContent || (fronts.asking.contains(connection.id) && !away && !session.isSlow))
         VStack(spacing: 0) {
             if away {
                 HStack(spacing: 0) {
@@ -41,18 +42,14 @@ struct ShellView: View {
                     .ignoresSafeArea(edges: away ? .bottom : .all)
                     .opacity(failed ? 0 : 1)
                 if waiting {
-                    VStack(spacing: 14) {
-                        ConnectingMark()
-                        Text("Connecting…").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.ground.ignoresSafeArea())
-                    .accessibilityElement(children: .combine)
-                    .transition(.opacity)
+                    PageWaiting(session: session)
+                        .safeAreaInset(edge: .bottom) { if session.isSlow { spacesButton.padding(.bottom, 24) } }
+                        .background(Theme.ground.ignoresSafeArea())
+                        .transition(.opacity)
                 }
                 if failed {
                     // Another Space may answer where this one does not.
-                    WebFailure(session: session)
+                    WebFailure(session: session, network: model.network)
                         .safeAreaInset(edge: .bottom) { spacesButton.padding(.bottom, 24) }
                         .background(Theme.ground.ignoresSafeArea())
                 }
@@ -73,6 +70,24 @@ struct ShellView: View {
 
     private var spacesButton: some View {
         Button("Spaces") { model.showingSpaces = true }
+    }
+}
+
+/// What stands in for a page until it is there; after a while it says that this is not the usual.
+struct PageWaiting: View {
+    @ObservedObject var session: WebSession
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ConnectingMark()
+            Text("Connecting…").font(.subheadline).foregroundStyle(.secondary)
+            if session.isSlow {
+                Text("This takes longer than usual: the connection is slow, or the Space is busy.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 

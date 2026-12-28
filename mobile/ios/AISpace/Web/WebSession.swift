@@ -35,6 +35,10 @@ final class WebSession: NSObject, ObservableObject {
     @Published private(set) var unanswered = false
     private var asks = Backoff.check
     private var askAgain: Task<Void, Never>?
+    /// There is still no page after `slowAfter` seconds; the view says so instead of waiting on in silence.
+    @Published private(set) var isSlow = false
+    static let slowAfter: TimeInterval = 8
+    private var slowTimer: Task<Void, Never>?
     private var retries = Backoff.page
     private var retry: Task<Void, Never>?
     /// Counts the checks, so the answer to one of an earlier page is dropped.
@@ -42,6 +46,8 @@ final class WebSession: NSObject, ObservableObject {
     /// WebKit holds the shell's page. The address alone does not say it: it is already the next page's while
     /// that loads, and still the last one's when the page's process ended.
     private var holdsShell = false
+    /// The shell that arrives has drawn, and is being checked, before the last of what it loads is there.
+    private var drewEarly = false
 
     @Published private(set) var state: SpaceState = .connecting {
         didSet {
@@ -192,6 +198,12 @@ final class WebSession: NSObject, ObservableObject {
         if !quietly {
             state = .connecting
             hasContent = false
+            isSlow = false
+            slowTimer?.cancel()
+            slowTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.slowAfter))
+                if !Task.isCancelled { self?.isSlow = true }
+            }
         }
         // Asked for an address it is already at, WebKit would only move in the page it has.
         if showsShell { webView.reload(); return }
@@ -223,6 +235,7 @@ final class WebSession: NSObject, ObservableObject {
     func stop() {
         signInWatch?.cancel()
         retry?.cancel()
+        slowTimer?.cancel()
         forgetCheck()
         webView.stopLoading()
         isLoading = false
@@ -417,21 +430,45 @@ extension WebSession: WKNavigationDelegate {
         asks.reset()
         unanswered = false
         holdsShell = showsShell
+        drewEarly = false
         // A page came where the failure was.
         if state.isFailure {
             state = .connecting
             hasContent = false
         }
-        // The shell draws once its script has run, which is by the time the page is whole.
-        if showsSpacePage && !isShell { hasContent = true }
+        // The shell draws once its script has run; every other page has its own words already.
+        if showsShell { awaitShell() } else if showsSpacePage { hasContent = true }
         if showsShell, let place = pendingPlace, webView.url.flatMap({ ShellAddress.fragment(of: $0, space: space) }) == place { pendingPlace = nil }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
+        if drewEarly { return }
         hasContent = true
         check()
     }
+
+    /// The shell counts as there once it has drawn: one picture that hangs does not keep the page back.
+    private func awaitShell() {
+        let page = checks
+        webView.callAsyncJavaScript(Self.shellDrawn, in: nil, in: .defaultClient) { [weak self] result in
+            guard case .success = result, let self, page == self.checks else { return }
+            self.drewEarly = true
+            self.hasContent = true
+            self.check()
+        }
+    }
+
+    /// Resolves when the page's root (src/web/main.tsx) holds something, and that has been painted. A view that
+    /// is not on the screen paints nothing, hence the time limit.
+    private static let shellDrawn = """
+    const drawn = () => document.getElementById("root")?.firstElementChild;
+    if (!drawn()) await new Promise((done) => {
+      const o = new MutationObserver(() => { if (drawn()) { o.disconnect(); done(); } });
+      o.observe(document, { childList: true, subtree: true });
+    });
+    await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 300); });
+    """
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         fail(error)
@@ -439,7 +476,7 @@ extension WebSession: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         // Cut off while it arrived: half a page is none.
-        if state != .ready { holdsShell = false }
+        if !drewEarly { holdsShell = false }
         fail(error)
     }
 

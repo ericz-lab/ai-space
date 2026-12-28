@@ -39,18 +39,13 @@ struct AppPageView: View {
                 WebContainer(session: session)
                     .ignoresSafeArea(.container, edges: .bottom)
                     .opacity(session.state.isFailure ? 0 : 1)
-                WebFailure(session: session)
+                WebFailure(session: session, network: model.network)
                 if !session.hasContent, !session.state.isFailure {
                     // Reaching the app, through its access layer when it has one, draws nothing
                     // in the web view; the mark stands in until a page does.
-                    VStack(spacing: 14) {
-                        ConnectingMark()
-                        Text("Connecting…").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.ground.ignoresSafeArea())
-                    .accessibilityElement(children: .combine)
-                    .transition(.opacity)
+                    PageWaiting(session: session)
+                        .background(Theme.ground.ignoresSafeArea())
+                        .transition(.opacity)
                 }
             }
         }
