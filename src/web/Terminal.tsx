@@ -11,6 +11,7 @@ import TerminalKeyRow from "./TerminalKeyRow.tsx";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
+import { offlineLast } from "./offline-last.ts";
 import { Passphrases } from "./terminal-pass.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "./terminal-keys.ts";
 
@@ -342,7 +343,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
 
   const label = (m: Machine) => (m.peer ? m.name : t("term.thisMachine", { name: m.name }));
   const current = tabs.find((x) => x.key === cur);
-  const machines = status?.machines ?? [];
+  const machines = offlineLast(status?.machines ?? [], (m) => m.health === "ok");
   const localOff = status && !status.enabled && machines.every((m) => !m.enabled);
 
   return (

@@ -55,14 +55,19 @@ export type TurnOptions = {
   held?: boolean;
   /** Why the run started, when the person did not start it (a delegation's result). */
   trigger?: RunTrigger;
+  /** No turn: only its process is started, for the message the person is writing (the `warm` route). */
+  warm?: boolean;
 };
 
 /** Where the options sit on the request (tests read them there too). */
-const KEYS = { delegation: "spaceDelegation", noRunToken: "spaceNoRunToken", trigger: "spaceTrigger", held: "spaceHeld" } as const;
+const KEYS = { delegation: "spaceDelegation", noRunToken: "spaceNoRunToken", trigger: "spaceTrigger", held: "spaceHeld", warm: "spaceWarm" } as const;
 const TRIGGERS: readonly RunTrigger[] = ["user", "background", "delegation"];
 
 /** The chat route for a service of ai-space whose turns are all `held`. */
 export const heldChat = (chat: Handler): Handler => (req, server) => chat(Object.assign(req, { [KEYS.held]: true }), server);
+
+/** The chat route asked for the process of a turn alone. */
+export const warmChat = (chat: Handler): Handler => (req, server) => chat(Object.assign(req, { [KEYS.warm]: true }), server);
 
 /** The options a caller in process set on `req`; none on a request from outside. */
 export function turnOptions(req: Request): TurnOptions {
@@ -73,6 +78,7 @@ export function turnOptions(req: Request): TurnOptions {
     ...(Reflect.get(req, KEYS.noRunToken) === true ? { noRunToken: true } : {}),
     ...(Reflect.get(req, KEYS.held) === true ? { held: true } : {}),
     ...(trigger ? { trigger } : {}),
+    ...(Reflect.get(req, KEYS.warm) === true ? { warm: true } : {}),
   };
 }
 

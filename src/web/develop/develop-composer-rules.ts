@@ -1,3 +1,4 @@
+import type { ChatCommand } from "../../space/runtimes/types.ts";
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
 import type { ChatImage } from "../chat-images.ts";
 import type { SessionKey, SessionView, Turn } from "./develop-api.ts";
@@ -113,6 +114,25 @@ export const removeItem = <T>(list: T[], i: number): T[] => list.filter((_, j) =
 export function editItem<T extends { message: string; images: unknown[] }>(list: T[], i: number, message: string): T[] {
   if (!message.trim() && !list[i]?.images.length) return removeItem(list, i);
   return list.map((x, j) => (j === i ? { ...x, message } : x));
+}
+
+/**
+ * What a message asks of the runtime instead of saying something (docs/develop.md#compact): `/compact`, and what the
+ * summary should keep after it. Such a message is never put into a running turn or together with another.
+ */
+export const commandOf = (message: string): ChatCommand | null => (/^\s*\/compact(\s|$)/i.test(message) ? "compact" : null);
+
+/** The question of `/btw …` or `/side …` (docs/develop.md#side-questions), "" when there is none yet; null for any other message. */
+export function asideOf(message: string): string | null {
+  const m = /^\s*\/(?:btw|side)(?:\s+([\s\S]*))?$/i.exec(message);
+  return m ? (m[1] ?? "").trim() : null;
+}
+
+/** What of a queue goes as the next turn, and what waits for that one to end: a command goes alone, messages up to it together. */
+export function nextOfQueue(queue: Turn[]): { turn: Turn; rest: Turn[] } {
+  const at = queue.findIndex((x) => commandOf(x.message));
+  const n = at === 0 ? 1 : at < 0 ? queue.length : at;
+  return { turn: joinTurns(queue.slice(0, n)), rest: queue.slice(n) };
 }
 
 /** The queued messages as the one turn they go as: the words joined, four pictures at most. */

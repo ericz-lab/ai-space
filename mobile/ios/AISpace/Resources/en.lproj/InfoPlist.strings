@@ -1,1 +1,2 @@
 /* English is in Info.plist itself. */
+"NSLocalNetworkUsageDescription" = "Show a machine on the same network straight from it, without the way through the Space.";

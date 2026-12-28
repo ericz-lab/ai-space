@@ -62,4 +62,12 @@ describe("space pages", () => {
     expect((await runCli(["pages", "import", "decree"], () => {}, { env })).code).toBe(EXIT.usage);
     expect((await runCli(["pages", "versions", "Bad_Name"], () => {}, { env })).code).toBe(EXIT.usage);
   });
+
+  test("import whiteboard needs --from; prints each board, what it left out and what it skipped", async () => {
+    const report = { source: "/copy/main.db", dryRun: false, boards: [{ id: "b1", title: "Plan", name: "plan", shapes: 4, state: "new", url: "http://127.0.0.1:8703/p/plan/", left: ["image s9"] }], skipped: [{ item: "board b2", reason: "it is empty" }] };
+    const r = await runCli(["pages", "import", "whiteboard", "--from", "/copy/main.db"], (t) => t.scripted.reply({ status: 200, body: { ok: true, report } }), { env });
+    expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/pages/import", body: { app: "whiteboard", from: "/copy/main.db", dryRun: false } });
+    expect(r.out).toEqual(["boards from /copy/main.db:", "  new      plan  Plan, 4 shapes  http://127.0.0.1:8703/p/plan/", "           left out: image s9", "  skipped: 1", "    board b2: it is empty"]);
+    expect((await runCli(["pages", "import", "whiteboard"], () => {}, { env })).code).toBe(EXIT.usage);
+  });
 });

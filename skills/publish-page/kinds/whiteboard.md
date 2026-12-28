@@ -88,6 +88,26 @@ Connectors can be written anywhere in `items` (inside a frame or at the top leve
 right-angle routes, best for flowcharts; an elbow running back to the left (a loop) goes around
 underneath. Keep labels to a word or two.
 
+## Boards placed by hand
+
+People edit a board in W-Pages itself: they draw, move, write and connect, and it saves as they go.
+A board changed that way has `"canvas": true` at its top: nothing is laid out any more, every item has its
+`x`, `y`, `w` and `h`, and the order in `items` is the drawing order (the last one is on top). When you
+edit such a board, export it first (`space pages export <name>`: your own copy lacks the hand edits),
+give new items places of their own in a free spot, and leave the others where they are. For a new
+board leave `canvas` out and let the layout place things.
+
+Any item also takes `rotation` (degrees), `opacity` (10 to 99), `locked`, `group` (items with the
+same name move together) and `px` (font size), and
+
+- `shape` has more kinds: `triangle`, `pentagon`, `hexagon`, `octagon`, `star`, `rhombus`,
+  `rhombus-left`, `trapezoid`, `arrow-right`, `arrow-left`, `arrow-up`, `arrow-down`, `cloud`, `heart`,
+  `x-box`, `check-box`; and `fill` (`none`, `paper`, `tint`, `hatch`, `solid`, in the `stroke` ink);
+- lines take `dash` (`solid`, `dashed`, `dotted`, `draw`: as if drawn by hand) and, on shapes and
+  connectors, `line` (the width);
+- `image` takes `crop` (`[left, top, right, bottom]`, fractions of the picture), `stroke` takes
+  `straight` and `highlight`; a `frame` takes `heading: "above"` and `clip`.
+
 ## Publishing and editing
 
 ```bash

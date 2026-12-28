@@ -32,7 +32,7 @@ describe("the sidebar's reads", () => {
     const store = new DevelopStore(db);
     status = new DevelopStatus({ store, status: new DevelopStatusStore(db), runs, ledger: () => {}, budget: () => undefined, price: () => undefined, notify: async () => {}, title: async () => undefined });
     develop = new DevelopService({ store, runs, hooks: status, worktrees: { add: async () => Promise.reject(new Error("no worktrees here")), get: () => undefined, restore: async () => Promise.reject(new Error("no")) } });
-    const runtimes = () => ({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true }, codex: { kind: "codex", plan: true, effort: false, steer: true, fork: true } });
+    const runtimes = () => ({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, codex: { kind: "codex", plan: true, effort: false, steer: true, fork: true, compact: true, aside: true } });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDevelopRoutes({ service: develop, status, runtimes, search: async () => index, heartbeatMs: 50 }) });
     base = `http://127.0.0.1:${server.port}`;
   });

@@ -20,7 +20,7 @@ export const levelOfMode = (mode: string | undefined): Level => LEVEL_OF_MODE.ge
 export const modeOfLevel = (level: Level): string | undefined => [...LEVEL_OF_MODE].find(([, l]) => l === level)?.[0];
 
 /** One conversation's token and the turn it stands for now (the last one, once that ended). */
-type Conversation = { token: string; agent: string; sessions: Set<string>; turn: Omit<RunCaller, "agent"> | null };
+type Conversation = { token: string; agent: string; sessions: Set<string>; turn: Omit<RunCaller, "agent"> | null; /** Made for a process opened before the turn (`warm`); no turn has it yet. */ warm?: true };
 
 /** A turn's token: `bind` once its run exists, `session` whenever the runtime names the conversation, `drop` when the turn did not start. */
 export type MintedToken = { token: string; bind: (runId: string) => void; session: (sid: string) => void; drop: () => void };
@@ -46,13 +46,40 @@ export class RunTokens {
   }
 
   /**
+   * The token of a process opened before its turn (docs/runtimes.md#a-process-before-the-turn), which carries it in its
+   * environment: the conversation's (`session`), or the one `agent`'s next new conversation gets. It opens nothing until
+   * that turn runs, and stands for that turn's level alone.
+   */
+  warm(agent: string, session?: string): MintedToken {
+    const none = () => {};
+    return { token: this.kept(agent, session).token, bind: none, session: none, drop: none };
+  }
+
+  private kept(agent: string, session?: string): Conversation {
+    const known = session ? this.bySession.get(keyOf(agent, session)) : this.spare(agent);
+    if (known) return known;
+    const c: Conversation = { token: newToken(), agent, sessions: new Set(session ? [session] : []), turn: null, warm: true };
+    this.byToken.set(c.token, c);
+    if (session) this.bySession.set(keyOf(agent, session), c);
+    this.evict();
+    return c;
+  }
+
+  /** The token made for `agent`'s next new conversation. */
+  private spare(agent: string): Conversation | undefined {
+    for (const c of this.byToken.values()) if (c.warm && c.agent === agent && !c.sessions.size) return c;
+    return undefined;
+  }
+
+  /**
    * The token for a turn of `agent`: its conversation's (`session`, left out for a new one and for a
    * fork), or a new one. Nothing about the conversation changes until `bind`, so a turn that is
    * refused leaves the running one's rights as they are.
    */
   mint(agent: string, turn: { session?: string; delegation?: number; level: Level }): MintedToken {
-    const known = turn.session ? this.bySession.get(keyOf(agent, turn.session)) : undefined;
-    const c: Conversation = known ?? { token: `${RUN_TOKEN_PREFIX}${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`, agent, sessions: new Set(), turn: null };
+    const known = turn.session ? this.bySession.get(keyOf(agent, turn.session)) : turn.delegation === undefined ? this.spare(agent) : undefined;
+    const c: Conversation = known ?? { token: newToken(), agent, sessions: new Set(), turn: null };
+    delete c.warm;
     // Last in the map: the newest used.
     this.byToken.delete(c.token);
     this.byToken.set(c.token, c);
@@ -106,10 +133,11 @@ export class RunTokens {
   private evict(): void {
     for (const c of this.byToken.values()) {
       if (this.byToken.size <= MAX_CONVERSATIONS) return;
-      // One without a turn yet is being started.
-      if (c.turn && !this.running(c)) this.forget(c);
+      // One without a turn yet is being started, unless it is only kept ready.
+      if (c.turn ? !this.running(c) : c.warm) this.forget(c);
     }
   }
 }
 
+const newToken = () => `${RUN_TOKEN_PREFIX}${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`;
 const keyOf = (agent: string, session: string) => `${agent}\n${session}`;

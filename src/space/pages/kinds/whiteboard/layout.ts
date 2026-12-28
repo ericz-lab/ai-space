@@ -4,25 +4,33 @@
  * (grid, row, column, or flow: a layered graph by the connectors between their items), and the
  * route of every connector. Pure: the server's SVG export and both viewers draw from its result.
  */
-import { type Align, type Board, type Connector, type Direction, type End, type Fill, type Ink, type Item, type Layout, type ShapeKind, SIZES, walk } from "./format.ts";
+import {
+  type Align, type Board, type Connector, type Dash, type Direction, type End, type Fill, type Ink, type Item, type Layout, type Look, type ShapeFill, type ShapeKind, SIZES, walk,
+} from "./format.ts";
+import { mirror, outline, rayOut, turn } from "./outline.ts";
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type Pt = [number, number];
 
-type Base = { id: string; x: number; y: number; w: number; h: number; /** The nearest frame around it. */ frame?: string };
-export type PNote = Base & { type: "note"; text: string; lines: string[]; color: Fill; px: number };
+type Base = Omit<Look, "px"> & {
+  id: string; x: number; y: number; w: number; h: number;
+  /** The nearest frame around it. */
+  frame?: string;
+  rotation?: number; flipX?: true; flipY?: true;
+};
+export type PNote = Base & { type: "note"; text: string; lines: string[]; color: Fill; px: number; center?: true };
 export type PText = Base & { type: "text"; text: string; lines: string[]; color: Ink; px: number; align: Align; bold: boolean };
-export type PShape = Base & { type: "shape"; shape: ShapeKind; text: string; lines: string[]; color?: Fill; stroke?: Ink; px: number };
-export type PFrame = Base & { type: "frame" | "group"; title: string; color?: Fill; count: number };
-export type PImage = Base & { type: "image"; file: string; alt: string };
-export type PStroke = Base & { type: "stroke"; points: Pt[]; color: Ink; width: number };
+export type PShape = Base & { type: "shape"; shape: ShapeKind; text: string; lines: string[]; color?: Fill; stroke?: Ink; px: number; fill?: ShapeFill; line?: number; dash?: Dash };
+export type PFrame = Base & { type: "frame" | "group"; title: string; color?: Fill; count: number; heading?: "above"; clip?: true };
+export type PImage = Base & { type: "image"; file: string; alt: string; crop?: [number, number, number, number] };
+export type PStroke = Base & { type: "stroke"; points: Pt[]; color: Ink; width: number; dash?: Dash; straight?: true; highlight?: true };
 export type PConnector = Base & {
   type: "connector"; points: Pt[]; label: string; labelAt: Pt; labelLines: string[]; from: string | null; to: string | null;
-  arrow: Connector["arrow"]; dashed: boolean; color: Ink;
+  arrow: Connector["arrow"]; dashed: boolean; color: Ink; px: number; line?: number; dash?: Dash; route: Connector["route"];
 };
 export type PItem = PNote | PText | PShape | PFrame | PImage | PStroke | PConnector;
-/** A laid-out board: every item with its box on the board, in drawing order (back to front). */
-export type Placed = { title: string; items: PItem[]; bounds: Box };
+/** A laid-out board: every item with its box on the board, in drawing order (back to front). `canvas`: placed by hand (format.ts). */
+export type Placed = { title: string; items: PItem[]; bounds: Box; canvas?: true };
 
 export const LINE = 1.35;
 export const NOTE = { w: 200, h: 200, pad: 18 };
@@ -31,9 +39,10 @@ export const GROUP_GAP = 48;
 export const BOARD_GAP = 80;
 export const ROW_WRAP = 3600;
 export const FLOW = { layer: 96, label: 64, node: 40 };
-const SHAPE_SIZE: Record<ShapeKind, [number, number]> = { rect: [200, 96], rounded: [200, 96], pill: [200, 80], ellipse: [200, 110], diamond: [200, 130] };
+const BOX_SIZE: [number, number] = [200, 96];
+const SHAPE_SIZE: Partial<Record<ShapeKind, [number, number]>> = { rect: [200, 96], rounded: [200, 96], pill: [200, 80], ellipse: [200, 110], diamond: [200, 130], triangle: [200, 170], pentagon: [180, 170], hexagon: [200, 130], octagon: [170, 170], star: [200, 190], cloud: [220, 140], heart: [190, 170], "x-box": [120, 120], "check-box": [120, 120] };
 /** How much of a shape's width and height holds its words. */
-const SHAPE_INNER: Record<ShapeKind, [number, number]> = { rect: [1, 1], rounded: [1, 1], pill: [0.86, 1], ellipse: [0.74, 0.72], diamond: [0.56, 0.56] };
+const SHAPE_INNER: Partial<Record<ShapeKind, [number, number]>> = { rect: [1, 1], rounded: [1, 1], pill: [0.86, 1], ellipse: [0.74, 0.72], diamond: [0.56, 0.56], triangle: [0.5, 0.5], pentagon: [0.76, 0.7], hexagon: [0.8, 1], octagon: [0.86, 0.86], star: [0.46, 0.42], rhombus: [0.7, 1], "rhombus-left": [0.7, 1], trapezoid: [0.7, 1], cloud: [0.74, 0.68], heart: [0.7, 0.55] };
 const LABEL_PX = 14;
 
 // ---------------------------------------------------------------- measuring text without a DOM
@@ -100,34 +109,39 @@ export function wrap(text: string, px: number, max: number, bold = false): strin
 
 type Sized = { item: Item; w: number; h: number; rx?: number; ry?: number; kids?: Sized[]; lines?: string[] };
 
-function shapeSize(it: Item & { type: "shape" }): { w: number; h: number; lines: string[] } {
-  const [dw, dh] = SHAPE_SIZE[it.shape];
-  const [fw, fh] = SHAPE_INNER[it.shape];
-  const px = SIZES[it.size];
+/** An item's font size: its own `px`, else its named size. */
+const fontPx = (it: { px?: number; size: keyof typeof SIZES }) => it.px ?? SIZES[it.size];
+/** A size given on a board placed by hand is kept; elsewhere an item grows to fit its words. */
+const tall = (given: number | undefined, need: number, exact: boolean) => (exact && given ? given : Math.max(given ?? 0, need));
+
+function shapeSize(it: Item & { type: "shape" }, exact: boolean): { w: number; h: number; lines: string[] } {
+  const [dw, dh] = SHAPE_SIZE[it.shape] ?? BOX_SIZE;
+  const [fw, fh] = SHAPE_INNER[it.shape] ?? [1, 1];
+  const px = fontPx(it);
   // Without a width: wide enough for its longest word and for its words in about three lines.
   const words = it.text.split(/\s+/).map((x) => textWidth(x, px));
   const w = it.w ?? Math.round(Math.max(dw, Math.min(440, Math.max(...words, 0, textWidth(it.text, px) / 3) + 34) / fw));
-  const lines = it.text ? wrap(it.text, px, w * fw - 28) : [];
+  const lines = it.text ? wrap(it.text, px, Math.max(px, w * fw - (exact ? 12 : 28))) : [];
   const need = (lines.length * px * LINE) / fh + 24;
-  return { w, h: Math.max(it.h ?? dh, Math.ceil(need)), lines };
+  return { w, h: exact && it.h ? it.h : Math.max(it.h ?? dh, Math.ceil(need)), lines };
 }
 
-function leafSize(it: Item, imageSize: (file: string) => { w: number; h: number } | null): Sized {
+function leafSize(it: Item, imageSize: (file: string) => { w: number; h: number } | null, exact: boolean): Sized {
   switch (it.type) {
     case "note": {
-      const px = SIZES[it.size];
+      const px = fontPx(it);
       const w = it.w ?? NOTE.w;
-      const lines = wrap(it.text, px, w - NOTE.pad * 2);
-      return { item: it, w, h: Math.max(it.h ?? NOTE.h, Math.ceil(lines.length * px * LINE + NOTE.pad * 2)), lines };
+      const lines = wrap(it.text, px, Math.max(px, w - NOTE.pad * 2));
+      return { item: it, w, h: tall(it.h ?? (exact ? undefined : NOTE.h), Math.max(it.h ? 0 : NOTE.h, Math.ceil(lines.length * px * LINE + NOTE.pad * 2)), exact), lines };
     }
     case "text": {
-      const px = SIZES[it.size];
+      const px = fontPx(it);
       const lines = it.w ? wrap(it.text, px, it.w, it.bold) : wrap(it.text, px, Math.max(560, px * 22), it.bold);
       const w = it.w ?? Math.ceil(Math.max(8, ...lines.map((l) => textWidth(l, px, it.bold))) + 2);
-      return { item: it, w, h: Math.max(it.h ?? 0, Math.ceil(lines.length * px * LINE)), lines };
+      return { item: it, w, h: tall(it.h, Math.ceil(lines.length * px * LINE), exact), lines };
     }
     case "shape":
-      return { item: it, ...shapeSize(it) };
+      return { item: it, ...shapeSize(it, exact) };
     case "image": {
       const nat = imageSize(it.file);
       let w = it.w;
@@ -152,11 +166,11 @@ function leafSize(it: Item, imageSize: (file: string) => { w: number; h: number 
   }
 }
 
-type Ctx = { imageSize: (file: string) => { w: number; h: number } | null; connectors: Connector[]; parent: Map<string, string> };
+type Ctx = { imageSize: (file: string) => { w: number; h: number } | null; connectors: Connector[]; parent: Map<string, string>; exact: boolean };
 type Opts = { layout: Layout; columns?: number; direction: Direction; gap: number; origin: Pt; width?: number };
 
 function sizeItem(it: Item, ctx: Ctx): Sized {
-  if (it.type !== "frame" && it.type !== "group") return leafSize(it, ctx.imageSize);
+  if (it.type !== "frame" && it.type !== "group") return leafSize(it, ctx.imageSize, ctx.exact);
   const frame = it.type === "frame";
   const kids = it.items.filter((k) => k.type !== "connector").map((k) => sizeItem(k, ctx));
   const pad = frame ? FRAME.pad : 0;
@@ -169,6 +183,7 @@ function sizeItem(it: Item, ctx: Ctx): Sized {
     origin: [pad, top],
     ...(it.w ? { width: it.w - pad * 2 } : {}),
   }, ctx);
+  if (it.w && it.h && (it.clip || ctx.exact)) return { item: it, w: it.w, h: it.h, kids };
   const titleW = frame && it.title ? textWidth(it.title, 20, true) + pad * 2 : 0;
   const w = Math.max(it.w ?? 0, box ? box.x + box.w + pad : 0, titleW, frame ? 160 : 8);
   const h = Math.max(it.h ?? 0, box ? box.y + box.h + pad : 0, frame ? top + 80 : 8);
@@ -369,36 +384,43 @@ function flow(nodes: Sized[], container: string, o: Opts, x0: number, y0: number
 
 // ---------------------------------------------------------------- absolute places and connectors
 
+/** The named fields that are set. */
+function given<T extends object, K extends keyof T>(o: T, keys: readonly K[]): Pick<T, K> {
+  const out = {} as Pick<T, K>;
+  for (const k of keys) if (o[k] !== undefined) out[k] = o[k];
+  return out;
+}
+const looks = (it: Look) => given(it, ["opacity", "locked", "group"]);
+
 function emit(s: Sized, x: number, y: number, frame: string | undefined, out: PItem[], boxes: Map<string, PItem>) {
   const it = s.item;
-  const base = { id: it.id, x, y, w: s.w, h: s.h, ...(frame ? { frame } : {}) };
+  if (it.type === "connector") return;
+  const base = { id: it.id, x, y, w: s.w, h: s.h, ...(frame ? { frame } : {}), ...looks(it), ...given(it, ["rotation", "flipX", "flipY"]) };
   let p: PItem;
   switch (it.type) {
     case "note":
-      p = { ...base, type: "note", text: it.text, lines: s.lines!, color: it.color, px: SIZES[it.size] };
+      p = { ...base, type: "note", text: it.text, lines: s.lines!, color: it.color, px: fontPx(it), ...given(it, ["center"]) };
       break;
     case "text":
-      p = { ...base, type: "text", text: it.text, lines: s.lines!, color: it.color, px: SIZES[it.size], align: it.align, bold: it.bold };
+      p = { ...base, type: "text", text: it.text, lines: s.lines!, color: it.color, px: fontPx(it), align: it.align, bold: it.bold };
       break;
     case "shape":
-      p = { ...base, type: "shape", shape: it.shape, text: it.text, lines: s.lines!, px: SIZES[it.size], ...(it.color ? { color: it.color } : {}), ...(it.stroke ? { stroke: it.stroke } : {}) };
+      p = { ...base, type: "shape", shape: it.shape, text: it.text, lines: s.lines!, px: fontPx(it), ...given(it, ["color", "stroke", "fill", "line", "dash"]) };
       break;
     case "image":
-      p = { ...base, type: "image", file: it.file, alt: it.alt };
+      p = { ...base, type: "image", file: it.file, alt: it.alt, ...given(it, ["crop"]) };
       break;
     case "stroke": {
       const pad = it.width / 2;
       const mx = Math.min(...it.points.map((q) => q[0]));
       const my = Math.min(...it.points.map((q) => q[1]));
-      p = { ...base, type: "stroke", color: it.color, width: it.width, points: it.points.map(([a, b]) => [x + a - mx + pad, y + b - my + pad] as Pt) };
+      p = { ...base, type: "stroke", color: it.color, width: it.width, ...given(it, ["dash", "straight", "highlight"]), points: it.points.map(([a, b]) => [x + a - mx + pad, y + b - my + pad] as Pt) };
       break;
     }
     case "frame":
     case "group":
-      p = { ...base, type: it.type, title: it.title, count: [...walk(it.items)].filter((k) => k.type !== "group" && k.type !== "connector").length, ...(it.color ? { color: it.color } : {}) };
+      p = { ...base, type: it.type, title: it.title, count: [...walk(it.items)].filter((k) => k.type !== "group" && k.type !== "connector").length, ...given(it, ["color", "heading", "clip"]) };
       break;
-    default:
-      return;
   }
   out.push(p);
   boxes.set(it.id, p);
@@ -408,8 +430,15 @@ function emit(s: Sized, x: number, y: number, frame: string | undefined, out: PI
 
 const center = (b: Box): Pt => [b.x + b.w / 2, b.y + b.h / 2];
 
+/** A placed item's outline as drawn: its shape's, else its box, with its flips and rotation. */
+export function outlineOf(p: PItem): Pt[] {
+  const pts = mirror(outline(p.type === "shape" ? p.shape : "rect", p), p, p.flipX, p.flipY);
+  return p.rotation ? pts.map((q) => turn(q, center(p), p.rotation!)) : pts;
+}
+
 /** Where a ray from the middle of `b` in direction (ux, uy) leaves it, for its shape. */
-function clip(b: Box, shape: string, ux: number, uy: number, gap: number): Pt {
+function clip(b: PItem, ux: number, uy: number, gap: number): Pt {
+  const shape = b.type === "shape" ? b.shape : "rect";
   const [cx, cy] = center(b);
   const a = b.w / 2;
   const h = b.h / 2;
@@ -417,18 +446,15 @@ function clip(b: Box, shape: string, ux: number, uy: number, gap: number): Pt {
   const dx = ux / len;
   const dy = uy / len;
   let t: number;
-  if (shape === "ellipse") t = 1 / Math.sqrt((dx / a) ** 2 + (dy / h) ** 2);
+  if (b.rotation || !["rect", "rounded", "pill", "ellipse", "diamond"].includes(shape)) t = rayOut(outlineOf(b), [cx, cy], dx, dy);
+  else if (shape === "ellipse") t = 1 / Math.sqrt((dx / a) ** 2 + (dy / h) ** 2);
   else if (shape === "diamond") t = 1 / (Math.abs(dx) / a + Math.abs(dy) / h);
   else t = Math.min(Math.abs(dx) > 1e-9 ? a / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-9 ? h / Math.abs(dy) : Infinity);
   return [cx + dx * (t + gap), cy + dy * (t + gap)];
 }
 
-function route(c: Connector, boxes: Map<string, PItem>): Pt[] {
-  const endBox = (e: End): { box: Box; shape: string } | Pt => {
-    if ("x" in e) return [e.x, e.y];
-    const p = boxes.get(e.id)!;
-    return { box: p, shape: p.type === "shape" ? p.shape : "rect" };
-  };
+export function route(c: Pick<Connector, "from" | "to" | "route">, boxes: ReadonlyMap<string, PItem>): Pt[] {
+  const endBox = (e: End): { box: PItem } | Pt => ("x" in e ? [e.x, e.y] : { box: boxes.get(e.id)! });
   const A = endBox(c.from);
   const B = endBox(c.to);
   const boxOf = (e: typeof A): Box => (Array.isArray(e) ? { x: e[0], y: e[1], w: 0, h: 0 } : e.box);
@@ -462,8 +488,8 @@ function route(c: Connector, boxes: Map<string, PItem>): Pt[] {
   }
   const [ax, ay] = center(a);
   const [bx, by] = center(b);
-  const s: Pt = Array.isArray(A) ? A : clip(A.box, A.shape, bx - ax, by - ay, GAP);
-  const e: Pt = Array.isArray(B) ? B : clip(B.box, B.shape, ax - bx, ay - by, GAP);
+  const s: Pt = Array.isArray(A) ? A : clip(A.box, bx - ax, by - ay, GAP);
+  const e: Pt = Array.isArray(B) ? B : clip(B.box, ax - bx, ay - by, GAP);
   return [s, e];
 }
 
@@ -495,39 +521,88 @@ export function place(board: Board, imageSize: (file: string) => { w: number; h:
     }
   };
   index(board.items, "");
-  const ctx: Ctx = { imageSize, connectors, parent };
+  const ctx: Ctx = { imageSize, connectors, parent, exact: board.canvas === true };
   const kids = board.items.filter((k) => k.type !== "connector").map((k) => sizeItem(k, ctx));
   arrange(kids, "", { layout: board.layout, ...(board.columns ? { columns: board.columns } : {}), direction: board.direction, gap: board.gap ?? BOARD_GAP, origin: [0, 0] }, ctx);
   const raw: PItem[] = [];
   const boxes = new Map<string, PItem>();
   for (const k of kids) emit(k, k.rx!, k.ry!, undefined, raw, boxes);
-  const lines: PConnector[] = connectors.map((c) => {
-    const points = route(c, boxes).map(([x, y]) => [Math.round(x), Math.round(y)] as Pt);
-    const labelLines = c.label ? wrap(c.label, LABEL_PX, 180) : [];
-    const labelAt = midpoint(points);
-    const xs = points.map((p) => p[0]);
-    const ys = points.map((p) => p[1]);
-    const lw = Math.max(0, ...labelLines.map((l) => textWidth(l, LABEL_PX))) / 2 + 8;
-    const lh = (labelLines.length * LABEL_PX * LINE) / 2 + 4;
-    const x = Math.min(...xs, labelLines.length ? labelAt[0] - lw : Infinity);
-    const y = Math.min(...ys, labelLines.length ? labelAt[1] - lh : Infinity);
-    const x2 = Math.max(...xs, labelLines.length ? labelAt[0] + lw : -Infinity);
-    const y2 = Math.max(...ys, labelLines.length ? labelAt[1] + lh : -Infinity);
-    const fromId = "id" in c.from ? c.from.id : null;
-    const frame = fromId ? boxes.get(fromId)?.frame : undefined;
-    return {
-      id: c.id, type: "connector", x, y, w: Math.max(1, x2 - x), h: Math.max(1, y2 - y), ...(frame ? { frame } : {}),
-      points, label: c.label, labelAt: [Math.round(labelAt[0]), Math.round(labelAt[1])], labelLines,
-      from: fromId, to: "id" in c.to ? c.to.id : null, arrow: c.arrow, dashed: c.dashed, color: c.color,
-    };
-  });
+  const lines = connectors.map((c) => placeConnector(c, boxes));
   // Back to front: frames and groups (outer first), pictures and pen strokes, connectors, then notes, shapes and text.
   const rank = (p: PItem) => (p.type === "frame" || p.type === "group" ? 0 : p.type === "image" || p.type === "stroke" ? 1 : 3);
-  const items = [...raw.filter((p) => rank(p) === 0), ...raw.filter((p) => rank(p) === 1), ...lines, ...raw.filter((p) => rank(p) === 3)];
-  const x = Math.min(...items.map((p) => p.x));
-  const y = Math.min(...items.map((p) => p.y));
-  const bounds = items.length
-    ? { x, y, w: Math.max(...items.map((p) => p.x + p.w)) - x, h: Math.max(...items.map((p) => p.y + p.h)) - y }
-    : { x: 0, y: 0, w: 1, h: 1 };
-  return { title: board.title, items, bounds };
+  let items = [...raw.filter((p) => rank(p) === 0), ...raw.filter((p) => rank(p) === 1), ...lines, ...raw.filter((p) => rank(p) === 3)];
+  if (board.canvas) {
+    // Placed by hand: the order of the list is the order of drawing.
+    const byId = new Map(items.map((p) => [p.id, p]));
+    items = [...walk(board.items)].map((it) => byId.get(it.id)!);
+    // A connector belongs to the frame it is written in, not to the one its first end is in.
+    for (const l of lines) {
+      let up = parent.get(l.id);
+      while (up && boxes.get(up)?.type !== "frame") up = parent.get(up);
+      if (up) l.frame = up;
+      else delete l.frame;
+    }
+  }
+  return { title: board.title, items, bounds: boundsOf(items) ?? { x: 0, y: 0, w: 1, h: 1 }, ...(board.canvas ? { canvas: true as const } : {}) };
+}
+
+/**
+ * An item placed by hand, its words wrapped again after they, their size or its width changed. A
+ * text is as wide as its longest line unless `keepWidth`, and always as high as its lines.
+ */
+export function rewrap<T extends PItem>(p: T, keepWidth = true): T {
+  if (p.type === "text") {
+    const lines = keepWidth ? wrap(p.text, p.px, p.w, p.bold) : p.text.split("\n");
+    const w = keepWidth ? p.w : Math.ceil(Math.max(8, ...lines.map((l) => textWidth(l, p.px, p.bold))) + 2);
+    return { ...p, lines, w, h: Math.ceil(lines.length * p.px * LINE) };
+  }
+  if (p.type === "note") return { ...p, lines: wrap(p.text, p.px, Math.max(p.px, p.w - NOTE.pad * 2)) };
+  if (p.type === "shape") return { ...p, lines: p.text ? wrap(p.text, p.px, Math.max(p.px, p.w * (SHAPE_INNER[p.shape] ?? [1, 1])[0] - 12)) : [] };
+  return p;
+}
+
+/** The box around an item as drawn: a turned one takes more room than its own box. */
+export function drawnBox(p: PItem): Box {
+  if (!p.rotation) return p;
+  const c = center(p);
+  const pts = ([[p.x, p.y], [p.x + p.w, p.y], [p.x + p.w, p.y + p.h], [p.x, p.y + p.h]] as Pt[]).map((q) => turn(q, c, p.rotation!));
+  const x = Math.min(...pts.map((q) => q[0]));
+  const y = Math.min(...pts.map((q) => q[1]));
+  return { x, y, w: Math.max(...pts.map((q) => q[0])) - x, h: Math.max(...pts.map((q) => q[1])) - y };
+}
+
+/** The box around several items as drawn; null for none. */
+export function boundsOf(items: Iterable<PItem>): Box | null {
+  let [x, y, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of items) {
+    const b = drawnBox(p);
+    x = Math.min(x, b.x);
+    y = Math.min(y, b.y);
+    x2 = Math.max(x2, b.x + b.w);
+    y2 = Math.max(y2, b.y + b.h);
+  }
+  return x === Infinity ? null : { x, y, w: x2 - x, h: y2 - y };
+}
+
+/** A connector between placed items: its route, its label's place and the box around both. */
+export function placeConnector(c: Omit<Connector, "type" | "dashed"> & { dashed?: boolean }, boxes: ReadonlyMap<string, PItem>): PConnector {
+  const px = c.px ?? LABEL_PX;
+  const points = route(c, boxes).map(([x, y]) => [Math.round(x), Math.round(y)] as Pt);
+  const labelLines = c.label ? wrap(c.label, px, Math.max(180, px * 13)) : [];
+  const labelAt = midpoint(points);
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const lw = Math.max(0, ...labelLines.map((l) => textWidth(l, px))) / 2 + 8;
+  const lh = (labelLines.length * px * LINE) / 2 + 4;
+  const x = Math.min(...xs, labelLines.length ? labelAt[0] - lw : Infinity);
+  const y = Math.min(...ys, labelLines.length ? labelAt[1] - lh : Infinity);
+  const x2 = Math.max(...xs, labelLines.length ? labelAt[0] + lw : -Infinity);
+  const y2 = Math.max(...ys, labelLines.length ? labelAt[1] + lh : -Infinity);
+  const fromId = "id" in c.from ? c.from.id : null;
+  const frame = fromId ? boxes.get(fromId)?.frame : undefined;
+  return {
+    id: c.id, type: "connector", x, y, w: Math.max(1, x2 - x), h: Math.max(1, y2 - y), ...(frame ? { frame } : {}),
+    points, label: c.label, labelAt: [Math.round(labelAt[0]), Math.round(labelAt[1])], labelLines, px, route: c.route,
+    from: fromId, to: "id" in c.to ? c.to.id : null, arrow: c.arrow, dashed: c.dashed ?? false, color: c.color, ...looks(c), ...given(c, ["line", "dash"]),
+  };
 }

@@ -3,6 +3,7 @@ import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInvento
 import { relTime } from "./format.ts";
 import CliSignIn, { SIGN_IN, SignInRefused, refusedWords, useCliSignIn } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
+import { offlineLast } from "./offline-last.ts";
 import { Loading } from "./States.tsx";
 import type { Key } from "./messages.ts";
 
@@ -28,7 +29,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   const [added, setAdded] = useState("");
   type Inventory = { machines: MachineInventory[]; gatewayRuntimes?: string[] };
   const show = (d: Inventory) => {
-    setRows(d.machines);
+    setRows(offlineLast(d.machines, (m) => !m.stale && m.reachable !== false));
     setThrough(d.gatewayRuntimes ?? []);
   };
   const load = useCallback(() => {

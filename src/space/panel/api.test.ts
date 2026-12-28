@@ -165,6 +165,8 @@ describe("panel api", () => {
     const icon = await fetch(`${base}/api/apps/notes/icon`);
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toContain("svg");
+    // Shown again at once, and read again behind it: its address does not say when it changes.
+    expect(icon.headers.get("cache-control")).toContain("stale-while-revalidate");
     expect((await fetch(`${base}/api/agents/notes/librarian/avatar`)).status).toBe(200);
     const own = await fetch(`${base}/api/agents/space/engineer/avatar`);
     expect([own.status, own.headers.get("content-type")]).toEqual([200, "image/svg+xml"]);

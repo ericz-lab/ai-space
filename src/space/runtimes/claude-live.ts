@@ -118,6 +118,8 @@ type Turn = {
   ownPending: boolean;
   /** Messages added to the turn that the CLI has not taken in yet. */
   steers: number;
+  /** The CLI's own command (`/compact`): what is said meanwhile is the next turn. */
+  command?: boolean;
   stopping: boolean;
   sessionSeen: boolean;
   stopTimer?: ReturnType<typeof setTimeout>;
@@ -199,7 +201,7 @@ export class ClaudeLive implements LiveProcess {
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
-    const t: Turn = { cb, ownPending: true, steers: 0, stopping: false, sessionSeen: false };
+    const t: Turn = { cb, ownPending: true, steers: 0, stopping: false, sessionSeen: false, ...(turn.command ? { command: true } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     this.hooks = { onWake: cb.onWake, onJobs: cb.onJobs };
@@ -249,7 +251,7 @@ export class ClaudeLive implements LiveProcess {
   }
 
   private async steer(t: Turn, input: SteerInput): Promise<void> {
-    if (this.current !== t || t.stopping || !this.alive) throw new Error("the turn has ended; send the message as a new one");
+    if (this.current !== t || t.stopping || t.command || !this.alive) throw new Error("the turn has ended; send the message as a new one");
     t.steers++;
     this.raw(claudeUserLine(input));
   }

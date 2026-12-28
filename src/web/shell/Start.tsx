@@ -5,6 +5,7 @@ import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
+import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
@@ -13,25 +14,47 @@ import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
+import { modelToStart } from "./ModelPill.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
+import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
-import { agentOn, firstPlace, lackOf, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
-import { AgentMark, Looking } from "./TalkBlocks.tsx";
+import { EXAMPLES, type Example, agentOn, cardOpen, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
+import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, setFresh, setTold, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
 /** How many agents the list shows before "More". */
 const FIRST = 5;
-/** How long the page keeps quiet about who answers while it looks up the last project. */
+/** How long the page keeps quiet about what it still looks up: who answers, in which project, and whether anyone can. */
 const WAIT_MS = 1500;
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
+
+/** Whether this Space has had a conversation, an archived one too; null until that is known. One that cannot be read says so of none. */
+function useBegun(): boolean | null {
+  const { conversations, listed } = useShell();
+  const [begun, setBegun] = useState<boolean | null>(() => readBegun() || null);
+  const some = conversations.length > 0;
+  useEffect(() => {
+    if (begun || !listed) return;
+    let gone = false;
+    const know = (yes: boolean, keep = yes) => {
+      if (gone) return;
+      if (keep) writeBegun();
+      setBegun(yes);
+    };
+    if (some) know(true);
+    else readArchived().then((a) => know(a.length > 0), () => know(true, false));
+    return () => void (gone = true);
+  }, [listed, some]);
+  return begun;
+}
 
 /**
  * A new conversation: the question, the box, and one line of beginnings. The first message makes the
@@ -131,38 +154,54 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const [edits, setEdits] = useState(false);
   const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
   // Nobody picked and the default is signed out: the button shows what stands in, and the message goes to that.
-  const settings = { model: choice.model ?? (forkOf ? null : info?.standIn) ?? null, permission: permission ?? level, effort: choice.effort ?? null };
+  const settings = { model: forkOf ? choice.model ?? null : modelToStart(info, choice.model ?? info?.standIn ?? null), permission: permission ?? level, effort: choice.effort ?? null };
 
-  // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
+  // The Space keeps the model picked for each agent on each machine (docs/assistant.md#choices-and-options), the
+  // Developer's too; this browser keeps its last answer, so the box names it at once.
+  const [app0 = "", name0 = ""] = answering.agent.split("/");
+  const pickedAt = `start:${answering.machine ?? ""}:${answering.agent}`;
   const wanted = useRef("");
-  useEffect(() => {
-    const [app, name] = answering.agent.split("/");
-    const at = `${answering.machine ?? ""}:${answering.agent}`;
-    wanted.current = at;
-    setChoice((c) => ({ ...c, model: null }));
-    if (answering.agent === DEVELOPER || forkOf) return;
-    getJson<AssistantOptionsAnswer>(`/api/assistant/options?app=${encodeURIComponent(app ?? "")}&agent=${encodeURIComponent(name ?? "")}`).then(
-      (d) => wanted.current === at && d.choice?.model && d.choice.machine === (answering.machine ?? "") && setChoice((c) => (c.model ? c : { ...c, model: d.choice!.model })),
-      () => {},
-    );
-  }, [answering.agent, answering.machine, !!forkOf]);
+  useLayoutEffect(() => {
+    wanted.current = pickedAt;
+    setChoice((c) => ({ ...c, model: forkOf ? null : readChoice(pickedAt).model ?? null }));
+    if (forkOf) return;
+    const q = new URLSearchParams({ app: app0, agent: name0 });
+    getJson<AssistantOptionsAnswer>(`/api/assistant/options?${q}`).then((d) => {
+      const model = d.picked?.[answering.machine ?? ""];
+      // Another place is shown by now, or the person picked meanwhile.
+      if (wanted.current !== pickedAt) return;
+      writeChoice(pickedAt, model ? { model } : {});
+      setChoice((c) => ({ ...c, model: model ?? null }));
+    }, () => {});
+  }, [pickedAt, !!forkOf]);
   const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
     setChoice((c) => ({ ...c, ...patch }));
-    if (patch.model === undefined || answering.agent === DEVELOPER) return;
-    const [app, name] = answering.agent.split("/");
+    if (patch.model === undefined || forkOf) return;
+    wanted.current = "";
+    writeChoice(pickedAt, patch.model ? { model: patch.model } : {});
     setSaveError("");
-    sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
+    sendJson("PUT", "/api/assistant/choice", { app: app0, agent: name0, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
   };
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
   const made = useRef<{ at: string; session: number } | null>(null);
+  /** The first message's words are being written: its process starts now, where something there can answer. */
+  const warm = () => {
+    if (!online || waiting || ready.now?.canSend === false) return;
+    warmUp(reachOf({ id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref: null }, forkOf?.sid ?? null), settings, project?.id ?? null);
+  };
+  const [sending, setSending] = useState(false);
+  // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
+  const [going, setGoing] = useState<Turn | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
-    const held = await heldBack();
-    if (held) return held;
-    // What is on the page now is what goes.
-    goTo(who.agent, who.machine, project);
+    setSending(true);
     try {
+      const held = await heldBack();
+      if (held) return held;
+      setGoing(turn);
+      // What is on the page now is what goes.
+      goTo(who.agent, who.machine, project);
       let ref: number | null = null;
       if (project) {
         const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
@@ -177,7 +216,10 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       const id = r.conversation ?? `${STAND_IN}${r.run}`;
       const now = Date.now();
       setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
-      if (r.run) started(id, r.run, null);
+      if (r.run) {
+        started(id, r.run, null);
+        setSaying(id, turn);
+      }
       const item = openItem(looking ?? front);
       if (item) setTold(id, itemKey(item));
       // Only what the person picked, or what stood in: the rest follows the Space, and a session here keeps its own.
@@ -191,6 +233,9 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       return null;
     } catch (e) {
       return (e as Error).message;
+    } finally {
+      setSending(false);
+      setGoing(null);
     }
   };
 
@@ -224,6 +269,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     setChoice(({ permission: _, ...c }) => c);
     setEdits(edit);
   };
+  /** An example only fills the box; the one about an app has the leave "Make an app" has. */
+  const propose = (e: Example) => {
+    setPrefill({ text: t(`talk.try.${e}.text`), before: e === "notes" });
+    setChoice(({ permission: _, ...c }) => c);
+    setEdits(e === "app");
+  };
   const own = { app: () => begin("talk.appStart", true), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking("") };
   const people = shell.agents.filter((a) => !BEHIND.has(groupKeyOf(a)));
   const leave = () => void (left.current ||= !!project);
@@ -240,12 +291,30 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
     setPrefill({ text: "", before: true });
   };
+  const begun = useBegun();
+  // The card may be about to come: the examples wait for the answer, not longer than the names do.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`}>
+      {going && (
+        <div className="tk-scrollwrap">
+          <div className="tk-scroll">
+            <div className="tk-col">
+              <PersonMessage text={going.message} images={going.images} />
+              <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+            </div>
+          </div>
+        </div>
+      )}
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
         {lacks ? (
@@ -263,6 +332,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           </p>
         )}
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
+        {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
         <TalkComposer
           session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
@@ -274,18 +344,27 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
+          going={!!going}
+          onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         {app && !machine && <EarlierChats app={app} />}
-        {!app && shortcuts.length > 0 && (
+        {!app && under === "examples" && (
+          <ul className="tk-try" aria-label={t("talk.try")}>
+            {EXAMPLES.map((e) => (
+              <li key={e}><button type="button" onClick={() => propose(e)}><strong>{t(`talk.try.${e}`)}</strong><small>{t(`talk.try.${e}.says`)}</small></button></li>
+            ))}
+          </ul>
+        )}
+        {!app && under === "shortcuts" && shortcuts.length > 0 && (
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
               // A person's own puts its words into the box, for them to go on with; it sends nothing.
-              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.${s}`)}</button>,
+              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.begin.${s}`)}</button>,
             )}
           </nav>
         )}
@@ -295,9 +374,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   );
 }
 
-/** Who answers before the first message: the agents, each on the machine the message goes to where that has it. */
-function Who({ agents, talks, who, developer, info, fixed, onWho }: {
+/**
+ * Who answers before the first message: the assistant and the agents the person pinned or talked with, each on
+ * the machine the message goes to where that has it. With no other to choose it is a name, not a menu.
+ */
+export function Who({ agents, rail, talks, who, developer, info, fixed, onWho }: {
   agents: AgentInfo[];
+  rail: string[];
   talks: ConversationView[];
   who: { agent: string; machine: string | null };
   /** In a project the Developer answers. */
@@ -309,7 +392,7 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
 }) {
   const { t, lang } = useLang();
   const title = (g: { primary: AgentInfo }) => localized(lang, g.primary).title;
-  const named = groupAgents(agents).sort((a, b) => title(a).localeCompare(title(b), lang));
+  const named = offered(groupAgents(agents), rail, talks, [ASSISTANT, who.agent]).sort((a, b) => title(a).localeCompare(title(b), lang));
   const groups = byUse(named, talks, Date.now(), FIRST, [ASSISTANT, who.agent]);
   const name = info ? localized(lang, info).title : developer ? "" : who.agent;
   const mark = (a: AgentInfo, size: number) => <AgentMark icon={a.avatar} name={localized(lang, a).title} size={size} />;
@@ -330,12 +413,15 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
     };
   });
   const items: TalkMenuItem[] = [...(developer ? [{ key: DEVELOPER, label: name, lead: info && mark(info, 20), selected: true }] : []), ...(fixed ? [] : rows)];
+  const label = `${t("talk.who")}: ${name}`;
+  const shown = <>{info ? mark(info, 20) : null}<span>{name}</span></>;
+  if (items.every((i) => i.selected)) return <div className="tk-menuwrap tk-who"><span className="tk-quiet still" role="group" aria-label={label}>{shown}</span></div>;
   return (
     <TalkMenu
       className="tk-who"
       buttonClass="tk-quiet"
-      label={`${t("talk.who")}: ${name}`}
-      button={<>{info ? mark(info, 20) : null}<span>{name}</span></>}
+      label={label}
+      button={shown}
       items={items}
       first={FIRST + (developer ? 1 : 0)}
     />

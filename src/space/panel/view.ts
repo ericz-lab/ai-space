@@ -1,5 +1,6 @@
 import type { I18nText, Manifest, ManifestAgent, ManifestWidget } from "../manifest/manifest.ts";
 import type { GatewayChoices } from "../runtimes/gateway-models.ts";
+import type { ChatFeatures } from "../runtimes/types.ts";
 import type { Health } from "./health.ts";
 import { type RegisteredApp, manifestFor } from "./registry.ts";
 
@@ -39,6 +40,8 @@ export type AgentView = {
   modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
   /** The model gateway's own models the chat may pick besides (docs/model-gateway.md#in-a-conversation); absent when it has none. */
   gateway?: GatewayChoices;
+  /** What each runtime's chat can do on the machine the agent is on, by runtime name; absent from an older peer's. */
+  chat?: Record<string, ChatFeatures>;
   /** Set on a peer's agent while the peer does not answer: the entry is its last snapshot (docs/peers.md#agents-on-several-machines). */
   stale?: boolean;
   /** The assistant of an app that declares no agent (agents/implicit.ts); listed only when asked for. */

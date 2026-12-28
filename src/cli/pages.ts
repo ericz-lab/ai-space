@@ -192,12 +192,35 @@ type Report = {
   addresses: { name: string; from: string; to: string }[];
 };
 
+type BoardsReport = {
+  source: string;
+  dryRun: boolean;
+  boards: { id: string; title: string; name: string; shapes: number; state: "new" | "updated" | "same"; url: string; left: string[] }[];
+  skipped: { item: string; reason: string }[];
+};
+
+const importBoards = async (ctx: Ctx, from: string | undefined, dryRun: boolean) => {
+  if (!from) throw new UsageError("import whiteboard needs --from: the app's data directory, or a copy of its main.db");
+  const c = await ctx.client();
+  const { report: x } = await call(() => c.post<{ report: BoardsReport }>("/api/pages/import", { app: "whiteboard", from, dryRun }, { timeoutMs: 10 * 60_000 }));
+  if (ctx.flags.json) return ctx.print.data({ report: x }), 0;
+  ctx.print.line(`${x.dryRun ? "Dry run: nothing written. " : ""}boards from ${x.source}:`);
+  for (const b of x.boards) {
+    ctx.print.line(`  ${b.state.padEnd(8)} ${b.name}  ${b.title || "(no title)"}, ${b.shapes} shapes  ${b.url}`);
+    if (b.left.length) ctx.print.line(`           left out: ${b.left.join(", ")}`);
+  }
+  ctx.print.line(`  skipped: ${x.skipped.length}`);
+  for (const s of x.skipped) ctx.print.line(`    ${s.item}: ${s.reason}`);
+  return 0;
+};
+
 const importCmd = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { from: { kind: "value" }, "dry-run": { kind: "bool" } });
-  const app = need(positional, 0, "wpages");
+  const app = need(positional, 0, "wpages or whiteboard");
   noMore(positional, 1);
-  if (app !== "wpages") throw new UsageError(`import wpages, not ${app}`);
+  if (app !== "wpages" && app !== "whiteboard") throw new UsageError(`import wpages or whiteboard, not ${app}`);
   const from = flags.from ? (isAbsolute(flags.from) ? flags.from : resolve(ctx.io.cwd, flags.from)) : undefined;
+  if (app === "whiteboard") return importBoards(ctx, from, !!flags["dry-run"]);
   const c = await ctx.client();
   const r = await call(() => c.post<{ report: Report }>("/api/pages/import", { app, ...(from ? { from } : {}), dryRun: !!flags["dry-run"] }, { timeoutMs: 30 * 60_000 }));
   if (ctx.flags.json) return ctx.print.data(r), 0;
@@ -228,6 +251,6 @@ export const pagesNoun: Noun = {
     rollback: { usage: "NAME VERSION", summary: "show an earlier version at the page's address", run: rollback },
     export: { usage: "NAME [--version N] [--to DIR]", summary: "a version's files as a folder; by default the working copy in data/pages/work/NAME", run: exportCmd },
     rm: { usage: "NAME [--yes]", summary: "delete a page and its versions; the address stops working", run: rm },
-    import: { usage: "wpages [--from DIR] [--dry-run]", summary: "add the wpages app's pages, versions, files, comments and bindings; reads only", run: importCmd },
+    import: { usage: "wpages|whiteboard [--from DIR] [--dry-run]", summary: "add the wpages app's pages, or the Whiteboard app's boards (--from its data folder); reads only", run: importCmd },
   },
 };

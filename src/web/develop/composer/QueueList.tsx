@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
 import type { Turn } from "../develop-api.ts";
-import { editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
+import { commandOf, editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
 import { useLang } from "../../i18n.ts";
 
 /**
@@ -56,9 +56,10 @@ export default function QueueList({ queue, onChange, onSendNow, running }: { que
               </button>
             )}
             <span className="develop-queued-tools">
-              <button type="button" className="develop-queued-now" title={t(running ? "develop.queue.nowRunning" : "develop.queue.now")} onClick={() => onSendNow(q, i)}>
+              {/* A command is no message a running turn could take. */}
+              {!(running && commandOf(q.message)) && <button type="button" className="develop-queued-now" title={t(running ? "develop.queue.nowRunning" : "develop.queue.now")} onClick={() => onSendNow(q, i)}>
                 {t("develop.queue.now")}
-              </button>
+              </button>}
               <button type="button" className="develop-icon-btn" title={t("develop.queue.up")} aria-label={t("develop.queue.up")} disabled={i === 0} onClick={() => onChange(moveItem(queue, i, -1))}>
                 <Glyph name="send" size={11} />
               </button>
