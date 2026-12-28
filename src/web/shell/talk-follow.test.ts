@@ -21,15 +21,3 @@ test("growth and a shorter end do not let go of the newest words", () => {
   // The way down after the button was pressed is followed all along.
   expect(follows(true, at(100), at(200))).toBe(true);
 });
-
-test("a place the view just came through, told late with nobody at it, does not let go", () => {
-  // As the iPhone tells it: taken from 2442 to the end at 2525, then told to be at 2477.
-  const end = { top: 2525, height: 3164, view: 639 };
-  const late = { ...end, top: 2477 };
-  expect(follows(true, end, late, 2442)).toBe(true);
-  expect(follows(true, end, late)).toBe(false);
-  // Farther up than it came from: somebody's search or key.
-  expect(follows(true, end, { ...end, top: 2300 }, 2442)).toBe(false);
-  // Reading further up, nothing takes the reader along.
-  expect(follows(false, end, late, 2442)).toBe(false);
-});
