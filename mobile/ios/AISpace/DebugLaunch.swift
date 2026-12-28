@@ -6,6 +6,8 @@ import WebKit
 /// Launch-time switches for checking screens without touching the device, read from the
 /// environment of a debug build only (`simctl launch` and `open --env` can set them):
 ///   AISPACE_DATA_DIR   keep saved Spaces and screens there instead of the app's own folders
+///   AISPACE_NETWORK_FILE the phone's network is what this file says, read again and again: offline, or the
+///                      name of a network, so a change of it can be tried where the Mac's cannot be taken away
 ///   AISPACE_CONNECT    add this Space on a first launch
 ///   AISPACE_TAB        home | panel, settings for Settings over them, or web for the Space's web panel over them
 ///   AISPACE_SCROLL_Y   scroll the visible native page to this offset for safe-area checks

@@ -216,6 +216,9 @@ final class AppModel: ObservableObject {
         #endif
     }
 
+    /// The phone's network, started with the app's first view (AISpaceApp).
+    let network = NetworkWatch()
+
     private var watchers: Set<AnyCancellable> = []
     /// A screenshot taken in the app, offered to the Space's Spark.
     let screenshots = ScreenshotCapture()
@@ -236,6 +239,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             DispatchQueue.main.async { self?.publishQuickActions() }
         }.store(in: &watchers)
+        network.onChange = { [weak self] in self?.networkChanged($0) }
         screenshots.openPage = { [weak self] url in
             guard let self, let connection = self.selected else { return }
             self.open(url, title: String(localized: "Spark"), in: connection)
@@ -826,6 +830,13 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: AppPaths.icons(id))
         icons[id] = nil
         cookieSessions[id] = nil
+    }
+
+    /// Everything open looks at its connection again; without a network there is nothing to try.
+    private func networkChanged(_ change: NetworkChange) {
+        guard change != .lost else { return }
+        for session in Array(shells.values) + Array(panels.values) + appTabs.map(\.session) { session.networkChanged() }
+        if let c = selected, let l = loaders[c.id], case .unreachable = l.status { Task { await l.refresh() } }
     }
 
     /// The phone came back to the app: failed pages try again and the catalogue catches up.

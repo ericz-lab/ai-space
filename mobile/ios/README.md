@@ -15,7 +15,7 @@ Status: built and exercised on a Mac as a Mac Catalyst app, and built with Xcode
 | Spaces | The last item of the shell's rail, `aispace://spaces`, opens a native sheet: the saved Spaces, open app tabs, Terminal, Remote Desktop, pending shares, language and permissions (iOS Settings), Sign Out. `aispace://terminal` and `aispace://desktop` open the native pages. Pages of the Space reach these by a tap only. |
 | Quick actions | The first four apps of the shell's rail (`GET /api/dashboards`). |
 | Screen | The page keeps clear of the bars itself (`env(safe-area-inset-*)`), and the web view ends where the keyboard begins. The page's scale is held, since a focused field under 16 pt would zoom it. The bars and native covers take the light or dark of the page's `theme-color`. |
-| Trouble | A page that does not load shows Retry and a way to the other Spaces. One that is there is never covered because the Space did not answer: whether it is ai-space's is asked again (`GET /api/panel/layout`, after 1, 2, 4, 8 and then every 15 seconds), and a line over it says so after the third time. "Not an ai-space panel" is said of an answer only, a 200 that is not ai-space's or a refusal such as 404; a 5xx, 408, 425, 429 or a network error says nothing about the address (`SpaceCheck.isAway`). A web process iOS ended starts again at the place it was at. A sign-in on another host is shown under a bar naming it. |
+| Trouble | A page that does not load shows Retry and a way to the other Spaces. One that is there is never covered because the Space did not answer: whether it is ai-space's is asked again (`GET /api/panel/layout`, after 1, 2, 4, 8 and then every 15 seconds), and a line over it says so after the third time. "Not an ai-space panel" is said of an answer only, a 200 that is not ai-space's or a refusal such as 404; a 5xx, 408, 425, 429 or a network error says nothing about the address (`SpaceCheck.isAway`). While a failure is on show it is tried again by itself, after 3, 5, 10, 20 and then every 30 seconds, and at once when the network is back or changes ([The network](#the-network)). A web process iOS ended starts again at the place it was at. A sign-in on another host is shown under a bar naming it. |
 
 Not offered over the shell, though nothing of it was removed: the native library and screens, widgets, the desk pet, the native omnibox with its voice input (the shell's own microphone is used), and the native Inbox, Chat, Orders, App Store, Shortcuts and Settings, which the shell has.
 
@@ -46,6 +46,14 @@ The launcher's side of this table is what an older Space gets.
 | Web panel | The Space's web page over the tabs, opened by a sign-in and from Apps and connections: package installs, and whatever the app does not draw. The page leaves its own dock, edges, swipe and hint out there (by the `AISpaceMobile/` user agent; for a Space that does not do so yet, the app hides them with a style), since the Panel tab has the screens. A file the panel downloads (a theme export) goes to the share sheet, as on an app page. |
 | Links in | `aispace://open?app=<id or name>`, `aispace://inbox`, `aispace://chat`, `aispace://show`, the links the desktop client takes too. `inbox` and `chat` open the native pages; a text in a chat link is added to the field after anything unsent there (a blank line between, as the panel and Quick Chat do), not sent. A link only shows something; it never sends a message or changes the Space. |
 | Quick actions | The first four apps of the home screen of the Space on show appear on the app icon's long-press menu and open through the same links. Each carries its Space, so it opens that Space's app also when the app starts on another one. |
+
+## The network
+
+One `NWPathMonitor` watches the phone's network for the whole app (`Live/NetworkWatch.swift`; `NetworkRule` in `Core/Reconnect.swift` tells a change from iOS saying the same path again). When a network is back, or another one takes over (Wi-Fi to 5G, with no gap between), `AppModel.networkChanged`:
+
+- loads every page that had failed, or was still on its way over the old network;
+- tells each open page of the Space, as a DOM event: **`online` on `window`**. WebKit sends it by itself only after there was no network at all, so from one network to the next nothing would tell a page that its streams are dead. A page treats it as "look at your connections now" ([docs/panel.md](../../docs/panel.md)); it may come twice. Coming back to the app needs nothing of the kind: WebKit sends `visibilitychange`;
+- reads the catalogue again when the Space could not be reached.
 
 ## Layout
 

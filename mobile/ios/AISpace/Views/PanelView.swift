@@ -77,6 +77,17 @@ struct SignInBar: View {
 struct WebFailure: View {
     @ObservedObject var session: WebSession
 
+    /// Pressed, the page starts over; it is also tried again by itself, which the mark beside it shows.
+    private var retry: some View {
+        Button { session.reload() } label: {
+            HStack(spacing: 8) {
+                if session.isLoading { ProgressView().controlSize(.small).tint(.white) }
+                Text("Retry")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
     var body: some View {
         switch session.state {
         case .unreachable(let reason):
@@ -85,7 +96,7 @@ struct WebFailure: View {
             } description: {
                 Text(verbatim: reason)
             } actions: {
-                Button("Retry") { session.reload() }.buttonStyle(.borderedProminent)
+                retry
             }
         case .incompatible(let reason):
             ContentUnavailableView {
@@ -93,7 +104,7 @@ struct WebFailure: View {
             } description: {
                 Text(verbatim: reason)
             } actions: {
-                Button("Retry") { session.reload() }.buttonStyle(.borderedProminent)
+                retry
             }
         default:
             EmptyView()

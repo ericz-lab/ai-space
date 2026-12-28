@@ -35,6 +35,8 @@ final class WebSession: NSObject, ObservableObject {
     @Published private(set) var unanswered = false
     private var asks = Backoff.check
     private var askAgain: Task<Void, Never>?
+    private var retries = Backoff.page
+    private var retry: Task<Void, Never>?
     /// Counts the checks, so the answer to one of an earlier page is dropped.
     private var checks = 0
     /// WebKit holds the shell's page. The address alone does not say it: it is already the next page's while
@@ -183,10 +185,14 @@ final class WebSession: NSObject, ObservableObject {
         load()
     }
 
-    func load() {
+    /// `quietly`: the failure on show stays until a page arrives in its place.
+    func load(quietly: Bool = false) {
         started = true
-        state = .connecting
-        hasContent = false
+        retry?.cancel()
+        if !quietly {
+            state = .connecting
+            hasContent = false
+        }
         // Asked for an address it is already at, WebKit would only move in the page it has.
         if showsShell { webView.reload(); return }
         webView.load(URLRequest(url: pendingPlace.map { ShellAddress.url(space, $0) } ?? lastPlace ?? home))
@@ -216,13 +222,42 @@ final class WebSession: NSObject, ObservableObject {
 
     func stop() {
         signInWatch?.cancel()
+        retry?.cancel()
         forgetCheck()
         webView.stopLoading()
         isLoading = false
     }
 
     func recoverIfFailed() {
-        if started && state.isFailure { load() }
+        guard started && state.isFailure else { return }
+        retries.reset()
+        load()
+    }
+
+    /// The network is back or another one: what failed, or hangs on the old one, starts again, and the page is
+    /// told. Its own sockets and streams may be dead without a word, and `online` is what it looks at them for;
+    /// WebKit sends that when there was no network at all, not from one network to the next.
+    func networkChanged() {
+        guard started else { return }
+        retries.reset()
+        if state.isFailure { return load(quietly: true) }
+        guard hasContent else { return load() }
+        if askAgain != nil { check() }
+        guard showsSpacePage || showsAppPage else { return }
+        webView.callAsyncJavaScript("window.dispatchEvent(new Event('online'))", in: nil, in: .defaultClient)
+    }
+
+    /// Tries a failed page again, slower each time, for as long as somebody looks at it.
+    private func retryLater() {
+        let wait = retries.next()
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            while !Task.isCancelled, let self, self.state.isFailure {
+                if self.webView.window != nil, UIApplication.shared.applicationState == .active { return self.load(quietly: true) }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     /// The address to hand to Safari or the share sheet: the page on show while it is a Space
@@ -278,6 +313,8 @@ final class WebSession: NSObject, ObservableObject {
         asks.reset()
         unanswered = false
         state = verdict
+        if state.isFailure { return retryLater() }
+        retries.reset()
         if state == .ready { goToPending() } else if state == .authenticationRequired { watchSignIn() }
     }
 
@@ -313,6 +350,7 @@ final class WebSession: NSObject, ObservableObject {
         forgetCheck()
         unanswered = false
         state = why
+        retryLater()
     }
 
     private func presenter() -> UIViewController? {
@@ -379,6 +417,11 @@ extension WebSession: WKNavigationDelegate {
         asks.reset()
         unanswered = false
         holdsShell = showsShell
+        // A page came where the failure was.
+        if state.isFailure {
+            state = .connecting
+            hasContent = false
+        }
         // The shell draws once its script has run, which is by the time the page is whole.
         if showsSpacePage && !isShell { hasContent = true }
         if showsShell, let place = pendingPlace, webView.url.flatMap({ ShellAddress.fragment(of: $0, space: space) }) == place { pendingPlace = nil }
