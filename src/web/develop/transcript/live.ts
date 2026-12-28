@@ -1,9 +1,10 @@
 import { NO_RUNTIME } from "../../../space/agents/turn.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
+import { loadDevelopTranscript, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { followRun, type LiveRun, routeAt } from "../../run-follow.ts";
-import { fieldsOrNull } from "../../../space/decode.ts";
+import { RUN_SOURCE } from "../../../space/agents/run-source.ts";
+import { fieldsOrNull, lenient } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
 
 /**
@@ -31,37 +32,45 @@ export async function readRun(base: string, runId: string, signal?: AbortSignal)
  * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
  * which a transcript does not record) until another run is followed. `tap` is given its events too.
  * `late`: a run that already ended is played from its kept events all the same.
+ * `said`: the message of a run this page just started, whose stream is then opened without asking for the run first.
  */
-export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false): DevelopRun {
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false, said?: string): DevelopRun {
   const [state, setState] = useState<Followed>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
   const tapRef = useRef(tap);
   tapRef.current = tap;
+  const saidRef = useRef(said);
+  saidRef.current = said;
   const shown = useRef(runId);
   shown.current = runId;
   const [tries, setTries] = useState(0);
+  /** The run `state` tells of. */
+  const of = useRef<string | null>(null);
   const again = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {
     if (!base || !runId || !active) {
       setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended, over: s.over }));
       return;
     }
-    setState({ live: false, message: null, error: "", turn: null, ended: null });
+    // The same run followed again (a lost stream): what is on screen stays until the stream is back.
+    const again = of.current === runId;
+    of.current = runId;
+    setState((s) => (again && s.turn && !s.ended ? { ...s, live: true, error: "", retrying: true } : { live: false, message: null, error: "", turn: null, ended: null }));
     const ctrl = new AbortController();
     const report = tapRef.current;
     let gone = false;
     (async () => {
-      const run = await readRun(base, runId, ctrl.signal);
+      const run = saidRef.current ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await readRun(base, runId, ctrl.signal);
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
-        if (late) setState((s) => ({ ...s, over: runId }));
+        setState((s) => ({ ...s, live: false, retrying: false, turn: null, ...(late ? { over: runId } : {}) }));
         return;
       }
       const message = typeof run.message === "string" ? run.message : null;
       const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
       const turn = new LiveTurn(message, startedAt ?? undefined);
-      setState({ live: true, message, error: "", startedAt, turn: turn.turn(), ended: null });
+      setState((s) => ({ live: true, message, error: "", startedAt, turn: (again && s.turn) || turn.turn(), ended: null }));
       // The events one read of the stream brought (a whole turn, when it is opened late) are drawn once.
       let due = false;
       const draw = () => {
@@ -82,12 +91,14 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       });
       report?.whole(runId);
       if (gone) return;
-      const { status, source } = await loadRun(runId, base).then((d) => d.run, () => ({ status: undefined, source: undefined }));
+      const over = await readRun(base, runId).catch(() => null);
+      const status = typeof over?.status === "string" ? over.status : undefined;
+      const source = lenient(RUN_SOURCE)(over?.source, "source");
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
       turn.end(endOf(status));
       // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
-      const ended = run.runtime === NO_RUNTIME && status === "done" ? null : { ...turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
+      const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : { ...turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
       setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {

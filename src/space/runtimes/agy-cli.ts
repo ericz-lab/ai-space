@@ -1,7 +1,8 @@
 import { AgyLive, agyLiveFingerprint, readAgyTranscript } from "./agy-live.ts";
-import { LivePool } from "./live.ts";
+import { LivePool, runApart } from "./live.ts";
 import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { clipOutput } from "./tool-text.ts";
+import { SESSION_ID_RE } from "./transcripts.ts";
 import { CHAT_EFFORTS, Unsupported, type AgyCliSpec, type AgentOutcome, type ChatCallbacks, type ChatTurn, type RuntimeAdapter, type Usage } from "./types.ts";
 
 /**
@@ -212,7 +213,7 @@ export function translateAgyEvent(line: string, state: AgyStreamState): string[]
 
 export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
   const bin = spec.bin.length ? spec.bin : ["agy"];
-  const live = new LivePool({ fingerprint: agyLiveFingerprint });
+  const live = new LivePool({ fingerprint: agyLiveFingerprint, unused: (sid, turn) => forgetAgyConversation(bin, turn, sid) });
 
   return {
     name: spec.name,
@@ -236,6 +237,20 @@ export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
     },
 
     chat(turn, cb) {
+      if (turn.aside) {
+        let copy: string | undefined;
+        return runApart(turn, {
+          ...cb,
+          onSession: (sid) => {
+            copy = sid;
+            cb.onSession?.(sid);
+          },
+          onFinish: (error) => {
+            if (copy && copy !== turn.sessionId) forgetAgyConversation(bin, turn, copy);
+            cb.onFinish(error);
+          },
+        }, new AgyLive({ bin, turn }));
+      }
       if (turn.interactive) {
         return live.run(turn, cb, () => new AgyLive({ bin, turn }));
       }
@@ -246,10 +261,22 @@ export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
       return chatStream(bin, turn, cb);
     },
 
+    warm: (turn) => live.warm(turn, () => new AgyLive({ bin, turn })),
+
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readAgyTranscript(bin, cwd, sid),
   };
+}
+
+/** Delete a conversation nobody wrote in, or a side question's copy of one: the CLI stores both at once. Best effort. */
+function forgetAgyConversation(bin: string[], turn: ChatTurn, id: string): void {
+  if (!SESSION_ID_RE.test(id)) return;
+  try {
+    Bun.spawn([...bin, "conversations", "clean", "--yes", id], { cwd: turn.cwd, env: turn.env ?? process.env, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+  } catch {
+    /* it stays in the CLI's own list */
+  }
 }
 
 function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: () => void } {

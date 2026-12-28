@@ -8,7 +8,8 @@
  *             and colours, agent avatars, widget embeds: what the hub's lists show, nothing that runs
  *   agents    chat turns, runs (list, events, stop, steer, approvals), sessions, watch streams, the conversation list,
  *             and what a Developer's chat needs before its first turn: the Develop projects, the folders a new one
- *             is chosen from or made in, a session in one; and looking again whether anything here can answer
+ *             is chosen from or made in, a session in one; the level a conversation begins with here; and
+ *             looking again whether anything here can answer
  *   events    the event mirror and bus calls into this Space's apps (`x-space-caller` names the caller)
  *   model     answers and pictures from the runtimes `SPACE_PEER_MODEL` offers, cancelling them, the
  *             model ledger (usage and calls) and the app-model rows
@@ -49,6 +50,7 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "POST", path: "/api/peer/agents/cards/state", scope: "agents" },
   { method: "POST", path: "/api/peer/agents/cards/action", scope: "agents" },
   { method: "POST", path: "/api/peer/agents/:app/:agent/chat", scope: "agents" },
+  { method: "POST", path: "/api/peer/agents/:app/:agent/warm", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/sessions", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/sessions/:sid", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/sessions/:sid/image", scope: "agents" },
@@ -66,6 +68,7 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "GET", path: "/api/peer/develop/dirs", scope: "agents" },
   { method: "POST", path: "/api/peer/develop/sessions", scope: "agents" },
   { method: "POST", path: "/api/peer/model/readiness", scope: "agents" },
+  { method: "GET", path: "/api/peer/permissions/resolve", scope: "agents" },
 
   { method: "GET", path: "/api/peer/events", scope: "events" },
   { method: "POST", path: "/api/peer/call/:app/:capability", scope: "events" },

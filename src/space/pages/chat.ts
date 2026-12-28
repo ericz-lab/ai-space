@@ -256,7 +256,12 @@ export class Conversations {
         const workDir = editor ? await this.exportFiles(site) : "";
         const message = editor
           ? editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: false })
-          : continueMessage(this.facts(site), msg.text, msg.chips, { ...(target.source ? { source: target.source } : {}), publish: this.publish });
+          : continueMessage(this.facts(site), msg.text, msg.chips, {
+              ...(target.source ? { source: target.source } : {}),
+              publish: this.publish,
+              // Changed by hand since: the conversation's own source does not have it.
+              ...(this.store.versions(site.name).some((v) => v.current && v.edited) ? { workDir: await this.exportFiles(site) } : {}),
+            });
         try {
           const run = await space.chat(owner.agent, { message, sessionId: owner.session, permissionMode: "bypassPermissions" });
           this.patch(msg.id, { mode: "continued", agent: `${owner.agent.app}/${owner.agent.agent}`, session: owner.session, runId: run.runId });

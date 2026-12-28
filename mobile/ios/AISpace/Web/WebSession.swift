@@ -116,7 +116,7 @@ final class WebSession: NSObject, ObservableObject {
             let script = "const s=document.createElement('style');s.textContent='\(css)';document.documentElement.appendChild(s);"
             config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = isShell ? ShellWebView(frame: .zero, configuration: config) : WKWebView(frame: .zero, configuration: config)
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -483,4 +483,11 @@ extension UIColor {
         func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) < 0.2
     }
+}
+
+/// The shell's web view, without the bar WebKit puts over the keyboard (previous, next, done). iOS counts
+/// that bar as keyboard, and for a while keeps its place, 68 pt of nothing under the page, with no keyboard
+/// up: as the keyboard goes, and when the app comes to the front. A drag down or a tap beside the box closes the keyboard.
+final class ShellWebView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
 }

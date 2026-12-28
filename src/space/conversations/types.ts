@@ -37,6 +37,10 @@ export type ConversationView = {
   from?: { app: string; ref: string; title: string };
   /** The conversation that started it (a child), on the same machine. */
   parentId: string | null;
+  /** Only for grouping in the merged rail. A peer cannot set local delegation permissions. */
+  railParentId?: string;
+  /** Peer list only: opaque references to sessions delegated to another Space. */
+  childKeys?: string[];
   createdAt: number;
   lastActiveAt: number;
 };

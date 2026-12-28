@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtemp, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "./space/testing.ts";
@@ -14,8 +14,9 @@ type Booted = { base: string; home: string; proc: Bun.Subprocess<"ignore", "pipe
 
 const started: Booted[] = [];
 
-async function boot(extra: Record<string, string> = {}): Promise<Booted> {
+async function boot(extra: Record<string, string> = {}, prepare?: (home: string) => Promise<void>): Promise<Booted> {
   const home = await mkdtemp(join(tmpdir(), "space-boot-"));
+  await prepare?.(home);
   const env = {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     HOME: home,
@@ -115,5 +116,63 @@ describe("boot, built-in sign-in", () => {
     // As above: only a POSIX process gets to exit 0 on SIGTERM.
     const code = await stop(b);
     if (!WINDOWS) expect(code).toBe(0);
+  });
+});
+
+describe("a new Space, with the Director and the Engineer out of the sidebar", () => {
+  /** The live stand-in as the Space's Claude Code; each process leaves its agent and its run token in `turns`. */
+  const standIn = async (home: string) => {
+    await mkdir(join(home, "ws"), { recursive: true });
+    const cli = join(home, "claude.ts");
+    await writeFile(cli, `import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+if (process.env.SPACE_RUN_TOKEN) appendFileSync(${JSON.stringify(join(home, "turns"))}, process.env.SPACE_AGENT_ID + " " + process.env.SPACE_RUN_TOKEN + "\\n");
+const p = Bun.spawn([process.execPath, ${JSON.stringify(join(import.meta.dir, "space", "runtimes", "testing-live.ts"))}, "claude", ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+process.on("SIGTERM", () => p.kill());
+process.exit(await p.exited);
+`);
+    await writeFile(join(home, "ws", "runtimes.yaml"), `default: claude\nruntimes:\n  claude:\n    kind: claude-code\n    bin: ${JSON.stringify([process.execPath, cli])}\n`);
+  };
+
+  test("orders, scheduled and spoken ones, and work handed to the Engineer run as before, and the sidebar stays", async () => {
+    const b = await boot({ FAKE_LIVE_SESSION: "unique" }, standIn);
+    const call = async <T>(method: string, path: string, body?: unknown, token?: string) => {
+      const r = await fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: r.status, body: (await r.json()) as T };
+    };
+    const rail = async () => (await call<{ rail: string[] }>("GET", "/api/dashboards")).body.rail;
+    const first = ["builtin:store"];
+    expect(await rail()).toEqual(first);
+
+    type Topic = { id: number; title: string; state: string; lead: { agent: string } };
+    const topics = async () => (await call<{ topics: Topic[] }>("GET", "/api/orders")).body.topics;
+    const settled = async (n: number) => {
+      for (const end = Date.now() + 30_000; Date.now() < end; await Bun.sleep(100)) {
+        const all = await topics();
+        if (all.length >= n && all.every((t) => t.state !== "working")) return all;
+      }
+      throw new Error(`the orders did not end: ${JSON.stringify(await topics())}\n${b.output()}`);
+    };
+
+    // One typed to the Engineer, one a schedule gives, one spoken (the capture target, sorted, to the Director).
+    expect((await call("POST", "/api/orders", { text: "typed", to: "engineer", id: crypto.randomUUID() })).status).toBe(201);
+    const made = await call<{ schedule: { id: number } }>("POST", "/api/orders/schedules", { title: "Daily", text: "scheduled", schedule: { kind: "every", everyMs: 3_600_000 } });
+    expect(made.status).toBe(201);
+    expect((await call("POST", `/api/orders/schedules/${made.body.schedule.id}/run`)).status).toBe(200);
+    expect((await settled(2)).map((t) => [t.lead.agent, t.state]).sort()).toEqual([["space/director", "done"], ["space/engineer", "done"]]);
+    expect((await call("POST", "/api/capture/text?to=space/order", { text: "wait", via: "voice", id: crypto.randomUUID() })).status).toBe(200);
+
+    // The Director's running turn hands work to the Engineer, with the token its process was given.
+    const tokens = async () => (await Bun.file(join(b.home, "turns")).text()).trim().split("\n").map((l) => l.split(" ") as [string, string]);
+    let started: { status: number; body: { delegation?: { id: number; to: { agent: string } } } } | undefined;
+    for (const end = Date.now() + 30_000; started?.status !== 201 && Date.now() < end; await Bun.sleep(100))
+      for (const [agent, token] of await tokens()) if (agent === "space/director" && started?.status !== 201) started = await call("POST", "/api/delegations", { to: "engineer", brief: "mend it" }, token);
+    expect([started?.status, started?.body.delegation?.to.agent]).toEqual([201, "space/engineer"]);
+    const delegation = async () => (await call<{ delegation: { state: string } }>("GET", `/api/delegations/${started!.body.delegation!.id}`)).body.delegation.state;
+    for (const end = Date.now() + 30_000; (await delegation()) === "running" && Date.now() < end; ) await Bun.sleep(100);
+    expect(await delegation()).toBe("done");
+
+    // Using them pins nothing: the sidebar is the person's.
+    expect(await rail()).toEqual(first);
   });
 });

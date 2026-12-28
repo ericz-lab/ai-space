@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createAgyCli } from "./agy-cli.ts";
 import { acpContentText, agyAcpMode } from "./agy-live.ts";
 import { fakeAgyBin } from "./testing-agy.ts";
@@ -184,6 +187,37 @@ describe("agy-cli ACP live chat", () => {
     expect(Date.now() - began).toBeLessThan(2000);
     const next = await start(runtime, turn({ message: "after", sessionId: first.sid })).done;
     expect(textOf(next.events)).toContain(`[pid:${pid}]`);
+  });
+
+  test("compact answers with its mark; with words it says what it made of them too; its own count is not the context's", async () => {
+    const runtime = make();
+    const first = await start(runtime, turn({ message: "usage" })).done;
+    expect(first.events).toContainEqual({ type: "system", subtype: "context_usage", tokens: 5000, window: 100_000 });
+    const bare = await start(runtime, turn({ message: "/compact", command: "compact", sessionId: first.sid })).done;
+    expect(bare.error).toBeNull();
+    const said = (c: Collected) => c.events.map((e) => e.status ?? e.subtype ?? e.type).filter((x) => x !== "init" && x !== "stream_event");
+    expect(said(bare)).toEqual(["compacting", "compact_boundary", "result"]);
+    expect(bare.events.find((e) => e.subtype === "compact_boundary")).toMatchObject({ compact_metadata: { trigger: "manual", pre_tokens: 5000 } });
+    const worded = await start(runtime, turn({ message: "/compact the names", command: "compact", sessionId: first.sid })).done;
+    expect(said(worded)).toEqual(["compacting", "compact_boundary", "assistant", "result"]);
+    expect(textOf(worded.events)).toBe("kept:the names");
+  });
+
+  test("a side question runs on a fork, which is deleted once it has answered; the conversation is not", async () => {
+    const cleaned = join(await mkdtemp(join(tmpdir(), "agy-aside-")), "cleaned");
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, FAKE_AGY_CLEANED: cleaned };
+    const runtime = make();
+    const side = await start(runtime, turn({ message: "why?", sessionId: "agy-acp-0001", fork: true, aside: true, permissionMode: "plan", env })).done;
+    expect(side.sid).toBe("agy-acp-0001-fork");
+    expect(textOf(side.events)).toContain("mode: plan");
+    expect(side.events.find((e) => e.type === "commands")).toMatchObject({ commands: [{ name: "compact" }] });
+    for (let i = 0; i < 100 && !(await Bun.file(cleaned).exists()); i++) await Bun.sleep(20);
+    expect(await Bun.file(cleaned).text()).toBe("clean --yes agy-acp-0001-fork\n");
+  });
+
+  test("a compaction reads back as its mark, not as something the person said", async () => {
+    const msgs = await make().transcript!(process.cwd(), "agy-compacted-01");
+    expect(msgs!.map((m) => (m.role === "user" ? m.text : m.steps!.map((s) => (s.kind === "text" ? s.text : s.kind))))).toEqual(["/compact", ["Nothing to compact."], "one", ["1", "compact"], "two", ["2", "compact", "Kept."]]);
   });
 
   test("transcript replays saved history via session/load and returns null for unknown sessions", async () => {

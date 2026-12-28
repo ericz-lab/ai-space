@@ -45,7 +45,7 @@ test("a restored session keeps each background report before the reply that answ
   const msgs = parseClaudeTranscript(jsonl);
   expect(msgs.map((m) => m.role)).toEqual(["user", "ai"]);
   const steps = msgs[1]!.role === "ai" ? msgs[1]!.steps ?? [] : [];
-  expect(steps.map((s) => (s.kind === "tool" ? `tool ${s.name}` : s.kind === "notice" ? `notice ${s.text}` : `text ${s.text}`))).toEqual([
+  expect(steps.map((s) => (s.kind === "tool" ? `tool ${s.name}` : s.kind === "compact" ? "compact" : `${s.kind} ${s.text}`))).toEqual([
     "tool ToolSearch",
     "tool Monitor",
     "tool Bash",

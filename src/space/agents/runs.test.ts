@@ -64,6 +64,31 @@ describe("run registry", () => {
     expect(told).toHaveLength(3);
   });
 
+  test("a side question is followed and stopped by its id, and is in no list, no row and no news; what it asks is refused", async () => {
+    const db = new Database(":memory:");
+    const { runtime, turns } = scriptedRuntime();
+    const hooks: string[] = [], news: string[] = [], sids: string[] = [], refused: string[] = [];
+    const runs = new RunRegistry(db, { onRunStart: () => hooks.push("start"), onRunEnd: () => hooks.push("end") });
+    runs.watch((n) => news.push(n.type));
+    const chat = runtime.chat!.bind(runtime);
+    runtime.chat = (t, cb) => ({ ...chat(t, cb), respond: (id, decision) => (refused.push(`${id} ${decision}`), true) });
+    const run = runs.start({ agent: "space/assistant", runtime, aside: true, message: "why?", turn: { message: "note\n\nwhy?", cwd: "/", sessionId: "s1", fork: true, aside: true }, onSession: (s) => sids.push(s) });
+    const { cb } = turns[0]!;
+    cb.onSession?.("copy-1");
+    cb.onEvent(text("because"));
+    cb.onEvent(JSON.stringify({ type: "approval_request", id: "p1", tool: "Bash" }));
+    await Bun.sleep(1);
+    expect(refused).toEqual(["p1 deny"]);
+    expect([runs.running(), runs.waiting(), runs.list()]).toEqual([[], [], []]);
+    expect(runs.get(run.id)).toMatchObject({ message: "why?", status: "running" });
+    expect(collect(runs, run.id).seen.map((e) => e.line)).toEqual([text("because")]);
+    expect(runs.stop(run.id)).toBe(true);
+    await Bun.sleep(1);
+    expect(runs.get(run.id)).toMatchObject({ status: "stopped" });
+    expect([hooks, news, sids]).toEqual([[], [], []]);
+    expect(db.query("SELECT COUNT(*) AS n FROM agent_runs").get()).toEqual({ n: 0 });
+  });
+
   test("the newest answered turn and the failures of each runtime are read back for the status table", () => {
     const { runtime, turns } = scriptedRuntime();
     let now = 1000;
@@ -328,7 +353,7 @@ describe("background runs over HTTP", () => {
     expect(replay.filter(([, d]) => d.type === "assistant")).toHaveLength(5);
   });
 
-  test("stop ends the turn and kills its process", async () => {
+  test("the run id arrives before a silent runtime speaks, so stop can kill it", async () => {
     const pidFile = join(home, "hang.pid");
     const r = await startChat(`hang ${pidFile}`);
     const id = r.headers.get("x-run-id")!;
@@ -341,6 +366,7 @@ describe("background runs over HTTP", () => {
     const stop = await fetch(`${base}/space/assistant/runs/${id}/stop`, { method: "POST" });
     expect(await stop.json()).toMatchObject({ ok: true, stopped: true });
     const ev = await frames;
+    expect(ev.map(([seq]) => seq)).toEqual([null, null]);
     expect(ev.at(-2)![1]).toMatchObject({ type: "error", status: "stopped" });
     expect(ev.at(-1)![1]).toEqual({ type: "done" });
     await until(() => !alive(pid));

@@ -8,6 +8,7 @@ import { messageView, threadView, type Conversations, type LiveEvent } from "./c
 import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
 import { assertExportFolder, exportVersion } from "./export.ts";
+import { importBoards } from "./import-boards.ts";
 import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
@@ -126,6 +127,9 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
   const publish = async (req: Req, name?: string) => {
     const { uploads, fields, hint } = await readUpload(req, limits);
     let warnings: Warning[] = [];
+    // What someone changed by hand is not in the publisher's folder: say so, and where it still is.
+    const target = name ?? fields.get("name");
+    const before = target && store.get(target) ? store.versions(target).find((v) => v.current) : undefined;
     const site = await store.publish({
       warnings: (w) => (warnings = w),
       name: name ?? (fields.get("name") || undefined),
@@ -136,6 +140,9 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
       note: fields.get("note"),
       origin: cleanOrigin(fields.get("origin")),
     });
+    if (before?.edited) {
+      warnings = [...warnings, { code: "edited_by_hand", text: `version ${before.num} was changed by hand in W-Pages and this version replaces it; its files: space pages export ${site.name} --version ${before.num}` }];
+    }
     gcLater();
     return json({ ok: true, site: view(site, config), warnings }, 201);
   };
@@ -264,6 +271,18 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return json({ ok: true, version: found.num, kind: kind.id, data: kind.viewData ? await kind.viewData({ store, files: found.files, readFile }) : null });
       }),
     },
+    // Hand edits from the viewer: the kind's own file replaced (`base`: its sha as it was read), pictures added.
+    "/api/pages/sites/:name/edit": {
+      POST: wrap(async (req) => {
+        const site = must(req.params.name!);
+        const { uploads, fields } = await readUpload(req, limits);
+        const kind = kindById(site.kind);
+        if (!kind.editable || !uploads.some((u) => u.path === kind.marker)) throw new PageError("bad_request", 400, `${kind.name}: nothing to edit by hand`);
+        const r = await store.edit(site.name, { file: kind.marker, base: fields.get("base") ?? "", uploads, apart: fields.get("apart") === "1" });
+        gcLater();
+        return json({ ok: true, site: view(r.site, config), rev: r.rev });
+      }),
+    },
     // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#the-command).
     "/api/pages/sites/:name/export": {
       POST: wrap(async (req) => {
@@ -279,13 +298,17 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return json({ ok: true, dir, ...r });
       }),
     },
-    // `space pages import wpages`: the app's pages into these tables (import.ts); `from` is a path on this machine.
+    // `space pages import wpages` (import.ts) and `import whiteboard` (import-boards.ts); `from` is a path on this machine.
     "/api/pages/import": {
       POST: wrap(async (req) => {
         const b = (await req.json().catch(() => ({}))) as unknown;
         const f = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
-        if (f.app !== "wpages") throw new PageError("bad_request", 400, "app: wpages is the only source");
+        if (f.app !== "wpages" && f.app !== "whiteboard") throw new PageError("bad_request", 400, "app: wpages or whiteboard");
         if (f.from !== undefined && (typeof f.from !== "string" || !isAbsolute(f.from))) throw new PageError("bad_request", 400, "from: an absolute path");
+        if (f.app === "whiteboard") {
+          if (typeof f.from !== "string") throw new PageError("bad_request", 400, "from: the app's data directory, or its main.db");
+          return json({ ok: true, report: await importBoards({ store, config, from: f.from, dryRun: f.dryRun === true }) });
+        }
         const from = typeof f.from === "string" ? f.from : wpagesData;
         if (!from) throw new PageError("bad_request", 400, "from: the app's data directory");
         const report = await store.exclusive(() => importWpages({ store, config, from, dryRun: f.dryRun === true }));

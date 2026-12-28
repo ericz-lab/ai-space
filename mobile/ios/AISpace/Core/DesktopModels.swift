@@ -557,6 +557,10 @@ struct DesktopInfo: Equatable {
     var kbps: Double?
     var delayMs: Double?
     var targetKbps: Double?
+    /// The part of the last second the host held its encoder back, 0 to 1.
+    var held: Double?
+    /// The frames come straight from the machine, not through the hub.
+    var direct = false
     /// Pictures drawn per second here, between the host's stats.
     var drawnFps: Double?
     var sourceWidth: Int?
@@ -588,12 +592,13 @@ struct DesktopInfo: Equatable {
             && a.drawn == b.drawn && a.frameWidth == b.frameWidth && a.frameHeight == b.frameHeight && a.note == b.note
             && a.source == b.source && a.sources == b.sources && a.notice?.n == b.notice?.n && a.answered == b.answered
             && a.left == b.left && a.sourceWidth == b.sourceWidth && a.targetKbps == b.targetKbps && a.codec == b.codec
+            && a.held == b.held && a.direct == b.direct
     }
 
     /// The stats line: the path, the mode, the frame rate, the bitrate and the delay actually got.
     var statsLine: String {
         var parts: [String] = []
-        if let path { parts.append(path == "channel" ? String(localized: "through the hub") : String(localized: "local")) }
+        if direct { parts.append(String(localized: "direct")) } else if let path { parts.append(path == "channel" ? String(localized: "through the hub") : String(localized: "local")) }
         if let mode { parts.append(mode == .video ? "H.264" : "JPEG") }
         if let f = drawnFps ?? fps { parts.append("\(Int(host: f)) fps") }
         if let kbps { parts.append(DesktopRules.rate(kbps)) }
@@ -610,16 +615,19 @@ struct DesktopInfo: Equatable {
     }
 }
 
-/// A path slower than 150 ms in video, five stats in a row, switches to pictures once (docs/desktop.md#two-modes).
+/// A path that cannot carry even the lowest video (the host at its lowest bitrate and still held for more
+/// than half the time), five stats in a row, switches to pictures once (docs/desktop.md#two-modes). A long
+/// delay alone does not: video over a far path arrives late but moves, pictures arrive as late and move less.
 struct DesktopSlowPath {
-    static let slowMs = 150.0
+    static let lowestKbps = 300.0
+    static let heldTooMuch = 0.5
     private var count = 0
     private(set) var switched = false
 
     /// Whether to switch now. Only a peer or a channel path counts: the phone is never the host.
-    mutating func feed(mode: DesktopMode?, remote: Bool, delayMs: Double?, picturesOffered: Bool) -> Bool {
-        guard !switched, mode == .video, remote, let delayMs else { return false }
-        count = delayMs > Self.slowMs ? count + 1 : 0
+    mutating func feed(mode: DesktopMode?, remote: Bool, held: Double?, targetKbps: Double?, picturesOffered: Bool) -> Bool {
+        guard !switched, mode == .video, remote, let targetKbps else { return false }
+        count = targetKbps <= Self.lowestKbps && (held ?? 0) > Self.heldTooMuch ? count + 1 : 0
         guard count >= 5, picturesOffered else { return false }
         switched = true
         return true

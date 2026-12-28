@@ -66,6 +66,12 @@ describe("peer agent routes and SPACE_AGENT_CALLERS", () => {
     }
   });
 
+  test("the level a peer's conversation begins with is the owner's to ask", async () => {
+    const ask = (token: string) => call("/api/peers/:peer/permissions/resolve", "GET", { peer: "box" }, "/api/peers/box/permissions/resolve?agent=space/developer", token);
+    expect((await ask("owner")).status).toBe(200);
+    for (const token of ["hq", "other", "stranger"]) expect((await ask(token)).status).toBe(403);
+  });
+
   test("runs and their events follow the same rule", async () => {
     const runParams = { ...params, id: "r1" };
     expect((await call("/api/peers/:peer/agents/:app/:agent/runs/:id/events", "GET", runParams, "/api/peers/box/agents/ai-design/designer/runs/r1/events", "hq")).status).toBe(200);

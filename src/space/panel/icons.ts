@@ -40,10 +40,18 @@ const EXT_OF: Record<string, string> = Object.fromEntries(Object.entries(ICON_TY
 
 /** Headers for a served pack file: an SVG opened on its own must not run script on the panel's origin. */
 export const ICON_HEADERS = {
-  "cache-control": "no-cache",
   "x-content-type-options": "nosniff",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
 };
+
+/**
+ * How long a browser keeps a picture of the panel's lists. An address with its version (`v`) never means another
+ * picture, so it is kept; asked about each time, every icon of the sidebar waited for the Server whenever it opened,
+ * a round trip to another continent for some. One without a version is shown as it was and read again behind it.
+ */
+export const pictureCache = (req: Request): { "cache-control": string } => ({
+  "cache-control": new URL(req.url).searchParams.has("v") ? "private, max-age=31536000, immutable" : "private, max-age=600, stale-while-revalidate=604800",
+});
 
 export class IconPacks {
   readonly dir: string;

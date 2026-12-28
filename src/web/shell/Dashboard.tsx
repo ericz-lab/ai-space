@@ -9,7 +9,7 @@ import BoardCanvas, { type CanvasHandle } from "./BoardCanvas.tsx";
 import BoardCard, { type Thing, useThings } from "./BoardCard.tsx";
 import BoardList from "./BoardList.tsx";
 import BoardPage, { type PageHandle } from "./BoardPage.tsx";
-import { newItemId, saveBoard, useBoardNews } from "./board-data.ts";
+import { newItemId, saveBoard, useBoardNews, useWidgetsFor } from "./board-data.ts";
 import { BoardDraft, MAX_LIVE, addItem, isList, openLive } from "./board-rules.ts";
 import { placed } from "./canvas-rules.ts";
 import { useShell } from "./context.ts";
@@ -29,7 +29,7 @@ export default function Dashboard({ id }: { id: string }) {
 function Board({ saved }: { saved: DashboardView }) {
   const { t, lang } = useLang();
   const shell = useShell();
-  const { things, ready } = useThings();
+  const { things, ready: read } = useThings();
   const [, redraw] = useState(0);
   const [draft] = useState(() => new BoardDraft(saved, saveBoard, () => redraw((n) => n + 1)));
   useEffect(() => draft.heard(saved), [draft, saved]);
@@ -63,6 +63,7 @@ function Board({ saved }: { saved: DashboardView }) {
   const view = draft.view;
   const title = boardTitle(view, lang === "zh");
   const items = view.items;
+  const ready = useWidgetsFor(items.map((i) => i.ref)) && read;
   const layout = view.layout ?? "page";
   const nameOf = (i: DashboardItem) => things.get(i.ref)?.title ?? parseRef(i.ref)?.id ?? i.ref;
   const change = (fn: (items: DashboardItem[]) => DashboardItem[]) => draft.edit((b) => ({ ...b, items: fn(b.items) }));
@@ -85,6 +86,11 @@ function Board({ saved }: { saved: DashboardView }) {
   // A new card may stand below the window.
   const [added, setAdded] = useState<string | null>(null);
   useEffect(() => void (added && (canvas.current ?? cards.current)?.show(added)), [added]);
+
+  const startAdding = () => {
+    setEditing(true);
+    setAdding(true);
+  };
 
   const del = async () => {
     if (!(await ask({ title: t("board.deleteAsk", { name: title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
@@ -157,7 +163,12 @@ function Board({ saved }: { saved: DashboardView }) {
         </Notice>
       )}
       {notDeleted !== null && <Notice tone="danger">{t("board.notDeleted", { error: notDeleted })}</Notice>}
-      {!items.length && <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: () => (setEditing(true), setAdding(true)) } })} />}
+      {!items.length &&
+        (view.id === HOME_DASHBOARD ? (
+          <HomeEmpty fills={!!saved.fills} {...(!editing && [...things.keys()].some((ref) => ref !== `dashboard:${view.id}`) ? { onAdd: startAdding } : {})} />
+        ) : (
+          <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: startAdding } })} />
+        ))}
       {list ? (
         <BoardList page={page} items={items} editing={editing} nameOf={nameOf} card={card} onChange={change} say={say} />
       ) : (
@@ -178,6 +189,34 @@ function Board({ saved }: { saved: DashboardView }) {
       </p>
       {adding && <BoardAdd self={view.id} has={new Set(items.map((i) => i.ref))} onAdd={add} onClose={() => setAdding(false)} />}
       {dialog}
+    </div>
+  );
+}
+
+/** Home without a card: what it is for, and where a card comes from. `fills`: the first one comes by itself; `onAdd`: there is something here to add already. */
+export function HomeEmpty({ fills, onAdd }: { fills: boolean; onAdd?: () => void }) {
+  const { t } = useLang();
+  const { go, putDraft } = useShell();
+  return (
+    <div className="bd-start">
+      <h2>{t("board.home.title")}</h2>
+      <p>
+        {t("board.home.text")}
+        {fills && t("board.home.fills")}
+      </p>
+      <div className="bd-start-acts">
+        <button type="button" className="btn2 primary" onClick={() => go({ at: "tool", name: "store" })}>
+          {t("board.home.store")}
+        </button>
+        <button type="button" className="btn2" onClick={() => putDraft?.(t("board.home.draft"), null)}>
+          {t("board.home.ask")}
+        </button>
+        {onAdd && (
+          <button type="button" className="btn2" onClick={onAdd}>
+            {t("board.home.add")}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

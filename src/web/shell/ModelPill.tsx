@@ -50,6 +50,22 @@ export function whyNot(now: string, models: ModelChoice[], gateway: GatewayChoic
   return !own.length && models.length && now.includes("/") ? "models.savedMissing" : null;
 }
 
+/**
+ * What a new conversation's messages name as their model: the person's pick while it can answer there,
+ * else nothing, which is the agent's default. A default that cannot answer, or that an older peer does
+ * not tell, gives way to a model that can: the default's tier on another runtime, else a middle one.
+ */
+export function modelToStart(agent: Pick<AgentInfo, "defaultModel" | "modelOptions" | "gateway"> | undefined, picked: string | null): string | null {
+  const models = agent?.modelOptions;
+  if (!models) return picked;
+  if (picked && !whyNot(picked, models, agent.gateway)) return picked;
+  const fallback = agent.defaultModel;
+  if (fallback && !whyNot(fallback, models, agent.gateway)) return null;
+  const can = models.filter((m) => !m.unavailable);
+  const tier = models.find((m) => m.value === fallback)?.tier ?? "intermediate";
+  return (can.find((m) => m.tier === tier) ?? can.find((m) => m.tier === "intermediate") ?? can[0] ?? agent.gateway?.models.find((m) => !m.unavailable))?.value ?? null;
+}
+
 /** Nothing of what this machine offers can be picked. Not known of an older peer, which lists nothing. */
 export const noneUsable = (agent: Pick<AgentInfo, "modelOptions" | "gateway"> | undefined): boolean =>
   !!agent?.modelOptions && !agent.modelOptions.some((m) => !m.unavailable) && !agent.gateway?.models.some((m) => !m.unavailable);

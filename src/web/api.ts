@@ -3,6 +3,7 @@ import type { GatewaySite } from "../space/gateway/config.ts";
 import type { GatewayKind } from "../space/gateway/types.ts";
 import type { InboxSummary } from "../space/notify/inbox.ts";
 import type { GatewayChoices } from "../space/runtimes/gateway-models.ts";
+import type { ChatFeatures } from "../space/runtimes/types.ts";
 import type { EventTrigger, RunStatus, Schedule } from "../space/scheduler/types.ts";
 import type { Kind as UsageKind, UsageRow } from "../space/usage/types.ts";
 import { recordDeviceAppOpen } from "./device-usage.ts";
@@ -36,6 +37,8 @@ export type AgentInfo = {
   modelOptions?: ModelChoice[];
   /** The model gateway's own models the chat may pick besides, on the machine the agent is on (docs/model-gateway.md#in-a-conversation). */
   gateway?: GatewayChoices;
+  /** What each runtime's chat can do on the machine the agent is on, by runtime name; absent from an older peer's. */
+  chat?: Record<string, ChatFeatures>;
   /** Set on a peer's agent while that machine does not answer. */
   stale?: boolean;
 };

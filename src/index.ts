@@ -33,7 +33,7 @@ import { createTeamRoutes } from "./space/team/api.ts";
 import { PermissionStore } from "./space/permissions/store.ts";
 import { PermissionService } from "./space/permissions/service.ts";
 import { MicStore, createMicrophoneRoutes } from "./space/permissions/microphone.ts";
-import { createPermissionRoutes } from "./space/permissions/api.ts";
+import { createPeerPermissionRoutes, createPermissionRoutes } from "./space/permissions/api.ts";
 import { policySubjects } from "./space/permissions/subjects.ts";
 import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
 import { openToRuns } from "./space/permissions/run-gate.ts";
@@ -667,10 +667,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return dirs;
   };
   registerPackage = async (dir) => {
-    const app = basename(dir), isNew = !registry.get(app);
+    const app = basename(dir), before = registry.get(app)?.manifest;
     await syncDir(dir, true);
     await discover();
-    if (isNew) dashboards.arrived(app);
+    if (!before) dashboards.arrived(app);
+    else if (!before.widgets.length) dashboards.carded(app);
   };
   const skippedNames = new Set<string>();
   for (const dir of await discover()) {
@@ -827,7 +828,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Dashboards and the components agents make for them (docs/dashboards.md), and how the shell around them looks (docs/interface.md).
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists });
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any() });
   const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
@@ -837,6 +838,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   let develop: DevelopService | undefined;
   const developTurns = {
     turn: (id: number) => (develop ? develop.turn(id) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
+    place: (at: { session: number } | { project: number }) => (develop ? develop.place(at) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
     started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
@@ -1141,6 +1143,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    spaceId: packageStore.spaceId,
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
@@ -1260,7 +1263,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.

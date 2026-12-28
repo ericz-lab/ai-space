@@ -101,10 +101,16 @@ export class RemoteCatalogue {
 
   /**
    * What each connected Space, as last read, lets this one do through its `/api/peer/*`, with the label it
-   * goes by here (connections.ts `peerLabel`) and whether that read is current.
+   * goes by here (connections.ts `peerLabel`) and whether that read is current. One not read since this Space
+   * started, asleep or not asked yet, is known by what it said before.
    */
   peerGrants(): { connection: string; spaceId: string; label: string; grant: RemotePeerGrant; ok: boolean }[] {
-    return [...this.entries].map(([connection, e]) => ({ connection, spaceId: e.spaceId, label: this.label(connection, e), grant: e.peer, ok: e.ok }));
+    return this.links.connections.list().filter((c) => c.enabled).flatMap((c) => {
+      const e = this.entries.get(c.id);
+      if (e) return [{ connection: c.id, spaceId: e.spaceId, label: this.label(c.id, e), grant: e.peer, ok: e.ok }];
+      const said = this.links.connections.remotePeer(c.id);
+      return said ? [{ connection: c.id, spaceId: c.remoteSpaceId, label: peerLabel(c), grant: peerGrant(JSON.parse(said)), ok: false }] : [];
+    });
   }
 
   /**
@@ -209,7 +215,9 @@ export class RemoteCatalogue {
         }
         const mesh = roadOrigin(data.meshOrigin), direct = roadOrigin(data.directOrigin);
         if (this.links.connections.get(c.id)?.enabled) {
-          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer: peerGrant(data.peer), counterparts, at: Date.now(), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}), ...(direct ? { direct } : {}) });
+          const peer = peerGrant(data.peer);
+          this.links.connections.setRemotePeer(c.id, JSON.stringify(peer));
+          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer, counterparts, at: Date.now(), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}), ...(direct ? { direct } : {}) });
           this.links.connections.setRemoteName(c.id, name);
         }
       } catch {
