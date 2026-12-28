@@ -1096,6 +1096,7 @@ The web UI, bundled by Bun's HTML import:
 - `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-link.ts` (one session as a page holds it: its connection and taking it up again after a lost one, for Develop's terminals too), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
+- `gate.ts` (whether this browser is still let in: an expired sign-in told from an outage, and nothing sent until the next one; docs/auth.md#a-sign-in-that-expired)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `CliInstall.tsx` (installing an agent CLI, in the same places), `cli-follow.ts` (following a sign-in or an install to its end)

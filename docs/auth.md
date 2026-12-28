@@ -74,7 +74,21 @@ Known names are: any IP address, `localhost` and `*.localhost`, `SPACE_PANEL_HOS
 
 ## The panel
 
-`src/web/Auth.tsx`. When `GET /api/auth/session` says `builtin` and not signed in, the panel shows only the sign-in card. When a session ends while the page is open, the next API call's 401 opens the card over the page: what was open stays open, and the page carries on after signing in. Settings has an Account section under `builtin`: change password, the live sessions with their last activity, sign out one, sign out.
+`src/web/Auth.tsx`. When `GET /api/auth/session` says `builtin` and not signed in, the panel shows only the sign-in card. When a session ends while the page is open, the next API call's 401 opens the card over the page: what was open stays open, and the page carries on after signing in ([below](#a-sign-in-that-expired)). Settings has an Account section under `builtin`: change password, the live sessions with their last activity, sign out one, sign out.
+
+### A sign-in that expired
+
+`src/web/gate.ts`. An access layer in front of the Space (`external`) answers an expired session with a redirect to its login on another site. A `fetch` cannot follow that, and the page sees a network that failed. So when a request to the Space's API fails, the page asks `GET /api/auth/session` without following a redirect: the route is public and never redirects by itself.
+
+| Answer | Meaning |
+| --- | --- |
+| a redirect, 401 or 403 | the layer wants a sign-in, as the clients read it too |
+| `builtin` and not signed in | the Space does: its card opens |
+| none, or a tunnel's error page | an outage, and the page goes on trying ([panel.md](panel.md#following-over-a-poor-network)) |
+
+- **While a sign-in is wanted** no request of the page goes out to `/api/*`; each fails as it would have. Only the question is asked again, every 30 s at most and when the page is shown again, since the person may sign in in another tab. After the sign-in everything the page follows is had again at once.
+- **At an access layer** the shell's line says that the sign-in has expired, with "Sign in again" ([unified-shell.md](unified-shell.md#connection)). It loads the same address again, so that the layer shows its login and then the page. The layer never sees the part after `#`; the tab keeps it (`sessionStorage`) and puts it back. What is typed and what was not sent are kept as for any page that goes.
+- A layer that answers with a login page of its own and status 200 is not recognised.
 
 ## Device credentials
 

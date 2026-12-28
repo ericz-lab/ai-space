@@ -1,3 +1,5 @@
+import { type Gate, gate } from "./gate.ts";
+
 /**
  * How the page stands with its Space, from what follows it (live-stream.ts) and reads it: whether
  * anything it wants is not to be had now, and which leg of the way is down where that can be known
@@ -5,8 +7,8 @@
  * Space passes a request on to (`/api/peers/<name>/…`).
  */
 
-/** The leg that is down; `unknown` when what failed does not say. */
-export type Trouble = { leg: "device" | "space" | "unknown" } | { leg: "machine"; name: string };
+/** The leg that is down; `unknown` when what failed does not say. `signin`: none is, an access layer wants a sign-in. */
+export type Trouble = { leg: "device" | "space" | "unknown" | "signin" } | { leg: "machine"; name: string };
 
 /** One thing the page wants of the Space: a stream it follows, a list it reads again and again. */
 export type Wanted = {
@@ -34,6 +36,15 @@ export class Connection {
   private heardAt = 0;
   private told = "null";
 
+  constructor(private readonly gate: Pick<Gate, "shut" | "watch">) {
+    gate.watch((shut) => {
+      // What had no answer had none for want of a sign-in, or fails again at once.
+      if (!shut) for (const [wanted, x] of this.troubles) if (x.answer === undefined || x.answer === 401) this.troubles.delete(wanted);
+      this.tell();
+      if (!shut) for (const on of [...this.backers]) on();
+    });
+  }
+
   /** Something is wanted at `path`; nothing is said of it before it fails. */
   wants(path: string): Wanted {
     const machine = machineOf(path);
@@ -58,6 +69,8 @@ export class Connection {
   }
 
   trouble(): Trouble | null {
+    // The Space's own card is over the page and says it.
+    if (this.gate.shut) return this.gate.shut === "page" ? { leg: "signin" } : null;
     const all = [...this.troubles.values()];
     if (!all.length) return null;
     // Only once something fails: a Space on this very device answers without a network.
@@ -91,7 +104,7 @@ export class Connection {
 }
 
 /** This page's. */
-export const connection = new Connection();
+export const connection = new Connection(gate);
 
 /** Trouble shorter than this is not worth a word; one that is told stays long enough to be read, and goes once it has held for a moment. */
 const SAY_AFTER_MS = 5_000;
@@ -102,6 +115,7 @@ const WELL_AFTER_MS = 1_000;
  * Say trouble calmly: `say` hears it once it lasted, and null once it is over. A moment in which all
  * is well does not start the count again, so a connection that comes and goes is told. While the page
  * is hidden nobody waits, and a phone fails what it had suspended: the count begins as the page is shown.
+ * A sign-in that is wanted does not pass by itself, so it is said at once.
  */
 export function calmly(from: Pick<Connection, "watch">, say: (t: Trouble | null) => void): () => void {
   let now: Trouble | null = null;
@@ -144,7 +158,8 @@ export function calmly(from: Pick<Connection, "watch">, say: (t: Trouble | null)
     }
     clearTimeout(toEnd);
     toEnd = undefined;
-    if (saidAt !== null || owed) tell();
+    if (t.leg === "signin") clearTimeout(toSay), (toSay = undefined);
+    if (saidAt !== null || owed || t.leg === "signin") tell();
     else if (toSay === undefined) wait();
   });
   const shown = () => toSay !== undefined && !document.hidden && wait();

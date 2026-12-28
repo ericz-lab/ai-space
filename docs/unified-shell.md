@@ -209,7 +209,8 @@ What the page follows and the conversations it reads tell `src/web/connection.ts
 
 - **When.** After 5 s of trouble; a moment that was well in between does not start the count again. It stays at least 2 s and goes once all has been well for 1 s. While the page is hidden nothing is counted, so a phone taken out of a pocket has its 5 s first.
 - **Which leg.** "This device is offline" when the browser says so and something failed. "Your Space isn't answering" when what the Space itself holds does not come. "<machine> isn't answering" when the Space answers for it (a 502 to 504 of its own), is heard while the machine's streams are not, or lists the open conversation's machine as offline. Otherwise only that the connection was lost.
-- **Where.** It lies under the top line, over the page and through a press, so nothing moves as it comes and goes.
+- **A sign-in that has expired** at an access layer is none of these: the line says so at once, with "Sign in again", which comes back to the same place with the box and the unsent messages kept ([auth.md](auth.md#a-sign-in-that-expired)). The Space's own sign-in card says it itself.
+- **Where.** It lies under the top line, over the page and through a press but for its button, so nothing moves as it comes and goes.
 - A read that failed is not an answer: a conversation the list does not have is "not here" only once the Space has said so, and a transcript that could not be read is asked for again.
 
 ## Conversations
