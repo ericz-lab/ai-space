@@ -60,9 +60,10 @@ export function leaveCopy(base: string, runId: string, copy: RunCopy, over = fal
  * Read a run on from where `copy` stands, to its end. `draw` is given the turn after each read of the
  * stream that brought something, but not before the events up to `until` are in: what happened before
  * the page came is drawn once, not played again. Of a long turn nothing was read of yet that is its newest
- * part (`TAIL`), and `copy.earlier` is set; an older Space sends all of it.
+ * part (`TAIL`), and `copy.earlier` is set; an older Space sends all of it. `whole`: all of it is
+ * wanted, for a page that shows more of the turn already.
  */
-export async function playRun(base: string, runId: string, copy: RunCopy, on: { until: number; draw: (turn: DevTurn) => void; event: (ev: Record<string, unknown>) => void; signal?: AbortSignal; onResponse?: () => void; onRetry?: () => void }): Promise<void> {
+export async function playRun(base: string, runId: string, copy: RunCopy, on: { until: number; whole?: boolean; draw: (turn: DevTurn) => void; event: (ev: Record<string, unknown>) => void; signal?: AbortSignal; onResponse?: () => void; onRetry?: () => void }): Promise<void> {
   let due = false;
   const draw = () => {
     due = false;
@@ -77,7 +78,7 @@ export async function playRun(base: string, runId: string, copy: RunCopy, on: { 
     if (due || (copy.read.lastSeq < on.until && ev.type !== "done")) return;
     due = true;
     queueMicrotask(draw);
-  }, { signal: on.signal, read: copy.read, query: () => (copy.read.lastSeq === 0 && on.until > 0 ? `&tail=${TAIL}` : ""), onResponse: on.onResponse, onRetry: on.onRetry });
+  }, { signal: on.signal, read: copy.read, query: () => (copy.read.lastSeq === 0 && on.until > 0 && !on.whole ? `&tail=${TAIL}` : ""), onResponse: on.onResponse, onRetry: on.onRetry });
 }
 
 /** Read what was left out of a copy's turn, while it goes on, and put it before what is there. */

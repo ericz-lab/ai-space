@@ -48,6 +48,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   const [tries, setTries] = useState(0);
   /** The run `state` tells of. */
   const of = useRef<string | null>(null);
+  /** The last seq of what is drawn of it. */
+  const drawn = useRef(0);
   const again = useCallback(() => setTries((n) => n + 1), []);
   /** Reads the beginning of the turn that is followed now. */
   const more = useRef(() => {});
@@ -56,8 +58,9 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       setState((s) => ({ ...NOTHING, ended: s.ended, over: s.over }));
       return;
     }
-    // The same run followed again (a lost stream): what is on screen stays until the stream is back.
+    // The same run followed again (a lost stream): what is on screen stays, and is only replaced by as much of the turn or more.
     const again = of.current === runId;
+    if (!again) drawn.current = 0;
     of.current = runId;
     const report = tapRef.current;
     let copy = report && takeCopy(base, runId);
@@ -69,7 +72,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     /** How the stream said it ended, for when the Space cannot be asked. */
     let told = "done";
     (async () => {
-      const run = saidRef.current && !copy ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
+      const run = saidRef.current && !copy && !again ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         if (copy) leaveCopy(base, runId, copy, true);
@@ -88,12 +91,16 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
           () => !gone && setState((s) => ({ ...s, earlier: "there" })),
         );
       };
-      const until = "lastSeq" in run && typeof run.lastSeq === "number" ? run.lastSeq : 0;
+      const until = Math.max(drawn.current, "lastSeq" in run && typeof run.lastSeq === "number" ? run.lastSeq : 0);
       const now = asCopied(copy);
       setState((s) => ({ ...now, turn: (again && s.turn) || now.turn, catching: until > mine.read.lastSeq }));
       await playRun(base, runId, copy, {
         until,
-        draw: (turn) => setState((s) => ({ ...s, turn, catching: false, earlier: mine.earlier && (s.earlier ?? "there") })),
+        whole: drawn.current > 0,
+        draw: (turn) => {
+          drawn.current = mine.read.lastSeq;
+          setState((s) => ({ ...s, turn, catching: false, earlier: mine.earlier && (s.earlier ?? "there") }));
+        },
         event: (ev) => {
           if (ev.type === "error" && typeof ev.status === "string") told = ev.status;
           report?.event(ev);

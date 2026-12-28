@@ -157,3 +157,23 @@ test("a Space that does not know the tail sends the whole turn, and nothing is s
   expect(net.last().url).toEndWith("/events?after=3");
   o.leave();
 });
+
+test("a turn that is read anew for a page that shows it already comes whole, and is not drawn half built", async () => {
+  const copy = newCopy("go", 1);
+  const drawn: (string | undefined)[] = [];
+  const ctrl = new AbortController();
+  void playRun(BASE, "anew", copy, { until: 3, whole: true, draw: (turn) => drawn.push(words(turn)), event: () => {}, signal: ctrl.signal }).catch(() => {});
+  await net.pass(0);
+  expect(net.last().url).toEndWith("/events?after=0");
+  for (const seq of [1, 2]) {
+    net.last()[seq === 1 ? "open" : "say"](says(seq));
+    await net.pass(500);
+  }
+  net.last().drop();
+  await net.pass(500);
+  expect(drawn).toEqual([]);
+  net.last().open(says(3));
+  await net.pass(0);
+  expect(drawn).toEqual(["part 1. part 2. part 3."]);
+  ctrl.abort();
+});
