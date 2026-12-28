@@ -5,7 +5,7 @@ import { scrollBehavior } from "../motion.ts";
  * Where the reader is in a conversation (docs/unified-shell.md#the-shell). At the newest words the
  * view follows them; anywhere else it stays on what is being read, whatever changes above or below it:
  * an older part of the transcript arrives, a picture gets its height, a turn takes another form.
- * The page does this itself, with the browser's own scroll anchoring off: Safari has none.
+ * The page does this itself, with the browser's own scroll anchoring off: Safari before 27 has none.
  */
 
 /** This close to the end, a reader coming down is at the end. */
@@ -37,19 +37,23 @@ export function follows(was: boolean, before: Place, now: Place): boolean {
 
 type Mark = { el: Element; top: number }[];
 
-/** What stands at the top of the view, from the turn down to the line, each with where it is. */
+/** How far down the view the line is that stays: about where one reads. What grows in view above it (a picture that loads) goes up, not the line down. */
+const READ = 1 / 3;
+
+/** What stands on that line, from the turn down to the words, each with where it is. */
 function markOf(box: HTMLElement, col: HTMLElement): Mark {
-  const edge = box.getBoundingClientRect().top;
+  const { top: edge, height } = box.getBoundingClientRect();
+  const line = edge + height * READ;
   const mark: Mark = [];
   let el: Element | undefined = col;
   for (let depth = 0; el && depth < 8; depth++) {
-    // Children stand one under another: the first whose foot is in view, found by halves.
+    // Children stand one under another: the first whose foot is under the line, found by halves.
     const kids: HTMLCollection = el.children;
     let lo = 0;
     let hi = kids.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (kids[mid]!.getBoundingClientRect().bottom > edge) hi = mid;
+      if (kids[mid]!.getBoundingClientRect().bottom > line) hi = mid;
       else lo = mid + 1;
     }
     el = kids[lo];
@@ -98,8 +102,18 @@ export function useFollow(sent: number) {
     const atEnd = () => {
       if (!following.current && el.scrollHeight - el.clientHeight - el.scrollTop <= SAME) following.current = true;
     };
+    /** Puts the marked line back where it was, but for what the person scrolled since. */
+    const keep = () => {
+      const kept = mark.findLast((m) => m.el.isConnected);
+      if (!kept) return;
+      const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
+      const moved = (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) + el.scrollTop - last.top;
+      if (Math.abs(moved) >= SAME) el.scrollTop += moved;
+    };
     const onScroll = () => {
       following.current = follows(following.current, last, place());
+      // A scroll is told before the observer is: a picture that loaded under a moving finger is seen here.
+      if (!following.current && el.scrollHeight !== last.height) keep();
       seen();
     };
     // A finger or a wheel that pulls back is heard before the scroll it causes, so no growth in between undoes it.
@@ -121,16 +135,14 @@ export function useFollow(sent: number) {
     };
     // What the person opens or closes stays where they pressed it.
     const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest("[aria-expanded]:not([aria-haspopup]), summary")) letGo();
+      const pressed = e.target instanceof Element ? e.target.closest("[aria-expanded]:not([aria-haspopup]), summary") : null;
+      if (!pressed) return;
+      letGo();
+      if (!following.current) mark = [{ el: pressed, top: pressed.getBoundingClientRect().top - el.getBoundingClientRect().top }];
     };
     const changed = new ResizeObserver(() => {
       if (following.current) toNewest();
-      else {
-        const kept = mark.findLast((m) => m.el.isConnected);
-        const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
-        const moved = kept ? (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) : 0;
-        if (Math.abs(moved) >= SAME) el.scrollTop += moved;
-      }
+      else keep();
       seen();
     });
     el.addEventListener("scroll", onScroll, { passive: true });
