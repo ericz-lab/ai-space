@@ -22,6 +22,7 @@ import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
+import { CliInstalls, createCliInstallRoutes } from "./space/runtimes/install.ts";
 import { CliLogins, createCliLoginRoutes } from "./space/runtimes/login.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
@@ -482,16 +483,19 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await probeOnce();
     const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes, worked: runtimeWorked });
     if (!adopted) return;
-    console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
-    void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
+    if (adopted.written) console.log(`[runtimes] wrote runtimes.yaml with ${adopted.runs.join(", ")}: signed in here`);
+    void codexTiers(adopted.runs.flatMap((name) => runtimes.spec(name) ?? []));
     await probeOnce();
   };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
   // Signing in to an agent CLI from the panel (docs/runtimes.md#signing-in): only one the probes found here.
-  const cliLogins = new CliLogins({ pathOf: (kind) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind)?.path, signedIn: async (kind, path) => {
+  const cliHere = (kind: string) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind);
+  const cliLogins = new CliLogins({ pathOf: (kind) => cliHere(kind)?.path, signedIn: async (kind, path) => {
     const r = await prober({ machine: "", spec: { name: kind, kind, bin: [path] } as RuntimeSpec });
     return r.probeTimedOut ? undefined : r.signedIn === true;
   }, onSignedIn: probeAll, env });
+  // And installing one that is missing (docs/runtimes.md#installing).
+  const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed, onInstalled: probeAll, env });
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
     here: () => readinessHere({ health: runtimeHealth, runtimes, resting: (provider) => modelGateway.restOf(provider) }),
@@ -1348,6 +1352,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         manager: spaceManager,
         env,
       })],
+      ["owner", createCliInstallRoutes({ installs: cliInstalls, manager: spaceManager })],
       ["owner", createCliLoginRoutes({ logins: cliLogins, manager: spaceManager })],
       ["owner", createReadinessRoutes({
         name: config.name,
@@ -1672,6 +1677,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);
     // Conversations' live processes waiting for their next turn (docs/runtimes.md#live-chat).
     cliLogins.close();
+    cliInstalls.close();
     void runtimes.closeLive(); // not awaited: the shutdown does not wait for them to exit
     server.stop();
     await packageInstaller.drain();

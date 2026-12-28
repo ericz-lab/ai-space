@@ -88,7 +88,7 @@ export function withUserToolDirs(path: string | undefined, home: string, exists:
   return parts.join(separator);
 }
 
-type Env = Record<string, string | undefined>;
+export type Env = Record<string, string | undefined>;
 
 /**
  * The search path of an environment. Windows names the variable `Path` and matches it without

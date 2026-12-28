@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { isLoopbackHost } from "../space/develop/preview-rules.ts";
 import type { CliLogin } from "../space/runtimes/login.ts";
-import { getJson, sendJson } from "./api.ts";
+import { sendJson } from "./api.ts";
+import { type StepError, useFollowed } from "./cli-follow.ts";
 import { CopyButton } from "./develop/transcript/Markdown.tsx";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./messages.ts";
-import { pollWhileVisible } from "./poll.ts";
 import { Spinner } from "./States.tsx";
 
 /**
@@ -17,94 +17,36 @@ import { Spinner } from "./States.tsx";
 /** The CLIs it works for, with the command that does the same in a terminal. The others sign in in themselves. */
 export const SIGN_IN: Record<string, string> = { "claude-code": "claude auth login", "codex-cli": "codex login" };
 
-const POLL_MS = 1500;
-const running = (l: CliLogin) => l.state === "starting" || l.state === "waiting" || l.state === "checking";
-
-/** Why the last request about a sign-in did not go through, and which one it was about. */
-export type SignInError = { kind: string; error: string };
+const PATH = "/api/model/login";
 
 export type SignInNow = {
-  /** Each one that runs or has just failed: several CLIs may be signed in to at the same time. */
   logins: CliLogin[];
-  failed: SignInError | null;
+  failed: StepError | null;
   /** `here` given: the other way than the one that runs, picked in it. */
   start: (kind: string, here?: boolean) => Promise<void>;
   code: (kind: string, code: string) => Promise<void>;
   cancel: (kind: string) => Promise<void>;
 };
 
-/** What the page follows after reading the Server's: those that run and those it followed, less what is done. */
-export function followed(mine: CliLogin[], read: CliLogin[]): { logins: CliLogin[]; done: CliLogin[] } {
-  const known = new Set(mine.map((l) => l.kind));
-  const of = read.filter((l) => running(l) || known.has(l.kind));
-  return { logins: of.filter((l) => l.state !== "done"), done: of.filter((l) => l.state === "done") };
-}
-
 /** `onDone` runs once for each sign-in that was finished, with its kind. */
 export function useCliSignIn(onDone: (kind: string) => void): SignInNow {
-  const [logins, setLogins] = useState<CliLogin[]>([]);
-  const [failed, setFailed] = useState<SignInError | null>(null);
-  const done = useRef(onDone);
-  done.current = onDone;
-  // What is followed, as of now: two answers may come in one after the other.
-  const mine = useRef<CliLogin[]>([]);
-  const gone = useRef(false);
-  // An answer read before the last change says nothing of it.
-  const turn = useRef(0);
-  const put = (next: CliLogin[]) => {
-    mine.current = next;
-    if (!gone.current) setLogins(next);
-  };
-  const without = (kind: string) => mine.current.filter((l) => l.kind !== kind);
-  const finish = (kind: string) => {
-    if (!mine.current.some((l) => l.kind === kind)) return;
-    put(without(kind));
-    if (!gone.current) done.current(kind);
-  };
-  const read = async () => {
-    const at = turn.current;
-    const a = await getJson<{ logins: CliLogin[] }>("/api/model/login").catch(() => null);
-    if (!a || gone.current || at !== turn.current) return;
-    const next = followed(mine.current, a.logins);
-    put([...next.logins, ...next.done]);
-    for (const l of next.done) finish(l.kind);
-  };
-  const ask = async (kind: string, what: () => Promise<unknown>) => {
-    turn.current++;
-    setFailed(null);
-    try {
-      await what();
-    } catch (e) {
-      setFailed({ kind, error: (e as Error).message });
-    } finally {
-      turn.current++;
-    }
-  };
-  // One that was begun before the page was loaded again goes on.
-  useEffect(() => {
-    gone.current = false;
-    void read();
-    return () => void (gone.current = true);
-  }, []);
-  const active = logins.some(running);
-  useEffect(() => (active ? pollWhileVisible(() => void read(), POLL_MS) : undefined), [active]);
+  const { steps, failed, set, ask } = useFollowed<CliLogin>(PATH, "logins", onDone);
   return {
-    logins,
+    logins: steps,
     failed,
     start: (kind, here) =>
       ask(kind, async () => {
-        const before = mine.current;
+        const before = steps.find((l) => l.kind === kind) ?? null;
         const at = here ?? isLoopbackHost(location.hostname);
-        put([...without(kind), { kind: kind as CliLogin["kind"], state: "starting", here: at }]);
-        const r = await sendJson<{ login: CliLogin }>("POST", "/api/model/login", { kind, here: at, ...(here !== undefined ? { instead: true } : {}) }).catch((e: Error) => {
-          put(before);
+        set(kind, { kind: kind as CliLogin["kind"], state: "starting", here: at });
+        const r = await sendJson<{ login: CliLogin }>("POST", PATH, { kind, here: at, ...(here !== undefined ? { instead: true } : {}) }).catch((e: Error) => {
+          set(kind, before);
           throw e;
         });
-        if (r.login.state === "done") finish(kind);
-        else put([...without(kind), r.login]);
+        set(kind, r.login);
       }),
-    code: (kind, code) => ask(kind, () => sendJson("POST", "/api/model/login/code", { kind, code }).then(() => put(mine.current.map((l) => (l.kind === kind ? { ...l, problem: undefined } : l))))),
-    cancel: (kind) => ask(kind, () => sendJson("DELETE", "/api/model/login", { kind }).finally(() => put(without(kind)))),
+    code: (kind, code) => ask(kind, () => sendJson("POST", `${PATH}/code`, { kind, code }).then(() => set(kind, (l) => ({ ...l, problem: undefined })))),
+    cancel: (kind) => ask(kind, () => sendJson("DELETE", PATH, { kind }).finally(() => set(kind, null))),
   };
 }
 
@@ -125,7 +67,7 @@ export const isUnauthorized = (error: string) => error === "unauthorized";
 export const refusedWords = (error: string, t: (key: Key) => string) => (isUnauthorized(error) ? t("manager.refused") : error);
 
 /** What did not go through before a sign-in began: where the page may not, the command that does the same. */
-export function SignInRefused({ failed }: { failed: SignInError }) {
+export function SignInRefused({ failed }: { failed: StepError }) {
   const { t } = useLang();
   const command = SIGN_IN[failed.kind];
   if (!isUnauthorized(failed.error) || !command) return <p className="cli-signin err" role="alert">{refusedWords(failed.error, t)}</p>;

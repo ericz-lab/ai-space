@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createGatewaySettingsRoutes } from "../gateway/settings.ts";
 import { createInventoryRoutes } from "../model/inventory.ts";
 import { createReadinessRoutes } from "../model/readiness.ts";
+import { type CliInstalls, createCliInstallRoutes } from "../runtimes/install.ts";
 import { type CliLogins, createCliLoginRoutes } from "../runtimes/login.ts";
 import { markOwner } from "./caller.ts";
 import { managerGuard } from "./manager.ts";
@@ -39,6 +40,7 @@ describe("the Space's manager", () => {
     const logins = { list: () => (ran++, []), start: did, code: did, cancel: did } as unknown as CliLogins;
     type Table = Record<string, Record<string, (r: Request) => Promise<Response>>>;
     const login = createCliLoginRoutes({ logins, manager }) as unknown as Table;
+    const install = createCliInstallRoutes({ installs: { list: did, start: did, cancel: did } as unknown as CliInstalls, manager }) as unknown as Table;
     const inventory = createInventoryRoutes({ manager, home: "/nowhere", probe: did } as unknown as Parameters<typeof createInventoryRoutes>[0]) as unknown as Table;
     const readiness = createReadinessRoutes({ manager, recheck: did } as unknown as Parameters<typeof createReadinessRoutes>[0]) as unknown as Table;
     const gateway = createGatewaySettingsRoutes({ manager, gateway: {}, home: "/nowhere", env: {}, envFile: "/nowhere/.env" } as unknown as Parameters<typeof createGatewaySettingsRoutes>[0]) as unknown as Table;
@@ -47,6 +49,9 @@ describe("the Space's manager", () => {
       [login, "/api/model/login", "POST"],
       [login, "/api/model/login", "DELETE"],
       [login, "/api/model/login/code", "POST"],
+      [install, "/api/model/install", "GET"],
+      [install, "/api/model/install", "POST"],
+      [install, "/api/model/install", "DELETE"],
       [inventory, "/api/model/status/probe", "POST"],
       [inventory, "/api/model/runtimes", "POST"],
       [readiness, "/api/model/readiness", "POST"],

@@ -107,7 +107,7 @@ describe("a workspace without a runtimes.yaml", () => {
     await opts.before?.(s.health);
     if (opts.probed !== false) await s.probe();
     const adopt = () => adoptFound({ home, env: opts.env ?? {}, health: s.health, runtimes: s.runtimes, worked: new RuntimeWorked(opts.db ?? new Database(":memory:")) });
-    const names = await adopt();
+    const names = (await adopt())?.runs;
     return { ...s, names, text: (await yaml.exists()) ? await yaml.text() : undefined };
   }
 
@@ -126,6 +126,13 @@ describe("a workspace without a runtimes.yaml", () => {
     expect(r.text).toContain('"/home/me/.local/bin/claude"');
   });
 
+  test("a Claude Code off the service's PATH and signed out runs by its path, with no choice written down", async () => {
+    const r = await run({}, { claude: at("/home/me/.local/bin/claude", OUT), codex: at("/opt/codex", OUT) });
+    expect(r.names).toEqual(["claude"]);
+    expect(r.runtimes.spec("claude")).toMatchObject({ bin: ["/home/me/.local/bin/claude"] });
+    expect(r.text).toBeUndefined();
+  });
+
   test("changes nothing while the guess answers, before it was asked, or with nothing signed in", async () => {
     const codex = { codex: at("/opt/codex", IN) };
     expect((await run({ claude: IN }, codex)).text).toBeUndefined();
@@ -139,7 +146,9 @@ describe("a workspace without a runtimes.yaml", () => {
     // It was signed in once; then, in another process, it is not.
     expect((await run({ claude: IN }, codex, { db })).names).toBeUndefined();
     expect((await run({ claude: OUT }, codex, { db })).text).toBeUndefined();
-    expect((await run({}, codex, { db })).text).toBeUndefined();
+    // Installed again at another place, Claude Code is run there, and Codex is still not chosen over it.
+    const moved = await run({}, codex, { db });
+    expect([moved.names, moved.text]).toEqual([["claude"], undefined]);
     // It answered before this version kept that: the ledger or a conversation says so.
     expect((await run({ claude: OUT }, codex, { before: (h) => h.seed(new Map([["|claude", Date.now() - 30 * 86_400_000]])) })).text).toBeUndefined();
     // Another machine's says nothing of this one, and nor does a CLI no runtime uses.

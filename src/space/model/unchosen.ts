@@ -59,11 +59,11 @@ export class RuntimeWorked {
  * After a probe: a workspace whose guess does not answer, and that never had a runtime that did, gets the runtimes.yaml `init` would have written, once a
  * CLI found here is signed in, and runs it at once. So a CLI installed after ai-space needs no restart. A guess
  * that works is left alone, and so is one that was not probed yet. One that worked and is signed out now is too: signing
- * in again brings it back, and nothing here changes what the workspace runs meanwhile. The names it now runs, or undefined.
+ * in again brings it back. A Claude Code that is here and off the service's PATH is run by its path meanwhile, and
+ * nothing is written: that is still no choice. The names it now runs, or undefined.
  */
-export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry; worked: RuntimeWorked }): Promise<string[] | undefined> {
+export async function adoptFound(o: { home: string; env: Record<string, string | undefined>; health: RuntimeHealth; runtimes: RuntimeRegistry; worked: RuntimeWorked }): Promise<{ runs: string[]; written: boolean } | undefined> {
   o.worked.note(o.health);
-  if (o.worked.read()) return undefined;
   const guess = o.health.get("", "claude");
   if (guess?.installed === undefined || (guess.installed && guess.signedIn !== false)) return undefined;
   const found: Runtimes = { claude: null, codex: null, dsh: null, agy: null };
@@ -74,10 +74,13 @@ export async function adoptFound(o: { home: string; env: Record<string, string |
     found[name] = c.path;
     if (c.signedIn) signedIn.add(name);
   }
-  if (!signedIn.size || !(await runtimesUnchosen(o.home, o.env))) return undefined;
+  const written = signedIn.size > 0 && !o.worked.read();
+  if (!written && (guess.installed || !found.claude)) return undefined;
+  if (!(await runtimesUnchosen(o.home, o.env))) return undefined;
+  if (!written) found.codex = found.dsh = found.agy = null;
   const text = renderRuntimesYaml(found, ["# Written by ai-space once an agent CLI on this machine was signed in (docs/runtimes.md).", "# Edit freely; ai-space writes this file only when there is none."], signedIn)!;
   const { config } = parseRuntimesYaml(text, o.env);
-  await writeFileAtomic(join(o.home, RUNTIMES_FILE), text);
+  if (written) await writeFileAtomic(join(o.home, RUNTIMES_FILE), text);
   o.runtimes.reset(config);
-  return config.runtimes.map((r) => r.name);
+  return { runs: config.runtimes.map((r) => r.name), written };
 }

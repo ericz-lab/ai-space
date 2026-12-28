@@ -18,6 +18,8 @@ export type KindTraits = {
     statusArgs: readonly string[] | null;
     /** The command that signs in without a terminal (login.ts): for a person at this machine, and for one elsewhere. Absent for a CLI that has none. */
     loginArgs?: { here: readonly string[]; elsewhere: readonly string[] };
+    /** The vendor's own installer, for a person's home (install.ts). Absent for a CLI that is not installed from here. */
+    installer?: { sh: string; shell: "sh" | "bash"; ps1: string };
   } | null;
   /** The vendor whose list price prices a chat turn by its model name when the runtime reports no cost (the Develop page's ledger); null when none does. */
   priceVendor: string | null;
@@ -47,7 +49,7 @@ export type KindTraits = {
 
 export const KIND_TRAITS = {
   "claude-code": {
-    cli: { bin: "claude", statusArgs: ["auth", "status"], loginArgs: { here: ["auth", "login"], elsewhere: ["auth", "login"] } },
+    cli: { bin: "claude", statusArgs: ["auth", "status"], loginArgs: { here: ["auth", "login"], elsewhere: ["auth", "login"] }, installer: { sh: "https://claude.ai/install.sh", shell: "bash", ps1: "https://claude.ai/install.ps1" } },
     priceVendor: ANTHROPIC_VENDOR,
     chatImages: "always",
     chatImagesRefusal: null,
@@ -62,7 +64,7 @@ export const KIND_TRAITS = {
     defaultModelChoice: true,
   },
   "codex-cli": {
-    cli: { bin: "codex", statusArgs: ["login", "status"], loginArgs: { here: ["login"], elsewhere: ["login", "--device-auth"] } },
+    cli: { bin: "codex", statusArgs: ["login", "status"], loginArgs: { here: ["login"], elsewhere: ["login", "--device-auth"] }, installer: { sh: "https://chatgpt.com/codex/install.sh", shell: "sh", ps1: "https://chatgpt.com/codex/install.ps1" } },
     priceVendor: CODEX_VENDOR,
     chatImages: "always",
     chatImagesRefusal: null,

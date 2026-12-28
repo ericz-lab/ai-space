@@ -29,7 +29,7 @@ import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
  */
 export type ReadinessState = "ready" | "unknown" | "limited" | "key-refused" | "needs-claude" | "signed-out" | "none";
 
-export type ReadinessCli = Pick<CliEntry, "cli" | "kind" | "installed" | "signedIn" | "configured">;
+export type ReadinessCli = Pick<CliEntry, "cli" | "kind" | "installed" | "signedIn" | "configured" | "misplaced">;
 
 export type Readiness = {
   /** "" for this space, else the peer. */
@@ -70,7 +70,7 @@ const refusedOf = (gateway: GatewayChoices | undefined): Readiness["refused"] =>
   return [...out].map(([provider, vendor]) => ({ provider, vendor }));
 };
 
-const cliOf = ({ cli, kind, installed, signedIn, configured }: CliEntry): ReadinessCli => ({ cli, kind, ...(installed !== undefined ? { installed } : {}), ...(signedIn !== undefined ? { signedIn } : {}), configured });
+const cliOf = ({ cli, kind, installed, signedIn, configured, misplaced }: CliEntry): ReadinessCli => ({ cli, kind, ...(installed !== undefined ? { installed } : {}), ...(signedIn !== undefined ? { signedIn } : {}), configured, ...(misplaced ? { misplaced } : {}) });
 
 /** This space's own answer, from its own probes. `resting`: the gateway's provider, when it rests. */
 export function readinessHere(deps: { health: RuntimeHealth; runtimes: RuntimeRegistry; resting: (provider: string) => { kind: FailureKind; until: string } | undefined }): Readiness {

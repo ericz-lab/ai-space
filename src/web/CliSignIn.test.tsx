@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CliLogin } from "../space/runtimes/login.ts";
-import CliSignIn, { SignInRefused, followed } from "./CliSignIn.tsx";
+import CliSignIn, { SignInRefused } from "./CliSignIn.tsx";
+import { followed } from "./cli-follow.ts";
 import { LangContext } from "./i18n.ts";
 
 const nothing = async () => {};
@@ -42,9 +43,9 @@ test("where the page may not begin one, it says why and gives the command", () =
 
 test("two sign-ins are followed side by side, each to its own end", () => {
   // Codex was begun on another device; an old failure that nobody here saw is left alone.
-  expect(followed([claude], [claude, codex])).toEqual({ logins: [claude, codex], done: [] });
-  expect(followed([], [{ ...codex, state: "failed" }, claude])).toEqual({ logins: [claude], done: [] });
-  expect(followed([claude, codex], [{ ...claude, state: "done" }, { ...codex, state: "failed" }])).toMatchObject({ logins: [{ kind: "codex-cli", state: "failed" }], done: [{ kind: "claude-code" }] });
+  expect(followed([claude], [claude, codex])).toEqual({ steps: [claude, codex], done: [] });
+  expect(followed([], [{ ...codex, state: "failed" }, claude])).toEqual({ steps: [claude], done: [] });
+  expect(followed([claude, codex], [{ ...claude, state: "done" }, { ...codex, state: "failed" }])).toMatchObject({ steps: [{ kind: "codex-cli", state: "failed" }], done: [{ kind: "claude-code" }] });
   // Given up on another page.
-  expect(followed([claude, codex], [codex])).toEqual({ logins: [codex], done: [] });
+  expect(followed([claude, codex], [codex])).toEqual({ steps: [codex], done: [] });
 });

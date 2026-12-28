@@ -1,7 +1,6 @@
-import { homedir } from "node:os";
 import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
-import { pathOf, withPath, withUserToolDirs } from "../host-tools.ts";
+import { isVendorPage, lastWords, personsEnv } from "./cli-run.ts";
 import { kindTraits } from "./kinds.ts";
 import { spawnCollect } from "./process.ts";
 import type { RuntimeKind } from "./types.ts";
@@ -60,8 +59,6 @@ export type CliLoginOptions = {
 
 /** The vendors' codes last 15 minutes. */
 const TIMEOUT_MS = 16 * 60_000;
-/** Where a sign-in may lead: what a CLI prints becomes a link. */
-const HOSTS = ["claude.ai", "claude.com", "anthropic.com", "openai.com", "chatgpt.com"];
 /** One line of what a page shows to copy. */
 const CODE = /^[\x21-\x7e]{4,2000}$/;
 
@@ -125,15 +122,13 @@ export class CliLogins {
 
   private async run(entry: Entry, cmd: string[]): Promise<void> {
     const { login, stop } = entry;
-    const env = this.opts.env ?? process.env;
-    const home = this.opts.home ?? (env.HOME?.trim() || homedir());
-    // Without ai-space's own settings and tokens. Away from this machine nobody would see a page opened on it.
-    const own = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("SPACE_")));
+    const { home, env } = personsEnv(this.opts.env ?? process.env, this.opts.home);
     const fail = (problem: LoginProblem, said?: string) => Object.assign(login, { state: "failed", problem, ...(said ? { said } : {}) });
     try {
       const r = await spawnCollect(cmd, {
         cwd: home,
-        env: { ...withPath(own, withUserToolDirs(pathOf(env) ?? "/usr/bin:/bin", home)), ...(login.here ? {} : { BROWSER: "true" }) },
+        // Away from this machine nobody would see a page opened on it.
+        env: { ...env, ...(login.here ? {} : { BROWSER: "true" }) },
         signal: stop.signal,
         timeoutMs: this.opts.timeoutMs ?? TIMEOUT_MS,
         onStdin: (write) => (entry.write = write),
@@ -146,11 +141,11 @@ export class CliLogins {
       if (r.timedOut) return void fail("expired");
       if (r.code !== 0) {
         const problem = problemOf(entry.text) ?? "other";
-        return void fail(problem, problem === "other" ? lastLine(entry.text) : undefined);
+        return void fail(problem, problem === "other" ? lastWords(entry.text) : undefined);
       }
       await this.signedIn(login);
     } catch (e) {
-      fail("other", lastLine((e as Error).message));
+      fail("other", lastWords((e as Error).message));
     }
   }
 
@@ -167,11 +162,8 @@ export class CliLogins {
 
 /** The first whole address of a vendor's page. */
 function pageIn(text: string): string | undefined {
-  for (const [, at] of text.matchAll(/(https:\/\/\S+)(?=\s)/g)) {
-    const host = URL.parse(at!)?.hostname;
-    if (host && HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return at;
-  }
-  return undefined;
+  // What a CLI prints becomes a link: only one to the vendor's own.
+  return [...text.matchAll(/https:\/\/\S+(?=\s)/g)].map(([at]) => at).find(isVendorPage);
 }
 
 function problemOf(text: string): LoginProblem | undefined {
@@ -181,12 +173,6 @@ function problemOf(text: string): LoginProblem | undefined {
   if (/timed out after|expired/i.test(text)) return "expired";
   if (/error sending request|fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|network error|connection (?:refused|reset|timed out)/i.test(text)) return "network";
   return undefined;
-}
-
-/** The last thing it said, without addresses and anything that looks like a code or a token. */
-function lastLine(text: string): string | undefined {
-  const line = text.split("\n").map((l) => l.trim()).filter(Boolean).pop();
-  return line?.replace(/https?:\/\/\S+/g, "…").replace(/[A-Za-z0-9_~+/=-]{20,}|\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b/g, "…").slice(0, 200) || undefined;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
