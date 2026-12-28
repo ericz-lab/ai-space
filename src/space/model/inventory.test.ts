@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,7 +197,7 @@ describe("routes", () => {
       },
       onRuntimeAdded: async (spec) => void added.push(spec.name),
       home,
-      token: "op",
+      manager: managerGuard({ token: "op", isOther: () => false }),
       env: {},
     });
     return { routes, runtimes, added, probes: () => probes };

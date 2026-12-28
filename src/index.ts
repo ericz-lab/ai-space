@@ -124,6 +124,7 @@ import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { createLinkOf } from "./space/mesh/link.ts";
+import { managerGuard } from "./space/auth/manager.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
@@ -832,6 +833,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const stopCounterparts = watchCounterparts({ catalogue: packageCatalogue, client: serviceClient, apps: () => packageStore.installed().map((o) => o.app).filter((app) => localCounterparts(app)), publish: (data) => publishSpace("counterparts.changed", data) });
   // Run tokens: a conversation's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
+  // What this Space runs on is its manager's to change: no app, agent's turn, consumer or hub (auth/manager.ts).
+  const spaceManager = managerGuard({
+    token: config.apiToken,
+    isDevice: (t) => Boolean(auth.verifyDevice(t)),
+    isOther: async (t) => tokenEquals(t, config.hubToken) || runTokens.callerOf(t) !== undefined || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
+  });
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
   const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
@@ -1335,10 +1342,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           await Promise.all([probeOnce(), codexTiers([spec])]);
         },
         home: ws.home,
-        token: config.apiToken,
+        manager: spaceManager,
         env,
       })],
-      ["owner", createCliLoginRoutes({ logins: cliLogins, token: config.apiToken })],
+      ["owner", createCliLoginRoutes({ logins: cliLogins, manager: spaceManager })],
       ["owner", createReadinessRoutes({
         name: config.name,
         ...readiness,
@@ -1357,7 +1364,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           await p.refresh();
           return true;
         },
-        token: config.apiToken,
+        manager: spaceManager,
       })],
       // Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway from the browser, operator only.
       ["owner", createGatewaySettingsRoutes({
@@ -1375,8 +1382,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         home: ws.home,
         envFile: ws.envFile,
         env,
-        token: config.apiToken,
-        isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
+        manager: spaceManager,
         claude: foundClaude,
         ...("reason" in gatewayBase(config.host, config.port) ? { unavailable: (gatewayBase(config.host, config.port) as { reason: string }).reason } : {}),
         onRuntimeAdded: () => probeRuntimes(),

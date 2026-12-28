@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -161,7 +162,7 @@ describe.skipIf(process.platform === "win32")("a sign-in", () => {
 test("the routes are the manager's, for the kinds that have a command, and take neither command nor path", async () => {
   const started: unknown[] = [];
   const logins = { list: () => [], start: (...a: unknown[]) => (started.push(a), a[0] === "codex-cli" ? undefined : { kind: a[0], state: "starting", here: a[1] }), code: () => false, cancel: () => {}, close: () => {} } as unknown as CliLogins;
-  const routes = createCliLoginRoutes({ logins, token: "op" });
+  const routes = createCliLoginRoutes({ logins, manager: managerGuard({ token: "op", isOther: () => false }) });
   const call = (h: (r: Request) => Response | Promise<Response>, method: string, body?: unknown, token = "op") => h(new Request("http://x/", { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }));
   const login = routes["/api/model/login"];
   for (const [h, method] of [[login.GET, "GET"], [login.POST, "POST"], [login.DELETE, "DELETE"], [routes["/api/model/login/code"].POST, "POST"]] as const)

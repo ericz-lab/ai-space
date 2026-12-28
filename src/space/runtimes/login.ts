@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
 import { pathOf, withPath, withUserToolDirs } from "../host-tools.ts";
 import { kindTraits } from "./kinds.ts";
@@ -18,7 +18,7 @@ import type { RuntimeKind } from "./types.ts";
  *   POST   /api/model/login/code {kind, code}  the code its page showed
  *   DELETE /api/model/login {kind}        give up
  *
- * All of them the Space's manager's. The commands are `KIND_TRAITS`' and the path is what the probes found:
+ * All of them the Space's manager's, the reading too (auth/manager.ts). The commands are `KIND_TRAITS`' and the path is what the probes found:
  * nothing of either comes from a request.
  */
 
@@ -189,10 +189,11 @@ function lastLine(text: string): string | undefined {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-export function createCliLoginRoutes(opts: { logins: CliLogins; token: string }) {
-  const { logins } = opts;
-  const manager = (h: (body: Record<string, unknown>, kind: RuntimeKind) => Response | Promise<Response>) => async (req: Request) => {
-    if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+export function createCliLoginRoutes(opts: { logins: CliLogins; manager: ManagerGuard }) {
+  const { logins, manager } = opts;
+  const managers = (h: (body: Record<string, unknown>, kind: RuntimeKind) => Response | Promise<Response>) => async (req: Request) => {
+    const no = await manager(req);
+    if (no) return no;
     const body = (await bodyFields(req)) ?? {};
     const kind = body.kind;
     if (typeof kind !== "string" || !kindTraits(kind)?.cli?.loginArgs) return json({ ok: false, error: "kind must be one that has a sign-in command" }, 400);
@@ -200,18 +201,18 @@ export function createCliLoginRoutes(opts: { logins: CliLogins; token: string })
   };
   return {
     "/api/model/login": {
-      GET: (req: Request) => (isOperator(req, opts.token) ? json({ ok: true, logins: logins.list() }) : json({ ok: false, error: "unauthorized" }, 401)),
-      POST: manager(async (body, kind) => {
+      GET: async (req: Request) => (await manager(req)) ?? json({ ok: true, logins: logins.list() }),
+      POST: managers(async (body, kind) => {
         const login = await logins.start(kind, body.here === true, body.instead === true);
         return login ? json({ ok: true, login }) : json({ ok: false, error: "it was not found on this machine; install it, then check again" }, 409);
       }),
-      DELETE: manager((_, kind) => {
+      DELETE: managers((_, kind) => {
         logins.cancel(kind);
         return json({ ok: true });
       }),
     },
     "/api/model/login/code": {
-      POST: manager((body, kind) => {
+      POST: managers((body, kind) => {
         const code = typeof body.code === "string" ? body.code.trim() : "";
         return logins.code(kind, code) ? json({ ok: true }) : json({ ok: false, error: "no sign-in waits for this code" }, 409);
       }),
