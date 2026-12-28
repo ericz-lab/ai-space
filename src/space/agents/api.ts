@@ -114,6 +114,8 @@ export type AgentsApiOptions = {
   defaultModel?: string;
   /** Live workspace preference: Space Assistant's default, and every agent's last fallback. */
   baseDefaultModel?: () => string;
+  /** What a person's new conversation runs on while that default certainly cannot answer (model/unchosen.ts); undefined when it may. */
+  standIn?: () => string | undefined;
   /**
    * An app's model layers that also pick its agents' model for a new chat: the panel's app-wide
    * override and the manifest's `model.default` (docs/panel.md#agent-models).
@@ -584,7 +586,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     const lay = layout.read();
     const hidden = new Set(lay.hidden);
     // As a turn without a model resolves it: the assistant by the Space's default, the others by their app's layers.
-    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault()).map((a) => ({ ...a, defaultModel: a.id === ASSISTANT_AGENT ? baseValue() : agentDefault(SPACE_APP, { runtime: a.runtime }) }));
+    // One of the Space's own whose model nobody chose may be started on another while the default is signed out.
+    const standIn = opts.standIn?.();
+    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault()).map((a) => ({ ...a, ...(standIn && !opts.teamModel?.(a.id) ? { standIn } : {}), defaultModel: a.id === ASSISTANT_AGENT ? baseValue() : agentDefault(SPACE_APP, { runtime: a.runtime }) }));
     for (const { manifest } of registry.list()) {
       if (hidden.has(manifest.app) || manifest.status === "archived") continue;
       for (const a of manifest.agents) {

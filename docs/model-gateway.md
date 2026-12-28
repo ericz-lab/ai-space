@@ -445,7 +445,7 @@ Without a list, or when reading it fails, the page offers the ids the vendor's d
 
 ### Routes
 
-Every route is the operator's: the owner's session, a device credential or the operator token, behind the browser-write guard, in every `SPACE_AUTH` mode. An app's or a consumer's credential is refused (403) even where `SPACE_AUTH=external` without a token would otherwise let any caller act as the operator, since tunnel traffic arrives from loopback too. Apps reach none of this ([docs/auth.md](auth.md)).
+Every route is the operator's: the owner's session, a device credential or the operator token, behind the browser-write guard, in every `SPACE_AUTH` mode. Any other credential (an app's, a turn's, a consumer's, a hub's) is refused (403, [auth.md](auth.md#the-spaces-manager)) even where `SPACE_AUTH=external` without a token would otherwise let any caller act as the operator, since tunnel traffic arrives from loopback too. Apps reach none of this ([docs/auth.md](auth.md)).
 
 | route | does |
 | --- | --- |

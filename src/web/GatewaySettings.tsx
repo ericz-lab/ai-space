@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
+import { refusedWords } from "./CliSignIn.tsx";
 import Fold from "./Fold.tsx";
 import { untilTime } from "./format.ts";
 import { ImageLine, SpeechLines } from "./GatewayMedia.tsx";
@@ -64,12 +65,12 @@ export default function GatewaySettings({ onModels }: { onModels?: () => void })
       setBusy(false);
     }
   };
-  if (!g) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
+  if (!g) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error: refusedWords(error, t) })}</p> : <Loading small />}</div>;
   const editable = !g.readOnly && !g.unavailable;
   const messages = (card: Card) => where === card && (
     <>
       {status && <p className="setnote" role="status">{status}</p>}
-      {error && <p className="setnote err" role="alert">{error}</p>}
+      {error && <p className="setnote err" role="alert">{refusedWords(error, t)}</p>}
     </>
   );
   return (
@@ -397,7 +398,7 @@ export function ModelChooser({ selected, onChange, fetchList, asks, kinds, onKin
       </div>
       {list?.source === "vendor" && <small className="cli-dim">{t("gateway.fromVendor", { n: list.models.length })}</small>}
       {list?.source === "defaults" && <small className={list.error ? "err" : "cli-dim"}>{list.error ? t("gateway.listFailed", { error: list.error }) : t("gateway.noList")}</small>}
-      {error && <small className="err">{error}</small>}
+      {error && <small className="err">{refusedWords(error, t)}</small>}
       {all.length > 0 && (
         <div className="gw-model-list">
           {all.map((m) => (

@@ -16,13 +16,16 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
+import { RuntimeWorked, adoptFound, appDefault, standIn } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
+import { CliInstalls, createCliInstallRoutes } from "./space/runtimes/install.ts";
+import { CliLogins, createCliLoginRoutes } from "./space/runtimes/login.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
-import { chatFeatures } from "./space/runtimes/types.ts";
+import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
 import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
@@ -122,6 +125,7 @@ import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { createLinkOf } from "./space/mesh/link.ts";
+import { managerGuard } from "./space/auth/manager.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
@@ -304,11 +308,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
   const consumers = new Consumers({ store: busStore, bus });
   const modelPreferences = new ModelPreferences(store.db, runtimes);
-  const appDefaultModel = () => modelPreferences.read() ?? config.model.defaultModel;
-  const baseDefaultModel = () => modelPreferences.read() ?? config.chatModel;
+  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: config.chatModel });
+  const appDefaultModel = () => modelPreferences.read() ?? plainDefaults().model;
+  const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
   // The status table (docs/model-machines.md#status): limits and successes from the calls, installed and signed in from probes.
-  const runtimeHealth = new RuntimeHealth({ prober: probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem()) });
+  const prober = probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem());
+  const runtimeHealth = new RuntimeHealth({ prober });
   runtimeHealth.seed(modelStore.lastOk());
   // Each runtime's last credit, quota or rate limit, read again from the ledger's errors and traces of the last eight days.
   runtimeHealth.seedLimits(modelStore.limitFailures(Date.now() - 8 * 86400_000));
@@ -465,13 +471,31 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         return info ? [{ machine: name, cells: info.cells, serves: info.serves }] : [];
       }),
     });
-  const probeAll = () =>
+  const codexTiers = (specs: RuntimeSpec[]) => refreshCodexTiers(runtimes, specs, (l) => console.log(`[runtimes] ${l}`), undefined, runtimes.machineList().map((m) => m.ssh));
+  const probeOnce = () =>
     Promise.all([
       runtimeHealth.probe(probeTargets(runtimes)),
       // Every agent CLI on each machine, used or not: the Models page's inventory.
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
+  const runtimeWorked = new RuntimeWorked(store.db);
+  const probeAll = async () => {
+    await probeOnce();
+    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes, worked: runtimeWorked });
+    if (!adopted) return;
+    if (adopted.written) console.log(`[runtimes] wrote runtimes.yaml with ${adopted.runs.join(", ")}: signed in here`);
+    void codexTiers(adopted.runs.flatMap((name) => runtimes.spec(name) ?? []));
+    await probeOnce();
+  };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
+  // Signing in to an agent CLI from the panel (docs/runtimes.md#signing-in): only one the probes found here.
+  const cliHere = (kind: string) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind);
+  const cliLogins = new CliLogins({ pathOf: (kind) => cliHere(kind)?.path, signedIn: async (kind, path) => {
+    const r = await prober({ machine: "", spec: { name: kind, kind, bin: [path] } as RuntimeSpec });
+    return r.probeTimedOut ? undefined : r.signedIn === true;
+  }, onSignedIn: probeAll, env });
+  // And installing one that is missing (docs/runtimes.md#installing).
+  const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed, onInstalled: probeAll, env });
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
     here: () => readinessHere({ health: runtimeHealth, runtimes, resting: (provider) => modelGateway.restOf(provider) }),
@@ -814,6 +838,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const stopCounterparts = watchCounterparts({ catalogue: packageCatalogue, client: serviceClient, apps: () => packageStore.installed().map((o) => o.app).filter((app) => localCounterparts(app)), publish: (data) => publishSpace("counterparts.changed", data) });
   // Run tokens: a conversation's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
+  // What this Space runs on is its manager's to change: no app, agent's turn, consumer or hub (auth/manager.ts).
+  const spaceManager = managerGuard({
+    token: config.apiToken,
+    isDevice: (t) => Boolean(auth.verifyDevice(t)),
+    isOther: async (t) => tokenEquals(t, config.hubToken) || runTokens.callerOf(t) !== undefined || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
+  });
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
   const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
@@ -847,7 +877,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1315,10 +1345,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runtimes,
         peers: () => peers.names().map((name) => ({ machine: name, stale: peers.get(name)?.health() !== "ok", inventory: peers.get(name)?.snapshot?.inventory })),
         probe: () => Promise.all([probeAll(), peers.refreshAll()]).then(() => undefined),
+        onRuntimeAdded: async (spec) => {
+          await Promise.all([probeOnce(), codexTiers([spec])]);
+        },
         home: ws.home,
-        token: config.apiToken,
+        manager: spaceManager,
         env,
       })],
+      ["owner", createCliInstallRoutes({ installs: cliInstalls, manager: spaceManager })],
+      ["owner", createCliLoginRoutes({ logins: cliLogins, manager: spaceManager })],
       ["owner", createReadinessRoutes({
         name: config.name,
         ...readiness,
@@ -1337,7 +1372,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           await p.refresh();
           return true;
         },
-        token: config.apiToken,
+        manager: spaceManager,
       })],
       // Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway from the browser, operator only.
       ["owner", createGatewaySettingsRoutes({
@@ -1355,13 +1390,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         home: ws.home,
         envFile: ws.envFile,
         env,
-        token: config.apiToken,
-        isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
+        manager: spaceManager,
         claude: foundClaude,
         ...("reason" in gatewayBase(config.host, config.port) ? { unavailable: (gatewayBase(config.host, config.port) as { reason: string }).reason } : {}),
         onRuntimeAdded: () => probeRuntimes(),
       })],
-      ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
+      ["owner", createModelPreferenceRoutes(modelPreferences, plainDefaults)],
       // The peers' ledgers whatever `peers` holds now: a connection peer joins it once its catalogue is read, after boot.
       ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, peerLedgers: new PeerLedgers(peers, config.name) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],
@@ -1642,6 +1676,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);
     // Conversations' live processes waiting for their next turn (docs/runtimes.md#live-chat).
+    cliLogins.close();
+    cliInstalls.close();
     void runtimes.closeLive(); // not awaited: the shutdown does not wait for them to exit
     server.stop();
     await packageInstaller.drain();

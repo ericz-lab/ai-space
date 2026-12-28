@@ -242,6 +242,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-setup-words small, .tk-setup-run small { font-size: 13px; color: var(--muted); }
 .tk-setup-card .tk-pill { text-decoration: none; }
 .tk-setup-run { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding-left: 44px; }
+.tk-setup-signin { flex: 1 0 100%; box-sizing: border-box; padding-left: 44px; }
 .tk-setup-run > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--text) 6%, transparent); }
 .tk-setup-run code { min-width: 0; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
 .tk-setup-foot { display: flex; justify-content: center; gap: 20px; margin: 12px 0 16px; }
@@ -301,7 +302,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-looking { padding: 0 16px; }
   .tk-setup { padding: 0 12px; }
   .tk-setup-line { margin-inline: 16px; }
-  .tk-setup-run { padding-left: 0; }
+  .tk-setup-run, .tk-setup-signin { padding-left: 0; }
   /* Its menus take the row's width, wherever their buttons stand. */
   .tk-try { grid-template-columns: 1fr; margin: 0 12px; }
   .tk-place { position: relative; margin: -4px 12px 20px; }

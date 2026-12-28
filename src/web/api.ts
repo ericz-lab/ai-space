@@ -33,6 +33,8 @@ export type AgentInfo = {
   runtime: string;
   /** The model a new chat runs on when none is picked; absent from an older peer's. */
   defaultModel?: string;
+  /** The model it starts on instead while the default certainly cannot answer; the page names it in the request. */
+  standIn?: string;
   /** Runtime/tier values the chat may pick; absent on an older peer's app agents. `unavailable`: shown greyed. */
   modelOptions?: ModelChoice[];
   /** The model gateway's own models the chat may pick besides, on the machine the agent is on (docs/model-gateway.md#in-a-conversation). */
@@ -49,7 +51,7 @@ export type ModelChoice = { value: string; runtime: string; tier: "basic" | "jun
 export type GatewayModelChoice = { value: string; gateway: "text" | "image"; model: string };
 
 /** One agent CLI on one machine (`GET /api/model/inventory`). */
-export type CliInfo = { cli: string; kind: string; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; checkedAt?: string; configured: boolean; runtimes: string[]; pending?: string[] };
+export type CliInfo = { cli: string; kind: string; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; checkedAt?: string; configured: boolean; runtimes: string[]; misplaced?: string[]; pending?: string[] };
 export type MachineInventory = { machine: string; via: "local" | "ssh" | "peer"; reachable?: boolean; stale?: boolean; old?: boolean; clis: CliInfo[] };
 /** The built-in model gateway's tiers: the four text tiers and `image` for pictures (docs/model-gateway.md#tiers). */
 export type GatewayTiers = Partial<Record<"basic" | "junior" | "intermediate" | "advanced" | "image", string>>;

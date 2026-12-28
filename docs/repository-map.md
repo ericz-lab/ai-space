@@ -310,6 +310,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
 - `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `manager.ts` (`managerGuard`: the Space's manager and nobody else, for the routes that change what it runs on)
 - `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
@@ -551,6 +552,7 @@ Model calls for apps and agent tasks:
 - `tasks.ts` (scheduler hook for agent runs)
 - `import.ts` (an app's own history)
 - `preferences.ts` (the space's default model)
+- `unchosen.ts` (what stands in where nobody chose: a runtime that is signed in, and the runtimes.yaml of a workspace without one)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the route that adds a CLI found here to `runtimes.yaml`; the text edits are `src/space/runtimes/edit.ts`)
@@ -763,6 +765,9 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `config.ts` (`runtimes.yaml` and the `.env` fallback)
 - `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here or for the built-in model gateway; each result parsed before it is written)
 - `registry.ts` (by name, `runtime/model` resolution and four capability tiers: basic/基础 = Haiku/Luna/DeepSeek Flash/Gemini 4 Hydrogen, junior/初级 = Sonnet/Terra/DeepSeek Flash/Gemini 4 Carbon, intermediate/中级 = Opus/Sol/DeepSeek Flash/Gemini 4 Neon High, advanced/高级 = Fable/Astra/DeepSeek V4 Pro/Gemini 4 Neon XHigh)
+- `install.ts` (installing Claude Code and Codex from the page with the vendors' own installers, `/api/model/install`)
+- `cli-run.ts` (what signing in and installing share: the person's environment, the vendors' hosts, last words without secrets)
+- `login.ts` (signing in to Claude Code and Codex from the page: their own commands run and followed, `/api/model/login`)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
 - `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use), `testing-long.ts` (a long turn for them); `fixtures/` (recorded runtime lines).
 
@@ -1068,6 +1073,8 @@ The web UI, bundled by Bun's HTML import:
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
+- `CliInstall.tsx` (installing an agent CLI, in the same places), `cli-follow.ts` (following a sign-in or an install to its end)
+- `CliSignIn.tsx` (signing in to an agent CLI: the start page's card and Settings → Models)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Model gateway; the tier pickers that page uses)
 - `GatewaySettings.tsx` (Settings → Model gateway: the built-in model gateway's providers, keys, models and test, then its groups, Claude Code on it and prices) with `GatewayMedia.tsx` (its speech and picture lines: the providers in order for ASR and TTS, a test picture), `Fold.tsx` (one settings line that opens in place) and `VendorMark.tsx` (a vendor's own mark by gateway preset, a globe for any other address; path data from Lobe Icons, MIT)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)

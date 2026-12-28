@@ -6,8 +6,10 @@ import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort,
 import { freePort, portFree } from "./free-port.ts";
 import { portOf } from "./port.ts";
 import { RUNTIMES_FILE } from "./runtimes/config.ts";
-import { RUNTIME_ENV, type Runtimes, findRuntimes, renderRuntimesYaml } from "./runtimes/discover.ts";
+import { type AgentName, RUNTIME_ENV, type Runtimes, findRuntimes, renderRuntimesYaml } from "./runtimes/discover.ts";
 import { loadRouterConfig, renderCaddyfile } from "./router/index.ts";
+import type { RuntimeSpec } from "./runtimes/types.ts";
+import { AGENT_CLIS, probeRuntime } from "./model/health.ts";
 import { describeSkillLinks, linkSkills } from "./skills.ts";
 import { discoverApps, ensureWorkspace, readWorkspaceEnv } from "./workspace.ts";
 
@@ -19,26 +21,35 @@ import { discoverApps, ensureWorkspace, readWorkspaceEnv } from "./workspace.ts"
  */
 
 /** How `init` looks for the agent CLIs of a new workspace; tests replace it. */
-export const initDeps = { findRuntimes: (env: Record<string, string | undefined>) => findRuntimes(env, env.HOME?.trim() || homedir()) };
+export const initDeps = {
+  findRuntimes: (env: Record<string, string | undefined>) => findRuntimes(env, env.HOME?.trim() || homedir()),
+  /** Which of them are signed in, asked as the status table asks: no tokens spent. */
+  signedIn: async (r: Runtimes, env: Record<string, string | undefined>): Promise<Set<AgentName>> => {
+    const probe = probeRuntime(undefined, env, env.HOME?.trim() || homedir());
+    const asked = await Promise.all(AGENT_CLIS.map(async ({ cli, kind }) => (r[cli as AgentName] && (await probe({ machine: "", spec: { name: cli, kind, bin: [] } as RuntimeSpec, discover: true }).catch(() => undefined))?.signedIn ? [cli as AgentName] : [])));
+    return new Set(asked.flat());
+  },
+};
 
 /**
  * A new workspace (`init` creates its `.env`) starts usable without editing anything
  * (docs/install.md#a-new-workspace): the `.env` gets `newWorkspaceEnv`'s defaults, and
- * `runtimes.yaml` the agent CLIs found on this machine, when the workspace has no such file and
- * the environment names no runtime.
+ * `runtimes.yaml` the agent CLIs found on this machine, when one of them is signed in, the workspace
+ * has no such file and the environment names no runtime. While none is signed in nothing says which one
+ * the person will use: the Server writes the file once it knows (model/unchosen.ts).
  */
-async function newWorkspace(home: string, env: Record<string, string | undefined>): Promise<{ envText: string; looked: boolean; runtimes?: { text: string; found: string[] } }> {
+async function newWorkspace(home: string, env: Record<string, string | undefined>): Promise<{ envText: string; found?: string[]; runtimes?: { text: string; found: string[] } }> {
   let runtimes: { text: string; found: string[] } | undefined;
+  let found: string[] | undefined;
   const wanted = !RUNTIME_ENV.some((k) => env[k]?.trim()) && !(await Bun.file(join(home, RUNTIMES_FILE)).exists());
   if (wanted) {
     const r: Runtimes = await initDeps.findRuntimes(env);
-    const text = renderRuntimesYaml(r, ["# Written by init for this new workspace: the agent CLIs found on this machine (docs/runtimes.md).", "# Edit freely; init writes this file only when it creates the workspace's .env."]);
-    if (text) runtimes = { text, found: (Object.keys(r) as (keyof Runtimes)[]).filter((k) => r[k]) };
+    found = (Object.keys(r) as AgentName[]).filter((k) => r[k]);
+    const signedIn = found.length ? await initDeps.signedIn(r, env) : new Set<AgentName>();
+    const text = signedIn.size ? renderRuntimesYaml(r, ["# Written by init for this new workspace: the agent CLIs found on this machine (docs/runtimes.md).", "# Edit freely; init writes this file only when it creates the workspace's .env."], signedIn) : undefined;
+    if (text) runtimes = { text, found };
   }
-  // SPACE_MODEL_DEFAULT's built-in `sonnet` names a Claude model; without Claude Code the default runtime's tier stands in for it.
-  // Skip when only agy was found: agy-cli has no `complete` capability so runtimes.yaml leaves `default:` unset.
-  const modelDefault = runtimes && !runtimes.found.includes("claude") && runtimes.found.some((k) => k !== "agy") ? "junior" : undefined;
-  return { envText: newWorkspaceEnv(env, { packagePort: newPackagePort(env, portFree, freePort), modelDefault }), looked: wanted, runtimes };
+  return { envText: newWorkspaceEnv(env, { packagePort: newPackagePort(env, portFree, freePort) }), ...(found ? { found } : {}), ...(runtimes ? { runtimes } : {}) };
 }
 
 /**
@@ -55,7 +66,8 @@ export async function initWorkspace(home: string, processEnv: Record<string, str
   if (fresh?.runtimes) {
     await Bun.write(join(ws.home, RUNTIMES_FILE), fresh.runtimes.text);
     log(`runtimes: wrote ${join(ws.home, RUNTIMES_FILE)} with ${fresh.runtimes.found.join(", ")}`);
-  } else if (fresh?.looked) log("runtimes: no agent CLI found (claude, codex, dsh, agy); add one later in Settings, Models");
+  } else if (fresh?.found?.length) log(`runtimes: found ${fresh.found.join(", ")}, none signed in yet; ai-space uses the first one you sign in to`);
+  else if (fresh?.found) log("runtimes: no agent CLI found (claude, codex, dsh, agy); add one later in Settings, Models");
   // Default apps (src/space/defaults.ts): SPACE_DEFAULT_APPS from the environment or the workspace .env.
   // `init` clones them; `install-defaults` runs their installers after boot, when their space.env exists.
   const env = { ...(await readWorkspaceEnv(ws)), ...processEnv };

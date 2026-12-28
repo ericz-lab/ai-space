@@ -333,7 +333,7 @@ export function useAgent(agents: AgentInfo[], view: Pick<ConversationView, "agen
   if (listed || !dev || !view.machine) return listed ?? dev;
   // A peer's goes by the same name and picture. That machine does not list it, but its Engineer has the same models and default.
   const there = agentOf(agents, { agent: "space/engineer", machine: view.machine }) ?? agentOf(agents, { agent: "space/assistant", machine: view.machine });
-  return { ...dev, peer: view.machine, runtime: there?.runtime ?? "", defaultModel: there?.defaultModel, modelOptions: there?.modelOptions, gateway: there?.gateway, chat: there?.chat };
+  return { ...dev, peer: view.machine, runtime: there?.runtime ?? "", defaultModel: there?.defaultModel, standIn: there?.standIn, modelOptions: there?.modelOptions, gateway: there?.gateway, chat: there?.chat };
 }
 
 /** The runtime and model an agent's session runs on: it keeps the model it last ran on. A Develop session here says its own; a peer's is read as its agent's. */

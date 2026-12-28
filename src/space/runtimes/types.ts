@@ -404,6 +404,8 @@ export type RuntimeAdapter = {
   warm?(turn: ChatTurn): void;
   /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
   closeLive?(): Promise<void>;
+  /** This runtime was replaced (`RuntimeRegistry.reset`): idle live processes close now, the others once their turn is over. */
+  retireLive?(): void;
   /** Pictures from a prompt and optional input images; only a runtime whose capabilities say `image`. */
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */

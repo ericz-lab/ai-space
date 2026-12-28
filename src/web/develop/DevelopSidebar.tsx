@@ -407,7 +407,7 @@ function RenameDialog({ current, onSave, onCancel }: { current: string; onSave: 
  * where, model, effort and permission are remembered per project (docs/develop.md#the-page), so
  * Start, focused, is all a session made as last time needs.
  */
-export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", runtimes, where }: {
+export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", standIn, runtimes, where }: {
   project: ProjectView;
   /** Where the session works, chosen before the dialog opened (the empty page's New worktree); else as last time. */
   where?: Where;
@@ -417,6 +417,8 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
   models?: ModelChoice[];
   /** What Default stands for: the Developer's own runtime. */
   defaultModel?: string;
+  /** The model Default stands for while that runtime certainly cannot answer. */
+  standIn?: string;
   /** What each runtime's chat can do (`GET /api/develop`'s `runtimes`); undefined: not known, every choice offered. */
   runtimes?: Record<string, RuntimeFeatures>;
 }) {
@@ -434,7 +436,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
     const kept = decodeChoice(stored.get(choiceKey(project.id)), models);
     return where ? { ...kept, where } : kept;
   });
-  const features = runtimes?.[runtimeOf(choice.model, models, defaultModel)];
+  const features = runtimes?.[runtimeOf(choice.model ?? standIn ?? null, models, defaultModel)];
   const sent = fitChoice(choice, features);
   const mode = choice.where;
   const setMode = (where: Where) => setChoice({ ...choice, where });
@@ -442,7 +444,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
     setBusy(true);
     setErr("");
     try {
-      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...(mode === "worktree" && base.trim() ? { base: base.trim() } : {}), ...choiceBody(sent) })).session;
+      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...(mode === "worktree" && base.trim() ? { base: base.trim() } : {}), ...choiceBody({ ...sent, model: sent.model ?? standIn ?? null }) })).session;
       stored.set(choiceKey(project.id), encodeChoice(choice));
       onMade(made);
     } catch (e) {
@@ -483,7 +485,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
       <div className="field develop-ns-model">
         <label htmlFor="develop-ns-model">{t("orders.team.model")}</label>
         <select id="develop-ns-model" value={choice.model ?? ""} aria-describedby="develop-ns-kept" onChange={(e) => setChoice({ ...choice, model: e.target.value || null })}>
-          <option value="">{defaultModel ? t("develop.ns.default", { model: defaultModel }) : t("orders.model.default")}</option>
+          <option value="">{standIn || defaultModel ? t("develop.ns.default", { model: standIn ?? defaultModel }) : t("orders.model.default")}</option>
           {groups.length > 1 ? groups.map((g) => <optgroup key={g.runtime} label={g.runtime}>{g.models.map(option)}</optgroup>) : models.map(option)}
         </select>
         <small id="develop-ns-kept" className="develop-quiet">{t("develop.ns.kept")}</small>

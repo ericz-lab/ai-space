@@ -1,4 +1,4 @@
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { bodyFields } from "../decode.ts";
 import { json } from "../http.ts";
 import type { AgentView } from "../panel/view.ts";
@@ -29,7 +29,7 @@ import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
  */
 export type ReadinessState = "ready" | "unknown" | "limited" | "key-refused" | "needs-claude" | "signed-out" | "none";
 
-export type ReadinessCli = Pick<CliEntry, "cli" | "kind" | "installed" | "signedIn" | "configured">;
+export type ReadinessCli = Pick<CliEntry, "cli" | "kind" | "installed" | "signedIn" | "configured" | "misplaced">;
 
 export type Readiness = {
   /** "" for this space, else the peer. */
@@ -70,7 +70,7 @@ const refusedOf = (gateway: GatewayChoices | undefined): Readiness["refused"] =>
   return [...out].map(([provider, vendor]) => ({ provider, vendor }));
 };
 
-const cliOf = ({ cli, kind, installed, signedIn, configured }: CliEntry): ReadinessCli => ({ cli, kind, ...(installed !== undefined ? { installed } : {}), ...(signedIn !== undefined ? { signedIn } : {}), configured });
+const cliOf = ({ cli, kind, installed, signedIn, configured, misplaced }: CliEntry): ReadinessCli => ({ cli, kind, ...(installed !== undefined ? { installed } : {}), ...(signedIn !== undefined ? { signedIn } : {}), configured, ...(misplaced ? { misplaced } : {}) });
 
 /** This space's own answer, from its own probes. `resting`: the gateway's provider, when it rests. */
 export function readinessHere(deps: { health: RuntimeHealth; runtimes: RuntimeRegistry; resting: (provider: string) => { kind: FailureKind; until: string } | undefined }): Readiness {
@@ -133,7 +133,8 @@ export type ReadinessOptions = {
   recheck: () => Promise<void>;
   /** Have a peer look again and read its snapshot; false when there is no such peer. One that does not answer is left as it is known. */
   recheckPeer: (machine: string) => Promise<boolean>;
-  token: string;
+  /** The Space's manager only (auth/manager.ts). */
+  manager: ManagerGuard;
 };
 
 export function createReadinessRoutes(opts: ReadinessOptions) {
@@ -142,7 +143,8 @@ export function createReadinessRoutes(opts: ReadinessOptions) {
     "/api/model/readiness": {
       GET: answer,
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         const machine = (await bodyFields(req))?.machine;
         if (typeof machine !== "string" || !machine) await opts.recheck();
         else if (!(await opts.recheckPeer(machine))) return json({ ok: false, error: `no machine named ${machine}` }, 404);

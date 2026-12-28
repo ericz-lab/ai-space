@@ -13,16 +13,17 @@ import { RUNTIME_NAME_PATTERN, type RuntimesConfig } from "./types.ts";
  * runtimes.yaml with one more runtime for a CLI found here: its absolute path (the service's PATH
  * may not have it), under the CLI's name or the next free `<cli>-2`. The text is edited, not
  * re-serialized, so the operator's comments stay; the result must parse with the new runtime in it.
- * When the workspace has no file, it starts from the runtimes the environment describes.
+ * When the workspace has no file, it starts from the runtimes the environment describes. `beside`: runtimes of
+ * the kind whose own command is not there; they stay as they are, and the new one is added next to them.
  */
-export function addRuntimeText(current: string | undefined, entry: { cli: string; kind: string; path: string }, env: Record<string, string | undefined> = process.env): { text: string; name: string } {
+export function addRuntimeText(current: string | undefined, entry: { cli: string; kind: string; path: string; beside?: string[] }, env: Record<string, string | undefined> = process.env): { text: string; name: string } {
   const text = current ?? envRuntimesText(runtimesFromEnv(env));
   const lines = text.split("\n");
   const at = lines.findIndex((l) => /^runtimes:\s*(#.*)?$/.test(l));
   if (at < 0) throw new Error(`${RUNTIMES_FILE} has no block-style runtimes: mapping to add to; add the runtime by hand`);
   const { config } = parseRuntimesYaml(text, env);
   // Added earlier and not running yet: the file already has it, a restart is what is missing.
-  const pending = config.runtimes.find((r) => r.kind === entry.kind);
+  const pending = config.runtimes.find((r) => r.kind === entry.kind && !entry.beside?.includes(r.name));
   if (current !== undefined && pending) throw new Error(`${RUNTIMES_FILE} already has a ${entry.kind} runtime (${pending.name}); restart ai-space to use it`);
   const taken = new Set(config.runtimes.map((r) => r.name));
   let name = entry.cli;
