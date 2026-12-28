@@ -352,6 +352,10 @@
 "the connection was lost, and the session has ended meanwhile" = "连接断开过，会话在这期间已经结束";
 "Connection lost. The shell keeps running; reconnecting…" = "连接断开，shell 仍在运行，正在重新连接…";
 "The Space does not answer." = "Space 没有应答。";
+"Connection lost. Reconnecting…" = "连接断开，正在重新连接…";
+"%@ does not answer. This picture is not live." = "%@ 没有应答，这不是实时画面。";
+"Reconnect to %@" = "重新连接 %@";
+"The session ended when you left the app." = "离开 App 时，会话已结束。";
 "reconnecting" = "正在重新连接";
 
 /* Terminal key row (TerminalKeyRow) */

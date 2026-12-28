@@ -20,7 +20,9 @@ struct Backoff: Equatable {
     static let check = Backoff([1, 2, 4, 8, 15])
     /// A page that failed, while somebody looks at it.
     static let page = Backoff([3, 5, 10, 20, 30])
-    /// A shell or a desktop whose connection broke.
+    /// A desktop, inside the 30 s its host waits before it locks a screen it unlocked.
+    static let desktop = Backoff([1, 2, 4, 8, 15])
+    /// A shell whose connection broke.
     static let live = Backoff([0.3, 1, 2, 4, 8, 15])
 }
 

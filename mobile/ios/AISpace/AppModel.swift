@@ -839,6 +839,7 @@ final class AppModel: ObservableObject {
         guard change != .lost else { return }
         for session in Array(shells.values) + Array(panels.values) + appTabs.map(\.session) { session.networkChanged() }
         for store in terminals.values { store.wake() }
+        for store in desktops.values { store.wake() }
         if let c = selected, let l = loaders[c.id], case .unreachable = l.status { Task { await l.refresh() } }
     }
 

@@ -104,7 +104,6 @@ struct DesktopModelsTests {
         for answer in ["screen locked", "idle", "killed", "closed", "passphrase wrong", "helper: x", "frames too large for the path"] {
             #expect(!DesktopReasons.reconnects(answer, hostSaid: false))
         }
-        #expect(DesktopReasons.reconnectDelays == [1, 2, 4, 8])
     }
 
     @Test func sourceNotices() {
@@ -142,7 +141,8 @@ struct DesktopModelsTests {
         #expect(read(401, "<html>") == .signIn)
         #expect(read(302, "") == .signIn)
         #expect(read(404, #"{"ok":false,"error":"desktop is not enabled (SPACE_DESKTOP_ENABLED)"}"#) == .refused("desktop is not enabled (SPACE_DESKTOP_ENABLED)"))
-        #expect(read(429, #"{"ok":false,"error":"2 desktop sessions already open; close one first"}"#) == .refused("2 desktop sessions already open; close one first"))
+        #expect(read(429, #"{"ok":false,"error":"2 desktop sessions already open; close one first"}"#) == .away("2 desktop sessions already open; close one first"))
+        #expect(read(502, "<html>") == .away("HTTP 502"))
     }
 
     @Test func thePictureOnTheStage() {

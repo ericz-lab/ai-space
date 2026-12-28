@@ -65,6 +65,9 @@ protocol DesktopFrameSink: AnyObject {
 /// acknowledged once drawn (or dropped), which paces the host; a decoder that errs or falls behind
 /// drops to the next keyframe and asks for one. Input goes out only while the host takes it and the
 /// viewer has not chosen to watch only.
+///
+/// The host says something every second (`stats`) and answers `ping`, so silence means something: after
+/// `staleAfter` seconds the picture is no longer called live, and after 8 the connection is given up as dropped.
 @MainActor
 final class DesktopSession: ObservableObject {
     @Published private(set) var info = DesktopInfo()
@@ -78,6 +81,9 @@ final class DesktopSession: ObservableObject {
     private let sink: DesktopFrameSink
     private let clock: () -> TimeInterval
     private var reader: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
+    private var silence: Silence
+    static let staleAfter: TimeInterval = 4
     private var needKey = true
     /// Since when a keyframe is waited for, or last asked for; one not here a second later was lost on the way.
     private var keyWaitSince: TimeInterval?
@@ -118,11 +124,55 @@ final class DesktopSession: ObservableObject {
         self.viewOnly = viewOnly
         self.makeDirect = makeDirect
         self.clock = clock
+        silence = Silence(ask: 2, dead: 8, now: clock())
     }
 
     func start() {
+        silence.hear(at: clock())
         socket.resume()
         reader = Task { [weak self] in await self?.run() }
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.info.state != .closed else { return }
+                self.look()
+            }
+        }
+    }
+
+    /// Whether anybody is still there, once a second.
+    func look() {
+        guard info.state != .closed else { return }
+        let now = clock()
+        switch silence.look(at: now) {
+        case .fine: break
+        case .ask: socket.send(DesktopViewerMessage.ping.json)
+        case .dead: return drop()
+        }
+        update { $0.stale = $0.state == .open && now - silence.heard >= Self.staleAfter }
+    }
+
+    /// The network changed: the connection has a few seconds to show that it lives.
+    func suspect() {
+        guard info.state != .closed else { return }
+        silence.suspect(at: clock())
+        socket.send(DesktopViewerMessage.ping.json)
+    }
+
+    private func hear() {
+        silence.hear(at: clock())
+        if info.stale { update { $0.stale = false } }
+    }
+
+    private func drop() {
+        dropDirect()
+        reader?.cancel()
+        update { i in
+            i.state = .closed
+            i.stale = false
+            if i.note == nil { i.note = "dropped" }
+        }
+        socket.close()
     }
 
     private func run() async {
@@ -137,10 +187,15 @@ final class DesktopSession: ObservableObject {
                 let reason = socket.closeReason.flatMap { $0.isEmpty ? nil : $0 }
                 update { i in
                     i.state = .closed
+                    i.stale = false
                     if i.note == nil { i.note = reason ?? (opened ? "dropped" : error.localizedDescription) }
                 }
                 return
             }
+            guard info.state != .closed else { return }
+            hear()
+            // An answer to `ping` can come before the host has a screen to show.
+            if case .text(let t) = message, case .pong? = DesktopHostMessage.read(t) { continue }
             if !opened {
                 opened = true
                 update { $0.state = .open }
@@ -210,7 +265,7 @@ final class DesktopSession: ObservableObject {
     }
 
     /// Whether input reaches the host now.
-    var usable: Bool { info.input && !viewOnly && info.state == .open }
+    var usable: Bool { info.input && !viewOnly && info.state == .open && !info.stale }
 
     func setViewOnly(_ on: Bool) { viewOnly = on }
 
@@ -337,6 +392,7 @@ final class DesktopSession: ObservableObject {
 
     private func chunk(_ c: Data) {
         guard info.state == .open else { return }
+        hear()
         let r = chunks.push(c)
         // A video frame that never arrived whole broke the chain: wait for a keyframe and ask for one.
         if r.lost > 0, info.mode == .video, !needKey { reset() }
