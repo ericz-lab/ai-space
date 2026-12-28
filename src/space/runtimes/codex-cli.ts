@@ -6,7 +6,7 @@ import { join, posix } from "node:path";
 import { spawnCollect } from "./process.ts";
 import { streamCodex } from "./codex-stream.ts";
 import { CodexLive } from "./codex-live.ts";
-import { LivePool } from "./live.ts";
+import { LivePool, runApart } from "./live.ts";
 import { codexCliArgs, codexConversation } from "./cli-handoff.ts";
 import { readCodexTranscript, SESSION_ID_RE } from "./transcripts.ts";
 import { ustar } from "./tar.ts";
@@ -124,10 +124,12 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
       }
     },
     chat(turn, cb) {
+      if (turn.aside) return runApart(turn, cb, new CodexLive(bin, turn));
       // An interactive turn goes to the conversation's app-server process (codex-live.ts).
       if (turn.interactive && !turn.allowedTools?.length) return live.run(turn, cb, () => new CodexLive(bin, turn));
       return codexChat(bin, turn, cb);
     },
+    warm: (turn) => void (turn.allowedTools?.length || live.warm(turn, () => new CodexLive(bin, turn))),
     closeLive: () => live.closeAll(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
     // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's

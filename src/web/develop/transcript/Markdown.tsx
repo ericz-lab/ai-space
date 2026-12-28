@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 import { mdHtml } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
@@ -64,7 +64,9 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-export default function Markdown({ text, live }: { text: string; live?: boolean }) {
+// List and status updates also render the surrounding conversation. Replacing unchanged
+// innerHTML discards the reader's DOM selection and the browser's scroll anchor.
+const Markdown = memo(function Markdown({ text, live }: { text: string; live?: boolean }) {
   const { md, onOpenFile } = useTranscriptActions();
   const openFile = (e: MouseEvent) => {
     const file = e.target instanceof Element ? e.target.closest<HTMLElement>("button[data-file]") : null;
@@ -75,4 +77,6 @@ export default function Markdown({ text, live }: { text: string; live?: boolean 
       {splitFences(text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <div key={i} dangerouslySetInnerHTML={{ __html: mdHtml(p.text, md) }} />))}
     </div>
   );
-}
+});
+
+export default Markdown;

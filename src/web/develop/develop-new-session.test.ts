@@ -13,7 +13,7 @@ const models: ModelChoice[] = [
   { value: "codex/advanced", runtime: "codex", tier: "advanced", model: "gpt-5.5" },
   { value: "codex/basic", runtime: "codex", tier: "basic", model: "gpt-mini", unavailable: "signed-out" },
 ];
-const runtimes = { claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true }, codex: { kind: "codex", plan: false, effort: false, steer: true, fork: true } };
+const runtimes = { claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, codex: { kind: "codex", plan: false, effort: false, steer: true, fork: true, compact: true, aside: true } };
 
 describe("the new-session dialog's choice", () => {
   test("the composer's defaults; the last choice read back against what is offered now", () => {

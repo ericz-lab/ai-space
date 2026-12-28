@@ -49,11 +49,11 @@ async function echo(args: string[]): Promise<void> {
 async function parts(): Promise<void> {
   const msg = await new Response(Bun.stdin.stream()).text();
   const [verb, file, count] = msg.split(" ");
-  out({ type: "system", subtype: "init", session_id: "cafe0003-0000-4000-8000-000000000000", model: "fake" });
   if (verb === "hang") {
     await Bun.write(file!, String(process.pid));
     await new Promise(() => {});
   }
+  out({ type: "system", subtype: "init", session_id: "cafe0003-0000-4000-8000-000000000000", model: "fake" });
   for (let i = 1; i <= Number(count ?? 3); i++) {
     await new Promise((r) => setTimeout(r, 60));
     out({ type: "assistant", message: { content: [{ type: "text", text: "part " + i }] } });

@@ -48,6 +48,8 @@ export class ConnectionPeers {
     refreshMs?: number;
   }) {
     this.unsubscribe = opts.catalogue.onUpdate(() => this.sync());
+    // The peers of before, from what their Spaces last granted: one that is asleep now keeps its rows here.
+    this.sync();
   }
 
   /** Make the hub's connection peers what the connections and their last catalogues say. */

@@ -40,14 +40,23 @@ CREATE TABLE IF NOT EXISTS conversation_peers (
   rows     TEXT NOT NULL,
   heard_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversation_links (
+  child  TEXT PRIMARY KEY,
+  parent TEXT NOT NULL
+);
 `;
 
 /** How a chat's newest turn ended, or that it runs (then the run registry says whether it waits for the person). */
 export type StoredState = "running" | "idle" | "done" | "failed";
 export const endedState = (status: RunStatus): StoredState => (status === "running" ? "running" : status === "done" ? "done" : status === "stopped" ? "idle" : "failed");
 
-/** A chat's title from its first message, without the header line ai-space puts before a delegate's or an order's (`〔Delegation #3 · from the Director〕`). */
-export const titleOf = (message: string): string => titleFrom(message.replace(/^(?:\s*〔[^〕\n]*〕)+/, "")) || titleFrom(message);
+/** The header lines ai-space puts before a delegate's or an order's message (`〔Delegation #3 · from the Director〕`). */
+const HEADER = /^(?:\s*〔[^〕\n]*〕)+/;
+/** The label a brief starts with, as its author was told to write one (orders/prompt.ts): `Goal: …`, `**Goal**: …`, or a heading. */
+const GOAL = /^\s*(?:#+\s*|\*\*)?(?:goal|目标)(?:\*\*)?\s*(?:[:：]|\n)(?:\*\*)?\s*/i;
+
+/** A chat's title from its first message, without the header and the label before what it is about. */
+export const titleOf = (message: string): string => titleFrom(message.replace(HEADER, "").replace(GOAL, "")) || titleFrom(message);
 
 export type ConversationRow = {
   id: string;
@@ -72,7 +81,7 @@ export type ConversationRow = {
 /** The topic or Develop session a chat session belongs to. */
 export type Owner = { source: "topic" | "develop"; ref: number };
 /** A delegation on this machine: who started which session. */
-export type Link = { fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
+export type Link = { toMachine: string; fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
 
 const COLUMN = { sid: "sid", title: "title", titled: "titled", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
 type Patch = Partial<Pick<ConversationRow, keyof typeof COLUMN>>;
@@ -203,9 +212,9 @@ export class ConversationStore {
     return new Set(this.db.query<{ id: number }, []>("SELECT id FROM develop_sessions WHERE title_by IN ('auto', 'kept')").all().map((r) => r.id));
   }
 
-  /** The delegations between agents of this machine (agents/delegation-store.ts), oldest first. */
+  /** The delegations started on this machine (agents/delegation-store.ts), oldest first. */
   links(): Link[] {
-    return this.db.query<Link, []>("SELECT from_agent AS fromAgent, from_session AS fromSession, from_run AS fromRun, to_agent AS toAgent, to_session AS toSession, run_id AS runId FROM delegations WHERE to_machine = '' ORDER BY id").all();
+    return this.db.query<Link, []>("SELECT to_machine AS toMachine, from_agent AS fromAgent, from_session AS fromSession, from_run AS fromRun, to_agent AS toAgent, to_session AS toSession, run_id AS runId FROM delegations ORDER BY id").all();
   }
 
   /** Grows with every row this connection writes, in any table: unchanged means no store changed. */
@@ -219,6 +228,14 @@ export class ConversationStore {
   }
   setPeerRows(space: string, rows: string): void {
     this.db.query("INSERT INTO conversation_peers (space, rows, heard_at) VALUES (?, ?, ?) ON CONFLICT(space) DO UPDATE SET rows = excluded.rows, heard_at = excluded.heard_at").run(space, rows, this.now());
+  }
+
+  /** Which conversation stands under which, across machines, for the rail alone: both as `<space id>/<conversation id>`. */
+  railLinks(): Map<string, string> {
+    return new Map(this.db.query<{ child: string; parent: string }, []>("SELECT child, parent FROM conversation_links").all().map((r) => [r.child, r.parent]));
+  }
+  setRailLink(child: string, parent: string): void {
+    this.db.query("INSERT INTO conversation_links (child, parent) VALUES (?, ?) ON CONFLICT(child) DO UPDATE SET parent = excluded.parent").run(child, parent);
   }
 
   private one(where: string, ...args: SQLQueryBindings[]): ConversationRow | undefined {

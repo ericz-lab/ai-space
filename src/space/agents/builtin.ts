@@ -1,5 +1,6 @@
 import type { AgentView } from "../panel/view.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
+import { chatFeatures } from "../runtimes/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 
 /**
@@ -194,9 +195,9 @@ export function chatOptions(runtimes: RuntimeRegistry): NonNullable<AgentView["m
 }
 
 /** All an agent's chat may pick, as its view carries it: the runtimes' tiers, and the model gateway's own models. */
-export function chatChoices(runtimes: RuntimeRegistry): Pick<AgentView, "modelOptions" | "gateway"> {
+export function chatChoices(runtimes: RuntimeRegistry): Pick<AgentView, "modelOptions" | "gateway" | "chat"> {
   const gateway = runtimes.gatewayChoices();
-  return { modelOptions: chatOptions(runtimes), ...(gateway ? { gateway } : {}) };
+  return { modelOptions: chatOptions(runtimes), ...(gateway ? { gateway } : {}), chat: Object.fromEntries(runtimes.list().filter((r) => r.capabilities.chat).map((r) => [r.name, chatFeatures(r)])) };
 }
 
 /** The runtime a built-in agent chats on when nothing names one: the default model's, else Claude Code, else the first that chats. */

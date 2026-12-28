@@ -360,6 +360,22 @@ export class DevelopService {
     return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}), ...(forkAt ? { forkAt } : {}) };
   }
 
+  /** Where a turn on a session, or on a new one of a project's own directory, would run: `turn` without the snapshot, for a process started before the message. */
+  async place(on: { session: number } | { project: number }): Promise<TurnDir> {
+    if ("project" in on) {
+      const p = this.store.project(on.project);
+      if (!p) return { ok: false, status: 404, error: `no project #${on.project}` };
+      return (await isDir(p.path)) ? { ok: true, cwd: p.path, sid: null } : { ok: false, status: 409, error: `the directory ${p.path} no longer exists` };
+    }
+    const at = await this.dir(on.session);
+    if (!at.ok) return at;
+    const s = at.session;
+    if (this.opts.cli?.isOpen(s.id)) return { ok: false, status: 409, error: "This session is open in the CLI" };
+    const busy = this.opts.rewind?.busy(s);
+    if (busy) return { ok: false, status: 409, error: busy };
+    return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}) };
+  }
+
   /** A turn of the person's started on session `id`: its run is the session's newest; the first one names it. */
   started(id: number, run: Pick<RunInfo, "id" | "message" | "runtime">): void {
     const s = this.store.session(id);

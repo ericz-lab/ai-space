@@ -344,6 +344,50 @@ describe("failover", () => {
     expect(said().refused).toBe("undefined");
   });
 
+  test("a refusal is of one address and one key: the other address keeps answering, and a late answer to the old key says nothing", async () => {
+    let answer = () => json({ error: { message: "invalid x-api-key" } }, 401);
+    const chat = vendor(() => answer()), rest = vendor(() => json({ error: { message: "no such key" } }, 401));
+    started.push(chat, rest);
+    const yaml = `providers:\n  a: { messages: '${chat.url}', openai: '${rest.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const at = () => gateway.view().providers[0]!.refusedAt;
+    gateway.keySaid("a", "refused", "openai", "sk-one");
+    expect(at()).toEqual(["openai"]);
+    // Conversations use the other address: its models stay.
+    expect(gateway.link.chatModels()).toEqual([{ id: "a/x", vendor: "a" }]);
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(at()?.toSorted()).toEqual(["messages", "openai"]);
+    expect(gateway.link.chatModels()).toEqual([{ id: "a/x", vendor: "a", refused: true }]);
+    // Out of credit, or asked too often: the key was taken.
+    for (const status of [402, 429]) {
+      gateway.keySaid("a", "refused", "messages", "sk-one");
+      answer = () => json({ error: { message: "no" } }, status);
+      await post("/v1/messages", { model: "a/x", messages: [] });
+      expect(at()).toEqual(["openai"]);
+    }
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    gateway.keySaid("a", "refused", "messages", "sk-one");
+    expect(at()).toBeUndefined();
+    gateway.keySaid("a", "refused", "messages", "sk-two");
+    gateway.keySaid("a", "taken", "messages", "sk-one");
+    expect(at()).toEqual(["messages"]);
+  });
+
+  test("the key is replaced while a request with the old one is on its way", async () => {
+    let arrived = () => {}, go = () => {};
+    const here = new Promise<void>((r) => (arrived = r)), held = new Promise<void>((r) => (go = r));
+    const a = vendor(async () => (arrived(), await held, json({ error: { message: "invalid x-api-key" } }, 401)));
+    started.push(a);
+    const yaml = `providers:\n  a: { messages: '${a.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const late = post("/v1/messages", { model: "a/x", messages: [] });
+    await here;
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    go();
+    expect((await late).status).toBe(401);
+    expect(gateway.view().providers[0]!.refused).toBeUndefined();
+  });
+
   test("a run keeps the member that first answered; a request with its thinking blocks goes to no other", async () => {
     let aDown = false;
     const a = vendor(() => (aDown ? json({ error: { message: "overloaded" } }, 529) : json(message("a"))));

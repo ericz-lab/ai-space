@@ -49,7 +49,7 @@ function scripted(turns: Turn[], agent: () => string) {
 
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 /** Each runtime's chat features in the harness: Claude takes all, Codex no effort, DeepSeek Harness no plan or effort. */
-const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true }, codex: { plan: true, effort: false, steer: true, fork: true }, dsh: { plan: false, effort: false, steer: false, fork: false } };
+const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, codex: { plan: true, effort: false, steer: true, fork: true, compact: true, aside: true }, dsh: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false } };
 
 function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number } } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2026-12-07T00:00:00Z") };
@@ -367,12 +367,12 @@ describe("mode and effort", () => {
   test("capabilities: the map the routes are given, and the runtimes' own table", async () => {
     const h = harness();
     expect((await h.call("/api/orders")).body.capabilities).toEqual(FEATURES);
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true });
-    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true });
-    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
-    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false });
-    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true, compact: true, aside: true });
+    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true, compact: true, aside: true });
+    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
+    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false, compact: true, aside: true });
+    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
   });
 });
 

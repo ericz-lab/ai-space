@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
-import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
+import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands, whyNot } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
 import VoiceButton from "./composer/VoiceButton.tsx";
-import { type SessionReport, type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -38,6 +39,7 @@ import { withLogs } from "../../space/develop/preview-native.ts";
 const PAGE_KEY: Record<PageCommand, Key> = {
   new: "develop.cmd.new",
   fork: "develop.cmd.fork",
+  btw: "develop.cmd.btw",
   compact: "develop.cmd.compact",
   "clear-queue": "develop.cmd.clear-queue",
   stop: "develop.cmd.stop",
@@ -59,7 +61,7 @@ type PillName = "model" | "effort" | "perm";
 /** What the box reads of a conversation; a Develop session is one. */
 export type ComposerSession = Pick<SessionView, "model" | "permission" | "effort" | "runtime" | "sid" | "missing" | "state"> & { id: SessionKey };
 /** The lists behind `@` and `/`; null: the agent has none, and the sign is plain text. */
-export type ComposerTools = { files: ((q: string) => Promise<FileSearch>) | null; commands: (() => Promise<CommandsView>) | null };
+export type ComposerTools = { files: ((q: string) => Promise<FileSearch>) | null; commands: (() => Promise<CommandsView>) | null; /** What each runtime's chat can do, by name, where the agent's own list says it. */ features?: Record<string, ChatFeatures> };
 /** The shell's bar: attach and permission, voice and one round button; the model and effort are chosen elsewhere (`onPill`). */
 export type PlainBar = {
   placeholder: string;
@@ -94,6 +96,7 @@ export default function DevelopComposer({
   prompts = [],
   onNewSession,
   onFork,
+  onAside,
   usage,
   tools,
   plain,
@@ -120,6 +123,8 @@ export default function DevelopComposer({
   onNewSession?: () => void;
   /** `/fork`: a new session on a copy of this conversation. Absent: not offered. */
   onFork?: () => void;
+  /** `/btw`: a question beside the conversation, which the page answers apart from it. Absent: not offered. */
+  onAside?: (question: string) => void;
   /** The session's stored totals; absent until the usage part gives them. */
   usage?: ComposerUsage;
   /** Absent: the Develop session's own files and commands. */
@@ -201,8 +206,10 @@ export default function DevelopComposer({
   const nextRuntime = chosen?.runtime ?? (session.model ? session.model.split("/")[0]! : defaultModel);
   const locked = session.sid ? (session.runtime ?? nextRuntime) : null;
   const runtimeName = locked ?? nextRuntime;
-  const features = view?.runtimes[runtimeName];
-  const canSteer = features?.steer ?? true;
+  const told = view?.runtimes[runtimeName];
+  const features: (Partial<ChatFeatures> & { kind?: string }) | undefined = told || tools?.features?.[runtimeName] ? { ...tools?.features?.[runtimeName], ...told } : undefined;
+  // What is written behind a waiting command is for after it.
+  const canSteer = (features?.steer ?? true) && !queue.some((x) => commandOf(x.message));
 
   // The token under the caret, unless the person closed its menu at this very text.
   const found = dismissed === `${caret}:${text}` ? null : tokenAt(text, caret);
@@ -222,20 +229,29 @@ export default function DevelopComposer({
       clearTimeout(timer);
     };
   }, [atQuery, session.id]);
-  const pageState = { running, queued: queue.length, features, canNew: !!onNewSession, canFork: !!onFork, runtime: report.commands };
+  const pageState = { running, queued: queue.length, features, canNew: !!onNewSession, canFork: !!onFork, canAside: !!onAside, begun: !!session.sid, runtime: report.commands };
   const commands = token?.kind === "/" ? matchCommands(allCommands(pageState, view?.skills ?? []), token.query, (c) => (c.kind === "page" ? t(PAGE_KEY[c.name]) : c.description)) : [];
   const fileHits = token?.kind === "@" && files ? files.hits : [];
   const menu: "@" | "/" | null = token?.kind === "/" ? "/" : token?.kind === "@" ? "@" : null;
   const count = menu === "/" ? commands.length : fileHits.length;
   useEffect(() => setActive(0), [token?.kind, token?.query]);
 
+  /**
+   * The caret back in the box. Not on a touch screen that is not writing: a field focused by a script brings no keyboard
+   * there, yet iOS keeps the place of the keyboard's bar free, an empty band under the page.
+   */
+  const refocus = (): HTMLTextAreaElement | null => {
+    const el = input.current;
+    if (!el || (el !== document.activeElement && matchMedia("(pointer: coarse)").matches)) return null;
+    el.focus();
+    return el;
+  };
   const put = (next: string, at: number) => {
     setText(next);
     setCaret(at);
     requestAnimationFrame(() => {
-      const el = input.current;
+      const el = refocus();
       if (!el) return;
-      el.focus();
       el.setSelectionRange(at, at);
     });
   };
@@ -258,6 +274,11 @@ export default function DevelopComposer({
     put(r.text, r.caret);
   };
   const runPage = (name: PageCommand) => {
+    // It waits for its question, which may be in the box already.
+    if (name === "btw") {
+      const rest = token ? `${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart() : text;
+      return put(`/btw ${rest}`, `/btw ${rest}`.length);
+    }
     if (token) put(`${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart(), 0);
     if (name === "new") return onNewSession?.();
     if (name === "fork") return onFork?.();
@@ -310,35 +331,74 @@ export default function DevelopComposer({
     setSending((all) => all.filter((id) => id !== session.id));
     return failed;
   };
-  const compact = async () => {
-    if (running || busy) return;
-    setErr("");
-    const failed = await sendNow({ message: "/compact", images: [] });
+  /** Compact the conversation, now or when the running turn ends; false when it did not go, and the box says why. */
+  const compact = async (message = "/compact"): Promise<boolean> => {
+    if (busy) return false;
+    const why = whyNot(pageState, "compact");
+    setErr(why ? t(`develop.cmd.why.${why}`) : "");
+    if (why) return false;
+    const turn = { message, images: [] };
+    if (running) return onQueue(turn), true;
+    const failed = await sendNow(turn);
     if (failed) setErr(failed);
+    return !failed;
+  };
+  /** The words went, and were no message: what else is in the box (pictures, picked elements) stays for the next one. */
+  const took = (message: string) => {
+    remember(message);
+    put("", 0);
+    setWalk({ index: -1, draft: "" });
+  };
+  /** What did not go is in the box again, before what was written since; in its draft when another session is open. */
+  const giveBack = (said: string, pictures: ChatImage[] = []) => {
+    const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
+    if (shown.current === session.id) {
+      setText(words);
+      setImages((now) => [...pictures, ...now]);
+      return;
+    }
+    const d = decodeDraft(stored.get(draftKey(session.id)));
+    const draft = encodeDraft({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages });
+    if (draft !== null) stored.set(draftKey(session.id), draft);
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
     if (empty || busy || session.missing) return;
+    // What the box does itself is never sent as a message.
+    if (commandOf(message)) {
+      took(message);
+      if (!(await compact(message))) giveBack(message);
+      return;
+    }
+    const question = asideOf(message);
+    if (question !== null) {
+      const why = onAside ? whyNot(pageState, "btw") : "noAside";
+      if (why) return setErr(t(`develop.cmd.why.${why}`));
+      if (!question) return setErr(t("develop.aside.empty"));
+      setErr("");
+      onAside!(question);
+      return took(message);
+    }
     const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
-    if (sendWhen(running, canSteer, alt) === "queue") {
-      onQueue(turn);
-    } else {
-      const failed = await sendNow(turn);
-      if (failed) return setErr(failed);
-    }
+    // The box is empty from the press: what is written while the answer is on its way is the next message.
     remember(message);
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
     stored.remove(draftKey(session.id));
-    // Another session was opened while this one's message went: the box holds that one's draft now.
-    if (shown.current !== session.id) return;
     setText("");
     setImages([]);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    input.current?.focus();
+    refocus();
+    if (sendWhen(running, canSteer, alt) === "queue") return onQueue(turn);
+    const failed = await sendNow(turn);
+    if (!failed) return;
+    if (picks.length) setPicks(session.id, picks);
+    if (consoleNote) setConsoleNote(session.id, consoleNote);
+    giveBack(text, images);
+    setErr(failed);
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
@@ -400,7 +460,7 @@ export default function DevelopComposer({
   const permWords = plain?.permissions ?? PERMISSIONS.map((p) => ({ value: p, label: t(PERMISSION_KEYS[p].label), hint: t(PERMISSION_KEYS[p].hint) }));
   const permItems = permWords.map(({ value: p, label, hint }) => ({ key: p, label, hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : hint, disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
 
-  const hasCompact = report.commands?.some((c) => c.name === "compact") ?? false;
+  const canCompact = whyNot(pageState, "compact") === undefined;
   const empty = !text.trim() && !images.length && !picks.length && !consoleNote;
   const sayLabel = t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
   const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
@@ -514,7 +574,7 @@ export default function DevelopComposer({
             {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? savedModel(session.model, t).label) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
             <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
-            <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={hasCompact ? () => void compact() : undefined} compactWhy={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />
+            <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={canCompact ? () => void compact() : undefined} compactNote={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />
             {running && (!plain || empty) && (
               <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
                 <Glyph name="stop" size={14} weight={1.6} />
