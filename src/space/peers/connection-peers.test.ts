@@ -85,6 +85,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
   return {
     name: "box", id: "box-space-id", panel: panel as never, agents: agents as never, terminal: terminal as never,
     develop: { "/api/develop/projects": { GET: echo("projects"), POST: echo("new project") }, "/api/develop/dirs": { GET: echo("dirs") }, "/api/develop/sessions": { POST: echo("new session") } },
+    permissions: { "/api/permissions/resolve": { GET: echo("level") } },
     allowApp: (a) => a !== "pkg",
     servicePort: () => undefined,
     bus: {
@@ -273,6 +274,17 @@ test("a peer's Develop projects, folders and new sessions travel under the agent
   expect([await ask("GET", "sessions"), await ask("GET", "sessions/1/files"), await ask("PATCH", "sessions/1")]).toEqual([404, 404, 404]);
   s.peerConns.update(s.outgoing.id, { scopes: ["panel", "terminal"] });
   expect([await ask("GET", "projects"), await ask("POST", "sessions")]).toEqual([403, 403]);
+});
+
+test("the level a conversation begins with travels under the agents scope; setting one does not travel", async () => {
+  const s = await setup({ scopes: ["panel", "agents"] });
+  const ask = async (method: string, path: string) => {
+    const r = await fetch(`${s.base}/api/peers/box/${path}`, { method, headers: { cookie: "space_session=hub" }, ...(method === "PUT" ? { body: "{}" } : {}) });
+    return r.status === 200 ? ((await r.json()) as { route: string }).route : (await r.body?.cancel(), r.status);
+  };
+  expect([await ask("GET", "permissions/resolve?agent=space/developer&project=1"), await ask("PUT", "permissions"), await ask("GET", "permissions")]).toEqual(["level", 404, 404]);
+  s.peerConns.update(s.outgoing.id, { scopes: ["panel"] });
+  expect(await ask("GET", "permissions/resolve?agent=space/developer")).toBe(403);
 });
 
 test("the peer's pages travel under the pages scope: lists, and a preview the hub sandboxes itself", async () => {

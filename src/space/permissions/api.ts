@@ -28,15 +28,32 @@ export function createPermissionRoutes(opts: { service: PermissionService; calle
     },
     "/api/permissions/resolve": {
       GET: owner((req) => {
-        const q = new URL(req.url).searchParams;
-        const agent = q.get("agent");
-        if (!agent) return error(400, "agent is required: <app>/<agent>");
-        const project = q.get("project");
-        if (project !== null && !/^[1-9]\d{0,14}$/.test(project)) return error(400, "project must be a Develop project's id");
-        return json({ ok: true, resolved: service.resolve({ agent, ...(project !== null ? { project: Number(project) } : {}) }) });
+        const at = placeOf(req);
+        return at instanceof Response ? at : json({ ok: true, resolved: service.resolve(at) });
       }),
     },
   };
+}
+
+/** The same question from a hub whose person begins a conversation here (docs/peers.md): the level alone, and nothing to set. */
+export function createPeerPermissionRoutes(service: Pick<PermissionService, "resolve">): Record<string, Partial<Record<"GET", Handler>>> {
+  return {
+    "/api/permissions/resolve": {
+      GET: (req) => {
+        const at = placeOf(req);
+        return at instanceof Response ? at : json({ ok: true, resolved: { level: service.resolve(at).level } });
+      },
+    },
+  };
+}
+
+function placeOf(req: Request): { agent: string; project?: number } | Response {
+  const q = new URL(req.url).searchParams;
+  const agent = q.get("agent");
+  if (!agent) return error(400, "agent is required: <app>/<agent>");
+  const project = q.get("project");
+  if (project !== null && !/^[1-9]\d{0,14}$/.test(project)) return error(400, "project must be a Develop project's id");
+  return { agent, ...(project !== null ? { project: Number(project) } : {}) };
 }
 
 /** Around each route of a permission: an app's token is refused, a body that does not read is a 400. */
