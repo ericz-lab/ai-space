@@ -5,7 +5,7 @@ import { useLang } from "../../i18n.ts";
 import TerminalKeyRow from "../../TerminalKeyRow.tsx";
 import type { TerminalKey } from "../../terminal-keys.ts";
 import { cliBlocked } from "./cli-rules.ts";
-import { type Live, xtermLives } from "./xterm-live.ts";
+import { type Live, closedNote, xtermLives } from "./xterm-live.ts";
 
 /**
  * Chat or CLI on the Develop page (docs/develop.md#chat-or-cli): the switch in the session's head,
@@ -17,19 +17,17 @@ import { type Live, xtermLives } from "./xterm-live.ts";
  */
 
 /** The CLI screens by Develop session while the page is open (switching sessions keeps them). */
-const cli = xtermLives("dcli-term-host");
+const cli = xtermLives("dcli-term-host", "cli");
 const { lives, mods } = cli;
 
 const connect = (session: number, l: Live, onPassphrase: (why: string) => void, onEnded: () => void) =>
-  cli.connect(l, { body: { develop: session, cli: true }, onPassphrase, onOpen: (x) => x.term.focus(), closeNote: (reason) => (reason && reason !== "exit" ? reason : ""), onClose: onEnded });
+  cli.connect(session, l, { body: { develop: session, cli: true }, onPassphrase, onOpen: (x) => x.term.focus(), onClose: onEnded });
 
 /** Forget a session's CLI screen once the chat has it back. */
 export function dropCliScreen(session: number) {
   const l = lives.get(session);
   if (!l || l.state !== "closed") return;
-  lives.delete(session);
-  l.term.dispose();
-  l.host.remove();
+  cli.drop(session);
 }
 
 // ------------------------------------------------------------------ the switch
@@ -110,12 +108,13 @@ export function CliPane({ session, start, onEnded }: { session: SessionView; sta
     return () => void mods.listeners.delete(setM);
   }, []);
 
-  const mine = start || lives.has(session.id);
+  // Opened here, also before the system threw this page away in the background: the CLI is taken up again.
+  const mine = start || lives.has(session.id) || cli.remembered().includes(session.id);
   const ready = mine && !!status?.enabled && (!status.passphrase || !!cli.passphrase) && needPass === null;
   useEffect(() => {
     if (!ready || !box.current) return;
     return cli.attach(session.id, box.current, () => render((n) => n + 1), (l) => {
-      if (l.state === "closed" && !l.ws && start) connect(session.id, l, setNeedPass, () => ended.current());
+      if (cli.idle(l) && (l.link || start || cli.remembered().includes(session.id))) connect(session.id, l, setNeedPass, () => ended.current());
     });
   }, [ready, session.id]);
 
@@ -134,8 +133,6 @@ export function CliPane({ session, start, onEnded }: { session: SessionView; sta
           cli.passphrase = pass;
           setPass("");
           setNeedPass(null);
-          const live = lives.get(session.id);
-          if (live && live.state === "closed") live.ws = undefined;
         }}
       >
         <label htmlFor="dcli-pass">{t("term.passphrase")}</label>
@@ -157,7 +154,8 @@ export function CliPane({ session, start, onEnded }: { session: SessionView; sta
         </span>
       </div>
       {body}
-      {l?.state === "closed" && <p className="develop-quiet dcli-pad-x">{l.note || t("develop.cli.catchingUp")}</p>}
+      {l?.state === "lost" && <p className="develop-quiet dcli-pad-x" role="status">{t("develop.cli.lost")}</p>}
+      {l?.state === "closed" && <p className="develop-quiet dcli-pad-x">{closedNote(l.note, t) || t("develop.cli.catchingUp")}</p>}
       <div className="dcli-term-box" ref={box} hidden={!ready} />
       {ready && <TerminalKeyRow mods={m} onKey={pressKey} t={t} />}
     </section>

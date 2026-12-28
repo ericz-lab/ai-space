@@ -29,7 +29,7 @@ export type TerminalConfig = {
 
 export const DEFAULT_IDLE_MS = 30 * 60_000;
 /** As long as the idle limit's default: a machine that lets a shell nobody types in stay that long gives up nothing more. */
-export const DEFAULT_KEEP_MS = DEFAULT_IDLE_MS;
+const DEFAULT_KEEP_MS = DEFAULT_IDLE_MS;
 export const DEFAULT_MAX_SESSIONS = 4;
 
 export type TerminalLoad = { config: TerminalConfig; warnings: string[] };

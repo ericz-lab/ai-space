@@ -168,7 +168,9 @@ What the terminal does not do: it does not run as another user, does not confine
 
 - **The Terminal tile**, a built-in tile next to Settings in the Apps grid, opens the terminal in a new tab, as a page of its own ([panel.md](panel.md#built-in-pages)); opened over the launcher instead (a panel link, the phone app) it stays mounted, so closing it (✕ or a click outside) keeps the sessions and their scrollback. Escape is left to the shell.
 - **Header**: the machine picker (this machine first, then peers; a machine that is off or down is listed but disabled), ＋ for a new session on the picked machine, 🕘 for the recent sessions of this machine (from the audit rows), ✕.
-- **Tabs**: `<machine> #n` with a dot: amber while connecting, green while open, grey when closed. The ✕ on a tab closes its socket, which hangs the shell up.
+- **Tabs**: `<machine> #n` with a dot: amber while connecting or while the connection is lost, green while open, grey when closed. The ✕ on a tab ends its session, connected or not, which hangs the shell up.
+- **A lost connection** (`terminal-link.ts`, shared with Develop's Terminal tab and CLI screen): a line over the terminal says "Connection lost. The shell keeps running; reconnecting…", nothing is written into the output, and the page takes the shell up again as above, after 0.3, 1, 2, 4, 8 and then every 15 seconds, and at once when the network is back or the page is shown again. A machine or a peer that keeps nothing (an older one) ends as before. The browser tab remembers its sessions in its `sessionStorage`, so a page the system threw away in the background finds them again when the terminal is opened; the passphrase is asked for once more there. Reloading or closing the page ends its shells, as it always did.
+- **Recent sessions** show a shell that waits for its connection, until when, and End for it.
 - **Passphrase**: a field appears when the machine says one is required or the one given was wrong; the entry is kept in memory for the page.
 - **Terminal**: xterm.js with the fit addon; the shell is resized whenever the pane is. Light and dark themes follow the panel's.
 - A footer line says where the shell runs and what is recorded.
@@ -210,6 +212,7 @@ src/space/terminal/   config.ts (SPACE_TERMINAL_*, the environment strip), pty.t
                       api.ts (routes, the websocket handler, the hub bridge; the same-origin check is in src/space/auth/caller.ts), terminal.test.ts, resume.test.ts
 src/space/auth/passphrase.ts   the passphrase lockout (PassphraseGate) and the one-time tickets (TicketBook), shared with the desktop
 src/web/Terminal.tsx  the panel (xterm.js, tabs, machine picker, passphrase, history)
+src/web/terminal-link.ts   one session as a page holds it: opening, keys and output, noticing a dead connection, taking the shell up again; no xterm in it
 src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its table (Keys on a phone)
 ```
 

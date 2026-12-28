@@ -1201,8 +1201,10 @@ user); never in the terminal's text or the page.
 - **Back to chat** (`POST /api/develop/sessions/:id/cli/close`, the owner's only): Ctrl-C twice (both
   CLIs' own exit at their prompt), after 3 s SIGTERM to the process group in the pid file, after 2 s
   more the terminal's hang-up and kill of its own session. Never a broad kill. The CLI exiting by
-  itself, the browser leaving (a closed tab, a reload: the terminal never reconnects) and the
-  terminal's idle limit end it the same way. The route answers once the chat caught up.
+  itself, the browser leaving (a closed tab, a reload) and the terminal's idle limit end it the same
+  way. A lost connection does not: the CLI goes on, the page says so and takes it up again by itself
+  ([terminal.md](terminal.md#taking-a-session-up-again)); nobody back within `SPACE_TERMINAL_KEEP`
+  ends it like the idle limit. The route answers once the chat caught up.
 
 ### Catching up
 

@@ -6,7 +6,7 @@ import { useLang } from "../../i18n.ts";
 import TerminalKeyRow from "../../TerminalKeyRow.tsx";
 import type { TerminalKey } from "../../terminal-keys.ts";
 import { typedCommand } from "./rules.ts";
-import { type Live, xtermLives } from "./xterm-live.ts";
+import { type Live, closedNote, xtermLives } from "./xterm-live.ts";
 
 /**
  * The Develop page's Terminal, a tab of the centre (docs/develop.md#terminal): a shell in the session's directory, by
@@ -20,19 +20,19 @@ import { type Live, xtermLives } from "./xterm-live.ts";
 type Status = { enabled: boolean; passphrase: boolean; idleMs: number };
 
 /** The shells by Develop session, for as long as the page is open. */
-const shells = xtermLives("dp-term-host");
+const shells = xtermLives("dp-term-host", "develop");
 const { lives, mods } = shells;
 
 /** Text typed into the shell as if pasted: never with Enter, so the person runs it. */
 function typeInto(l: Live, text: string) {
-  if (l.ws?.readyState === 1) {
+  if (l.state === "open") {
     l.term.paste(text);
     l.term.focus();
   } else l.typed.push(text);
 }
 
-const connect = (session: number, l: Live, onPassphrase: (why: string) => void) =>
-  shells.connect(l, {
+const connect = (session: number, key: number, l: Live, onPassphrase: (why: string) => void) =>
+  shells.connect(key, l, {
     body: { develop: session },
     onPassphrase,
     onOpen: (x) => {
@@ -47,10 +47,12 @@ const connect = (session: number, l: Live, onPassphrase: (why: string) => void) 
  */
 export const MAX_SHELLS = 4;
 const shellKey = (session: number, n: number) => (n === 0 ? session : -(session * 100 + n));
+/** The numbers of the session's other shells the browser tab had before the page was loaded anew. */
+const rememberedShells = (session: number) => shells.remembered().map((k) => -k - session * 100).filter((n) => n > 0 && n < 100);
 const tabsOf = new Map<number, { list: number[]; active: number }>();
 const tabs = (session: number) => {
   let x = tabsOf.get(session);
-  if (!x) tabsOf.set(session, (x = { list: [0], active: 0 }));
+  if (!x) tabsOf.set(session, (x = { list: [0, ...rememberedShells(session).sort((a, b) => a - b)], active: 0 }));
   return x;
 };
 
@@ -77,7 +79,7 @@ export default function TerminalPanel({ session, request }: PanelProps) {
   useEffect(() => {
     if (!ready || !box.current) return;
     return shells.attach(key, box.current, () => render((n) => n + 1), (l) => {
-      if (l.state === "closed" && !l.ws) connect(session.id, l, setNeedPass);
+      if (shells.idle(l)) connect(session.id, key, l, setNeedPass);
     });
   }, [ready, key]);
   // runInTerminal: typed, not run.
@@ -103,9 +105,8 @@ export default function TerminalPanel({ session, request }: PanelProps) {
   };
   const restart = () => {
     if (!l) return;
-    l.ws = undefined;
-    l.term.reset();
-    connect(session.id, l, setNeedPass);
+    if (!l.link?.resumes) shells.again(l);
+    connect(session.id, key, l, setNeedPass);
   };
   const pressKey = (k: TerminalKey) => shells.pressKey(l, k);
 
@@ -131,8 +132,6 @@ export default function TerminalPanel({ session, request }: PanelProps) {
           shells.passphrase = pass;
           setPass("");
           setNeedPass(null);
-          const live = lives.get(key);
-          if (live && live.state === "closed") live.ws = undefined;
         }}
       >
         <label htmlFor="dp-term-pass">{t("term.passphrase")}</label>
@@ -162,7 +161,8 @@ export default function TerminalPanel({ session, request }: PanelProps) {
           <button type="button" className="btn2 sm" onClick={restart}>{t("develop.p.termRestart")}</button>
         )}
       </div>
-      {l?.state === "closed" && l.note && <p className="develop-quiet dp-pad-x">{l.note}</p>}
+      {l?.state === "lost" && <p className="develop-quiet dp-pad-x" role="status">{t("term.lost")}</p>}
+      {l?.state === "closed" && l.note && <p className="develop-quiet dp-pad-x">{closedNote(l.note, t)}</p>}
       <div className="dp-term-box" ref={box} />
       <TerminalKeyRow mods={m} onKey={pressKey} t={t} />
     </div>
