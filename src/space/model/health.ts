@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
 import { dshAppCandidates, isHarnessAppCli } from "../runtimes/discover.ts";
 import { gatewayModels } from "../runtimes/gateway-env.ts";
+import { hasOwnAccess, ownAccessScript } from "../runtimes/own-access.ts";
 import { spawnCollect } from "../runtimes/process.ts";
 import { CLI_KINDS, KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { OptionAvailability } from "../runtimes/registry.ts";
@@ -29,6 +30,10 @@ export type HealthCell = {
   reachable?: boolean;
   /** Unknown until the first probe; a peer's cell carries what the peer probed. */
   installed?: boolean;
+  /**
+   * Unknown also where the CLI says it is not signed in and is set up to answer without that
+   * (runtimes/own-access.ts), or has answered all the same: false is certain.
+   */
   signedIn?: boolean;
   /** The CLI's `--version`, the number when one is found in its first line. */
   version?: string;
@@ -53,6 +58,12 @@ export type HealthCell = {
   lastErrorKind?: FailureKind;
   lastOkAt?: string;
   /**
+   * It answered while no probe called it signed in, and no sign-in of its was refused since: a probe that
+   * says "not signed in" does not know how it answers. A probe that finds it signed in ends this, so a
+   * sign-out after that is believed.
+   */
+  answered?: true;
+  /**
    * The last time a call met the account's or plan's limit here (credit, quota or rate), and until
    * when the cell rested for it. Unlike the rest, a success does not clear it: it is the history the
    * usage window and `space model status` show (docs/model-machines.md#status).
@@ -71,6 +82,8 @@ export type ProbeTarget = { machine: string; spec: RuntimeSpec; ssh?: string; di
 export type Prober = (target: ProbeTarget) => Promise<ProbeResult>;
 export type Spawn = typeof spawnCollect;
 
+/** How long a success from before the last start still shows that a CLI answers: as far back as the failures read at boot go. */
+const ANSWERED_MS = 8 * 86_400_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const VERSION_TIMEOUT_MS = 10_000;
 
@@ -100,12 +113,21 @@ export class RuntimeHealth {
     return this.cells.get(`${machine}|${runtime}`);
   }
 
-  /** The ledger's newest successes, at boot (`ModelStore.lastOk`). */
+  /** The newest successes at boot: the ledger's (`ModelStore.lastOk`) and the conversations' (`RunRegistry.lastOk`). */
   seed(lastOk: Map<string, number>): void {
     for (const [key, t] of lastOk) {
       const [machine = "", runtime = ""] = key.split("|");
       const c = this.cell(machine, runtime);
       if (!c.lastOkAt || Date.parse(c.lastOkAt) < t) c.lastOkAt = new Date(t).toISOString();
+      if (c.signedIn === undefined && this.now() - t < ANSWERED_MS) c.answered = true;
+    }
+  }
+
+  /** Refused sign-ins at boot, after the successes: one that is newer takes what they show back. */
+  seedRefusals(failures: { machine: string; runtime: string; at: number; error: string }[]): void {
+    for (const f of failures) {
+      const c = this.cells.get(`${f.machine}|${f.runtime}`);
+      if (c?.answered && f.at >= Date.parse(c.lastOkAt ?? "") && classifyFailure(f.error, f.at).kind === "auth") delete c.answered;
     }
   }
 
@@ -145,6 +167,10 @@ export class RuntimeHealth {
     const at = this.now();
     if (error === undefined) {
       c.lastOkAt = new Date(at).toISOString();
+      if (c.signedIn !== true) {
+        c.answered = true;
+        delete c.signedIn;
+      }
       for (const k of ["limitedUntil", "restKind", "restSaid", "lastError", "lastErrorKind"] as const) delete c[k];
       this.streaks.delete(key);
       return undefined;
@@ -152,6 +178,7 @@ export class RuntimeHealth {
     const f = failure ?? classifyFailure(error, at);
     c.lastError = error.slice(0, 300);
     c.lastErrorKind = f.kind;
+    if (f.kind === "auth") delete c.answered;
     let streak = 1;
     if (f.kind === "rate" || f.kind === "transport") {
       const last = this.streaks.get(key);
@@ -199,6 +226,8 @@ export class RuntimeHealth {
         } catch (e) {
           r = { installed: false, detail: (e as Error).message.slice(0, 200) };
         }
+        // Through a gateway, or with a key of the runtime's own, there is no sign-in the probe could be wrong about.
+        if (t.spec.kind === "anthropic-api" || (t.spec.kind === "claude-code" && (t.spec.gateway || t.spec.gatewayUrl))) delete c.answered;
         apply(c, r, this.now());
       }),
     );
@@ -273,6 +302,11 @@ function apply(c: HealthCell, r: ProbeResult, now: number): void {
       if (!r.probeTimedOut || k === "detail") delete c[k];
     } else (c as Record<string, unknown>)[k] = r[k];
   }
+  if (r.signedIn === true) delete c.answered;
+  else if (c.answered && c.signedIn === false) {
+    delete c.signedIn;
+    c.detail = `${c.detail ? `${c.detail}; ` : ""}it has answered all the same`;
+  }
   if (r.probeTimedOut) c.probeTimedOut = true;
   else delete c.probeTimedOut;
   c.checkedAt = new Date(now).toISOString();
@@ -299,15 +333,17 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
     const host = ssh ?? ("sshHost" in spec ? spec.sshHost : undefined);
     if (host) return probeRemote(spawn, host, spec, bin);
     let path: string | undefined;
+    let local: string | undefined;
     if (discover) {
       // Looking for what is on the machine: the user's tool directories too, and the harness app's own CLI.
       path = findCli(bin[0]!, env, home);
       if (!path) return { installed: false, detail: `${bin[0]} was not found on this machine` };
       bin = [path];
+      local = path;
     } else {
       // Local: the adapters start the binary from the service's own PATH, so that is the one to search.
-      const found = isAbsolute(bin[0]!) ? existsSync(bin[0]!) : Bun.which(bin[0]!, { PATH: env.PATH ?? "" }) !== null;
-      if (!found) return { installed: false, detail: `${bin[0]} is not on the service's PATH` };
+      local = isAbsolute(bin[0]!) ? (existsSync(bin[0]!) ? bin[0]! : undefined) : (Bun.which(bin[0]!, { PATH: env.PATH ?? "" }) ?? undefined);
+      if (!local) return { installed: false, detail: `${bin[0]} is not on the service's PATH` };
     }
     const version = await localVersion(spawn, bin, env);
     const extra = { ...(version ? { version } : {}), ...(path ? { path } : {}) };
@@ -318,7 +354,9 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
     if (spec.kind === "claude-code" && spec.gateway === "space") return { installed: true, ...extra, ...viaGateway() };
     const r = await spawn([...bin, ...statusArgs(spec.kind)], { timeoutMs: PROBE_TIMEOUT_MS, env });
     if (r.timedOut) return { installed: true, ...extra, ...timedOut(`${bin[0]} ${statusArgs(spec.kind).join(" ")}`) };
-    return { installed: true, ...extra, ...readStatus(spec.kind, r.code, r.stdout, r.stderr) };
+    const status = readStatus(spec.kind, r.code, r.stdout, r.stderr);
+    if (!status.signedIn && (await hasOwnAccess(spec.kind, [local, ...bin.slice(1)], env, home))) return { installed: true, ...extra, ...OWN_ACCESS };
+    return { installed: true, ...extra, ...status };
   };
 }
 
@@ -329,6 +367,9 @@ async function gatewayAnswers(url: string, fetchFn: typeof fetch): Promise<Probe
   if (!found.models.length) return { signedIn: false, detail: `the model gateway at ${url} offers no model yet` };
   return { signedIn: true };
 }
+
+/** Not signed in, and set up to answer without that: whether it does, only a call can say. */
+const OWN_ACCESS = { detail: "not signed in, but set up with an address, a key or a helper of its own" } satisfies ProbeResult;
 
 /** A probe that ran out of time: its own state, never read as signed out. */
 function timedOut(what: string): ProbeResult {
@@ -404,6 +445,8 @@ const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /** The marker lines a remote probe prints before the status command's own output. */
 const VERSION_MARK = "@@space-version:";
+/** Printed after it where the CLI is set up to answer without its own sign-in. */
+const OWN_ACCESS_MARK = "@@space-own-access";
 
 /** Over ssh, through the login shell as the adapters do; exit 127 means the CLI is missing. */
 async function probeRemote(spawn: Spawn, host: string, spec: RuntimeSpec, bin: string[]): Promise<ProbeResult> {
@@ -415,15 +458,21 @@ async function probeRemote(spawn: Spawn, host: string, spec: RuntimeSpec, bin: s
   if (spec.kind === "deepseek-harness") {
     const dir = spec.home ? quote(spec.home) : '"${DSH_HOME:-$HOME/.dsh}"';
     script = check + (spec.provider === "deepseek-account" ? `test -s ${dir}/.credentials.yaml` : `grep -qs '^DEEPSEEK_API_KEY=.' ${dir}/.env`);
-  } else script = check + `${cmd} ${statusArgs(spec.kind).join(" ")}`;
+  } else {
+    const own = ownAccessScript(spec.kind);
+    script = check + (own ? `${own} && echo ${quote(OWN_ACCESS_MARK)}; ` : "") + `${cmd} ${statusArgs(spec.kind).join(" ")}`;
+  }
   const r = await spawn(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, `bash -lc ${quote(script)}`], { timeoutMs: PROBE_TIMEOUT_MS });
   if (r.timedOut) return timedOut(`ssh ${host}`);
   if (r.code === 255) return { reachable: false, detail: `ssh ${host}: ${(r.stderr.trim().split("\n").pop() ?? "").slice(0, 160)}` };
   if (r.code === 127) return { installed: false, detail: `${bin[0]} is not on ${host}'s login PATH` };
-  const { version, rest } = splitVersion(r.stdout);
+  const { version, rest: said } = splitVersion(r.stdout);
+  const own = said.split("\n").includes(OWN_ACCESS_MARK);
+  const rest = own ? said.replace(`${OWN_ACCESS_MARK}\n`, "") : said;
   const v = version ? { version } : {};
   if (spec.kind === "deepseek-harness") return { installed: true, ...v, signedIn: r.code === 0, ...(r.code === 0 ? {} : { detail: "no DeepSeek key or account on that machine" }) };
-  return { installed: true, ...v, ...readStatus(spec.kind, r.code, rest, r.stderr) };
+  const status = readStatus(spec.kind, r.code, rest, r.stderr);
+  return { installed: true, ...v, ...(own && !status.signedIn ? OWN_ACCESS : status) };
 }
 
 /** The version marker line out of a remote probe's output, and the rest for the status reader. */

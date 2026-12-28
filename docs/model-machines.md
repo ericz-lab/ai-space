@@ -164,7 +164,7 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
 
 - **reachable**: false when ssh to a `machines:` login (or a runtime's own ssh host) fails; installed and signed in are then unknown.
 - **installed**: the CLI is found on the `PATH` the service actually runs with, not the operator's login shell. Over ssh, on that machine's login `PATH`, as the adapters run it.
-- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), `agy models` for Antigravity CLI (local-only, chat and agent runs only), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set.
+- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), `agy models` for Antigravity CLI (local-only, chat and agent runs only), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set. "Not signed in" is only said when it is certain: Claude Code and Codex also answer through an address, a key, a key helper or a cloud account of their own (`ANTHROPIC_BASE_URL` with `ANTHROPIC_AUTH_TOKEN`, `apiKeyHelper`, Bedrock or Vertex; a `model_provider` in Codex's `config.toml`, `CODEX_API_KEY`), and still say they are not signed in. Where the environment, their settings or a script in their place has such a setting, or a settings file cannot be read, signed in is unknown (`src/space/runtimes/own-access.ts`). Only whether it is there is looked at, on an ssh login too; no value leaves that check. The same holds after it has answered: a call or a conversation's turn that succeeds while no probe calls the CLI signed in shows that it answers (kept over a restart for eight days), until a refused sign-in or a probe that finds it signed in. A conversation's turn is told to the table like a call's outcome, and a refused sign-in in one has every CLI probed again. Project settings (`.claude/settings.json` in a folder) are not looked at.
 - **limited until**, with its cause: a failed call is sorted into one of six causes by its message (`src/space/model/failure.ts`), and four of them rest the cell:
 
   | cause | read from | rest |
@@ -212,14 +212,14 @@ The first line that fits is the state:
 | State | When | A message may go |
 | --- | --- | --- |
 | `ready` | a chat runtime is installed and signed in, or the gateway has a model and Claude Code is there to run it, signed in or not | yes |
-| `unknown` | not probed yet, a probe that ran out of time, a peer that does not answer or is too old to tell | yes |
+| `unknown` | not probed yet, a probe that ran out of time, a CLI that may answer without its own sign-in, a peer that does not answer or is too old to tell | yes |
 | `limited` | what could answer rests after a credit, quota, rate or transport failure; `limited` says which, why and until when | yes, it may be back sooner |
 | `key-refused` | nothing is left but gateway providers that refused their key (`refused`) | no |
 | `needs-claude` | the gateway has models, and Claude Code is not installed | no |
 | `signed-out` | a CLI is installed, and none is signed in and used by a runtime | no |
 | `none` | no CLI and no gateway model | no |
 
-`canSend` is false only where it is certain that nothing answers: what is not known never holds a person up. The route does not refuse a run; the page holds the message. A peer sends its own answer in its snapshot (`readiness`); for an older one it is worked out from the choices and the inventory the snapshot has.
+`canSend` is false only where it is certain that nothing answers: what is not known never holds a person up. The route does not refuse a run; the page holds the message. A peer sends its own answer in its snapshot (`readiness`); for an older one it is worked out from the choices and the inventory the snapshot has, and since that is no more than a guess, `canSend` is then always true.
 
 ## Fallback
 

@@ -390,6 +390,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A refused sign-in: what the probe said an hour ago may not hold.
     if (runtimes.spec(run.runtime) && runtimeHealth.noteTurn(run)?.kind === "auth") probeRuntimes();
   };
+  // What answered before is known at boot too, unless its sign-in was refused since.
+  runtimeHealth.seed(new Map([...agentRuns.lastOk()].filter(([key]) => runtimes.spec(key.slice(1)))));
+  runtimeHealth.seedRefusals([...modelStore.limitFailures(Date.now() - 8 * 86400_000), ...agentRuns.failures()]);
   const health = new HealthProbe();
   const widgets = new WidgetFeed(registry, { appFetch: (app, path, init) => packageGateway.request(app, path, init) });
   const { peers: peerConfigs, errors: peerErrors } = loadPeers(env);

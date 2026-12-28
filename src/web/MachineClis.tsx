@@ -198,7 +198,7 @@ export function CliCell({ c, local, busy, onAdd, t }: { c?: CliInfo; local: bool
       <b>{c.version ?? "✓"}</b>
       <span className={`status ${c.signedIn === false ? "paused" : c.signedIn ? "ok" : ""}`}>
         <i />
-        {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : "clis.unknown")}
+        {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : c.checkedAt ? "clis.unsure" : "clis.unknown")}
       </span>
       {c.configured ? (
         <small>{t("clis.runtime", { names: c.runtimes.join(", ") })}</small>
