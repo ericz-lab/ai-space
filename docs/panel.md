@@ -557,6 +557,10 @@ In the shell (`src/web/shell/talk-part.ts`, `talk-live.ts`, `TalkOlder.tsx`):
 - A search hit in an older turn is read up to, with the 20 turns before it. Fork, rewind and side questions are the Server's, by the session, and need nothing of it here. A child conversation that no turn on the page names stands under none while older turns are missing, unless it began since the oldest of them, works or waits.
 - The todo list above the message box, and the messages that Up brings back into it, come from the turns that are here.
 
+### Lists after a turn
+
+When a turn ends the page sees its last words, the news stream says that the list changed, and marking the conversation read is a change again. The shell makes one read of that (`src/web/shell/reads-once.ts`): it marks the conversation read first, waits for that answer (3 s at most) and 300 ms for more news, then reads the conversations, apps, agents and dashboards once. A turn that ended in a conversation the page does not show is learned from the list, and the rest is read after it.
+
 ### Parts that come later
 
 The terminal, Orders, Develop, Remote Desktop and the old panel (`/classic`) are files of their own (`later.tsx` over `import()`), asked for when one is first opened: a quarter of what a first visit would load. Every file is named by its content, including the names of the files it asks for, so one kept for good is never beside another build's. Their stylesheet is in the page's own, because the bundler gives a later part's a file that nothing asks for.

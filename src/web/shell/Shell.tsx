@@ -461,7 +461,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, openTab, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
   const waits = somethingWaits(conversations);
   const given = useClientWindow();
   // The drawer's page keeps the client's bar: its head has no room for both.

@@ -108,7 +108,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     shell.reload();
     reloadSession();
   };
-  const talk = useTalk(view, reach, jobs, refresh);
+  const talk = useTalk(view, reach, jobs, () => (shell.turnEnded?.(view.id), reloadSession()));
   const { running, runId, live } = talk;
 
   // What the next message goes with.
@@ -124,7 +124,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const [note, setNote] = useState("");
   const sessionModel = useSessionModel(reach);
 
-  // Shown and seen: no longer unread.
+  // Shown and seen: no longer unread. The one in the middle is marked by the shell.
   const [seen, setSeen] = useState(() => !document.hidden);
   useEffect(() => {
     const look = () => setSeen(!document.hidden);
@@ -132,7 +132,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     return () => document.removeEventListener("visibilitychange", look);
   }, []);
   useEffect(() => {
-    if (seen && view.unread) void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, { read: true } satisfies ConversationPatch).then(shell.reload, () => {});
+    if (compact && seen && view.unread) void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, { read: true } satisfies ConversationPatch).then(shell.reload, () => {});
   }, [seen, view.unread, view.id]);
 
   // Messages: into the running turn where it takes them, else after it; the queue goes when the turn ends.
