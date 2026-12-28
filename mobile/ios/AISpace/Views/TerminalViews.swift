@@ -16,6 +16,7 @@ struct TerminalPage: View {
                         .id(tab.id)
                         .background(Color(TerminalPalette.ground).ignoresSafeArea(edges: .bottom))
                         .overlay(alignment: .bottom) { TerminalReopen(store: store, tab: tab, session: tab.session) }
+                        .overlay(alignment: .top) { TerminalLost(session: tab.session) }
                         .onAppear { tab.focus() }
                 }
             } else {
@@ -53,7 +54,7 @@ struct TerminalPage: View {
         }
         .alert(Text("Terminal passphrase"), isPresented: Binding(get: { store.asking != nil }, set: { if !$0 { store.asking = nil } }), presenting: store.asking) { ask in
             SecureField("Passphrase", text: $store.passphraseDraft)
-            Button("Open") { store.submit(for: ask.machine, replacing: ask.replacing) }
+            Button("Open") { store.submit(ask) }
             Button("Cancel", role: .cancel) { store.passphraseDraft = "" }
         } message: { ask in
             if let message = ask.message {
@@ -93,6 +94,29 @@ private struct TerminalReopen: View {
     }
 }
 
+/// Over a tab whose connection broke: what is on the screen is not live, and typing goes nowhere.
+private struct TerminalLost: View {
+    @ObservedObject var session: TerminalSession
+
+    var body: some View {
+        if session.state == .lost {
+            HStack(spacing: 10) {
+                if session.needs == nil { ProgressView().controlSize(.small) }
+                Group {
+                    if let needs = session.needs { Text(verbatim: needs) } else { Text("Connection lost. The shell keeps running; reconnecting…") }
+                }
+                .font(.footnote).foregroundStyle(Theme.text)
+                Spacer(minLength: 0)
+                Button("Retry") { session.wake() }.font(.footnote.weight(.semibold))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(10)
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
+
 /// The page before a session is open: where a shell can start, and what ran before.
 private struct TerminalStart: View {
     @ObservedObject var store: TerminalStore
@@ -120,7 +144,7 @@ private struct TerminalStart: View {
                         if store.loaded, !store.machines.contains(where: \.canOpen) {
                             Text("No machine of this Space offers a terminal. It is off until SPACE_TERMINAL_ENABLED=1 is set in a machine's workspace .env.")
                         }
-                        Text("The shell runs on that machine as the Space's own user. A session ends when its connection does, and the phone drops it in the background: run tmux inside for work that must outlive it. The Space records when a session ran, never what was typed or shown.")
+                        Text("The shell runs on that machine as the Space's own user. A shell whose connection is lost, or left with the app in the background, keeps running for a while and is taken up again when you are back (up to half an hour, and only by an up-to-date Space): run tmux inside for work that must outlive that. The Space records when a session ran, never what was typed or shown.")
                     }
                 }
                 TerminalRecentRows(store: store)
@@ -169,6 +193,7 @@ private struct TerminalRecentRows: View {
         switch row.reason {
         case "exit": parts.append(row.exitCode.map { String(localized: "exit \($0)") } ?? String(localized: "ended by a signal"))
         case "closed": parts.append(String(localized: "client left"))
+        case "dropped": parts.append(String(localized: "connection lost"))
         case "idle": parts.append(String(localized: "idle"))
         case "killed": parts.append(String(localized: "ended by the operator"))
         case "lost": parts.append(String(localized: "ai-space restarted"))
@@ -227,7 +252,7 @@ private struct TerminalTabChip: View {
 
     private var colour: Color {
         switch session.state {
-        case .connecting: return Theme.warning
+        case .connecting, .lost: return Theme.warning
         case .open: return Theme.success
         case .closed: return .secondary
         }
@@ -237,6 +262,7 @@ private struct TerminalTabChip: View {
         switch session.state {
         case .connecting: return String(localized: "connecting")
         case .open: return String(localized: "open")
+        case .lost: return String(localized: "reconnecting")
         case .closed: return String(localized: "closed")
         }
     }

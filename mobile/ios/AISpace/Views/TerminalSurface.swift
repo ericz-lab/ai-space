@@ -48,7 +48,7 @@ final class TerminalTab: ObservableObject, Identifiable {
     private let bridge = TerminalBridge()
     private let keyRow: TerminalKeyRow
 
-    init(title: String, session: TerminalSession, passphrase: String?, openLink: @escaping (URL) -> Void) {
+    init(title: String, session: TerminalSession, openLink: @escaping (URL) -> Void) {
         self.title = title
         self.session = session
         host = TerminalHostView()
@@ -63,7 +63,7 @@ final class TerminalTab: ObservableObject, Identifiable {
         host.onFirstLayout = { [weak session, weak view] in
             guard let session, let view else { return }
             let t = view.getTerminal()
-            session.start(cols: t.cols, rows: t.rows, passphrase: passphrase)
+            session.start(cols: t.cols, rows: t.rows)
         }
         view.inputAccessoryView = keyRow
         keyRow.onKey = { [weak self] key in self?.press(key) }

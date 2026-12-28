@@ -330,7 +330,7 @@
 "%@ asks for its passphrase before a shell opens. It is kept in memory only." = "%@ 在打开 shell 前需要口令。口令只保存在内存中。";
 "Open a shell on" = "在这台机器上打开 shell";
 "No machine of this Space offers a terminal. It is off until SPACE_TERMINAL_ENABLED=1 is set in a machine's workspace .env." = "这个 Space 没有机器提供终端。在机器的工作区 .env 中设置 SPACE_TERMINAL_ENABLED=1 后才会开启。";
-"The shell runs on that machine as the Space's own user. A session ends when its connection does, and the phone drops it in the background: run tmux inside for work that must outlive it. The Space records when a session ran, never what was typed or shown." = "shell 以 Space 自己的用户身份在那台机器上运行。连接断开会话就结束，手机切到后台时连接会断：需要长时间运行的工作请在里面使用 tmux。Space 只记录会话的运行时间，不记录输入和输出。";
+"The shell runs on that machine as the Space's own user. A shell whose connection is lost, or left with the app in the background, keeps running for a while and is taken up again when you are back (up to half an hour, and only by an up-to-date Space): run tmux inside for work that must outlive that. The Space records when a session ran, never what was typed or shown." = "shell 以 Space 自己的用户身份在那台机器上运行。连接断开或 App 切到后台后，shell 会继续运行一段时间，回来时自动接上（最多半小时，需要较新的 Space）：要运行更久的工作请在里面使用 tmux。Space 只记录会话的运行时间，不记录输入和输出。";
 "on" = "已开启";
 "open" = "进行中";
 "connecting" = "正在连接";
@@ -347,6 +347,12 @@
 "closed from another panel" = "已从另一个面板关闭";
 "closed: ai-space stopped" = "已关闭：ai-space 已停止";
 "connection lost" = "连接已断开";
+"closed: the connection was lost and nobody came back in time" = "已关闭：连接断开后一直没有人回来";
+"this session is open somewhere else now" = "这个会话已在别处打开";
+"the connection was lost, and the session has ended meanwhile" = "连接断开过，会话在这期间已经结束";
+"Connection lost. The shell keeps running; reconnecting…" = "连接断开，shell 仍在运行，正在重新连接…";
+"The Space does not answer." = "Space 没有应答。";
+"reconnecting" = "正在重新连接";
 
 /* Terminal key row (TerminalKeyRow) */
 "Escape" = "Esc 键";
