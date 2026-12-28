@@ -1,6 +1,6 @@
 # The built-in apps' UI kit
 
-The apps that ship with ai-space (AI Usage, Space Ops, Task Shelf, Todo) share one look, **Space Tiles**: a flat neutral canvas, off-white rounded tiles, pill buttons, thin charts and big thin figures. It is one stylesheet, `src/web/ui-kit/kit.css`, served by the space at `/_space/ui.css`. Other apps may use it; nothing requires them to.
+The apps that ship with ai-space (AI Usage, Task Shelf, Todo) share one look, **Space Tiles**: a flat neutral canvas, off-white rounded tiles, pill buttons, thin charts and big thin figures. It is one stylesheet, `src/web/ui-kit/kit.css`, served by the space at `/_space/ui.css`. Other apps may use it; nothing requires them to.
 
 The designs it was drawn from are in Design Studio (designs 79 to 84: the component sheet and the four app screens).
 

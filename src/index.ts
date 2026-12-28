@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
+import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
 import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
+import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
@@ -83,6 +85,7 @@ import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
+import { HostReader, OpsStore, OpsWatch, createOpsRoutes } from "./space/ops/index.ts";
 import { UptimeStore, createUptimeRoutes } from "./space/uptime.ts";
 import { readRevision, readVersion } from "./space/version.ts";
 import { logsToFile } from "./space/services/server.ts";
@@ -1291,9 +1294,35 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
     search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind });
 
+  // The watch over this Space (docs/ops.md): what fails, on this machine and its peers, found and said once.
+  const hostReader = new HostReader(ws.data);
+  const ops = new OpsWatch(new OpsStore(store.db), {
+    services: () => Promise.all(registry.list().flatMap(({ manifest: m }) => (m.service?.health ? [{ app: m.app, title: m.title ?? m.app, status: m.status, port: m.service.port, path: m.service.health }] : [])).map(async ({ port, path, ...s }) => ({ ...s, health: s.status !== "active" ? "unknown" : await health.check(port, path) }))),
+    tasks: () => store.listTasks(),
+    runs: (id) => store.listRuns(id),
+    host: (now) => hostReader.read(now),
+    peers: () => peers.status().map((p) => {
+      const seen = peers.get(p.name)?.snapshot?.ops;
+      return { name: p.name, health: p.health === "ok" ? "ok" : "down", via: p.via, ...(p.asOf ? { asOf: p.asOf } : {}), ...(p.error ? { error: p.error } : {}), ...(seen ? { ops: seen } : {}) };
+    }),
+    // A package's check is read through its gateway (`readCheck`), so it needs no address here.
+    checks: () => registry.list().flatMap((entry) => checkViews(entry, () => "")),
+    readCheck: async (c) => {
+      const init = { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) };
+      const r = isPackage(c.app) ? await packageGateway.request(c.app, c.path, init) : await fetch(c.url, init);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    },
+    backups: backupsOn,
+    outbound: () => notify.channelViews().some((c) => c.name === DEFAULT_CHANNEL && c.enabled),
+    reported: (t) => Boolean(config.notifyTasks) || (t.notify?.when.includes("error") ?? false),
+    send: async (n) => void (await notify.sendSpace(n)),
+    url: () => (panelBase ? `${panelBase}/#/settings/status` : undefined),
+  });
+
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1407,6 +1436,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["app", createAssistantRoutes({ ...assistantChoiceSources, callerApp })],
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
+      ["owner", createOpsRoutes({ watch: ops, name: config.name, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
       ["owner", panelRoutes],
       // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
       ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
@@ -1552,15 +1582,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
       "/api/connections/channel": "self",
-      // What apps read about the space today (space-ops, ai-usage, ai-spark, voice-chat), with their app token.
+      // What apps read about the space today (ai-usage, ai-spark, voice-chat), with their app token.
       "/api/apps": "app-read",
       "/api/apps/:app": "app-read",
       "/api/peers/:peer/apps/:app": "app-read",
       "/api/services": "app-read",
       "/api/peers": "app-read",
       "/api/agents": "app-read",
-      // How long this Space has run (docs/usage.md#uptime): space-ops shows it next to each machine's resources.
+      // How long this Space has run (docs/usage.md#uptime).
       "/api/space/uptime": "app-read",
+      // What the watch found, for the desk pet and the agent boards (docs/ops.md#routes).
+      "/api/ops": "app-read",
       // An app runs its own agents from its page through its own proxy, with its token (docs/panel.md#apps-and-their-agents);
       // the routes refuse another app's agents.
       "/api/agents/:app/:agent/chat": "app",
@@ -1588,7 +1620,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": "app",
       "/api/checks": "app-read",
       "/api/panel/packages/apps/:app/checks/:check": "app-read",
-      // An app's /api/ paths on a peer, as an app on this machine reaches another app's port directly (space-ops, ai-usage, asset-center);
+      // An app's /api/ paths on a peer, as an app on this machine reaches another app's port directly (ai-usage, asset-center);
       // over a package connection only the owner or the app of the same name (peers/api.ts).
       "/api/peers/:peer/apps/:app/proxy/*": "app",
     },
@@ -1635,6 +1667,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   if (modelGateway.enabled && "reason" in gatewayAt) console.error(`[model-gateway] ${gatewayAt.reason}`);
   console.log(`[space] listening on http://${config.host}:${server.port} · workspace ${ws.home} · apps ${registry.list().length}${peers.names().length ? ` · peers ${peers.names().join(", ")}` : ""}${config.hubToken ? " · serving /api/peer as " + config.name : ""}${terminal.enabled ? ` · terminal ${terminal.backend}` : ""}${router.enabled ? ` · router ${config.router.backend} :${config.router.port}` : ""} · services by ${supervisor.mode} · runtimes ${runtimes.describe()} (${loaded.source})${gatewayLoaded.loaded ? ` · model gateway ${gatewayLoaded.loaded.config.providers.map((p) => p.name + (gatewayLoaded.loaded!.config.off[p.name] ? " (off)" : "")).join(", ")}` : ""}`);
   uptime.start({ version, edition: EDITION });
+  ops.start();
 
   // A restart must not cut the work in flight: no new runs are started, then the task runs and the
   // model calls apps are blocked on get SPACE_DRAIN_SECONDS to finish. The server keeps serving while
@@ -1662,6 +1695,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     terminal.stop();
     desktop.stop();
     livedesk.service.stop();
+    const watched = ops.stop();
     router.stop();
     connectionPeers.close();
     stopCounterparts();
@@ -1687,6 +1721,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await notify.idle();
     await shortcuts.idle();
     uptime.stop();
+    await watched;
     conversations?.close();
     store.close();
     busStore.close();

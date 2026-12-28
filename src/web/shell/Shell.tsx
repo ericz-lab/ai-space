@@ -547,6 +547,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                   onMeshOpen: setMeshOpen,
                   onModelSaved: reload,
                   onPackagesChange: reload,
+                  onAsk: (agent, text) => compose({ at: "start", agent }, text, false),
                   nameOf,
                   client: { draw: (id, name) => <ClientPlace id={id} title={name} />, shown: clientSettings?.shown ?? null, awaited: clientAwaited },
                   ...(iface.view ? { interface: <InterfaceSettings unread={badges.inbox?.unread ?? 0} />, onSpaceTheme: setSpaceTheme } : {}),

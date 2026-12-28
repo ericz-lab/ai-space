@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getJson, sendJson, type BackupInfo, type MachineCell, type PeerInfo, type ServiceInfo, type SpeechCell, type SpeechStatus } from "./api.ts";
+import { getJson, sendJson, type BackupInfo, type MachineCell, type ServiceInfo, type SpeechCell, type SpeechStatus } from "./api.ts";
 import { fmtDuration, relTime, untilTime } from "./format.ts";
 import { failureText } from "./call-trace.ts";
 import { localized, useLang } from "./i18n.ts";
@@ -14,8 +14,9 @@ type MeshNode = { name: string; dnsName: string; addresses: string[]; online: bo
 type MeshInfo = { available: boolean; self?: MeshNode; nodes: MeshNode[] };
 
 /**
- * The status part of the settings: peers, runtimes, speech providers, services and backups fold into one
- * summary line; the rows show when it is expanded. A problem is a service or peer that is down, a runtime
+ * The status part of the settings, below what the watch found (OpsStatus.tsx, which has the machines): runtimes,
+ * speech providers, services and backups fold into one summary line; the rows show when it is expanded. A
+ * problem is a service that is down, a runtime
  * or speech provider something uses that cannot answer (docs/model-machines.md#status, docs/speech.md#status),
  * a speech configuration that does not load, or a backup that went stale.
  * Loaded each time the settings open so the health dots are fresh (the server caches probes for 15 s
@@ -23,12 +24,12 @@ type MeshInfo = { available: boolean; self?: MeshNode; nodes: MeshNode[] };
  */
 export default function SettingsStatus() {
   const { lang, t } = useLang();
-  // Services: every app that runs a process, with or without a page, plus the peer machines whose panels this one merges.
-  const [services, setServices] = useState<{ services: ServiceInfo[]; peers: PeerInfo[] } | null>(null);
+  // Services: every app that runs a process, with or without a page.
+  const [services, setServices] = useState<{ services: ServiceInfo[] } | null>(null);
   const loadServices = useCallback(() => {
-    getJson<{ services: ServiceInfo[]; peers: PeerInfo[] }>("/api/services")
-      .then((d) => setServices({ services: d.services || [], peers: d.peers || [] }))
-      .catch(() => setServices({ services: [], peers: [] }));
+    getJson<{ services: ServiceInfo[] }>("/api/services")
+      .then((d) => setServices({ services: d.services || [] }))
+      .catch(() => setServices({ services: [] }));
   }, []);
   useEffect(loadServices, [loadServices]);
   // Start / stop / restart of a unit the space supervises (docs/supervision.md); one at a time per row.
@@ -90,7 +91,6 @@ export default function SettingsStatus() {
   const statusLoaded = services !== null && backups !== null;
   const problems = statusLoaded
     ? services.services.filter((s) => s.status === "active" && s.health === "down").length +
-      services.peers.filter((p) => p.health !== "ok").length +
       (machines?.cells.filter((c) => c.problem).length ?? 0) +
       (speech?.providers.filter((c) => c.problem).length ?? 0) +
       (speech?.configError ? 1 : 0) +
@@ -100,7 +100,6 @@ export default function SettingsStatus() {
     ? [
         t("settings.countServices", { n: services.services.length }),
         backupsOn || backups.length ? t("settings.countBackups", { n: backups.length }) : "",
-        services.peers.length ? t("settings.countPeers", { n: services.peers.length }) : "",
         mesh ? t("settings.countMesh", { n: mesh.nodes.length + (mesh.self ? 1 : 0) }) : "",
         machines?.cells.length ? t("settings.countRuntimes", { n: machines.cells.length }) : "",
         speech?.providers.length ? t("settings.countSpeech", { n: speech.providers.length }) : "",
@@ -127,23 +126,6 @@ export default function SettingsStatus() {
       </button>
       {statusOpen && (
       <>
-      {services && services.peers.length > 0 && (
-        <>
-          <p className="sethead sub">{t("settings.peers")}</p>
-          {offlineLast(services.peers, (p) => p.health === "ok").map((p) => (
-            <div key={p.name} className="svcrow" title={`${p.url}\n${t("settings.peerCounts", { apps: p.apps, agents: p.agents, widgets: p.widgets, services: p.services })}${p.asOf ? `\n${t("settings.snapshot", { time: relTime(p.asOf, lang) })}` : ""}${p.error ? `\n${p.error}` : ""}`}>
-              <span className="svc-ico">🛰</span>
-              <span className="svc-name">{p.name}</span>
-              {p.via === "http" && <span className="svc-peer" title={t("settings.peerLegacyHint", { name: p.name })}>{t("settings.peerLegacy")}</span>}
-              {p.health !== "ok" && p.asOf && <span className="svc-port">{relTime(p.asOf, lang)}</span>}
-              <span className={`status ${p.health}`}>
-                <i />
-                {t(p.health === "ok" ? "status.up" : "status.down")}
-              </span>
-            </div>
-          ))}
-        </>
-      )}
       {mesh && (
         <>
           <p className="sethead sub">{t("settings.mesh")}</p>

@@ -3,7 +3,7 @@ import { isFields } from "../decode.ts";
 
 /**
  * The `checks:` section of space.yaml: what an app declares a space's operator should inspect each
- * day, read by an inspection page (space-ops). A check is not a fault: it says whether today's work
+ * day, read and shown by the watch (docs/ops.md#inspections). A check is not a fault: it says whether today's work
  * is done, not yet due, late, or not expected today. See docs/app-spec.md#checks.
  *
  * ```yaml

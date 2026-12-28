@@ -7,7 +7,7 @@ import { identify } from "./auth/caller.ts";
  * last time. A crash or power cut therefore loses at most one tick. Instants are epoch milliseconds
  * (docs/time.md). The figures are this machine's own: a hub never adds its peers' to them.
  *
- *   GET /api/space/uptime   owner, or an app with its SPACE_APP_TOKEN (space-ops shows it per machine):
+ *   GET /api/space/uptime   owner, or an app with its SPACE_APP_TOKEN:
  *                           { ok, uptime: { startedAt, currentMs, totalMs, firstStartedAt, restarts } }
  *
  * `GET /api/space` carries { startedAt, totalMs } of the same for the operator.

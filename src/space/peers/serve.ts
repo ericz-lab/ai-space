@@ -10,6 +10,7 @@ import type { MachineInventory } from "../model/inventory.ts";
 import type { Readiness } from "../model/readiness.ts";
 import type { PeerModelInfo } from "./client.ts";
 import { json } from "../http.ts";
+import type { OpsView } from "../ops/types.ts";
 
 /**
  * The peer side: `/api/peer/*`. Over HTTPS (`createPeerServeRoutes`) the routes are present only when
@@ -142,6 +143,8 @@ export type PeerServeOptions = {
   feedback?: Routes;
   /** The workspace memory's routes for a hub's memory sync (agents/memory-sync.ts `createMemoryPeerRoutes`). */
   memory?: Routes;
+  /** What this machine's watch over itself found (ops/watch.ts), carried by the snapshot. */
+  ops?: () => OpsView;
   /** W-Pages for a hub (pages/index.ts `peerRoutes`); present, the snapshot says `pages: true`. */
   pages?: Routes;
   /**
@@ -299,6 +302,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),
           ...(opts.readiness ? { readiness: opts.readiness.here() } : {}),
+          ...(opts.ops ? { ops: opts.ops() } : {}),
           asOf: new Date().toISOString(),
         }));
       }),

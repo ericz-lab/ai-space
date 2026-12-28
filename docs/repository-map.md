@@ -78,6 +78,7 @@ Platform services, one doc each:
 - `speech.md` (speech: one contract over self-hosted and API providers, `providers.yaml`, fallback, voices, the live protocol, the ledger)
 - `prices.md` (every price ai-space uses, from one module: where to change one, the published catalogue)
 - `storage.md` (where an app keeps its data: a database, blob stores), `backup.md` (snapshots, retention, verify, restore)
+- `ops.md` (the watch over the Space: problems with services, tasks, backups, the machine and its peers, their notifications, the Operator and the Platform Engineer)
 - `supervision.md` (who runs the apps' services: `SPACE_SUPERVISOR=space|operator`, the unit, reconciling)
 - `router.md` (one wildcard tunnel rule and a proxy on loopback whose configuration ai-space writes: a hostname for every app without a registration)
 - `peers.md` (one panel over several machines)
@@ -205,7 +206,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
+- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `app-catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`app-new-space.yaml`, `app-new-files.txt`).
 
@@ -583,6 +584,22 @@ Chat notifications:
 - `testing.ts` (scripted fetch for tests).
 
 Design notes in `docs/notify.md`.
+
+### src/space/ops/
+
+The watch over this Space (docs/ops.md), each file with its test:
+
+- `types.ts` (a problem, a machine's view, the settings: what the route answers and a peer's snapshot carries; pure, shared with the panel)
+- `host.ts` (CPU, load, memory and the data disk of this machine)
+- `samples.ts` (what one scan says about a service, a task, a backup, a host figure, a peer; pure)
+- `inspections.ts` (an app's `checks:` read and judged: done, pending, late, off, unknown)
+- `store.ts` (space.db: problems, marks, settings, news passed on)
+- `watch.ts` (the scan every five minutes: counts, opens and closes problems, notifies, passes on the news of peers without a channel)
+- `api.ts` (`/api/ops`)
+- `prompt.ts` (the Operator's and the Platform Engineer's prompts and tools)
+- `index.ts` (what `src/index.ts` wires).
+
+`space ops` is `src/cli/ops.ts`; Settings › Status shows it (`src/web/OpsStatus.tsx`).
 
 ### src/space/orders/
 
@@ -1039,6 +1056,7 @@ The web UI, bundled by Bun's HTML import:
 - `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
 - `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, and its direct check, docs/panel.md#settings-of-the-host)
 - `ModelPreference.tsx` (the Space's default model), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
+- `OpsStatus.tsx` (the top of the status page: every machine's problems, resources and inspections, docs/ops.md)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)
 - `Packages.tsx` (package installation, version changes and directional sharing)
 - `theme.ts` (panel appearance: presets and their backdrops, light/dark/system mode, per-mode overrides, the widget style, storage and migration, import/export)

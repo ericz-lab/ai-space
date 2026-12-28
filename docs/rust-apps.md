@@ -98,7 +98,7 @@ Set `rust-version` in `Cargo.toml` to the same version so `cargo` says what is w
 
 **One-time host setup** for a wasm page: `cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock> --locked`. The CLI must equal the crate's version exactly; `build.sh` compares them and prints the install command when they differ.
 
-**Disk.** A release build of an egui + axum workspace takes about 1.2 GB in `target/`. Hosts watched by space-ops (david warns at 88 %) should build only the release profiles: the deploy check runs `cargo test --release`, which shares the build's dependencies, and fmt and clippy run on the development machine (`scripts/gate.sh` before every push) rather than on the host.
+**Disk.** A release build of an egui + axum workspace takes about 1.2 GB in `target/`. Hosts short of disk (a [problem](ops.md) from 90 %) should build only the release profiles: the deploy check runs `cargo test --release`, which shares the build's dependencies, and fmt and clippy run on the development machine (`scripts/gate.sh` before every push) rather than on the host.
 
 **First deploy of a new app.** The hook builds and then reports `404: unknown app`: a new directory is registered by the workspace-wide sync. Run `space app sync` once on the host; later deploys restart the service themselves.
 
