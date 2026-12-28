@@ -121,6 +121,8 @@ span.dk-tab-main { display: inline-flex; align-items: center; gap: 6px; }
 /* The panel's dialogs fill the window; the client's fill its body, under the bar. */
 .dk-overlay { position: absolute; z-index: 30; }
 .dk-card h3 { margin-bottom: 8px; }
+.dk-card .dk-card-body { text-wrap: pretty; }
+.dk-card .form-err { margin-top: 8px; overflow-wrap: anywhere; }
 .dk-banner {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20;
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; max-width: calc(100% - 32px);
@@ -142,16 +144,27 @@ span.dk-tab-main { display: inline-flex; align-items: center; gap: 6px; }
 .dk-welcome .aurora { position: absolute; }
 .dk-welcome-inner { width: min(520px, 100%); text-align: center; }
 .dk-logo { width: 64px; height: 64px; border-radius: 16px; margin-bottom: 16px; }
-.dk-welcome h2 { margin-bottom: 8px; font-size: 26px; }
-.dk-welcome-sub { color: var(--muted); font-size: 15px; margin-bottom: 28px; }
+.dk-welcome h2 { margin-bottom: 8px; font-size: 26px; text-wrap: balance; }
+/* No line of words under the title: the room it would keep. */
+.dk-welcome h2:not(:has(+ .dk-welcome-sub)) { margin-bottom: 24px; }
+.dk-welcome-sub { color: var(--muted); font-size: 15px; line-height: 1.55; margin-bottom: 28px; text-wrap: balance; }
+/* The page's one button, larger than a card's; what it does in small under it; the way to another
+   computer's Space last, apart from both. */
+.dk-start { height: 44px; min-width: 142px; padding: 0 28px; font-size: 15px; font-weight: 600; }
+.dk-welcome-note { margin: 14px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; text-wrap: balance; }
+.dk-welcome-path { margin: -14px 0 24px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.dk-link {
+  border: 0; padding: 4px 2px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px;
+}
+.dk-link:hover { color: var(--text); }
+.dk-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.dk-welcome-other { display: block; margin: 44px auto 0; }
+.dk-welcome-busy { width: min(360px, 100%); margin: 0 auto; }
+.dk-welcome-details { margin-top: 18px; font-size: 13px; color: var(--muted); }
+.dk-welcome-details summary { width: fit-content; margin: 0 auto; }
+.dk-welcome-details .dk-tail { text-align: left; }
 .dk-welcome-card { text-align: left; background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
-.dk-choice { color: var(--text); gap: 14px; padding: 16px 18px !important; min-height: 72px !important; }
-.dk-choice svg { color: var(--accent); flex: none; }
-.dk-choice-text { display: flex; flex-direction: column; flex: 1; text-align: left; gap: 2px; }
-.dk-choice-text b { font-weight: 600; font-size: 15px; }
-.dk-choice-text small { color: var(--muted); font-size: 13px; font-weight: 400; }
-.dk-choice:disabled { opacity: 0.7; }
-.dk-welcome-msg details { font-size: 13px; color: var(--muted); }
 .dk-tail { margin-top: 8px; max-height: 160px; overflow: auto; font-size: 11px; background: var(--code-bg); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; }
 .dk-progress { margin-top: 12px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
 .dk-progress i { display: block; height: 100%; width: 3%; background: var(--accent); border-radius: 3px; transition: width 0.25s linear; }

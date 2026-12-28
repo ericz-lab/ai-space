@@ -47,7 +47,7 @@ bun .claude/skills/verify-space/control-space.ts goto '/classic?page=settings&se
 bun .claude/skills/verify-space/control-space.ts network-log --failed
 ```
 
-A provider with a made-up key can be added on a throwaway instance (it writes that workspace's `gateway.yaml` and `.env`): its line, opened, has Test / Models and addresses / Replace key / Turn off / Remove, and the Advanced lines appear. A Test that answers needs a real key, or a stand-in vendor on a loopback port given as Custom address. Needs a signed-in CLI: the default-model and per-app model choices (every tier is disabled "(not signed in)").
+A key is tried before it is saved, so a made-up one is refused by a real vendor (the request leaves this machine): use a stand-in vendor on a loopback port as Custom address, or an address where nothing listens. On a throwaway instance such a provider can be added (it writes that workspace's `gateway.yaml` and `.env`): its line, opened, has Test / Models and addresses / Replace key / Turn off / Remove, and the Advanced lines appear. A Test that answers needs a real key, or a stand-in vendor on a loopback port given as Custom address. Needs a signed-in CLI: the default-model and per-app model choices (every tier is disabled "(not signed in)").
 
 - Window: `role=dialog[name="Settings"]` / "设置"; close `role=button[name="Close"]` / "关闭". Nav: `nav[aria-label="Settings"]`, each section a `button[data-section="<key>"]`, the current one `aria-current="page"`. Section keys: `general appearance models gateway automation feedback usage status packages account`.
 - Models: "AI CLIs by machine" / "各机器上的 AI CLI" card (`.machine-clis`), buttons "Check again" / "重新检测", "Add to runtimes.yaml" / "加到 runtimes.yaml", "Open Gateway" / "打开网关设置"; "Default model" / "默认模型".
@@ -61,7 +61,9 @@ A provider with a made-up key can be added on a throwaway instance (it writes th
 - Test is not free on a `messages` base: one request with `max_tokens: 1` is billed. The speech and picture tests cost too. They run only on click.
 - A key set in the service's real environment is shown as "set by the environment"; Replace key is refused (409) for it.
 - The gateway section can be read-only (a flow-style `providers:`, or a file that does not load): the file is shown as text with the reason and nothing is editable. With `SPACE_HOST` on a non-loopback address there is no gateway at all.
-- "Add to runtimes.yaml" from Models needs a restart of ai-space before the runtime is offered; "Add this Claude Code" under Model gateway applies at once.
+- "Sign in" from Models runs the real CLI, which opens the real browser of this Mac: put a stand-in `claude`/`codex` (and `open`) first on the `PATH` of `up`.
+- "Install" from Models downloads the real CLI (some 200 MB) into the throwaway home.
+- "Add to runtimes.yaml" from Models and "Add this Claude Code" under Model gateway apply at once.
 - Every route here is the operator's; an app token gets 403. With built-in sign-in, an Account section appears only when signed in.
 - The section shown last is kept in localStorage `settings-section`; `#settings=<key>` overrides it once. A malformed section name is ignored.
 - On `/classic?page=settings` Escape does nothing; ✕ goes to `/`.

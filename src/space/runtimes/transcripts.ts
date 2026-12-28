@@ -60,18 +60,30 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
   const msgs: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
   for (const line of jsonl.split("\n")) {
-    let ev: { type?: string; isMeta?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown } };
+    let ev: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
     try {
       ev = JSON.parse(line);
     } catch {
       continue;
     }
     const content = ev?.message?.content;
-    // A background job's report taken in during a turn is kept as the queued command it was.
-    if (ev.type === "attachment" && ev.attachment?.type === "queued_command" && ev.attachment.commandMode === "task-notification" && typeof ev.attachment.prompt === "string") {
-      addNotices(msgs, ev.attachment.prompt);
+    // What a turn took in while it ran is kept as the queued command it was: a background job's report, or a message added to it.
+    if (ev.type === "attachment" && ev.attachment?.type === "queued_command") {
+      const { prompt, commandMode, isMeta } = ev.attachment;
+      if (commandMode === "task-notification") {
+        if (typeof prompt === "string") addNotices(msgs, prompt);
+      } else if ((commandMode === undefined || commandMode === "prompt") && !isMeta) {
+        const text = typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.filter((b) => b?.type === "text").map((b) => String(b.text ?? "")).join("") : "";
+        if (text.trim()) msgs.push({ role: "user", text, added: true });
+      }
       continue;
     }
+    if (ev.type === "system" && ev.subtype === "compact_boundary") {
+      addCompact(msgs);
+      continue;
+    }
+    // The summary a compaction leaves is written to the model, in the person's name.
+    if (ev.type === "user" && ev.isCompactSummary) continue;
     if (ev.type === "user" && !ev.isMeta) {
       // One the agent answered in a turn of its own is a user message of the CLI's.
       if (typeof content === "string" && addNotices(msgs, content)) continue;
@@ -210,6 +222,11 @@ function addText(msgs: TranscriptMessage[], text: string): void {
   (last.steps ??= []).push({ kind: "text", text });
 }
 
+/** Where the conversation was compacted: what came before is a summary to the model from here on. */
+export function addCompact(msgs: TranscriptMessage[]): void {
+  (lastAi(msgs).steps ??= []).push({ kind: "compact" });
+}
+
 /** Every `<task-notification>` in `text` as a notice step of the agent's message; false when there is none. */
 function addNotices(msgs: TranscriptMessage[], text: string): boolean {
   const blocks = text.match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? [];
@@ -342,7 +359,10 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
     // event_msg contains the actual user input, without injected environment instructions.
     if (event.type === "event_msg" && data.type === "user_message" && typeof data.message === "string") user(data.message, "event_msg");
     if (event.type === "event_msg" && data.type === "task_started") previousUser = undefined;
-    if (event.type === "event_msg" && data.type === "item_completed") {
+    if (event.type === "event_msg" && data.type === "item_completed" && data.item?.type === "ContextCompaction") {
+      previousUser = undefined;
+      addCompact(messages);
+    } else if (event.type === "event_msg" && data.type === "item_completed") {
       const tool = codexItemTool(data.item);
       if (tool) {
         previousUser = undefined;

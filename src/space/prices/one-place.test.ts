@@ -12,7 +12,8 @@ const ROOT = join(import.meta.dir, "..", "..", "..");
 
 test("no price table outside src/space/prices", async () => {
   const found: string[] = [];
-  for await (const file of new Glob("src/**/*.{ts,tsx}").scan(ROOT)) {
+  for await (const path of new Glob("src/**/*.{ts,tsx}").scan(ROOT)) {
+    const file = path.replaceAll("\\", "/"); // Windows gives back slashes
     if (file.startsWith("src/space/prices/") || /\.test\.tsx?$/.test(file) || file.includes("/fixtures/") || file.startsWith("src/web/")) continue;
     const text = await Bun.file(join(ROOT, file)).text();
     text.split("\n").forEach((line, i) => {

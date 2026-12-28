@@ -6,8 +6,9 @@ import type { AssistantChoices } from "./store.ts";
 /**
  * The assistant's choices (docs/assistant.md#choices-and-options), shaped as a Bun.serve `routes` table.
  *
- *   GET /api/assistant/options?app=&agent=   { machines, choice, effective }: where the app agent's chat may run,
- *                                            the models each machine offers, the stored pick and what is in effect
+ *   GET /api/assistant/options?app=&agent=   { machines, choice, picked, effective }: where the app agent's chat may run,
+ *                                            the models each machine offers, the stored pick, the models picked
+ *                                            by machine that can still answer, and what is in effect
  *   PUT /api/assistant/choice                { app, agent, machine, model } store the pick (null or "" = this machine,
  *                                            the default model; both = no pick) → the options as GET answers them
  *
@@ -33,7 +34,9 @@ export function createAssistantRoutes(opts: AssistantApiOptions): Record<string,
     const machines = machinesFor(opts, app, agent);
     if (!machines.length) return undefined;
     const stored = opts.choices.get(app, agent);
-    return { ok: true, app, agent, machines, choice: stored ?? null, effective: effectiveChoice(machines, stored) };
+    // One that left a machine, or cannot answer there now, is not what a new conversation begins with.
+    const picked = Object.fromEntries(Object.entries(opts.choices.models(app, agent)).filter(([machine, model]) => !pickError(machines, { machine, model })));
+    return { ok: true, app, agent, machines, choice: stored ?? null, picked, effective: effectiveChoice(machines, stored) };
   };
   return {
     "/api/assistant/options": {

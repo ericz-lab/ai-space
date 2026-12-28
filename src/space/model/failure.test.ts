@@ -14,6 +14,15 @@ describe("classifyFailure", () => {
     ["API 402: Insufficient Balance", "credit"],
     ['{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}', "credit"],
     ["账户余额不足，请充值", "credit"],
+    // As Zhipu (1113), Moonshot and Alibaba document them, most of them with a 429.
+    ["API 429: 余额不足或无可用资源包,请充值。", "credit"],
+    ["API 429: 您的账户已欠费，请充值后重试", "credit"],
+    ["API 429: Account balance is insufficient or the account has been disabled", "credit"],
+    ["API 429: Token quota is insufficient", "credit"],
+    ["API 400: Access denied, please make sure your account is in good standing.", "credit"],
+    ["API 429: Free allocated quota exceeded.", "credit"],
+    ["API 403: The free tier of the model has been exhausted.", "credit"],
+    ["API 429: The postpaid bill is overdue.", "credit"],
     // quota: the plan's allowance is used up
     ["Claude AI usage limit reached|1793189400", "quota"],
     ["You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:05 PM.", "quota"],
@@ -21,6 +30,11 @@ describe("classifyFailure", () => {
     ["You've hit your limit · resets 7pm (Europe/Berlin)", "quota"],
     ["API 429: weekly usage limit exceeded", "quota"],
     ["今日额度已用完", "quota"],
+    ["API 429: 已达到 5 小时的使用上限。您的限额将在 2026-10-28 20:00:00 重置", "quota"],
+    ["API 429: 已达到 5 小时使用上限。主账号余额不足，无法使用超额按量付费。您的限额将在 2026-10-28 20:00:00 重置", "quota"],
+    ["API 429: Organization-level TPD limit reached", "quota"],
+    ["API 429: week allocated quota exceeded", "quota"],
+    ["API 429: The budget configured in Budget Management has been exhausted.", "quota"],
     // rate: a short limit or an overloaded vendor
     ["exceeded retry limit, last status: 429 Too Many Requests", "rate"],
     ["API 429: Number of request tokens has exceeded your per-minute rate limit", "rate"],
@@ -28,6 +42,13 @@ describe("classifyFailure", () => {
     ['API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "rate"],
     ["model is at capacity", "rate"],
     ["You exceeded your current quota ... quotaId GenerateContentInputTokensPerModelPerMinute. Please retry in 33s", "rate"],
+    // Alibaba's words for its tokens per minute.
+    ["API 429: Allocated quota exceeded, please increase your quota limit.", "rate"],
+    ["API 429: Organization-level concurrency limit reached", "rate"],
+    ["API 429: Organization-level RPM limit reached", "rate"],
+    ["API 429: Rate Limit Reached", "rate"],
+    ["API 429: 您当前使用该 API 的并发数过高，请降低并发，或联系客服增加限额", "rate"],
+    ["API 429: 您的账户已达到速率限制，请您控制请求频率", "rate"],
     // auth: the sign-in or key was refused
     ["Invalid API key · Please run /login", "auth"],
     ["API 401: invalid x-api-key", "auth"],
@@ -144,5 +165,19 @@ describe("cells rest by cause", () => {
     expect(h.list()[0]!.limitedUntil).toBeUndefined();
     expect(h.list()[0]!.signedIn).toBeUndefined();
     expect(h.resting("", "claude")).toBeUndefined();
+  });
+
+  test("a conversation's turn counts as a call does; one that was stopped or ran out of time says nothing", () => {
+    const h = new RuntimeHealth({ now: () => NOW, prober: async () => ({}) });
+    const turn = (status: string, error: string | null = null) => h.noteTurn({ runtime: "claude", status, error });
+    expect(turn("stopped", "stopped")).toBeUndefined();
+    expect(turn("timeout", "timed out after 60 min")).toBeUndefined();
+    expect(h.list()).toEqual([]);
+    expect(turn("error", "Not logged in · Please run /login")).toEqual({ kind: "auth" });
+    expect(turn("error", "You've hit your weekly limit")?.kind).toBe("quota");
+    expect(h.resting("", "claude")?.kind).toBe("quota");
+    turn("done");
+    expect(h.resting("", "claude")).toBeUndefined();
+    expect(h.list()[0]!.lastError).toBeUndefined();
   });
 });

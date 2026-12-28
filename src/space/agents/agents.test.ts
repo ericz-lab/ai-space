@@ -131,7 +131,7 @@ describe("agents api", () => {
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     expect(text).toContain(`cwd=${home}`);
     // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
-    expect(text).toContain(process.platform === "win32" ? "--add-dir --extra" : "--add-dir --allowedTools --disallowedTools --extra");
+    expect(text).toContain(process.platform === "win32" ? "--add-dir --disallowedTools --extra" : "--add-dir --allowedTools --disallowedTools --extra");
     expect(text).toContain("--model");
   });
 
@@ -398,8 +398,9 @@ test("app agents pick a chat runtime through the app's model layers and the spac
   const registry = new AppRegistry();
   await registry.set(await loadManifest(dir));
   const layers: { override?: string; manifest?: string } = {};
+  let away: string | undefined;
   const store = new SessionStore(new Database(":memory:"));
-  const local = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry, layout: new LayoutStore(new Database(":memory:")), sessions: store, runtimes: configured, defaultModel: "sonnet", baseDefaultModel: () => "codex/basic", appModel: () => layers }) });
+  const local = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry, layout: new LayoutStore(new Database(":memory:")), sessions: store, runtimes: configured, defaultModel: "sonnet", baseDefaultModel: () => "codex/basic", standIn: () => away, teamModel: (id) => (id === "space/engineer" ? "claude/basic" : undefined), appModel: () => layers }) });
   const url = `http://127.0.0.1:${local.port}`;
   const planner = async () => ((await (await fetch(`${url}/api/agents`)).json()) as { agents: { id: string; runtime: string; defaultModel?: string; modelOptions?: unknown[] }[] }).agents.find((a) => a.id === "todo/planner")!;
   const chat = async (agent: string, body: Record<string, unknown> = {}) => {
@@ -414,6 +415,17 @@ test("app agents pick a chat runtime through the app's model layers and the spac
     expect(await planner()).toMatchObject({ runtime: "codex", defaultModel: "codex/basic" });
     expect((await planner()).modelOptions).toHaveLength(8);
     expect((await chat("planner")).session).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
+    // What stands in for a person's new conversation while the default is signed out: told of the Space's own agents
+    // whose model nobody chose, never of an app's; a request that names no model keeps the default.
+    away = "claude/intermediate";
+    const listed = ((await (await fetch(`${url}/api/agents`)).json()) as { agents: { id: string; defaultModel?: string; standIn?: string }[] }).agents;
+    expect(listed.find((a) => a.id === "space/assistant")).toMatchObject({ defaultModel: "codex/basic", standIn: "claude/intermediate" });
+    expect(listed.filter((a) => a.id === "space/engineer" || !a.id.startsWith("space/")).filter((a) => a.standIn)).toEqual([]);
+    expect((await chat("planner")).session).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
+    const own = await fetch(`${url}/api/agents/space/assistant/chat`, { method: "POST", body: JSON.stringify({ message: "hello" }) });
+    await events(own);
+    expect(store.list("space/assistant")[0]).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
+    away = undefined;
     // A declared runtime this space lacks falls through too.
     expect((await chat("harness")).session).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
     // The app's model.default tier runs on the default's runtime.

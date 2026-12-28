@@ -10,6 +10,7 @@ import All from "./All.tsx";
 import { BarItems } from "./AppBar.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
+import { HomeEmpty } from "./Dashboard.tsx";
 import { entries } from "./entries.tsx";
 import { clampShare, PANE } from "./Pane.tsx";
 import { Rail, type RailProps } from "./Rail.tsx";
@@ -95,6 +96,21 @@ test("All shows a section per kind, new app and dashboard first, and filters eve
   expect(some).not.toContain(translate("en", "shell.newApp"));
 });
 
+test("All: the assistants a person talks to are tiles; the ones that help in the background are a list that says what each does", () => {
+  const api = shell({ agents: [agent("space/assistant"), agent("todo/planner"), agent("space/page-editor"), agent("space/ui-fixer"), agent("space/engineer", { description: "Changes an app." }), agent("space/director"), agent("david/space/engineer", { peer: "david" })], rail: ["agent:space/engineer"] });
+  const page = (q = "") => draw(<All entries={list(api)} badges={{ "agent:space/director": 2 }} onOpen={noop} onPin={noop} entryMenu={() => []} openMenu={noop} onNewApp={noop} onNewDashboard={noop} initialQuery={q} />, api);
+  const [tiles = "", helpers = ""] = page().split(translate("en", "shell.helpers").split(" · ")[0]!);
+  for (const a of ["space%2Fassistant", "todo%2Fplanner"]) expect([tiles.includes(a), helpers.includes(`${a}"`)]).toEqual([true, false]);
+  const rows = [...helpers.matchAll(/<li class="sh-helper".*?<\/li>/g)].map((m) => m[0]);
+  expect(rows.map((r) => /space%2F([a-z-]+)/.exec(r)?.[1])).toEqual(["director", "engineer", "ui-fixer", "page-editor"]);
+  expect(rows[1]).toContain("Changes an app.");
+  expect(rows[0]).toContain('<b class="sh-count">2</b>');
+  // Only the Director and the Engineer are offered for the sidebar.
+  expect(rows.map((r) => /<button.*?>([^<]+)<\/button>/.exec(r)?.[1])).toEqual([translate("en", "shell.toRail"), translate("en", "shell.fromRail"), undefined, undefined]);
+  expect(page("planner")).not.toContain("sh-helper");
+  expect(page("engineer")).toContain("sh-helper");
+});
+
 const view = (over: Parameters<typeof app>[1], api: Partial<ShellApi> = {}) => {
   Object.assign(globalThis, { location: new URL("https://hub.example.com/next") });
   const a = app("todo", { title: "To-do", ...over });
@@ -178,4 +194,15 @@ test("a built-in page has its icon, name and controls in one head", () => {
   expect(shown.match(/id="(mark|controls)"|<h2/g)).toEqual(['id="mark"', "<h2", 'id="controls"']);
   expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x", shell: true })).toContain("shell=1");
   expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x" })).not.toContain("shell=1");
+});
+
+test("an empty Home names where its first card comes from, and offers what is here only when something is", () => {
+  const say = (k: Key) => translate("en", k);
+  const html = draw(<HomeEmpty fills={false} />);
+  for (const k of ["board.home.title", "board.home.text", "board.home.store", "board.home.ask"] as const) expect(html).toContain(say(k).replace("'", "&#x27;"));
+  expect(html).not.toContain(say("board.home.add"));
+  expect(draw(<HomeEmpty fills={false} onAdd={noop} />)).toContain(say("board.home.add"));
+  // Said only where it is so: not on a Home the person emptied.
+  expect(html).not.toContain(say("board.home.fills"));
+  expect(draw(<HomeEmpty fills />)).toContain(say("board.home.fills"));
 });

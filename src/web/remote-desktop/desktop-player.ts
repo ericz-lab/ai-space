@@ -50,6 +50,8 @@ export type PlayerInfo = {
   delayMs?: number | null;
   /** The bitrate the host aims at, when it says. */
   targetKbps?: number;
+  /** The part of the last second the host held its encoder back, 0 to 1. */
+  held?: number;
   /** Pictures drawn per second here, measured between the host's stats: what the viewer actually gets. */
   drawnFps?: number;
   /** The screen's own size before the host scaled it, when it says. */
@@ -99,6 +101,13 @@ const STALE_AFTER_LOCAL_MS = 250;
 
 const MAX_DECODE_QUEUE = 4;
 
+/** A keyframe asked for and not here after this long was lost on the way: ask again. */
+const KEY_AGAIN_MS = 1000;
+
+/** Input moves to the direct channel this long after the last key or press on the socket, which may still be on its way. */
+const INPUT_SETTLE_MS = 1500;
+const isInput = (m: ViewerMessage): boolean => m.type === "pointer" || m.type === "wheel" || m.type === "key" || m.type === "keys" || m.type === "text";
+
 const hidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
 
 export const canDecodeVideo = (): boolean => typeof (globalThis as { VideoDecoder?: unknown }).VideoDecoder === "function";
@@ -107,6 +116,8 @@ export class DesktopPlayer {
   info: PlayerInfo = { state: "connecting", modes: [], input: false };
   private decoder: VideoDecoder | undefined;
   private codec = "";
+  /** Since when a keyframe is waited for, or last asked for. */
+  private keyWaitSince: number | undefined;
   private needKey = true;
   private ctx: CanvasRenderingContext2D | null;
   private moveQueued: { x: number; y: number; buttons: number } | undefined;
@@ -123,6 +134,15 @@ export class DesktopPlayer {
   private notices = 0;
   private pc: RTCPeerConnection | undefined;
   private dc: RTCDataChannel | undefined;
+  /** The reliable channel for input beside the frames' one, where the host takes it. */
+  private inputDc: RTCDataChannel | undefined;
+  /** Input goes on `inputDc` from now on. */
+  private inputDirect = false;
+  /** When a key or a button last went on the socket, and whether a button is down. */
+  private socketInputAt = Number.NEGATIVE_INFINITY;
+  private buttonsDown = 0;
+  /** The host takes `keys`: key events that belong together, in one message. */
+  private groups = false;
   private chunks = new Reassembler();
   /** The newest frame number seen on either path: an older one (still on its way on the path left) is dropped. */
   private newest = 0;
@@ -160,7 +180,35 @@ export class DesktopPlayer {
   }
 
   send(m: ViewerMessage): void {
+    if (isInput(m) && this.sendDirect(m)) return;
     if (this.ws.readyState === 1) this.ws.send(JSON.stringify(m));
+  }
+
+  /**
+   * Input on the direct channel, past the hub. The move off the socket waits until nothing is held and
+   * no key went on the socket lately, so a release cannot overtake its press.
+   */
+  private sendDirect(m: ViewerMessage): boolean {
+    const now = performance.now();
+    if (this.inputDc?.readyState !== "open" || this.info.via !== "udp") this.inputDirect = false;
+    else if (!this.inputDirect && !this.held(m) && now - this.socketInputAt > INPUT_SETTLE_MS) this.inputDirect = true;
+    if (m.type === "pointer") this.buttonsDown = m.buttons;
+    if (this.inputDirect) {
+      try {
+        this.inputDc?.send(JSON.stringify(m));
+        return true;
+      } catch {
+        this.inputDirect = false;
+      }
+    }
+    if (m.type !== "pointer" || m.buttons) this.socketInputAt = now;
+    return false;
+  }
+
+  /** Whether a key or a button was already down before `m`. */
+  private held(m: ViewerMessage): boolean {
+    const keys = m.type === "key" && m.down ? this.keysDown.size - (this.keysDown.has(m.code) ? 1 : 0) : this.keysDown.size;
+    return this.buttonsDown !== 0 || keys > 0 || (m.type === "key" && !m.down);
   }
 
   setMode(mode: "video" | "pictures"): void {
@@ -180,8 +228,9 @@ export class DesktopPlayer {
   /** Press and release keys the browser keeps to itself (the Super key, Ctrl+Alt+Delete…), as given: no ⌘ mapping. */
   combo(codes: string[]): void {
     if (!this.usable()) return;
-    for (const code of codes) this.send({ type: "key", code, key: "", down: true });
-    for (const code of [...codes].reverse()) this.send({ type: "key", code, key: "", down: false });
+    const keys = [...codes.map((code) => ({ code, key: "", down: true })), ...[...codes].reverse().map((code) => ({ code, key: "", down: false }))];
+    if (this.groups) this.send({ type: "keys", keys });
+    else for (const k of keys) this.send({ type: "key", ...k });
   }
 
   /** Stop or resume sending input, on the viewer's side only; keys held are let go first. */
@@ -239,6 +288,7 @@ export class DesktopPlayer {
     }
     this.pc = undefined;
     this.dc = undefined;
+    this.inputDc = undefined;
     if (this.cursorEl) this.cursorEl.style.display = "none";
     cancelAnimationFrame(this.raf);
     try {
@@ -276,7 +326,8 @@ export class DesktopPlayer {
         ...(typeof m.window === "number" ? { source: { window: m.window } } : typeof m.display === "number" ? { source: { display: m.display } } : {}),
       });
       this.update({ via: "ws" });
-      if (m.udp) void this.offerUdp(m.udp.iceServers);
+      this.groups = m.keys === true;
+      if (m.udp) void this.offerUdp(m.udp.iceServers, m.udp.input === true);
       // The host can leave its pointer out of the picture: this viewer draws it.
       if (m.cursor === true) {
         this.update({ cursor: true });
@@ -321,7 +372,7 @@ export class DesktopPlayer {
       const drawnFps = this.drawnSince ? Math.round((this.drawn * 1000) / Math.max(1, now - this.drawnSince)) : undefined;
       this.drawn = 0;
       this.drawnSince = now;
-      this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}), ...(drawnFps !== undefined ? { drawnFps } : {}) });
+      this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, held: m.held, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}), ...(drawnFps !== undefined ? { drawnFps } : {}) });
     } else if (m.type === "closed") this.update({ note: m.reason, answered: true });
     else if (m.type === "error") this.update({ note: m.error, answered: true });
   }
@@ -346,7 +397,7 @@ export class DesktopPlayer {
    * Offer the host a data channel; the host's answer (`rtc`) completes it. Whatever fails here leaves
    * the session on the socket, where it already is.
    */
-  private async offerUdp(iceServers: RTCIceServer[]): Promise<void> {
+  private async offerUdp(iceServers: RTCIceServer[], input: boolean): Promise<void> {
     if (typeof RTCPeerConnection !== "function" || this.pc) return;
     try {
       const pc = new RTCPeerConnection({ iceServers });
@@ -361,6 +412,7 @@ export class DesktopPlayer {
         if (r.frame) this.frame(r.frame);
       };
       this.dc = dc;
+      if (input) this.inputDc = pc.createDataChannel("input", { ordered: true });
       await pc.setLocalDescription(await pc.createOffer());
       if (pc.iceGatheringState !== "complete")
         await new Promise<void>((resolve) => {
@@ -378,6 +430,7 @@ export class DesktopPlayer {
       this.pc?.close();
       this.pc = undefined;
       this.dc = undefined;
+      this.inputDc = undefined;
     }
   }
 
@@ -423,6 +476,8 @@ export class DesktopPlayer {
       return;
     }
     if (this.needKey && !f.key) {
+      this.keyWaitSince ??= performance.now();
+      if (performance.now() - this.keyWaitSince > KEY_AGAIN_MS) this.askKey();
       this.ack(f.num, f.data.byteLength);
       return;
     }
@@ -443,6 +498,7 @@ export class DesktopPlayer {
       return;
     }
     this.needKey = false;
+    this.keyWaitSince = undefined;
     try {
       // The frame number rides as the timestamp, so the output knows what to acknowledge.
       d.decode(new EncodedVideoChunk({ type: f.key ? "key" : "delta", timestamp: f.num, data: f.data }));
@@ -480,6 +536,11 @@ export class DesktopPlayer {
       /* closed */
     }
     this.decoder = undefined;
+    this.askKey();
+  }
+
+  private askKey(): void {
+    this.keyWaitSince = performance.now();
     this.send({ type: "keyframe" });
   }
 
@@ -605,7 +666,7 @@ export class DesktopPlayer {
       const code = mapKeyCode(e.code, this.metaAsCtrl);
       if (down) this.keysDown.add(code);
       else this.keysDown.delete(code);
-      this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down });
+      this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down, ...(down ? { repeats: true } : {}) });
       // A Mac browser sends no keyup for a key released while ⌘ is down, whatever ⌘ is sent as: ⌘C would
       // leave C held on the machine. Letting go of ⌘ lets go of every key but the other modifiers, whose
       // keyup does come (⇧ kept down between two ⌘Z).

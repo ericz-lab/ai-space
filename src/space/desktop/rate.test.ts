@@ -53,6 +53,9 @@ describe("quality presets", () => {
   test("the budget is one second of the target, and a keyframe always fits", () => {
     expect(budgetOf(8000)).toBe(1_000_000);
     expect(budgetOf(500)).toBe(BUDGET_FLOOR_BYTES);
+    // What a far path keeps on the way comes on top, within bounds.
+    expect(budgetOf(8000, 500)).toBe(1_500_000);
+    expect(budgetOf(8000, 60_000)).toBe(3_000_000);
   });
 });
 

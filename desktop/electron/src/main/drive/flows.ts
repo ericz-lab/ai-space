@@ -2,7 +2,7 @@
  * The window's driven flows (`--drive=<flow>` in a hidden `--screenshot` run; dev/screenshots.ts runs
  * them, docs/electron-desktop.md#testing): each one done in the window as a person would, against the
  * fake Space, whose panel is the new shell, returning what it found; the picture is taken after it
- * (src/main/drive/screenshot.ts). The longer ones have files of their own: shell.ts, builtins.ts, popups.ts,
+ * (src/main/drive/screenshot.ts). The longer ones have files of their own: first-launch.ts, shell.ts, builtins.ts, popups.ts,
  * downloads.ts, look.ts, and the recorders flicker.ts, flicker-settings.ts, bar-tint.ts, preview.ts.
  */
 import { screen } from "electron";
@@ -16,6 +16,7 @@ import { trayModel } from "../tray-menu.ts";
 import { driveBarTint } from "./bar-tint.ts";
 import { driveBuiltins } from "./builtins.ts";
 import { driveDownloads } from "./downloads.ts";
+import { driveFirstLaunch } from "./first-launch.ts";
 import { driveFlicker } from "./flicker.ts";
 import { driveSettingsFlicker } from "./flicker-settings.ts";
 import { cdpClick, cdpKey, contentsCount, type DriveDeps, type Found, shellOf, sleep, within } from "./helpers.ts";
@@ -29,13 +30,7 @@ import { driveSettingsAlone } from "./settings.ts";
 export async function drive(d: DriveDeps, name: string): Promise<Found> {
   const { ctx, flags, platform, hub, spaces, runCommand, t, panelHash, panelFrame } = d;
   const win = d.win();
-  if (name === "first-launch-install") {
-    // Connect to Local on a computer with none: the bundled Server's installer runs (a stub payload).
-    await win!.webContents.executeJavaScript("document.querySelector('.dk-choice')?.click()");
-    await sleep(2500);
-    const fl = hub.get().firstLaunch;
-    return { ok: fl.phase === "installing" && fl.stage === "placing", detail: fl.phase === "installing" ? `installing ${fl.stage} ${fl.progress.toFixed(3)}` : `phase ${fl.phase}` };
-  }
+  if (name.startsWith("first-launch-") || name.startsWith("own-down-")) return driveFirstLaunch(d, name);
   if (name === "settings-alone") return driveSettingsAlone(d);
   const sp = spaces.get(d.selected());
   if (!sp) return { ok: false, detail: "no Space" };

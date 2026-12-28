@@ -59,12 +59,6 @@ export const IconComputer = () => (
     <path d="M5.6 13.6H10.4M8 11V13.6" />
   </Svg>
 );
-export const IconGlobe = () => (
-  <Svg size={22}>
-    <circle cx="8" cy="8" r="6.2" />
-    <path d="M1.8 8H14.2M8 1.8C9.8 3.6 10.6 5.8 10.6 8S9.8 12.4 8 14.2C6.2 12.4 5.4 10.2 5.4 8S6.2 3.6 8 1.8Z" />
-  </Svg>
-);
 export const IconSpaces = () => (
   <Svg>
     <rect x="2" y="2.4" width="12" height="4.4" rx="1.2" />

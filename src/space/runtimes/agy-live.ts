@@ -1,6 +1,7 @@
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { commandsLine, type RuntimeCommand, reportedCommands } from "./claude-live.ts";
 import { quiet } from "./process.ts";
-import { SESSION_ID_RE, toolHint } from "./transcripts.ts";
+import { SESSION_ID_RE, addCompact, toolHint } from "./transcripts.ts";
 import { clipOutput } from "./tool-text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatCallbacks, type ChatHandle, type ChatTurn, type TranscriptMessage, type TranscriptStep } from "./types.ts";
 
@@ -20,6 +21,12 @@ import { CHAT_EFFORTS, type ApprovalDecision, type ChatCallbacks, type ChatHandl
  *   (`thought_level`), and `session/set_mode` switch them between turns.
  *   `bypassPermissions` uses `--dangerously-skip-permissions` at spawn, so it is
  *   part of the process fingerprint.
+ * - Compact: the CLI's own `/compact`, sent as the prompt. It answers with no word at all, only the turn's end,
+ *   so what happened is said from here; words mean there was nothing to compact, and they say so. With something
+ *   to keep written after it, the CLI compacts and then answers that as a message.
+ * - A side question: `session/fork`, whose copy is deleted again once it has answered (`forgetAgyConversation`).
+ * - What the CLI reports besides (`available_commands_update`, `usage_update`) becomes the `commands` and
+ *   `context_usage` events of the other runtimes: the `/` list and the context ring.
  * - Transcripts: `readAgyTranscript` replays a saved session via `session/load`
  *   (no LLM call) so the panel can restore past conversations without reading
  *   Antigravity's private database files.
@@ -63,6 +70,9 @@ type Update = {
   status?: string;
   rawInput?: unknown;
   rawOutput?: unknown;
+  availableCommands?: unknown;
+  used?: unknown;
+  size?: unknown;
 };
 
 type SeenTool = { title: string; name?: string; input?: unknown };
@@ -72,6 +82,12 @@ type Approval = { rpcId: number | string; options: Option[] };
 type Turn = {
   cb: ChatCallbacks;
   stopping: boolean;
+  /** The person asked to compact the conversation. */
+  compact: boolean;
+  /** `/compact` came with words, which the CLI answers once it has compacted. */
+  worded: boolean;
+  /** The turn has said something. */
+  spoke: boolean;
   /** The reply text streamed since the last tool call, sent whole as one message by `flushText`. */
   text: string;
   stopTimer?: ReturnType<typeof setTimeout>;
@@ -125,11 +141,14 @@ export class AgyLive implements LiveProcess {
   private mode = "default";
   private effort: string | undefined;
   private imageSupport = false;
+  private commands: RuntimeCommand[] | null = null;
+  /** How full the context was when the CLI last said. */
+  private used: number | undefined;
 
   constructor(opts: AgyLiveOptions) {
     this.first = opts.turn;
     this.fingerprint = agyLiveFingerprint(opts.turn);
-    this.sid = opts.turn.sessionId ?? null;
+    this.sid = opts.turn.fork ? null : opts.turn.sessionId ?? null;
     const args = [...opts.bin, "acp", ...(opts.turn.permissionMode === "bypassPermissions" ? ["--dangerously-skip-permissions"] : [])];
     this.proc = Bun.spawn(args, {
       cwd: opts.turn.cwd,
@@ -156,7 +175,7 @@ export class AgyLive implements LiveProcess {
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
-    const t: Turn = { cb, stopping: false, text: "" };
+    const t: Turn = { cb, stopping: false, compact: turn.command === "compact", worded: turn.message.trim() !== "/compact", spoke: false, text: "" };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -189,7 +208,9 @@ export class AgyLive implements LiveProcess {
       }
 
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: sid, ...(this.model ? { model: this.model } : {}) }));
+      if (this.commands) cb.onEvent(commandsLine(this.commands));
       if (t.stopping) return this.endTurn("stopped");
+      if (t.compact) cb.onEvent(COMPACTING);
 
       const prompt = [
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),
@@ -208,6 +229,7 @@ export class AgyLive implements LiveProcess {
         cb.onEvent(JSON.stringify({ type: "result", session_id: sid, is_error: true, result: error }));
         return this.endTurn(error);
       }
+      if (t.compact && !t.spoke) cb.onEvent(compactedLine("manual", this.used));
       cb.onEvent(JSON.stringify({ type: "result", session_id: sid, is_error: false, result: "" }));
       this.endTurn(null);
     })().catch((e) => {
@@ -273,12 +295,12 @@ export class AgyLive implements LiveProcess {
     this.imageSupport = caps?.promptCapabilities?.image === true;
     const base = { cwd: this.first.cwd, mcpServers: [] };
     const result = this.first.sessionId
-      ? await this.call("session/resume", { sessionId: this.first.sessionId, ...base })
+      ? await this.call(this.first.fork ? "session/fork" : "session/resume", { sessionId: this.first.sessionId, ...base })
       : await this.call("session/new", {
           ...base,
           ...(this.first.systemPrompt ? { _meta: { systemPrompt: { append: this.first.systemPrompt } } } : {}),
         });
-    const sid = typeof result.sessionId === "string" ? result.sessionId : this.first.sessionId;
+    const sid = typeof result.sessionId === "string" ? result.sessionId : this.first.fork ? undefined : this.first.sessionId;
     if (!sid) throw new Error("Antigravity CLI did not name the session");
     this.sid = sid;
     const models = result.models as { currentModelId?: unknown } | undefined;
@@ -349,10 +371,23 @@ export class AgyLive implements LiveProcess {
   }
 
   private update(params: Record<string, unknown>): void {
-    const t = this.current;
-    if (!t) return;
     if (this.sid && typeof params.sessionId === "string" && params.sessionId !== this.sid) return;
     const u = (params.update ?? {}) as Update;
+    const t = this.current;
+    // Said when the session opens, which may be before its turn listens: kept, and told by the turn.
+    if (u.sessionUpdate === "available_commands_update") {
+      this.commands = reportedCommands({ commands: u.availableCommands });
+      if (this.commands && t && this.sid) t.cb.onEvent(commandsLine(this.commands));
+      return;
+    }
+    if (u.sessionUpdate === "usage_update") {
+      // A compaction's own count is what it read and wrote, not what is left: the next turn tells that.
+      if (typeof u.used !== "number" || u.used <= 0 || t?.compact) return;
+      this.used = u.used;
+      t?.cb.onEvent(JSON.stringify({ type: "system", subtype: "context_usage", tokens: u.used, ...(typeof u.size === "number" && u.size > 0 ? { window: u.size } : {}) }));
+      return;
+    }
+    if (!t) return;
     const emit = (event: unknown) => t.cb.onEvent(JSON.stringify(event));
     if (u.sessionUpdate === "agent_message_chunk") {
       // A chunk is a piece of one message, often cut mid-line or mid-word: stream it as
@@ -360,6 +395,8 @@ export class AgyLive implements LiveProcess {
       // read as a separate paragraph (a blank line between two of them breaks Markdown).
       const text = acpContentText(u.content);
       if (!text) return;
+      if (t.compact && t.worded && !t.spoke) t.cb.onEvent(compactedLine("manual", this.used));
+      t.spoke = true;
       t.text += text;
       emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
       return;
@@ -505,6 +542,16 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
       calls.set(id, step);
     };
 
+    // `/compact` comes as a chunk of its own, what to keep as a second one that begins with the space between them.
+    // Alone and answered it found nothing to compact, and is a message like any other.
+    let asked: "alone" | "worded" | null = null;
+    const settleCompact = (answered: boolean) => {
+      if (asked === null) return;
+      if (answered && asked === "alone") addUserText("/compact");
+      else addCompact(messages);
+      asked = null;
+    };
+
     void readLines(proc.stdout, (line) => {
       let m: Rpc;
       try {
@@ -520,17 +567,25 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
       }
       if (m.id === 2) {
         if (m.error) return finish(null);
+        settleCompact(false);
         return finish(messages.length ? messages : null);
       }
       if (m.method === "session/update" && m.params) {
         const u = (m.params.update ?? {}) as Update;
         if (u.sessionUpdate === "user_message_chunk") {
           const text = acpContentText(u.content);
-          if (text) addUserText(text);
+          if (asked === "alone" && /^\s/.test(text)) return void (asked = "worded");
+          settleCompact(false);
+          if (text.trim() === "/compact") asked = "alone";
+          else if (text) addUserText(text);
         } else if (u.sessionUpdate === "agent_message_chunk") {
           const text = acpContentText(u.content);
-          if (text) addAiText(text);
+          if (text) {
+            settleCompact(true);
+            addAiText(text);
+          }
         } else if (u.sessionUpdate === "tool_call" && u.toolCallId) {
+          settleCompact(true);
           addTool(u.toolCallId, u.name ?? u.title ?? "tool", u.rawInput ?? {});
         } else if (u.sessionUpdate === "tool_call_update" && u.toolCallId && (u.status === "completed" || u.status === "failed")) {
           const step = calls.get(u.toolCallId);

@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
-import { localControls } from "../shared/local-space.ts";
-import { LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
+import { isOwnSpace, localControls, LOCAL_LOADING, localTrayLine, ownDown, seenOwn, startByHand } from "../shared/local-space.ts";
+import { execProgram, LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
 const posix = describe.skipIf(process.platform === "win32");
@@ -394,6 +394,159 @@ posix("a managed Server", () => {
   });
 });
 
+posix("starting a managed Server", () => {
+  test("on a port of its own, it is stopped whatever answers on the standard one, and Start waits for its own", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    // Stand-ins only: nothing here asks the real 8700.
+    const at = new Set([8700]);
+    const asked: string[] = [];
+    const probe = async (u: string) => {
+      asked.push(u);
+      if (!at.has(Number(new URL(u).port))) throw new Error("refused");
+      return { status: 200, body: JSON.stringify({ product: "ai-space", version: "9.9.9" }) };
+    };
+    const ls = new LocalSpace({ platform: "darwin", home: w.home, env: w.env, payloadDir: w.payloadDir, tmp: w.home, probe, clock: clock(() => void at.add(w.port)) });
+    const st = await ls.inspect();
+    expect(st.kind).toBe("managed");
+    expect(st.url).toBeUndefined();
+    const v = localView(st);
+    expect(v).toMatchObject({ running: false, port: w.port });
+    expect(localControls(v).start).toBe(true);
+    expect(ownDown({ id: "x", url: `http://127.0.0.1:${w.port}/` }, { ...v, own: ["x"] })).toEqual({ state: "stopped" });
+    expect(await ls.start()).toMatchObject({ ok: true, state: { url: `http://127.0.0.1:${w.port}/` } });
+    expect(asked.some((u) => u.includes(":8700/"))).toBe(false);
+    // One the client does not manage is still looked for on both.
+    await w.setInfo({ installed: true, running: false, root: "/x/core", source: "checkout", workspace: w.ws, port: 1, logs: "" });
+    expect((await ls.inspect()).url).toBe("http://127.0.0.1:8700/");
+  });
+
+  test("one that was told to start and never answers is a failure that says so; one that answers is left alone", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    const r = await local(w).start();
+    expect(r).toMatchObject({ ok: false, silent: true, error: expect.stringContaining(String(w.port)) });
+    const starts = async () => (await w.marks()).filter((m) => m.includes(" service start")).length;
+    expect(await starts()).toBe(1);
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      expect(await local(w).start()).toMatchObject({ ok: true, state: { url: `http://127.0.0.1:${w.port}/` } });
+      expect(await starts()).toBe(1);
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("a command that does not end is given up on, even when what it started keeps its output open", async () => {
+    const began = Date.now();
+    const r = await execProgram(["/bin/sh", "-c", "echo begun; sleep 6 & wait"], { env: process.env, timeoutMs: 300 });
+    expect(r).toMatchObject({ code: -1, stdout: "begun\n", stderr: expect.stringContaining("no end after") });
+    expect(Date.now() - began).toBeLessThan(5000);
+    // Every verb that changes the Server has a limit, and one that stops it outlasts its drain (360 s).
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.0.0", commit: "c0" });
+    await w.setInfo(managedInfo(w, { running: false }));
+    const limits: Record<string, number | undefined> = {};
+    const ls = local(w, { exec: (argv, o) => ((limits[argv.slice(2).join(" ")] = o.timeoutMs), argv.includes("info") || argv[0] === "tar" ? execProgram(argv, o) : Promise.resolve({ code: -1, stdout: "", stderr: "no end after 90 s" })) });
+    expect(await ls.start()).toMatchObject({ ok: false, error: "no end after 90 s" });
+    await ls.stop();
+    await ls.restart();
+    await ls.uninstall();
+    expect(limits["service start --json"]).toBeGreaterThan(0);
+    for (const verb of ["service stop --json", "service restart --json", "uninstall --yes --json"]) expect(limits[verb]).toBeGreaterThan(360_000);
+  });
+
+  test("a start asked for while an upgrade installs waits for it, and finds it running", async () => {
+    const w = await world();
+    await installed(w);
+    await payload(w, { version: "1.1.0", install: `#!/bin/bash\necho "installer begins" >> "$STUB_LOG"\nsleep 0.3\necho "installer ends" >> "$STUB_LOG"\n` });
+    await w.setInfo(managedInfo(w, { running: false }));
+    let fake: FakeSpace | undefined;
+    const ls = local(w, { clock: clock(() => void (fake ??= startFakeSpace({ port: w.port }))) });
+    try {
+      const [up, started] = await Promise.all([ls.upgradeIfIdle(), ls.start()]);
+      expect(up).toMatchObject({ result: "upgraded" });
+      expect(started).toMatchObject({ ok: true });
+      const marks = await w.marks();
+      expect(marks.filter((m) => m.startsWith("installer"))).toEqual(["installer begins", "installer ends"]);
+      expect(marks.some((m) => m.includes(" service start"))).toBe(false);
+    } finally {
+      fake?.stop();
+    }
+  });
+});
+
+describe("a saved Space that cannot be reached", () => {
+  const v = { kind: "managed" as const, running: false, port: 8700, update: { state: "current" as const }, own: ["here"] };
+  const at = (url: string, id = "here") => ({ id, url });
+  const url = "http://127.0.0.1:8700/";
+
+  test("this computer's own, managed and stopped, can be started; while it is, and when it failed, that is said", () => {
+    expect(ownDown(at(url), v)).toEqual({ state: "stopped" });
+    expect(ownDown(at(url), { ...v, action: "start" })).toEqual({ state: "starting" });
+    expect(ownDown(at(url), { ...v, update: { state: "updating", version: "1.1.0" } })).toEqual({ state: "updating", version: "1.1.0" });
+    expect(ownDown(at(url), { ...v, error: "bootstrap failed: 5", failed: "start" })).toEqual({ state: "stopped", error: "bootstrap failed: 5" });
+    // Another action's error is not why it does not run.
+    expect(ownDown(at(url), { ...v, error: "x", failed: "uninstall" })).toEqual({ state: "stopped" });
+    expect(startByHand(at(url), v)).toBe(false);
+  });
+
+  test("one that runs and does not answer is said to be that, with Restart and no Start", () => {
+    const silent = { ...v, silent: true };
+    expect(ownDown(at(url), silent)).toEqual({ state: "silent" });
+    expect(ownDown(at(url), { ...silent, action: "restart" })).toEqual({ state: "starting" });
+    expect(localControls(silent)).toMatchObject({ start: false, stop: true, restart: true });
+    expect(localTrayLine(silent)).toEqual({ status: "silent", start: false });
+    expect(localTrayLine(v)).toEqual({ status: "stopped", start: true });
+  });
+
+  test("any other: a Space elsewhere has no hint, one here the client does not manage names the command", () => {
+    expect(ownDown(at("https://space.example.com/"), v)).toBeUndefined();
+    expect(startByHand(at("https://space.example.com/"), v)).toBe(false);
+    // Another port of this computer (a tunnel, a second Server).
+    expect(isOwnSpace("http://127.0.0.1:8701/", 8700)).toBe(false);
+    expect(ownDown(at("http://127.0.0.1:8701/"), v)).toBeUndefined();
+    expect(startByHand(at("http://127.0.0.1:8701/"), v)).toBe(true);
+    for (const kind of ["source", "unknown", "foreign", "none"] as const) {
+      expect(ownDown(at(url), { ...v, kind })).toBeUndefined();
+      expect(startByHand(at(url), { ...v, kind })).toBe(true);
+    }
+    // It runs, but the client cannot reach it: starting it would not help.
+    expect(ownDown(at(url), { ...v, running: true })).toBeUndefined();
+    // Not looked at yet: nothing is claimed.
+    expect(ownDown(at(url), LOCAL_LOADING)).toBeUndefined();
+    expect(startByHand(at(url), LOCAL_LOADING)).toBe(false);
+  });
+
+  test("one on this computer's port that was never seen to be this Server has no Start: it may be a tunnel's", () => {
+    for (const u of [url, "http://localhost:8700/"]) {
+      expect(ownDown(at(u, "tunnel"), v)).toBeUndefined();
+      expect(ownDown(at(u, "tunnel"), { ...v, action: "start" })).toBeUndefined();
+      expect(startByHand(at(u, "tunnel"), v)).toBe(true);
+    }
+    expect(ownDown(at(url), { ...v, own: undefined })).toBeUndefined();
+  });
+
+  test("a saved Space is seen to be this Server while the unit runs and answers, and not to be while something answers without it", () => {
+    const saved = [at(url), at("http://localhost:8700/", "name"), at("http://127.0.0.1:8701/", "port"), at("https://space.example.com/", "far")];
+    const look = { managed: true, port: 8700, unitRuns: true, answers: true };
+    expect(seenOwn([], saved, look)).toEqual(["here"]);
+    // Stopped, or not answering yet: what was seen stays, and nothing new is claimed.
+    expect(seenOwn(["here"], saved, { ...look, unitRuns: false, answers: false })).toEqual(["here"]);
+    expect(seenOwn([], saved, { ...look, answers: false })).toEqual([]);
+    // Something answers on the port of a stopped Server: a tunnel.
+    expect(seenOwn(["here"], saved, { ...look, unitRuns: false })).toEqual([]);
+    expect(seenOwn([], saved, { ...look, managed: false })).toEqual([]);
+    // Removed since.
+    expect(seenOwn(["here", "gone"], saved, { ...look, answers: false })).toEqual(["here"]);
+  });
+});
+
 describe("what the window shows", () => {
   const base = { workspace: "/w", port: 8700, logs: "/w/logs/space.log" };
   const managedSt = (o: Partial<LocalState> = {}): LocalState => ({ kind: "managed", info: { installed: true, running: true, source: "release", prefix: "/p", root: "/p/current", release: { version: "1.0.0", commit: "a" }, ...base }, url: "http://127.0.0.1:8700/", version: "1.0.0", payload: { version: "1.1.0", commit: "b" }, update: true, ...o });
@@ -402,7 +555,12 @@ describe("what the window shows", () => {
     const v = localView(managedSt());
     expect(v).toMatchObject({ kind: "managed", running: true, version: "1.0.0", location: "/p", workspace: "/w", port: 8700, logs: "/w/logs/space.log", bundled: "1.1.0", update: { state: "available", version: "1.1.0" } });
     expect(localControls(v)).toEqual({ start: false, stop: true, restart: true, update: true, uninstall: true, install: false });
-    expect(localControls(localView(managedSt({ url: undefined, update: false })))).toMatchObject({ start: true, stop: false, update: false });
+    // Its unit runs, but nothing answers; then neither.
+    const down = managedSt({ url: undefined, update: false });
+    expect(localView(down)).toMatchObject({ running: false, silent: true });
+    down.info!.running = false;
+    expect(localView(down).silent).toBeUndefined();
+    expect(localControls(localView(down))).toMatchObject({ start: true, stop: false, update: false });
     // While something runs, nothing else is offered.
     expect(localControls(localView(managedSt(), { action: "stop" }))).toEqual({ start: false, stop: false, restart: false, update: false, uninstall: false, install: false });
     expect(localView(managedSt(), { update: { state: "deferred", version: "1.1.0", items: ["space/assistant"] } }).update).toEqual({ state: "deferred", version: "1.1.0", items: ["space/assistant"] });

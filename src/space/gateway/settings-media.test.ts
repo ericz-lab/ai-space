@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,8 +138,7 @@ async function setup(gatewayYaml?: string, o: { studio?: boolean } = {}) {
     home,
     envFile: join(home, ".env"),
     env,
-    token: "op",
-    isAppCredential: async (t) => t === "app-token",
+    manager: managerGuard({ token: "op", isOther: (t) => t === "app-token" }),
     claude: () => undefined,
     log: (l) => lines.push(l),
     speech: {

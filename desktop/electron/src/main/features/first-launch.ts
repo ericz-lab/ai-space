@@ -1,10 +1,11 @@
 /**
- * The first launch (no saved Space): the window's /welcome page offers the Space on this computer
- * (found; started when the client manages it; else installed from the Server the client carries)
- * and a remote one by its address. What is found is saved as the default Space and shown.
+ * The first launch (no saved Space): the Space on this computer is opened without a question (started
+ * when the client manages it and it is stopped); with none, the window's /welcome page has one button
+ * that installs the Server the client carries, and a link to a Space on another computer by its
+ * address. What is found is saved as the default Space and shown.
  */
 import type { Feature } from "../ctx.ts";
-import { FirstLaunch } from "../first-launch.ts";
+import { FirstLaunch, watchConnections } from "../first-launch.ts";
 import { localSpaceOf } from "./local-space.ts";
 
 export const firstLaunchFeature: Feature = {
@@ -20,10 +21,15 @@ export const firstLaunchFeature: Feature = {
         ctx.nav.go("/");
         ctx.commands.run("localSpace.look");
       },
+      saved: () => ctx.connections.all().length > 0,
       log: ctx.log,
     });
-    ctx.ipc.handle("firstLaunch.look", () => void fl.look());
+    ctx.ipc.handle("firstLaunch.again", () => void fl.open());
     ctx.ipc.handle("firstLaunch.connectLocal", () => void fl.connectLocal());
-    if (ctx.connections.all().length === 0) void fl.look();
+    ctx.ipc.handle("firstLaunch.elsewhere", (_e, open) => fl.elsewhere(open === true));
+    void watchConnections(fl, ctx.connections, {
+      get: () => ctx.settings.feature<{ removed?: unknown }>("first-launch")?.removed === true,
+      set: (removed) => ctx.settings.setFeature("first-launch", { removed }),
+    });
   },
 };

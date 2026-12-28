@@ -1,5 +1,5 @@
 /**
- * An endless plane to pan and zoom: drag anywhere or scroll to move, pinch or Ctrl/⌘ + wheel to
+ * An endless plane to pan and zoom: drag anywhere (or with the middle button) or scroll to move, pinch or Ctrl/⌘ + wheel to
  * zoom around the pointer, a zoom menu (bottom right) and + − ⇧1 ⇧0. A kind puts its content in
  * `world` in world px; the engine keeps `--z` (the zoom) on it so content can keep sizes on screen,
  * reports presses that did not move (`onTap`) and hovers with the element and the world point, and
@@ -10,6 +10,12 @@ import "./panzoom.css";
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type View = { x: number; y: number; z: number };
+/** A press the kind took over from panning (`onGrab`): it hears where the pointer goes until it ends. */
+export type Grab = {
+  move(at: { x: number; y: number }, e: PointerEvent): void;
+  /** `cancelled`: a second finger came, or the system took the pointer: undo what was shown. */
+  end(at: { x: number; y: number }, cancelled: boolean): void;
+};
 export type PanZoomText = { zoomIn: string; zoomOut: string; fit: string; actual: string; zoom: string };
 
 export type PanZoomOptions = {
@@ -22,6 +28,8 @@ export type PanZoomOptions = {
   onView?(): void;
   /** A press that did not move: the element under it (inside `el`) and the world point. */
   onTap?(target: Element, at: { x: number; y: number }): void;
+  /** A press on the plane (first finger, main button): take it, or null to pan or tap. */
+  onGrab?(target: Element, at: { x: number; y: number }, e: PointerEvent): Grab | null;
   /** The pointer moved over the plane (mouse only); target null when it left. */
   onHover?(target: Element | null, at: { x: number; y: number }): void;
   /** Where to start; "fit all" on the first frame when unset. */
@@ -101,7 +109,10 @@ export class PanZoom {
     window.addEventListener("keydown", this.onKey);
     document.addEventListener("pointerdown", this.onDocDown, true);
     if (o.view) this.set(o.view);
-    else requestAnimationFrame(() => this.fit());
+    else {
+      this.apply();
+      requestAnimationFrame(() => this.fit());
+    }
   }
 
   destroy() {
@@ -200,6 +211,11 @@ export class PanZoom {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
+  /** The world point under a pointer event. */
+  pointAt(e: { clientX: number; clientY: number }): { x: number; y: number } {
+    return this.toWorld(this.local(e));
+  }
+
   private toWorld(p: { x: number; y: number }) {
     return { x: (p.x - this.x) / this.z, y: (p.y - this.y) / this.z };
   }
@@ -221,6 +237,7 @@ export class PanZoom {
     const pts = new Map<number, { x: number; y: number }>();
     let start: { x: number; y: number; target: Element } | null = null;
     let moved = false;
+    let grab: Grab | null = null;
     let pinch: { d: number; z: number; mx: number; my: number } | null = null;
     const pair = () => {
       const [a, b] = [...pts.values()];
@@ -229,14 +246,18 @@ export class PanZoom {
     el.addEventListener("pointerdown", (e) => {
       const t = e.target as Element;
       if (t.closest(".pz-ui, a, button, input, textarea, select")) return;
-      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
+      if (e.button === 1) e.preventDefault();
       el.setPointerCapture(e.pointerId);
       const p = this.local(e);
       pts.set(e.pointerId, p);
       if (pts.size === 1) {
         start = { ...p, target: t };
         moved = false;
+        grab = e.button === 1 ? null : (this.o.onGrab?.(t, this.toWorld(p), e) ?? null);
       } else if (pts.size === 2) {
+        grab?.end(this.toWorld(p), true);
+        grab = null;
         const q = pair();
         pinch = { d: q.d, z: this.z, mx: q.mx, my: q.my };
         moved = true;
@@ -259,6 +280,7 @@ export class PanZoom {
         pinch.my = q.my;
         return;
       }
+      if (grab) return grab.move(this.toWorld(p), e);
       if (!moved && start && Math.hypot(p.x - start.x, p.y - start.y) < 4) return;
       moved = true;
       el.classList.add("panning");
@@ -268,6 +290,12 @@ export class PanZoom {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
       if (pts.size < 2) pinch = null;
+      if (grab) {
+        const g = grab;
+        grab = null;
+        start = null;
+        return g.end(this.toWorld(this.local(e)), e.type !== "pointerup");
+      }
       if (pts.size) return;
       el.classList.remove("panning");
       if (!moved && start && e.type === "pointerup") this.o.onTap?.(start.target, this.toWorld(start));

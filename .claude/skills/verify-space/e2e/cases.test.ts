@@ -27,6 +27,7 @@ describe("parseSuite", () => {
     expect(() => parseSuite(minimal([{ goto: "inbox" }, { text: "x" }]))).toThrow(/path/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { click: "role=button[name=Send]" }, { text: "x" }]))).toThrow(/role target/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { viewport: 99 }, { text: "x" }]))).toThrow(/viewport/);
+    expect(() => parseSuite(minimal([{ goto: "/" }, { safeArea: 34 }, { text: "x" }]))).toThrow(/safeArea/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { api: { path: "api" } }]))).toThrow(/path starting with/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { text: "x" }], { allow: ["("] }))).toThrow();
     expect(() => parseSuite({ cases: [...minimal([{ goto: "/" }, { text: "x" }]).cases, ...minimal([{ goto: "/" }, { text: "y" }]).cases] })).toThrow(/duplicate id/);

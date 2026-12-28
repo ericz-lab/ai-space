@@ -51,7 +51,7 @@ In `space.db`, prefixed tables (`store.ts`):
 | Table | Holds |
 |---|---|
 | `pages_sites` | a page: name, visibility (`public`, `unlisted`), spa, the current version, times, `import_key` |
-| `pages_versions` | a version: its files (path to sha, size, type, as JSON), bytes, count, note, kind, `origin` (who published it) |
+| `pages_versions` | a version: its files (path to sha, size, type, as JSON), bytes, count, note, kind, title, `origin` (who published it), `edited` (changed by hand) |
 | `pages_objects` | every stored file by sha256, with its size |
 | `pages_threads` | a comment thread: its anchor (a chip), resolved, times, `import_key` |
 | `pages_messages` | a message in a thread: text, chips, status, the run, reply and steps, mode, agent, session, base and new version, `import_key` |
@@ -181,7 +181,37 @@ the screen with the view:
   the pins; a comment card per thread with the agent's answer, and the dock to write in;
 - the versions panel with who published each, view an old one, roll back; delete;
 - the nine kinds' own viewers (design canvas, slides with present mode, docs, sheets, data
-  dashboards, whiteboard, design-system book, motion player).
+  dashboards, whiteboard, design-system book, motion player). The whiteboard is edited there too
+  ([below](#editing-a-whiteboard)); **New whiteboard** beside **New page** starts an empty one.
+
+A card and the search use the title a kind reads from the page's own file (`Kind.title`), else the name.
+
+## Editing a whiteboard
+
+A whiteboard is changed by hand where it is looked at: select, pen, highlighter, eraser, shapes,
+arrows that stay tied to what they point at, notes, text, frames, pictures (dropped, pasted or picked),
+groups, locks, alignment, crop, undo, a minimap, SVG, PNG and JSON export. It took over what the
+Whiteboard app did, without its Rust: the board is SVG in the page, and only what changed is drawn again.
+
+- **Where.** The current version of a page of this machine. An old version, another machine's page and
+  the public page (`/p/<name>/`) only show it. A board opens with the select tool when it is placed by
+  hand, and with the hand on touch screens and on an agent's board, so looking does not move things.
+- **One format.** `board.json` with `"canvas": true` is placed by hand: exact places and sizes, list order
+  as drawing order, and it may be empty. The first edit of an agent's laid-out board writes it that way where
+  everything stood; ids stay, so comments keep their pins.
+- **Saving.** `POST /api/pages/sites/:name/edit` (multipart: `board.json`, new pictures, `base`), a
+  moment after the last change. `base` is the sha of the `board.json` the editor read; when the page
+  has another one by then the answer is `409 edit_conflict` and the person picks: their board
+  (`apart=1`: a version of its own, so the other one stays in the versions) or the new one. With
+  nothing unsaved, a version published meanwhile is shown at once.
+- **Versions.** Hand edits within an hour stay one version (`pages_versions.edited`), marked as edited by hand.
+- **With agents.** Hand edits are not in the publisher's folder. A comment that continues its conversation
+  then exports the files and tells it to take the edits in first; publishing over them warns
+  `edited_by_hand` and says how to get them back.
+
+Code: `kinds/whiteboard/edit.ts` (each edit as a function from items to items, no DOM), and in
+`src/web/pages/kinds/whiteboard/` `editor.ts` (pointer and keys), `chrome.ts` (bars, panel, menu),
+`layer.ts` (one SVG group per item), `saver.ts` (when to send).
 
 ## The command
 
@@ -197,6 +227,7 @@ the screen with the view:
 | `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again; another DIR must be new or empty |
 | `rm NAME [--yes]` | delete the page and its versions |
 | `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
+| `import whiteboard --from DIR\|main.db [--dry-run]` | the Whiteboard app's boards as whiteboard pages ([below](#importing-the-whiteboard-apps-boards)) |
 
 The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
 example of each but the design in `examples/`; `kinds/design.md` holds a whole `canvas.json`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` and `.agents/skills/` on boot; an
@@ -224,11 +255,23 @@ reads only: it does not stop, change or uninstall the app.
 the pages listener's (`http://127.0.0.1:8703/p/<name>/` by default). The import prints each page's
 old and new address. The old ones work only while the app runs.
 
+## Importing the Whiteboard app's boards
+
+`space pages import whiteboard --from <its data folder, or a copy of main.db> [--dry-run]`
+(`import-boards.ts`, `kinds/whiteboard/from-app.ts`): each board becomes a whiteboard page with its
+pictures, placed as it was. The app is only read, from a copy; when it runs on another machine, take
+the copy with `sqlite3 main.db ".backup copy.db"` there. Empty boards are skipped; anything that cannot be
+carried over is listed. A second run adds a version to a board that changed in the app since, and keeps
+a page that was changed here (`import_key` `whiteboard/<board id>`).
+
+What looks different: the system's font instead of a handwriting one, pen lines of one width, filled
+arrowheads, and a note takes the nearest of the pages' eight papers.
+
 ## As built
 
 - `src/space/pages/`: `index.ts` (`Pages`: config, store, conversation, routes, the listener),
   `store.ts`, `objects.ts`, `sites.ts` (the listener's handler), `shell.ts`, `overlay.ts`,
-  `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `export.ts`, `import.ts`, `config.ts`,
+  `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `export.ts`, `import.ts`, `import-boards.ts`, `config.ts`,
   `origin.ts`, `zip.ts`, `errors.ts`, `kinds/` (one folder per kind).
 - `src/web/pages/`: the view (`index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts`, `styles.css`
   on the Space Tiles kit) and each kind's viewer and public page (`kinds/<kind>/`).

@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
+import { offlineLast } from "../offline-last.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
-import { type Place, agentOn, firstPlace, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
+import { groupAgents } from "../agent-groups.ts";
+import { type Place, agentOn, cardOpen, firstPlace, lackOf, offered, parentOf, readBegun, readLast, recentProjects, settle, shortPath, underBox, writeBegun, writeLast } from "./start-rules.ts";
+import { agent, talk } from "./test-lists.ts";
 import { findItems } from "./TalkMenu.tsx";
 
 const project = (id: number, day: number, missing = false): ProjectView => ({ id, path: `/Users/ada/code/p${id}`, name: `p${id}`, pinned: false, createdAt: "2026-01-01T00:00:00Z", missing, sessions: 0, lastUsedAt: `2026-02-${String(day).padStart(2, "0")}T00:00:00Z` });
@@ -23,11 +26,61 @@ describe("the projects", () => {
   });
 });
 
+test("the list offers the assistant, the chosen one, and who is in the sidebar or was talked with", () => {
+  const all = groupAgents([agent("space/assistant"), agent("space/director"), agent("space/engineer"), agent("todo/planner"), agent("david/todo/planner", { peer: "david" }), agent("notes/writer")]);
+  const keys = (rail: string[], talks: Parameters<typeof offered>[2], who = "space/assistant") => offered(all, rail, talks, ["space/assistant", who]).map((g) => g.key);
+  expect(keys(["builtin:store", "app:todo"], [])).toEqual(["space/assistant"]);
+  // One an address or All opened is there while it is chosen.
+  expect(keys([], [], "space/engineer")).toEqual(["space/assistant", "space/engineer"]);
+  expect(keys(["agent:space/director", "agent:david/todo/planner"], [talk("a", { agent: "notes/writer" })])).toEqual(["space/assistant", "space/director", "todo/planner", "notes/writer"]);
+  // One another agent called was not talked with.
+  expect(keys([], [talk("a", { agent: "space/engineer", parentId: "b" })])).toEqual(["space/assistant"]);
+});
+
+describe("under the box", () => {
+  const own = ["app", "dashboard", "project"] as const;
+  test("examples until the first conversation; nothing while that is not known", () => {
+    expect(underBox(false, true, [...own])).toBe("examples");
+    expect(underBox(null, true, [...own])).toBeNull();
+    expect(underBox(true, true, [...own])).toBe("shortcuts");
+  });
+  test("not with a project, another agent or something missing, and never in place of a line the person chose", () => {
+    expect(underBox(false, false, [...own])).toBe("shortcuts");
+    expect(underBox(null, false, [...own])).toBe("shortcuts");
+    for (const line of [[], ["app"], ["project", "dashboard", "app"], [...own, { label: "Mail", text: "Write a mail" }]] as Parameters<typeof underBox>[2][]) expect(underBox(false, true, line)).toBe("shortcuts");
+  });
+  test("only an open card about something missing keeps them away", () => {
+    const line = (r: Parameters<typeof lackOf>[0], later = "", anyway = "") => underBox(false, !cardOpen(lackOf(r), later, anyway), [...own]);
+    const out = { machine: "", state: "signed-out", canSend: false } as const;
+    expect(line(out)).toBe("shortcuts");
+    // Put away, or the person has messages sent all the same.
+    expect(line(out, ":signed-out")).toBe("examples");
+    expect(line(out, "", ":signed-out")).toBe("examples");
+    // That was said of something else.
+    expect(line(out, ":none", "peer:signed-out")).toBe("shortcuts");
+    // A CLI whose sign-in is not known holds nothing.
+    expect(line({ machine: "", state: "unknown", canSend: true })).toBe("examples");
+  });
+  test("a browser that saw a conversation keeps that", () => {
+    const kept = new Map<string, string>();
+    const kv = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    expect(readBegun(kv)).toBe(false);
+    writeBegun(kv);
+    expect(readBegun(kv)).toBe(true);
+  });
+});
+
 test("a folder's parent, and a home as ~, on any system", () => {
   expect(["/Users/ada/code/shop", "/shop", "/srv/a/", "C:\\Users\\ada\\shop"].map(parentOf)).toEqual(["/Users/ada/code", "/", "/srv", "C:\\Users\\ada"]);
   expect(["/Users/ada/code", "/home/ada", "/root/x", "C:\\Users\\ada\\code", "/srv/home/x", "/rooted"].map(shortPath)).toEqual(["~/code", "~", "~/x", "~\\code", "/srv/home/x", "/rooted"]);
   expect(shortPath("/Users/ada/Documents/work/clients/shops")).toBe("…/clients/shops");
   expect(shortPath("/averyveryverylongfoldername")).toBe("/averyveryverylongfoldername");
+});
+
+test("a list of machines puts the offline ones last without reordering the shared list", () => {
+  const peer = (name: string, online: boolean) => ({ name, online, heardAt: null });
+  const machines = Object.freeze([peer("laptop-win", false), peer("thinkbook", true), peer("desktop", false), peer("mac", true)]);
+  expect(offlineLast(machines, (m) => m.online).map((m) => m.name)).toEqual(["thinkbook", "mac", "laptop-win", "desktop"]);
 });
 
 test("another machine keeps the agent it has, else takes the usual one, else any", () => {

@@ -1,4 +1,4 @@
-import { classifyFailure, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
+import { classifyFailure, KEY_REFUSED, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
 import { retryAfterSeconds } from "../runtimes/anthropic-api.ts";
 import { REALTIME_AUTH, realtimeProtocolOf, splitModelId } from "./config.ts";
 import { carriesThinking, downstreamHeaders, errorText, readUsage, tapMessagesStream, upstreamHeaders } from "./forward.ts";
@@ -6,7 +6,7 @@ import { GatewayTokens } from "./tokens.ts";
 import { costOf, pricedAnswer, type Price, type PriceBook } from "../prices/index.ts";
 import { TraceStore } from "./trace.ts";
 import { forwardsOf, kindOf, realtimeServes } from "./kinds.ts";
-import { vendorNames } from "./vendors.ts";
+import { keyVerdict, testProvider, testVerdict, vendorNames } from "./vendors.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { GatewayBase, GatewayConfig, GatewayKind, GatewayLink, GatewayProvider, GatewayTiers, RealtimeTarget } from "./types.ts";
 
@@ -59,6 +59,9 @@ export type GatewayProviderView = {
   off?: string;
   /** Resting after a credit, quota, rate or transport failure: until when (ISO) and why. */
   resting?: { until: string; kind: FailureKind };
+  /** One of its addresses answered 401 to the key it has now: when (ISO), and which. Gone once that address takes the key, or the key changed. */
+  refused?: string;
+  refusedAt?: GatewayBase[];
   /** Its `provider/model` ids in the model list. */
   models: string[];
 };
@@ -88,6 +91,15 @@ type Target = { id: string; provider: GatewayProvider; model: string };
 
 type Body = { kind: "json"; value: Record<string, unknown> } | { kind: "form"; value: FormData };
 
+/** A balance or an allowance that is used up, and not back within the minutes a caller would keep asking. */
+function spent(error: string, now: number): boolean {
+  const { kind, resetsAt } = classifyFailure(error, now);
+  return (kind === "credit" || kind === "quota") && (resetsAt === undefined || resetsAt - now > 3 * 60_000);
+}
+
+/** Claude Code names itself so in every request it makes. */
+const isClaudeCode = (req: Request): boolean => /^claude-cli\//.test(req.headers.get("user-agent") ?? "");
+
 export class ModelGateway {
   readonly tokens: GatewayTokens;
   readonly traces: TraceStore;
@@ -98,6 +110,8 @@ export class ModelGateway {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly rests = new Map<string, Rest>();
+  /** Providers that refused their key: at which of their addresses and when, with the key it was, so that another one starts clean. */
+  private readonly refusals = new Map<string, { at: Map<GatewayBase, number>; key: string | undefined }>();
   private baseUrl: string | undefined;
   private offReason: string | undefined;
   private tierTable: GatewayTiers;
@@ -152,12 +166,12 @@ export class ModelGateway {
   };
 
   /** See `GatewayLink.chatModels`. */
-  private chatModels(): { id: string; vendor: string }[] {
+  private chatModels(): { id: string; vendor: string; refused?: true }[] {
     if (!this.config || this.problem()) return [];
     const { off, providers } = this.config;
     const on = providers.filter((p) => !off[p.name] && forwardsOf(p).text === true);
     const vendors = vendorNames(on);
-    return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({ id: `${p.name}/${m}`, vendor: vendors.get(p.name)! })));
+    return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({ id: `${p.name}/${m}`, vendor: vendors.get(p.name)!, ...(this.refusals.get(p.name)?.at.has("messages") ? { refused: true as const } : {}) })));
   }
 
   /** See `GatewayLink.kindsOf`. */
@@ -193,7 +207,38 @@ export class ModelGateway {
     this.error = next.error;
     this.tierTable = { ...next.config?.tiers };
     for (const name of [...this.rests.keys()]) if (!next.config?.providers.some((p) => p.name === name)) this.rests.delete(name);
+    for (const [name, r] of [...this.refusals]) if (!next.config?.providers.some((p) => p.name === name && p.apiKey === r.key)) this.refusals.delete(name);
     for (const l of this.reloaded) l();
+  }
+
+  /**
+   * What a provider's address said of `key` (vendors.ts `keyVerdict`), to a forwarded request or to Settings'
+   * test. Of a key it no longer has, nothing is kept: such an answer may come after the key was replaced. A
+   * refused key is not a reason to rest: nothing but another key, or the address taking it after all, ends it.
+   * The model choices grey its models meanwhile, where it is the address conversations use.
+   */
+  keySaid(name: string, said: "refused" | "taken" | undefined, base: GatewayBase, key: string | undefined): void {
+    const p = this.config?.providers.find((x) => x.name === name);
+    if (!said || !p || p.apiKey !== key) return;
+    const r = this.refusals.get(name) ?? { at: new Map(), key };
+    if (said === "refused") r.at.set(base, this.now());
+    else r.at.delete(base);
+    if (r.at.size) this.refusals.set(name, r);
+    else this.refusals.delete(name);
+  }
+
+  /** Try each refused key once more: the vendor may take it by now. A refusal costs nothing, an acceptance one token. */
+  async retryRefused(): Promise<void> {
+    await Promise.all([...this.refusals.keys()].map(async (name) => {
+      const p = this.config?.providers.find((x) => x.name === name);
+      if (p) for (const r of await testProvider(p, p.apiKey, p.models[0], this.fetch)) this.keySaid(name, testVerdict(r), r.base, p.apiKey);
+    }));
+  }
+
+  /** Whether a provider rests now, why and until when. */
+  restOf(name: string): { kind: FailureKind; until: string } | undefined {
+    const r = this.rests.get(name);
+    return r && r.until > this.now() ? { kind: r.kind, until: new Date(r.until).toISOString() } : undefined;
   }
 
   private readonly reloaded: (() => void)[] = [];
@@ -223,6 +268,7 @@ export class ModelGateway {
     const now = this.now();
     const providers = config.providers.map((p): GatewayProviderView => {
       const r = this.rests.get(p.name);
+      const refusal = this.refusals.get(p.name);
       return {
         name: p.name,
         ...(p.preset ? { preset: p.preset } : {}),
@@ -230,6 +276,7 @@ export class ModelGateway {
         ...(p.openai ? { openai: p.openai } : {}),
         ...(config.off[p.name] ? { off: config.off[p.name] } : {}),
         ...(r && r.until > now ? { resting: { until: new Date(r.until).toISOString(), kind: r.kind } } : {}),
+        ...(refusal ? { refused: new Date(Math.max(...refusal.at.values())).toISOString(), refusedAt: [...refusal.at.keys()] } : {}),
         models: models.filter((id) => id.startsWith(`${p.name}/`)),
       };
     });
@@ -367,6 +414,7 @@ export class ModelGateway {
         if (i < plan.targets.length - 1) this.log(`${t.id} unreachable; trying ${plan.targets[i + 1]!.id}`);
         continue;
       }
+      this.keySaid(t.provider.name, keyVerdict(res.status), op.base, t.provider.apiKey);
       if (res.ok) {
         this.rests.delete(t.provider.name);
         this.traces.note(run, { tried, served: t.id, requested: plan.requested, pin: op.pin && plan.group });
@@ -382,6 +430,13 @@ export class ModelGateway {
       if (i < plan.targets.length - 1) this.log(`${t.id} failed (${failure.kind}); trying ${plan.targets[i + 1]!.id}`);
     }
     this.traces.note(run, { tried, error: lastError || "aborted" });
+    // Claude Code asks again for minutes on a 401, which it takes for its own sign-in ("Please run /login"), and on a
+    // 429, also one of a balance or an allowance that is used up. It is told of both as an error it does not repeat.
+    if (last && isClaudeCode(req)) {
+      // Its own words for a refused sign-in also stand in for any error that names the header.
+      if (last.status === 401) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError.replace(/x-api-key/gi, "API key")})`);
+      if (last.status === 429 && spent(lastError, this.now())) return this.refuse(op, 400, `${last.served}: ${lastError}`);
+    }
     // Every provider refused: the last refusal goes back as the provider wrote it.
     if (last) return new Response(last.bytes, { status: last.status, headers: downstreamHeaders(last.headers, last.served) });
     if (req.signal.aborted) return this.refuse(op, 499, "the caller went away");

@@ -173,6 +173,13 @@ export async function fetchModelList(list: ModelList, key: string | undefined, d
   }
 }
 
+/** What an answer's status says of the key: refused, or taken, also where the account is out of credit or asked too often. */
+export const keyVerdict = (status: number | undefined): "refused" | "taken" | undefined =>
+  status === 401 ? "refused" : status !== undefined && ((status >= 200 && status < 300) || status === 402 || status === 429) ? "taken" : undefined;
+
+/** The same of one line of a test; the free list tells its status in the error only. */
+export const testVerdict = (r: TestResult) => keyVerdict(r.ok ? 200 : (r.status ?? (Number(/^HTTP (\d{3})\b/.exec(r.error ?? "")?.[1]) || undefined)));
+
 export type TestResult = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };
 
 /**
@@ -180,7 +187,7 @@ export type TestResult = { base: "messages" | "openai"; ok: boolean; ms: number;
  * Messages call to `model` (it spends a few tokens, so it runs only when the owner asks); on
  * `openai`, the free model list. Never a picture or speech.
  */
-export async function testProvider(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string | undefined, model: string | undefined, doFetch: typeof fetch = fetch, now: () => number = Date.now): Promise<TestResult[]> {
+export async function testProvider(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string | undefined, model: string | undefined, doFetch: typeof fetch = fetch, now: () => number = Date.now, timeoutMs = LIST_TIMEOUT_MS * 2): Promise<TestResult[]> {
   const out: TestResult[] = [];
   if (p.messages) {
     const t0 = now();
@@ -191,7 +198,7 @@ export async function testProvider(p: { messages?: string; openai?: string; auth
           method: "POST",
           headers: { ...authHeaders(p.auth, key, true), "content-type": "application/json" },
           body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "Hi" }] }),
-          signal: AbortSignal.timeout(LIST_TIMEOUT_MS * 2),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         const ms = now() - t0;
         if (res.ok) {

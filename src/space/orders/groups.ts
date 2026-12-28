@@ -374,9 +374,13 @@ export class GroupService {
   // ---------------------------------------------------------------- turns
 
   private named(members: GroupMember[]): Named[] {
-    return members.map((m) => {
-      const team = this.opts.team.get(m.role);
-      return { role: m.role, names: [m.role, team?.title ?? "", team?.i18n?.zh?.title ?? ""] };
+    const team = members.map((m) => ({ role: m.role, row: this.opts.team.get(m.role) }));
+    const named = team.map(({ role, row }) => ({ role, names: [role, row?.title ?? "", row?.i18n?.zh?.title ?? ""] }));
+    // A name a member had before still finds it, unless another member of the group has it now.
+    const taken = new Set(named.flatMap((n) => n.names.map((x) => x.toLowerCase())));
+    return named.map((n, i) => {
+      const former = team[i]!.row?.former;
+      return former && !taken.has(former.toLowerCase()) ? { ...n, names: [...n.names, former] } : n;
     });
   }
 

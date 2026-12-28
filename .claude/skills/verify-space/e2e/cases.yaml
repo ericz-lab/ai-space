@@ -39,7 +39,7 @@ cases:
       - see: role=link[name="Settings"]
       - see: role=button[name="Space Assistant"]
       - see: role=button[name="Director"]
-      - see: role=button[name="Engineer"]
+      - see: role=button[name="App Engineer"]
       - see: role=navigation[name="Screens"]
 
   - id: launcher-first-apps-card
@@ -120,7 +120,7 @@ cases:
       # Each chat case that sends talks to an agent of its own: cases run at once, and an agent's
       # open conversation is the Server's, shared by every tab.
       - goto: "/classic#chat=space/engineer"
-      - see: role=dialog[name="Engineer"]
+      - see: role=dialog[name="App Engineer"]
       - select: { in: 'role=combobox[name="Runtime and model tier (full context)"]', option: "claude · Basic · haiku" }
       - type: { into: 'role=textbox[name="Message"]', text: "basic tier check" }
       - press: Enter
@@ -361,12 +361,259 @@ cases:
       - see: role=heading[name="Model gateway"]
       - click: role=button[name="DeepSeek"]
       - type: { into: ".gw-add input[type=password]", text: not-a-real-key }
-      - click: role=button[name="Add"]
+      # A key is tried before it is saved: at an address where nothing listens, not at the vendor.
+      - click: .gw-add summary
+      - type: { into: ".gw-add input[placeholder^='https://api.deepseek.com']", text: "http://127.0.0.1:9" }
+      - click: .gw-add .btn2.primary
       - see: role=button[name="Replace key"]
       - click: role=button[name="Remove"]
       - gone: ".gw-add"
 
   # --- The shell ----------------------------------------------------------------------------
+  - id: shell-phone-history-refresh
+    title: Refreshing the conversation list leaves a long reply and the reader's place intact
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type:
+          into: main textarea
+          text: |-
+            Reading position **marker**
+            1. History line
+            2. History line
+            3. History line
+            4. History line
+            5. History line
+            6. History line
+            7. History line
+            8. History line
+            9. History line
+            10. History line
+            11. History line
+            12. History line
+            13. History line
+            14. History line
+            15. History line
+            16. History line
+            17. History line
+            18. History line
+            19. History line
+            20. History line
+            21. History line
+            22. History line
+            23. History line
+            24. History line
+            25. History line
+            26. History line
+      - press: Enter
+      - text: "echo: Reading position"
+      - see: .tk-after .develop-copy
+      - reload: true
+      - see: .tk-answer strong
+      - js: |-
+          (async () => {
+            const box = document.querySelector(".tk-scroll");
+            if (box.scrollHeight < 2 * box.clientHeight) return false;
+            box.dispatchEvent(new WheelEvent("wheel", { deltaY: -250 }));
+            box.scrollTop = box.scrollHeight - box.clientHeight - 250;
+            window.reading = { node: box.querySelector(".tk-answer strong"), top: box.scrollTop };
+            const id = location.hash.split("/").at(-1);
+            const r = await fetch("/api/conversations/" + id, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Refreshed history" }) });
+            return r.ok;
+          })()
+      - text: Refreshed history
+      - js: window.reading.node.isConnected && document.querySelector(".tk-scroll").scrollTop === window.reading.top
+      - click: .tk-latest
+      - gone: .tk-latest
+      - js: Math.abs(document.querySelector(".tk-scroll").scrollHeight - document.querySelector(".tk-scroll").clientHeight - document.querySelector(".tk-scroll").scrollTop) < 2
+
+  - id: shell-phone-search
+    title: Search on a phone ends where the screen does, so its last hit can be reached
+    tags: [shell, phone]
+    steps:
+      - viewport: 375
+      - goto: /
+      - click: role=button[name="Open navigation"]
+      - click: role=button[name="Search"]
+      - see: .sh-search
+      - js: Math.abs(document.querySelector(".sh-search").getBoundingClientRect().bottom - innerHeight) < 1
+
+  - id: shell-phone-long-link
+    title: Nothing in a reply moves the phone transcript sideways; code and tables scroll in their own boxes
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type:
+          into: main textarea
+          text: |-
+            Read https://example.com/abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+
+            `inline_code_without_a_space_that_is_longer_than_the_line_of_a_phone_and_goes_on`
+
+            ```
+            const line = "a line of code that is a good deal longer than a phone is wide, so its box scrolls";
+            ```
+
+            | first column | second column | third column | fourth column | fifth column | sixth column |
+            | --- | --- | --- | --- | --- | --- |
+            | configuration | configuration | configuration | configuration | configuration | configuration |
+      - press: Enter
+      - see: .tk-answer .tblwrap
+      - js: document.querySelector(".tk-scroll").scrollWidth <= document.querySelector(".tk-scroll").clientWidth
+      - js: getComputedStyle(document.querySelector(".tk-scroll")).overflowX === "hidden"
+      - js: '[".tk-answer pre", ".tk-answer .tblwrap"].every((s) => { const e = document.querySelector(s); e.scrollLeft = 40; return e.scrollLeft === 40; })'
+
+  - id: shell-phone-safe-area
+    title: The home indicator is kept clear of once, by the reply box, the drawer and the pages of the tools
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "phone safe area" }
+      - press: Enter
+      - text: "echo: phone safe area"
+      - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 12
+      - safeArea: { top: 59, bottom: 34 }
+      - js: innerHeight - document.querySelector(".tk-foot .orders-composer").getBoundingClientRect().bottom === 34
+      - click: .sh-bar button
+      - see: .sh-drawer .sh-rail-foot
+      - js: innerHeight - document.querySelector(".sh-rail-foot").getBoundingClientRect().bottom === 34
+      - goto: "/#/settings/general"
+      - see: .setbody
+      - js: '(() => { const e = document.querySelector(".setbody"); return innerHeight - e.getBoundingClientRect().bottom === 34 && getComputedStyle(e).paddingBottom === "32px"; })()'
+
+  - id: shell-phone-follow-up
+    title: What was said stays above the message it was said before, on a phone
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - see: .tk-work.running
+      - type: { into: main textarea, text: "keep:check the first item" }
+      - press: Enter
+      - text: "heard: keep:check the first item"
+      - type: { into: main textarea, text: "keep:check the second item" }
+      - press: Enter
+      - text: "heard: keep:check the second item"
+      - js: '[...document.querySelectorAll(".tk-answer > .person, .tk-answer > .tk-say")].map((e) => e.innerText.trim().replace(/\s+/g, " ")).join(" | ").includes("check the first item") && !!document.querySelector(".tk-answer > .person ~ .tk-say ~ .person ~ .tk-say")'
+      - js: document.querySelectorAll(".tk-work.running").length <= 1
+      - type: { into: main textarea, text: "finish" }
+      - press: Enter
+      - text: "heard: finish"
+      - gone: .tk-work.running
+
+  - id: shell-write-while-sending
+    title: What is written while a message is on its way stays in the box, and on a phone Send leaves the box unfocused
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "hello" }
+      - press: Enter
+      - text: "echo: hello"
+      - js: "(() => { const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith('/chat')) await new Promise((r) => setTimeout(r, 1200)); return f(u, o); }; return true; })()"
+      - type: { into: main textarea, text: "first" }
+      - js: "(document.activeElement.blur(), true)"
+      - click: role=button[name="Send"]
+      - js: document.querySelector("main textarea").value === "" && document.activeElement.tagName !== "TEXTAREA"
+      - type: { into: main textarea, text: "second" }
+      - text: "echo: first"
+      - js: document.querySelector("main textarea").value === "second"
+
+  - id: shell-refused-send
+    title: A message the server refuses comes back into the box, at the start and in a conversation
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 503, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
+      - type: { into: main textarea, text: "keep these words" }
+      - press: Enter
+      - js: document.querySelector("main textarea")?.value === "keep these words"
+      - text: not now
+      - js: "((window.fetch = window.real), true)"
+      - press: Enter
+      - text: "echo: keep these words"
+      - js: refuse()
+      - type: { into: main textarea, text: "and these" }
+      - press: Enter
+      - text: not now
+      - js: document.querySelector("main textarea")?.value === "and these"
+
+  - id: shell-compact-and-aside
+    title: "/compact draws its mark and no message; /btw answers in a card that never enters the conversation"
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "hello" }
+      - press: Enter
+      - text: "echo: hello"
+      - type: { into: main textarea, text: "/compact keep the names" }
+      - press: Enter
+      - see: role=separator[name="Context compacted"]
+      - noText: "/compact keep"
+      - type: { into: main textarea, text: "/btw why is that?" }
+      - press: Enter
+      - see: .develop-aside
+      - js: document.querySelector(".develop-aside-answer")?.textContent.includes("why is that?")
+      - js: "!document.querySelector('.tk-col').textContent.includes('why is that?')"
+      - click: role=button[name="Close the side question"]
+      - gone: .develop-aside
+
+  - id: shell-turn-parts
+    title: The work done after a message stands below it, the same while the turn runs, at its end and after a reload
+    tags: [shell, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:5:500" }
+      - press: Enter
+      - text: "I look at part 2"
+      - type: { into: main textarea, text: "look at the edges too" }
+      - press: Enter
+      - text: "I look at part 4"
+      - js: '(window.kinds = () => [...document.querySelectorAll(".tk-answer > *")].map((e) => ["person", "tk-work", "tk-say"].find((c) => e.classList.contains(c))).filter(Boolean).join(" ")) && kinds() === "tk-work tk-say person tk-work tk-say"'
+      - js: '(sessionStorage.kinds = kinds())'
+      - text: "Closing line 24"
+      - gone: .tk-work.running
+      - js: kinds() === sessionStorage.kinds
+      - reload: true
+      - text: "Closing line 24"
+      - js: '[...document.querySelectorAll(".tk-answer > *")].map((e) => ["person", "tk-work", "tk-say"].find((c) => e.classList.contains(c))).filter(Boolean).join(" ") === sessionStorage.kinds'
+
+  - id: shell-reading-stays
+    title: Scrolled up a little while a turn streams, what is read stays put to the end of the turn and after
+    tags: [shell, phone, chat]
+    timeout: 25000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:1:100" }
+      - press: Enter
+      - text: "Closing line 24"
+      - gone: .tk-work.running
+      - type: { into: main textarea, text: "long:4:400" }
+      - press: Enter
+      - text: "I look at part 1"
+      # Followed until the person moves; the smallest move up lets go.
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); return b.scrollHeight - b.clientHeight - b.scrollTop < 3; })()'
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); b.dispatchEvent(new WheelEvent("wheel", { deltaY: -45 })); b.scrollTop -= 45; return true; })()'
+      - js: '(() => { const top = document.querySelector(".tk-scroll").getBoundingClientRect().top; window.eye = [...document.querySelectorAll(".tk-row li")].find((e) => e.getBoundingClientRect().top > top); window.eyeAt = eye.getBoundingClientRect().top; return true; })()'
+      - js: document.querySelectorAll(".tk-turn").length === 2 && document.querySelectorAll(".tk-turn")[1].innerText.includes("Closing line 24")
+      - gone: .tk-work.running
+      - js: '(window.endedAt ??= Date.now()) && Date.now() - endedAt > 3000'
+      - js: eye.isConnected && Math.abs(eye.getBoundingClientRect().top - eyeAt) < 2
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); return b.scrollHeight - b.clientHeight - b.scrollTop > 400; })()'
+
   - id: shell-start-talk
     title: A first message at the start gets an address of its own and its answer, and stays after a reload
     tags: [shell, smoke]
@@ -390,17 +637,23 @@ cases:
     steps:
       - goto: /
       - gone: .tk-place [aria-label^="Machine"]
-      - click: '.tk-place [aria-label="Project: No project"]'
+      - click: '.tk-place [aria-label^="Project: "]'
       - click: role=menuitem[name="New project…"]
       - type: { into: "#develop-project-name", text: e2e-start-project }
       - text: "Makes the folder"
       - click: role=button[name="Create"]
       - see: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - click: .tk-model button.tk-quiet
+      - click: role=menuitemradio[name^="haiku"]
+      - see: '.tk-model [aria-label="Model: haiku"]'
       - type: { into: main textarea, text: "hello from a project e2e" }
       - press: Enter
       - text: "echo: hello from a project e2e"
       - js: /^#\/talk\/.+/.test(location.hash)
-      - click: role=link[name="New"]
+      - click: role=link[name="New conversation"]
+      - see: '.tk-model [aria-label="Model: haiku"]'
+      - reload: true
+      - see: '.tk-model [aria-label="Model: haiku"]'
       - click: '.tk-place [aria-label="Project: e2e-start-project"]'
       - click: role=menuitem[name="New project…"]
       - type: { into: "#develop-project-name", text: e2e-start-project }
@@ -413,9 +666,9 @@ cases:
       - click: '.tk-place [aria-label="Project: No project"]'
       - click: role=menuitemradio[name^="e2e-start-project"]
       - goto: "/#/?agent=space%2Fengineer"
-      - see: '.tk-who [aria-label="Who answers: Engineer"]'
+      - see: '.tk-who [aria-label="Who answers: App Engineer"]'
       - see: '.tk-place [aria-label="Project: No project"]'
-      - click: role=link[name="New"]
+      - click: role=link[name="New conversation"]
       - see: '.tk-place [aria-label="Project: e2e-start-project"]'
       - api: { path: /api/develop/projects, has: e2e-start-project }
 
@@ -444,12 +697,12 @@ cases:
       - text: "echo: a violet marmot e2e"
 
   - id: shell-all
-    title: All lists the agents, the dashboards and every tool; a tool opens in the shell
+    title: All lists the assistants, the dashboards and every tool; a tool opens in the shell
     tags: [shell]
     steps:
       - goto: /
       - click: role=link[name="All"]
-      - see: role=region[name="Agents"]
+      - see: role=region[name="Assistants"]
       - see: role=region[name="Dashboards"]
       - see: role=region[name="Tools"]
       - click: main a[href="#/tool/shortcuts"]

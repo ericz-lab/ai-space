@@ -7,6 +7,7 @@ import { bearer, tokenEquals } from "../auth/caller.ts";
 import { bridge, wantsWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";
+import type { Readiness } from "../model/readiness.ts";
 import type { PeerModelInfo } from "./client.ts";
 import { json } from "../http.ts";
 
@@ -19,8 +20,10 @@ import { json } from "../http.ts";
  * snapshot that bundles the four lists a hub merges. What changes the peer is
  * what its own panel could change: an uninstall, an app's model override.
  *
- *   GET  /api/peer/snapshot                        { ok, name, id, apps, services, widgets, agents (the space agent too), inventory, asOf }
+ *   GET  /api/peer/snapshot                        { ok, name, id, apps, services, widgets, agents (the space agent too), inventory, readiness, asOf }
  *   GET  /api/peer/apps/:app/icon                  = /api/apps/:app/icon
+ *   POST /api/peer/model/readiness                 look for the agent CLIs and their sign-ins again (model/readiness.ts)
+ *   GET  /api/peer/permissions/resolve?agent&project  the level a conversation begins with here (permissions/api.ts)
  *   GET  /api/peer/model/apps                      = /api/model/apps: every app's model rows and this space's choices ┐ when the
  *   PATCH /api/peer/apps/:app/model                = /api/panel/apps/:app/model {tag?, model}                         ┘ routes are given
  *   GET  /api/peer/tasks                           = /api/tasks: this space's scheduled tasks                        ┐ when the
@@ -45,6 +48,7 @@ import { json } from "../http.ts";
  *                                                  hub reading a peer app's API (an app without a service, or a path outside
  *                                                  /api/, is 404; only GET, so nothing is changed from afar)
  *   POST /api/peer/agents/:app/:agent/chat         = /api/agents/:app/:agent/chat
+ *   POST /api/peer/agents/:app/:agent/warm         = /api/agents/:app/:agent/warm
  *   GET  /api/peer/agents/:app/:agent/sessions[/:sid[/image]]
  *   GET  /api/peer/agents/runs                     = /api/agents/runs
  *   GET  /api/peer/agents/:app/:agent/runs[/:id[/events]]  = /api/agents/:app/:agent/runs…
@@ -126,6 +130,10 @@ export type PeerServeOptions = {
   ledger?: Routes;
   /** The agent CLIs on this machine (model/inventory.ts `peerRow`), whatever this space offers other spaces. */
   inventory?: () => MachineInventory;
+  /** Whether a conversation gets an answer here, for the snapshot, and the route that looks again (model/readiness.ts `createPeerReadinessRoutes`). */
+  readiness?: { here: () => Readiness; routes: Routes };
+  /** The level a conversation begins with here (permissions/api.ts `createPeerPermissionRoutes`). */
+  permissions?: Routes;
   /** The app-model routes for a hub's Models page (model/app-models.ts `createPeerAppModelRoutes`). */
   appModels?: Routes;
   /** The task routes for a hub's Tasks page (scheduler/api.ts `createPeerTaskRoutes`). */
@@ -290,6 +298,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           capabilities: (opts.bus?.capabilities() ?? []).filter((c) => opts.allowApp?.(c.app) !== false),
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),
+          ...(opts.readiness ? { readiness: opts.readiness.here() } : {}),
           asOf: new Date().toISOString(),
         }));
       }),
@@ -433,6 +442,8 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           "/api/peer/tasks/:id/model": { PATCH: guard(sharedTask(mirror(opts.tasks, "/api/peer/tasks/:id/model", "PATCH"))) },
         }
       : {}),
+    ...(opts.readiness ? { "/api/peer/model/readiness": { POST: guard(mirror(opts.readiness.routes, "/api/model/readiness", "POST")) } } : {}),
+    ...(opts.permissions ? { "/api/peer/permissions/resolve": { GET: guard(mirror(opts.permissions, "/api/permissions/resolve", "GET")) } } : {}),
     ...(opts.conversations
       ? {
           "/api/peer/conversations": { GET: guard(async (req, server) => gzipped(req, (await mirror(opts.conversations!, "/api/peer/conversations", "GET")(req, server))!)) },
@@ -447,6 +458,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         }
       : {}),
     "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
+    "/api/peer/agents/:app/:agent/warm": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/warm", "POST")) },
     // A card's state names its agent in the body; an action's token was only ever sent to a chat the guard let through.
     "/api/peer/agents/cards/state": {
       POST: guard(async (req, server) => {

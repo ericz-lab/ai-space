@@ -44,6 +44,9 @@ export type SourceWindow = { id: number; app: string; title: string; width: numb
 /** What a session captures: a display or one window, by the host's ids. */
 export type SourceRef = { display: number; window?: undefined } | { window: number; display?: undefined };
 
+/** One key event of a `keys` message. */
+export type KeyStroke = { code: string; key: string; down: boolean };
+
 /** Viewer → host. */
 export type ViewerMessage =
   | { type: "ack"; num: number; bytes: number }
@@ -51,7 +54,13 @@ export type ViewerMessage =
   | { type: "mode"; mode: "video" | "pictures" }
   | { type: "pointer"; x: number; y: number; buttons: number }
   | { type: "wheel"; dx: number; dy: number }
-  | { type: "key"; code: string; key: string; down: boolean }
+  /**
+   * `repeats`: the viewer sends a held key again and again (a browser does), so the host may let go of a key
+   * it has not heard of for a moment instead of holding it until a late release (docs/desktop.md#keys-on-a-slow-path).
+   */
+  | { type: "key"; code: string; key: string; down: boolean; repeats?: boolean }
+  /** Key events that belong together (a key pressed and let go, a combination), applied at once; only to a host whose `ready` says `keys`. */
+  | { type: "keys"; keys: KeyStroke[] }
   /** Typed on the host as keystrokes (a paste); at most 2000 characters, control characters other than newline and tab dropped. */
   | { type: "text"; text: string }
   /** Lock the host's screen now and end the session. */
@@ -96,7 +105,9 @@ export type HostMessage =
       display?: number;
       window?: number;
       /** The host offers the video a UDP path: the STUN servers to use, from its configuration. */
-      udp?: { iceServers: { urls: string }[] };
+      udp?: { iceServers: { urls: string }[]; /** Input may come on a second data channel, `input` (reliable, ordered). */ input?: boolean };
+      /** The host takes `keys`. */
+      keys?: boolean;
       /** The host can leave the pointer out of the picture and send its shape and position instead (docs/desktop.md#the-cursor). */
       cursor?: boolean;
     }

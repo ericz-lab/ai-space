@@ -9,6 +9,8 @@
  * Pure: no React, no fetch. Every value is read from `unknown` with the guards below, since the
  * events come from outside the page.
  */
+import type { RunSource } from "../../space/agents/run-source.ts";
+import { commandOf } from "./develop-composer-rules.ts";
 import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
@@ -89,6 +91,8 @@ export type DevTurn = {
   cards?: TurnCard[];
   steps: DevStep[];
   end: TurnEnd;
+  /** The context is being compacted now. */
+  compacting?: boolean;
   startedAt?: number;
   endedAt?: number;
   model?: string;
@@ -100,6 +104,8 @@ export type DevTurn = {
   usage?: TurnUsage;
   costUsd?: number;
   error?: string;
+  /** Seen here to its end: its run, and on whose account that ran, where the Space was certain (src/space/agents/run-source.ts). */
+  run?: { id: string; source?: RunSource };
   // Rewind (docs/develop.md#checkpoints-and-rewind)
   /** The id of the person's message that started the turn (Claude Code's record), what a rewind names. */
   uuid?: string;
@@ -184,6 +190,7 @@ export class TurnBuilder {
 
   private finish(turn: DevTurn, end: Exclude<TurnEnd, "running">) {
     turn.end = end;
+    delete turn.compacting;
     const walk = (steps: DevStep[]) => {
       for (const s of steps) {
         if (s.kind === "tool") {
@@ -349,11 +356,17 @@ export class TurnBuilder {
         const model = str(ev.model);
         if (model) this.current(at).model = model;
       }
+      if (sub === "status") {
+        const turn = this.list.at(-1);
+        if (ev.status === "compacting") this.current(at).compacting = true;
+        else if (turn) delete turn.compacting;
+      }
       if (sub === "compact_boundary") {
         const meta = rec(ev.compactMetadata) ?? rec(ev.compact_metadata) ?? {};
         const pre = num(meta.preTokens) ?? num(meta.pre_tokens);
         // Between turns (the last one had answered) it stands on its own; in the middle of work, where it happened.
         const last = this.list.at(-1);
+        if (last) delete last.compacting;
         const answered = last?.steps.at(-1)?.kind === "text" && !hasRunning(last.steps);
         const turn = last && last.end === "running" && !answered ? last : this.start(null, at, `compact:${this.list.length}`);
         turn.steps.push({ kind: "compact", id: `compact:${++this.serial}`, trigger: str(meta.trigger) ?? "auto", ...(pre !== undefined ? { preTokens: pre } : {}) });
@@ -503,7 +516,8 @@ export class LiveTurn {
   private readonly b = new TurnBuilder();
 
   constructor(message: string | null, startedAt?: number) {
-    this.b.start(message?.trim() ? message : null, startedAt, "turn:live");
+    // `/compact` is nothing the person said: the turn is its mark.
+    this.b.start(message?.trim() && !commandOf(message) ? message : null, startedAt, "turn:live");
   }
 
   apply(ev: unknown, at: number): void {
@@ -540,6 +554,8 @@ export function buildLiveTurn(message: string | null, startedAt: number | undefi
 export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefined): DevTurn[] {
   const own = (message ?? "").trim();
   if (!own) return turns;
+  // A compaction has no message to find: a transcript read while it runs may end with its mark.
+  if (commandOf(own)) return turns.at(-1)?.person === null && turns.at(-1)!.steps.every((s) => s.kind === "compact") ? turns.slice(0, -1) : turns;
   const at = turns.findLastIndex((t) => t.person?.includes(own));
   return at >= 0 ? turns.slice(0, at) : turns;
 }
@@ -549,11 +565,11 @@ export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefi
  * runtime keeps no Claude Code transcript: the steps keep their order, a tool's input is the one line
  * the route kept (a command, a path, a query), its output as recorded.
  */
-export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; images?: ChatImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string })[] };
+export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; added?: true; images?: ChatImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string } | { kind: "compact" })[] };
 /**
  * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
  * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
- * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran. With
+ * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran, as was one marked `added` (Claude Code). With
  * `cutAfter` (a pending conversation rewind) the history stops after that turn.
  */
 export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
@@ -565,7 +581,7 @@ export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<
     if (m.role === "user") {
       if (cutAfter && passed && m.turnId !== cutAfter) break;
       if (cutAfter && m.turnId === cutAfter) passed = true;
-      if (m.turnId && m.turnId === turnId) {
+      if (m.added || (m.turnId && m.turnId === turnId)) {
         out.push({ type: "steer", text: m.text });
         continue;
       }
@@ -579,6 +595,7 @@ export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<
     for (const s of steps) {
       if (s.kind === "text") out.push({ type: "assistant", message: { content: [{ type: "text", text: s.text }] } });
       else if (s.kind === "notice") out.push({ type: "notice", text: s.text, detail: s.detail });
+      else if (s.kind === "compact") out.push({ type: "system", subtype: "compact_boundary" });
       else if (delegationStarted(s) !== undefined) out.push({ type: "delegation", id: delegationStarted(s) });
       else {
         const id = `h${++n}`;
