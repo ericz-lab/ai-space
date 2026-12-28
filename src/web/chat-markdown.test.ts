@@ -42,6 +42,22 @@ test("a picture the reply names by its path on the agent's machine is shown thro
   expect(mdHtml(reply)).toContain("![Terrain &amp; map](/home/eric/work/map_v2.png)");
   expect(mdHtml("![x](work/map.png)", { localImage })).toBe("<p>![x](work/map.png)</p>");
 });
+test("a picture on the agent's machine that the reply only links is shown below its name, once", () => {
+  const localImage = (path: string) => `/image?path=${encodeURIComponent(path)}`;
+  const shown = (src: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="" loading="lazy"></a>`;
+  const src = "/image?path=%2FUsers%2Feric%2F.gemini%2Fbrain%2Fpelican_1.jpg";
+  const named = `<a href="${src}" target="_blank" rel="noopener noreferrer">pelican_1.jpg</a>`;
+  // As Antigravity writes it.
+  expect(mdHtml("- 图片文件：[pelican_1.jpg](file:///Users/eric/.gemini/brain/pelican_1.jpg)", { localImage })).toBe(`<ul><li>图片文件：${named}${shown(src)}</li></ul>`);
+  expect(mdHtml("![p](file://localhost/w/a%20b.png)", { localImage })).toContain('<img src="/image?path=%2Fw%2Fa%20b.png" alt="p"');
+  // Named again, or drawn already: a link.
+  expect(mdHtml("[a](/w/a.png)\n\n[again](file:///w/a.png)", { localImage }).match(/<img/g)).toHaveLength(1);
+  expect(mdHtml("[a](/w/a.png)\n\n![a](/w/a.png)", { localImage }).match(/<img/g)).toHaveLength(1);
+  expect(mdHtml("| a |\n| --- |\n| [a](/w/a.png) |", { localImage })).not.toContain("<img");
+  // Any other file by its name, another host's not at all.
+  expect(mdHtml("[notes](file:///w/notes.md)", { localImage })).toBe('<p><span class="md-file" title="/w/notes.md">notes</span></p>');
+  expect(mdHtml("[a](file://host/w/a.png)", { localImage })).toBe("<p>[a](file://host/w/a.png)</p>");
+});
 test("a file the reply links to is shown by its name, and is a button where it can be opened", () => {
   expect(mdHtml("[中文 README](/Users/eric/ai-space/README.zh-CN.md)")).toBe('<p><span class="md-file" title="/Users/eric/ai-space/README.zh-CN.md">中文 README</span></p>');
   expect(mdHtml("[a](</Users/eric/My Files/a.md>)")).toBe('<p><span class="md-file" title="/Users/eric/My Files/a.md">a</span></p>');

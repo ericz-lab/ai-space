@@ -26,9 +26,9 @@ export function replyImageType(path: string): string | null {
   return ext ? (REPLY_IMAGE_TYPES[ext] ?? null) : null;
 }
 
-/** Whether `text` (a reply, or a run's raw JSON event line) names `path`. */
+/** Whether `text` (a reply, or a run's raw JSON event line) names `path`, as it is or as a `file:` address spells it. */
 export function namesPath(text: string, path: string): boolean {
-  return text.includes(path) || text.includes(JSON.stringify(path).slice(1, -1));
+  return text.includes(path) || text.includes(JSON.stringify(path).slice(1, -1)) || text.includes(`file://${encodeURI(path)}`);
 }
 
 /** The picture at `path` as a response, or the error the route answers. */

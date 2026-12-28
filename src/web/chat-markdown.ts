@@ -21,21 +21,34 @@ export function fileTarget(raw: string): { path: string; line?: number } | null 
   return line ? { path, line } : { path };
 }
 
+/** The path a `file:` address names on the agent's machine; anything else as it is. */
+export function filePath(raw: string): string {
+  const path = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(raw)?.[1];
+  if (path === undefined) return raw;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 const IMAGE_PATH = /^\/[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-function inline(source: string, opts: MdOptions = {}): string {
+/** `drawn` holds the pictures the reply shows; without it, as in a table, a linked picture stays a link. */
+function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): string {
   const slots: string[] = [];
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
   const link = (url: string, label: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   /** A picture's address: an http(s) URL as written, a path on the agent's machine through `localImage`. */
   const imageSrc = (raw: string): string | null => {
     if (/^https?:\/\//i.test(raw)) return raw;
-    const path = unescape(raw);
+    const path = filePath(unescape(raw));
     const local = IMAGE_PATH.test(path) ? opts.localImage?.(path) : null;
     return local ? escape(local) : null;
   };
+  const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
   return restore(escape(source)
@@ -43,15 +56,21 @@ function inline(source: string, opts: MdOptions = {}): string {
     .replace(/\\([\\`*{}_\[\]()#+.!|>-])/g, (_, c: string) => stash(c))
     .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt: string, raw: string) => {
       const src = imageSrc(raw);
-      return src ? stash(`<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`) : whole;
+      return src ? stash(picture(src, alt)) : whole;
     })
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, label: string, url: string) => stash(link(url, label)))
     // A file, by its name: the path is its title. In angle brackets the path may hold spaces.
+    // A picture on the agent's machine is shown below its name: some agents only link what they drew.
     .replace(/(?<!!)\[([^\]]+)\]\((?:&lt;((?:(?!&gt;)[^)])+)&gt;|([^)\s]+))\)/g, (whole, label: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = spaced ?? bare!;
-      const src = raw.startsWith("/") ? imageSrc(raw) : null;
-      if (src) return stash(link(src, label));
-      const file = fileTarget(unescape(raw));
+      const named = filePath(unescape(raw));
+      const src = named.startsWith("/") ? imageSrc(raw) : null;
+      if (src) {
+        const draw = drawn && !drawn.has(named);
+        drawn?.add(named);
+        return stash(draw ? `${link(src, label)}${picture(src, "")}` : link(src, label));
+      }
+      const file = fileTarget(named);
       if (!file) return whole;
       const path = escape(file.path);
       if (!opts.opensFile?.(file.path)) return stash(`<span class="md-file" title="${path}">${label}</span>`);
@@ -72,6 +91,7 @@ const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 /** Small streaming-friendly renderer, shared by final replies and individual work messages. */
 export function mdHtml(source: string, opts: MdOptions = {}): string {
   const lines = source.split("\n");
+  const drawn = new Set(Array.from(source.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g), (m) => filePath(m[1]!)));
   let out = "";
   const lists: { indent: number; tag: "ol" | "ul" }[] = [];
   const closeList = () => { const list = lists.pop()!; out += `</li></${list.tag}>`; };
@@ -124,14 +144,14 @@ export function mdHtml(source: string, opts: MdOptions = {}): string {
         out += `<${tag}${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
         lists.push({ indent, tag });
       }
-      out += inline(item[3]!, opts);
+      out += inline(item[3]!, opts, drawn);
       continue;
     }
     closeLists();
     const heading = /^(#{1,6})\s+(.+)$/.exec(t);
-    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!, opts)}</h${heading[1]!.length}>`;
-    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2), opts)}</blockquote>`;
-    else out += `<p>${inline(t, opts)}</p>`;
+    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
+    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2), opts, drawn)}</blockquote>`;
+    else out += `<p>${inline(t, opts, drawn)}</p>`;
   }
   closeLists();
   return out;

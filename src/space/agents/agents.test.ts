@@ -188,16 +188,18 @@ describe("agents api", () => {
   test("a picture the agent's reply named is served through its conversation, and no other file", async () => {
     const sid = "cafe0003-0000-4000-8000-000000000000";
     const picture = join(home, "work", "map 1.png");
+    const linked = join(home, "work", "map 2.png");
     const unnamed = join(home, "work", "secret.png");
     await mkdir(join(home, "work"), { recursive: true });
     await writeFile(picture, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    await writeFile(linked, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     await writeFile(unnamed, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     await writeFile(join(home, "work", "notes.txt"), "text");
     const file = claudeTranscriptPath(appDir, sid, home);
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, [
       JSON.stringify({ type: "user", message: { content: `show ${unnamed}` } }),
-      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `Here it is:\n\n![map](${picture})\n\nnotes in ${join(home, "work", "notes.txt")}` }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `Here it is:\n\n![map](${picture})\n\n[map 2](file://${encodeURI(linked)})\n\nnotes in ${join(home, "work", "notes.txt")}` }] } }),
     ].join("\n"));
     const image = (sessionId: string, path: string) => fetch(`${base}/api/agents/notes/librarian/sessions/${sessionId}/image?path=${encodeURIComponent(path)}`);
     const ok = await image(sid, picture);
@@ -205,6 +207,7 @@ describe("agents api", () => {
     expect(ok.headers.get("content-type")).toBe("image/png");
     expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
     expect(new Uint8Array(await ok.arrayBuffer())).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    expect((await image(sid, linked)).status).toBe(200);
     // Only what the agent named: not what the person typed, not another conversation's, not a non-picture.
     expect((await image(sid, unnamed)).status).toBe(404);
     expect((await image("cafe0002-0000-4000-8000-000000000000", picture)).status).toBe(404);
