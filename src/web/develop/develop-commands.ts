@@ -1,4 +1,5 @@
 import type { ProjectSkill } from "../../space/develop/commands.ts";
+import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { RuntimeCommand } from "./develop-composer-rules.ts";
 
 /**
@@ -8,13 +9,12 @@ import type { RuntimeCommand } from "./develop-composer-rules.ts";
  * runtime did not name. Pure: tested in develop-commands.test.ts.
  */
 
-/** The page's own commands: each acts at once. */
-export type PageCommand = "new" | "fork" | "compact" | "clear-queue" | "stop" | "model" | "effort" | "permission" | "plan";
-export const PAGE_COMMANDS: PageCommand[] = ["new", "fork", "compact", "clear-queue", "stop", "model", "effort", "permission", "plan"];
+/** The page's own commands: each acts at once, but `btw`, which waits for its question. */
+export type PageCommand = "new" | "fork" | "btw" | "compact" | "clear-queue" | "stop" | "model" | "effort" | "permission" | "plan";
+export const PAGE_COMMANDS: PageCommand[] = ["new", "fork", "btw", "compact", "clear-queue", "stop", "model", "effort", "permission", "plan"];
 
 /** Why a page command cannot act now: a message key's tail (`develop.cmd.why.<reason>`). */
-export type Reason = "running" | "noFork" | "noPlan" | "noCompact";
-
+export type Reason = "running" | "noFork" | "noPlan" | "noCompact" | "noAside" | "notBegun";
 
 export type CommandItem =
   | { kind: "page"; name: PageCommand; why?: Reason }
@@ -26,31 +26,47 @@ export type PageState = {
   running: boolean;
   queued: number;
   /** The runtime's chat features (`chatFeatures`); undefined when not known yet. */
-  features?: { plan: boolean; effort: boolean; steer: boolean; fork: boolean };
+  features?: Partial<ChatFeatures>;
+  /** The conversation has something in it. */
+  begun: boolean;
   /** The shell can start a new session, fork this one. */
   canNew: boolean;
   canFork: boolean;
+  /** The page can show a side question's answer. */
+  canAside?: boolean;
   /** The runtime reported these (null: nothing reported yet). */
   runtime: RuntimeCommand[] | null;
 };
 
+/** Whether the runtime compacts on request: its features say so, or (a Space too old to tell) it reported the command. */
+const compacts = (s: PageState) => s.features?.compact ?? s.runtime?.some((c) => c.name === "compact") ?? false;
+
+/** Why a page command cannot act now; undefined when it can. */
+export function whyNot(s: PageState, name: PageCommand): Reason | undefined {
+  if (name === "fork") return s.features?.fork === false ? "noFork" : s.running ? "running" : undefined;
+  if (name === "plan") return s.features?.plan === false ? "noPlan" : undefined;
+  if (name === "compact") return !compacts(s) ? "noCompact" : !s.begun ? "notBegun" : undefined;
+  if (name === "btw") return !s.features?.aside ? "noAside" : !s.begun ? "notBegun" : undefined;
+  return undefined;
+}
+
 /** The page commands shown now, each with why it cannot act when it cannot. */
 export function pageCommands(s: PageState): CommandItem[] {
-  const out: CommandItem[] = [];
-  const has = (name: string) => s.runtime?.some((c) => c.name === name) ?? false;
-  for (const name of PAGE_COMMANDS) {
-    if (name === "new" && !s.canNew) continue;
-    if (name === "fork" && !s.canFork) continue;
-    if (name === "clear-queue" && !s.queued) continue;
-    if (name === "stop" && !s.running) continue;
-    if (name === "effort" && s.features && !s.features.effort) continue;
-    // Compact is the runtime's own command: offered only where the runtime named one.
-    if (name === "compact" && !has("compact")) continue;
-    const why: Reason | undefined =
-      name === "fork" && s.features && !s.features.fork ? "noFork" : name === "plan" && s.features && !s.features.plan ? "noPlan" : (name === "compact" || name === "fork") && s.running ? "running" : undefined;
-    out.push({ kind: "page", name, ...(why ? { why } : {}) });
-  }
-  return out;
+  const hidden = (name: PageCommand): boolean => {
+    if (name === "new") return !s.canNew;
+    if (name === "fork") return !s.canFork;
+    if (name === "clear-queue") return !s.queued;
+    if (name === "stop") return !s.running;
+    if (name === "effort") return s.features?.effort === false;
+    // Offered only where the runtime can; typed all the same, the box says why not.
+    if (name === "compact") return !compacts(s);
+    if (name === "btw") return !s.features?.aside || !s.canAside;
+    return false;
+  };
+  return PAGE_COMMANDS.filter((name) => !hidden(name)).map((name) => {
+    const why = whyNot(s, name);
+    return { kind: "page", name, ...(why ? { why } : {}) };
+  });
 }
 
 /**

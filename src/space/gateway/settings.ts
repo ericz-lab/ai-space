@@ -15,7 +15,7 @@ import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, G
 import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
-import { VENDORS, customList, fetchModelList, presetList, redact, testProvider } from "./vendors.ts";
+import { VENDORS, customList, fetchModelList, presetList, redact, testProvider, testVerdict } from "./vendors.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
@@ -239,6 +239,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
           disabled: Boolean(p.disabled),
           ...(config!.off[p.name] ? { off: config!.off[p.name] } : {}),
           ...(l?.resting ? { resting: l.resting } : {}),
+          ...(l?.refused ? { refused: l.refused, refusedAt: l.refusedAt } : {}),
           models: p.models,
           // What each listed model is for, and whether the file says so or a documented rule does.
           kinds: Object.fromEntries(p.models.map((m) => [m, kindOf(p, m)])),
@@ -493,6 +494,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const key = p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
     const model = (typeof body.model === "string" && GATEWAY_MODEL_PATTERN.test(body.model) ? body.model : undefined) ?? p.models[0];
     const results = await testProvider(p, key, model, doFetch);
+    for (const r of results) o.gateway.keySaid(name, testVerdict(r), r.base, key);
     return json({ ok: true, provider: name, results: results.map((r) => ({ ...r, ...(r.error ? { error: redact(r.error, key) } : {}) })) });
   }
 

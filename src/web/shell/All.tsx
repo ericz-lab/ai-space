@@ -1,5 +1,6 @@
 /** All (docs/unified-shell.md): every app, agent, dashboard and tool on one page under one search field, each to open, pin or, for an app, uninstall. */
 import { useState } from "react";
+import { DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT } from "../../space/agents/builtin.ts";
 import { CatalogWelcome } from "../AppCatalog.tsx";
 import { SearchField } from "../Controls.tsx";
 import { Glyph } from "../Glyph.tsx";
@@ -19,6 +20,14 @@ const SECTIONS = [
   { kind: "tool", label: "shell.tools" },
 ] as const satisfies { kind: EntryKind; label: string; add?: string }[];
 
+/**
+ * The built-in agents that others call when their work comes up, so nobody has to choose or set them up: a
+ * list with what each does, under the assistants a person talks to. The first two can be worth a line in the rail.
+ */
+const HELPERS: readonly string[] = [DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT];
+const FOR_RAIL: readonly string[] = [DIRECTOR_AGENT, ENGINEER_AGENT];
+const isHelper = (e: Entry) => e.kind === "agent" && HELPERS.includes(e.id);
+
 export default function All({ entries, badges, onOpen, onPin, entryMenu, openMenu, onNewApp, onNewDashboard, initialQuery = "" }: {
   entries: Entry[];
   badges: Record<string, number>;
@@ -36,7 +45,8 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
   const [q, setQ] = useState(initialQuery);
   // The Inbox and Settings stand at the rail's foot on every page.
   const shown = entries.filter((e) => e.id !== "inbox" && e.id !== "settings" && (!q.trim() || entryMatches(q, e)));
-  const first = SECTIONS.flatMap((s) => shown.filter((e) => e.kind === s.kind))[0];
+  const helpers = HELPERS.flatMap((id) => shown.filter((e) => isHelper(e) && e.id === id));
+  const first = SECTIONS.flatMap((s) => shown.filter((e) => e.kind === s.kind && !isHelper(e)).concat(s.kind === "agent" ? helpers : []))[0];
   return (
     <div className="sh-all">
       <header className="sh-head">
@@ -48,16 +58,17 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
       <div className="sh-all-body">
         {!q.trim() && loaded && !entries.some((e) => e.kind === "app") && <CatalogWelcome onOpen={() => go({ at: "tool", name: "store" })} />}
         {SECTIONS.map((s) => {
-          const list = shown.filter((e) => e.kind === s.kind);
+          const list = shown.filter((e) => e.kind === s.kind && !isHelper(e));
+          const behind = s.kind === "agent" ? helpers : [];
           const add = "add" in s && !q.trim() ? s.add : null;
-          if (!list.length && !add) return null;
+          if (!list.length && !behind.length && !add) return null;
           return (
             <section key={s.kind} className="sh-group" aria-label={t(s.label)}>
               <h2>
                 {t(s.label)}
-                {list.length > 0 && <small>{list.length}</small>}
+                {list.length + behind.length > 0 && <small>{list.length + behind.length}</small>}
               </h2>
-              <ul className={`sh-grid ${s.kind}`}>
+              {(list.length > 0 || add) && <ul className={`sh-grid ${s.kind}`}>
                 {add && (
                   <li className="sh-tile">
                     <button type="button" className="sh-tile-main" onClick={s.kind === "app" ? onNewApp : onNewDashboard}>
@@ -71,7 +82,17 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
                 {list.map((e) => (
                   <Tile key={e.ref} entry={e} badge={badges[e.ref] ?? 0} pinned={rail.includes(e.ref)} onOpen={() => onOpen(e)} onPin={() => onPin(e)} onMenu={(at) => openMenu(at, e.title, entryMenu(e))} />
                 ))}
-              </ul>
+              </ul>}
+              {behind.length > 0 && (
+                <>
+                  <p className="sh-helpers-say" id="sh-helpers">{t("shell.helpers")}</p>
+                  <ul className="sh-helpers" aria-labelledby="sh-helpers">
+                    {behind.map((e) => (
+                      <Helper key={e.ref} entry={e} badge={badges[e.ref] ?? 0} pinned={rail.includes(e.ref)} onOpen={() => onOpen(e)} onPin={() => onPin(e)} onMenu={(at) => openMenu(at, e.title, entryMenu(e))} />
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
           );
         })}
@@ -84,7 +105,32 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
 /** Where a keyboard is likely; a touch screen would raise its own. */
 const matchMediaFine = () => typeof matchMedia === "function" && matchMedia("(hover: hover)").matches;
 
-function Tile({ entry: e, badge, pinned, onOpen, onPin, onMenu }: { entry: Entry; badge: number; pinned: boolean; onOpen: () => void; onPin: () => void; onMenu: (at: { clientX: number; clientY: number; currentTarget: EventTarget | null }) => void }) {
+type ItemProps = { entry: Entry; badge: number; pinned: boolean; onOpen: () => void; onPin: () => void; onMenu: (at: { clientX: number; clientY: number; currentTarget: EventTarget | null }) => void };
+
+function Helper({ entry: e, badge, pinned, onOpen, onPin, onMenu }: ItemProps) {
+  const { t } = useLang();
+  const hold = useHold(onMenu);
+  const pin = t(pinned ? "shell.fromRail" : "shell.toRail");
+  return (
+    <li className={`sh-helper${e.stale ? " offline" : ""}`} {...hold}>
+      <a className="sh-helper-main" href={routeHash(e.route)} draggable={false} onClick={(ev) => plainClick(ev, onOpen)}>
+        <EntryIcon entry={e} />
+        <span className="sh-helper-text">
+          <b>{e.title}</b>
+          {e.about && <span>{e.about}</span>}
+        </span>
+        {badge > 0 && <b className="sh-count">{badge}</b>}
+      </a>
+      {(pinned || FOR_RAIL.includes(e.id)) && (
+        <button type="button" className="btn2" aria-label={`${pin}: ${e.title}`} onClick={onPin}>
+          {pin}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function Tile({ entry: e, badge, pinned, onOpen, onPin, onMenu }: ItemProps) {
   const { t } = useLang();
   const hold = useHold(onMenu);
   const pin = t(pinned ? "shell.unpin" : "shell.pin");

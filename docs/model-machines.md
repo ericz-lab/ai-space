@@ -164,7 +164,7 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
 
 - **reachable**: false when ssh to a `machines:` login (or a runtime's own ssh host) fails; installed and signed in are then unknown.
 - **installed**: the CLI is found on the `PATH` the service actually runs with, not the operator's login shell. Over ssh, on that machine's login `PATH`, as the adapters run it.
-- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), `agy models` for Antigravity CLI (local-only, chat and agent runs only), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set.
+- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), `agy models` for Antigravity CLI (local-only, chat and agent runs only), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set. "Not signed in" is only said when it is certain: Claude Code and Codex also answer through an address, a key, a key helper or a cloud account of their own (`ANTHROPIC_BASE_URL` with `ANTHROPIC_AUTH_TOKEN`, `apiKeyHelper`, Bedrock or Vertex; a `model_provider` in Codex's `config.toml`, `CODEX_API_KEY`), and still say they are not signed in. Where the environment, their settings or a script in their place has such a setting, or a settings file cannot be read, signed in is unknown (`src/space/runtimes/own-access.ts`). Only whether it is there is looked at, on an ssh login too; no value leaves that check. The same holds after it has answered: a call or a conversation's turn that succeeds while no probe calls the CLI signed in shows that it answers (kept over a restart for eight days), until a refused sign-in or a probe that finds it signed in. A conversation's turn is told to the table like a call's outcome, and a refused sign-in in one has every CLI probed again. Project settings (`.claude/settings.json` in a folder) are not looked at.
 - **limited until**, with its cause: a failed call is sorted into one of six causes by its message (`src/space/model/failure.ts`), and four of them rest the cell:
 
   | cause | read from | rest |
@@ -198,6 +198,27 @@ The status table covers configured runtimes; the inventory answers "which agent 
 Settings → Models shows the inventory as a table (machine × CLI): version, signed in or not, the runtime that uses it, and the add button on this machine's row. Under it, a line names the runtimes whose tiers come from a model gateway and opens Settings → Model gateway, where the built-in model gateway is configured ([model-gateway.md](model-gateway.md#settings)).
 
 **Choices follow the probes.** Every model picker (the chat's runtime menu, an agent's model, a task's model, the default model, each app's model) gets its options from the server, which leaves out a runtime whose CLI is not installed on its machine or whose machine cannot be reached, and marks one that is not signed in, or that sits on a peer that does not answer, with `unavailable` (`signed-out`, `offline`): shown greyed, not pickable. A cell never probed yet counts as available, so the choices are never empty while the first probe runs. A peer's own runtimes are filtered by the peer, from its own probes. A saved choice that is no longer offered is not rewritten: the picker keeps it selected and marks it, and a call on it fails as before, in the ledger.
+
+## Readiness
+
+Whether a conversation can get an answer on a machine, in one word (`src/space/model/readiness.ts`). The start page reads it before the first message, so that a person who has no AI yet is told so and shown the way instead of a failed run ([unified-shell.md](unified-shell.md#as-built-the-start)). It adds no probe of its own: it reads the status table, the inventory and the model gateway.
+
+- `GET /api/model/readiness`: `{ name, machines: [{ machine, state, canSend, clis: [{ cli, kind, installed?, signedIn?, configured }], refused: [{ provider, vendor }], limited? }] }`, this space first with `machine: ""`; `name` is this space's own.
+- `POST /api/model/readiness {machine?}` (operator): look again now and answer as `GET`. Here that probes every runtime and CLI and tries the refused gateway keys once more; for a peer it asks the peer to do the same (`POST /api/peer/model/readiness`, scope `agents`) and reads its snapshot. An older peer has no such route; its snapshot is read again all the same.
+
+The first line that fits is the state:
+
+| State | When | A message may go |
+| --- | --- | --- |
+| `ready` | a chat runtime is installed and signed in, or the gateway has a model and Claude Code is there to run it, signed in or not | yes |
+| `unknown` | not probed yet, a probe that ran out of time, a CLI that may answer without its own sign-in, a peer that does not answer or is too old to tell | yes |
+| `limited` | what could answer rests after a credit, quota, rate or transport failure; `limited` says which, why and until when | yes, it may be back sooner |
+| `key-refused` | nothing is left but gateway providers that refused their key (`refused`) | no |
+| `needs-claude` | the gateway has models, and Claude Code is not installed | no |
+| `signed-out` | a CLI is installed, and none is signed in and used by a runtime | no |
+| `none` | no CLI and no gateway model | no |
+
+`canSend` is false only where it is certain that nothing answers: what is not known never holds a person up. The route does not refuse a run; the page holds the message. A peer sends its own answer in its snapshot (`readiness`); for an older one it is worked out from the choices and the inventory the snapshot has, and since that is no more than a guess, `canSend` is then always true.
 
 ## Fallback
 

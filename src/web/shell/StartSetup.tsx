@@ -1,0 +1,105 @@
+import { useState } from "react";
+import type { Readiness } from "../../space/model/readiness.ts";
+import { CopyButton } from "../develop/transcript/Markdown.tsx";
+import { untilTime } from "../format.ts";
+import { restKind } from "../GatewaySettings.tsx";
+import { Glyph } from "../Glyph.tsx";
+import { useLang } from "../i18n.ts";
+import { VendorMark } from "../VendorMark.tsx";
+import { useShell } from "./context.ts";
+import { type ReadinessNow, type SetupRow, setupRows, setupWords } from "./readiness.ts";
+
+/**
+ * On the start page while nothing on its machine can answer: what is missing, in the place of the page's
+ * question, and the ways to change it, over the box (docs/unified-shell.md#as-built-the-start). The box
+ * keeps what is written; only sending waits.
+ */
+export default function StartSetup({ now, ready, there, name, open, onOpen, refused, anyway, onAnyway, heading }: {
+  now: Readiness;
+  ready: ReadinessNow;
+  /** The conversation runs on another computer than the one in front of the person. */
+  there: boolean;
+  /** That computer's name. */
+  name: string;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  /** A message was just held after another look. */
+  refused: boolean;
+  /** The person had messages sent all the same: what this machine says of itself may be wrong. */
+  anyway: boolean;
+  onAnyway: () => void;
+  /** The page's own heading, kept while the card is put away; none beside an app. */
+  heading: string | null;
+}) {
+  const { t } = useLang();
+  const shell = useShell();
+  const [others, setOthers] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  if (anyway)
+    return (
+      <>
+        {heading !== null && <h1>{heading}</h1>}
+        <p className="tk-setup-line" role="status">{t("talk.setup.anywayOn")}</p>
+      </>
+    );
+  if (!open)
+    return (
+      <>
+        {heading !== null && <h1>{heading}</h1>}
+        <p className="tk-setup-line">{t("talk.setup.line")} <button type="button" className="tk-link" onClick={() => onOpen(true)}>{t("talk.setup.now")}</button></p>
+      </>
+    );
+  const words = setupWords(now, there);
+  const vars = { name, vendor: now.refused.map((p) => p.vendor).join(", ") };
+  const peer = now.machine !== "";
+  const check = () => void ready.recheck().then(() => setAsked(true));
+  const act = (row: SetupRow, first: boolean) => {
+    const { act } = row;
+    if (!act) return null;
+    const cls = `tk-pill${first ? " ink" : ""}`;
+    if (act.kind === "page") return <a className={cls} href={act.href} target="_blank" rel="noreferrer">{t(act.label)}</a>;
+    // A peer's settings are on the peer.
+    if (act.kind === "settings" && peer) return null;
+    const label = act.kind === "command" ? t(act.label, { name: act.name }) : t(act.label);
+    if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
+    return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
+  };
+  const says = (row: SetupRow) => (row.act?.kind === "settings" && peer ? t(row.act.section === "gateway" ? "talk.setup.keyThere" : "talk.setup.useThere", vars) : t(row.says));
+  return (
+    <section className="tk-setup" aria-labelledby="tk-setup-title">
+      <h1 id="tk-setup-title">{t(words.title, vars)}</h1>
+      <p className="tk-from">{t(words.says, vars)}</p>
+      <ul className="tk-setup-card">
+        {setupRows(now, others).map((row, i) => (
+          <li key={row.key}>
+            <span className="tk-setup-mark" aria-hidden="true">{row.mark ? <VendorMark preset={row.mark} size={18} /> : <Glyph name={row.act?.kind === "others" ? "more" : "key"} size={16} />}</span>
+            <div className="tk-setup-words"><strong>{row.name ?? (row.title && t(row.title))}</strong><small>{says(row)}</small></div>
+            {act(row, i === 0)}
+            {row.act?.kind === "command" && shown === row.key && (
+              <div className="tk-setup-run">
+                <small>{t(there ? "talk.setup.runThere" : "talk.setup.run", vars)}</small>
+                <div><code>{row.act.command}</code><CopyButton text={row.act.command} label={t("talk.setup.copy")} /></div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="tk-setup-foot">
+        <button type="button" className="tk-link" disabled={ready.checking} onClick={check}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
+        <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
+      </p>
+      {(asked || refused) && !ready.checking && (
+        <p className="tk-setup-line" role="status">
+          {ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)} <button type="button" className="tk-link" onClick={onAnyway}>{t("talk.setup.anyway")}</button>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** What could answer rests after a limit: said, and never in the way. */
+export function StartLimited({ limited }: { limited: NonNullable<Readiness["limited"]> }) {
+  const { t, lang } = useLang();
+  return <p className="tk-setup-line">{t("talk.setup.limited", { name: limited.name, kind: restKind(limited.kind ?? "", t), time: untilTime(limited.until, lang) })}</p>;
+}

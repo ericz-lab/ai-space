@@ -68,6 +68,7 @@ export class Connections {
     addMissingColumns(db, "package_connections", { scopes: "TEXT NOT NULL DEFAULT '[]'", fullTrust: "INTEGER NOT NULL DEFAULT 0", alias: "TEXT", remoteName: "TEXT", headersEnv: "TEXT", fallback: "TEXT" });
     // Added with counterparts (docs/cross-machine.md#apps-that-find-themselves): off for every connection from before.
     addMissingColumns(db, "package_connections", { sameApp: "INTEGER NOT NULL DEFAULT 0" });
+    addMissingColumns(db, "package_connections", { remotePeer: "TEXT" });
   }
 
   list(): Connection[] { return (this.db.query("SELECT * FROM package_connections ORDER BY id").all() as Row[]).map(view); }
@@ -151,6 +152,17 @@ export class Connections {
     if (!c || c.remoteName === next || next === null) return;
     this.db.query("UPDATE package_connections SET remoteName=? WHERE id=?").run(next, id);
     this.changed(id, { kind: "label" });
+  }
+
+  /**
+   * What the other Space's last catalogue let this one do through its `/api/peer/*`, as JSON; kept so a machine that
+   * is asleep when this Space starts is still a peer here. That Space checks its own grants on every call.
+   */
+  remotePeer(id: string): string | null {
+    return (this.db.query("SELECT remotePeer FROM package_connections WHERE id=?").get(id) as { remotePeer: string | null } | null)?.remotePeer ?? null;
+  }
+  setRemotePeer(id: string, grant: string): void {
+    this.db.query("UPDATE package_connections SET remotePeer=?1 WHERE id=?2 AND remotePeer IS NOT ?1").run(grant, id);
   }
 
   rotate(id: string): string {

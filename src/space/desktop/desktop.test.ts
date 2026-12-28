@@ -1342,6 +1342,7 @@ describe("through a hub", () => {
     "/api/agents/:app/:agent/avatar": { GET: gone },
     "/api/widgets/:app/:name/embed": { GET: gone },
     "/api/agents/:app/:agent/chat": { POST: gone },
+    "/api/agents/:app/:agent/warm": { POST: gone },
     "/api/agents/:app/:agent/sessions": { GET: gone },
     "/api/agents/:app/:agent/sessions/:sid": { GET: gone },
     "/api/agents/:app/:agent/sessions/:sid/image": { GET: gone },

@@ -13,6 +13,7 @@ import { activePrices, setActivePrices } from "./space/prices/index.ts";
 import { availabilityOf, probeRuntime } from "./space/model/health.ts";
 import { ModelGateway, PriceBook, createGatewayRoutes, gatewayBase, loadGateway } from "./space/gateway/index.ts";
 import { createInventoryRoutes, machineRow, peerRow } from "./space/model/inventory.ts";
+import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
@@ -383,7 +384,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const uptime = new UptimeStore(store.db);
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
-  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: usage.runEnded });
+  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)) });
+  /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
+  const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
+    // A refused sign-in: what the probe said an hour ago may not hold.
+    if (runtimes.spec(run.runtime) && runtimeHealth.noteTurn(run)?.kind === "auth") probeRuntimes();
+  };
+  // What answered before is known at boot too, unless its sign-in was refused since.
+  runtimeHealth.seed(new Map([...agentRuns.lastOk()].filter(([key]) => runtimes.spec(key.slice(1)))));
+  runtimeHealth.seedRefusals([...modelStore.limitFailures(Date.now() - 8 * 86400_000), ...agentRuns.failures()]);
   const health = new HealthProbe();
   const widgets = new WidgetFeed(registry, { appFetch: (app, path, init) => packageGateway.request(app, path, init) });
   const { peers: peerConfigs, errors: peerErrors } = loadPeers(env);
@@ -463,6 +472,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
+  // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
+  const readiness = {
+    here: () => readinessHere({ health: runtimeHealth, runtimes, resting: (provider) => modelGateway.restOf(provider) }),
+    recheck: () => Promise.all([probeAll(), modelGateway.retryRefused()]).then(() => undefined),
+  };
   const remote = { name: config.name, capabilities: () => peers.capabilities(), providerOf: (app: string, cap?: string) => peers.providerOf(app, cap), get: (name: string) => peers.get(name) };
   // The gateway's calls follow its prices (docs/model-gateway.md#prices): costed again at boot and after any price changes.
   const speechStore = new SpeechStore(config.dbPath);
@@ -823,6 +837,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   let develop: DevelopService | undefined;
   const developTurns = {
     turn: (id: number) => (develop ? develop.turn(id) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
+    place: (at: { session: number } | { project: number }) => (develop ? develop.place(at) : Promise.resolve({ ok: false as const, status: 503, error: "the Develop page is starting" })),
     started: (id: number, run: { id: string; message: string; runtime: string }) => develop?.started(id, run),
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
@@ -1127,6 +1142,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    spaceId: packageStore.spaceId,
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
@@ -1246,7 +1262,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1301,6 +1317,26 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         home: ws.home,
         token: config.apiToken,
         env,
+      })],
+      ["owner", createReadinessRoutes({
+        name: config.name,
+        ...readiness,
+        peers: () => {
+          const agents = peers.agents(new Set());
+          return peers.names().map((name) => {
+            const p = peers.get(name);
+            return { machine: name, stale: p?.health() !== "ok", readiness: p?.snapshot?.readiness, inventory: p?.snapshot?.inventory, assistant: agents.find((a) => a.peer === name && a.app === SPACE_APP && a.name === "assistant") };
+          });
+        },
+        recheckPeer: async (machine) => {
+          const p = peers.get(machine);
+          if (!p) return false;
+          // An older peer has no such route: its snapshot is read again all the same.
+          await p.request("/api/peer/model/readiness", { method: "POST", signal: AbortSignal.timeout(30_000) }).then((r) => r.body?.cancel(), () => {});
+          await p.refresh();
+          return true;
+        },
+        token: config.apiToken,
       })],
       // Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway from the browser, operator only.
       ["owner", createGatewaySettingsRoutes({

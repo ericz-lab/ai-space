@@ -25,6 +25,8 @@ export type Entry = {
   kind: EntryKind;
   id: string;
   title: string;
+  /** What an agent does, in a line. */
+  about?: string;
   /** Its names in every language and its id, and all a search reads (shortcuts/ranking.ts). */
   names: string[];
   text: string;
@@ -56,8 +58,8 @@ export const listedAgents = (agents: AgentInfo[], apps: AppInfo[]): AgentGroup[]
 export const appEntry = (a: AppInfo, lang: Lang): Entry => ({ ref: `app:${a.id}`, kind: "app", id: a.id, title: localized(lang, a).title, ...said(a, a.id), route: { at: "app", id: a.id }, ...on(a), icon: a.icon, fallback: a.title.slice(0, 1) });
 
 function agentEntry(g: AgentGroup, lang: Lang): Entry {
-  const a = g.primary, open = preferredMachine(g);
-  return { ref: `agent:${a.id}`, kind: "agent", id: a.id, title: localized(lang, a).title, ...said(a, a.id), route: { at: "start", agent: groupKeyOf(open), ...(open.peer ? { machine: open.peer } : {}) }, ...on(a), icon: a.avatar, fallback: a.title.slice(0, 1) };
+  const a = g.primary, open = preferredMachine(g), { title, description } = localized(lang, a);
+  return { ref: `agent:${a.id}`, kind: "agent", id: a.id, title, ...(description ? { about: description } : {}), ...said(a, a.id), route: { at: "start", agent: groupKeyOf(open), ...(open.peer ? { machine: open.peer } : {}) }, ...on(a), icon: a.avatar, fallback: a.title.slice(0, 1) };
 }
 
 const dashboardEntry = (d: DashboardView, lang: Lang): Entry => ({ ref: `dashboard:${d.id}`, kind: "dashboard", id: d.id, title: boardTitle(d, lang === "zh"), names: [boardTitle(d, true), boardTitle(d, false), d.id], text: `${boardTitle(d, true)} ${boardTitle(d, false)}`, route: { at: "dashboard", id: d.id }, icon: "", fallback: "" });

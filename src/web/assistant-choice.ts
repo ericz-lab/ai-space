@@ -12,7 +12,7 @@ import { storedIn, stored as browserStored } from "./storage.ts";
 export type AssistantPick = { machine: string; model: string };
 
 /** What `GET /api/assistant/options` and `PUT /api/assistant/choice` answer, as far as the chat reads it. */
-export type AssistantOptionsAnswer = { choice: (AssistantPick & { updatedAt: number }) | null };
+export type AssistantOptionsAnswer = { choice: (AssistantPick & { updatedAt: number }) | null; /** The models picked, by machine ("" = the Space itself), that can answer now. */ picked?: Record<string, string> };
 
 type Stored = ReturnType<typeof storedIn>;
 type Variant = Pick<AgentInfo, "id" | "app" | "name" | "peer">;

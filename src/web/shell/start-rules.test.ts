@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
+import { offlineLast } from "../offline-last.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
 import { type Place, agentOn, firstPlace, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
 import { findItems } from "./TalkMenu.tsx";
@@ -28,6 +29,12 @@ test("a folder's parent, and a home as ~, on any system", () => {
   expect(["/Users/ada/code", "/home/ada", "/root/x", "C:\\Users\\ada\\code", "/srv/home/x", "/rooted"].map(shortPath)).toEqual(["~/code", "~", "~/x", "~\\code", "/srv/home/x", "/rooted"]);
   expect(shortPath("/Users/ada/Documents/work/clients/shops")).toBe("…/clients/shops");
   expect(shortPath("/averyveryverylongfoldername")).toBe("/averyveryverylongfoldername");
+});
+
+test("a list of machines puts the offline ones last without reordering the shared list", () => {
+  const peer = (name: string, online: boolean) => ({ name, online, heardAt: null });
+  const machines = Object.freeze([peer("laptop-win", false), peer("thinkbook", true), peer("desktop", false), peer("mac", true)]);
+  expect(offlineLast(machines, (m) => m.online).map((m) => m.name)).toEqual(["thinkbook", "mac", "laptop-win", "desktop"]);
 });
 
 test("another machine keeps the agent it has, else takes the usual one, else any", () => {
