@@ -27,7 +27,7 @@ import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type LaidTurn, cleanFor, deniedTools, layTurns, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
+import { type LaidTurn, cleanFor, deniedTools, isTurnOf, layTurns, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -323,11 +323,13 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     }
     onRevealed();
   }, [reveal, history]);
-  // The transcript may not say that its newest turn failed: its run does.
-  const failure = view.state === "failed" && !talk.running ? talk.failure : null;
+  // The transcript may not say that its newest turn failed: its run does. One that is not in it is told below (Talk.tsx).
+  const failed = view.state === "failed" && !talk.running ? talk.failure : null;
+  const failure = failed && isTurnOf(all.at(-1), failed) ? failed : null;
+  const acts = failed && !failure ? undefined : stable.acts;
   const row = (l: LaidTurn, last: boolean) => (
     <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
-      error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={stable.acts}
+      error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
       {...(l === now ? { onAnswer: stable.answer } : { onAllow: stable.allow })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );

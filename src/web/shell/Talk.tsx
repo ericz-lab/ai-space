@@ -24,7 +24,7 @@ import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
 import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
-import { personText, turnOfMessage } from "./talk-turns.ts";
+import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
  * Any conversation (docs/unified-shell.md#the-shell): a chat with an agent here or on a peer, an
@@ -275,7 +275,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         ))}
         {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
-        {!running && view.state === "failed" && talk.failure && !turns.length && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
+        {/* It died before its message reached the transcript: told on its own, and there is no turn here to send again. */}
+        {!running && view.state === "failed" && talk.failure && (talk.history || talk.error) && !isTurnOf(turns.at(-1), talk.failure) && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
       </TalkTranscript>
       {!compact && <Parts place="talk" />}
       <div className="tk-foot">

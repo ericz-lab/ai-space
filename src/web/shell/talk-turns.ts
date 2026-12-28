@@ -7,6 +7,7 @@ import type { HistoryMessage } from "../develop/develop-api.ts";
 import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
+import { errorSaid, repeatsError } from "./failure-words.ts";
 
 /**
  * How the shell draws a conversation's turns (docs/unified-shell.md#the-shell): the work behind one
@@ -159,6 +160,21 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.run ? { run: e.run } : {}),
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
+
+/**
+ * Whether `turn` is what `run` asked. A run may die before its message reaches the transcript, and the newest turn
+ * there is then an earlier one: it did not fail, and sending it again would ask something else.
+ */
+export function isTurnOf(turn: DevTurn | undefined, run: { id: string; message: string; startedAt: number; error: string }): boolean {
+  if (!turn || turn.end === "running") return false;
+  if (turn.run) return turn.run.id === run.id;
+  const own = run.message.trim();
+  if (own ? !turn.person?.includes(own) : turn.person !== null) return false;
+  if (turn.startedAt !== undefined) return turn.startedAt >= run.startedAt - 1000;
+  // The same words may be said twice: without a time, one that has an answer of its own is an earlier one.
+  const closing = closingText(turn);
+  return !closing || !!errorSaid(closing) || repeatsError(closing, run.error);
+}
 
 const closingText = (t: DevTurn): string => {
   const last = t.steps.findLast((s) => s.kind === "text");
