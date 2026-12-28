@@ -82,6 +82,10 @@ describe("boot, external sign-in (the default)", () => {
     // An unknown path is the JSON 404, not Bun's default page.
     const missing = await get("/api/no-such-route");
     expect([missing.status, await missing.json()]).toEqual([404, { ok: false, error: "not found" }]);
+    // The page and its script go out packed (web/bundle.ts, space/compress.ts); an answer of a few bytes does not.
+    const packed = async (path: string) => (await fetch(`${b.base}${path}`, { headers: { "accept-encoding": "gzip" }, decompress: false })).headers.get("content-encoding");
+    const script = /\/chunk-[\w-]+\.js/.exec(await (await get("/")).text())?.[0] ?? "";
+    expect([await packed("/"), await packed(script), await packed("/api/interface"), await packed("/api/auth/session")]).toEqual(["gzip", "gzip", null, null]);
     // guardBrowserWrites is on the table: a tokenless write from another site is refused.
     const cross = await fetch(`${b.base}/api/auth/logout`, { method: "POST", headers: { origin: "http://elsewhere.test" } });
     expect(cross.status).toBe(403);

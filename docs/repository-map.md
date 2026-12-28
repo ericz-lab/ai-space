@@ -243,7 +243,7 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
-`http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why.
+`http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why. `compress.ts` packs the answers worth it: `gzipped(req, res)` for one JSON answer, `packReads(routes)` for the panel's larger reads by name ([panel.md](panel.md#compressed-answers)).
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
 
@@ -1033,7 +1033,7 @@ The one version of ai-space: `package.json`'s, the copies the phone clients' pro
 
 ### src/web/
 
-The web UI, bundled by Bun's HTML import:
+The web UI, bundled by Bun as the Server starts:
 
 - `index.html`, `main.tsx` (root: owns the page language)
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
@@ -1124,7 +1124,7 @@ The web UI, bundled by Bun's HTML import:
 - `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
 - `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `shell/`, dashboards (docs/dashboards.md): `Dashboard.tsx` (the page and its Edit mode), `BoardCard.tsx` (one card of each kind), `BoardAdd.tsx` (the list to add from), `ShowCard.tsx` (a card in a conversation, with Pin), `ComponentFrame.tsx` (a component's frame and its messages), `board-data.ts` (the news stream, the lists and the component states every card shares), `board-rules.ts` (the order, framing, the draft that saves itself), `board.css`, `strings/board.ts`
-- `routes.ts` (page and public files)
+- `bundle.ts` (the page and its files built and kept packed) with `bundle.test.ts`, `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 
 `bun run dev` serves it with hot reload.

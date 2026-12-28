@@ -27,7 +27,7 @@ test("every built-in icon has a public route that serves its SVG", async () => {
     const handler = routes[path];
     expect(typeof handler).toBe("function");
     if (typeof handler !== "function") throw new Error(`Missing icon route: ${path}`);
-    const response = handler();
+    const response = handler(new Request(`http://space.test${path}`));
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("<svg");
   }

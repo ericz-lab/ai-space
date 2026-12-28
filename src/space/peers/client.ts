@@ -330,14 +330,15 @@ export class PeerClient {
   /**
    * Where every request to the peer goes: HTTPS to `url + path`, or the connection's channel as a `peer`
    * operation that carries the method, the path, the headers given here (no credential is added) and the body.
+   * Either way a long answer travels gzipped and is read here unpacked: `fetch` asks for that and unpacks by itself.
    */
   private async send(path: string, init: RequestInit): Promise<Response> {
     const connection = this.config.connection;
     if (!connection) return this.fetch(this.config.url + path, init);
-    const headers = [...new Headers(init.headers)];
     const method = (init.method ?? "GET").toUpperCase();
+    const headers = [...new Headers({ ...(method === "GET" ? { "accept-encoding": "gzip" } : {}), ...Object.fromEntries(new Headers(init.headers)) })];
     const body = method === "GET" || method === "HEAD" || init.body == null ? null : new Response(init.body).body;
-    return this.channel(connection, { operation: "peer", method, path, headers }, body, init.signal ?? undefined, { responseTimeoutMs: CHANNEL_ANSWER_MS });
+    return unpacked(await this.channel(connection, { operation: "peer", method, path, headers }, body, init.signal ?? undefined, { responseTimeoutMs: CHANNEL_ANSWER_MS }));
   }
 
   private get channel(): PeerChannel {
@@ -352,6 +353,14 @@ export class PeerClient {
   private now(): number {
     return this.opts.now ? this.opts.now() : Date.now();
   }
+}
+
+/** An answer off the channel as `fetch` would hand it over: unpacked, and no longer called packed. */
+function unpacked(res: Response): Response {
+  if (res.headers.get("content-encoding") !== "gzip" || !res.body) return res;
+  const headers = new Headers(res.headers);
+  headers.delete("content-encoding");
+  return new Response(res.body.pipeThrough(new DecompressionStream("gzip")), { status: res.status, statusText: res.statusText, headers });
 }
 
 /** The `error` of a JSON refusal, else the status. */

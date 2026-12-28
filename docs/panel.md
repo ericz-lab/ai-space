@@ -16,7 +16,7 @@ The panel started life as a separate process that read a registry of markdown fi
 - **Private overlays are a workaround for a missing workspace.** Public entries in one directory, private ones in another, tombstones to hide a public entry: all of it existed because the registry was a shared repository. In ai-space the workspace is the operator's own; there is one list.
 - **Chat, widgets and layout are Space services.** Spawning a runtime, caching widget payloads, remembering an order: none of it belongs to an app, and a second process next to ai-space would have to duplicate app discovery and the workspace layout.
 
-So the panel is a set of routes in ai-space's `Bun.serve`, a React page bundled from `src/web/` by Bun's HTML import, and three small tables in ai-space's database.
+So the panel is a set of routes in ai-space's `Bun.serve`, a React page bundled from `src/web/` by Bun, and three small tables in ai-space's database.
 
 ## What the panel shows
 
@@ -522,6 +522,15 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET /api/desktop`, `POST /api/desktop/sessions`, `DELETE /api/desktop/sessions/:id`, `GET /api/desktop/ws`, `/api/peers/:peer/desktop/…` | remote desktop: status and machines, open a session (one-time ticket), end one, the session socket; the same on a peer, forwarded and bridged ([desktop.md](desktop.md)) |
 | `/api/peer/…` | this space as a peer of a hub, bearer-guarded ([peers.md](peers.md)) |
 
+### Compressed answers
+
+The Server packs what a phone would otherwise wait for (`src/space/compress.ts`, `src/web/bundle.ts`):
+
+- **The page and its files** are built once as the Server starts, with the bundler Bun's HTML import uses, and kept in memory packed: gzip at once, brotli a few seconds later. Every form has the same weak `etag` and `vary: Accept-Encoding`; the page is `no-cache` and answered with a 304 while it is the same, its files are named by their content and kept for good. `SPACE_DEV=1` leaves the page to Bun's dev server.
+- **The panel's larger JSON reads** (`PACKED` in `compress.ts`: its lists, a conversation, on this Space and through a hub) go gzipped from 1 KB up. A peer packs the same reads for its hub, over HTTPS and over a connection's channel; the hub unpacks them and packs its own answer. Either side may be older: a hub that does not say it takes gzip gets the plain text.
+- **Left as they are:** event streams, pictures, app proxies and `Range` requests (which get the whole). A `HEAD` of a JSON read names no encoding.
+- **What the length may tell.** The length of a packed answer says whether two things in it are alike, so an attacker who can put words beside a secret and see the lengths can guess it (BREACH). The page and its files hold no secret. A JSON read is packed only for a request the browser says began on the panel's own page (`Sec-Fetch-Site`), the reads named repeat nothing of their request, and searches are not among them.
+
 ## Trust boundary
 
 These routes carry no bearer token. The browser cannot hold `SPACE_API_TOKEN`, and the panel is reached the way the previous panel was: through the operator's tunnel and access layer from outside, through loopback on the machine. This section describes the default, `SPACE_AUTH=external`; under `builtin` ai-space signs the owner in itself and every route needs a session or a credential, loopback included ([auth.md](auth.md)). The machine-side routes (tasks, storage, notify) keep the token. Consequences to be aware of:
@@ -551,7 +560,7 @@ src/space/agents/   runtime.ts (a run as SSE), runs.ts (background runs, agent_r
 src/web/            index.html, main.tsx (language root), App.tsx, Omnibox.tsx (command box), Settings.tsx (the Settings window), screens.ts (screen operations), panel-link.ts (links into the panel), Library.tsx, ScreenNav.tsx (edges, dock, phone row, hint), Pager.tsx and pager-rules.ts (the row in the desktop client), widgets/ (widget cards, stepless layout and blocks), Activity.tsx (App usage), Store.tsx (App Store), Shortcuts.tsx, Chat.tsx, Tasks.tsx, Inbox.tsx, orders/ (the Orders window), Terminal.tsx, remote-desktop/ (the Remote Desktop window), Pet.tsx, PetField.tsx (the pet picker),
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),
-                    messages.ts (dictionaries), i18n.ts (language choice), styles.css, api.ts, routes.ts (HTML import + public files),
+                    messages.ts (dictionaries), i18n.ts (language choice), styles.css, api.ts, bundle.ts (the page built and packed), routes.ts (page + public files),
                     Window.tsx (window and dialog shell), Controls.tsx (ConfirmButton, SearchField, Segmented, Toast),
                     States.tsx (EmptyState, Loading, Notice, Spinner),
                     public/ (PWA shell, pet sprites), pets/ (the Claude pet's Blender model and sheet builder)

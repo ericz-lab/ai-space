@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { gzipped } from "../compress.ts";
 import { RemoteCatalogue } from "../packages/catalogue.ts";
 import { Connections } from "../packages/connections.ts";
 import { PackageLinks, createConnectionRoutes } from "../packages/links.ts";
@@ -28,6 +29,8 @@ afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f();
 type Req = Request & { params: Record<string, string> };
 /** What reached a stubbed route of the peer: enough to tell the hub's credentials did not travel. */
 const seen: { route: string; authorization: string | null; cookie: string | null; caller: string | null }[] = [];
+/** A conversation long enough to be worth packing. */
+const LONG = { ok: true, text: "said again and again ".repeat(2000) };
 const echo = (route: string) => async (req: Req) => {
   seen.push({ route, authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), caller: req.headers.get("x-space-caller") });
   return Response.json({ ok: true, route, params: req.params, skip: new URL(req.url).searchParams.get("skip") }, { headers: { "set-cookie": "peer_session=leak; Path=/", "x-internal": "no" } });
@@ -59,7 +62,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/agents": { GET: () => Response.json({ ok: true, agents: [{ id: "media/helper", app: "media", name: "helper", title: "Helper", avatar: "/api/agents/media/helper/avatar", appIcon: "" }] }) },
     "/api/agents/:app/:agent/chat": { POST: (req) => ticking("data: hello\n\n", () => { state.chatAborted = true; }, req.signal) },
   };
-  for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: echo(`agents ${p}`) };
+  for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: (req) => (req.params.sid === "long" ? Response.json(LONG) : echo(`agents ${p}`)(req)) };
   for (const p of ["warm", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
   agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [] }) };
   // The terminal's socket: an echo, and `terminalClosed` once it is closed from either end.
@@ -262,6 +265,24 @@ test("each scope gates its routes; a route not in the table and a path outside /
   }
   // A method the table does not give the path.
   expect((await s.op("POST", "/api/peer/snapshot")).status).toBe(403);
+});
+
+test("a transcript travels the channel gzipped to a hub that asks for it, and reaches the browser whole", async () => {
+  const s = await setup({ scopes: ["panel", "agents"] });
+  const path = "/api/peer/agents/media/helper/sessions/long";
+  const packed = await s.op("GET", path, [["accept-encoding", "gzip"]]);
+  expect(packed.headers.get("content-encoding")).toBe("gzip");
+  const bytes = new Uint8Array(await packed.arrayBuffer());
+  expect(bytes.byteLength).toBeLessThan(LONG.text.length / 10);
+  expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(bytes)))).toEqual(LONG);
+  // A hub from before asks for nothing, and gets it as it always did.
+  const plain = await s.op("GET", path);
+  expect([plain.headers.get("content-encoding"), await plain.json()]).toEqual([null, LONG]);
+  const relayed = await fetch(`${s.base}/api/peers/box/agents/media/helper/sessions/long`, { headers: { "accept-encoding": "gzip" }, decompress: false });
+  expect([relayed.status, relayed.headers.get("content-encoding"), await relayed.json()]).toEqual([200, null, LONG]);
+  // Packed for the browser by the hub's own wrapper (index.ts `packReads`), once.
+  const hub = gzipped(new Request("http://hub.test/", { headers: { "accept-encoding": "gzip" } }), await fetch(`${s.base}/api/peers/box/agents/media/helper/sessions/long`));
+  expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await (await hub).arrayBuffer()))))).toEqual(LONG);
 });
 
 test("a peer's Develop projects, folders and new sessions travel under the agents scope, and the rest of Develop does not", async () => {
