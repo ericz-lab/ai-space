@@ -358,7 +358,7 @@ describe("failover", () => {
     expect(classifyFailure(`API Error: 400 ${said}`)).toEqual({ kind: "auth" });
   });
 
-  test("Claude Code does not repeat a used-up allowance; a short rate limit stays a 429 it waits out", async () => {
+  test("Claude Code does not repeat a used-up balance or allowance; a short rate limit stays a 429 it waits out", async () => {
     let message = "You have reached your usage limit for this week, it resets in 3 hours";
     const a = vendor(() => json({ error: { type: "rate_limit_error", message } }, 429));
     started.push(a);
@@ -368,6 +368,13 @@ describe("failover", () => {
     expect(no.status).toBe(400);
     expect(classifyFailure(((await no.json()) as { error: { message: string } }).error.message).kind).toBe("quota");
     message = "Rate limit reached: 60 requests per minute";
+    expect((await cli()).status).toBe(429);
+    // Money does not come back by asking again; Alibaba's tokens per minute do.
+    message = "余额不足或无可用资源包,请充值。";
+    const broke = await cli();
+    expect(broke.status).toBe(400);
+    expect(classifyFailure(((await broke.json()) as { error: { message: string } }).error.message).kind).toBe("credit");
+    message = "Allocated quota exceeded, please increase your quota limit.";
     expect((await cli()).status).toBe(429);
     message = "usage limit reached, resets in 60s";
     expect((await cli()).status).toBe(429);

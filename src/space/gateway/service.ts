@@ -91,10 +91,10 @@ type Target = { id: string; provider: GatewayProvider; model: string };
 
 type Body = { kind: "json"; value: Record<string, unknown> } | { kind: "form"; value: FormData };
 
-/** An allowance that is used up, and not back within the minutes a caller would keep asking. */
+/** A balance or an allowance that is used up, and not back within the minutes a caller would keep asking. */
 function spent(error: string, now: number): boolean {
   const { kind, resetsAt } = classifyFailure(error, now);
-  return kind === "quota" && (resetsAt === undefined || resetsAt - now > 3 * 60_000);
+  return (kind === "credit" || kind === "quota") && (resetsAt === undefined || resetsAt - now > 3 * 60_000);
 }
 
 /** Claude Code names itself so in every request it makes. */
@@ -431,7 +431,7 @@ export class ModelGateway {
     }
     this.traces.note(run, { tried, error: lastError || "aborted" });
     // Claude Code asks again for minutes on a 401, which it takes for its own sign-in ("Please run /login"), and on a
-    // 429, also one of an allowance that is used up. It is told of both as an error it does not repeat.
+    // 429, also one of a balance or an allowance that is used up. It is told of both as an error it does not repeat.
     if (last && isClaudeCode(req)) {
       // Its own words for a refused sign-in also stand in for any error that names the header.
       if (last.status === 401) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError.replace(/x-api-key/gi, "API key")})`);

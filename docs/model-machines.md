@@ -169,9 +169,9 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
 
   | cause | read from | rest |
   | --- | --- | --- |
-  | `credit` | `credit balance is too low`, `insufficient balance`, `insufficient_quota`, `API 402`, 余额不足 | 30 min |
-  | `quota` | `usage limit`, `hit your limit`, `limit reached`, `quota` (unless per minute), 额度 | 15 min |
-  | `rate` | `rate limit`, `429`, `too many requests`, `overloaded`, `529`, `at capacity`, a per-minute quota | 1 min, doubling on each one in a row up to 30 min |
+  | `credit` | `credit balance is too low`, `insufficient balance`, `insufficient_quota`, `API 402`, a free quota or tier that is used up, 余额不足, 欠费 | 30 min |
+  | `quota` | `usage limit`, `hit your limit`, `limit reached`, `quota` (unless per minute), tokens per day, 额度, 使用上限 (also where it adds that the balance does not cover more) | 15 min |
+  | `rate` | `rate limit`, `429`, `too many requests`, `overloaded`, `529`, `at capacity`, a per-minute quota (Alibaba's "Allocated quota exceeded" is one), a limit of concurrent requests | 1 min, doubling on each one in a row up to 30 min |
   | `transport` | `connection refused` or `reset`, `broken pipe`, `ssh:`, `fetch failed`, the link dropped, HTTP 5xx | 1 min, doubling up to 10 min |
   | `auth` | `401`, `403`, `not logged in`, `invalid api key`, a peer that rejected the token, `Permission denied (publickey)` | none: the hourly probe says signed out |
   | `other` | anything else: a bad request, a timeout, an aborted call | none |
