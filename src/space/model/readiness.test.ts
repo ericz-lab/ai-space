@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
 import { parseRuntimesYaml } from "../runtimes/config.ts";
@@ -155,7 +156,7 @@ describe("the routes", () => {
       peers: () => [{ machine: "box", stale: true }],
       recheck: async () => void done.push("here"),
       recheckPeer: async (m) => (done.push(m), m === "box"),
-      token: "op",
+      manager: managerGuard({ token: "op", isOther: () => false }),
     })["/api/model/readiness"];
     const got = (await routes.GET().json()) as { name: string; machines: { machine: string; state: string }[] };
     expect(got.name).toBe("study");

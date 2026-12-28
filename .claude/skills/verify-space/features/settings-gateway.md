@@ -61,6 +61,7 @@ A provider with a made-up key can be added on a throwaway instance (it writes th
 - Test is not free on a `messages` base: one request with `max_tokens: 1` is billed. The speech and picture tests cost too. They run only on click.
 - A key set in the service's real environment is shown as "set by the environment"; Replace key is refused (409) for it.
 - The gateway section can be read-only (a flow-style `providers:`, or a file that does not load): the file is shown as text with the reason and nothing is editable. With `SPACE_HOST` on a non-loopback address there is no gateway at all.
+- "Sign in" from Models runs the real CLI, which opens the real browser of this Mac: put a stand-in `claude`/`codex` (and `open`) first on the `PATH` of `up`.
 - "Add to runtimes.yaml" from Models and "Add this Claude Code" under Model gateway apply at once.
 - Every route here is the operator's; an app token gets 403. With built-in sign-in, an Account section appears only when signed in.
 - The section shown last is kept in localStorage `settings-section`; `#settings=<key>` overrides it once. A malformed section name is ignored.

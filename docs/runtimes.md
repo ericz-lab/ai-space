@@ -130,6 +130,26 @@ A runtime that is there and signed out answers nothing, so what nobody chose fol
 
 A `runtimes.yaml` that exists is never rewritten for this, and its `default:` is not second-guessed: calls that go to a signed-out `default:` fail as before, or go where `fallback:` says.
 
+## Signing in
+
+Claude Code and Codex are signed in to from the page: the start page's card and Settings → Models have a button (`src/space/runtimes/login.ts`, `src/web/CliSignIn.tsx`). The Server runs the CLI's own command on its own machine, without a terminal, and follows it to the end. The account is entered on the vendor's page only.
+
+| | The person is at the Server's machine | From another computer |
+| --- | --- | --- |
+| Claude Code | `claude auth login` opens the page and hears from it when it is done | the same with no browser: its page, then the code that page shows, brought back to ai-space, which hands it to the CLI |
+| Codex | `codex login` opens the page and hears from it on `localhost:1455` | `codex login --device-auth`: its page and a one-time code to type there |
+
+The page counts as "at the machine" when it is open at a loopback address. Over an SSH tunnel that is wrong, so the page's address stays in reach, and Codex can be switched to the one-time code.
+
+- `GET /api/model/login`: `{ logins: [{ kind, state, here, url?, code?, takesCode?, problem?, said? }] }`; `state` is `starting`, `waiting`, `checking`, `done` or `failed`. `url` and `code` are told only while it waits. `POST {kind, here}` starts one, or answers the one of that kind that still runs, so a second page or device shows the same one; with `instead: true` and the other `here` it begins anew that way (the one-time code instead of the opened page). `DELETE {kind}` gives up; `POST /api/model/login/code {kind, code}` hands over the code Claude's page showed.
+- **A CLI that is signed in already is left alone.** The CLI is asked again before anything is started, since `codex login` signs the account out before it shows a page. When it is signed in, nothing runs, the answer is `done` and what the page knows is read again; when it does not say in time, nothing runs either (`problem: "unsure"`).
+- Several CLIs may be signed in to at the same time; each has its own Cancel.
+- All of them are the manager's ([auth.md](auth.md#the-spaces-manager)), the reading too, as it carries the one-time code. Under `SPACE_AUTH=external` with `SPACE_API_TOKEN` set a page has no credential to show, so the buttons are refused; the page then says so and gives the command for the terminal. The request names a kind; the command is a fixed one of `KIND_TRAITS` and the path is the one the probes found.
+- What the CLI prints is neither logged nor stored. Only an `https` address of the vendor's own hosts becomes a link, and the CLI's last words, shown when a failure has no wording of its own, come without addresses, codes and tokens.
+- It ends after 16 minutes (the vendors' codes last 15), with the Server, and when it is given up. Once the CLI says it is signed in, every CLI here is probed again before the page is told.
+
+A peer's CLI is signed in to on the peer: the card shows the command to run there. DeepSeek Harness and Antigravity have no such command.
+
 ## Model gateways
 
 A runtime can answer through a model gateway instead of the vendor its CLI was made for: Claude Code with `gateway: space` (the built-in model gateway), `gateway: <url>` (another one, by its address), and `anthropic-api` with a gateway's `url` (or `gateway: space`, deprecated: an app now names a gateway model and needs no runtime, [model.md](model.md#models)). What a model gateway is, the built-in one's `gateway.yaml` (with its `tiers:`, which every `gateway: space` runtime uses unless it pins its own `models:`), its limits (passthrough only: vendors with an Anthropic Messages endpoint for text, no Codex), and how to use another gateway are in [model-gateway.md](model-gateway.md).

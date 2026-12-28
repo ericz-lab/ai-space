@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { managerGuard } from "../auth/manager.ts";
 import { Database } from "bun:sqlite";
 import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,8 +74,7 @@ async function setup(o: { token?: string; env?: Record<string, string | undefine
     home,
     envFile: join(home, ".env"),
     env,
-    token: o.token ?? "op",
-    isAppCredential: async (t) => t === "app-token" || t === "consumer-key",
+    manager: managerGuard({ token: o.token ?? "op", isOther: (t) => t === "app-token" || t === "consumer-key" }),
     claude: () => o.claude,
     ...(o.unavailable ? { unavailable: o.unavailable } : {}),
     log: (l) => lines.push(l),
