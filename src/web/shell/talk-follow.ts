@@ -56,6 +56,8 @@ function markOf(box: HTMLElement, col: HTMLElement): Mark {
       if (kids[mid]!.getBoundingClientRect().bottom > line) hi = mid;
       else lo = mid + 1;
     }
+    // The Loading row goes away with what it waits for, and would take the reader's place along.
+    while (kids[lo]?.classList.contains("loading")) lo++;
     el = kids[lo];
     if (el) mark.push({ el, top: el.getBoundingClientRect().top - edge });
   }
