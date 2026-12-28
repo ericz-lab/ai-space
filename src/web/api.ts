@@ -32,6 +32,8 @@ export type AgentInfo = {
   runtime: string;
   /** The model a new chat runs on when none is picked; absent from an older peer's. */
   defaultModel?: string;
+  /** The model it starts on instead while the default certainly cannot answer; the page names it in the request. */
+  standIn?: string;
   /** Runtime/tier values the chat may pick; absent on an older peer's app agents. `unavailable`: shown greyed. */
   modelOptions?: ModelChoice[];
   /** The model gateway's own models the chat may pick besides, on the machine the agent is on (docs/model-gateway.md#in-a-conversation). */
@@ -68,8 +70,9 @@ export type GatewayProviderInfo = {
   disabled: boolean;
   off?: string;
   resting?: { until: string; kind: string };
-  /** The provider answered 401 to its key: when. */
+  /** The provider answered 401 to its key: when, and at which of its addresses. */
   refused?: string;
+  refusedAt?: ("messages" | "openai")[];
   models: string[];
   /** Each model's price in USD per million tokens and where it came from; null: unpriced (docs/model-gateway.md#prices). */
   prices?: Record<string, GatewayPrice | null>;

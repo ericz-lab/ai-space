@@ -16,7 +16,7 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
-import { adoptFound, appDefault, chatDefault, withGatewayModel } from "./space/model/unchosen.ts";
+import { RuntimeWorked, adoptFound, appDefault, standIn } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
@@ -306,7 +306,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
   const consumers = new Consumers({ store: busStore, bus });
   const modelPreferences = new ModelPreferences(store.db, runtimes);
-  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: chatDefault(runtimes, config.chatModel) });
+  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: config.chatModel });
   const appDefaultModel = () => modelPreferences.read() ?? plainDefaults().model;
   const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
@@ -387,7 +387,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const uptime = new UptimeStore(store.db);
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
-  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: usage.runEnded });
+  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)) });
+  /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
+  const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
+    // A refused sign-in: what the probe said an hour ago may not hold.
+    if (runtimes.spec(run.runtime) && runtimeHealth.noteTurn(run)?.kind === "auth") probeRuntimes();
+  };
+  // What answered before is known at boot too, unless its sign-in was refused since.
+  runtimeHealth.seed(new Map([...agentRuns.lastOk()].filter(([key]) => runtimes.spec(key.slice(1)))));
+  runtimeHealth.seedRefusals([...modelStore.limitFailures(Date.now() - 8 * 86400_000), ...agentRuns.failures()]);
   const health = new HealthProbe();
   const widgets = new WidgetFeed(registry, { appFetch: (app, path, init) => packageGateway.request(app, path, init) });
   const { peers: peerConfigs, errors: peerErrors } = loadPeers(env);
@@ -467,9 +475,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Every agent CLI on each machine, used or not: the Models page's inventory.
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
+  const runtimeWorked = new RuntimeWorked(store.db);
   const probeAll = async () => {
     await probeOnce();
-    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes });
+    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes, worked: runtimeWorked });
     if (!adopted) return;
     console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
     void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
@@ -851,7 +860,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1068,7 +1077,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     db: store.db,
     store: developStore,
     dataDir: ws.data,
-    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", withGatewayModel(s, baseDefaultModel())),
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", s),
     running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
     chatEnv: () => ({ ...process.env }),
     terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),

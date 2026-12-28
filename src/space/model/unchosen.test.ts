@@ -1,15 +1,15 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { baseRuntime } from "../agents/builtin.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
 import { parseRuntimesYaml, runtimesFromEnv } from "../runtimes/config.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimesConfig } from "../runtimes/types.ts";
 import { type ProbeResult, type ProbeTarget, RuntimeHealth, availabilityOf } from "./health.ts";
-import { adoptFound, appDefault, chatDefault, withGatewayModel } from "./unchosen.ts";
+import { RuntimeWorked, adoptFound, appDefault, standIn } from "./unchosen.ts";
 
 /** What stands in where nobody chose: docs/runtimes.md#when-nobody-chose. */
 
@@ -33,54 +33,54 @@ async function space(config: RuntimesConfig, used: Record<string, ProbeResult>, 
   return { runtimes, health, probe };
 }
 
-describe("the model of a conversation that names none", () => {
-  test("Claude's while it answers, and before anything was probed", async () => {
-    const s = await space(file(BOTH), { claude: IN, codex: IN });
-    expect(chatDefault(s.runtimes, "sonnet")).toBe("sonnet");
+describe("what a person's new conversation runs on while the default is signed out", () => {
+  test("nothing stands in while Claude answers, before anything was probed, or when that cannot be told", async () => {
+    const used: Record<string, ProbeResult> = { claude: IN, codex: IN };
+    const s = await space(file(BOTH), used);
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
     await s.probe();
-    expect(chatDefault(s.runtimes, "sonnet")).toBe("sonnet");
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
+    // Not signed in, with an address or a key of its own.
+    used.claude = { installed: true };
+    await s.probe();
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
+    // Not signed in, says the probe; it has answered all the same.
+    used.claude = OUT;
+    s.health.note("", "claude");
+    await s.probe();
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
   });
 
-  test("the runtime that is signed in, while Claude Code is not; Claude's again once it is", async () => {
+  test("the runtime that is signed in, while Claude Code is not; none again once it is", async () => {
     const used = { claude: OUT, codex: IN };
     const s = await space(file(BOTH), used);
     await s.probe();
-    expect(chatDefault(s.runtimes, "sonnet")).toBe("codex/intermediate");
-    expect(baseRuntime(s.runtimes, chatDefault(s.runtimes, "sonnet"))).toBe("codex");
+    expect(standIn(s.runtimes, "sonnet")).toBe("codex/intermediate");
     used.claude = IN;
     await s.probe();
-    expect(chatDefault(s.runtimes, "sonnet")).toBe("sonnet");
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
   });
 
-  test("a model written with its runtime stays, whether or not that one answers", async () => {
+  test("a model written with its runtime was chosen: nothing takes its place", async () => {
     const s = await space(file(BOTH), { claude: OUT, codex: IN });
     await s.probe();
-    expect(chatDefault(s.runtimes, "claude/advanced")).toBe("claude/advanced");
+    expect(standIn(s.runtimes, "claude/advanced")).toBeUndefined();
   });
 
   test("a key's model when no account answers: the one of the gateway's own tier, else its first", async () => {
     const providers = "providers:\n  ds: { preset: deepseek, apiKeyEnv: DS_KEY, models: [deepseek-v4-pro, deepseek-flash] }\n";
     const plain = await space(file(BOTH), { claude: OUT }, { there: { claude: OUT }, gateway: providers });
     await plain.probe();
-    expect(chatDefault(plain.runtimes, "sonnet")).toBe("model_gateway/ds/deepseek-v4-pro");
+    expect(standIn(plain.runtimes, "sonnet")).toBe("model_gateway/ds/deepseek-v4-pro");
     const tiers = await space(file(BOTH), { claude: OUT }, { there: { claude: OUT }, gateway: `${providers}tiers: { intermediate: ds/deepseek-flash }\n` });
     await tiers.probe();
-    expect(chatDefault(tiers.runtimes, "sonnet")).toBe("model_gateway/ds/deepseek-flash");
+    expect(standIn(tiers.runtimes, "sonnet")).toBe("model_gateway/ds/deepseek-flash");
   });
 
-  test("nothing answers: it stays as it was", async () => {
+  test("nothing answers: nothing stands in", async () => {
     const s = await space(file(BOTH), { claude: OUT, codex: OUT });
     await s.probe();
-    expect(chatDefault(s.runtimes, "sonnet")).toBe("sonnet");
-  });
-
-  test("a Develop session that names nothing takes a gateway model by name; one that does keeps its own", () => {
-    type Session = { model: string | null; runtime: string | null };
-    const none: Session = { model: null, runtime: null };
-    expect(withGatewayModel(none, "model_gateway/ds/x")).toEqual({ model: "model_gateway/ds/x", runtime: null });
-    expect(withGatewayModel(none, "codex/intermediate")).toBe(none);
-    const own: Session = { model: null, runtime: "codex" };
-    expect(withGatewayModel(own, "model_gateway/ds/x")).toBe(own);
+    expect(standIn(s.runtimes, "sonnet")).toBeUndefined();
   });
 });
 
@@ -98,14 +98,16 @@ describe("a workspace without a runtimes.yaml", () => {
   });
   const guess = () => runtimesFromEnv({});
   const at = (path: string, r: ProbeResult): ProbeResult => ({ ...r, path });
-  async function run(used: Record<string, ProbeResult>, there: Record<string, ProbeResult>, opts: { env?: Record<string, string>; yaml?: string; probed?: boolean } = {}) {
+  async function run(used: Record<string, ProbeResult>, there: Record<string, ProbeResult>, opts: { env?: Record<string, string>; yaml?: string; probed?: boolean; before?: (health: RuntimeHealth) => unknown; db?: Database } = {}) {
     const home = await mkdtemp(join(tmpdir(), "space-adopt-"));
     homes.push(home);
     const yaml = Bun.file(join(home, "runtimes.yaml"));
     if (opts.yaml) await Bun.write(yaml, opts.yaml);
     const s = await space(opts.yaml ? file(opts.yaml) : guess(), used, { there });
+    await opts.before?.(s.health);
     if (opts.probed !== false) await s.probe();
-    const names = await adoptFound({ home, env: opts.env ?? {}, health: s.health, runtimes: s.runtimes });
+    const adopt = () => adoptFound({ home, env: opts.env ?? {}, health: s.health, runtimes: s.runtimes, worked: new RuntimeWorked(opts.db ?? new Database(":memory:")) });
+    const names = await adopt();
     return { ...s, names, text: (await yaml.exists()) ? await yaml.text() : undefined };
   }
 
@@ -129,6 +131,19 @@ describe("a workspace without a runtimes.yaml", () => {
     expect((await run({ claude: IN }, codex)).text).toBeUndefined();
     expect((await run({}, codex, { probed: false })).text).toBeUndefined();
     expect((await run({ claude: OUT }, { claude: at("/opt/claude", OUT) })).text).toBeUndefined();
+  });
+
+  test("a sign-out of a runtime that worked changes nothing, after a restart either", async () => {
+    const codex = { claude: at("/opt/claude", OUT), codex: at("/opt/codex", IN) };
+    const db = new Database(":memory:");
+    // It was signed in once; then, in another process, it is not.
+    expect((await run({ claude: IN }, codex, { db })).names).toBeUndefined();
+    expect((await run({ claude: OUT }, codex, { db })).text).toBeUndefined();
+    expect((await run({}, codex, { db })).text).toBeUndefined();
+    // It answered before this version kept that: the ledger or a conversation says so.
+    expect((await run({ claude: OUT }, codex, { before: (h) => h.seed(new Map([["|claude", Date.now() - 30 * 86_400_000]])) })).text).toBeUndefined();
+    // Another machine's says nothing of this one, and nor does a CLI no runtime uses.
+    expect((await run({ claude: OUT }, codex, { before: (h) => h.seed(new Map([["box|claude", Date.now()]])) })).names).toEqual(["claude", "codex"]);
   });
 
   test("a runtimes.yaml, or a runtime in the environment, is a choice: never replaced", async () => {

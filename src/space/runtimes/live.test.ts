@@ -4,6 +4,7 @@ import { claudeLiveArgs } from "./claude-live.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { codexLivePolicy } from "./codex-live.ts";
 import { lineTooLong, readLines, rememberCall } from "./live.ts";
+import { RuntimeRegistry } from "./registry.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { ChatHandle, ChatTurn, RuntimeAdapter } from "./types.ts";
 
@@ -201,6 +202,33 @@ for (const which of ["claude", "codex"] as const) {
     });
   });
 }
+
+test("another configuration takes over: a turn that runs finishes where it began, and what is idle ends", async () => {
+  const claude = { name: "claude", kind: "claude-code" as const, bin: fakeLiveBin("claude"), chatArgs: [] };
+  const registry = new RuntimeRegistry({ default: "claude", runtimes: [claude] });
+  try {
+    const old = registry.get("claude")!;
+    const idle = turn(old, { message: "one" });
+    await idle.done;
+    let heard!: () => void;
+    const began = new Promise<void>((r) => (heard = r));
+    const running = turn(old, { message: "wait" }, (ev) => ev.type === "assistant" && heard());
+    await began;
+    registry.reset({ default: "codex", runtimes: [claude, { name: "codex", kind: "codex-cli", bin: fakeLiveBin("codex") }] });
+    expect(registry.default?.name).toBe("codex");
+    expect(registry.get("claude")).not.toBe(old);
+    expect(running.error).toBeUndefined();
+    await running.handle.steer!({ message: "go on" });
+    await running.done;
+    expect(running.error).toBeNull();
+    expect(texts(running).at(-1)).toBe("heard: go on");
+    // Neither process is left in the old runtime: the conversations go on in the new one.
+    expect(await old.closeLiveSession!(idle.sid!)).toBe("none");
+    expect(await old.closeLiveSession!(running.sid!)).toBe("none");
+  } finally {
+    await registry.closeLive();
+  }
+});
 
 test("Claude Code live arguments: approvals and questions over stdio, the tier as permission mode", () => {
   const args = claudeLiveArgs({ message: "x", cwd: "/", model: "opus", sessionId: "s1", systemPrompt: "be brief", allowedTools: ["Read"] }, ["--extra"]);

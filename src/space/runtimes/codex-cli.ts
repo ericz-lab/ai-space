@@ -129,6 +129,7 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
       return codexChat(bin, turn, cb);
     },
     closeLive: () => live.closeAll(),
+    retireLive: () => live.retire(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
     // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
     interactiveCli: (s) => ({
