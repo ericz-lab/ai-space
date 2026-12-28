@@ -42,8 +42,9 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
   const [shown, setShown] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
   const check = (looking: Promise<unknown>) => void looking.then(() => setAsked(true));
-  // The Space looked again already. One nobody runs yet is run: that is what the person signed in for.
-  const signIn = useCliSignIn((kind) => check(ready.read().then((r) => (r?.clis.some((c) => c.kind === kind && c.signedIn && !c.configured) ? ready.use(kind) : r))));
+  // The Space looked again already. One nobody runs yet is run: that is what the person signed in for. Not beside
+  // runtimes someone set up for it, which name another path: the row says so, and adding it is their choice.
+  const signIn = useCliSignIn((kind) => check(ready.read().then((r) => (r?.clis.some((c) => c.kind === kind && c.signedIn && !c.configured && !c.misplaced) ? ready.use(kind) : r))));
   // The Space looked again already, and found it. The sign-in is begun before this page hears of it: the card is
   // another one from then on, and takes up what is under way.
   const install = useCliInstall(async (kind) => {
@@ -87,7 +88,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
     if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
     return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
   };
-  const says = (row: SetupRow) => (peer && row.act?.kind === "settings" ? t("talk.setup.keyThere", vars) : peer && row.act?.kind === "use" ? t("talk.setup.useThere", vars) : t(row.says));
+  const says = (row: SetupRow) => (peer && row.act?.kind === "settings" ? t("talk.setup.keyThere", vars) : peer && row.act?.kind === "use" ? t("talk.setup.useThere", vars) : t(row.says, row.vars));
   const rows = setupRows(now, others);
   const signIns = (of: CliLogin[]) => of.map((l) => <div key={l.kind} className="tk-setup-signin"><CliSignIn now={signIn} login={l} there={there ? name : ""} /></div>);
   const kindOf = (row: SetupRow) => (row.act?.kind === "command" ? row.act.signIn : undefined);

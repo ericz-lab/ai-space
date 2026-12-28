@@ -141,14 +141,14 @@ describe("inventory", () => {
       }),
     });
     await health.probe([{ machine: "", spec: r.spec("claude")! }, { machine: "", spec: r.spec("codex")! }, { machine: "", spec: r.spec("dsh")! }]);
-    // Discovery: the CLI by its default name; codex is found here though the runtime's own command is not.
+    // Discovery: the CLI by its default name; codex is found here though the runtime's own command is not there.
     const discover = new RuntimeHealth({ prober: table({ "|codex": { installed: true, version: "0.50.0", path: "/opt/codex" } }) });
     await discover.discover([{ machine: "" }]);
     (health as unknown as { found: Map<string, unknown> }).found = (discover as unknown as { found: Map<string, unknown> }).found;
     const row = machineRow(health, r, "", "local");
     expect(row.clis.map((c) => c.cli)).toEqual(AGENT_CLIS.map((c) => c.cli));
     expect(row.clis[0]).toMatchObject({ cli: "claude", installed: true, signedIn: true, version: "2.1.3", configured: true, runtimes: ["claude"] });
-    expect(row.clis[1]).toMatchObject({ cli: "codex", installed: false, version: "0.50.0", path: "/opt/codex", configured: true });
+    expect(row.clis[1]).toEqual({ cli: "codex", kind: "codex-cli", installed: true, version: "0.50.0", path: "/opt/codex", configured: false, runtimes: [], misplaced: ["codex"], checkedAt: expect.any(String) });
     expect(row.clis[2]).toMatchObject({ cli: "dsh", installed: true, signedIn: false });
     // The peer's own row leaves out where things are.
     expect(peerRow(health, r).clis.every((c) => !("path" in c))).toBe(true);
@@ -200,7 +200,7 @@ describe("routes", () => {
       manager: managerGuard({ token: "op", isOther: () => false }),
       env: {},
     });
-    return { routes, runtimes, added, probes: () => probes };
+    return { routes, runtimes, health, added, probes: () => probes };
   };
   const call = (h: { GET?: unknown; POST?: unknown; PUT?: unknown }, method: "GET" | "POST" | "PUT", body?: unknown, token = "op") =>
     (h[method] as (r: Request) => Promise<Response>)(new Request("http://x/", { method, headers: token ? { authorization: `Bearer ${token}`, "content-type": "application/json" } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }));
@@ -236,6 +236,31 @@ describe("routes", () => {
     const shown = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { machines: { clis: { cli: string; configured: boolean; pending?: string[] }[] }[] };
     expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).toMatchObject({ configured: true, runtimes: ["codex"] });
     expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).not.toHaveProperty("pending");
+  });
+
+  test("a runtimes.yaml whose path is gone: the CLI that is here is told, and added beside it only when asked", async () => {
+    const yaml = "# mine\ndefault: codex\nruntimes:\n  codex:\n    kind: codex-cli\n    bin: [/gone/codex] # by hand\n";
+    const answers: Record<string, ProbeResult> = { "|codex": { installed: false } };
+    const { routes, runtimes, health } = await setup(answers, yaml);
+    await health.probe([{ machine: "", spec: runtimes.spec("codex")! }]);
+    const codex = async () => ((await (await call(routes["/api/model/inventory"], "GET")).json()) as { machines: { clis: { cli: string }[] }[] }).machines[0]!.clis.find((c) => c.cli === "codex");
+    // Nowhere yet: it can be installed.
+    await call(routes["/api/model/status/probe"], "POST");
+    expect(await codex()).toMatchObject({ installed: false, configured: true });
+    answers["|codex"] = { installed: true, signedIn: true, path: "/home/me/.local/bin/codex" };
+    await call(routes["/api/model/status/probe"], "POST");
+    expect(await codex()).toMatchObject({ installed: true, signedIn: true, configured: false, misplaced: ["codex"], path: "/home/me/.local/bin/codex" });
+    const file = () => Bun.file(join(home, "runtimes.yaml")).text();
+    expect(await file()).toBe(yaml);
+    expect(await (await call(routes["/api/model/runtimes"], "POST", { kind: "codex-cli" })).json()).toEqual({ ok: true, runtime: "codex-2" });
+    const text = await file();
+    for (const line of yaml.trimEnd().split("\n")) expect(text).toContain(line);
+    expect(text).toContain('"/home/me/.local/bin/codex"');
+    // The new one answers for the kind from now on.
+    answers["|codex-2"] = answers["|codex"]!;
+    await health.probe([{ machine: "", spec: runtimes.spec("codex-2")! }]);
+    expect(await codex()).toMatchObject({ installed: true, configured: true, runtimes: ["codex", "codex-2"] });
+    expect(await codex()).not.toHaveProperty("misplaced");
   });
 
   test("pending: the file's runtimes of a kind the registry does not run; none once loaded, none without a file", () => {

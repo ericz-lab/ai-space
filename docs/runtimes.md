@@ -156,6 +156,7 @@ Claude Code and Codex are installed from the same two places (`src/space/runtime
 
 - `GET /api/model/install`: `{ installs: [{ kind, state, problem?, said? }] }`; `state` is `downloading`, `installing`, `checking`, `done` or `failed`. `POST {kind}` starts one, and does not start a second; `DELETE {kind}` stops it. All of them the manager's ([auth.md](auth.md#the-spaces-manager)), the reading too. The request names a kind; the address is a fixed one of `KIND_TRAITS`, and only a CLI the probes know to be missing is installed.
 - A failure is told apart where the installer lets it: the network, a region that is not served (also when a page comes in the installer's place), a full disk, no permission, a damaged download, no `curl`, too little memory, a system without a version. The card offers it again, and the vendor's page for doing it by hand.
+- A `runtimes.yaml` that names another path for the CLI is not rewritten: the page says that it is installed and that the file points elsewhere, and "Use it" (Settings → Models: "Add to runtimes.yaml") adds the new one beside it ([model-machines.md](model-machines.md#inventory)).
 - It ends after 20 minutes, with the Server, and when it is stopped.
 - From the start page it goes on to the [sign-in](#signing-in), except where only the gateway's models need Claude Code, which nobody has to be signed in to for them.
 

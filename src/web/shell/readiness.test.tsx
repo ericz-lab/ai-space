@@ -29,6 +29,13 @@ test("accounts first, what is installed before what is not, the key always in si
   expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:install", "codex:install", "key:settings"]);
 });
 
+test("one that is here while runtimes.yaml names another path is said, and used only when asked", () => {
+  const here = { ...CLAUDE, installed: true, misplaced: ["work"] };
+  expect(keys(r("signed-out", [{ ...here, signedIn: false }]))).toEqual(["claude:command", "key:settings"]);
+  expect(words(card(r("signed-out", [{ ...here, signedIn: false }])))).toContain("已安装，未登录。runtimes.yaml 里的 work 指向另一个路径，那里没有它。");
+  expect(keys(r("signed-out", [{ ...here, signedIn: true }]))).toEqual(["claude:use", "key:settings"]);
+});
+
 test("a refused key asks for another; the other ways are one press away", () => {
   const x = r("key-refused", [{ ...CLAUDE, ...OUT }, CODEX], { refused: [{ provider: "deepseek", vendor: "DeepSeek" }] });
   expect(keys(x)).toEqual(["deepseek:settings", "others:others"]);

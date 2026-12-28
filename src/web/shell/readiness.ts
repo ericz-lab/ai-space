@@ -97,6 +97,8 @@ export type SetupRow = {
   name?: string;
   title?: Key;
   says: Key;
+  /** What `says` names. */
+  vars?: Record<string, string>;
   act?: { kind: "command"; label: Key; name: string; command: string; /** The runtime kind a sign-in from here works for. */ signIn?: string } | { kind: "page"; label: Key; href: string } | { kind: "install"; label: Key; runtime: string; } | { kind: "settings"; label: Key; section: "gateway" } | { kind: "use"; label: Key; runtime: string } | { kind: "others"; label: Key };
 };
 
@@ -109,11 +111,21 @@ const CLIS: Record<string, { mark: string; name: string; account?: string; title
   agy: { mark: "gemini", name: "Antigravity", login: "agy" },
 };
 
+/** One that is here, while runtimes.yaml names another path for it: said, and offered beside those. */
+function misplacedRow(c: ReadinessCli, login?: string): SetupRow[] {
+  const { mark, name, account } = CLIS[c.cli]!;
+  const vars = { names: c.misplaced!.join(", ") };
+  if (c.signedIn !== false) return [{ key: c.cli, mark, name, says: "talk.setup.misplaced", vars, act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
+  if (!login) return [{ key: c.cli, mark, name, says: "talk.setup.ownSignIn" }];
+  return [{ key: c.cli, mark, name, says: "talk.setup.misplacedOut", vars, act: { kind: "command", label: "talk.setup.signInTo", name: account ?? name, command: login, ...(SIGN_IN[c.kind] ? { signIn: c.kind } : {}) } }];
+}
+
 /** The row of one CLI: signed in and unused, there and signed out, or to be installed. None for a lesser one that is not there. */
 function cliRow(c: ReadinessCli, r: Readiness): SetupRow[] {
   const known = CLIS[c.cli];
   if (!known) return [];
   const { mark, name } = known;
+  if (c.installed && c.misplaced) return misplacedRow(c, known.login);
   // Not known: a CLI may answer with a key or an address of its own (runtimes/own-access.ts).
   if (c.installed && c.signedIn === undefined) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unusedOwn", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
   if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];

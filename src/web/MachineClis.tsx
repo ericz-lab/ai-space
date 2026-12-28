@@ -215,6 +215,7 @@ export function CliCell({ c, local, busy, onAdd, onSignIn, onInstall, t }: { c?:
         {t(c.signedIn === false ? "clis.signedOut" : c.signedIn ? "clis.signedIn" : c.checkedAt ? "clis.unsure" : "clis.unknown")}
       </span>
       {local && c.signedIn === false && onSignIn && SIGN_IN[c.kind] && <button className="btn2" disabled={busy} onClick={() => onSignIn(c.kind)}>{t("clis.signIn")}</button>}
+      {c.misplaced && <small>{t("clis.misplaced", { names: c.misplaced.join(", ") })}</small>}
       {c.configured ? (
         <small>{t("clis.runtime", { names: c.runtimes.join(", ") })}</small>
       ) : c.pending?.length ? (

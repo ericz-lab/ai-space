@@ -495,8 +495,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return r.probeTimedOut ? undefined : r.signedIn === true;
   }, onSignedIn: probeAll, env });
   // And installing one that is missing (docs/runtimes.md#installing).
-  const foundHere = (kind: string) => runtimeHealth.discovered().find((c) => c.machine === "" && c.runtime === kindTraits(kind)?.cli?.bin);
-  const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed || foundHere(kind)?.installed, onInstalled: probeAll, env });
+  const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed, onInstalled: probeAll, env });
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
     here: () => readinessHere({ health: runtimeHealth, runtimes, resting: (provider) => modelGateway.restOf(provider) }),

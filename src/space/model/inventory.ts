@@ -38,6 +38,8 @@ export type CliEntry = {
   configured: boolean;
   /** Those runtimes, by name. */
   runtimes: string[];
+  /** Runtimes of this kind whose own command is not there, while the CLI is here at another path (`path`): none of them runs it. Only on this space's own row. */
+  misplaced?: string[];
   /** Runtimes of this kind runtimes.yaml has and this space does not run yet: added, waiting for a restart. Only on this space's own row. */
   pending?: string[];
 };
@@ -62,15 +64,21 @@ const pick = (c: HealthCell | undefined): Partial<CliEntry> => {
   return out;
 };
 
-/** One machine's row from this side's probes: a configured runtime's own cell first (its own command), the discovery for the rest. */
+/**
+ * One machine's row from this side's probes: a configured runtime's own cell first (its own command), the discovery
+ * for the rest. Where this space's runtimes of a kind all name a command that is not there and the CLI is at another
+ * path, the row tells the CLI that is here, as one no runtime uses yet: it can be signed in to and added.
+ */
 export function machineRow(health: RuntimeHealth, runtimes: RuntimeRegistry, machine: string, via: "local" | "ssh"): MachineInventory {
   const cells = health.list().filter((c) => c.machine === machine);
   const found = health.discovered().filter((c) => c.machine === machine);
   const clis = AGENT_CLIS.map(({ cli, kind }): CliEntry => {
     // Here, a runtime whose answers go over its own ssh still chats here; a `machines:` login runs every runtime of these kinds.
     const names = runtimes.list().filter((r) => r.kind === kind).map((r) => r.name);
-    const own = cells.find((c) => names.includes(c.runtime) && c.installed !== undefined);
+    const cellsOf = cells.filter((c) => names.includes(c.runtime) && c.installed !== undefined);
+    const own = cellsOf.find((c) => c.installed) ?? cellsOf[0];
     const discovered = found.find((c) => c.runtime === cli);
+    if (via === "local" && own?.installed === false && discovered?.installed && discovered.path) return { cli, kind, configured: false, runtimes: [], misplaced: names, ...pick(discovered) };
     const entry: CliEntry = { cli, kind, configured: names.length > 0, runtimes: names, ...pick(own ?? discovered) };
     if (!entry.version && discovered?.version) entry.version = discovered.version;
     if (!entry.path && discovered?.path) entry.path = discovered.path;
@@ -176,7 +184,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
         const f = Bun.file(file);
         let next: { text: string; name: string };
         try {
-          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path }, env);
+          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path, ...(row.misplaced ? { beside: row.misplaced } : {}) }, env);
         } catch (e) {
           return json({ ok: false, error: (e as Error).message }, 409);
         }
