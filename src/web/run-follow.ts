@@ -105,6 +105,7 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
   let opened = false;
   try {
     await keepStream({
+      path: base,
       signal,
       open: (s) => (id === null && start ? start(s) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}${opts.query?.() ?? ""}`), { signal: s })),
       again: () => id !== null,
@@ -221,7 +222,7 @@ export function useLiveRun(base: string | null, runId: string | null, active: bo
     const ctrl = new AbortController();
     let gone = false;
     (async () => {
-      const run = await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal });
+      const run = await keepAsking(base, () => readRun(base, runId, ctrl.signal), { signal: ctrl.signal });
       if (gone || run?.status !== "running") return;
       const steps = new ChatSteps();
       setState({ steps: [], live: true, message: typeof run.message === "string" ? run.message : null, error: "", startedAt: typeof run.startedAt === "number" ? run.startedAt : null });

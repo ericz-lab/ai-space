@@ -87,7 +87,7 @@ function WorkLine({ turn, line, waits, onAnswer, link }: { turn: DevTurn; line: 
   if (waits && !work.some((s) => s.kind !== "tool" || s.state !== "running")) return null;
   if (saying && !quiet && !turn.compacting) return null;
   const time = running && turn.startedAt !== undefined && now - turn.startedAt >= 1000 ? fmtDuration(now - turn.startedAt, lang) : "";
-  const doing = link === "retrying" ? t("talk.retrying") : link === "catching" ? t("talk.catching") : turn.compacting ? t("develop.t.compacting") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
+  const doing = link === "retrying" ? t("talk.retrying") : turn.compacting ? t("develop.t.compacting") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
   return (
     <div className={`tk-work ${line.last ? turn.end : "done"}`}>
       <button type="button" ref={keep.ref} className="tk-workline" disabled={!work.length} aria-expanded={work.length ? open : undefined} onClick={() => (keep.mark(), setOpen(!open))}>
@@ -132,9 +132,6 @@ type TurnProps = {
   offers: AppInfo[];
   last: boolean;
   link: Live["link"];
-  /** Its beginning was left out (`Live`). */
-  earlier: Live["earlier"];
-  onEarlier: () => void;
   onAnswer?: Answer;
   /** Go back to before this message (a Develop session). */
   onRewind?: (turn: DevTurn) => void;
@@ -150,7 +147,7 @@ type TurnProps = {
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
   const { t, lang } = useLang();
   const { turn } = laid;
   const running = turn.end === "running";
@@ -189,7 +186,6 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
     <div className={`tk-turn${last ? " last" : ""}`} data-turn={turn.id}>
       {said !== null && (parseResultHeader(said) ? <Result text={said} /> : <PersonMessage text={said} images={turn.images} extra={onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null} />)}
       <div className="tk-answer">
-        {earlier && <button type="button" className="tk-workline tk-earlier" disabled={earlier === "reading"} onClick={onEarlier}><span>{t(earlier === "reading" ? "talk.stepsReading" : "talk.steps")}</span></button>}
         {content}
         {kids.map((c) => <Child key={c.id} parent={view} conversation={c} />)}
         {turn.cards?.length ? <ChatCards cards={turn.cards} apiBase={peerApi(view.machine)} agent={view.agent} app={agent ? cardApp(agent, apps, lang) : undefined} actionable={last && !running} /> : null}
@@ -335,7 +331,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const failure = failed && isTurnOf(all.at(-1), failed) ? failed : null;
   const acts = failed && !failure ? undefined : stable.acts;
   const row = (l: LaidTurn, last: boolean) => (
-    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} earlier={l === now ? talk.earlier : undefined} onEarlier={talk.readEarlier} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
+    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
       error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
       {...(l === now ? { onAnswer: stable.answer } : { onAllow: stable.allow })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />

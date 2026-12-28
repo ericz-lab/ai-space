@@ -72,7 +72,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     /** How the stream said it ended, for when the Space cannot be asked. */
     let told = "done";
     (async () => {
-      const run = saidRef.current && !copy && !again ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
+      const run = saidRef.current && !copy && !again ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(base, () => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         if (copy) leaveCopy(base, runId, copy, true);

@@ -7,6 +7,7 @@
  * itself: so the streams are read by `fetch`, where every byte is seen.
  */
 import { fieldsOrNull } from "../space/decode.ts";
+import { type Wanted, connection } from "./connection.ts";
 
 /** A stream that brought nothing for this long is dead: two beats did not come. */
 export const SILENT_MS = 45_000;
@@ -16,23 +17,27 @@ const ANSWER_MS = 30_000;
 const BEAT_MS = 27_000;
 /** After the page slept or the network changed: what a live connection held back is here within this. */
 const PROBE_MS = 2_000;
+/** Something else came again: a request from before that has its answer within this, or was lost with the network it went out on. */
+const LOST_MS = 4_000;
 /** A timer this late did not measure silence: the page was suspended. */
 const LATE_MS = 5_000;
 
 /**
- * Calls `wake` when there is reason to look at the network again: `network` when it changed (online,
- * offline), else the page is shown again. Returns what ends it.
+ * Calls `wake` when there is reason to look at the network again: it changed (online, offline), the
+ * page is shown again, or something that had failed is there again. Returns what ends it.
  */
-export function onWake(wake: (network: boolean) => void): () => void {
+function onWake(wake: (why: "network" | "shown" | "back") => void): () => void {
   const page = typeof document === "undefined" ? undefined : document;
   const win = typeof window === "undefined" ? undefined : window;
-  const changed = () => wake(true);
-  const shown = () => page?.hidden || wake(false);
+  const changed = () => wake("network");
+  const shown = () => page?.hidden || wake("shown");
+  const unback = connection.onBack(() => wake("back"));
   win?.addEventListener("online", changed);
   win?.addEventListener("offline", changed);
   win?.addEventListener("pageshow", shown);
   page?.addEventListener("visibilitychange", shown);
   return () => {
+    unback();
     win?.removeEventListener("online", changed);
     win?.removeEventListener("offline", changed);
     win?.removeEventListener("pageshow", shown);
@@ -48,6 +53,7 @@ export function onWake(wake: (network: boolean) => void): () => void {
  */
 function watchSilence(dead: () => void, answerMs = ANSWER_MS): { heard: () => void; stop: () => void } {
   let heardAt = Date.now();
+  let answered = false;
   let probing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = (ms: number) => {
@@ -60,11 +66,16 @@ function watchSilence(dead: () => void, answerMs = ANSWER_MS): { heard: () => vo
     probing = true;
     wait(ms);
   };
-  const unwake = onWake((network) => probe(network ? PROBE_MS : Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now())));
+  const unwake = onWake((why) => {
+    if (why === "network") probe(PROBE_MS);
+    else if (why === "shown") probe(Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now()));
+    else if (!answered) probe(LOST_MS);
+  });
   wait(answerMs);
   return {
     heard: () => {
       heardAt = Date.now();
+      answered = true;
       probing = false;
       wait(SILENT_MS);
     },
@@ -146,15 +157,25 @@ export class Refused extends Error {
   }
 }
 
+/** No answer to what was asked, which may be there the next time. `said`: the Space itself says so, not a tunnel's page. */
+class Away extends Error {
+  constructor(message: string, readonly status: number, readonly said: boolean) {
+    super(message);
+  }
+}
+
 /** Not an answer to what was asked: the Space, the tunnel before it (Cloudflare's 52x and 530) or the machine behind it is away, starts, or is too busy. */
 const away = (status: number) => status >= 500 || status === 408 || status === 425 || status === 429;
 
-/** Why an answer is none, in its own words where it has some: `Refused`, or an error that may be gone the next time. */
+/** Why an answer is none, in its own words where it has some: `Refused`, or `Away`. */
 export async function failureOf(r: Response): Promise<Error> {
-  const said = fieldsOrNull(await r.json().catch(() => null))?.error;
-  const words = typeof said === "string" && said ? said : `HTTP ${r.status}`;
-  return away(r.status) ? new Error(words) : new Refused(words, r.status);
+  const body = fieldsOrNull(await r.json().catch(() => null));
+  const words = typeof body?.error === "string" && body.error ? body.error : `HTTP ${r.status}`;
+  return away(r.status) ? new Away(words, r.status, body !== null) : new Refused(words, r.status);
 }
+
+/** Tell the page's connection why something wanted did not come. */
+export const tellDown = (wanted: Wanted, why?: unknown) => (why instanceof Refused ? wanted.leave() : wanted.down(why instanceof Away && why.said ? why.status : undefined));
 
 const FIRST_WAIT_MS = 500;
 /** The longest wait between two tries: while somebody looks at the page, and while nobody does. */
@@ -202,7 +223,9 @@ function retrying(signal?: AbortSignal) {
  * falls silent is opened again, for as long as it takes. Rejects when the Space refuses it, when
  * `again` says that it cannot be had a second time, and with an `AbortError` once `signal` aborts.
  */
-export async function keepStream({ signal, open, again = () => true, onOpen, onText, onDown }: {
+export async function keepStream({ path, signal, open, again = () => true, onOpen, onText, onDown }: {
+  /** What it is a stream of, for the page's connection (connection.ts). */
+  path: string;
   signal?: AbortSignal;
   open: (signal: AbortSignal) => Promise<Response>;
   /** Whether what `open` asks for may be asked for again. */
@@ -215,50 +238,70 @@ export async function keepStream({ signal, open, again = () => true, onOpen, onT
   onDown?: () => void;
 }): Promise<void> {
   const retry = retrying(signal);
+  const wanted = connection.wants(path);
   let done = false;
-  while (!done) {
-    let openedAt = 0;
-    let ended: "ended" | "silent" = "ended";
-    try {
-      ended = await readStream({
-        signal,
-        open,
-        once: !again(),
-        onOpen: async (r) => {
-          if (!r.ok || !r.body) throw await failureOf(r);
-          onOpen?.(r);
-          openedAt = Date.now();
-        },
-        onText: (text) => {
-          const what = onText(text);
-          if (what) retry.fine();
-          return (done = what === "done");
-        },
-      });
-    } catch (e) {
-      if (signal?.aborted || e instanceof Refused || !again()) throw e;
+  try {
+    while (!done) {
+      let openedAt = 0;
+      let ended: "ended" | "silent" = "ended";
+      let why: unknown;
+      try {
+        ended = await readStream({
+          signal,
+          open,
+          once: !again(),
+          onOpen: async (r) => {
+            if (!r.ok || !r.body) throw await failureOf(r);
+            onOpen?.(r);
+            wanted.up();
+            openedAt = Date.now();
+          },
+          onText: (text) => {
+            wanted.up();
+            const what = onText(text);
+            if (what) retry.fine();
+            return (done = what === "done");
+          },
+        });
+      } catch (e) {
+        if (signal?.aborted || e instanceof Refused || !again()) throw e;
+        why = e;
+      }
+      if (done) return;
+      if (!again()) throw new Error("the stream was lost");
+      tellDown(wanted, why);
+      onDown?.();
+      if (openedAt && Date.now() - openedAt > STEADY_MS) retry.fine();
+      // A silent one was waited for already.
+      if (ended !== "silent") await retry.wait();
     }
-    if (done) return;
-    if (!again()) throw new Error("the stream was lost");
-    onDown?.();
-    if (openedAt && Date.now() - openedAt > STEADY_MS) retry.fine();
-    // A silent one was waited for already.
-    if (ended !== "silent") await retry.wait();
+  } finally {
+    wanted.leave();
   }
 }
 
-/** Ask until there is an answer: what `ask` fails with is tried again as a stream is, but for a refusal. */
-export async function keepAsking<T>(ask: () => Promise<T>, { signal, onDown }: { signal?: AbortSignal; onDown?: () => void } = {}): Promise<T> {
+/** Ask `path` until there is an answer: what `ask` fails with is tried again as a stream is, but for a refusal. */
+export async function keepAsking<T>(path: string, ask: () => Promise<T>, { signal, onDown }: { signal?: AbortSignal; onDown?: (why: Error) => void } = {}): Promise<T> {
   const retry = retrying(signal);
-  for (;;) {
-    try {
-      return await ask();
-    } catch (e) {
-      if (signal?.aborted) throw aborted();
-      if (e instanceof Refused) throw e;
+  const wanted = connection.wants(path);
+  signal?.addEventListener("abort", wanted.leave);
+  try {
+    for (;;) {
+      try {
+        const got = await ask();
+        wanted.up();
+        return got;
+      } catch (e) {
+        if (signal?.aborted) throw aborted();
+        if (e instanceof Refused) throw e;
+        tellDown(wanted, e);
+        onDown?.(e instanceof Error ? e : new Error(String(e)));
+      }
+      await retry.wait();
     }
-    onDown?.();
-    await retry.wait();
+  } finally {
+    signal?.removeEventListener("abort", wanted.leave);
+    wanted.leave();
   }
 }
 

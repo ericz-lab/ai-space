@@ -63,6 +63,7 @@ export function watchWhileVisible(
       const ctrl = new AbortController();
       const parser = new SseParser();
       keepStream({
+        path: url,
         signal: ctrl.signal,
         open: (signal) => fetch(url, { signal, headers: { accept: "text/event-stream" } }),
         onOpen: (r) => {

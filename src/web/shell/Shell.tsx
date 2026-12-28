@@ -29,6 +29,7 @@ import AppView from "./AppView.tsx";
 import ClientPlace from "./ClientPlace.tsx";
 import { PLACE_ATTR, clientSection, useGivenSettings } from "./client-settings.ts";
 import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
+import ConnectionLine from "./ConnectionLine.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
 import { type Entry, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
@@ -555,6 +556,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
               />
             </main>
             {paneShown && <Pane key={key} pane={pane} share={share} usual={usualShare} onShare={setShare} onPane={(p) => savePane(key, () => p)} onBegun={(tab, id) => begun(key, tab, id)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : savePane(key, () => NO_PANE))} />}
+            <ConnectionLine away={talk?.machine && data.machines.some((m) => m.name === talk.machine && !m.online) ? talk.machine : null} />
           </div>
           {phone && drawer && (
             <div className="sh-drawer" onClick={(e) => e.target === e.currentTarget && setDrawer(false)} onKeyDown={(e) => {

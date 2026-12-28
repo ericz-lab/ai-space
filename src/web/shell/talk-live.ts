@@ -11,6 +11,7 @@ import { type DevTurn, buildTurns, messagesToEvents } from "../develop/develop-t
 import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
 import { agentPath } from "../run-follow.ts";
 import { browserStorage, storedIn } from "../storage.ts";
+import { keepAsking } from "../live-stream.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, childLevel, delegated, followed, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
 import { splitAtRuns, startOfRun, withEnded, withJobs } from "./talk-turns.ts";
@@ -73,7 +74,10 @@ function useHistory(c: Reach, sid: string | null, mark: string, during: string |
     const now = asks.current;
     const n = ++now.last;
     const asked = Date.now();
-    readHistory(c, sid).then(
+    // Another read takes over from one that is still being tried; one that is under way may come in all the same.
+    const ctrl = new AbortController();
+    const failed = (e: Error) => asks.current === now && n === now.last && setHeld((h) => ({ key: c.key, history: h.key === c.key ? h.history : null, error: e.message }));
+    keepAsking(c.base, () => readHistory(c, sid), { signal: ctrl.signal, onDown: failed }).then(
       (t) => {
         if (asks.current !== now || n <= now.shown) return;
         now.shown = n;
@@ -82,8 +86,9 @@ function useHistory(c: Reach, sid: string | null, mark: string, during: string |
         keepRead(c.key, history);
         setHeld({ key: c.key, history, error: "" });
       },
-      (e: Error) => asks.current === now && n === now.last && setHeld((h) => ({ key: c.key, history: h.key === c.key ? h.history : null, error: e.message })),
+      failed,
     );
+    return () => ctrl.abort();
   }, [c.key, c.base, sid, mark]);
   useEffect(() => () => void (asks.current = { key: "", last: 0, shown: 0 }), []);
   return held.key === c.key ? held : { history: read.get(c.key) ?? null, error: "" };
@@ -99,8 +104,9 @@ export type Live = {
   live: DevTurn | null;
   running: boolean;
   runId: string | null;
-  /** The stream dropped and is being had again, or was lost; `catching`: what was done before the page came is still being read. */
-  link: "ok" | "retrying" | "catching" | "lost";
+  /** `retrying`: what the page does not have of the turn yet is being read. `lost`: the Space says no to following it, for `reason`. A stream that is being had again is the page's connection to tell (ConnectionLine.tsx). */
+  link: "ok" | "retrying" | "lost";
+  reason: string;
   /** Have a lost stream again. */
   again: () => void;
   /** The running turn's beginning was left out: there to be read, or on its way. */
@@ -182,7 +188,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
     return withEnded(turns, k.ended).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, sid, error, jobs]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : run.catching ? "catching" : "ok", again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.kept, error: history ? "" : error, failure, report };
+  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.kept, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */

@@ -10,6 +10,8 @@ import type { ConversationMachine, ConversationPatch, ConversationView } from ".
 import { type DashboardView, dashboardItem, dashboardLayout } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, fields, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
+import { connection } from "../connection.ts";
+import { tellDown } from "../live-stream.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { useBoardNews } from "./board-data.ts";
@@ -59,6 +61,12 @@ export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fi
 
 /** How long the lists wait for an answer. They are asked for again anyway, and one that hangs keeps the later ones waiting. */
 const LIST_MS = 15_000;
+/** The page's connection hears of the conversations, which are read all the time: no other read is needed to know that the Space answers. */
+const list = connection.wants("/api/conversations");
+const readList = () => getJson<unknown>("/api/conversations", LIST_MS).then((raw) => (list.up(), raw), (e: unknown) => {
+  tellDown(list, e);
+  throw e;
+});
 const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path, LIST_MS), d, path);
 
 /** The archived conversations of every machine, which the shell's own list leaves out. */
@@ -103,7 +111,7 @@ export function useShellData() {
   const readConversations = useCallback(async () => {
     const n = ++asked.current;
     try {
-      const d = await read("/api/conversations", conversationList);
+      const d = decodeValue(await readList(), conversationList, "/api/conversations");
       if (n <= shown.current) return;
       shown.current = n;
       setConversations(d.conversations);

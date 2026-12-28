@@ -197,6 +197,37 @@ test("the network is back, the page is shown again or taken from the cache: aske
   }
 });
 
+test("one stream that is back brings the others back: a request lost with the old network is sent again, a quiet stream is left alone", async () => {
+  const ctrl = new AbortController();
+  const at = (base: string) => net.asked.filter((a) => a.url.startsWith(base));
+  for (const base of ["/lost", "/quiet", "/back"]) void followRun(base, "r", () => {}, { signal: ctrl.signal }).catch(() => {});
+  at("/quiet")[0]!.open();
+  at("/back")[0]!.drop();
+  await net.pass(500);
+  expect(at("/back")).toHaveLength(2);
+  // Its first answer after a failure.
+  at("/back")[1]!.open();
+  await net.pass(3_000);
+  expect(at("/lost")).toHaveLength(1);
+  await net.pass(1_500);
+  expect(at("/lost")).toHaveLength(2);
+  // One that waits for its next try does not wait on.
+  for (let i = 1; i < 6; i++) {
+    at("/lost")[i]!.drop();
+    await net.pass(i < 5 ? 16_000 : 0);
+    at("/quiet")[0]!.say(BEAT);
+  }
+  const tried = at("/lost").length;
+  at("/back").at(-1)!.drop();
+  await net.pass(500);
+  at("/back").at(-1)!.open();
+  await net.pass(0);
+  expect(at("/lost")).toHaveLength(tried + 1);
+  expect(at("/quiet")).toHaveLength(1);
+  expect(at("/quiet")[0]!.gone).toBe(false);
+  ctrl.abort();
+});
+
 test("leaving while it waits ends it, and nothing more is asked", async () => {
   const f = follow();
   await net.pass(0);
@@ -237,7 +268,7 @@ test("a watch stream that got one bad answer comes back by itself; one the Space
 test("a read of the run before it is followed is asked again too, and an unknown run is an answer", async () => {
   let got: unknown;
   let down = 0;
-  void keepAsking(() => readRun("/b", "r"), { onDown: () => down++ }).then((r) => (got = r));
+  void keepAsking("/b", () => readRun("/b", "r"), { onDown: () => down++ }).then((r) => (got = r));
   await net.pass(0);
   net.last().json({ ok: false, error: "box did not answer" }, 502);
   await net.pass(500);
