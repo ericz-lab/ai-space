@@ -89,10 +89,10 @@ describe("a watch stream", () => {
     expect(w.resyncs).toEqual([43]);
     // The Server restarts: the next one is had without the page being hidden, with a resync for that gap too.
     net.last().end();
-    await net.pass(3_250);
+    await net.pass(500);
     net.last().open();
     await net.pass(0);
-    expect(w.resyncs).toEqual([43, 4]);
+    expect(w.resyncs).toEqual([43, 1]);
     w.stop();
     await net.pass(0);
     expect(net.last().gone).toBe(true);
@@ -103,11 +103,11 @@ describe("a watch stream", () => {
     net.last().open();
     await net.pass(20_000);
     net.last().say(": keepalive\n\n");
-    await net.pass(49_000);
+    await net.pass(45_000);
     expect(net.asked).toHaveLength(2);
     net.last().open();
     await net.pass(0);
-    expect(w.resyncs).toEqual([49]);
+    expect(w.resyncs).toEqual([45]);
     w.stop();
   });
 });

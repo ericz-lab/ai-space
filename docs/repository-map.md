@@ -1067,7 +1067,7 @@ The web UI, bundled by Bun's HTML import:
 - `chat-steps.ts` (a turn's ordered work from Claude's and Codex's normalized events: tool calls, approvals and questions, added messages, background jobs)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
-- `live-stream.ts` (one connection to an event stream, its silence noticed; `testing-net.ts` is the tests' scripted network and page)
+- `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page)
 - `watch-stream.ts` (the chat's watch streams held only while the page is visible, so hidden tabs free their connections)
 - `voice.ts` (voice input: the live transcript, the capture worklet, the language setting, `LiveVoice` over the speech socket)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)

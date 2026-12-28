@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { followRun } from "./run-follow.ts";
+import { backoff, fetchWhole, keepAsking } from "./live-stream.ts";
+import { followRun, readRun } from "./run-follow.ts";
 import { type Scripted, scripted } from "./testing-net.ts";
+import { watchWhileVisible } from "./watch-stream.ts";
 
 let net: Scripted;
 beforeEach(() => void (net = scripted()));
@@ -42,7 +44,9 @@ test("a stream that beats is left alone; one that says nothing for 45 s is reope
 
 test("a request that is never answered is given up like a silent stream, but not the one that sends a message", async () => {
   follow();
-  await net.pass(47_000);
+  await net.pass(29_000);
+  expect(net.asked).toHaveLength(1);
+  await net.pass(1_500);
   expect(net.asked).toHaveLength(2);
 
   const sent = follow({ start: (signal) => fetch("/chat", { method: "POST", signal }) }, null);
@@ -123,4 +127,143 @@ test("leaving ends the request at once", async () => {
   await net.pass(60_000);
   expect((f.end as Error).name).toBe("AbortError");
   expect(net.asked.map((a) => a.gone)).toEqual([true]);
+});
+
+// ------------------------------------------------------------------ having it again
+
+/** Every request from now on fails like this. */
+async function failing(ms: number, how: (a: (typeof net.asked)[number]) => void) {
+  let at = net.asked.length;
+  for (let left = ms; left > 0; left -= 500) {
+    for (; at < net.asked.length; at++) how(net.asked[at]!);
+    await net.pass(500);
+  }
+  for (; at < net.asked.length; at++) how(net.asked[at]!);
+  await net.pass(0);
+}
+
+test("the waits double to 15 s, 60 s while nobody looks, each up to half shorter by chance", () => {
+  const most = (n: number, hidden = false) => backoff(n, hidden, () => 0);
+  expect([1, 2, 3, 4, 5, 6, 7, 50].map((n) => most(n))).toEqual([500, 1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]);
+  expect([6, 8, 50].map((n) => most(n, true))).toEqual([16_000, 60_000, 60_000]);
+  expect(backoff(3, false, () => 1)).toBe(1000);
+});
+
+test("ten minutes without a network: it is asked for again every 15 s at most, and goes on after the last seq", async () => {
+  const f = follow();
+  await net.pass(0);
+  net.last().open(event(1));
+  await net.pass(0);
+  net.last().drop();
+  await failing(600_000, (a) => a.drop());
+  expect(f.end).toBeUndefined();
+  // Not a storm either.
+  expect(net.asked.length).toBeGreaterThan(40);
+  expect(net.asked.length).toBeLessThan(100);
+  await net.pass(15_500);
+  net.last().open(event(2) + DONE);
+  await net.pass(0);
+  expect(f.seen).toEqual([1, 2, "done"]);
+  expect(net.last().url).toEndWith("?after=1");
+});
+
+test("a tunnel that is down (530, 52x), a Server that fails and one that is too busy are away, not an end", async () => {
+  const f = follow();
+  for (const status of [530, 522, 502, 500, 503, 429, 408]) {
+    await net.pass(20_000);
+    net.last().reply(new Response("<html>error</html>", { status }));
+  }
+  await net.pass(20_000);
+  expect(f.end).toBeUndefined();
+  expect(net.asked).toHaveLength(8);
+  net.last().json({ ok: false, error: "unknown run" }, 404);
+  await net.pass(60_000);
+  expect((f.end as Error).message).toBe("unknown run");
+  expect(net.asked).toHaveLength(8);
+});
+
+test("the network is back, the page is shown again or taken from the cache: asked at once, not after the wait", async () => {
+  follow();
+  for (const wake of [() => net.online(true), () => net.pageshow(), () => net.hide(false)]) {
+    await failing(120_000, (a) => a.drop());
+    const before = net.asked.length;
+    await wake();
+    await net.pass(0);
+    expect(net.asked.length).toBe(before + 1);
+    // The first try after it often comes too soon: the next one is not far.
+    net.last().drop();
+    await net.pass(750);
+    expect(net.asked.length).toBe(before + 2);
+  }
+});
+
+test("leaving while it waits ends it, and nothing more is asked", async () => {
+  const f = follow();
+  await net.pass(0);
+  net.last().drop();
+  await net.pass(0);
+  f.ctrl.abort();
+  await net.pass(60_000);
+  expect((f.end as Error).name).toBe("AbortError");
+  expect(net.asked).toHaveLength(1);
+});
+
+test("a watch stream that got one bad answer comes back by itself; one the Space refuses waits until the page is shown", async () => {
+  const resyncs: number[] = [];
+  const stop = watchWhileVisible("/api/conversations/watch", { news: () => {}, resync: (s) => resyncs.push(s) });
+  net.last().open();
+  await net.pass(20_000);
+  net.last().end();
+  await net.pass(1_000);
+  net.last().reply(new Response("<html>", { status: 530 }));
+  await net.pass(1_000);
+  expect(net.asked).toHaveLength(3);
+  net.last().open();
+  await net.pass(0);
+  expect(resyncs).toHaveLength(1);
+  await net.pass(15_000);
+  net.last().end();
+  await net.pass(1_000);
+  net.last().reply(new Response("no", { status: 403 }));
+  await net.pass(120_000);
+  expect(net.asked).toHaveLength(4);
+  await net.hide(true);
+  await net.pass(6_000);
+  await net.hide(false);
+  expect(net.asked).toHaveLength(5);
+  stop();
+});
+
+test("a read of the run before it is followed is asked again too, and an unknown run is an answer", async () => {
+  let got: unknown;
+  let down = 0;
+  void keepAsking(() => readRun("/b", "r"), { onDown: () => down++ }).then((r) => (got = r));
+  await net.pass(0);
+  net.last().json({ ok: false, error: "box did not answer" }, 502);
+  await net.pass(500);
+  net.last().drop();
+  await net.pass(1_000);
+  expect([net.asked.length, down, got]).toEqual([3, 2, undefined]);
+  net.last().json({ ok: false, error: "unknown run" }, 404);
+  await net.pass(0);
+  expect(got).toBeNull();
+});
+
+test("a whole read is given up when no answer comes or its body stops, not while it is slow", async () => {
+  let end: unknown;
+  const read = () => void fetchWhole("/api/x").then(async (r) => (end = await r.json()), (e) => (end = e));
+  read();
+  await net.pass(31_000);
+  expect((end as Error).message).toBe("no answer in time");
+  expect(net.last().gone).toBe(true);
+  read();
+  await net.pass(0);
+  const slow = net.last().open('{"a":');
+  for (let i = 0; i < 4; i++) {
+    await net.pass(20_000);
+    slow.say(" ");
+  }
+  slow.say("1}").end();
+  await net.pass(0);
+  expect(end).toEqual({ a: 1 });
 });

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { SILENT_MS } from "./live-stream.ts";
-import { agentPath, followRun, historyBeforeRun, postAnswer, routeAt, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
+import { agentPath, followRun, historyBeforeRun, postAnswer, readRun, routeAt, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
 
 test("a route under a base: the panel's as before, a base's own query after the route's", () => {
   expect(routeAt("/api/agents/a/b", "/runs/r1/events?after=3")).toBe("/api/agents/a/b/runs/r1/events?after=3");
@@ -44,6 +43,18 @@ test("an unknown run rejects with the Space's reason; an answer reports a refusa
   globalThis.fetch = (async (_u: string, init: RequestInit) => { body = String(init.body); return Response.json({ ok: true }); }) as unknown as typeof fetch;
   expect(await postAnswer("/api/x", "r", "q1", "allow", { a: ["Yes"] })).toBeNull();
   expect(JSON.parse(body)).toEqual({ decision: "allow", answers: { a: ["Yes"] } });
+});
+
+test("a run is over when its Space has none of the id, not when that Space cannot say", async () => {
+  const answering = (r: () => Response) => void (globalThis.fetch = Object.assign(async () => r(), { preconnect: realFetch.preconnect }));
+  answering(() => Response.json({ ok: true, run: { id: "r", status: "running" } }));
+  expect(await readRun("/api/peers/box/agents/a/b", "r")).toMatchObject({ status: "running" });
+  answering(() => Response.json({ ok: false, error: "unknown run" }, { status: 404 }));
+  expect(await readRun("/b", "r")).toBeNull();
+  answering(() => Response.json({ ok: false, error: "box did not answer" }, { status: 502 }));
+  expect(readRun("/b", "r")).rejects.toThrow("box did not answer");
+  answering(() => new Response("<html>", { status: 503 }));
+  expect(readRun("/b", "r")).rejects.toThrow("HTTP 503");
 });
 
 test("an answer and a stop read their response to the end, so the request finishes", async () => {
@@ -111,7 +122,7 @@ function chatCases(name: string, follow: ChatFollow) {
       waits = [];
       // The backoff is recorded, not waited for; the watch over a silent stream is not a wait.
       globalThis.setTimeout = ((fn: () => void, ms: number) => {
-        if (ms === SILENT_MS) return realTimeout(fn, ms);
+        if (ms > 15_000) return realTimeout(fn, ms);
         waits.push(ms);
         return realTimeout(fn, 0);
       }) as unknown as typeof setTimeout;
@@ -158,34 +169,18 @@ function chatCases(name: string, follow: ChatFollow) {
       expect(t.seen).toEqual([{ type: "a" }, { type: "b" }, { type: "c" }, { type: "done" }]);
       expect(t.responses).toEqual(["r 1", "r 1"]);
       expect(t.retries()).toBe(1);
-      expect(waits).toEqual([500]);
+      expect(waits).toHaveLength(1);
     });
 
-    test("an attached run reads its events from the start; failures back off 1 s, 2 s, … and recover", async () => {
+    test("an attached run reads its events from the start; failures are waited out, longer each time, and recover", async () => {
       answer([new TypeError("network"), new TypeError("network"), sse("id: 1\ndata: {\"type\":\"a\"}\n\n"), new TypeError("network"), sse("data: {\"type\":\"done\"}\n\n")]);
       const t = run({ runId: "r1" });
       expect(await t.done).toBe("r1");
       expect(urls).toEqual(["/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=0", "/api/agents/space/assistant/runs/r1/events?after=1", "/api/agents/space/assistant/runs/r1/events?after=1"]);
       // Two failed opens, then a stream with data (the count starts again) that ends early, then one more failed open.
-      expect(waits).toEqual([1000, 2000, 500, 2000]);
+      expect(waits.map((ms) => [500, 1000].findIndex((most) => ms > most / 2 && ms <= most))).toEqual([0, 1, 0, 1]);
       expect(t.retries()).toBe(4);
       expect(t.seen).toEqual([{ type: "a" }, { type: "done" }]);
-    });
-
-    test("five failed opens in a row are retried, the sixth rejects with its own error", async () => {
-      answer(Array.from({ length: 6 }, (_, i) => new TypeError(`network ${i + 1}`)));
-      const t = run({ runId: "r1" });
-      await expect(t.done).rejects.toThrow("network 6");
-      expect(waits).toEqual([1000, 2000, 3000, 4000, 5000]);
-      expect(t.retries()).toBe(5);
-    });
-
-    test("a stream that keeps ending with nothing new is lost after five reattaches", async () => {
-      answer(Array.from({ length: 6 }, () => new Response(new ReadableStream({ start: (c) => c.close() }))));
-      const t = run({ runId: "r1" });
-      await expect(t.done).rejects.toThrow("stream lost");
-      expect(urls).toHaveLength(6);
-      expect(waits).toEqual([500, 1000, 1500, 2000, 2500]);
     });
 
     test("a refused first request (409 busy) rejects with the Space's reason, without a retry", async () => {
@@ -197,18 +192,12 @@ function chatCases(name: string, follow: ChatFollow) {
       expect(urls).toEqual([]);
     });
 
-    test("a refused reattach without a reason rejects with its status", async () => {
-      answer([new Response("oops", { status: 500 })]);
-      await expect(run({ runId: "r1" }).done).rejects.toThrow("HTTP 500");
-    });
-
-    test("a machine that is away for a moment (502 to 504) is asked again, and gives its reason when it stays away", async () => {
-      const away = () => Response.json({ ok: false, error: "peer box unreachable" }, { status: 502 });
-      answer([away(), new Response("starting", { status: 503 }), sse("data: {\"type\":\"done\"}\n\n")]);
-      expect(await run({ runId: "r1" }).done).toBe("r1");
-      expect(waits).toEqual([1000, 2000]);
-      answer(Array.from({ length: 6 }, away));
-      await expect(run({ runId: "r1" }).done).rejects.toThrow("peer box unreachable");
+    test("a refused reattach rejects with its reason, else its status", async () => {
+      answer([Response.json({ ok: false, error: "unknown run" }, { status: 404 })]);
+      await expect(run({ runId: "r1" }).done).rejects.toThrow("unknown run");
+      answer([new Response("oops", { status: 403 })]);
+      await expect(run({ runId: "r1" }).done).rejects.toThrow("HTTP 403");
+      expect(waits).toEqual([]);
     });
 
     test("before the run has an id nothing is retried: a failed first request or a dropped first stream rejects", async () => {

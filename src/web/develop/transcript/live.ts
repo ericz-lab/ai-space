@@ -2,9 +2,10 @@ import { NO_RUNTIME } from "../../../space/agents/turn.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
-import { followRun, type LiveRun, routeAt } from "../../run-follow.ts";
+import { Refused, keepAsking } from "../../live-stream.ts";
+import { followRun, type LiveRun, readRun } from "../../run-follow.ts";
 import { RUN_SOURCE } from "../../../space/agents/run-source.ts";
-import { fieldsOrNull, lenient } from "../../../space/decode.ts";
+import { lenient } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
 
 /**
@@ -17,15 +18,7 @@ import type { RunTap } from "../composer/session-report.ts";
 export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
 type Followed = Omit<DevelopRun, "again">;
 
-const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
-
-/** The run as its Space keeps it; null when that Space has none of the id. A Space that could not say (a peer that is away) is an error, not an end. */
-export async function readRun(base: string, runId: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
-  const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal });
-  const body = fieldsOrNull(await r.json().catch(() => null));
-  if (!r.ok && r.status !== 404) throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${r.status}`);
-  return fieldsOrNull(body?.run);
-}
+const endOf = (status: string): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
 /**
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
@@ -60,8 +53,11 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     const ctrl = new AbortController();
     const report = tapRef.current;
     let gone = false;
+    const retrying = () => !gone && setState((s) => (s.retrying ? s : { ...s, retrying: true }));
+    /** How the stream said it ended, for when the Space cannot be asked. */
+    let told = "done";
     (async () => {
-      const run = saidRef.current ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await readRun(base, runId, ctrl.signal);
+      const run = saidRef.current ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         setState((s) => ({ ...s, live: false, retrying: false, turn: null, ...(late ? { over: runId } : {}) }));
@@ -81,18 +77,19 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       };
       await followRun(base, runId, (ev) => {
         turn.apply(ev, Date.now());
+        if (ev.type === "error" && typeof ev.status === "string") told = ev.status;
         report?.event(ev);
         if (!due) queueMicrotask(draw);
         due = true;
       }, {
         signal: ctrl.signal,
         onResponse: () => !gone && setState((s) => (s.retrying ? { ...s, retrying: false } : s)),
-        onRetry: () => !gone && setState((s) => ({ ...s, retrying: true })),
+        onRetry: retrying,
       });
       report?.whole(runId);
       if (gone) return;
       const over = await readRun(base, runId).catch(() => null);
-      const status = typeof over?.status === "string" ? over.status : undefined;
+      const status = typeof over?.status === "string" ? over.status : told;
       const source = lenient(RUN_SOURCE)(over?.source, "source");
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
@@ -103,6 +100,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       endRef.current?.();
     })().catch((e) => {
       if (gone || (e as Error).name === "AbortError") return;
+      // Nobody has the run any more: it is over, and the transcript tells it.
+      if (late && e instanceof Refused && e.status === 404) return setState((s) => ({ ...s, live: false, retrying: false, turn: null, over: runId }));
       setState((s) => ({ ...s, live: false, retrying: false, error: (e as Error).message || String(e) }));
     });
     return () => {

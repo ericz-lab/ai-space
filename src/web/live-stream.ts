@@ -1,13 +1,17 @@
 /**
- * One connection to an event stream of the Space, read so that its silence is noticed
- * (docs/panel.md#following-over-a-poor-network). A phone's network can leave a socket open that
- * nothing will ever come through again, and the browser does not say so. The Space writes a comment
- * line at least every 25 s on every stream, but an `EventSource` keeps comments to itself: so the
- * streams are read by `fetch`, where every byte is seen.
+ * What the page follows of the Space, over a network that comes and goes
+ * (docs/panel.md#following-over-a-poor-network): a stream's silence is noticed (`readStream`), and
+ * one that ended is had again for as long as it is wanted (`keepStream`). A phone's network can leave
+ * a socket open that nothing will ever come through again, and the browser does not say so. The Space
+ * writes a comment line at least every 25 s on every stream, but an `EventSource` keeps comments to
+ * itself: so the streams are read by `fetch`, where every byte is seen.
  */
+import { fieldsOrNull } from "../space/decode.ts";
 
 /** A stream that brought nothing for this long is dead: two beats did not come. */
 export const SILENT_MS = 45_000;
+/** A request without an answer for this long is not getting one. A Space from before a quiet run was answered at once takes up to 20 s. */
+const ANSWER_MS = 30_000;
 /** The longest time between two beats of a live stream, with the network's own delay. */
 const BEAT_MS = 27_000;
 /** After the page slept or the network changed: what a live connection held back is here within this. */
@@ -37,12 +41,12 @@ export function onWake(wake: (network: boolean) => void): () => void {
 }
 
 /**
- * Calls `dead` once a connection has been silent for `SILENT_MS`; `heard` is called with each sign of
- * life. Time the page was suspended is not silence, and a changed network may have taken the
+ * Calls `dead` once a connection has been silent too long: `ANSWER_MS` for its answer, then
+ * `SILENT_MS`; `heard` is called with each sign of life. Time the page was suspended is not silence, and a changed network may have taken the
  * connection with it: then the connection has a moment to bring what was held back for it (a beat it
  * should have had by then), and is dead when nothing comes.
  */
-function watchSilence(dead: () => void): { heard: () => void; heardAt: () => number; stop: () => void } {
+function watchSilence(dead: () => void): { heard: () => void; stop: () => void } {
   let heardAt = Date.now();
   let probing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -57,14 +61,13 @@ function watchSilence(dead: () => void): { heard: () => void; heardAt: () => num
     wait(ms);
   };
   const unwake = onWake((network) => probe(network ? PROBE_MS : Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now())));
-  wait(SILENT_MS);
+  wait(ANSWER_MS);
   return {
     heard: () => {
       heardAt = Date.now();
       probing = false;
       wait(SILENT_MS);
     },
-    heardAt: () => heardAt,
     stop: () => {
       clearTimeout(timer);
       unwake();
@@ -74,10 +77,9 @@ function watchSilence(dead: () => void): { heard: () => void; heardAt: () => num
 
 const aborted = () => new DOMException("The operation was aborted.", "AbortError");
 
-/** What `readStream` is given. */
-export type StreamReader = {
+type StreamReader = {
   signal?: AbortSignal;
-  /** The request. A silent one is given up like a silent stream, unless it is `once`: one that must not be sent again. */
+  /** The request. One without an answer is given up like a silent stream, unless it is `once`: one that must not be sent again. */
   open: (signal: AbortSignal) => Promise<Response>;
   once?: boolean;
   /** The answer, before its body is read; what it throws ends the reading. */
@@ -87,10 +89,9 @@ export type StreamReader = {
 };
 
 /**
- * Read one connection to its end. Resolves when it ended or fell silent, with the time it was last
- * heard; rejects when it could not be had or broke, and with an `AbortError` once `signal` aborts.
+ * Read one connection to its end. Resolves when it ended, or fell silent; rejects when it could not be had or broke, and with an `AbortError` once `signal` aborts.
  */
-export async function readStream({ signal, open, once, onOpen, onText }: StreamReader): Promise<{ heardAt: number }> {
+async function readStream({ signal, open, once, onOpen, onText }: StreamReader): Promise<"ended" | "silent"> {
   if (signal?.aborted) throw aborted();
   const ctrl = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -112,7 +113,7 @@ export async function readStream({ signal, open, once, onOpen, onText }: StreamR
     quiet ??= watchSilence(() => end("silent"));
     quiet.heard();
     await onOpen(r);
-    if (!r.body) return { heardAt: quiet.heardAt() };
+    if (!r.body) return "ended";
     reader = r.body.getReader();
     const dec = new TextDecoder();
     for (;;) {
@@ -122,14 +123,148 @@ export async function readStream({ signal, open, once, onOpen, onText }: StreamR
       if (onText(dec.decode(value, { stream: true }))) break;
     }
     if (ended === "left") throw aborted();
-    return { heardAt: quiet.heardAt() };
+    return ended ?? "ended";
   } catch (e) {
     if (ended === "left") throw aborted();
-    if (ended === "silent" && quiet) return { heardAt: quiet.heardAt() };
+    if (ended) return ended;
     throw e;
   } finally {
     quiet?.stop();
     signal?.removeEventListener("abort", leave);
     reader?.cancel().catch(() => {});
   }
+}
+
+// ------------------------------------------------------------------ having it again
+
+/** The Space's own no (an unknown run, no right to it): asking again would hear the same. */
+export class Refused extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+/** Not an answer to what was asked: the Space, the tunnel before it (Cloudflare's 52x and 530) or the machine behind it is away, starts, or is too busy. */
+const away = (status: number) => status >= 500 || status === 408 || status === 425 || status === 429;
+
+/** Why an answer is none, in its own words where it has some: `Refused`, or an error that may be gone the next time. */
+export async function failureOf(r: Response): Promise<Error> {
+  const said = fieldsOrNull(await r.json().catch(() => null))?.error;
+  const words = typeof said === "string" && said ? said : `HTTP ${r.status}`;
+  return away(r.status) ? new Error(words) : new Refused(words, r.status);
+}
+
+const FIRST_WAIT_MS = 500;
+/** The longest wait between two tries: while somebody looks at the page, and while nobody does. */
+const MAX_WAIT_MS = { shown: 15_000, hidden: 60_000 };
+/** A stream that lived this long was a good one: the waits begin again. */
+const STEADY_MS = 10_000;
+
+/** How long to wait before try `n` (from 1): twice as long each time, up to a limit, and by chance up to half of it less, so that pages the same fault cut off do not come back together. */
+export function backoff(n: number, hidden = typeof document !== "undefined" && document.hidden, random = Math.random): number {
+  const most = Math.min(hidden ? MAX_WAIT_MS.hidden : MAX_WAIT_MS.shown, FIRST_WAIT_MS * 2 ** (n - 1));
+  return most * (1 - random() / 2);
+}
+
+/** Wait `ms`, or until there is reason to try at once (`onWake`): true then. Rejects with an `AbortError` once `signal` aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(aborted());
+    const over = (then: () => void) => () => {
+      clearTimeout(timer);
+      unwake();
+      signal?.removeEventListener("abort", leave);
+      then();
+    };
+    const timer = setTimeout(over(() => resolve(false)), ms);
+    const unwake = onWake(over(() => resolve(true)));
+    const leave = over(() => reject(aborted()));
+    signal?.addEventListener("abort", leave);
+  });
+}
+
+/** Counts the tries of one thing that is wanted until it is there. */
+function retrying(signal?: AbortSignal) {
+  let tries = 0;
+  return {
+    /** It works: the next failure is a first one. */
+    fine: () => void (tries = 0),
+    async wait() {
+      if (await pause(backoff(++tries), signal)) tries = 0;
+    },
+  };
+}
+
+/**
+ * Follow a stream until it says that it is over (`onText` returns "done"): one that ends, breaks or
+ * falls silent is opened again, for as long as it takes. Rejects when the Space refuses it, when
+ * `again` says that it cannot be had a second time, and with an `AbortError` once `signal` aborts.
+ */
+export async function keepStream({ signal, open, again = () => true, onOpen, onText, onDown }: {
+  signal?: AbortSignal;
+  open: (signal: AbortSignal) => Promise<Response>;
+  /** Whether what `open` asks for may be asked for again. */
+  again?: () => boolean;
+  /** Each good answer; may throw `Refused`. */
+  onOpen?: (r: Response) => void;
+  /** The next piece: "news" when it brought something new, "done" when nothing follows. */
+  onText: (text: string) => "news" | "done" | undefined;
+  /** Before each further try. */
+  onDown?: () => void;
+}): Promise<void> {
+  const retry = retrying(signal);
+  let done = false;
+  while (!done) {
+    let openedAt = 0;
+    let ended: "ended" | "silent" = "ended";
+    try {
+      ended = await readStream({
+        signal,
+        open,
+        once: !again(),
+        onOpen: async (r) => {
+          if (!r.ok || !r.body) throw await failureOf(r);
+          onOpen?.(r);
+          openedAt = Date.now();
+        },
+        onText: (text) => {
+          const what = onText(text);
+          if (what) retry.fine();
+          return (done = what === "done");
+        },
+      });
+    } catch (e) {
+      if (signal?.aborted || e instanceof Refused || !again()) throw e;
+    }
+    if (done) return;
+    if (!again()) throw new Error("the stream was lost");
+    onDown?.();
+    if (openedAt && Date.now() - openedAt > STEADY_MS) retry.fine();
+    // A silent one was waited for already.
+    if (ended !== "silent") await retry.wait();
+  }
+}
+
+/** Ask until there is an answer: what `ask` fails with is tried again as a stream is, but for a refusal. */
+export async function keepAsking<T>(ask: () => Promise<T>, { signal, onDown }: { signal?: AbortSignal; onDown?: () => void } = {}): Promise<T> {
+  const retry = retrying(signal);
+  for (;;) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (signal?.aborted) throw aborted();
+      if (e instanceof Refused) throw e;
+    }
+    onDown?.();
+    await retry.wait();
+  }
+}
+
+/** A `fetch` read to its end under the same watch: rejects when no answer comes, or its body stops coming. */
+export async function fetchWhole(url: string, init: { signal?: AbortSignal } = {}): Promise<Response> {
+  let head: Response | undefined;
+  let body = "";
+  const ended = await readStream({ signal: init.signal, open: (signal) => fetch(url, { signal }), onOpen: (r) => void (head = r), onText: (text) => void (body += text) });
+  if (!head || ended === "silent") throw new Error("no answer in time");
+  return new Response(body || null, { status: head.status, headers: head.headers });
 }
