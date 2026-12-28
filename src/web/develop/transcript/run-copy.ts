@@ -6,7 +6,17 @@ import { LiveTurn, type DevTurn } from "../develop-turns.ts";
  * copy when the conversation is left, so opened again it is there at once and goes on after that seq;
  * a phone's network would take minutes to bring a long turn a second time.
  */
-export type RunCopy = { turn: LiveTurn; read: SseParser; message: string | null; startedAt: number | null };
+export type RunCopy = {
+  turn: LiveTurn;
+  read: SseParser;
+  message: string | null;
+  startedAt: number | null;
+  /** The turn began before what was read of it: the events up to seq `to` were left out, and `since` is what is here, to put after them. */
+  earlier?: { to: number; since: { ev: Record<string, unknown>; seq: number | null; at: number }[] };
+};
+
+/** How much of a turn the page has not followed is read at first, in characters: some seconds of a poor network. */
+export const TAIL = 64_000;
 
 /** The newest last. A turn can be some megabytes. */
 const kept = new Map<string, RunCopy & { inUse: boolean }>();
@@ -49,7 +59,8 @@ export function leaveCopy(base: string, runId: string, copy: RunCopy, over = fal
 /**
  * Read a run on from where `copy` stands, to its end. `draw` is given the turn after each read of the
  * stream that brought something, but not before the events up to `until` are in: what happened before
- * the page came is drawn once, not played again.
+ * the page came is drawn once, not played again. Of a long turn nothing was read of yet that is its newest
+ * part (`TAIL`), and `copy.earlier` is set; an older Space sends all of it.
  */
 export async function playRun(base: string, runId: string, copy: RunCopy, on: { until: number; draw: (turn: DevTurn) => void; event: (ev: Record<string, unknown>) => void; signal?: AbortSignal; onResponse?: () => void; onRetry?: () => void }): Promise<void> {
   let due = false;
@@ -57,11 +68,28 @@ export async function playRun(base: string, runId: string, copy: RunCopy, on: { 
     due = false;
     if (!on.signal?.aborted) on.draw(copy.turn.turn());
   };
-  await followRun(base, runId, (ev) => {
-    copy.turn.apply(ev, Date.now());
+  await followRun(base, runId, (ev, seq) => {
+    if (ev.type === "earlier" && typeof ev.to === "number") return void (copy.earlier = { to: ev.to, since: [] });
+    const at = Date.now();
+    copy.earlier?.since.push({ ev, seq, at });
+    copy.turn.apply(ev, at);
     on.event(ev);
     if (due || (copy.read.lastSeq < on.until && ev.type !== "done")) return;
     due = true;
     queueMicrotask(draw);
-  }, { signal: on.signal, read: copy.read, onResponse: on.onResponse, onRetry: on.onRetry });
+  }, { signal: on.signal, read: copy.read, query: () => (copy.read.lastSeq === 0 && on.until > 0 ? `&tail=${TAIL}` : ""), onResponse: on.onResponse, onRetry: on.onRetry });
+}
+
+/** Read what was left out of a copy's turn, while it goes on, and put it before what is there. */
+export async function readEarlier(base: string, runId: string, copy: RunCopy, signal: AbortSignal): Promise<void> {
+  const to = copy.earlier?.to;
+  if (to === undefined) return;
+  const older: Record<string, unknown>[] = [];
+  await followRun(base, runId, (ev) => older.push(ev), { signal, query: () => `&to=${to}` });
+  const since = copy.earlier?.since ?? [];
+  const turn = newCopy(copy.message, copy.startedAt).turn;
+  for (const ev of older) turn.apply(ev, since[0]?.at ?? Date.now());
+  for (const { ev, seq, at } of since) if (seq === null || seq > to) turn.apply(ev, at);
+  copy.turn = turn;
+  delete copy.earlier;
 }

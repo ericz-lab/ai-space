@@ -103,6 +103,9 @@ export type Live = {
   link: "ok" | "retrying" | "catching" | "lost";
   /** Have a lost stream again. */
   again: () => void;
+  /** The running turn's beginning was left out: there to be read, or on its way. */
+  earlier?: "there" | "reading";
+  readEarlier: () => void;
   /** Its runtime no longer has it: the words may be read, not gone on with. */
   kept: boolean;
   /** Why there is no transcript. */
@@ -179,7 +182,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
     return withEnded(turns, k.ended).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, sid, error, jobs]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : run.catching ? "catching" : "ok", again: run.again, kept: !!history?.kept, error: history ? "" : error, failure, report };
+  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : run.catching ? "catching" : "ok", again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.kept, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */

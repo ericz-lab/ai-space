@@ -1136,7 +1136,7 @@ The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.t
 ### src/web/develop/transcript/
 
 The Develop page's conversation (docs/develop.md#transcript); the turn model itself is `src/web/develop/develop-turns.ts`, without React:
-- `live.ts` (the session's history and its live run as raw events, `useTranscript`)
+- `live.ts` (the session's history and its live run as raw events, `useTranscript`), `run-copy.ts` (a running turn as far as the page read it, kept to go on from, without React)
 - `context.ts` (the shell's callbacks, keeping the reader's place when a fold opens)
 - `Turn.tsx` (a turn: its summary line, changes card, footer, actions), `Steps.tsx` (the renderer for each tool by name)
 - `EditTool.tsx`, `BashTool.tsx`, `LookTool.tsx`, `WebTool.tsx`, `TodoTool.tsx`, `ThinkingRow.tsx`, `AgentTool.tsx`, `McpTool.tsx`, `ApprovalCard.tsx`, `Markdown.tsx`, `Row.tsx`

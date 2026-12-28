@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type SessionKey, developerBase } from "../develop-api.ts";
 import { type SessionReport, decodeReport, readEvent, reportKey } from "../develop-composer-rules.ts";
 import { followRun } from "../../run-follow.ts";
+import { TAIL } from "../transcript/run-copy.ts";
 import { stored } from "../../storage.ts";
 
 /** What the page passes on of the run it follows for the transcript, so the report opens no second stream. */
@@ -42,7 +43,8 @@ export function useSessionReport(session: SessionKey | null, runId: string | nul
   useEffect(() => {
     if (session === null || !runId || running || whole.current === runId) return;
     const ctrl = new AbortController();
-    followRun(base, runId, tap.event, { signal: ctrl.signal }).then(() => tap.whole(runId), () => {});
+    // Its newest events say what the report needs, and its commands come with them.
+    followRun(base, runId, tap.event, { signal: ctrl.signal, query: () => `&tail=${TAIL}` }).then(() => tap.whole(runId), () => {});
     return () => ctrl.abort();
   }, [session, runId, running, tap, base]);
   return { report: shown.report, tap };

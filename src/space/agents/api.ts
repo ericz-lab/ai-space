@@ -1034,9 +1034,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/runs/:id/events": {
       GET: wrap((req) => {
         const run = runOf(req);
+        const q = new URL(req.url).searchParams;
+        const count = (raw: string | null) => (Number(raw) > 0 && Number.isFinite(Number(raw)) ? Number(raw) : undefined);
         // `after` from the query, else the browser's own reconnect header.
-        const after = Number(new URL(req.url).searchParams.get("after") ?? req.headers.get("last-event-id") ?? 0);
-        return runResponse(runs, run.id, Number.isFinite(after) && after > 0 ? after : 0, { heartbeatMs: opts.heartbeatMs }) ?? error(404, "unknown run");
+        return runResponse(runs, run.id, count(q.get("after") ?? req.headers.get("last-event-id")) ?? 0, { heartbeatMs: opts.heartbeatMs, tail: count(q.get("tail")), to: count(q.get("to")) }) ?? error(404, "unknown run");
       }),
     },
 

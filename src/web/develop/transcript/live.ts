@@ -7,7 +7,7 @@ import { type LiveRun, readRun } from "../../run-follow.ts";
 import { RUN_SOURCE } from "../../../space/agents/run-source.ts";
 import { lenient } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
-import { type RunCopy, copyOf, keepCopy, leaveCopy, newCopy, playRun, takeCopy } from "./run-copy.ts";
+import { type RunCopy, copyOf, keepCopy, leaveCopy, newCopy, playRun, readEarlier, takeCopy } from "./run-copy.ts";
 
 /**
  * The Develop page's transcript as the shell holds it (docs/develop.md#transcript): the session's
@@ -16,13 +16,13 @@ import { type RunCopy, copyOf, keepCopy, leaveCopy, newCopy, playRun, takeCopy }
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** What happened before the page came is still being read. */ catching?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
-type Followed = Omit<DevelopRun, "again">;
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** What happened before the page came is still being read. */ catching?: boolean; /** The turn's beginning was left out: it is there to be read (`readEarlier`), or on its way. */ earlier?: "there" | "reading"; readEarlier: () => void; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
+type Followed = Omit<DevelopRun, "again" | "readEarlier">;
 
 const endOf = (status: string): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
 const NOTHING: Followed = { live: false, message: null, error: "", turn: null, ended: null };
-const asCopied = (c: RunCopy): Followed => ({ ...NOTHING, live: true, message: c.message, startedAt: c.startedAt, turn: c.turn.turn() });
+const asCopied = (c: RunCopy): Followed => ({ ...NOTHING, live: true, message: c.message, startedAt: c.startedAt, turn: c.turn.turn(), ...(c.earlier ? { earlier: "there" } : {}) });
 
 /**
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
@@ -49,6 +49,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   /** The run `state` tells of. */
   const of = useRef<string | null>(null);
   const again = useCallback(() => setTries((n) => n + 1), []);
+  /** Reads the beginning of the turn that is followed now. */
+  const more = useRef(() => {});
   useEffect(() => {
     if (!base || !runId || !active) {
       setState((s) => ({ ...NOTHING, ended: s.ended, over: s.over }));
@@ -78,13 +80,20 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
         copy = newCopy(typeof run.message === "string" ? run.message : null, typeof run.startedAt === "number" ? run.startedAt : null);
         if (report) keepCopy(base, runId, copy);
       }
-      const { message, startedAt, turn } = copy;
+      const mine = copy;
+      more.current = () => {
+        setState((s) => ({ ...s, earlier: "reading" }));
+        readEarlier(base, runId, mine, ctrl.signal).then(
+          () => !gone && setState((s) => ({ ...s, turn: mine.turn.turn(), earlier: undefined })),
+          () => !gone && setState((s) => ({ ...s, earlier: "there" })),
+        );
+      };
       const until = "lastSeq" in run && typeof run.lastSeq === "number" ? run.lastSeq : 0;
-      const first = turn.turn();
-      setState((s) => ({ ...NOTHING, live: true, message, startedAt, turn: (again && s.turn) || first, catching: until > copy!.read.lastSeq }));
+      const now = asCopied(copy);
+      setState((s) => ({ ...now, turn: (again && s.turn) || now.turn, catching: until > mine.read.lastSeq }));
       await playRun(base, runId, copy, {
         until,
-        draw: (now) => setState((s) => ({ ...s, turn: now, catching: false })),
+        draw: (turn) => setState((s) => ({ ...s, turn, catching: false, earlier: mine.earlier && (s.earlier ?? "there") })),
         event: (ev) => {
           if (ev.type === "error" && typeof ev.status === "string") told = ev.status;
           report?.event(ev);
@@ -101,9 +110,9 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       const source = lenient(RUN_SOURCE)(over?.source, "source");
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
-      turn.end(endOf(status));
+      mine.turn.end(endOf(status));
       // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
-      const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : { ...turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
+      const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : { ...mine.turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
       setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {
@@ -118,7 +127,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       if (copy) leaveCopy(base, runId, copy);
     };
   }, [base, runId, active, tries]);
-  return { ...state, again };
+  return { ...state, again, readEarlier: useCallback(() => more.current(), []) };
 }
 
 /**

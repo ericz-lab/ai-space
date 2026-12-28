@@ -30,10 +30,15 @@ export class SseParser {
 
   /** The events a chunk of text completes, without those whose seq was seen already. */
   push(chunk: string): unknown[] {
+    return this.read(chunk).map(({ ev }) => ev);
+  }
+
+  /** The same with each event's seq; null for a line that has none. */
+  read(chunk: string): { ev: unknown; seq: number | null }[] {
     this.buf += chunk;
     const lines = this.buf.split("\n");
     this.buf = lines.pop() ?? "";
-    const out: unknown[] = [];
+    const out: { ev: unknown; seq: number | null }[] = [];
     for (const raw of lines) {
       if (raw.startsWith("id: ")) this.seq = Number(raw.slice(4));
       if (!raw.startsWith("data: ")) continue;
@@ -43,12 +48,13 @@ export class SseParser {
       } catch {
         continue;
       }
-      if (this.seq !== null && Number.isFinite(this.seq)) {
-        if (this.seq <= this.lastSeq) { this.seq = null; continue; }
-        this.lastSeq = this.seq;
-      }
+      const seq = this.seq !== null && Number.isFinite(this.seq) ? this.seq : null;
       this.seq = null;
-      out.push(ev);
+      if (seq !== null) {
+        if (seq <= this.lastSeq) continue;
+        this.lastSeq = seq;
+      }
+      out.push({ ev, seq });
     }
     return out;
   }
@@ -76,6 +82,8 @@ export type FollowOptions = {
   start?: (signal?: AbortSignal) => Promise<Response>;
   /** What was read of the run before: it goes on after its last seq, and is where the reading is then counted. */
   read?: SseParser;
+  /** What else each request for the events asks (`&tail=…`, `&to=…`), read then. */
+  query?: () => string;
   /** After each good answer, the first and every reattach, with the run's id (null if `start`'s named none). */
   onResponse?: (runId: string | null) => void;
   /** Before each wait to reattach. */
@@ -90,7 +98,7 @@ export type FollowOptions = {
  * again before the run has an id. Rejects when the run is unknown or refused (the Space's reason); an
  * abort rejects with an `AbortError`. Resolves with the run's id.
  */
-export async function followRun(base: string, runId: string | null, onEvent: (ev: Record<string, unknown>) => void, opts: FollowOptions = {}): Promise<string | null> {
+export async function followRun(base: string, runId: string | null, onEvent: (ev: Record<string, unknown>, seq: number | null) => void, opts: FollowOptions = {}): Promise<string | null> {
   const { signal, start, onResponse, onRetry } = opts;
   const parser = opts.read ?? new SseParser();
   let id = runId;
@@ -98,7 +106,7 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
   try {
     await keepStream({
       signal,
-      open: (s) => (id === null && start ? start(s) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`), { signal: s })),
+      open: (s) => (id === null && start ? start(s) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}${opts.query?.() ?? ""}`), { signal: s })),
       again: () => id !== null,
       onOpen: (r) => {
         opened = true;
@@ -108,9 +116,9 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
       },
       onText: (text) => {
         let what: "news" | "done" | undefined;
-        for (const ev of parser.push(text)) {
+        for (const { ev, seq } of parser.read(text)) {
           if (!ev || typeof ev !== "object") continue;
-          onEvent(ev as Record<string, unknown>);
+          onEvent(ev as Record<string, unknown>, seq);
           if ((ev as { type?: unknown }).type === "done") what = "done";
           else what ??= "news";
         }
