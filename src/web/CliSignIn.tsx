@@ -18,68 +18,93 @@ import { Spinner } from "./States.tsx";
 export const SIGN_IN: Record<string, string> = { "claude-code": "claude auth login", "codex-cli": "codex login" };
 
 const POLL_MS = 1500;
-const running = (l: CliLogin | null) => l?.state === "starting" || l?.state === "waiting" || l?.state === "checking";
+const running = (l: CliLogin) => l.state === "starting" || l.state === "waiting" || l.state === "checking";
+
+/** Why the last request about a sign-in did not go through, and which one it was about. */
+export type SignInError = { kind: string; error: string };
 
 export type SignInNow = {
-  login: CliLogin | null;
-  /** Why the last request did not go through. */
-  error: string;
+  /** Each one that runs or has just failed: several CLIs may be signed in to at the same time. */
+  logins: CliLogin[];
+  failed: SignInError | null;
   /** `here` given: the other way than the one that runs, picked in it. */
   start: (kind: string, here?: boolean) => Promise<void>;
-  code: (code: string) => Promise<void>;
-  cancel: () => Promise<void>;
+  code: (kind: string, code: string) => Promise<void>;
+  cancel: (kind: string) => Promise<void>;
 };
+
+/** What the page follows after reading the Server's: those that run and those it followed, less what is done. */
+export function followed(mine: CliLogin[], read: CliLogin[]): { logins: CliLogin[]; done: CliLogin[] } {
+  const known = new Set(mine.map((l) => l.kind));
+  const of = read.filter((l) => running(l) || known.has(l.kind));
+  return { logins: of.filter((l) => l.state !== "done"), done: of.filter((l) => l.state === "done") };
+}
 
 /** `onDone` runs once for each sign-in that was finished, with its kind. */
 export function useCliSignIn(onDone: (kind: string) => void): SignInNow {
-  const [login, setLogin] = useState<CliLogin | null>(null);
-  const [error, setError] = useState("");
+  const [logins, setLogins] = useState<CliLogin[]>([]);
+  const [failed, setFailed] = useState<SignInError | null>(null);
   const done = useRef(onDone);
   done.current = onDone;
-  const kind = login?.kind;
-  const active = running(login);
-  const ask = async (what: () => Promise<unknown>) => {
-    setError("");
+  // What is followed, as of now: two answers may come in one after the other.
+  const mine = useRef<CliLogin[]>([]);
+  const gone = useRef(false);
+  // An answer read before the last change says nothing of it.
+  const turn = useRef(0);
+  const put = (next: CliLogin[]) => {
+    mine.current = next;
+    if (!gone.current) setLogins(next);
+  };
+  const without = (kind: string) => mine.current.filter((l) => l.kind !== kind);
+  const finish = (kind: string) => {
+    if (!mine.current.some((l) => l.kind === kind)) return;
+    put(without(kind));
+    if (!gone.current) done.current(kind);
+  };
+  const read = async () => {
+    const at = turn.current;
+    const a = await getJson<{ logins: CliLogin[] }>("/api/model/login").catch(() => null);
+    if (!a || gone.current || at !== turn.current) return;
+    const next = followed(mine.current, a.logins);
+    put([...next.logins, ...next.done]);
+    for (const l of next.done) finish(l.kind);
+  };
+  const ask = async (kind: string, what: () => Promise<unknown>) => {
+    turn.current++;
+    setFailed(null);
     try {
       await what();
     } catch (e) {
-      setError((e as Error).message);
+      setFailed({ kind, error: (e as Error).message });
+    } finally {
+      turn.current++;
     }
   };
   // One that was begun before the page was loaded again goes on.
   useEffect(() => {
-    getJson<{ logins: CliLogin[] }>("/api/model/login").then(
-      (a) => setLogin((now) => now ?? a.logins.find(running) ?? null),
-      () => {},
-    );
+    gone.current = false;
+    void read();
+    return () => void (gone.current = true);
   }, []);
-  useEffect(() => {
-    if (!active) return;
-    let gone = false;
-    const read = () =>
-      getJson<{ logins: CliLogin[] }>("/api/model/login").then(
-        (a) => {
-          if (gone) return;
-          const now = a.logins.find((l) => l.kind === kind) ?? null;
-          setLogin(now?.state === "done" ? null : now);
-          if (now?.state !== "done") return;
-          gone = true;
-          done.current(now.kind);
-        },
-        () => {},
-      );
-    const stop = pollWhileVisible(read, POLL_MS);
-    return () => {
-      gone = true;
-      stop();
-    };
-  }, [active, kind]);
+  const active = logins.some(running);
+  useEffect(() => (active ? pollWhileVisible(() => void read(), POLL_MS) : undefined), [active]);
   return {
-    login,
-    error,
-    start: (kind, here = isLoopbackHost(location.hostname)) => ask(async () => setLogin((await sendJson<{ login: CliLogin }>("POST", "/api/model/login", { kind, here })).login)),
-    code: (code) => ask(() => sendJson("POST", "/api/model/login/code", { kind, code }).then(() => setLogin((l) => l && { ...l, problem: undefined }))),
-    cancel: () => ask(() => sendJson("DELETE", "/api/model/login", { kind }).finally(() => setLogin(null))),
+    logins,
+    failed,
+    start: (kind, here) =>
+      ask(kind, async () => {
+        const before = mine.current;
+        const at = here ?? isLoopbackHost(location.hostname);
+        put([...without(kind), { kind: kind as CliLogin["kind"], state: "starting", here: at }]);
+        const r = await sendJson<{ login: CliLogin }>("POST", "/api/model/login", { kind, here: at, ...(here !== undefined ? { instead: true } : {}) }).catch((e: Error) => {
+          put(before);
+          throw e;
+        });
+        if (r.login.state === "done") finish(kind);
+        else put([...without(kind), r.login]);
+      }),
+    code: (kind, code) => ask(kind, () => sendJson("POST", "/api/model/login/code", { kind, code }).then(() => put(mine.current.map((l) => (l.kind === kind ? { ...l, problem: undefined } : l))))),
+    cancel: (kind) => ask(kind, () => sendJson("DELETE", "/api/model/login", { kind }).finally(() => put(without(kind)))),
   };
 }
 
@@ -93,15 +118,34 @@ const PROBLEMS: Record<NonNullable<CliLogin["problem"]>, Key> = {
   other: "signin.other",
 };
 
+/** A request the Server took for nobody's: its own sign-in is off, and it takes changes only with the operator token, which no page has. */
+export const isUnauthorized = (error: string) => error === "unauthorized";
+
+/** Why a request did not go through, for the person: what to do where the page may not do it. */
+export const refusedWords = (error: string, t: (key: Key) => string) => (isUnauthorized(error) ? t("manager.refused") : error);
+
+/** What did not go through before a sign-in began: where the page may not, the command that does the same. */
+export function SignInRefused({ failed }: { failed: SignInError }) {
+  const { t } = useLang();
+  const command = SIGN_IN[failed.kind];
+  if (!isUnauthorized(failed.error) || !command) return <p className="cli-signin err" role="alert">{refusedWords(failed.error, t)}</p>;
+  return (
+    <div className="cli-signin" role="alert">
+      <b>{t("manager.refused")}</b>
+      <small>{t("signin.byHand")} <code>{command}</code> <CopyButton text={command} label={t("signin.copy")} /></small>
+    </div>
+  );
+}
+
 /** What the person has to do now, under the row it was begun from. */
-export default function CliSignIn({ now, there }: { now: SignInNow; /** The other computer it runs on, by name; "" at that one. */ there: string }) {
+export default function CliSignIn({ now, login, there }: { now: SignInNow; login: CliLogin; /** The other computer it runs on, by name; "" at that one. */ there: string }) {
   const { t } = useLang();
   const [code, setCode] = useState("");
   const [opened, setOpened] = useState(false);
-  const { login, error } = now;
-  if (!login) return error ? <p className="cli-signin err" role="alert">{error}</p> : null;
+  const { kind } = login;
+  const error = now.failed?.kind === kind ? refusedWords(now.failed.error, t) : "";
   const { state, here, url } = login;
-  const command = SIGN_IN[login.kind]!;
+  const command = SIGN_IN[kind]!;
   const problem = login.problem && t(PROBLEMS[login.problem], { said: login.said ?? "" });
   if (state === "failed")
     return (
@@ -110,12 +154,12 @@ export default function CliSignIn({ now, there }: { now: SignInNow; /** The othe
         <small>{problem}</small>
         <small>{t(there ? "signin.terminalThere" : "signin.terminal", { name: there })} <code>{command}</code> <CopyButton text={command} label={t("signin.copy")} /></small>
         <span className="cli-signin-acts">
-          <button type="button" className="btn2" onClick={() => void now.start(login.kind, here)}>{t("signin.again")}</button>
-          <button type="button" className="btn2" onClick={() => void now.cancel()}>{t("signin.cancel")}</button>
+          <button type="button" className="btn2" onClick={() => void now.start(kind, here)}>{t("signin.again")}</button>
+          <button type="button" className="btn2" onClick={() => void now.cancel(kind)}>{t("signin.cancel")}</button>
         </span>
       </div>
     );
-  const cancel = <button type="button" className="btn2" onClick={() => void now.cancel()}>{t("signin.cancel")}</button>;
+  const cancel = <button type="button" className="btn2" onClick={() => void now.cancel(kind)}>{t("signin.cancel")}</button>;
   if (state !== "waiting")
     return (
       <div className="cli-signin" role="status">
@@ -134,14 +178,14 @@ export default function CliSignIn({ now, there }: { now: SignInNow; /** The othe
       <span className="cli-signin-acts">
         {!here && open("signin.open", "btn2 primary")}
         {here && open("signin.notOpened", "btn2")}
-        {here && login.kind === "codex-cli" && <button type="button" className="btn2" onClick={() => void now.start(login.kind, false)}>{t("signin.withCode")}</button>}
+        {here && kind === "codex-cli" && <button type="button" className="btn2" onClick={() => void now.start(kind, false)}>{t("signin.withCode")}</button>}
         {cancel}
       </span>
       {takesCode && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void now.code(code.trim()).then(() => setCode(""));
+            void now.code(kind, code.trim()).then(() => setCode(""));
           }}
         >
           <input className="field sm" value={code} aria-label={t("signin.code")} placeholder={t("signin.code")} autoComplete="off" spellCheck={false} autoCapitalize="off" onChange={(e) => setCode(e.target.value)} />

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Readiness } from "../../space/model/readiness.ts";
-import CliSignIn, { useCliSignIn } from "../CliSignIn.tsx";
+import type { CliLogin } from "../../space/runtimes/login.ts";
+import CliSignIn, { SignInRefused, refusedWords, useCliSignIn } from "../CliSignIn.tsx";
 import { CopyButton } from "../develop/transcript/Markdown.tsx";
 import { untilTime } from "../format.ts";
 import { restKind } from "../GatewaySettings.tsx";
@@ -69,23 +70,27 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
     // A peer's sign-in is on the peer: there, the command is shown.
     if (act.kind === "command" && act.signIn && !peer) {
       const { signIn: kind } = act;
-      return signIn.login?.kind === kind ? null : <button type="button" className={cls} onClick={() => void signIn.start(kind)}>{label}</button>;
+      return signIn.logins.some((l) => l.kind === kind) ? null : <button type="button" className={cls} onClick={() => void signIn.start(kind)}>{label}</button>;
     }
     if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
     return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
   };
   const says = (row: SetupRow) => (peer && row.act?.kind === "settings" ? t("talk.setup.keyThere", vars) : peer && row.act?.kind === "use" ? t("talk.setup.useThere", vars) : t(row.says));
+  const rows = setupRows(now, others);
+  const signIns = (of: CliLogin[]) => of.map((l) => <div key={l.kind} className="tk-setup-signin"><CliSignIn now={signIn} login={l} there={there ? name : ""} /></div>);
+  const kindOf = (row: SetupRow) => (row.act?.kind === "command" ? row.act.signIn : undefined);
+  const signingIn = (row: SetupRow) => signIns(signIn.logins.filter((l) => l.kind === kindOf(row)));
   return (
     <section className="tk-setup" aria-labelledby="tk-setup-title">
       <h1 id="tk-setup-title">{t(words.title, vars)}</h1>
       <p className="tk-from">{t(words.says, vars)}</p>
       <ul className="tk-setup-card">
-        {setupRows(now, others).map((row, i) => (
+        {rows.map((row, i) => (
           <li key={row.key}>
             <span className="tk-setup-mark" aria-hidden="true">{row.mark ? <VendorMark preset={row.mark} size={18} /> : <Glyph name={row.act?.kind === "others" ? "more" : "key"} size={16} />}</span>
             <div className="tk-setup-words"><strong>{row.name ?? (row.title && t(row.title))}</strong><small>{says(row)}</small></div>
             {act(row, i === 0)}
-            {row.act?.kind === "command" && !peer && row.act.signIn && signIn.login?.kind === row.act.signIn && <div className="tk-setup-signin"><CliSignIn now={signIn} there={there ? name : ""} /></div>}
+            {!peer && signingIn(row)}
             {row.act?.kind === "command" && shown === row.key && (
               <div className="tk-setup-run">
                 <small>{t(there ? "talk.setup.runThere" : "talk.setup.run", vars)}</small>
@@ -99,10 +104,12 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
         <button type="button" className="tk-link" disabled={ready.checking} onClick={() => check(ready.recheck())}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
-      {!signIn.login && <CliSignIn now={signIn} there="" />}
+      {/* One begun from a row that is not shown now goes on, with its Cancel. */}
+      {!peer && signIns(signIn.logins.filter((l) => !rows.some((row) => kindOf(row) === l.kind)))}
+      {signIn.failed && !signIn.logins.some((l) => l.kind === signIn.failed?.kind) && <SignInRefused failed={signIn.failed} />}
       {(asked || refused) && !ready.checking && (
         <p className="tk-setup-line" role="status">
-          {ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)} <button type="button" className="tk-link" onClick={onAnyway}>{t("talk.setup.anyway")}</button>
+          {ready.failed ? t("talk.setup.checkFailed", { error: refusedWords(ready.failed, t) }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)} <button type="button" className="tk-link" onClick={onAnyway}>{t("talk.setup.anyway")}</button>
         </p>
       )}
     </section>
