@@ -506,6 +506,28 @@ cases:
       - text: "heard: finish"
       - gone: .tk-work.running
 
+  - id: shell-phone-reading
+    title: While an answer is written, its finished words stay the elements they are and nothing folds under a reader; back at the end it does
+    tags: [shell, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:1:20" }
+      - press: Enter
+      - see: text=Closing line 24
+      - gone: .tk-work.running
+      - type: { into: main textarea, text: "long:3:600" }
+      - press: Enter
+      - js: '!!(window.said = document.querySelector(".tk-turn.last .tk-say p"))?.innerText.startsWith("Round 1")'
+      - js: '(() => { const box = document.querySelector(".tk-scroll"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true })); box.scrollTop -= 40; window.at = box.scrollTop; return true; })()'
+      - js: '!!(window.item = document.querySelectorAll(".tk-turn.last .tk-say li")[2])'
+      - js: 'said.isConnected && said.innerText.startsWith("Round 1") && document.querySelectorAll(".tk-turn.last .tk-say").length === 4'
+      - gone: .tk-work.running
+      - js: 'item.isConnected && said.isConnected && document.querySelectorAll(".tk-turn.last li").length === 24 && Math.abs(document.querySelector(".tk-scroll").scrollTop - at) < 60'
+      - click: .tk-latest
+      - js: 'document.querySelectorAll(".tk-turn.last .tk-say").length === 1'
+
   - id: shell-write-while-sending
     title: What is written while a message is on its way stays in the box, and on a phone Send leaves the box unfocused
     tags: [shell, phone, chat]

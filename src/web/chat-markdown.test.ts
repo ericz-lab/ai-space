@@ -1,11 +1,24 @@
 import { expect, test } from "bun:test";
-import { fileTarget, mdHtml } from "./chat-markdown.ts";
+import { fileTarget, mdBlocks, mdHtml } from "./chat-markdown.ts";
 
 test("Markdown preserves numbered and nested lists, headings and quotes", () => {
   const html = mdHtml("# Title\n\n3. First\n   - Nested\n4. Second\n\n> Quote\n\n---");
   expect(html).toContain('<h1>Title</h1>');
   expect(html).toContain('<ol start="3"><li>First<ul><li>Nested</li></ul></li><li>Second</li></ol>');
   expect(html).toContain('<blockquote>Quote</blockquote><hr>');
+});
+test("a reply's blocks are one element each, and as it is written only the last of them change", () => {
+  const whole = "# Title\nOne **line**\n- a\n  - b\n- c\n1. d\n\n![p](https://x.test/p.png)\n\n> Quote\n\na | b\n--- | ---\n1 | 2\n\n---\n```\ncode\n```\nEnd";
+  const blocks = mdBlocks(whole);
+  expect(blocks.map((b) => /^<(\w+)/.exec(b)?.[1])).toEqual(["h1", "p", "ul", "ol", "p", "blockquote", "div", "hr", "pre", "p"]);
+  expect(blocks.join("")).toBe(mdHtml(whole));
+  let was: string[] = [];
+  for (let n = 1; n <= whole.length; n++) {
+    const now = mdBlocks(whole.slice(0, n));
+    // A table takes the place of its first line once the second says it is one.
+    expect(now.slice(0, Math.max(0, was.length - 2))).toEqual(was.slice(0, -2));
+    was = now;
+  }
 });
 test("tables require separator rows, keep alignment and escaped pipes", () => {
   const html = mdHtml("Name | State\n:--- | ---:\nx\\|y | **ready**");
