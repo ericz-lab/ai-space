@@ -79,6 +79,12 @@ export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { he
   });
 }
 
+/** The stream of a run this Space keeps nothing of any more: its name and its end, for one who asks again for a message taken long ago. */
+export function forgottenRun(id: string): Response {
+  const said = [{ type: "error", error: "this turn is over, and this Space no longer keeps it", status: "interrupted" }, { type: "done" }];
+  return new Response(said.map((ev) => `data: ${JSON.stringify(ev)}\n\n`).join(""), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-run-id": id } });
+}
+
 /**
  * Server-sent events about an agent's runs, or every agent's when `agent` is null
  * (docs/runtimes.md#background-work), so an open chat finds the turns an agent starts by itself:

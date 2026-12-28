@@ -86,12 +86,12 @@ export type AssistantAppOptions = {
 
 /** The agent routes a page reaches, by the suffix after `/_space/assistant/` (and after `/api/agents/:app/:agent/`). */
 const AGENT_ROUTES: { suffix: string; method: Method; body?: readonly string[] }[] = [
-  { suffix: "chat", method: "POST", body: ["message", "sessionId", "fork", "model", "effort", "interactive", "context", "attach", "images"] },
+  { suffix: "chat", method: "POST", body: ["message", "sessionId", "fork", "model", "effort", "interactive", "context", "attach", "images", "requestId"] },
   { suffix: "runs", method: "GET" },
   { suffix: "runs/:id", method: "GET" },
   { suffix: "runs/:id/events", method: "GET" },
   { suffix: "runs/:id/stop", method: "POST", body: [] },
-  { suffix: "runs/:id/steer", method: "POST", body: ["message", "images", "attach"] },
+  { suffix: "runs/:id/steer", method: "POST", body: ["message", "images", "attach", "requestId"] },
   { suffix: "runs/:id/approvals/:rid", method: "POST", body: ["decision", "answers", "scope"] },
   { suffix: "watch", method: "GET" },
   { suffix: "sessions", method: "GET" },

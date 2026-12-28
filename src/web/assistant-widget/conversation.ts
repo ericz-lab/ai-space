@@ -10,6 +10,7 @@ import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity
 import type { ShownCard } from "../ChatCards.tsx";
 import { isFields } from "../../space/decode.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
+import { requestId } from "../request-id.ts";
 import { followRun, postAnswer, routeAt, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Anchor, type ChatImage, carriedParts, chatBody, parseAnchor, parseAttached, type Turn } from "./rules.ts";
 
@@ -187,7 +188,7 @@ export class Conversation {
           fetch(routeAt(this.base, "/chat"), {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify(chatBody(turn, this.state.sid, this.model())),
+            body: JSON.stringify({ requestId: requestId(), ...chatBody(turn, this.state.sid, this.model()) }),
             signal,
           }),
         onResponse: (id) => {

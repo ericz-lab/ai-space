@@ -3,6 +3,7 @@ import { fieldsOrNull } from "../space/decode.ts";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
+import { requestId } from "./request-id.ts";
 
 /**
  * Following an agent's run from outside its chat window (docs/panel.md#chat): the run's events
@@ -164,7 +165,7 @@ export async function stopRunAt(base: string, runId: string): Promise<void> {
  */
 export async function steerRun(base: string, runId: string, message: string, images?: unknown[], attach?: unknown): Promise<string | null> {
   try {
-    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/steer`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, ...(images ? { images } : {}), ...(attach ? { attach } : {}) }) });
+    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/steer`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: requestId(), message, ...(images ? { images } : {}), ...(attach ? { attach } : {}) }) });
     // Read either way, so the request is finished for the browser and its tools.
     const error = fieldsOrNull(await r.json().catch(() => null))?.error;
     if (r.ok) return null;

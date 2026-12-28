@@ -12,6 +12,7 @@ import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { type Decoder, array, boolean, decodeValue, number, object, string } from "../../space/decode.ts";
 import { type PeerAnswer, getJson, loadPeer, peerApi, sendJson } from "../api.ts";
+import { requestId } from "../request-id.ts";
 import { agentPath } from "../run-follow.ts";
 import type { HistoryMessageLike } from "./develop-turns.ts";
 
@@ -122,7 +123,7 @@ export async function startChat(base: string, where: Record<string, unknown>, s:
   const r = await fetch(`${base}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
+    body: JSON.stringify({ requestId: requestId(), ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
   });
   const runId = r.headers.get("x-run-id");
   if (!r.ok || !runId) {
@@ -136,7 +137,7 @@ export async function startChat(base: string, where: Record<string, unknown>, s:
 
 /** Add words to a running turn; rejects (409) when it cannot take them now, so the caller queues them. */
 export async function steerTurn(runId: string, turn: Turn, base = developerBase): Promise<void> {
-  await sendJson("POST", `${base}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
+  await sendJson("POST", `${base}/runs/${encodeURIComponent(runId)}/steer`, { requestId: requestId(), message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
 }
 
 // Composer: `@` files and `/` commands (docs/develop.md#composer)

@@ -258,7 +258,8 @@ test("a steer posts the message, and its pictures when there are any; null when 
   expect(await steerRun("/api/x", "r 1", "", [{ name: "a.png" }])).toBeNull();
   expect(await steerRun("/api/x", "r 1", "late")).toBe("the turn has ended");
   expect(await steerRun("/api/x", "r 1", "late")).toBe("HTTP 500");
-  expect(bodies.slice(0, 2)).toEqual([{ url: "/api/x/runs/r%201/steer", body: { message: "also this" } }, { url: "/api/x/runs/r%201/steer", body: { message: "", images: [{ name: "a.png" }] } }]);
+  expect(bodies.slice(0, 2)).toEqual([{ url: "/api/x/runs/r%201/steer", body: { requestId: expect.any(String), message: "also this" } }, { url: "/api/x/runs/r%201/steer", body: { requestId: expect.any(String), message: "", images: [{ name: "a.png" }] } }]);
+  expect(new Set((bodies as { body: { requestId: string } }[]).map((b) => b.body.requestId)).size).toBe(4);
   expect(sent.every((r) => r.bodyUsed)).toBe(true);
   globalThis.fetch = (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch;
   expect(await steerRun("/api/x", "r", "x")).toBe("offline");

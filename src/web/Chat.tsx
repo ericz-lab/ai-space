@@ -5,6 +5,7 @@ import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
+import { requestId } from "./request-id.ts";
 import { agentPath, followRun, historyBeforeRun, postAnswer, steerRun, stopRunAt } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";
 import { cardApp, ChatCards, type ShownCard } from "./ChatCards.tsx";
@@ -469,7 +470,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 fetch(`${chatBase}/chat`, {
                   method: "POST",
                   headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
+                  body: JSON.stringify({ requestId: requestId(), ...source.turn, ...turnSession(convsRef.current[turnKey]) }),
                   signal,
                 }),
             }

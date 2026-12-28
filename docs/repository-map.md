@@ -276,6 +276,7 @@ Chat with agents:
 - `delegations-api.ts` (`/api/delegations*`, races included)
 - `delegation-view.ts` (the shapes and labels the web shares)
 - `races.ts` (a race, docs/orders.md#race: `delegation_races`, the model check, one racer per model with its lane, the one message once all ended, stop, pick, restart) with `race-view.ts` (the shapes the web shares)
+- `sent.ts` (the messages taken, by their `requestId`: a repeat is answered with the run that has it; docs/panel.md#a-message-is-taken-once)
 - `inbox-reply.ts` (a chat session as an inbox reply target: a reply is a message in it, its turn's approvals answered from the thread; docs/notify.md#replying-from-the-inbox)
 - `turn.ts` (a chat turn started in process, the one way orders, groups, delegations, inbox replies and the Fix Engineer start one: the request to the chat route, the in-process options the route reads back (delegation, no run token, trigger), the run id or the refusal; an agent id's `app/name` parts)
 - `builtin-marks.ts` (the built-in agents' line drawings, pure, for the panel too), `builtin-avatars.ts` (the same as pictures, served as `/api/agents/space/<name>/avatar`), `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
