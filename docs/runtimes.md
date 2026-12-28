@@ -158,7 +158,7 @@ Claude Code and Codex are installed from the same two places (`src/space/runtime
 - A failure is told apart where the installer lets it: the network, a region that is not served (also when a page comes in the installer's place), a full disk, no permission, a damaged download, no `curl`, too little memory, a system without a version. The card offers it again, and the vendor's page for doing it by hand.
 - A `runtimes.yaml` that names another path for the CLI is not rewritten: the page says that it is installed and that the file points elsewhere, and "Use it" (Settings → Models: "Add to runtimes.yaml") adds the new one beside it ([model-machines.md](model-machines.md#inventory)).
 - It ends after 20 minutes, with the Server, and when it is stopped.
-- From the start page it goes on to the [sign-in](#signing-in), except where only the gateway's models need Claude Code, which nobody has to be signed in to for them.
+- From the start page it goes on to the [sign-in](#signing-in), on the page where it was begun (another open one shows the CLI as there, to be signed in to), except where only the gateway's models need Claude Code, which nobody has to be signed in to for them.
 
 A peer's CLI is installed on the peer: the card links the vendor's page.
 

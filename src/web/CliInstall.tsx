@@ -20,14 +20,22 @@ const PATH = "/api/model/install";
 
 export type InstallNow = { installs: Install[]; failed: StepError | null; start: (kind: string) => Promise<void>; cancel: (kind: string) => Promise<void> };
 
-/** `onDone` runs once for each install that ended well, with its kind. */
-export function useCliInstall(onDone: (kind: string) => void): InstallNow {
-  const { steps, failed, set, ask } = useFollowed<Install>(PATH, "installs", onDone);
+/** What was begun from this page, as long as it is open: another page or device that follows an install does not go on for the person. */
+const begunHere = new Set<string>();
+
+/** `onDone` runs once for each install that ended well, with its kind and whether it was begun from this page. */
+export function useCliInstall(onDone: (kind: string, mine: boolean) => void): InstallNow {
+  const { steps, failed, set, ask } = useFollowed<Install>(PATH, "installs", (kind) => onDone(kind, begunHere.delete(kind)));
   return {
     installs: steps,
     failed,
-    start: (kind) => ask(kind, async () => set(kind, (await sendJson<{ install: Install }>("POST", PATH, { kind })).install)),
-    cancel: (kind) => ask(kind, () => sendJson("DELETE", PATH, { kind }).finally(() => set(kind, null))),
+    start: (kind) =>
+      ask(kind, async () => {
+        const { install } = await sendJson<{ install: Install }>("POST", PATH, { kind });
+        begunHere.add(kind);
+        set(kind, install);
+      }),
+    cancel: (kind) => ask(kind, () => (begunHere.delete(kind), sendJson("DELETE", PATH, { kind }).finally(() => set(kind, null)))),
   };
 }
 

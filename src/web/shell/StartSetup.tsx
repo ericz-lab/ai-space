@@ -47,10 +47,11 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
   const signIn = useCliSignIn((kind) => check(ready.read().then((r) => (r?.clis.some((c) => c.kind === kind && c.signedIn && !c.configured && !c.misplaced) ? ready.use(kind) : r))));
   // The Space looked again already, and found it. The sign-in is begun before this page hears of it: the card is
   // another one from then on, and takes up what is under way.
-  const install = useCliInstall(async (kind) => {
+  // Only on the page it was begun from: another that is open would open a sign-in nobody there asked for.
+  const install = useCliInstall(async (kind, mine) => {
     const now = await getJson<ReadinessAnswer>("/api/model/readiness").then((a) => a.machines.find((m) => m.machine === ""), () => undefined);
     const cli = now?.clis.find((c) => c.kind === kind);
-    if (now?.canSend === false && now.state !== "needs-claude" && cli?.installed && !cli.signedIn) await signIn.start(kind);
+    if (mine && now?.canSend === false && now.state !== "needs-claude" && cli?.installed && !cli.signedIn) await signIn.start(kind);
     await ready.read();
   });
   if (anyway)
