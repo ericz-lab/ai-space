@@ -17,9 +17,10 @@ import { useInterface } from "./interface-data.ts";
 import { modelToStart } from "./ModelPill.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
+import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
-import { agentOn, firstPlace, lackOf, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
+import { EXAMPLES, type Example, agentOn, cardOpen, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
 import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -30,10 +31,30 @@ import { talkTitle } from "./talk-title.ts";
 const ASSISTANT = "space/assistant";
 /** How many agents the list shows before "More". */
 const FIRST = 5;
-/** How long the page keeps quiet about who answers while it looks up the last project. */
+/** How long the page keeps quiet about what it still looks up: who answers, in which project, and whether anyone can. */
 const WAIT_MS = 1500;
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
+
+/** Whether this Space has had a conversation, an archived one too; null until that is known. One that cannot be read says so of none. */
+function useBegun(): boolean | null {
+  const { conversations, listed } = useShell();
+  const [begun, setBegun] = useState<boolean | null>(() => readBegun() || null);
+  const some = conversations.length > 0;
+  useEffect(() => {
+    if (begun || !listed) return;
+    let gone = false;
+    const know = (yes: boolean, keep = yes) => {
+      if (gone) return;
+      if (keep) writeBegun();
+      setBegun(yes);
+    };
+    if (some) know(true);
+    else readArchived().then((a) => know(a.length > 0), () => know(true, false));
+    return () => void (gone = true);
+  }, [listed, some]);
+  return begun;
+}
 
 /**
  * A new conversation: the question, the box, and one line of beginnings. The first message makes the
@@ -247,6 +268,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     setChoice(({ permission: _, ...c }) => c);
     setEdits(edit);
   };
+  /** An example only fills the box; the one about an app has the leave "Make an app" has. */
+  const propose = (e: Example) => {
+    setPrefill({ text: t(`talk.try.${e}.text`), before: e === "notes" });
+    setChoice(({ permission: _, ...c }) => c);
+    setEdits(e === "app");
+  };
   const own = { app: () => begin("talk.appStart", true), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking("") };
   const people = shell.agents.filter((a) => !BEHIND.has(groupKeyOf(a)));
   const leave = () => void (left.current ||= !!project);
@@ -263,6 +290,14 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
     setPrefill({ text: "", before: true });
   };
+  const begun = useBegun();
+  // The card may be about to come: the examples wait for the answer, not longer than the names do.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
@@ -312,16 +347,23 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         {app && !machine && <EarlierChats app={app} />}
-        {!app && shortcuts.length > 0 && (
+        {!app && under === "examples" && (
+          <ul className="tk-try" aria-label={t("talk.try")}>
+            {EXAMPLES.map((e) => (
+              <li key={e}><button type="button" onClick={() => propose(e)}><strong>{t(`talk.try.${e}`)}</strong><small>{t(`talk.try.${e}.says`)}</small></button></li>
+            ))}
+          </ul>
+        )}
+        {!app && under === "shortcuts" && shortcuts.length > 0 && (
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
               // A person's own puts its words into the box, for them to go on with; it sends nothing.
-              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.${s}`)}</button>,
+              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.begin.${s}`)}</button>,
             )}
           </nav>
         )}
@@ -331,9 +373,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   );
 }
 
-/** Who answers before the first message: the agents, each on the machine the message goes to where that has it. */
-function Who({ agents, talks, who, developer, info, fixed, onWho }: {
+/**
+ * Who answers before the first message: the assistant and the agents the person pinned or talked with, each on
+ * the machine the message goes to where that has it. With no other to choose it is a name, not a menu.
+ */
+export function Who({ agents, rail, talks, who, developer, info, fixed, onWho }: {
   agents: AgentInfo[];
+  rail: string[];
   talks: ConversationView[];
   who: { agent: string; machine: string | null };
   /** In a project the Developer answers. */
@@ -345,7 +391,7 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
 }) {
   const { t, lang } = useLang();
   const title = (g: { primary: AgentInfo }) => localized(lang, g.primary).title;
-  const named = groupAgents(agents).sort((a, b) => title(a).localeCompare(title(b), lang));
+  const named = offered(groupAgents(agents), rail, talks, [ASSISTANT, who.agent]).sort((a, b) => title(a).localeCompare(title(b), lang));
   const groups = byUse(named, talks, Date.now(), FIRST, [ASSISTANT, who.agent]);
   const name = info ? localized(lang, info).title : developer ? "" : who.agent;
   const mark = (a: AgentInfo, size: number) => <AgentMark icon={a.avatar} name={localized(lang, a).title} size={size} />;
@@ -366,12 +412,15 @@ function Who({ agents, talks, who, developer, info, fixed, onWho }: {
     };
   });
   const items: TalkMenuItem[] = [...(developer ? [{ key: DEVELOPER, label: name, lead: info && mark(info, 20), selected: true }] : []), ...(fixed ? [] : rows)];
+  const label = `${t("talk.who")}: ${name}`;
+  const shown = <>{info ? mark(info, 20) : null}<span>{name}</span></>;
+  if (items.every((i) => i.selected)) return <div className="tk-menuwrap tk-who"><span className="tk-quiet still" role="group" aria-label={label}>{shown}</span></div>;
   return (
     <TalkMenu
       className="tk-who"
       buttonClass="tk-quiet"
-      label={`${t("talk.who")}: ${name}`}
-      button={<>{info ? mark(info, 20) : null}<span>{name}</span></>}
+      label={label}
+      button={shown}
       items={items}
       first={FIRST + (developer ? 1 : 0)}
     />

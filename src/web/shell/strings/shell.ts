@@ -1,7 +1,7 @@
 /** The shell's words, `shell`: English and Chinese side by side; messages.ts joins them. */
 export const en = {
   "shell.nav": "Navigation",
-  "shell.new": "New",
+  "shell.new": "New conversation",
   "shell.search": "Search",
   "shell.pinned": "Pinned",
   "shell.recent": "Recent",
@@ -88,7 +88,7 @@ export const en = {
 
 export const zh: Record<keyof typeof en, string> = {
   "shell.nav": "导航",
-  "shell.new": "新建",
+  "shell.new": "新对话",
   "shell.search": "搜索",
   "shell.pinned": "已固定",
   "shell.recent": "最近",
