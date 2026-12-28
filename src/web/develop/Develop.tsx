@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type AgentInfo, getJson } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, closeCli, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
@@ -22,6 +22,7 @@ import { atRisk } from "../leaving.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
+import { tellNarrow } from "../narrow.ts";
 import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
 // An archived session open in the middle, the page's live region, the new-session dialog's runtimes
@@ -214,6 +215,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
   // The phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
   const body = useRef<HTMLDivElement>(null);
+  const win = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => tellNarrow(win.current), [open]);
   const page = usePage();
   const drawerWas = useRef(false);
   useEffect(() => {
@@ -414,7 +417,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     return () => document.removeEventListener("keydown", onKey, true);
   }, [open]);
   return (
-    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" title={t("develop.title")} onEscape={() => (palette ? (setPalette(false), true) : help ? (setHelp(false), true) : drawer ? (setDrawer(false), true) : false)}>
+    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" surfaceRef={win} title={t("develop.title")} onEscape={() => (palette ? (setPalette(false), true) : help ? (setHelp(false), true) : drawer ? (setDrawer(false), true) : false)}>
       <div ref={body} className={`develop-body${drawer ? " drawer" : ""}${panels && session ? " has-panels" : ""}${sideHidden ? " side-hidden" : ""}${wide && panels && session ? " panels-wide" : ""}`} style={{ "--develop-side-w": `${sideWidth}px` } as React.CSSProperties}>
         <DevelopSidebar
           projects={projects}

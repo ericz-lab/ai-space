@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { LIMITS, narrowAt } from "./narrow.ts";
 
-// Two rules that keep a phone's page still, checked on the panel's stylesheets as they are written.
+// The rules that keep a phone's page still, checked on the panel's stylesheets as they are written.
 
 const SHEETS = ["styles.css", ...["shell", "talk", "board", "perms", "interface", "tools"].map((n) => `shell/${n}.css`)];
 
@@ -28,4 +29,20 @@ test("the home indicator is counted once: only the frames that keep clear of it 
   const readers = (await rules()).filter((r) => r.body.includes("env(safe-area-inset-bottom"));
   // The page, a window over it, and the shell, whose sheet, pane and drawer pad with --sh-safe-bottom.
   expect(readers.map((r) => r.selector)).toEqual([":root", ".overlay", ".sh"]);
+});
+
+test("what scrolls while an answer is written stands in no size container: WebKit takes the page's own scrolling back in one", async () => {
+  const containers = (await rules()).filter((r) => /(^|[;\s])container(-type)?:(?!\s*none)/.test(r.body));
+  // Each holds no conversation of the shell or of Develop (the Orders window holds its own). One more goes here
+  // only when none stands in it either; the width of what does is told by `data-narrow` (narrow.ts).
+  expect(containers.map((r) => r.selector)).toEqual([
+    ".chat-card.gallery", ':root[data-widget-style="mono"] .wb-hbars', ".tasks.orders", ".orders-side", ".orders-composer", ".orders-board",
+    ".sh-pane-head", ".sh-rail:not(.narrow)",
+  ]);
+});
+
+test("a width told by data-narrow is one of its limits, and names every limit it is within", async () => {
+  const asked = (await Promise.all(SHEETS.map((sheet) => Bun.file(join(import.meta.dir, sheet)).text()))).flatMap((css) => [...css.matchAll(/data-narrow~="(\d+)"/g)].map((m) => Number(m[1])));
+  expect([...new Set(asked)].sort((a, b) => a - b)).toEqual(LIMITS);
+  expect([560, 560.5, 1100, 1101].map(narrowAt)).toEqual(["560 700 1100", "700 1100", "1100", ""]);
 });

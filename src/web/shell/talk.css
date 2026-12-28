@@ -1,6 +1,6 @@
 /* The shell: the conversation (docs/unified-shell.md#the-shell). Imported by ../styles.css, before its
    own rules: what restyles a part shared with Develop names .tk first, so it wins by its weight. */
-.tk { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--text); container: develop / inline-size; }
+.tk { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--text); }
 .tk button { font-family: inherit; }
 
 /* The head: who, the title and its menu, what stands beside; `--sh-lead` leaves room for a phone's menu button (shell.css). */
@@ -30,7 +30,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-beside svg { transform: scaleX(-1); }
 
 /* A conversation in the right pane: its menu, in the pane's head. */
-.tk.tk-paneacts { flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; height: auto; container: none; }
+.tk.tk-paneacts { flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; height: auto; }
 
 /* Square = an app, circle = an agent. */
 .tk-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; background: var(--fill-on); color: var(--text); font-weight: 600; line-height: 1; }
@@ -288,16 +288,16 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-who small { flex: none; font-size: 12px; color: var(--muted); }
 
 /* A Develop session's panel in the pane. */
-.tk-code { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: develop / inline-size; }
+.tk-code { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
 /* Narrow: a phone, or the pane beside another page. */
-@container develop (max-width: 560px) {
+:where([data-narrow~="560"]) {
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
   .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
   .tk-fail > p > span { flex-basis: 100%; }
-  .tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
-  .tk .develop-compose { padding: 0 12px 12px; }
+  &.tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
+  &.tk .develop-compose { padding: 0 12px 12px; }
   .tk-foot .develop-compose { padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
   .tk-looking { padding: 0 16px; }
   .tk-setup { padding: 0 12px; }
@@ -311,7 +311,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-ask { flex-direction: column; align-items: stretch; gap: 12px; }
   .tk-ask-answers > .tk-pill, .tk-ask-answers > .tk-allow { flex: 1; }
   .tk-allow > .tk-pill { flex: 1; }
-  .tk .tk-pill { height: 40px; }
+  &.tk .tk-pill { height: 40px; }
 }
 @media (pointer: coarse) {
   .tk .tk-menu-row { min-height: 44px; }
