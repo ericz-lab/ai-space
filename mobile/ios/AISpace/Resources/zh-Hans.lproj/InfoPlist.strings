@@ -2,3 +2,4 @@
 "NSMicrophoneUsageDescription" = "使用麦克风为万能搜索和 Space 页面输入语音。";
 "NSPhotoLibraryAddUsageDescription" = "把 Space 里的图片保存到相册。";
 "NSPhotoLibraryUsageDescription" = "读取你刚截的屏，存进灵光一闪。";
+"NSLocalNetworkUsageDescription" = "同一网络里的电脑，画面直接传到手机，不绕经 Space。";

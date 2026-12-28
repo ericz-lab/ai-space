@@ -21,6 +21,24 @@ protocol DesktopSocket: AnyObject {
     var closeReason: String? { get }
 }
 
+/// The direct path of a session (docs/desktop.md#the-udp-path): two WebRTC data channels to the machine
+/// itself, one for the frames, which may lose some, and a reliable one for input. `DesktopDirectLink`
+/// in the app, a scripted one in the tests. Whatever fails leaves the session on its socket.
+@MainActor
+protocol DesktopDirectPath: AnyObject {
+    /// The offer with its candidates, once.
+    var onOffer: (String) -> Void { get set }
+    /// A chunk of a frame.
+    var onChunk: (Data) -> Void { get set }
+    func start(_ offer: DesktopDirectOffer)
+    func accept(answer: String)
+    /// On the frames' channel (acknowledgements); false when it is not open.
+    func acknowledge(_ text: String) -> Bool
+    /// On the input channel; false when it is not open.
+    func input(_ text: String) -> Bool
+    func close()
+}
+
 /// How a frame came out of the decoder.
 enum DesktopDecodeResult: Equatable {
     case drawn(width: Int, height: Int)
@@ -61,6 +79,9 @@ final class DesktopSession: ObservableObject {
     private let clock: () -> TimeInterval
     private var reader: Task<Void, Never>?
     private var needKey = true
+    /// Since when a keyframe is waited for, or last asked for; one not here a second later was lost on the way.
+    private var keyWaitSince: TimeInterval?
+    static let keyAgain: TimeInterval = 1
     private var reconfigure = false
     private var formats = H264FormatTracker()
     private var pending = 0
@@ -75,12 +96,27 @@ final class DesktopSession: ObservableObject {
     private var heldKeys: [String] = []
     /// How long a closing session waits for its `bye` to go out before the socket is cancelled.
     static let byeWait: Double = 0.3
+    /// The direct path, made when the host offers one.
+    private let makeDirect: (() -> DesktopDirectPath)?
+    private var direct: DesktopDirectPath?
+    private var chunks = DesktopChunks()
+    /// The newest frame seen on either path: an older one was still on its way on the path left.
+    private var newest: UInt32 = 0
+    /// The host takes key events that belong together in one message.
+    private var groups = false
+    /// Input goes on the direct path. The move waits until nothing is held and no key or press went on the
+    /// socket lately, so a release cannot overtake its press.
+    private var inputDirect = false
+    private var buttonsDown = 0
+    private var socketInputAt = -TimeInterval.infinity
+    static let inputSettle: TimeInterval = 1.5
 
-    init(id: String, socket: DesktopSocket, sink: DesktopFrameSink, viewOnly: Bool, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(id: String, socket: DesktopSocket, sink: DesktopFrameSink, viewOnly: Bool, direct makeDirect: (() -> DesktopDirectPath)? = nil, clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.id = id
         self.socket = socket
         self.sink = sink
         self.viewOnly = viewOnly
+        self.makeDirect = makeDirect
         self.clock = clock
     }
 
@@ -97,6 +133,7 @@ final class DesktopSession: ObservableObject {
                 message = try await socket.receive()
             } catch {
                 guard info.state != .closed else { return }
+                dropDirect()
                 let reason = socket.closeReason.flatMap { $0.isEmpty ? nil : $0 }
                 update { i in
                     i.state = .closed
@@ -120,14 +157,57 @@ final class DesktopSession: ObservableObject {
     func send(_ m: DesktopViewerMessage) {
         guard info.state == .open else { return }
         if m.isInput, !usable { return }
-        if case .key(let code, _, let down) = m {
-            heldKeys.removeAll { $0 == code }
-            if down { heldKeys.append(code) }
+        let wasHolding = !heldKeys.isEmpty || buttonsDown != 0
+        switch m {
+        case .key(let code, _, let down): hold(code, down)
+        case .keys(let ks): ks.forEach { hold($0.code, $0.down) }
+        case .pointer(_, _, let b): buttonsDown = b
+        default: break
+        }
+        if m.goesDirect {
+            if direct == nil || !info.direct { inputDirect = false }
+            else if !inputDirect, !wasHolding, clock() - socketInputAt > Self.inputSettle { inputDirect = true }
+            if inputDirect {
+                if direct?.input(m.json) == true { return }
+                inputDirect = false
+            }
+            if case .pointer(_, _, 0) = m {} else { socketInputAt = clock() }
         }
         socket.send(m.json)
     }
 
-    func send(_ ms: [DesktopViewerMessage]) { ms.forEach(send) }
+    private func hold(_ code: String, _ down: Bool) {
+        heldKeys.removeAll { $0 == code }
+        if down { heldKeys.append(code) }
+    }
+
+    /// Messages that belong together; their key events go as one where the host takes that, so a release
+    /// cannot come a second after its press on a path that lost a packet.
+    func send(_ ms: [DesktopViewerMessage]) {
+        guard groups else { return ms.forEach(send) }
+        var run: [DesktopKeyStroke] = []
+        func flush() {
+            if !run.isEmpty { send(.keys(run)) }
+            run = []
+        }
+        for m in ms {
+            if case .key(let code, let key, let down) = m {
+                run.append(DesktopKeyStroke(code: code, key: key, down: down))
+                // The host takes at most 256 at once; a cut only where nothing is held.
+                if run.count >= 128, Set(run.map(\.code)).allSatisfy({ c in run.last { $0.code == c }?.down == false }) { flush() }
+            } else {
+                flush()
+                send(m)
+            }
+        }
+        flush()
+    }
+
+    private func dropDirect() {
+        direct?.close()
+        direct = nil
+        inputDirect = false
+    }
 
     /// Whether input reaches the host now.
     var usable: Bool { info.input && !viewOnly && info.state == .open }
@@ -149,6 +229,7 @@ final class DesktopSession: ObservableObject {
     /// the socket is cancelled once it went out (at most `byeWait` later), not before.
     func close() {
         let socket = self.socket
+        dropDirect()
         let say = info.state == .open || (info.state == .connecting && socket.canSend)
         if info.state == .open { for code in heldKeys { socket.send(DesktopViewerMessage.key(code: code, key: "", down: false).json) } }
         heldKeys = []
@@ -195,6 +276,18 @@ final class DesktopSession: ObservableObject {
                 if let sw = r.sourceWidth, let sh = r.sourceHeight { i.sourceWidth = sw; i.sourceHeight = sh }
                 if let s = r.source { i.source = s }
             }
+            groups = r.keys
+            if let offer = r.direct, direct == nil, let makeDirect {
+                let d = makeDirect()
+                direct = d
+                d.onOffer = { [weak self] sdp in self?.send(.rtc(sdp: sdp)) }
+                d.onChunk = { [weak self] c in self?.chunk(c) }
+                d.start(offer)
+            }
+        case .rtc(let sdp)?: direct?.accept(answer: sdp)
+        case .via(let on, _)?:
+            update { $0.direct = on }
+            if !on { dropDirect() }
         case .mode(let mode, let reason)?:
             needKey = true
             update { i in
@@ -214,7 +307,7 @@ final class DesktopSession: ObservableObject {
             }
         case .sources(let list)?:
             update { $0.sources = list }
-        case .stats(let fps, let kbps, let delay, _, let target)?:
+        case .stats(let fps, let kbps, let delay, let held, let target)?:
             let now = clock()
             let rate = drawnSince.map { Double(drawn) / max(0.001, now - $0) }
             drawn = 0
@@ -223,6 +316,7 @@ final class DesktopSession: ObservableObject {
                 i.fps = fps
                 i.kbps = kbps
                 i.delayMs = delay
+                i.held = held
                 if let target { i.targetKbps = target }
                 if let rate { i.drawnFps = rate.rounded() }
             }
@@ -235,11 +329,23 @@ final class DesktopSession: ObservableObject {
     private func ack(_ num: UInt32, _ bytes: Int) {
         guard num > lastAck else { return }
         lastAck = num
-        send(.ack(num: num, bytes: bytes))
+        let m = DesktopViewerMessage.ack(num: num, bytes: bytes)
+        // On the path the frames come on, so the delay the host measures is that path's.
+        if info.direct, info.state == .open, direct?.acknowledge(m.json) == true { return }
+        send(m)
+    }
+
+    private func chunk(_ c: Data) {
+        guard info.state == .open else { return }
+        let r = chunks.push(c)
+        // A video frame that never arrived whole broke the chain: wait for a keyframe and ask for one.
+        if r.lost > 0, info.mode == .video, !needKey { reset() }
+        if let f = r.frame { frame(f) }
     }
 
     private func frame(_ data: Data) {
-        guard let f = DesktopFrame.decode(data) else { return }
+        guard let f = DesktopFrame.decode(data), f.num > newest else { return }
+        newest = f.num
         let bytes = f.payload.count
         if f.kind == DesktopFrame.picture {
             pending += 1
@@ -252,7 +358,12 @@ final class DesktopSession: ObservableObject {
             return
         }
         guard f.kind == DesktopFrame.video else { return ack(f.num, bytes) }
-        if needKey, !f.key { return ack(f.num, bytes) }
+        if needKey, !f.key {
+            let since = keyWaitSince ?? clock()
+            keyWaitSince = since
+            if clock() - since > Self.keyAgain { askKey() }
+            return ack(f.num, bytes)
+        }
         let unit = H264AccessUnit(annexB: f.payload)
         var newFormat = false
         if f.key {
@@ -266,6 +377,7 @@ final class DesktopSession: ObservableObject {
             return ack(f.num, bytes)
         }
         needKey = false
+        keyWaitSince = nil
         pending += 1
         let at = epoch
         sink.video(unit, newFormat: newFormat) { [weak self] result in
@@ -285,6 +397,11 @@ final class DesktopSession: ObservableObject {
         needKey = true
         formats.reset()
         sink.resetDecoder()
+        askKey()
+    }
+
+    private func askKey() {
+        keyWaitSince = clock()
         send(.keyframe)
     }
 

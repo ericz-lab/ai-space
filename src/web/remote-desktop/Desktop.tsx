@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson, peerApi } from "../api.ts";
 import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
-import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
+import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey, videoDoesNotFit } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "../i18n.ts";
 import { offlineLast } from "../offline-last.ts";
@@ -26,8 +26,6 @@ import { Window } from "../Window.tsx";
 // - The drawing lives in DesktopViews.tsx (props only); the rules without the DOM in desktop-rules.ts.
 
 const baseOf = (m: Machine) => peerApi(m.peer, "/desktop");
-/** A path slower than this in video switches to pictures once (docs/desktop.md#two-modes). */
-const SLOW_MS = 150;
 /** After this long connecting, say that someone at the machine may have to allow sharing. */
 const SLOW_CONNECT_MS = 3000;
 const TOAST_MS = 4000;
@@ -197,8 +195,8 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
         if (why) setToast(t(why.key, why.detail ? { why: why.detail } : undefined));
       }
     }
-    if (i.mode === "video" && (m.peer || i.path === "channel") && typeof i.delayMs === "number" && !switched.current) {
-      slow.current = i.delayMs > SLOW_MS ? slow.current + 1 : 0;
+    if (i.mode === "video" && (m.peer || i.path === "channel") && !switched.current) {
+      slow.current = videoDoesNotFit(i) ? slow.current + 1 : 0;
       if (slow.current >= 5 && i.modes.includes("pictures")) {
         switched.current = true;
         setToast(t("desk.autoPictures"));

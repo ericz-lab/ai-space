@@ -91,6 +91,16 @@ struct DesktopReady: Equatable {
     var sourceWidth: Int?
     var sourceHeight: Int?
     var source: DesktopSourceRef?
+    /// The host takes `keys`: key events that belong together, in one message.
+    var keys = false
+    /// The host offers the direct path: the STUN servers to use, and whether input may go on it.
+    var direct: DesktopDirectOffer?
+}
+
+/// What a host says about the direct path (docs/desktop.md#the-udp-path).
+struct DesktopDirectOffer: Equatable {
+    var stun: [String]
+    var input: Bool
 }
 
 /// Host → viewer.
@@ -105,6 +115,10 @@ enum DesktopHostMessage: Equatable {
     case closed(String)
     case error(String)
     case pong
+    /// The host's answer to the viewer's offer for the direct path.
+    case rtc(sdp: String)
+    /// What carries the frames from now on; `reason` when the direct path did not come up or was left.
+    case via(direct: Bool, reason: String?)
 
     static func read(_ text: String) -> DesktopHostMessage? {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
@@ -126,7 +140,13 @@ enum DesktopHostMessage: Equatable {
                                        quality: (o["quality"] as? String).flatMap(DesktopQuality.init(rawValue:)), path: str("path"),
                                        unlocked: o["unlocked"] as? Bool,
                                        sourceWidth: (sw ?? 0) > 0 && (sh ?? 0) > 0 ? sw : nil, sourceHeight: (sw ?? 0) > 0 && (sh ?? 0) > 0 ? sh : nil,
-                                       source: ref()))
+                                       source: ref(), keys: o["keys"] as? Bool ?? false,
+                                       direct: (o["udp"] as? [String: Any]).map { u in
+                                           DesktopDirectOffer(stun: (u["iceServers"] as? [[String: Any]] ?? []).compactMap { $0["urls"] as? String },
+                                                              input: u["input"] as? Bool ?? false)
+                                       }))
+        case "rtc": return str("sdp").map { .rtc(sdp: $0) }
+        case "via": return .via(direct: o["via"] as? String == "udp", reason: str("reason"))
         case "mode":
             guard let mode = DesktopMode(rawValue: o["mode"] as? String ?? "") else { return nil }
             return .mode(mode, reason: str("reason"))
@@ -158,6 +178,13 @@ enum DesktopHostMessage: Equatable {
     }
 }
 
+/// One key event of a `keys` message.
+struct DesktopKeyStroke: Equatable {
+    var code: String
+    var key: String
+    var down: Bool
+}
+
 /// Viewer → host.
 enum DesktopViewerMessage: Equatable {
     case ack(num: UInt32, bytes: Int)
@@ -169,6 +196,11 @@ enum DesktopViewerMessage: Equatable {
     case wheel(dx: Double, dy: Double)
     /// DOM `code` and `key` (a single character, or empty).
     case key(code: String, key: String, down: Bool)
+    /// Key events that belong together, applied at once: a press and its release cannot drift apart on
+    /// the way, which the desktop would take for a key held down. Only to a host that takes `keys`.
+    case keys([DesktopKeyStroke])
+    /// The viewer's offer for the direct path.
+    case rtc(sdp: String)
     /// Typed on the host as keystrokes (a paste); at most `DesktopText.max` characters.
     case text(String)
     case lock
@@ -181,9 +213,15 @@ enum DesktopViewerMessage: Equatable {
     /// Whether this is input, which a view-only session never sends.
     var isInput: Bool {
         switch self {
-        case .pointer, .wheel, .key, .text, .lock: return true
+        case .pointer, .wheel, .key, .keys, .text, .lock: return true
         default: return false
         }
+    }
+
+    /// Whether this may go on the direct path's input channel; the rest stays on the socket.
+    var goesDirect: Bool {
+        if case .lock = self { return false }
+        return isInput
     }
 
     var object: [String: Any] {
@@ -194,6 +232,8 @@ enum DesktopViewerMessage: Equatable {
         case .pointer(let x, let y, let b): return ["type": "pointer", "x": Self.round(x), "y": Self.round(y), "buttons": b]
         case .wheel(let dx, let dy): return ["type": "wheel", "dx": dx.rounded(), "dy": dy.rounded()]
         case .key(let code, let key, let down): return ["type": "key", "code": code, "key": key, "down": down]
+        case .keys(let ks): return ["type": "keys", "keys": ks.map { ["code": $0.code, "key": $0.key, "down": $0.down] as [String: Any] }]
+        case .rtc(let sdp): return ["type": "rtc", "sdp": sdp]
         case .text(let t): return ["type": "text", "text": t]
         case .lock: return ["type": "lock"]
         case .visible(let v): return ["type": "visible", "visible": v]
