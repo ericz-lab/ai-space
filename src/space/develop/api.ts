@@ -1,4 +1,6 @@
-import { bodyFields } from "../decode.ts";
+import { Database } from "bun:sqlite";
+import { SentMessages, requestIdIn } from "../agents/sent.ts";
+import { type Fields, bodyFields, fieldsOrNull } from "../decode.ts";
 import type { ChatFeatures } from "../runtimes/types.ts";
 import { projectSkills } from "./commands.ts";
 import { FileIndex, GREP_LIMITS } from "./files-search.ts";
@@ -23,7 +25,7 @@ import { gatewayModelOf } from "../runtimes/gateway-models.ts";
  *   DELETE /api/develop/projects/:id          forget the project and its sessions' rows; no file is touched → { sessions }
  *   GET    /api/develop/dirs?path=            { path, parent, git, entries: [{ name, hidden, git }] }: sub-directories, for choosing a project
  *   GET    /api/develop/sessions?project=&archived=1   { sessions } newest first
- *   POST   /api/develop/sessions              { project, mode: checkout|worktree, branch?, base?, title?, model?, permission?, effort? } → 201 { session }; base: a branch or #<pull request> to start the worktree from
+ *   POST   /api/develop/sessions              { project, mode: checkout|worktree, branch?, base?, title?, model?, permission?, effort?, requestId? } → 201 { session }; base: a branch or #<pull request> to start the worktree from
  *   GET    /api/develop/sessions/:id/grep?q=   { matches: [{ path, line, text }], files, truncated }: the files' lines that hold q (Files' search)
  *   GET    /api/develop/projects/:id/branches { branches }: local, then remote-tracking, most recent first (the dialog's start points)
  *   GET    /api/develop/sessions/:id          { session }
@@ -54,6 +56,8 @@ type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
 export type DevelopApiOptions = {
   service: DevelopService;
+  /** The requests this Space took, by their id (agents/sent.ts); in memory when absent. */
+  sent?: SentMessages;
   /** Where Claude Code keeps its transcripts (the home directory); for tests. */
   claudeHome?: string;
   /** `null` for the owner; anything else is refused. Absent: everyone is the owner. */
@@ -87,6 +91,14 @@ function json(body: unknown, status = 200): Response {
 }
 const error = (status: number, message: string) => json({ error: message }, status);
 
+/** What the ids of these requests are kept under, beside the agents' names. */
+export const SESSIONS = "develop:sessions";
+/** The session an answer of `POST /api/develop/sessions` names; null for a refusal. */
+export async function sessionMade(res: Response): Promise<{ runId: string; conversation: null; session: number } | null> {
+  const id = res.ok ? fieldsOrNull(fieldsOrNull(await res.clone().json().catch(() => null))?.session)?.id : null;
+  return typeof id === "number" ? { runId: "", conversation: null, session: id } : null;
+}
+
 const idOf = (raw: string | undefined): number => {
   const id = Number(raw);
   if (!Number.isSafeInteger(id) || id <= 0) throw new DevelopError(400, `not an id: ${raw}`);
@@ -95,6 +107,7 @@ const idOf = (raw: string | undefined): number => {
 
 export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
   const { service } = opts;
+  const sent = opts.sent ?? new SentMessages(new Database(":memory:"));
   const owner =
     (h: Handler): Handler =>
     async (req) => {
@@ -173,6 +186,24 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
     },
   };
 
+  const madeSession = async (b: Fields): Promise<Response> => {
+    if (b.mode !== "checkout" && b.mode !== "worktree") return error(400, "mode must be checkout or worktree");
+    const branch = optString(b.branch, "branch", 100);
+    const base = optString(b.base, "base", 200);
+    if (base && b.mode !== "worktree") return error(400, "base is for a new worktree");
+    const s = await service.createSession({
+      projectId: idOf(String(b.project)),
+      mode: b.mode,
+      ...(branch ? { branch } : {}),
+      ...(base?.trim() ? { base: base.trim() } : {}),
+      ...(b.title !== undefined ? { title: optString(b.title, "title", NAME_MAX) } : {}),
+      ...(b.model !== undefined ? { model: optModel(b.model) } : {}),
+      ...(b.permission !== undefined ? { permission: optPermission(b.permission) } : {}),
+      ...(b.effort !== undefined ? { effort: optEffort(b.effort) } : {}),
+    });
+    return json({ session: await service.view(s) }, 201);
+  };
+
   return {
     ...composerRoutes,
     "/api/develop": {
@@ -225,22 +256,11 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         return json({ sessions: await service.views({ ...(project ? { projectId: idOf(project) } : {}), archived: q.get("archived") === "1" }) });
       }),
       POST: owner(async (req) => {
-        const b = await body(req);
-        if (b.mode !== "checkout" && b.mode !== "worktree") return error(400, "mode must be checkout or worktree");
-        const branch = optString(b.branch, "branch", 100);
-        const base = optString(b.base, "base", 200);
-        if (base && b.mode !== "worktree") return error(400, "base is for a new worktree");
-        const s = await service.createSession({
-          projectId: idOf(String(b.project)),
-          mode: b.mode,
-          ...(branch ? { branch } : {}),
-          ...(base?.trim() ? { base: base.trim() } : {}),
-          ...(b.title !== undefined ? { title: optString(b.title, "title", NAME_MAX) } : {}),
-          ...(b.model !== undefined ? { model: optModel(b.model) } : {}),
-          ...(b.permission !== undefined ? { permission: optPermission(b.permission) } : {}),
-          ...(b.effort !== undefined ? { effort: optEffort(b.effort) } : {}),
-        });
-        return json({ session: await service.view(s) }, 201);
+        const { requestId, ...b } = await body(req);
+        const id = requestIdIn({ requestId });
+        const make = () => madeSession(b);
+        if (id === undefined) return make();
+        return sent.once({ agent: SESSIONS, id, asks: b }, make, sessionMade, async ({ session }) => json({ session: await service.view(service.session(session ?? 0)) }, 201));
       }),
     },
     "/api/develop/sessions/:id": {

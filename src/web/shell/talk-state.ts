@@ -212,7 +212,7 @@ export async function deliver<T>(key: string, turn: Turn, work: (send: Send) => 
   try {
     return await work((post) => {
       // Kept with its id before it leaves: a page that ends now can still ask whether it arrived.
-      change({ post });
+      if (!post.before) change({ post, asking: false });
       return sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost: (times) => times === TELL_AFTER && change({ asking: true }) });
     });
   } finally {

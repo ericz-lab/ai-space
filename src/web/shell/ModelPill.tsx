@@ -4,6 +4,7 @@ import { type Key, useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { EFFORTS, EFFORT_KEY } from "../run-options.ts";
 import { MAY_HAVE } from "../send-once.ts";
+import { NOT_BEGUN } from "./start-session.ts";
 import { useShell } from "./context.ts";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 
@@ -19,6 +20,7 @@ const nameOf = (value: string, models: ModelChoice[]) => {
 /** What a refused message says: that its model left the gateway, in the person's language; any other error as it came. */
 export function refusal(error: string, t: T): string {
   if (error === MAY_HAVE) return t("chat.mayHave");
+  if (error === NOT_BEGUN) return t("talk.notBegun");
   const id = goneGatewayModel(error);
   return id ? t("talk.modelGone", { model: gatewayModelName(id) }) : error;
 }

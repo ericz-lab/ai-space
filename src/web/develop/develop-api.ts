@@ -10,10 +10,10 @@ import type { ProjectView, SessionState, SessionView } from "../../space/develop
 import type { LimitView, StatusSummary } from "../../space/develop/status.ts";
 import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
-import { type Decoder, array, boolean, decodeValue, number, object, string } from "../../space/decode.ts";
+import { type Decoder, array, bodyFields, boolean, fieldsOrNull, decodeValue, number, object, string } from "../../space/decode.ts";
 import { type PeerAnswer, getJson, loadPeer, peerApi, sendJson } from "../api.ts";
 import { agentPath, steerRun } from "../run-follow.ts";
-import { type Send, postOf, sendOnce, taken } from "../send-once.ts";
+import { type Post, type Send, postOf, sendOnce, taken } from "../send-once.ts";
 import type { HistoryMessageLike } from "./develop-turns.ts";
 
 /**
@@ -67,7 +67,16 @@ export const makeProject = (parent: string, name: string, machine: string | null
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
 export const listDirs = (path?: string | null, machine: string | null = null) => getJson<DirListing>(peerApi(machine, `/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`));
-export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null }, machine: string | null = null) => sendJson<{ session: SessionView }>("POST", peerApi(machine, "/develop/sessions"), body);
+export type NewSessionBody = { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null };
+/** The request for a new session, made once however often it is sent. */
+export const sessionPost = (body: NewSessionBody, machine: string | null = null): Post => ({ ...postOf(peerApi(machine, "/develop/sessions"), body), before: true });
+/** The new session's id. Rejects with `AnswerLost` when nobody can say whether it was made: the same request asks again. */
+export async function createSession(post: Post, send: Send = sendOnce): Promise<number> {
+  const r = await send(post), d = await bodyFields(r);
+  const id = fieldsOrNull(d?.session)?.id;
+  if (!r.ok || typeof id !== "number") throw new Error(typeof d?.error === "string" ? d.error : `HTTP ${r.status}`);
+  return id;
+}
 /** A project's branches, the new-session dialog's start points (local first, most recent first). */
 export const loadBranches = (project: number) => getJson<{ branches: string[] }>(`/api/develop/projects/${project}/branches`);
 /** One session, for an open one the list leaves out (archived). */

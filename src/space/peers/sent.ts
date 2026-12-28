@@ -1,5 +1,6 @@
 import { type SentMessages, type Taken, requestIdIn } from "../agents/sent.ts";
 import { bodyFields, fieldsOrNull } from "../decode.ts";
+import { SESSIONS, sessionMade } from "../develop/api.ts";
 import { error, json } from "../http.ts";
 import type { PeerHandler } from "./api.ts";
 
@@ -23,8 +24,36 @@ const ANSWER_MS = 60_000;
 const unsure = (peer: string) => json({ ok: false, error: `peer ${peer} did not answer, and may have the message`, code: UNSURE }, 502);
 const agentKey = (p: Record<string, string>) => `${p.peer}:${p.app}/${p.agent}`;
 
-/** Forward a chat turn or a message for a running one. `keepsIds`: the peer's snapshot says it keeps the ids itself. */
-export function takenOnce(sent: SentMessages, keepsIds: (peer: string) => boolean, forward: PeerHandler): PeerHandler {
+/** A kind of request that is taken once: what its ids are kept under, what an answer says was done, and that answer again. */
+type Kind = {
+  key: (p: Record<string, string>) => string;
+  takenBy: (res: Response, p: Record<string, string>) => Taken | null | Promise<Taken | null>;
+  again: (taken: Taken, p: Record<string, string>) => Response;
+};
+
+/** A chat turn, or a message for a running one (`id`). */
+const message: Kind = {
+  key: agentKey,
+  takenBy: (res, p) => {
+    const runId = res.ok ? p.id ?? res.headers.get("x-run-id") : null;
+    return runId ? { runId, conversation: res.headers.get("x-conversation-id") } : null;
+  },
+  again: ({ runId, conversation }, p) =>
+    p.id
+      ? json({ ok: true })
+      : // The run's name and nothing of it: whoever asks reads it from the peer, as after any dropped stream.
+        new Response(": taken\n\n", { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-run-id": runId, ...(conversation ? { "x-conversation-id": conversation } : {}) } }),
+};
+
+/** The Develop session a first message in a project begins in. The hub knows no more of it than its id, which is what the message names. */
+export const newSession: Kind = {
+  key: (p) => `${p.peer}:${SESSIONS}`,
+  takenBy: sessionMade,
+  again: ({ session }) => json({ ok: true, session: { id: session } }, 201),
+};
+
+/** Forward a chat turn or a message for a running one, or another `kind` of request. `keepsIds`: the peer's snapshot says it keeps the ids itself. */
+export function takenOnce(sent: SentMessages, keepsIds: (peer: string) => boolean, forward: PeerHandler, kind = message): PeerHandler {
   return async (req, server) => {
     const peer = req.params.peer ?? "";
     const bytes = await req.arrayBuffer();
@@ -37,11 +66,10 @@ export function takenOnce(sent: SentMessages, keepsIds: (peer: string) => boolea
     } catch (e) {
       return error(400, (e as Error).message);
     }
-    const agent = agentKey(req.params);
+    const agent = kind.key(req.params);
     // The hub's own count goes first: a peer updated since does not know what it took before.
     if (id === undefined || (keepsIds(peer) && !(await sent.of(agent, id)))) return forward(request(req.signal), server);
 
-    const run = req.params.id ?? null;
     const take = async (): Promise<Response> => {
       // Not the phone's signal: it may be gone, and what the peer says is still worth knowing.
       const ctrl = new AbortController();
@@ -53,18 +81,9 @@ export function takenOnce(sent: SentMessages, keepsIds: (peer: string) => boolea
         clearTimeout(late);
       }
     };
-    const takenBy = (res: Response): Taken | null => {
-      if (res.status === 502) return { runId: "", conversation: null };
-      const runId = res.ok ? run ?? res.headers.get("x-run-id") : null;
-      return runId ? { runId, conversation: res.headers.get("x-conversation-id") } : null;
-    };
-    const again = ({ runId, conversation }: Taken): Response => {
-      if (!runId) return unsure(peer);
-      if (run) return json({ ok: true });
-      // The run's name and nothing of it: whoever asks reads it from the peer, as after any dropped stream.
-      return new Response(": taken\n\n", { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-run-id": runId, ...(conversation ? { "x-conversation-id": conversation } : {}) } });
-    };
-    const res = await sent.once({ agent, id, asks: [run, asks] }, take, takenBy, again);
+    const takenBy = (res: Response) => (res.status === 502 ? { runId: "", conversation: null } : kind.takenBy(res, req.params));
+    const again = (taken: Taken) => (taken.runId || taken.session ? kind.again(taken, req.params) : unsure(peer));
+    const res = await sent.once({ agent, id, asks: [req.params.id ?? null, asks] }, take, takenBy, again);
     // Nobody reads the stream of a phone that left.
     if (req.signal.aborted) void res.body?.cancel().catch(() => {});
     return res;

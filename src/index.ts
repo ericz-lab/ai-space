@@ -1291,7 +1291,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
-  const developRoutes = createDevelopRoutes({ service: develop, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+  const developRoutes = createDevelopRoutes({ service: develop, sent: sentMessages, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
     // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
     search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind });
 

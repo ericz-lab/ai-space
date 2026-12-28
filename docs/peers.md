@@ -233,6 +233,8 @@ A chat turn and a message for a running one carry the id the page gave them ([pa
 - **A peer whose snapshot says `requestIds: true`** keeps the ids itself. The hub forwards every request as it came, a repeat too, so the page may ask again after the hub's 8 s for a steer are over, after a 502, or after its own connection to the hub was cut.
 - **An older peer** ignores the id, so a second request would run twice. The hub keeps count for it, in its own `agent_sent`: it forwards the message once, on a signal of its own (the phone may leave meanwhile), and answers a repeat with the run the peer named. When the peer's answer never came, or a tunnel answered in its place, nobody can know whether the message arrived: the hub answers `502` with `code: "unsure"`, to a repeat too, and does not forward it again. The page then stops asking, says that the message may not have arrived and gives the words back; the conversation shows whether it did.
 
+The making of a project's session (`POST /api/peers/:peer/develop/sessions`) is taken once in the same way. For an older peer the hub answers a repeat with `{ session: { id } }` alone, which is all it knows and all a first message needs; after `unsure` the page says that nothing was sent, and the next try is a new request.
+
 `GET …/runs?sent=<id>` goes through as well; for an older peer the hub adds what it knows, and an answer without `sent` means that nobody knows.
 
 ### An app's own API

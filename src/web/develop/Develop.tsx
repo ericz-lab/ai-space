@@ -557,7 +557,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       {palette && projects && <DevelopPalette sessions={sessions} projects={projects} start={start} onClose={() => setPalette(false)} onOpen={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))} onNew={(p) => newSession(p)} />}
       {help && <ShortcutSheet rows={KEYS} note={null} onClose={() => setHelp(false)} />}
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), newSession(p), void reload())} />}
-      {making && <NewSession key={`${making.id}:${makingWhere ?? ""}`} where={makingWhere} project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} standIn={developer?.standIn} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), pickStart(s.projectId), openSession(s.id), void reload())} />}
+      {making && <NewSession key={`${making.id}:${makingWhere ?? ""}`} where={makingWhere} project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} standIn={developer?.standIn} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(id) => (setMaking(null), pickStart(making.id), openSession(id), void reload())} />}
       <StatusAnnouncer sessions={projects ? sessions : null} openId={openId} />
       {confirm.dialog}
       {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}

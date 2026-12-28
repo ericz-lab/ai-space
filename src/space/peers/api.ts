@@ -15,7 +15,7 @@ import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json } from "../http.ts";
-import { takenOnce, takenRun } from "./sent.ts";
+import { newSession, takenOnce, takenRun } from "./sent.ts";
 
 /**
  * The hub side of peers, shaped as a Bun.serve `routes` table.
@@ -192,7 +192,8 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     };
 
   /** A route that takes a person's message on the peer, once by its `requestId` whatever the peer's age (sent.ts). */
-  const agentMessage = (timeoutMs?: number) => agentProxy(timeoutMs, takenOnce(sent, (peer) => hub.get(peer)?.snapshot?.requestIds === true, proxy(timeoutMs)));
+  const keepsIds = (peer: string) => hub.get(peer)?.snapshot?.requestIds === true;
+  const agentMessage = (timeoutMs?: number) => agentProxy(timeoutMs, takenOnce(sent, keepsIds, proxy(timeoutMs)));
 
   /**
    * The app proxy over a package connection (docs/peers.md#an-apps-own-api): the same limits as a legacy
@@ -346,7 +347,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // The projects of a peer's Developer (docs/develop.md#from-another-machine): they name no app, so no app's token passes.
     "/api/peers/:peer/develop/projects": { GET: agentProxy(FORWARD_TIMEOUT_MS), POST: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/develop/dirs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS, takenOnce(sent, keepsIds, proxy(FORWARD_TIMEOUT_MS), newSession)) },
     // What a conversation there begins with is that machine's to say (docs/permissions.md#the-level).
     "/api/peers/:peer/permissions/resolve": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },

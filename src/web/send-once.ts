@@ -7,7 +7,7 @@ import { requestId } from "./request-id.ts";
  */
 
 /** The request, to the letter: a repeat with another body is another message. */
-export type Post = { id: string; url: string; body: string };
+export type Post = { id: string; url: string; body: string; /** What the message needs before it can leave, and not the message. */ before?: true };
 export const postOf = (url: string, fields: Record<string, unknown>, id = requestId()): Post => ({ id, url, body: JSON.stringify({ requestId: id, ...fields }) });
 
 /** Sends a message and gives the Space's answer; what a page gives in to follow it on its way. */
@@ -15,7 +15,8 @@ export type Send = (post: Post) => Promise<Response>;
 
 /** No answer came, however often it was asked for. The words are for a page that has none of its own (`talk.mayHave`, `chat.mayHave`). */
 export class AnswerLost extends Error {
-  constructor() {
+  /** `unsure`: nobody will ever know, so asking for the same again is no use. */
+  constructor(readonly unsure = false) {
     super(MAY_HAVE);
     this.name = "AnswerLost";
   }
@@ -50,7 +51,7 @@ export async function sendOnce({ url, body }: Pick<Post, "url" | "body">, { sign
   for (let n = 1; ; n++) {
     const r = await attempt(url, body, signal);
     if (r && !lost(r.status)) return r;
-    if (r && (await unsure(r))) throw new AnswerLost();
+    if (r && (await unsure(r))) throw new AnswerLost(true);
     const wait = waitsMs[Math.min(n, waitsMs.length) - 1]!;
     if (Date.now() + wait > until) throw new AnswerLost();
     onLost?.(n);

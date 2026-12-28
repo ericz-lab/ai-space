@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
 import { SentMessages } from "../agents/sent.ts";
+import { SESSIONS, sessionMade } from "../develop/api.ts";
 import { SessionStore } from "../agents/sessions.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
@@ -31,10 +32,20 @@ async function pair(old: boolean) {
   const runs = new RunRegistry(new Database(":memory:"));
   const runtimes = claudeOnly(fakeLiveBin("claude"));
   const agents = createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(new Database(":memory:")), sessions: new SessionStore(new Database(":memory:")), runtimes, home, runs, heartbeatMs: 50 });
+  // The peer's Develop route, as far as the hub knows it: an old one makes a session with every request.
+  const sessions: unknown[] = [];
+  const kept = new SentMessages(new Database(":memory:"));
+  const make = () => Response.json({ ok: true, session: { id: sessions.push({}) } }, { status: 201 });
+  const makeSession = async (req: Request) => {
+    const { requestId, ...asks } = await req.json() as Record<string, unknown>;
+    if (asks.project === 0) return Response.json({ ok: false, error: "no project" }, { status: 404 });
+    return requestId ? kept.once({ agent: SESSIONS, id: String(requestId), asks }, async () => make(), sessionMade, ({ session }) => Response.json({ ok: true, session: { id: session } }, { status: 201 })) : make();
+  };
   const peer = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     routes: {
       ...Object.fromEntries(Object.entries(agents).map(([path, handler]) => [path.replace("/api/agents", "/api/peer/agents"), handler])),
+      "/api/peer/develop/sessions": { POST: makeSession },
       "/api/peer/snapshot": () => Response.json({ ok: true, name: "box", apps: [], services: [], widgets: [], agents: [], capabilities: [], ...(old ? {} : { requestIds: true }), asOf: "2026-01-01T00:00:00Z" }),
     },
   });
@@ -69,7 +80,12 @@ async function pair(old: boolean) {
   });
   const at = (path: string) => `http://127.0.0.1:${front.port}/api/peers/box/agents/space/assistant${path}`;
   return {
-    runs, fates, posts, at,
+    runs, fates, posts, at, sessions,
+    session: async (body: object, signal?: AbortSignal) => {
+      const r = await fetch(`http://127.0.0.1:${front.port}/api/peers/box/develop/sessions`, { method: "POST", body: JSON.stringify(body), signal });
+      const d = await r.json() as { session?: { id: number }; code?: string };
+      return [r.status, d.session?.id ?? d.code];
+    },
     restartHub: () => { front.stop(true); front = serve(); },
     post: (path: string, body: unknown, signal?: AbortSignal) => fetch(at(path), { method: "POST", body: JSON.stringify(body), signal }),
     sent: async (id: string) => (await (await fetch(at(`/runs?sent=${id}`))).json() as { sent?: unknown }).sent,
@@ -149,4 +165,31 @@ test("the phone leaves while an older peer is being asked: what the peer said is
   expect(r.headers.get("x-run-id")).toBe(p.runs.list()[0]!.id);
   expect(p.runs.list()).toHaveLength(1);
   expect(p.posts).toHaveLength(1);
+});
+
+test("a project's session is made once on a peer that keeps the ids", async () => {
+  const p = await pair(false), ask = { project: 1, mode: "checkout", requestId: ID };
+  p.fates.push("lost", "tunnel");
+  expect((await p.session(ask))[0]).toBe(502);
+  await p.session(ask).catch(() => {});
+  expect(await p.session(ask)).toEqual([201, 1]);
+  expect(await p.session({ ...ask, project: 2 })).toEqual([409, "request-id-used"]);
+  expect(p.sessions).toHaveLength(1);
+});
+
+test("and on an older one, for which the hub counts, after its restart too", async () => {
+  const p = await pair(true), ask = { project: 1, mode: "checkout", requestId: ID };
+  expect(await Promise.all([p.session(ask), p.session(ask)])).toEqual([[201, 1], [201, 1]]);
+  p.restartHub();
+  expect(await p.session(ask)).toEqual([201, 1]);
+  expect(await p.session({ ...ask, project: 2 })).toEqual([409, "request-id-used"]);
+  expect((await p.session({ ...ask, project: 0, requestId: `${ID}-r` }))[0]).toBe(404);
+  p.fates.push("lost");
+  const lost = { ...ask, requestId: `${ID}-l` };
+  expect(await p.session(lost)).toEqual([502, UNSURE]);
+  expect(await p.session(lost)).toEqual([502, UNSURE]);
+  expect(p.sessions).toHaveLength(2);
+  // Without an id it is as it was: each request makes one.
+  await p.session({ project: 1, mode: "checkout" });
+  expect(p.sessions).toHaveLength(3);
 });

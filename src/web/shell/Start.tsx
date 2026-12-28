@@ -3,7 +3,7 @@ import { type ConversationView, ownWords } from "../../space/conversations/types
 import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
-import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
+import { DEVELOPER, type Permission, type ProjectView, type Turn } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
@@ -16,6 +16,7 @@ import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
 import { modelToStart, refusal } from "./ModelPill.tsx";
+import { StartSession } from "./start-session.ts";
 import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
@@ -188,7 +189,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
-  const made = useRef<{ at: string; session: number } | null>(null);
+  const [session] = useState(() => new StartSession());
   /** The first message's words are being written: its process starts now, where something there can answer. */
   const warm = () => {
     if (!online || waiting || ready.now?.canSend === false) return;
@@ -241,15 +242,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       setGoing(turn);
       // What is on the page now is what goes.
       goTo(who.agent, who.machine, project);
-      let ref: number | null = null;
-      if (project) {
-        const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
-        const at = `${who.machine ?? ""}:${project.id}`;
-        if (made.current?.at !== at) made.current = { at, session: (await createSession({ project: project.id, mode: "checkout", ...chosen }, who.machine)).session.id };
-        // On a peer the turn itself carries what was chosen since.
-        else if (!who.machine) await patchSession(made.current.session, chosen);
-        ref = made.current.session;
-      }
+      const ref = project ? await session.take(project.id, who.machine, { model: settings.model, permission: settings.permission, effort: settings.effort }, ask) : null;
       const row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref"> = { id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref };
       const r = await startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, { ...(intentId ? { intentId, timezone: browserZone() } : {}), ...(looking && !project ? { context: looking } : {}) }, ask);
       const id = begins(row, r, turn);

@@ -387,6 +387,7 @@ A cut connection says nothing about whether a message arrived: a browser sends t
 - The same id with another body is refused: `409`, `code: "request-id-used"`, with the `x-run-id` of the run that has the id. An answer that names a run always means the message was taken.
 - A refusal (`400`, a conversation that is busy) is not kept, since nothing was done: the same message is taken when it can be.
 - Ids are kept for a month in `space.db`. They outlive a restart because a deploy is one, and an answer it cut off is asked for again right after it; and a page that was ended asks again on the person's tap, days later perhaps. A run that the restart ended is answered as that run, `interrupted`, and does not start anew.
+- The session that a first message in a project begins in is made by a request of its own (`POST /api/develop/sessions`), which carries an id by the same rules: a repeat is answered with the session the first one made, as it is now, or `404` when it was removed since.
 - A request without an id works as before, and may be done twice.
 - An answer to an approval or a question may be sent again too: the same answer is `{ ok }` while the run is in memory, another one a `409`. A stop that is repeated finds nothing to stop, and says so (`stopped: false`).
 
