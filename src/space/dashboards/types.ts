@@ -26,8 +26,8 @@ export const dashboardItem: Decoder<DashboardItem> = object({ id: string, ref: s
 export const DASHBOARD_LAYOUTS = ["page", "canvas"] as const;
 export type DashboardLayout = (typeof DASHBOARD_LAYOUTS)[number];
 export const dashboardLayout: Decoder<DashboardLayout> = oneOf(DASHBOARD_LAYOUTS);
-/** `layout`: none is `page`. */
-export type DashboardView = { id: string; title: string; items: DashboardItem[]; layout?: DashboardLayout | undefined; createdAt: number; updatedAt: number };
+/** `layout`: none is `page`. `fills`: a new Space's Home, which still takes the first card of an app that arrives. */
+export type DashboardView = { id: string; title: string; items: DashboardItem[]; layout?: DashboardLayout | undefined; fills?: true | undefined; createdAt: number; updatedAt: number };
 
 /** `GET /api/dashboards`: every dashboard, and the rail's pinned entries (`app:`, `agent:`, `dashboard:`, `builtin:` refs) in order. */
 export type DashboardList = { ok: true; dashboards: DashboardView[]; rail: string[] };

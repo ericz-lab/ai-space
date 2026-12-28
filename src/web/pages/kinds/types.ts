@@ -59,6 +59,13 @@ export type MountContext = {
   previewUrl(file: string): string;
   /** A file on the pages port (current version) or, for an old version, in the preview. */
   publicUrl(file: string): string;
+  /** Changing the page by hand: only on the current version of a page of this machine whose kind is `editable`. */
+  edit?: {
+    /** Replaces the kind's file (and adds others) over `base`, the `rev` it was read with; "conflict" when the page has changed since. */
+    save(input: { base: string; apart: boolean; files: { path: string; body: Blob }[] }): Promise<{ rev: string; updatedAt: string } | "conflict">;
+    /** The current version's data, read again; null when the page is of another kind now. `show`: the view goes on with it (`previewUrl` is that version's from then on). */
+    read(show?: boolean): Promise<unknown>;
+  };
   /** The sandbox every frame of a page gets. */
   sandbox: string;
   /** Translate a key (base keys and the kind's own). */
@@ -97,6 +104,13 @@ export interface Surface {
   tipKey: string;
   /** The view pans sideways (a canvas): pins gone past its sides are hidden rather than kept at the edge. */
   pans?: boolean;
+  /** Saves what was changed by hand and not saved yet; waited for before the page is read again or left. */
+  settle?(): Promise<void>;
+  /**
+   * The page was written at `updatedAt`: "own" (from here), "shown" (the view took it in), "kept"
+   * (changes here stay on screen, and the person is asked), or "remount".
+   */
+  refresh?(updatedAt: string): Promise<"own" | "shown" | "kept" | "remount">;
   /** Kept and handed to the next mount of the same page (`previous`). */
   save?(): unknown;
   destroy(): void;
@@ -111,6 +125,10 @@ export interface WebKind {
   tag?: string;
   /** SVG path data (24×24, stroked) drawn before the tag on the home card. */
   icon?: string;
+  /** Its current version can be changed by hand in the viewer (`MountContext.edit`). */
+  editable?: true;
+  /** The file of a new, empty one, for a kind that can start from nothing (home's button, `<id>.new`). */
+  blank?(): Record<string, string>;
   /** The kind's own strings, merged into the page's dictionaries: `<id>.name` (what one is called) is required; other keys `<id>.*`, and `err.<code>` for its error codes. */
   strings: { en: Record<string, string>; zh: Record<string, string> };
   mount(ctx: MountContext): Surface;

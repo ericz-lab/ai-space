@@ -166,12 +166,12 @@ are configured; from a per-user NSIS installer on Windows (x64; Windows on Arm r
 Space service, its scheduler and the apps' processes running in the background. Server is for
 computers; a phone always connects to a Space on another machine.
 
-**At first launch** with no saved Space, the desktop app shows two entries: **Connect to Local AI
-Space** and **Connect to a Remote AI Space**. The first connects to the Space on this computer: one
-that answers is connected to, a stopped one the client manages is started, and with none the client
-installs the Server it carries behind a single progress bar, then connects. A Server that runs from
-a source checkout, or one the client cannot tell, is connected to but never installed over. The
-remote entry is the address form. Afterwards Settings › Desktop Client › This Computer's Space starts, stops,
+**At first launch** with no saved Space, the desktop app looks at this computer before it asks
+anything: a Space that answers is connected to, and a stopped one the client manages is started. With
+none, one button, **Get Started**, installs the Server the client carries behind a single progress
+bar, then connects. A Server that runs from a source checkout, or one the client cannot tell, is
+connected to but never installed over. A link below opens the address form for a Space on another
+computer. Afterwards Settings › Desktop Client › This Computer's Space starts, stops,
 restarts, updates and uninstalls the Server the client installed
 ([electron-desktop.md](electron-desktop.md#this-computers-space)). Removing the app leaves AI Space
 in place. Remote use needs no Bun, no Git and no developer tools on the client machine.

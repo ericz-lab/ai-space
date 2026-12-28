@@ -7,12 +7,12 @@ import { parseRuntimesYaml } from "../space/runtimes/config.ts";
 import { readWorkspaceEnv, workspacePaths } from "../space/workspace.ts";
 import { initDeps } from "../space/workspace-init.ts";
 import { runCli } from "./testing.ts";
-import type { Runtimes } from "../space/runtimes/discover.ts";
+import type { AgentName, Runtimes } from "../space/runtimes/discover.ts";
 
-const original = initDeps.findRuntimes;
+const original = { ...initDeps };
 const roots: string[] = [];
 afterEach(async () => {
-  initDeps.findRuntimes = original;
+  Object.assign(initDeps, original);
   await Promise.all(roots.splice(0).map((r) => rm(r, { recursive: true, force: true })));
 });
 
@@ -22,7 +22,8 @@ async function workspace(): Promise<string> {
   return join(root, "ws");
 }
 
-function found(r: Partial<Runtimes>): string[] {
+function found(r: Partial<Runtimes>, signedIn = Object.keys(r) as AgentName[]): string[] {
+  initDeps.signedIn = async () => new Set(signedIn);
   const asked: string[] = [];
   initDeps.findRuntimes = async (env) => (asked.push(env.SPACE_HOME ?? ""), { claude: null, codex: null, dsh: null, agy: null, ...r });
   return asked;
@@ -57,14 +58,31 @@ describe("init on a new workspace", () => {
     expect((await readWorkspaceEnv(workspacePaths(home))).SPACE_PACKAGE_PORT).toBe("18999");
   });
 
-  test("without Claude Code the default model is the default runtime's tier", async () => {
+  test("without Claude Code the default is what was found, and no model is named", async () => {
     const home = await workspace();
     found({ codex: "/opt/bin/codex" });
     await init(home);
     const env = await readWorkspaceEnv(workspacePaths(home));
-    expect(env).toMatchObject({ SPACE_MODEL_DEFAULT: "junior" });
+    expect(env.SPACE_MODEL_DEFAULT).toBeUndefined();
     expect(env.SPACE_CHAT_MODEL).toBeUndefined();
     expect(parseRuntimesYaml(await Bun.file(join(home, "runtimes.yaml")).text(), {}).config.default).toBe("codex");
+  });
+
+  test("the default is one that is signed in; the other is there to choose", async () => {
+    const home = await workspace();
+    found({ claude: "/opt/bin/claude", codex: "/opt/bin/codex" }, ["codex"]);
+    await init(home);
+    const { config } = parseRuntimesYaml(await Bun.file(join(home, "runtimes.yaml")).text(), {});
+    expect(config.default).toBe("codex");
+    expect(config.runtimes.map((x) => x.name)).toEqual(["claude", "codex"]);
+  });
+
+  test("none signed in yet: left open for the first that will be, and init says so", async () => {
+    const home = await workspace();
+    found({ claude: "/opt/bin/claude", codex: "/opt/bin/codex" }, []);
+    const r = await init(home);
+    expect(await Bun.file(join(home, "runtimes.yaml")).exists()).toBe(false);
+    expect(r.err).toContain("[space] runtimes: found claude, codex, none signed in yet; ai-space uses the first one you sign in to");
   });
 
   test("no CLI found: no runtimes.yaml, and init says so", async () => {

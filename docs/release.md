@@ -606,7 +606,7 @@ What has to follow this change, and is not done by it:
   unpacked tarball on Ubuntu 24.04. On each: connect to a local and a remote Space, sign in through
   an access layer, open an app tab, get an inbox notification and open it, open Quick Chat with its
   shortcut, open an `aispace://inbox` link.
-- This computer's Space, on a clean machine of each system (no Bun): Connect to Local installs the
+- This computer's Space, on a clean machine of each system (no Bun): Get Started installs the
   Server from the client, the panel opens and `space status` answers; quit the client and the Space
   still answers; on a Mac, the unpacked `runtime/bun` starts without a Gatekeeper prompt (the
   notarization note above). Then the client of the next version over it: the upgrade at launch keeps

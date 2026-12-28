@@ -1,5 +1,8 @@
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
-import { groupKeyOf } from "../agent-groups.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import { SHORTCUTS, type Shortcut } from "../../space/interface/types.ts";
+import type { Readiness } from "../../space/model/readiness.ts";
+import { type AgentGroup, groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
 import { type ProjectView, projectRow } from "../develop/develop-api.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
@@ -30,6 +33,33 @@ export function agentOn(agents: AgentInfo[], machine: string | null, agent: stri
   return [agent, usual].find((k) => there.includes(k)) ?? there[0] ?? null;
 }
 
+/** Who the list offers: those to `keep`, those in the sidebar and those a conversation was with. The rest is in All, or comes when it is needed. */
+export function offered(groups: AgentGroup[], rail: string[], talks: Pick<ConversationView, "agent" | "parentId">[], keep: string[]): AgentGroup[] {
+  const talked = new Set(talks.filter((c) => c.parentId === null).map((c) => c.agent));
+  return groups.filter((g) => keep.includes(g.key) || talked.has(g.key) || g.machines.some((m) => rail.includes(`agent:${m.id}`)));
+}
+
+// ------------------------------------------------------------------ the first conversation
+
+/** What a new Space's start proposes, in this order; each one's words are `talk.try.<name>.text`. */
+export const EXAMPLES = ["mail", "notes", "compare", "app"] as const;
+export type Example = (typeof EXAMPLES)[number];
+
+/**
+ * What stands under the box: the shortcuts, or in their place the examples, while there was no conversation yet
+ * and `plain`: the assistant answers here, in no project, and nothing is said to be missing. A line of the person's
+ * own stays. Null while it is not known whether there was a conversation, so neither gives way to the other.
+ */
+export function underBox(begun: boolean | null, plain: boolean, shortcuts: Shortcut[]): "examples" | "shortcuts" | null {
+  const own = shortcuts.length !== SHORTCUTS.length || SHORTCUTS.some((s, i) => shortcuts[i] !== s);
+  return begun || !plain || own ? "shortcuts" : begun === null ? null : "examples";
+}
+
+/** Set once this browser saw a conversation: the examples do not come back, and the start need not wait to know. */
+const BEGUN_KEY = "shell.start.begun";
+export const readBegun = (kv: () => KV | null = browserStorage): boolean => storedIn(kv).get(BEGUN_KEY) !== null;
+export const writeBegun = (kv: () => KV | null = browserStorage): void => storedIn(kv).set(BEGUN_KEY, "1");
+
 // ------------------------------------------------------------------ the project a new conversation begins in
 
 /** The person's last choice in this browser: a project and its machine, or no project. */
@@ -48,6 +78,17 @@ export function readLast(kv: () => KV | null = browserStorage): LastPlace | unde
   }
 }
 export const writeLast = (last: LastPlace, kv: () => KV | null = browserStorage): void => storedIn(kv).setJson(LAST_KEY, last);
+
+/** What is missing on a machine, as `machine:state`; "" while a message may go. */
+export const lackOf = (r: Pick<Readiness, "machine" | "state" | "canSend">): string => (r.canSend ? "" : `${r.machine}:${r.state}`);
+
+/** Whether the card about `lack` stands on the page: not once it was put away for that, nor once the person has messages sent all the same. */
+export const cardOpen = (lack: string, later: string, anyway: string): boolean => lack !== "" && lack !== later && lack !== anyway;
+
+/** What was missing when the card about it was put away (`lackOf`): it stays away for that, not for something else. */
+const LATER_KEY = "shell.start.later";
+export const readLater = (kv: () => KV | null = browserStorage): string => storedIn(kv).get(LATER_KEY) ?? "";
+export const writeLater = (lack: string, kv: () => KV | null = browserStorage): void => (lack ? storedIn(kv).set(LATER_KEY, lack) : storedIn(kv).remove(LATER_KEY));
 
 /** The start before a word is written. `settled` false: its project is still to be looked up (`settle`). */
 export type Place = { agent: string; machine: string | null; project: ProjectView | null; settled: boolean };

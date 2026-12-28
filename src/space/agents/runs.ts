@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import type { ApprovalDecision, ApprovalScope, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
 import { addMissingColumns } from "../sqlite.ts";
+import { decode } from "../decode.ts";
+import { RUN_SOURCE, type RunSource } from "./run-source.ts";
 import { NO_RUNTIME } from "./turn.ts";
 
 /**
@@ -38,6 +40,8 @@ export type RunInfo = {
   message: string;
   runtime: string;
   model: string | null;
+  /** On whose account it ran, as known when it began (run-source.ts); absent where that was not certain. */
+  source?: RunSource;
   status: RunStatus;
   error: string | null;
   startedAt: number;
@@ -74,6 +78,11 @@ export type StartRun = {
   message?: string;
   /** Who started it; default `user`. */
   trigger?: RunTrigger;
+  /**
+   * A side question's (`ChatTurn.aside`): followed and stopped by its id like any run, and otherwise nobody's:
+   * no row, no news, no conversation, and nothing it asks reaches the person: it is refused at once.
+   */
+  aside?: boolean;
 };
 
 /**
@@ -115,6 +124,8 @@ export type RunRegistryOptions = {
   /** Told when a turn starts and when it ends, e.g. for the usage service; a throw here never reaches the run. */
   onRunStart?: (run: RunInfo) => void;
   onRunEnd?: (run: RunInfo) => void;
+  /** On whose account a turn on this runtime and model runs (run-source.ts). */
+  sourceOf?: (runtime: string, model: string | null) => RunSource | undefined;
   now?: () => number;
 };
 
@@ -138,7 +149,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   finished_at INTEGER,
   last_seq    INTEGER NOT NULL DEFAULT 0,
   events      TEXT,
-  trigger     TEXT NOT NULL DEFAULT 'user'
+  trigger     TEXT NOT NULL DEFAULT 'user',
+  source      TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_runs_started ON agent_runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS agent_runs_agent ON agent_runs(agent, started_at DESC);
@@ -161,10 +173,12 @@ type Row = {
   last_seq: number;
   events: string | null;
   trigger: RunTrigger | null;
+  source: string | null;
 };
 
 type Live = {
   info: RunInfo;
+  aside: boolean;
   events: (RunEvent & { kind: string })[];
   bytes: number;
   listeners: Set<RunListener>;
@@ -187,7 +201,7 @@ export class RunRegistry {
   private readonly live = new Map<string, Live>();
   private readonly opts: typeof DEFAULTS;
   private readonly now: () => number;
-  private readonly hooks: Pick<RunRegistryOptions, "onRunStart" | "onRunEnd">;
+  private readonly hooks: Pick<RunRegistryOptions, "onRunStart" | "onRunEnd" | "sourceOf">;
   private closing = false;
   /** Each conversation's background jobs, by `agent \n session`: the runtime's last whole list. */
   private readonly jobLists = new Map<string, BackgroundJob[]>();
@@ -201,16 +215,27 @@ export class RunRegistry {
   ) {
     this.opts = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => typeof v === "number")) };
     this.now = options.now ?? Date.now;
-    this.hooks = { onRunStart: options.onRunStart, onRunEnd: options.onRunEnd };
+    this.hooks = { onRunStart: options.onRunStart, onRunEnd: options.onRunEnd, sourceOf: options.sourceOf };
     db.exec(SCHEMA);
-    addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'" });
+    addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'", source: "TEXT" });
     // A run the previous process left running died with it.
     db.query("UPDATE agent_runs SET status = 'interrupted', error = 'ai-space restarted during the turn', finished_at = COALESCE(finished_at, ?) WHERE status = 'running'").run(this.now());
   }
 
-  /** The turns running now (GET /api/space/activity, src/space/activity.ts). */
+  /** The newest turn that was answered, by runtime as the status table names its cells (`|claude`), for its boot. */
+  lastOk(): Map<string, number> {
+    const rows = this.db.query<{ runtime: string; t: number }, []>("SELECT runtime, MAX(finished_at) AS t FROM agent_runs WHERE status = 'done' AND finished_at IS NOT NULL GROUP BY runtime").all();
+    return new Map(rows.map((r) => [`|${r.runtime}`, r.t]));
+  }
+
+  /** The turns that failed, of the rows kept. */
+  failures(): { machine: string; runtime: string; at: number; error: string }[] {
+    return this.db.query<{ runtime: string; at: number; error: string }, []>("SELECT runtime, finished_at AS at, error FROM agent_runs WHERE status = 'error' AND error IS NOT NULL AND finished_at IS NOT NULL").all().map((r) => ({ machine: "", ...r }));
+  }
+
+  /** The turns running now, but for side questions, which are no conversation's (GET /api/space/activity, src/space/activity.ts). */
   running(): RunInfo[] {
-    return [...this.live.values()].filter((l) => l.info.status === "running").map((l) => l.info);
+    return [...this.live.values()].filter((l) => l.info.status === "running" && !l.aside).map((l) => l.info);
   }
 
   /** The running turns that wait on the person: an approval request or a question not yet answered. */
@@ -230,12 +255,16 @@ export class RunRegistry {
         }
       }
     }
-    const run = this.open({ agent: spec.agent, sessionId, message: spec.message ?? spec.turn.message, runtime: spec.runtime.name, model: spec.model ?? null, trigger: spec.trigger ?? "user" });
+    const run = this.open({ agent: spec.agent, sessionId, message: spec.message ?? spec.turn.message, runtime: spec.runtime.name, model: spec.model ?? null, trigger: spec.trigger ?? "user" }, spec.aside === true);
     try {
       run.handle = spec.runtime.chat(spec.turn, {
         ...this.callbacks(run, spec.onSession),
-        onWake: (handle) => this.wake(spec, run, handle),
-        onJobs: (jobs) => this.setJobs(spec.agent, run.info.sid ?? run.info.sessionId, jobs),
+        ...(run.aside
+          ? {}
+          : {
+              onWake: (handle: ChatHandle) => this.wake(spec, run, handle),
+              onJobs: (jobs: BackgroundJob[]) => this.setJobs(spec.agent, run.info.sid ?? run.info.sessionId, jobs),
+            }),
       });
     } catch (e) {
       this.finish(run, (e as Error).message);
@@ -470,20 +499,21 @@ export class RunRegistry {
   // ------------------------------------------------------------------ internals
 
   /** A new running run: in memory, in its row, its timeout armed, its start told. */
-  private open(fields: Pick<RunInfo, "agent" | "sessionId" | "message" | "runtime" | "model" | "trigger">): Live {
-    const info: RunInfo = { id: crypto.randomUUID(), ...fields, sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
+  private open(fields: Pick<RunInfo, "agent" | "sessionId" | "message" | "runtime" | "model" | "trigger">, aside = false): Live {
+    const source = fields.runtime === NO_RUNTIME ? undefined : this.hooks.sourceOf?.(fields.runtime, fields.model);
+    const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
+    const run: Live = { info, aside, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
-    this.db
-      .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger);
-    this.notify("onRunStart", info);
+    if (!aside) this.db
+      .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+      .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger, source ? JSON.stringify(source) : null);
+    if (!aside) this.notify("onRunStart", info);
     if (this.opts.timeoutMs > 0 && info.runtime !== NO_RUNTIME) {
       run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(this.opts.timeoutMs / 60_000)} min`), this.opts.timeoutMs);
     }
-    this.announce({ type: "run", run: { ...info } });
+    if (!aside) this.announce({ type: "run", run: { ...info } });
     return run;
   }
 
@@ -492,6 +522,7 @@ export class RunRegistry {
       onEvent: (line) => this.push(run, line),
       onSession: (sid) => {
         run.info.sid = sid;
+        if (run.aside) return;
         this.db.query("UPDATE agent_runs SET sid = ? WHERE id = ?").run(sid, run.info.id);
         this.changed("session", run);
         onSession?.(sid);
@@ -560,12 +591,21 @@ export class RunRegistry {
   private keep(run: Live, line: string): void {
     const ev = { seq: ++run.info.lastSeq, line, kind: kindOf(line) };
     const waited = run.asking.size > 0;
+    if (run.aside && ev.kind === "approval_request") return this.refuseAside(run, line);
     if (ev.kind === "approval_request" || ev.kind === "approval_resolved") track(run.asking, ev.kind, line);
     run.events.push(ev);
     run.bytes += line.length;
     if (run.bytes > this.opts.maxEventBytes) this.compact(run);
     for (const l of run.listeners) l.onEvent({ seq: ev.seq, line });
     if (waited !== run.asking.size > 0) this.changed("asking", run);
+  }
+
+  /** A side question may do nothing that needs a yes, and there is no place that would show what it asks. */
+  private refuseAside(run: Live, line: string): void {
+    const asked = new Map<string, string>();
+    track(asked, "approval_request", line);
+    // The adapter is still handing the request over: answered once it has.
+    for (const id of asked.keys()) queueMicrotask(() => void run.handle.respond?.(id, "deny"));
   }
 
   /** Drop text deltas an assistant message after them repeats, then the oldest events, until the buffer fits. */
@@ -600,14 +640,16 @@ export class RunRegistry {
     info.finishedAt = this.now();
     run.events = dropRepeatedDeltas(run.events);
     run.bytes = run.events.reduce((n, e) => n + e.line.length, 0);
-    this.db
+    if (!run.aside) this.db
       .query("UPDATE agent_runs SET status = ?, error = ?, finished_at = ?, last_seq = ?, sid = COALESCE(?, sid), events = ? WHERE id = ?")
       .run(info.status, info.error, info.finishedAt, info.lastSeq, info.sid, JSON.stringify(run.events.map((e) => [e.seq, e.kind === "cards" ? withoutToken(e.line) : e.line])), info.id);
     this.db.query("DELETE FROM agent_runs WHERE status != 'running' AND id NOT IN (SELECT id FROM agent_runs ORDER BY started_at DESC LIMIT ?)").run(this.opts.keepRows);
     for (const l of run.listeners) l.onEnd({ ...info });
     run.listeners.clear();
-    this.notify("onRunEnd", info);
-    this.announce({ type: "run", run: { ...info } });
+    if (!run.aside) {
+      this.notify("onRunEnd", info);
+      this.announce({ type: "run", run: { ...info } });
+    }
     run.resolveEnded();
     setTimeout(() => this.live.delete(info.id), this.opts.keepFinishedMs).unref?.();
     this.evict();
@@ -678,7 +720,7 @@ function parseEvents(text: string | null): RunEvent[] {
 }
 
 /** A run's row without `events`, which can be megabytes and only a replay reads. */
-const INFO_COLUMNS = "id, agent, session_id, sid, message, runtime, model, status, error, started_at, finished_at, last_seq, trigger";
+const INFO_COLUMNS = "id, agent, session_id, sid, message, runtime, model, status, error, started_at, finished_at, last_seq, trigger, source";
 
 function fromRow(row: InfoRow): RunInfo {
   return {
@@ -689,6 +731,7 @@ function fromRow(row: InfoRow): RunInfo {
     message: row.message,
     runtime: row.runtime,
     model: row.model,
+    ...(row.source ? { source: decode(row.source, RUN_SOURCE, "agent_runs.source") } : {}),
     status: row.status,
     error: row.error,
     startedAt: row.started_at,

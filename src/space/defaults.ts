@@ -55,11 +55,8 @@ export function parseDefaultApps(env: Record<string, string | undefined>): Defau
  * - `SPACE_PACKAGE_PORT`: the loopback gateway packaged apps open through (docs/app-packages.md),
  *   without which every catalog app answers 503. Picked once, then kept: an app's origin, and so
  *   its browser storage, is tied to it.
- * - `SPACE_MODEL_DEFAULT`, when the starting `runtimes.yaml` has no Claude Code: its built-in
- *   `sonnet` names a Claude model, so it names the default runtime's tier instead. Chat needs
- *   nothing: a bare default there applies to Claude only (docs/runtimes.md).
  */
-export function newWorkspaceEnv(env: Record<string, string | undefined>, opts: { packagePort: number; modelDefault?: string }): string {
+export function newWorkspaceEnv(env: Record<string, string | undefined>, opts: { packagePort: number }): string {
   const lines = [
     "",
     "# Written by init for this new workspace (docs/install.md#a-new-workspace).",
@@ -68,7 +65,6 @@ export function newWorkspaceEnv(env: Record<string, string | undefined>, opts: {
     "# The loopback server packaged apps open through; keep it stable, an app's browser storage belongs to its origin.",
     `SPACE_PACKAGE_PORT=${opts.packagePort}`,
   ];
-  if (opts.modelDefault) lines.push("# The model when a request names none: runtimes.yaml has no Claude Code runtime.", `SPACE_MODEL_DEFAULT=${opts.modelDefault}`);
   return lines.join("\n") + "\n";
 }
 

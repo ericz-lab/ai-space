@@ -262,6 +262,7 @@ Chat with agents:
 - `anchor.ts` (the page context a chat carries, docs/panel.md#page-context: the anchor a new conversation begins with and one message's attachment, cleaned (shape, limits, `redact`), the marked data blocks put before the message, and taken back off a restored transcript)
 - `reply-images.ts` (a picture an agent's reply names by its path on this machine, served through its conversation: picture types by absolute path only, the size cap; the route checks the agent's own output named it)
 - `runtime.ts` (a run's events as SSE)
+- `run-source.ts` (on whose account a turn runs, kept with its run: what a failure is told by)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
 - `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
 - `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
@@ -310,6 +311,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
 - `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `manager.ts` (`managerGuard`: the Space's manager and nobody else, for the routes that change what it runs on)
 - `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
@@ -551,9 +553,11 @@ Model calls for apps and agent tasks:
 - `tasks.ts` (scheduler hook for agent runs)
 - `import.ts` (an app's own history)
 - `preferences.ts` (the space's default model)
+- `unchosen.ts` (what stands in where nobody chose: a runtime that is signed in, and the runtimes.yaml of a workspace without one)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the route that adds a CLI found here to `runtimes.yaml`; the text edits are `src/space/runtimes/edit.ts`)
+- `readiness.ts` (whether a conversation gets an answer on a machine: `/api/model/readiness`, read by the start page and sent in a peer's snapshot)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
 - `space-call.ts` (the Space's own one-shot call: as the app `space`, the Space's budget checked first only when the caller asks)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
@@ -658,8 +662,8 @@ W-Pages built in (docs/pages.md), moved from the wpages app:
 - `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `zip.ts`
 - `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
 - `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
-- `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`)
-- `kinds/` (one folder per kind: page, design, slides, docs, sheets, data, whiteboard, design-system, motion: checks, view data, public page)
+- `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`), `import-boards.ts` (`space pages import whiteboard`)
+- `kinds/` (one folder per kind: page, design, slides, docs, sheets, data, whiteboard, design-system, motion: checks, view data, public page; the whiteboard also has `edit.ts`, the edits a hand makes, and `from-app.ts`, a board of the Whiteboard app)
 - `testing.ts` (helpers for the tests, the kinds' included: a store in memory).
 
 ### src/space/panel/
@@ -767,6 +771,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
+- `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
 - `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
@@ -777,8 +782,11 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `config.ts` (`runtimes.yaml` and the `.env` fallback)
 - `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here or for the built-in model gateway; each result parsed before it is written)
 - `registry.ts` (by name, `runtime/model` resolution and four capability tiers: basic/基础 = Haiku/Luna/DeepSeek Flash/Gemini 4 Hydrogen, junior/初级 = Sonnet/Terra/DeepSeek Flash/Gemini 4 Carbon, intermediate/中级 = Opus/Sol/DeepSeek Flash/Gemini 4 Neon High, advanced/高级 = Fable/Astra/DeepSeek V4 Pro/Gemini 4 Neon XHigh)
+- `install.ts` (installing Claude Code and Codex from the page with the vendors' own installers, `/api/model/install`)
+- `cli-run.ts` (what signing in and installing share: the person's environment, the vendors' hosts, last words without secrets)
+- `login.ts` (signing in to Claude Code and Codex from the page: their own commands run and followed, `/api/model/login`)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
-- `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use); `fixtures/` (recorded runtime lines).
+- `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use), `testing-long.ts` (a long turn for them); `fixtures/` (recorded runtime lines).
 
 Design notes in `docs/runtimes.md`.
 
@@ -1083,6 +1091,8 @@ The web UI, bundled by Bun's HTML import:
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
+- `CliInstall.tsx` (installing an agent CLI, in the same places), `cli-follow.ts` (following a sign-in or an install to its end)
+- `CliSignIn.tsx` (signing in to an agent CLI: the start page's card and Settings → Models)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Model gateway; the tier pickers that page uses)
 - `GatewaySettings.tsx` (Settings → Model gateway: the built-in model gateway's providers, keys, models and test, then its groups, Claude Code on it and prices) with `GatewayMedia.tsx` (its speech and picture lines: the providers in order for ASR and TTS, a test picture), `Fold.tsx` (one settings line that opens in place) and `VendorMark.tsx` (a vendor's own mark by gateway preset, a globe for any other address; path data from Lobe Icons, MIT)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
@@ -1102,7 +1112,7 @@ The web UI, bundled by Bun's HTML import:
 - `request-id.ts` (`requestId`, the UUID that names one submission, also where `crypto.randomUUID` is missing: plain http; the chat widget's bundle shares it)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
-- `motion.ts` (`reducedMotion()`, the system's reduced-motion setting, and `scrollBehavior()` for a scroll the panel starts)
+- `motion.ts` (`reducedMotion()`, the system's reduced-motion setting, and `scrollBehavior()` for a scroll the panel starts), `offline-last.ts` (machines that do not answer, last in a list: pure)
 - `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
 - `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `shell/`, dashboards (docs/dashboards.md): `Dashboard.tsx` (the page and its Edit mode), `BoardCard.tsx` (one card of each kind), `BoardAdd.tsx` (the list to add from), `ShowCard.tsx` (a card in a conversation, with Pin), `ComponentFrame.tsx` (a component's frame and its messages), `board-data.ts` (the news stream, the lists and the component states every card shares), `board-rules.ts` (the order, framing, the draft that saves itself), `board.css`, `strings/board.ts`
@@ -1141,9 +1151,9 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `AppBar.tsx` (an app's own controls in the bar over it), `AppFrame.tsx` (an installed package's frame: opening, renewal, what it says when it cannot), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them), `ShellPet.tsx` (the desk pet where the page has free floor)
-- `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `app-front.ts` (what an app beside a conversation shows, the words it brought, and its answers told back), `EarlierChats.tsx` (what was asked in an app's own chat, to read, under the start beside the app), `WindowTop.tsx` (in the desktop client, the Space's name, Back and Forward level with the window's buttons) with `client-window.ts` (what the client says of its window) and `client-frames.ts` (the apps on another site whose frames it signs in), `ClientPlace.tsx` (the place of the desktop client's own settings in Settings) with `client-settings.ts` (their names, and where the client's view goes), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `StartPlace.tsx` with `start-rules.ts` (under its box: the project, a new one or another folder, and the machine), `ModelPill.tsx` (beside send: the model that answers by its name, and its effort), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus, a search and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
+- `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `app-front.ts` (what an app beside a conversation shows, the words it brought, and its answers told back), `TurnFailure.tsx` and `failure-words.ts` (how a turn that failed is told: the cause, the one thing that helps, the original folded), `EarlierChats.tsx` (what was asked in an app's own chat, to read, under the start beside the app), `WindowTop.tsx` (in the desktop client, the Space's name, Back and Forward level with the window's buttons) with `client-window.ts` (what the client says of its window) and `client-frames.ts` (the apps on another site whose frames it signs in), `ClientPlace.tsx` (the place of the desktop client's own settings in Settings) with `client-settings.ts` (their names, and where the client's view goes), `StartSetup.tsx` (the card on the start while nothing on its machine can answer) with `readiness.ts` (what the machine says of it, and the rows), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `StartPlace.tsx` with `start-rules.ts` (under its box: the project, a new one or another folder, and the machine), `ModelPill.tsx` (beside send: the model that answers by its name, and its effort), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus, a search and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
-- `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work)
+- `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work), `talk-follow.ts` (where the reader is: follow the newest words, or stay on what is read)
 - `Dashboard.tsx` (a dashboard and its editing), `BoardCard.tsx` (one card), `BoardAdd.tsx` (the Add list), `ShowCard.tsx` (a `[[show …]]` card in a conversation), `ComponentFrame.tsx` (a component's sandboxed frame), `BoardPage.tsx` (the cards on a page of fixed width that scrolls down) with `page-rules.ts` (its columns, and a canvas brought into them: pure), `BoardCanvas.tsx` (the cards on a canvas: pan, zoom) with `canvas-rules.ts` (its geometry: pure), `BoardCards.tsx` (what both share: the cards where they stand, moved, resized and removed), `BoardList.tsx` (the cards in one column where there is no room for columns), `follow.ts` (one pointer until it is let go), `board-data.ts` (reads, saves, the news), `board-rules.ts` (the order and a draft: pure)
 - `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)
 - `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)

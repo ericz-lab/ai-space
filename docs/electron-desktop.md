@@ -526,21 +526,65 @@ finds their Spaces here:
 - **Unreadable file**: it is set aside as `connections.unreadable.json`.
 - **Settings**: the client's own settings (Settings › Desktop Client) are `desktop-settings.json` beside it.
 
-With no saved Space the window offers two ways in:
+With a Space saved, the client opens the default one and none of the following happens. With none
+saved it looks at this computer's Space ([below](#this-computers-space)) before it asks anything: the
+unit, through `space service info --json`, and the port it names (for the client's own Server that port
+alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/.env` or
+`~/.ai-space/.env`, then 8700), where `GET /api/space` must say
+`product: "ai-space"`. While it looks, connects, starts or installs, the page says so
+(`src/shared/welcome.ts` has what each state shows).
 
-- **Connect to Local AI Space.** The client looks at this computer's Space
-  ([below](#this-computers-space)): the unit, through `space service info --json`, and the port it
-  names (else `SPACE_PORT` from `$SPACE_HOME/.env` or `~/.ai-space/.env`, then 8700), where
-  `GET /api/space` must say `product: "ai-space"`. The welcome screen looks once when it shows, only
-  to say under the entry whether one is there; a click looks again and then:
-  - a Space answers: it is saved as the default and shown;
-  - the client's own Server (`managed`) is stopped: `space service start`, then the same;
-  - a Server from a source checkout (`source`) or one the client cannot tell (`unknown`): nothing
-    is installed; the screen says why and names the unit's directory;
-  - nothing here (`none`): the client installs the Server it carries behind one progress bar
-    ([First launch](#first-launch)), then saves it as "This Mac" (on a Mac) or "This Computer".
-- **Connect to a Remote AI Space.** The address is checked before it is saved. It must be an
-  ai-space, or a Space behind an access layer's sign-in.
+| On this computer | At the start of a client that has no Space yet |
+| --- | --- |
+| A Space answers, whoever manages it | It is saved as the default, "This Mac" (on a Mac) or "This Computer", and shown |
+| The client's own Server (`managed`), stopped | It is started (`space service start`), then the same |
+| The client's own Server, running but not answering | It is waited for (30 s), as it may be starting up, then the same; else the page says so and has **Restart** |
+| Nothing (`none`) | The welcome page, with one button: **Get Started** installs the Server the client carries behind one progress bar ([First launch](#first-launch)), then the same |
+| Nothing, and this copy carries no usable Server | The page says so; its button opens the form for another computer's Space |
+| A stopped Server from a source checkout (`source`), or one the client cannot tell (`unknown`) | Nothing is installed or started; the page says why, names the unit's directory, and has **Check Again** (looks, connects or starts, never installs) |
+
+- **A Space on another computer.** Every page has the link "Already using AI Space on another computer?
+  Connect to it", also while the client looks, starts or installs, and after a failure. The address is checked before it is
+  saved. It must be an ai-space, or a Space behind an access layer's sign-in. Once one is saved, or while
+  its form is open, a look, start or install of this computer's Space that ends does not open over it:
+  the Space here is then ready behind the page's button.
+- **A failure** (the installer, or the Server's start) keeps the page, with Try Again and, under Show
+  Details, the installer's code and last lines.
+- **After the last connection is removed** the client looks at this computer, and does nothing by
+  itself: the Space just removed would come back at once otherwise. The page's button opens it (or
+  starts it, or installs one), and says which of these it will do. The client
+  keeps this (`features["first-launch"].removed` of its settings): its next starts look and wait for
+  the button too, until a Space is saved again, whichever it is. A Space saved, or saved and removed,
+  while the start's look is still under way ends it the same way (`FirstLaunch.changed` in
+  `src/main/first-launch.ts`).
+
+A development run (`bun run electron:dev`) with nothing saved does the same with the Space on this
+computer; `--local-ports=1` keeps it away from it.
+
+### When the saved Space does not answer
+
+A Space that cannot be reached has a card over its page, or a line over a page that is still open:
+
+- **This computer's own Server, managed by the client, and stopped** (`ownDown` in
+  `src/shared/local-space.ts`): "AI Space is not running", with **Start**
+  (`space service start`, as in Settings); the network's error is behind Show Details. While it starts,
+  or while the client installs its newer version, the card says so; a start that failed, or after
+  which nothing answered in 30 s, says why. Once the Space answers its page loads by itself.
+- **The same Server, whose unit runs but which does not answer**: "AI Space is not answering", with
+  **Restart** and Try Again (it may still be starting up). A start would change nothing: the service
+  manager leaves a running unit alone.
+- **A Space on this computer the client does not manage**, or cannot tell from a tunnel to another
+  one's: the error, the `space start` command, and Try Again.
+- **A Space elsewhere**: the error and Try Again.
+
+An address on this computer does not say whose Space it is: a tunnel may use the Server's port while the
+Server is stopped, and Start would then open this computer's Space in place of the other one. So a saved
+Space is the client's own Server only once a look saw the unit run and answer at `127.0.0.1` with its port
+(`seenOwn`; kept as `features["local-space"].own` of the client's settings), and no longer once something
+answers there while the unit does not run. One saved as `localhost` never counts.
+
+The client looks at this computer again when such a Space goes out of reach, so a Server stopped a
+moment ago is known to be stopped.
 
 ## This computer's Space
 
@@ -584,7 +628,7 @@ never `none`.
 
 ### First launch
 
-Connect to Local AI Space ([above](#connections-and-the-first-launch)) on a `none` computer:
+Get Started ([above](#connections-and-the-first-launch)) on a `none` computer:
 
 1. `payload.json` is read and the archive's SHA-256 checked against it; a copy without a usable
    payload installs nothing.
@@ -595,7 +639,13 @@ Connect to Local AI Space ([above](#connections-and-the-first-launch)) on a `non
    since a GUI app's is bare. The temporary folder is removed afterwards.
 3. The client waits for the Space to answer (30 s, one look a second), then saves it as "This Mac"
    or "This Computer" and shows it. An installer that failed, or a Space that did not answer, leaves
-   the last lines of the installer's output on the screen.
+   the last lines of the installer's output behind Show Details.
+
+What changes this computer's Space (install, start, stop, restart, upgrade, uninstall) runs one after
+the other: at a launch the first launch may start a stopped Server that the upgrade below is about to
+replace, and then waits for it and finds it running. A Server that answers already is not started again.
+A `space` command that does not end is given up on: after 90 s for a start, after 7 minutes for a stop, a
+restart or an uninstall, which let the Server finish its work first (up to 360 s).
 
 ### The install progress bar
 
@@ -646,8 +696,9 @@ of the same commit ([release.md](release.md#upgrading)).
 
 ### Settings › This Computer's Space
 
-- Status (running, stopped, not installed), version, install location, workspace and port.
-- Start, Stop, Restart (`space service start|stop|restart` of the managed release); Open Logs opens
+- Status (running, not answering, stopped, not installed), version, install location, workspace and port.
+- Start, Stop, Restart (`space service start|stop|restart` of the managed release; a start after
+  which nothing answers in 30 s is an error); Open Logs opens
   the log file (macOS, Windows), or on Linux copies the `journalctl` command.
 - Updates: up to date, the version ready to install, why it waited, or the failure; Update Now.
 - Uninstall…, behind a confirmation that says the workspace with its apps, data and settings stays:
@@ -657,7 +708,7 @@ of the same commit ([release.md](release.md#upgrading)).
   (for a source checkout: `space service start`, `git pull` and `deploy/install.sh` there).
 - `none` with a payload: Install, which does what the first launch does.
 
-The tray has a status line, "This computer's Space: running", "stopped" or "updating…", and "Start
+The tray has a status line, "This computer's Space: running", "not answering", "stopped" or "updating…", and "Start
 This Computer's Space" while the client's own Server is stopped.
 
 ### Size and signing
@@ -1914,9 +1965,12 @@ self-test, which checks that it gets the keyboard, and the floating ball in its 
 - **This computer's Space** (`src/main/local-space.test.ts`, `first-launch.test.ts`) runs against
   stub payloads and stub `space` commands, never this computer's installed release. The
   screenshots use `dev/stub-payload.ts`, whose `runtime/bun` answers `space service info --json`
-  from a file and whose `install.sh` prints the first step's line and waits: the driven flow
-  `first-launch-install` and This Computer's Space section's states (`settings-local-space-*`), in light and dark. Nothing in it
-  installs anything.
+  from a file and whose `install.sh` prints the first step's line and waits, and a stub installed
+  release: the first launch's states (`first-launch-*`), the saved Space of this computer stopped,
+  starting, failed and started (`own-down-*`; the flows are `src/main/drive/first-launch.ts`), and This
+  Computer's Space section's states (`settings-local-space-*`), in light and dark. The flow
+  `first-launch-removed` checks in the window that a removed Space stays away until a click. Nothing in
+  it installs or starts anything, and every run names its ports (`--local-ports`), so it never asks 8700.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen

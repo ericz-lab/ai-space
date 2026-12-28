@@ -107,7 +107,8 @@ export type UpgradeResult =
   | { result: "upgraded"; url: string }
   | { result: "failed"; outcome: Exclude<InstallOutcome, { ok: true }> };
 
-export type ActionResult = { ok: true; state: LocalState } | { ok: false; error: string; tail?: string[] };
+/** `silent`: the command ended well, but no Space answered in time. */
+export type ActionResult = { ok: true; state: LocalState } | { ok: false; error: string; tail?: string[]; silent?: true };
 
 /** `GET <url>` with a 2-second limit. */
 export async function probe(url: string): Promise<{ status: number; body: string }> {
@@ -115,7 +116,14 @@ export async function probe(url: string): Promise<{ status: number; body: string
   return { status: r.status, body: await r.text() };
 }
 
-/** Runs a program with node's child_process: no shell, its output split into lines. */
+/**
+ * How long a `space` verb gets. A stop drains the Server's work first, up to 360 s (deploy/ai-space.service
+ * `TimeoutStopSec`), and a restart cut off between its stop and its start would leave the Server down.
+ */
+const START_LIMIT_MS = 90_000;
+const STOP_LIMIT_MS = 7 * 60_000;
+
+/** Runs a program with node's child_process: no shell, its output split into lines. Past `timeoutMs` it is ended and not waited for: what it started may hold its pipes open. */
 export const execProgram: Exec = (argv, o) =>
   new Promise((resolve) => {
     const [cmd, ...args] = argv;
@@ -128,7 +136,13 @@ export const execProgram: Exec = (argv, o) =>
     } catch (e) {
       return resolve({ code: -1, stdout: "", stderr: (e as Error).message });
     }
-    const timer = o.timeoutMs ? setTimeout(() => child.kill(), o.timeoutMs) : undefined;
+    const timer = o.timeoutMs
+      ? setTimeout(() => {
+          child.kill();
+          setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+          resolve({ code: -1, stdout, stderr: `${stderr}\nno end after ${Math.round(o.timeoutMs! / 1000)} s` });
+        }, o.timeoutMs)
+      : undefined;
     // Each pipe keeps its own unfinished line, so a line half written on one is never joined to
     // what the other sends meanwhile. Between the two, lines come in the order they arrive: two pipes
     // have no common order, and arrival is the nearest to the order they were written in.
@@ -171,7 +185,15 @@ export class LocalSpace {
   private checked?: { key: string; result: Promise<PayloadCheck> };
   /** The answer of the payload's own `space`, by the payload's SHA-256: asking it again unpacks the whole archive. */
   private payloadSaid?: { sha256: string; info: Promise<ServiceInfo | undefined>; done: boolean };
+  /** What changes this computer's Space goes one after the other: at a launch the first launch may start a stopped Server while the upgrade installs over it. */
+  private turn: Promise<unknown> = Promise.resolve();
   constructor(private readonly o: LocalSpaceOptions) {}
+
+  private alone<T>(fn: () => Promise<T>): Promise<T> {
+    const done = this.turn.then(fn);
+    this.turn = done.catch(() => {});
+    return done;
+  }
 
   private get exec(): Exec {
     return this.o.exec ?? execProgram;
@@ -289,6 +311,8 @@ export class LocalSpace {
 
   private async ports(info?: ServiceInfo): Promise<number[]> {
     if (this.o.ports) return this.o.ports;
+    // The client's own Server is on its unit's port alone: another one answering on the standard port says nothing of it.
+    if (info && classifyLocal(info, false, true) === "managed") return [info.port];
     if (info) return [...new Set([info.port, STANDARD_PORT])];
     const env = await readFile(workspaceEnvFile(this.o.home, this.o.env.SPACE_HOME), "utf8").catch(() => undefined);
     return candidatePorts(env);
@@ -376,7 +400,11 @@ export class LocalSpace {
    * Installs the payload on a computer with no Space: looked at first, and refused for anything but
    * `none` (a stopped Server from source must never get a release's unit written over it).
    */
-  async install(hooks: InstallHooks = {}): Promise<InstallOutcome> {
+  install(hooks: InstallHooks = {}): Promise<InstallOutcome> {
+    return this.alone(() => this.installNow(hooks));
+  }
+
+  private async installNow(hooks: InstallHooks): Promise<InstallOutcome> {
     const st = await this.inspect();
     if (st.url) return { ok: true, url: st.url };
     if (st.kind !== "none") return { ok: false, reason: "failed", tail: [`not installed: this computer's Space is ${st.kind} (${st.info?.root ?? "no unit"})`] };
@@ -391,7 +419,11 @@ export class LocalSpace {
    * as `space upgrade` did. Only for `managed` with `update`; never a downgrade. Idle is the
    * caller's to check (`activity`).
    */
-  async upgrade(hooks: InstallHooks = {}): Promise<InstallOutcome> {
+  upgrade(hooks: InstallHooks = {}): Promise<InstallOutcome> {
+    return this.alone(() => this.upgradeNow(hooks));
+  }
+
+  private async upgradeNow(hooks: InstallHooks): Promise<InstallOutcome> {
     const st = await this.inspect();
     if (st.kind !== "managed" || !st.update || !st.info?.prefix) return { ok: false, reason: "failed", tail: [`no upgrade: this computer's Space is ${st.kind}${st.kind === "managed" ? `, ${st.version} against ${st.payload?.version ?? "no payload"}` : ""}`] };
     const info = st.info;
@@ -402,23 +434,28 @@ export class LocalSpace {
    * The launch-time upgrade: a managed Server older than the payload is upgraded when it is idle;
    * busy, or when its activity cannot be read, the upgrade waits ("Update now" in Settings).
    */
-  async upgradeIfIdle(hooks: InstallHooks = {}): Promise<UpgradeResult> {
+  upgradeIfIdle(hooks: InstallHooks = {}): Promise<UpgradeResult> {
+    return this.alone(() => this.upgradeIfIdleNow(hooks));
+  }
+
+  private async upgradeIfIdleNow(hooks: InstallHooks): Promise<UpgradeResult> {
     const st = await this.inspect();
     if (st.kind !== "managed" || !st.update) return { result: "current" };
     if (st.url) {
       const act = await this.activity(st);
       if (!act || act.busy) return { result: "deferred", items: act?.items ?? [] };
     }
-    const out = await this.upgrade(hooks);
+    const out = await this.upgradeNow(hooks);
     return out.ok ? { result: "upgraded", url: out.url } : { result: "failed", outcome: out };
   }
 
   /** A `space` verb of the managed release (`service start`, `uninstall --yes`, ...). */
-  private async managed(args: string[], after?: (st: LocalState) => Promise<void>): Promise<ActionResult> {
+  private async managed(args: string[], after?: (st: LocalState) => Promise<void>, enough?: (st: LocalState) => boolean): Promise<ActionResult> {
     const st = await this.inspect();
     if (st.kind !== "managed" || !st.info?.prefix) return { ok: false, error: `this computer's Space is ${st.kind}: the client does not manage it` };
+    if (enough?.(st)) return { ok: true, state: st };
     const current = join(st.info.prefix, "current");
-    const r = await this.exec(this.space(current, args), { cwd: current, env: this.childEnv({ SPACE_HOME: st.info.workspace }) });
+    const r = await this.exec(this.space(current, args), { cwd: current, env: this.childEnv({ SPACE_HOME: st.info.workspace }), timeoutMs: args[1] === "start" ? START_LIMIT_MS : STOP_LIMIT_MS });
     if (r.code !== 0) {
       const tail = outputTail(`${r.stdout}\n${r.stderr}`.split(/\r?\n/), 8);
       return { ok: false, error: tail.at(-1) ?? `space ${args.join(" ")} exited ${r.code}`, tail };
@@ -435,21 +472,30 @@ export class LocalSpace {
     }, this.clock);
   }
 
+  /** Started, and answering: a service that was told to start and does not answer in time is a failure (`silent`). */
+  private async up(verb: "start" | "restart", enough?: (st: LocalState) => boolean): Promise<ActionResult> {
+    const r = await this.managed(["service", verb, "--json"], (st) => this.waitFor(st, true), enough);
+    if (!r.ok || r.state.url) return r;
+    const error = `space service ${verb} ended well, but nothing answers on port ${r.state.info?.port ?? STANDARD_PORT}`;
+    return { ok: false, error, tail: [error, ...(r.state.info?.logs ? [`log: ${r.state.info.logs}`] : [])], silent: true };
+  }
+
+  /** One that answers already is left as it is. */
   start(): Promise<ActionResult> {
-    return this.managed(["service", "start", "--json"], (st) => this.waitFor(st, true));
+    return this.alone(() => this.up("start", (st) => !!st.url));
   }
 
   stop(): Promise<ActionResult> {
-    return this.managed(["service", "stop", "--json"], (st) => this.waitFor(st, false));
+    return this.alone(() => this.managed(["service", "stop", "--json"], (st) => this.waitFor(st, false)));
   }
 
   restart(): Promise<ActionResult> {
-    return this.managed(["service", "restart", "--json"], (st) => this.waitFor(st, true));
+    return this.alone(() => this.up("restart"));
   }
 
   /** Removes the managed Server (its service, the apps' services, the command and the program); the workspace stays. */
   uninstall(): Promise<ActionResult> {
-    return this.managed(["uninstall", "--yes", "--json"]);
+    return this.alone(() => this.managed(["uninstall", "--yes", "--json"]));
   }
 
   /** Where the Server's log is: a file (macOS, Windows) or the journal's command (Linux). */
@@ -480,13 +526,17 @@ export class LocalSpace {
   }
 }
 
+/** The unit runs, but nothing answers. */
+export const isSilent = (st: LocalState): boolean => st.info?.running === true && !st.url;
+
 /** What the window and the tray show of one look, with the update and action the feature tracks. */
-export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string } = {}): LocalSpaceView {
+export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string; failed?: LocalSpaceView["action"]; own?: readonly string[] } = {}): LocalSpaceView {
   const info = st.info;
   const update: LocalUpdate = o.update && o.update.state !== "current" ? o.update : st.update && st.payload ? { state: "available", version: st.payload.version } : { state: "current" };
   return {
     kind: st.kind,
     running: !!st.url,
+    ...(st.kind === "managed" && isSilent(st) ? { silent: true } : {}),
     ...(st.version ? { version: st.version } : {}),
     ...(info?.prefix ? { location: info.prefix } : info?.root ? { location: info.root } : {}),
     ...(info?.installed || st.kind === "foreign" ? { workspace: info?.workspace } : {}),
@@ -496,6 +546,7 @@ export function localView(st: LocalState, o: { update?: LocalUpdate; action?: Lo
     // A Server that is no longer older than the payload has nothing to update.
     update: st.kind === "managed" && (st.update || update.state === "updating" || update.state === "failed") ? update : { state: "current" },
     ...(o.action ? { action: o.action } : {}),
-    ...(o.error ? { error: o.error } : {}),
+    ...(o.own?.length ? { own: o.own } : {}),
+    ...(o.error ? { error: o.error, ...(o.failed ? { failed: o.failed } : {}) } : {}),
   };
 }

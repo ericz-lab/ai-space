@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { GATEWAY_PREFIX, createGatewayRoutes, gatewayBase } from "./api.ts";
 import { IMAGE_TIER_IGNORED, parseGatewayYaml, setGatewayTiersText } from "./config.ts";
 import { PriceBook, PRICES_FILE } from "../prices/index.ts";
+import { classifyFailure } from "../model/failure.ts";
 import { ModelGateway } from "./service.ts";
 import { GatewayTokens } from "./tokens.ts";
 import { TraceStore } from "./trace.ts";
@@ -318,6 +319,109 @@ describe("failover", () => {
     const r = await post("/v1/messages", { model: "a/x", messages: [] });
     expect(r.status).toBe(402);
     expect(gateway.traces.get(grant.run)).toMatchObject({ tried: ["a/x"], error: "API 402: insufficient balance" });
+  });
+
+  test("a refused key marks its provider until it takes a request or the key changes", async () => {
+    let good = false;
+    const a = vendor(() => (good ? json(message("a")) : json({ error: { type: "authentication_error", message: "invalid x-api-key" } }, 401)));
+    started.push(a);
+    const yaml = `providers:\n  a: { messages: '${a.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const said = () => ({ refused: typeof gateway.view().providers[0]!.refused, chat: gateway.link.chatModels() });
+    expect(said()).toEqual({ refused: "undefined", chat: [{ id: "a/x", vendor: "a" }] });
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    // Not a rest: it does not end by itself, and nothing else of the provider's state changes.
+    expect(said()).toEqual({ refused: "string", chat: [{ id: "a/x", vendor: "a", refused: true }] });
+    expect(gateway.view().providers[0]!.resting).toBeUndefined();
+    // The same key read again changes nothing; another one starts clean.
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-one" }).config });
+    expect(said().refused).toBe("string");
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    expect(said().refused).toBe("undefined");
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(said().refused).toBe("string");
+    good = true;
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(said().refused).toBe("undefined");
+  });
+
+  test("Claude Code is told of a refused key as an error it does not repeat; anyone else gets the provider's 401", async () => {
+    const a = vendor(() => json({ error: { type: "authentication_error", message: "invalid x-api-key" } }, 401));
+    started.push(a);
+    const { post } = serve(`providers:\n  a: { messages: '${a.url}' }\n`);
+    const plain = await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(plain.status).toBe(401);
+    const cli = await post("/v1/messages", { model: "a/x", messages: [] }, { "user-agent": "claude-cli/2.1.99 (external, cli)" });
+    expect(cli.status).toBe(400);
+    const said = ((await cli.json()) as { error: { message: string } }).error.message;
+    expect(said).toBe("a/x: the provider refused its key (API 401: invalid API key)");
+    expect(classifyFailure(`API Error: 400 ${said}`)).toEqual({ kind: "auth" });
+  });
+
+  test("Claude Code does not repeat a used-up balance or allowance; a short rate limit stays a 429 it waits out", async () => {
+    let message = "You have reached your usage limit for this week, it resets in 3 hours";
+    const a = vendor(() => json({ error: { type: "rate_limit_error", message } }, 429));
+    started.push(a);
+    const { post } = serve(`providers:\n  a: { messages: '${a.url}' }\n`);
+    const cli = () => post("/v1/messages", { model: "a/x", messages: [] }, { "user-agent": "claude-cli/2.1.99 (external, cli)" });
+    const no = await cli();
+    expect(no.status).toBe(400);
+    expect(classifyFailure(((await no.json()) as { error: { message: string } }).error.message).kind).toBe("quota");
+    message = "Rate limit reached: 60 requests per minute";
+    expect((await cli()).status).toBe(429);
+    // Money does not come back by asking again; Alibaba's tokens per minute do.
+    message = "余额不足或无可用资源包,请充值。";
+    const broke = await cli();
+    expect(broke.status).toBe(400);
+    expect(classifyFailure(((await broke.json()) as { error: { message: string } }).error.message).kind).toBe("credit");
+    message = "Allocated quota exceeded, please increase your quota limit.";
+    expect((await cli()).status).toBe(429);
+    message = "usage limit reached, resets in 60s";
+    expect((await cli()).status).toBe(429);
+  });
+
+  test("a refusal is of one address and one key: the other address keeps answering, and a late answer to the old key says nothing", async () => {
+    let answer = () => json({ error: { message: "invalid x-api-key" } }, 401);
+    const chat = vendor(() => answer()), rest = vendor(() => json({ error: { message: "no such key" } }, 401));
+    started.push(chat, rest);
+    const yaml = `providers:\n  a: { messages: '${chat.url}', openai: '${rest.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const at = () => gateway.view().providers[0]!.refusedAt;
+    gateway.keySaid("a", "refused", "openai", "sk-one");
+    expect(at()).toEqual(["openai"]);
+    // Conversations use the other address: its models stay.
+    expect(gateway.link.chatModels()).toEqual([{ id: "a/x", vendor: "a" }]);
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(at()?.toSorted()).toEqual(["messages", "openai"]);
+    expect(gateway.link.chatModels()).toEqual([{ id: "a/x", vendor: "a", refused: true }]);
+    // Out of credit, or asked too often: the key was taken.
+    for (const status of [402, 429]) {
+      gateway.keySaid("a", "refused", "messages", "sk-one");
+      answer = () => json({ error: { message: "no" } }, status);
+      await post("/v1/messages", { model: "a/x", messages: [] });
+      expect(at()).toEqual(["openai"]);
+    }
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    gateway.keySaid("a", "refused", "messages", "sk-one");
+    expect(at()).toBeUndefined();
+    gateway.keySaid("a", "refused", "messages", "sk-two");
+    gateway.keySaid("a", "taken", "messages", "sk-one");
+    expect(at()).toEqual(["messages"]);
+  });
+
+  test("the key is replaced while a request with the old one is on its way", async () => {
+    let arrived = () => {}, go = () => {};
+    const here = new Promise<void>((r) => (arrived = r)), held = new Promise<void>((r) => (go = r));
+    const a = vendor(async () => (arrived(), await held, json({ error: { message: "invalid x-api-key" } }, 401)));
+    started.push(a);
+    const yaml = `providers:\n  a: { messages: '${a.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const late = post("/v1/messages", { model: "a/x", messages: [] });
+    await here;
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    go();
+    expect((await late).status).toBe(401);
+    expect(gateway.view().providers[0]!.refused).toBeUndefined();
   });
 
   test("a run keeps the member that first answered; a request with its thinking blocks goes to no other", async () => {

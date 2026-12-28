@@ -48,16 +48,16 @@ export type TabView = {
 
 export type FirstLaunchView =
   | { phase: "looking" }
-  /** `local`: who has this computer's Space (core's `classifyLocal`); `bundled`: this copy carries a Server it can install. */
-  | { phase: "choose"; found: boolean; local?: LocalKind; bundled?: boolean }
-  | { phase: "connecting" }
+  /** `local`: who has this computer's Space (core's `classifyLocal`); `bundled`: this copy carries a Server it can install; `detail`: the unit's directory; `silent`: the client's own Server runs and does not answer. */
+  | { phase: "choose"; found: boolean; local?: LocalKind; silent?: boolean; bundled?: boolean; detail?: string }
+  /** `starting`: the managed Server was stopped and is started first. */
+  | { phase: "connecting"; starting?: boolean }
   | { phase: "installing"; progress: number; starting: boolean; stage?: InstallStage }
   /**
    * `payload`: no usable Server in this copy; `failed`: the installer's exit code; `silent`: installed, not answering;
-   * `source` / `unknown`: a Server here the client does not manage and will not install over (`detail`: its directory);
-   * `start`: the managed Server did not start.
+   * `start`: the managed Server did not start; `hangs`: it runs, but did not answer in time.
    */
-  | { phase: "failed"; reason: "payload" | "failed" | "silent" | "source" | "unknown" | "start"; code?: number; tail: string[]; detail?: string };
+  | { phase: "failed"; reason: "payload" | "failed" | "silent" | "start" | "hangs"; code?: number; tail: string[] };
 
 /**
  * The window as the bar draws around it: full screen (macOS hides the traffic lights, so the bar

@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { bearer, isOperator, tokenEquals } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { addGatewayRuntimeText } from "../runtimes/edit.ts";
 import { editEnvFile, removeEnvText, setEnvText } from "../env-file.ts";
@@ -15,13 +15,13 @@ import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, G
 import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
-import { VENDORS, customList, fetchModelList, presetList, redact, testProvider } from "./vendors.ts";
+import { VENDORS, customList, fetchModelList, presetList, redact, testProvider, testVerdict, type TestResult } from "./vendors.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
  * Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway configured from
  * the browser. Every route is the operator's (the owner's session, a device credential or the
- * operator token) and refuses an app's or a consumer's credential whatever `SPACE_AUTH` is.
+ * operator token) and refuses every other credential whatever `SPACE_AUTH` is (auth/manager.ts).
  * `gateway.yaml` stays the source of truth: each change edits its text (edit.ts), then the running
  * gateway reads it again, so the next call uses it without a restart.
  *
@@ -51,9 +51,8 @@ export type GatewaySettingsOptions = {
   envFile: string;
   /** The running environment: keys written here apply at once. */
   env: Record<string, string | undefined>;
-  token: string;
-  /** An app's token or an external consumer's key: refused here in every mode. */
-  isAppCredential: (token: string) => Promise<boolean>;
+  /** The Space's manager only, in every mode (auth/manager.ts). */
+  manager: ManagerGuard;
   /** Claude Code on this machine (its absolute path), for the runtime offer. */
   claude: () => string | undefined;
   /** Why the built-in gateway cannot exist on this space (ai-space does not listen on loopback); undefined when it can. */
@@ -79,15 +78,6 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   const runtimesFile = join(o.home, RUNTIMES_FILE);
   const doFetch = o.fetch ?? fetch;
   const log = o.log ?? ((l: string) => console.log(`[model-gateway] ${l}`));
-
-  /** The operator, and never an app: undefined when the request may go on. */
-  async function refuse(req: Request): Promise<Response | undefined> {
-    const presented = bearer(req);
-    // Under SPACE_AUTH=external with no operator token every request is the operator; an app's credential still is not.
-    if (presented && !tokenEquals(presented, o.token) && (await o.isAppCredential(presented))) return json({ ok: false, error: "apps may not configure the model gateway" }, 403);
-    if (!isOperator(req, o.token)) return json({ ok: false, error: "unauthorized" }, 401);
-    return undefined;
-  }
 
   const runtimeNames = () => o.runtimes.list().map((r) => r.name);
 
@@ -239,6 +229,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
           disabled: Boolean(p.disabled),
           ...(config!.off[p.name] ? { off: config!.off[p.name] } : {}),
           ...(l?.resting ? { resting: l.resting } : {}),
+          ...(l?.refused ? { refused: l.refused, refusedAt: l.refusedAt } : {}),
           models: p.models,
           // What each listed model is for, and whether the file says so or a documented rule does.
           kinds: Object.fromEntries(p.models.map((m) => [m, kindOf(p, m)])),
@@ -319,10 +310,15 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     }
     let variable = apiKeyEnvAsked;
     let wrote = false;
+    let tried: TestResult[] = [];
     if (key) {
       variable = pageKeyVar(name);
       const state = await keyState(variable);
       if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there, or remove it, then add the key here` }, 409);
+      const base = preset ? GATEWAY_PRESETS[preset] : undefined;
+      const results = await triedKey({ messages: str(body.messages) || base?.messages, openai: str(body.openai) || base?.openai, auth: (auth as GatewayAuth | undefined) ?? base?.auth ?? "bearer" }, key, list[0] ?? (preset ? VENDORS[preset]?.defaults[0] : undefined));
+      if (results instanceof Response) return results;
+      tried = results;
       setKey(variable, key);
       wrote = true;
     }
@@ -340,7 +336,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return failed(e, key);
     }
     log(`provider ${name} added from Settings${variable ? ` (key in ${variable})` : ""}`);
-    return json({ ok: true, provider: name, created: text === undefined });
+    return json({ ok: true, provider: name, created: text === undefined, ...(key ? noteTried(name, tried, key) : {}) });
   }
 
   async function editProvider(req: Req): Promise<Response> {
@@ -391,6 +387,25 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return json({ ok: true, provider: name });
   }
 
+  /**
+   * A typed key is tried before it is saved, at each address: one that is refused (401) and that no address takes is
+   * not saved, so a slip while pasting is said at once and a key that works stays. Where one address takes it, it is
+   * saved and the ones that refuse it are told. A provider that cannot be reached says nothing of the key.
+   */
+  async function triedKey(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string, model: string | undefined): Promise<Response | TestResult[]> {
+    const results = await testProvider({ messages: p.messages?.replace(/\/+$/, ""), openai: p.openai?.replace(/\/+$/, ""), auth: p.auth }, key, model, doFetch, Date.now, 10_000);
+    const no = results.find((r) => testVerdict(r) === "refused");
+    if (!no || results.some((r) => testVerdict(r) === "taken")) return results;
+    return json({ ok: false, code: "key-refused", error: `the provider refused this key, so it was not saved: ${redact(no.error ?? "HTTP 401", key)}` }, 400);
+  }
+
+  /** Keep what the addresses said of a key that is saved now; the ones that refuse it, for the answer. */
+  function noteTried(name: string, results: TestResult[], key: string): { refusedAt?: TestResult["base"][] } {
+    for (const r of results) o.gateway.keySaid(name, testVerdict(r), r.base, key);
+    const refusedAt = results.filter((r) => testVerdict(r) === "refused").map((r) => r.base);
+    return refusedAt.length ? { refusedAt } : {};
+  }
+
   async function replaceKey(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
     const body = await bodyFields(req);
@@ -403,6 +418,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const variable = p.apiKeyEnv ?? pageKeyVar(name);
     const state = await keyState(variable);
     if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there` }, 409);
+    const tried = await triedKey(p, key, p.models[0]);
+    if (tried instanceof Response) return tried;
     const before = o.env[variable];
     setKey(variable, key);
     try {
@@ -414,7 +431,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return failed(e, key);
     }
     log(`provider ${name}: key replaced from Settings (${variable})`);
-    return json({ ok: true, provider: name, key: await keyState(variable) });
+    return json({ ok: true, provider: name, key: await keyState(variable), ...noteTried(name, tried, key) });
   }
 
   async function removeProvider(req: Req): Promise<Response> {
@@ -493,6 +510,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const key = p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
     const model = (typeof body.model === "string" && GATEWAY_MODEL_PATTERN.test(body.model) ? body.model : undefined) ?? p.models[0];
     const results = await testProvider(p, key, model, doFetch);
+    for (const r of results) o.gateway.keySaid(name, testVerdict(r), r.base, key);
     return json({ ok: true, provider: name, results: results.map((r) => ({ ...r, ...(r.error ? { error: redact(r.error, key) } : {}) })) });
   }
 
@@ -585,7 +603,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return json({ ok: true, runtime: next.name, kind, applied, ...(applied ? {} : { restart: true }) });
   }
 
-  const guarded = (h: (req: Req) => Promise<Response>) => async (req: Req) => (await refuse(req)) ?? h(req);
+  const guarded = (h: (req: Req) => Promise<Response>) => async (req: Req) => (await o.manager(req)) ?? h(req);
   return {
     ...createGatewayMediaRoutes({ gateway: o.gateway, home: o.home, env: o.env, ...(o.speech ? { speech: o.speech } : {}), ...(o.reloadSpeech ? { reloadSpeech: o.reloadSpeech } : {}), ...(o.fetch ? { fetch: o.fetch } : {}), log }, guarded),
     "/api/model/gateway": { GET: guarded(view) },

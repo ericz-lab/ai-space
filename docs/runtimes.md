@@ -119,6 +119,49 @@ Without the file, the space has the one Claude Code runtime the `SPACE_MODEL_*` 
 
 `GET /api/model/status` lists the configured runtimes with their kind, backend and capabilities. The boot log line names them: `runtimes claude (claude-code, ssh:box)*, api (anthropic-api, api) (file)`, the asterisk marking the default and the parenthesis whether the file or the environment described them.
 
+### When nobody chose
+
+A runtime that is there and signed out answers nothing, so what nobody chose follows the probes ([model-machines.md](model-machines.md#inventory)); what someone chose does not (`src/space/model/unchosen.ts`).
+
+- **A conversation that names no model** starts on Settings → Default model, else on `SPACE_CHAT_MODEL` (a bare name, `sonnet` unless set, means Claude Code).
+- **A new conversation a person starts** while that default certainly cannot answer (a probe found its CLI missing or signed out, and it has no address, key or answer of its own to show otherwise) may run on what stands in for it: the first chat runtime of `runtimes.yaml` that can answer, at its `intermediate` tier, else a model of the built-in gateway (its `intermediate` tier, or the first model that has not refused its key). `GET /api/agents` tells it as `standIn` of the Space's own agents whose model nobody chose; the start page and the Develop page's new session show it as their model and send it with the first message, and the conversation stays on it. Signing in to the default again ends it. Nothing else follows it: an app's agents, scheduled jobs, delegations, apps' calls and any request that names no model keep their runtime and fail with the reason, and a Default model saved in Settings, a value with its runtime (`codex/junior`) and a conversation that has begun are never replaced by the Space. The shell's start page goes one step further for the one conversation it starts, and shows it beside Send: where the model picked last, or an agent's default, cannot answer there now, it begins with one that can (`modelToStart`, [unified-shell.md](unified-shell.md#as-built-the-conversation)).
+- **An app's call that names no model** goes to `default:`. `SPACE_MODEL_DEFAULT`'s built-in `sonnet` is a Claude name, so where `default:` is another agent CLI it means that runtime's `junior` tier.
+- **A workspace without `runtimes.yaml`**, and without a runtime in the environment, starts as one Claude Code runtime found on the service's `PATH`. When a probe finds that one missing or signed out and another CLI of this machine signed in, and no runtime of this workspace ever answered or was signed in (`runtime_worked` in `space.db`), ai-space writes the `runtimes.yaml` that `init` would have written, its `default:` one that is signed in, and runs it at once: a turn that is running finishes on the runtime it began on. A Claude Code that is off the service's `PATH` is run by its path meanwhile, with nothing written. So an agent CLI installed after ai-space needs no restart. A runtime that worked and is signed out now changes nothing: signing in brings it back.
+
+A `runtimes.yaml` that exists is never rewritten for this, and its `default:` is not second-guessed: calls that go to a signed-out `default:` fail as before, or go where `fallback:` says.
+
+## Signing in
+
+Claude Code and Codex are signed in to from the page: the start page's card and Settings → Models have a button (`src/space/runtimes/login.ts`, `src/web/CliSignIn.tsx`). The Server runs the CLI's own command on its own machine, without a terminal, and follows it to the end. The account is entered on the vendor's page only.
+
+| | The person is at the Server's machine | From another computer |
+| --- | --- | --- |
+| Claude Code | `claude auth login` opens the page and hears from it when it is done | the same with no browser: its page, then the code that page shows, brought back to ai-space, which hands it to the CLI |
+| Codex | `codex login` opens the page and hears from it on `localhost:1455` | `codex login --device-auth`: its page and a one-time code to type there |
+
+The page counts as "at the machine" when it is open at a loopback address. Over an SSH tunnel that is wrong, so the page's address stays in reach, and Codex can be switched to the one-time code.
+
+- `GET /api/model/login`: `{ logins: [{ kind, state, here, url?, code?, takesCode?, problem?, said? }] }`; `state` is `starting`, `waiting`, `checking`, `done` or `failed`. `url` and `code` are told only while it waits. `POST {kind, here}` starts one, or answers the one of that kind that still runs, so a second page or device shows the same one; with `instead: true` and the other `here` it begins anew that way (the one-time code instead of the opened page). `DELETE {kind}` gives up; `POST /api/model/login/code {kind, code}` hands over the code Claude's page showed.
+- **A CLI that is signed in already is left alone.** The CLI is asked again before anything is started, since `codex login` signs the account out before it shows a page. When it is signed in, nothing runs, the answer is `done` and what the page knows is read again; when it does not say in time, nothing runs either (`problem: "unsure"`).
+- Several CLIs may be signed in to at the same time; each has its own Cancel.
+- All of them are the manager's ([auth.md](auth.md#the-spaces-manager)), the reading too, as it carries the one-time code. Under `SPACE_AUTH=external` with `SPACE_API_TOKEN` set a page has no credential to show, so the buttons are refused; the page then says so and gives the command for the terminal. The request names a kind; the command is a fixed one of `KIND_TRAITS` and the path is the one the probes found.
+- What the CLI prints is neither logged nor stored. Only an `https` address of the vendor's own hosts becomes a link, and the CLI's last words, shown when a failure has no wording of its own, come without addresses, codes and tokens.
+- It ends after 16 minutes (the vendors' codes last 15), with the Server, and when it is given up. Once the CLI says it is signed in, every CLI here is probed again before the page is told.
+
+A peer's CLI is signed in to on the peer: the card shows the command to run there. DeepSeek Harness and Antigravity have no such command.
+
+## Installing
+
+Claude Code and Codex are installed from the same two places (`src/space/runtimes/install.ts`, `src/web/CliInstall.tsx`), and only when someone pressed the button: nothing is installed at boot, by a turn or by an app. The Server fetches the vendor's own installer (`https://claude.ai/install.sh`, `https://chatgpt.com/codex/install.sh`; `install.ps1` on Windows) and runs it as the account ai-space runs as, without ai-space's settings and tokens. Both put the CLI under that account's home, with its command in `~/.local/bin`, and need no administrator; Codex's also adds that folder to the shell profile's `PATH`. ai-space finds the CLI there whatever the service's `PATH` is.
+
+- `GET /api/model/install`: `{ installs: [{ kind, state, problem?, said? }] }`; `state` is `downloading`, `installing`, `checking`, `done` or `failed`. `POST {kind}` starts one, and does not start a second; `DELETE {kind}` stops it. All of them the manager's ([auth.md](auth.md#the-spaces-manager)), the reading too. Where a page is refused (`SPACE_AUTH=external` with `SPACE_API_TOKEN`), it says so and links the vendor's page. The request names a kind; the address is a fixed one of `KIND_TRAITS`, and only a CLI the probes know to be missing is installed.
+- A failure is told apart where the installer lets it: the network, a region that is not served (also when a page comes in the installer's place), a full disk, no permission, a damaged download, no `curl`, too little memory, a system without a version. The card offers it again, and the vendor's page for doing it by hand.
+- A `runtimes.yaml` that names another path for the CLI is not rewritten: the page says that it is installed and that the file points elsewhere, and "Use it" (Settings → Models: "Add to runtimes.yaml") adds the new one beside it ([model-machines.md](model-machines.md#inventory)).
+- It ends after 20 minutes, with the Server, and when it is stopped.
+- From the start page it goes on to the [sign-in](#signing-in), on the page where it was begun (another open one shows the CLI as there, to be signed in to), except where only the gateway's models need Claude Code, which nobody has to be signed in to for them.
+
+A peer's CLI is installed on the peer: the card links the vendor's page.
+
 ## Model gateways
 
 A runtime can answer through a model gateway instead of the vendor its CLI was made for: Claude Code with `gateway: space` (the built-in model gateway), `gateway: <url>` (another one, by its address), and `anthropic-api` with a gateway's `url` (or `gateway: space`, deprecated: an app now names a gateway model and needs no runtime, [model.md](model.md#models)). What a model gateway is, the built-in one's `gateway.yaml` (with its `tiers:`, which every `gateway: space` runtime uses unless it pins its own `models:`), its limits (passthrough only: vendors with an Anthropic Messages endpoint for text, no Codex), and how to use another gateway are in [model-gateway.md](model-gateway.md).
@@ -127,7 +170,7 @@ The gateway's own models need no runtime in the file: a conversation picks one d
 
 ## Code
 
-`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface, `chatFeatures`), `kinds.ts` (what each kind can do: `KIND_TRAITS`), `process.ts` (spawn, collect, kill the process group on timeout), `tar.ts` (in-memory tar archives for SSH requests), `tool-text.ts` (clipping tool output), `plain-command.ts` (whether a command is one plain call), `claude-code.ts`, `codex-cli.ts` (Codex completions, agent runs, chat and images), `codex-stream.ts` (opt-in local `codex app-server` text-delta completions), `codex-upgrade.ts` (reading `codex debug models` at boot and `space codex-upgrade`), `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `gateway-env.ts` (a Claude Code process's environment for a model gateway, the built-in one or another by its address), `discover.ts` (installed agent CLI discovery and initial `runtimes.yaml`), `transcripts.ts` (past sessions from each runtime's records), `cli-handoff.ts` (finding and opening a CLI session that a chat continues), `config.ts` (`runtimes.yaml` and the environment fallback), `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added from the panel or `space setup`), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-codex.ts`, `testing-codex-stream.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
+`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface, `chatFeatures`), `kinds.ts` (what each kind can do: `KIND_TRAITS`), `process.ts` (spawn, collect, kill the process group on timeout), `tar.ts` (in-memory tar archives for SSH requests), `tool-text.ts` (clipping tool output), `plain-command.ts` (whether a command is one plain call), `claude-code.ts`, `codex-cli.ts` (Codex completions, agent runs, chat and images), `codex-stream.ts` (opt-in local `codex app-server` text-delta completions), `codex-upgrade.ts` (reading `codex debug models` at boot and `space codex-upgrade`), `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `gateway-env.ts` (a Claude Code process's environment for a model gateway, the built-in one or another by its address), `own-access.ts` (whether a CLI that is not signed in can answer all the same), `discover.ts` (installed agent CLI discovery and initial `runtimes.yaml`), `transcripts.ts` (past sessions from each runtime's records), `cli-handoff.ts` (finding and opening a CLI session that a chat continues), `config.ts` (`runtimes.yaml` and the environment fallback), `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added from the panel or `space setup`), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-codex.ts`, `testing-codex-stream.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
 
 ### Adding a kind
 
@@ -289,7 +332,7 @@ A turn may name directories outside its working directory that the agent reads a
 
 <a id="space-commands"></a>`ChatTurn.spaceCommands` names the `space` commands ai-space asks the person about itself ([permissions.md](permissions.md#switches)), or that change only what the agent may or the person can undo ([interface.md](interface.md#the-way-back)). Claude Code gets them in its allowed tools. Codex's sandbox keeps a command from the Space, so it asks to run one outside; a request for plain calls of named commands (`plain-command.ts`: one, or several joined by `&&` when each is a named one; every word literal, its input at most a here-document with a quoted delimiter or literal words from `printf`) is let through, anything more is asked as before. Codex also keeps variables named TOKEN from the commands it runs: a live turn's `SPACE_RUN_TOKEN` is set in its thread's configuration (`shell_environment_policy.set`), so `space` calls as the turn and not as the owner.
 
-What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all four; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; DeepSeek Harness none, `plan` being its read-only default); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
+What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all of them; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; [compact and side questions](#compact-and-side-questions) all three; DeepSeek Harness none, `plan` being its read-only default); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
 
 A turn with `fork` runs on a copy of the session it names, under a new id ([sessions.md](sessions.md#fork)): Claude Code adds `--fork-session` to `--resume`, Codex's live process calls `thread/fork` instead of `thread/resume` and its one-shot turn runs `codex exec … fork <sid>`. A fork never goes to the live process of the session it copies.
 
@@ -305,11 +348,43 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
 | `{"type":"notice","kind":"limit","text"}` | the agent's turns of its own after background reports are no longer shown ([Background work](#background-work)) |
-| `{"type":"commands","commands":[{name,description,argumentHint}]}` | Claude Code only: the slash commands and skills the CLI named in its answer to `initialize` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
+| `{"type":"commands","commands":[{name,description,argumentHint}]}` | the slash commands and skills the CLI named: Claude Code in its answer to `initialize`, Antigravity in `available_commands_update` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
 
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`; approvals, steering where supported, stop and reuse were also checked against the real CLIs.
+
+### A process before the turn
+
+Motivation: on a phone the first answer came seconds after Send, and most of that was the runtime starting, not the model. Measured on a Mac (2026-12-27), from spawn to ready for a prompt: Antigravity 3.1–3.2 s for a new session and 2.8–4.3 s to resume one (its CLI makes two remote calls first), Claude Code 0.13–0.43 s, Codex 0.16 s. The person spends longer than that writing the message.
+
+`POST /api/agents/:app/:agent/warm` takes the chat request's body without its message and starts the process that turn would run in; it starts no turn and no run, asks no model anything, and answers `{ ok, warm }`. It runs the chat route's own code up to where the run would start (`turnOptions(req).warm`), so the process has the working directory, prompt, tools and environment the message will need. The rules are `LivePool.warm`:
+
+- **One spare per runtime** for a new conversation. The next new conversation's first turn takes it when the fingerprint and the model match; asked for with other settings, it is replaced. A conversation that has its process keeps it; one that has none gets it resumed.
+- **It does not stay.** Nobody writing for 3 minutes (`LIVE_WARM_MS`) closes it, and it counts among the 6 idle ones. Antigravity stores a session as soon as it is made: one closed without a message is deleted again (`agy conversations clean --yes <id>`).
+- **Its run token** is made ahead (`RunTokens.warm`): it opens nothing until the turn runs, and then has that turn's level.
+- A copy (`fork`), a request without `interactive` and a Codex turn with a tool list have none: `warm` is false. For the Developer, `project` stands for a session not made yet, and no checkpoint is taken.
+- Only the person's own page may ask; an app's token gets 403. On a peer it goes through `/api/peers/:peer/agents/:app/:agent/warm`; one without the route answers 404, and its turn starts the process as before.
+
+The shell asks when a finger or the pointer goes into the box or the microphone, or at the first letter, and again when the model, the level or the effort changes (`warmUp` in `src/web/shell/talk-state.ts`); not while a turn runs, for a machine that is away, or where nothing can answer.
+
+## Compact and side questions
+
+Motivation: at 90% of its context a conversation had to be left for a new one, because `/compact` was only a Claude Code word typed as a message (and what ai-space puts before a message kept the CLI from reading it); and a small question in the middle of long work either interrupted it or waited for its end.
+
+Both are fields of the chat request, not words the runtime has to find in a message, and `chatFeatures` says by kind which runtime has them (`compact`, `aside`): Claude Code, Codex and Antigravity both, DeepSeek Harness neither (501). The agent list carries the same table as `chat`, by runtime name, so a page knows what to offer on any machine; a peer too old to send it has only what its runtime reported.
+
+**`command: "compact"`** compacts the conversation it names; `message` says what the summary should keep and may be empty. Nothing goes before it (context, changes, attachments), it takes no message while it runs (the client keeps those for after it), and a conversation with a running turn answers 409. A conversation in which nothing was said answers 409 too. Each adapter asks in its CLI's own way and tells it in one: `system`/`status` with `status: "compacting"`, then `system`/`compact_boundary` with `compact_metadata` (`trigger` `manual`, `pre_tokens` when known). A compaction the runtime starts by itself (`trigger` `auto`) is told the same way.
+
+| | how it is asked | what is particular |
+| --- | --- | --- |
+| Claude Code | the message `/compact <what to keep>` | the summary it writes for the model in the person's name (`isCompactSummary`) is left out of the transcript |
+| Codex | `thread/compact/start` | has no field for what to keep, so those words do nothing there; started during a turn it would replace that turn |
+| Antigravity | the prompt `/compact <what to keep>` | answers with no word at all; with words after it, it compacts and then answers them |
+
+**`aside: true`** answers `message` as a side question: on a fork of the conversation that is thrown away, in a process of its own, reading only (`plan`), whether or not the conversation has a turn running. The run is followed and stopped by its id like any other ([panel.md](panel.md#background-runs)) and is nobody's otherwise: no row in `agent_runs`, no news, no session, no conversation, no run token; what it asks permission for is refused at once. A note before the question tells the model to answer from what it has and not to take up the task. The copy leaves nothing behind: Claude Code gets `--no-session-persistence`, Codex an `ephemeral` fork, and Antigravity, which stores every fork, has it deleted with `agy conversations clean` once it has answered.
+
+Checked with Claude Code, Codex 0.175.0 and Antigravity 1.6.4: a side question answered while the conversation ran a command, the command's turn unharmed; a compaction with words to keep, the next turn still knowing them. The stand-ins (`testing-live.ts`, `testing-agy.ts`) play the same.
 
 ## Background work
 

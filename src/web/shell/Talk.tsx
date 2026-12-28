@@ -4,6 +4,8 @@ import { getJson, sendJson } from "../api.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
 import { postAnswer, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Permission, type Turn, forkSession, patchSession } from "../develop/develop-api.ts";
+import SideQuestion from "../develop/composer/SideQuestion.tsx";
+import { commandOf } from "../develop/develop-composer-rules.ts";
 import { type RewindDone, undoRewind } from "../develop/develop-rewind-api.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { toolKind } from "../develop/develop-turns.ts";
@@ -18,12 +20,13 @@ import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
 import { Looking, StateMark } from "./TalkBlocks.tsx";
 import { refusal } from "./ModelPill.tsx";
+import TurnFailure from "./TurnFailure.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
-import { personText, turnOfMessage } from "./talk-turns.ts";
+import { type Choice, adopt, askAside, closeAside, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
  * Any conversation (docs/unified-shell.md#the-shell): a chat with an agent here or on a peer, an
@@ -136,14 +139,21 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   useEffect(() => setStopping(false), [runId, running]);
   const latest = useRef({ reach, settings, runId, running });
   latest.current = { reach, settings, runId, running };
+  // On the page from the press; its turn says it once the stream is open.
+  useEffect(() => void (live && setSaying(view.id, undefined)), [!!live]);
   const begin = async (turn: Turn, over = settings): Promise<string | null> => {
+    setSaying(view.id, turn);
     try {
       const { run } = await startOn(reach, over, turn);
       if (run) started(view.id, run, view.runId);
-      else if (turn.images.length > 1) setNote(t("talk.oneImage"));
+      else {
+        setSaying(view.id, undefined);
+        if (turn.images.length > 1) setNote(t("talk.oneImage"));
+      }
       refresh();
       return null;
     } catch (e) {
+      setSaying(view.id, undefined);
       return (e as Error).message;
     }
   };
@@ -151,7 +161,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const front = useFront(appOfTalk(shell.apps, view)?.id);
   const item = openItem(front), open = item && itemKey(item) !== k.told ? item : null;
   const withOpen = (turn: Turn): Turn => {
-    if (!open) return turn;
+    if (!open || commandOf(turn.message)) return turn;
     setTold(view.id, itemKey(open));
     return { ...turn, attach: { items: [open] } };
   };
@@ -166,6 +176,8 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       if (failed && turn.attach) setTold(view.id, told);
       return failed;
     }
+    // Nothing a running turn could take: it goes when that one ends.
+    if (commandOf(turn.message)) return setQueue(view.id, (q) => [...q, turn]), null;
     const refused = await steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined, turn.attach);
     if (refused) setQueue(view.id, (q) => [...q, turn]);
     else setAdded((a) => [...a, { text: turn.message, run: runId }]);
@@ -204,6 +216,15 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     const permission = files && settings.permission !== "edit" ? "edit" : "full";
     change({ permission });
     void begin({ message: t("talk.retryMessage"), images: [] }, { ...settings, permission }).then((e) => e && setNote(e));
+  };
+
+  // A turn that failed: another model for the next one, or the same words again.
+  const [modelAsked, setModelAsked] = useState(0);
+  const openModel = () => setModelAsked((n) => n + 1);
+  const again = (turn: DevTurn) => {
+    setNote("");
+    setSent((n) => n + 1);
+    void begin({ message: personText(turn) ?? t("talk.goOn"), images: turn.images ?? [] }).then((e) => e && setNote(refusal(e, t)));
   };
 
   // Its own record.
@@ -248,24 +269,27 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   }, [hit, talk.history]);
 
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
+  // A transcript read meanwhile may tell it first.
+  const saying = k.saying && !live && turns.at(-1)?.person?.trim() !== k.saying.message.trim() ? k.saying : null;
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
-            <PersonMessage text={a.text} />
-            <small>
+            <PersonMessage text={a.text} extra={<small>
               {t(running && a.run === runId ? "talk.added" : "talk.unread")}
               {!(running && a.run === runId) && <button type="button" className="tk-quiet" onClick={() => (setAdded((all) => all.filter((x) => x !== a)), void send({ message: a.text, images: [] }).then((e) => e && setNote(e)))}>{t("talk.sendAgain")}</button>}
-            </small>
+            </small>} />
           </div>
         ))}
-        {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
+        {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
+        {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
-        {!running && view.state === "failed" && talk.error && !turns.at(-1)?.error && <p className="tk-error" role="alert">{talk.error}</p>}
+        {/* It died before its message reached the transcript: told on its own, and there is no turn here to send again. */}
+        {!running && view.state === "failed" && talk.failure && (talk.history || talk.error) && !isTurnOf(turns.at(-1), talk.failure) && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
       </TalkTranscript>
       {!compact && <Parts place="talk" />}
       <div className="tk-foot">
@@ -282,26 +306,31 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: refusal(k.refused, t) })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
         {note && <p className="tk-error" role="alert">{note}</p>}
         {!closed && open && front && <Looking what={front.summary} onDrop={() => setTold(view.id, itemKey(open))} />}
+        {k.aside && <SideQuestion key={k.aside.question} aside={k.aside} base={reach.base} onClose={() => closeAside(view.id)} />}
         {closed ? <p className="tk-note">{closed}</p> : <TalkComposer
           session={{ id: key, sid: reach.sid, missing: session?.missing ?? false, runtime: session?.runtime ?? sessionModel?.runtime ?? null }}
           develop={typeof key === "number" ? key : null}
           settings={settings}
           agent={agent}
           running={running}
+          going={!!k.saying && !running}
           report={talk.report}
           usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
+          onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
           onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
           onStop={stop}
           stopping={stopping}
           onSettings={change}
+          modelAsked={modelAsked}
           runsOn={session ? { runtime: session.runtime } : sessionModel}
           queue={k.queue}
           onQueueChange={(q) => setQueue(view.id, q)}
           prompts={turns.flatMap((x) => personText(x) ?? [])}
+          onAside={(question) => void askAside(reach, settings, question)}
           onNew={() => shell.go({ at: "start", agent: view.agent, ...(view.machine ? { machine: view.machine } : {}) })}
           {...(canFork ? { onFork: fork } : {})}
         />}

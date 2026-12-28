@@ -1,70 +1,88 @@
 /**
- * The first launch (no saved Space, src/main/first-launch.ts): the Space on this computer, found
- * or installed first behind one progress bar, or a remote one by its address (checked before it is
- * saved). In the panel's look: its ground and aurora, its cards, fields and buttons.
+ * The first launch (no saved Space, src/main/first-launch.ts). The client looks at this computer
+ * first and opens the Space it finds, so this page asks nothing it can find out: while that goes on
+ * it says what happens; with no Space here it has one button, which installs the one the client
+ * carries. On every page, also while something is under way, a link opens the form for a Space on another computer, by its address (checked before it
+ * is saved). What each state shows is `welcomeScreen` (src/shared/welcome.ts).
  */
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import type { Key } from "../../shared/i18n.ts";
+import { welcomeScreen } from "../../shared/welcome.ts";
 import { space, useShell } from "./bridge.ts";
-import { IconComputer, IconGlobe } from "./icons.tsx";
 
 export function Welcome() {
   const { s, w } = useShell();
   const [remote, setRemote] = useState(false);
-  const fl = s.firstLaunch;
   useEffect(() => {
-    void space.invoke("firstLaunch.look");
-  }, []);
+    if (!remote) return;
+    void space.invoke("firstLaunch.elsewhere", true);
+    return () => void space.invoke("firstLaunch.elsewhere", false);
+  }, [remote]);
+  const scr = welcomeScreen(s.firstLaunch);
+  const local = () => void space.invoke("firstLaunch.connectLocal");
+  const other = (
+    <button className="dk-link dk-welcome-other" onClick={() => setRemote(true)}>
+      {w.t("welcomeRemoteLink")}
+    </button>
+  );
 
-  let body;
-  if (remote) body = <RemoteForm onBack={() => setRemote(false)} />;
-  else if (fl.phase === "connecting") body = <Progress title={w.t("connectingLocal")} />;
-  else if (fl.phase === "installing") body = <Progress title={w.t("installTitle")} body={w.t("installBody")} value={fl.progress} />;
-  else if (fl.phase === "failed") {
-    const reasons: Record<typeof fl.reason, Key> = { payload: "installPayload", failed: "installFailed", silent: "installSilent", source: "installSource", unknown: "installUnknown", start: "installStartFailed" };
-    const reason = reasons[fl.reason];
+  let title: Key = "welcomeTitle";
+  let sub: Key | null = null;
+  let body: ReactNode;
+  if (remote) {
+    body = <RemoteForm onBack={() => setRemote(false)} />;
+  } else if (scr.kind === "busy") {
+    title = "preparingTitle";
     body = (
-      <div className="setcard dk-welcome-card">
-        <div className="dk-welcome-msg">
-          <b>{w.t(reason, { code: fl.code ?? "?", detail: fl.detail ?? "" })}</b>
-          {fl.tail.length > 0 && (
-            <details>
-              <summary>{w.t("details")}</summary>
-              <pre className="dk-tail">{fl.tail.join("\n")}</pre>
-            </details>
-          )}
-          <div className="actions">
-            <button className="btn2" onClick={() => setRemote(true)}>
-              {w.t("connectRemote")}
-            </button>
-            <button className="btn2 primary" onClick={() => void space.invoke("firstLaunch.connectLocal")}>
-              {w.t("tryAgain")}
-            </button>
-          </div>
-        </div>
+      <div className="dk-welcome-busy" role="status">
+        <Progress value={scr.value} />
+        <p className="dk-welcome-note">{w.t(scr.say)}</p>
       </div>
     );
-  } else
+  } else if (scr.kind === "start") {
+    sub = "welcomeSubtitle";
     body = (
-      <div className="setcard dk-welcome-card">
-        <button className="setrow setlink dk-choice" onClick={() => void space.invoke("firstLaunch.connectLocal")} disabled={fl.phase === "looking"}>
-          <IconComputer />
-          <span className="dk-choice-text">
-            <b>{w.t("connectLocal")}</b>
-            <small>{w.t(localHint(fl))}</small>
-          </span>
-          <span aria-hidden="true">›</span>
+      <>
+        <button className="btn2 primary dk-start" onClick={local}>
+          {w.t("getStarted")}
         </button>
-        <button className="setrow setlink dk-choice" onClick={() => setRemote(true)}>
-          <IconGlobe />
-          <span className="dk-choice-text">
-            <b>{w.t("connectRemote")}</b>
-            <small>{w.t("welcomeRemoteHint")}</small>
-          </span>
-          <span aria-hidden="true">›</span>
-        </button>
-      </div>
+        <p className="dk-welcome-note">{w.t(scr.note)}</p>
+      </>
     );
+  } else if (scr.kind === "blocked") {
+    title = scr.title;
+    sub = scr.body;
+    body = (
+      <>
+        {scr.path && <p className="dk-welcome-note dk-welcome-path">{w.t("hereWhere", { path: scr.path })}</p>}
+        {scr.act === "remote" ? (
+          <button className="btn2 primary dk-start" onClick={() => setRemote(true)}>
+            {w.t("connectOther")}
+          </button>
+        ) : (
+          <button className="btn2 primary dk-start" onClick={() => void space.invoke("firstLaunch.again")}>
+            {w.t("checkAgain")}
+          </button>
+        )}
+      </>
+    );
+  } else {
+    title = scr.title;
+    const lines = [...(scr.code !== undefined ? [w.t("exitCode", { code: scr.code })] : []), ...scr.tail];
+    body = (
+      <>
+        <button className="btn2 primary dk-start" onClick={local}>
+          {w.t(scr.act)}
+        </button>
+        {lines.length > 0 && (
+          <details className="dk-welcome-details">
+            <summary>{w.t("viewDetails")}</summary>
+            <pre className="dk-tail">{lines.join("\n")}</pre>
+          </details>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="dk-welcome">
@@ -75,34 +93,20 @@ export function Welcome() {
       </div>
       <div className="dk-welcome-inner">
         <img className="dk-logo" src="./logo.svg" alt="" />
-        <h2>{w.t("welcomeTitle")}</h2>
-        <p className="dk-welcome-sub">{w.t("welcomeSubtitle")}</p>
+        <h2>{w.t(title)}</h2>
+        {sub && <p className="dk-welcome-sub">{w.t(sub)}</p>}
         {body}
+        {!remote && !(scr.kind === "blocked" && scr.act === "remote") && other}
       </div>
     </div>
   );
 }
 
-/** What a click on Connect to Local will do, from the last look. */
-function localHint(fl: ReturnType<typeof useShell>["s"]["firstLaunch"]): Key {
-  if (fl.phase !== "choose") return "lookingLocal";
-  if (fl.found) return "localFound";
-  if (fl.local === "managed") return "localStopped";
-  if (fl.local === "source") return "localSource";
-  if (fl.local === "unknown") return "localUnknown";
-  return fl.bundled === false ? "localNoPayload" : "localAbsent";
-}
-
-function Progress({ title, body, value }: { title: string; body?: string; value?: number }) {
+/** The bar: at a value, or going back and forth while there is none. */
+export function Progress({ value }: { value?: number | undefined }) {
   return (
-    <div className="setcard dk-welcome-card">
-      <div className="dk-welcome-msg">
-        <b>{title}</b>
-        {body && <p className="setnote">{body}</p>}
-        <div className={`dk-progress${value === undefined ? " busy" : ""}`}>
-          <i style={value === undefined ? {} : { width: `${Math.round(Math.max(0.03, Math.min(1, value)) * 100)}%` }} />
-        </div>
-      </div>
+    <div className={`dk-progress${value === undefined ? " busy" : ""}`}>
+      <i style={value === undefined ? {} : { width: `${Math.round(Math.max(0.03, Math.min(1, value)) * 100)}%` }} />
     </div>
   );
 }

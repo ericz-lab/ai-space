@@ -1,6 +1,7 @@
 import type { AppCapabilities } from "../bus/bus.ts";
 import type { HealthCell } from "../model/health.ts";
 import type { MachineInventory } from "../model/inventory.ts";
+import type { Readiness } from "../model/readiness.ts";
 import type { AgentView, AppView, ServiceView } from "../panel/view.ts";
 import type { EventInput } from "../scheduler/types.ts";
 import type { WidgetView } from "../panel/widgets.ts";
@@ -40,6 +41,8 @@ export type PeerSnapshot = {
   model?: PeerModelInfo;
   /** The agent CLIs on the peer (docs/model-machines.md#inventory); absent from an older peer. */
   inventory?: MachineInventory;
+  /** Whether a conversation gets an answer there (docs/model-machines.md#readiness); absent from an older peer. */
+  readiness?: Readiness;
   /** What the peer's watch over itself found (docs/ops.md); absent from an older peer. */
   ops?: OpsView;
   asOf: string;

@@ -9,6 +9,7 @@ export { DelegationStore } from "./delegation-store.ts";
 export { RunTokens } from "./run-tokens.ts";
 export { createDelegationRoutes } from "./delegations-api.ts";
 export { RaceService, RaceStore } from "./races.ts";
+export { runSource } from "./run-source.ts";
 export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
 export { sessionReplyPort } from "./inbox-reply.ts";

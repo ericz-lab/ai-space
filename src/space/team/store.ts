@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { addMissingColumns } from "../sqlite.ts";
 import { DEVELOPER_AGENT, DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT } from "../agents/builtin.ts";
 
 /**
@@ -22,6 +23,8 @@ export type TeamMember = {
   role: string;
   title: string;
   i18n: Record<string, { title: string }>;
+  /** A name the Space gave it before; a group message may still say it (orders/groups.ts). */
+  former?: string;
   /** `<app>/<agent>` of this Space, or `<peer>/<app>/<agent>` of a peer it runs agents on (docs/orders.md#on-another-machine). */
   agent: string;
   summary: string;
@@ -74,8 +77,8 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
   },
   {
     role: ENGINEER_ROLE,
-    title: "Engineer",
-    i18n: { zh: { title: "工程师" } },
+    title: "App Engineer",
+    i18n: { zh: { title: "应用工程师" } },
     agent: ENGINEER_AGENT,
     summary: ENGINEER_SUMMARY,
     model: null,
@@ -112,7 +115,7 @@ CREATE TABLE IF NOT EXISTS team_members (
 );
 `;
 
-type Row = { role: string; title: string; i18n: string; agent: string; summary: string; model: string | null; permission: string; enabled: number; builtin: number; updated_at: number };
+type Row = { role: string; title: string; i18n: string; agent: string; summary: string; model: string | null; permission: string; enabled: number; builtin: number; updated_at: number; former: string };
 
 /** The fields of a member the person sets. */
 export type MemberPatch = Partial<Pick<TeamMember, "title" | "i18n" | "agent" | "summary" | "model" | "permission" | "enabled">>;
@@ -131,6 +134,13 @@ export class TeamStore {
     for (const m of SEED) seed.run(m.role, m.title, JSON.stringify(m.i18n), m.agent, m.summary, m.model, m.permission, m.enabled ? 1 : 0, m.builtin ? 1 : 0, this.now());
     // An untouched summary follows the seed: up to 0.5.9 the Engineer's said it deploys what it changes.
     db.query("UPDATE team_members SET summary = ? WHERE role = ? AND summary = ?").run(ENGINEER_SUMMARY, ENGINEER_ROLE, "Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.");
+    // Up to 0.6.1 the Engineer was "Engineer" / 工程师. Once, with the column, so a name the person set stays, that one too when set later.
+    db.transaction(() => {
+      if (!addMissingColumns(db, "team_members", { former: "TEXT NOT NULL DEFAULT ''" }).length) return;
+      const [title, zh] = ["Engineer", JSON.stringify({ zh: { title: "工程师" } })], now = SEED.find((m) => m.role === ENGINEER_ROLE)!;
+      db.query("UPDATE team_members SET title = ? WHERE role = ? AND title = ?").run(now.title, ENGINEER_ROLE, title);
+      db.query("UPDATE team_members SET i18n = ?, former = ? WHERE role = ? AND i18n = ?").run(JSON.stringify(now.i18n), "工程师", ENGINEER_ROLE, zh);
+    })();
   }
 
   list(): TeamMember[] {
@@ -192,6 +202,7 @@ function memberOf(r: Row): TeamMember {
     role: r.role,
     title: r.title,
     i18n,
+    ...(r.former ? { former: r.former } : {}),
     agent: r.agent,
     summary: r.summary,
     model: r.model,

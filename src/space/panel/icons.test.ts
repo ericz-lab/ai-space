@@ -120,6 +120,8 @@ describe("icon packs", () => {
       expect((await call("/api/apps")).body.builtins[name]).toBe(url);
       const served = await fetch(base + url);
       expect(served.status).toBe(200);
+      // Its address changes with the file, so a browser never asks about it again.
+      expect(served.headers.get("cache-control")).toContain("immutable");
       expect(await served.text()).toBe(SVG);
       expect((await call(`/api/panel/icons/clean/app?id=space/${name}`, { method: "DELETE" })).status).toBe(200);
       expect((await call("/api/apps")).body.builtins[name]).toBe(BUILTIN_ICONS[name]);

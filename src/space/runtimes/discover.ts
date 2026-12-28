@@ -99,13 +99,13 @@ export const RUNTIME_ENV = ["SPACE_MODEL_BIN", "SPACE_CHAT_BIN", "SPACE_MODEL_SS
 /**
  * `runtimes.yaml` for the agent CLIs found: Claude Code, Codex, DeepSeek Harness and Antigravity
  * CLI, each by its absolute path, so the service runs them whatever PATH its service manager gives
- * it. `default:` is the first completion-capable runtime found (Claude Code, Codex, or DeepSeek
- * Harness); Antigravity CLI supports chat and agent runs only, so when it is the sole CLI found
- * `default:` is omitted. The desktop app's CLI is written with `provider: deepseek-account`, the
+ * it. `default:` is the first completion-capable runtime (Claude Code, Codex, or DeepSeek Harness)
+ * among those signed in, else among those found; Antigravity CLI supports chat and agent runs only,
+ * so when it is the sole CLI found `default:` is omitted. The desktop app's CLI is written with `provider: deepseek-account`, the
  * login that ships with it; a `dsh` installed elsewhere follows the configured route (an API key).
  * Undefined when no CLI was found.
  */
-export function renderRuntimesYaml(r: Runtimes, header: string[]): string | undefined {
+export function renderRuntimesYaml(r: Runtimes, header: string[], signedIn: ReadonlySet<AgentName> = new Set()): string | undefined {
   const entries: string[] = [];
   if (r.claude) entries.push(`  claude:\n    kind: claude-code\n    bin: [${JSON.stringify(r.claude)}]`);
   if (r.codex) entries.push(`  codex:\n    kind: codex-cli\n    bin: [${JSON.stringify(r.codex)}]`);
@@ -115,6 +115,7 @@ export function renderRuntimesYaml(r: Runtimes, header: string[]): string | unde
   }
   if (r.agy) entries.push(`  agy:\n    kind: agy-cli\n    bin: [${JSON.stringify(r.agy)}]`);
   if (!entries.length) return undefined;
-  const first = (["claude", "codex", "dsh"] as const).find((name) => r[name]);
+  const answers = (["claude", "codex", "dsh"] as const).filter((name) => r[name]);
+  const first = answers.find((name) => signedIn.has(name)) ?? answers[0];
   return [...header, ...(first ? [`default: ${first}`] : []), "runtimes:", ...entries, ""].join("\n");
 }

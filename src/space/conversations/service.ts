@@ -31,7 +31,8 @@ export type ConversationsOptions = {
   patchTopic: (topic: Topic, patch: { title?: string; archived?: boolean }) => unknown;
   develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
   developService: Pick<DevelopService, "updateSession">;
-  peers?: PeerConversations;
+  peers?: Pick<PeerConversations, "read" | "patch" | "onChange" | "attend" | "spaceOf">;
+  spaceId?: string;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
@@ -53,6 +54,13 @@ export class ConversationError extends Error {
   }
 }
 
+// The other Space can match the run before a session exists, then the session across later turns.
+// A peer list need not disclose the destination, agent or runtime session identifiers.
+function childKeys(space: string, agent: string, session: string | null, run: string | null): string[] {
+  const key = (kind: string, id: string) => new Bun.CryptoHasher("sha256").update(JSON.stringify([space, agent, kind, id])).digest("hex");
+  return [...(session ? [key("session", session)] : []), ...(run ? [key("run", run)] : [])];
+}
+
 const TITLE_MAX = 80;
 /** How often a watched list looks whether something changed that no run told of (a topic renamed in Orders). */
 const LOOK_MS = 1_000;
@@ -67,6 +75,8 @@ export class ConversationService {
   /** The list as the watchers last heard of it, and the database's write count when it was read. */
   private seen = "";
   private writes = -1;
+  /** Read once, at the first list (`linkAcross`). */
+  private railLinks: Map<string, string> | undefined;
   /** The conversation the run about to start goes on with (`expect`). */
   private expected: string | null = null;
 
@@ -129,7 +139,46 @@ export class ConversationService {
   list(opts: { archived?: boolean } = {}): ConversationList {
     const peers = this.opts.peers?.read() ?? { conversations: [], machines: [] };
     const shown = [...this.local(), ...peers.conversations].filter((c) => opts.archived || !c.archived);
+    this.linkAcross(shown);
     return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines };
+  }
+
+  /**
+   * The children on another machine than their parent, for the rail alone: matched among the rows visible here,
+   * never written as a conversation's parent, which decides permissions. A match is remembered, because the names it
+   * was made by do not last: a session goes on under a new id, which the machine that delegated never hears.
+   */
+  private linkAcross(shown: ConversationView[]): void {
+    const { peers, spaceId } = this.opts;
+    const parents = new Map<string, string>();
+    for (const row of shown) {
+      for (const key of row.childKeys ?? []) if (!parents.has(key)) parents.set(key, row.id);
+      delete row.childKeys;
+    }
+    if (!peers) return;
+    this.railLinks ??= this.store.railLinks();
+    if (!parents.size && !this.railLinks.size) return;
+    const spaces = new Map<string | null, string | undefined>([[null, spaceId]]);
+    const spaceOf = (row: ConversationView) => {
+      if (!spaces.has(row.machine)) spaces.set(row.machine, peers.spaceOf(row.machine!));
+      return spaces.get(row.machine);
+    };
+    /** A row's name that a renamed machine keeps. */
+    const lasting = (row: ConversationView) => `${spaceOf(row)}/${row.machine ? row.id.slice(row.machine.length + 1) : row.id}`;
+    const byId = new Map(shown.map((row) => [row.id, row]));
+    const byLasting = new Map(shown.flatMap((row): [string, ConversationView][] => (spaceOf(row) ? [[lasting(row), row]] : [])));
+    for (const row of shown) {
+      const space = spaceOf(row);
+      if (row.source !== "chat" || row.parentId || !space) continue;
+      const child = lasting(row);
+      const matched = byId.get(childKeys(space, row.agent, row.sid, row.runId).map((key) => parents.get(key)).find(Boolean) ?? "");
+      const parent = matched ?? byLasting.get(this.railLinks.get(child) ?? "");
+      if (!parent || parent === row) continue;
+      row.railParentId = parent.id;
+      if (!matched || !spaceOf(matched) || this.railLinks.get(child) === lasting(matched)) continue;
+      this.railLinks.set(child, lasting(matched));
+      this.store.setRailLink(child, lasting(matched));
+    }
   }
 
   /** This machine's conversations, the archived ones too, in no order. */
@@ -161,20 +210,28 @@ export class ConversationService {
   /** The children delegations started, under the conversation that started them; a parent found is kept on the row. */
   private link(views: ConversationView[]): void {
     const orphans = views.filter((v) => v.source === "chat" && v.parentId === null);
-    if (!orphans.length) return;
+    if (!orphans.length && !this.opts.peers) return;
     const links = this.store.links();
     if (!links.length) return;
     const key = (agent: string, session: string | null) => (session ? `${agent}\n${session}` : "");
     const at = (of: ConversationView[]) => new Map(of.flatMap((v): [string, ConversationView][] => [...(v.sid ? [[key(v.agent, v.sid), v] as [string, ConversationView]] : []), ...(v.runId ? [[v.runId, v] as [string, ConversationView]] : [])]));
     const children = at(orphans);
     const all = at(views);
+    const byId = new Map(views.map((v) => [v.id, v]));
     const find = (map: Map<string, ConversationView>, agent: string, session: string | null, run: string | null) => map.get(key(agent, session)) ?? map.get(run ?? "");
     for (const l of links) {
-      const child = find(children, l.toAgent, l.toSession, l.runId);
-      if (!child || child.parentId) continue;
+      const child = l.toMachine ? undefined : find(children, l.toAgent, l.toSession, l.runId);
+      if (!l.toMachine && (!child || child.parentId)) continue;
       const owner = this.store.owner(l.fromAgent, l.fromSession, l.fromRun);
       const parent = owner ? this.store.byRef(owner.source, owner.ref)?.id : find(all, l.fromAgent, l.fromSession, l.fromRun)?.id;
-      if (!parent || parent === child.id) continue;
+      if (!parent) continue;
+      if (l.toMachine) {
+        const space = this.opts.peers?.spaceOf(l.toMachine);
+        const row = byId.get(parent);
+        if (row && space) (row.childKeys ??= []).push(...childKeys(space, l.toAgent, l.toSession, l.runId));
+        continue;
+      }
+      if (!child || parent === child.id) continue;
       child.parentId = parent;
       this.store.patch(child.id, { parentId: parent });
     }

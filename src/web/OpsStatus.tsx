@@ -4,6 +4,7 @@ import { getJson, sendJson } from "./api.ts";
 import { relTime } from "./format.ts";
 import { useLang } from "./i18n.ts";
 import type { Key, Lang } from "./messages.ts";
+import { offlineLast } from "./offline-last.ts";
 
 type T = ReturnType<typeof useLang>["t"];
 
@@ -113,7 +114,7 @@ export function OpsParts({ answer: a, busy, error, lang, t, onMark, onScan, onNo
   onAsk?: (agent: string, text: string) => void;
 }) {
   const rows = problemRows(a);
-  const machines: { name: string; health: "ok" | "down"; sleeps: boolean; via?: string; asOf?: string; error?: string; ops?: OpsView; here?: true }[] = [{ name: a.name, health: "ok", sleeps: false, ops: a, here: true }, ...a.machines];
+  const machines: { name: string; health: "ok" | "down"; sleeps: boolean; via?: string; asOf?: string; error?: string; ops?: OpsView; here?: true }[] = [{ name: a.name, health: "ok", sleeps: false, ops: a, here: true }, ...offlineLast(a.machines, (m) => m.health === "ok")];
   const inspections = [...a.inspections.map((i) => ({ i, machine: undefined as string | undefined })), ...a.machines.flatMap((m) => (m.ops?.inspections ?? []).map((i) => ({ i, machine: m.name })))];
   return (
     <>

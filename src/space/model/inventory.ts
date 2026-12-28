@@ -1,10 +1,10 @@
 import { join } from "node:path";
-import { isOperator } from "../auth/caller.ts";
+import type { ManagerGuard } from "../auth/manager.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import { addRuntimeText } from "../runtimes/edit.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import type { RuntimesConfig } from "../runtimes/types.ts";
+import type { RuntimeSpec, RuntimesConfig } from "../runtimes/types.ts";
 import { AGENT_CLIS, type HealthCell, type RuntimeHealth } from "./health.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -17,9 +17,9 @@ import { bodyFields } from "../decode.ts";
  *   GET  /api/model/inventory          { ok, machines: MachineInventory[] }
  *   POST /api/model/status/probe       probe every runtime and CLI again now, refresh the peers; answers as GET
  *   POST /api/model/runtimes {kind}    add the CLI found here as a runtime in runtimes.yaml (operator only);
- *                                      { ok, runtime, restart: true }: it is offered after ai-space restarts
+ *                                      { ok, runtime }: it is offered at once
  * On this space's own row a CLI's `pending` names the runtimes of its kind runtimes.yaml has and
- * this space does not run yet (added, waiting for a restart).
+ * this space does not run yet (written there by hand, waiting for a restart).
  * The inventory's `gatewayRuntimes` names the runtimes through the built-in model gateway.
  */
 
@@ -38,6 +38,8 @@ export type CliEntry = {
   configured: boolean;
   /** Those runtimes, by name. */
   runtimes: string[];
+  /** Runtimes of this kind whose own command is not there, while the CLI is here at another path (`path`): none of them runs it. Only on this space's own row. */
+  misplaced?: string[];
   /** Runtimes of this kind runtimes.yaml has and this space does not run yet: added, waiting for a restart. Only on this space's own row. */
   pending?: string[];
 };
@@ -62,15 +64,21 @@ const pick = (c: HealthCell | undefined): Partial<CliEntry> => {
   return out;
 };
 
-/** One machine's row from this side's probes: a configured runtime's own cell first (its own command), the discovery for the rest. */
+/**
+ * One machine's row from this side's probes: a configured runtime's own cell first (its own command), the discovery
+ * for the rest. Where this space's runtimes of a kind all name a command that is not there and the CLI is at another
+ * path, the row tells the CLI that is here, as one no runtime uses yet: it can be signed in to and added.
+ */
 export function machineRow(health: RuntimeHealth, runtimes: RuntimeRegistry, machine: string, via: "local" | "ssh"): MachineInventory {
   const cells = health.list().filter((c) => c.machine === machine);
   const found = health.discovered().filter((c) => c.machine === machine);
   const clis = AGENT_CLIS.map(({ cli, kind }): CliEntry => {
     // Here, a runtime whose answers go over its own ssh still chats here; a `machines:` login runs every runtime of these kinds.
     const names = runtimes.list().filter((r) => r.kind === kind).map((r) => r.name);
-    const own = cells.find((c) => names.includes(c.runtime) && c.installed !== undefined);
+    const cellsOf = cells.filter((c) => names.includes(c.runtime) && c.installed !== undefined);
+    const own = cellsOf.find((c) => c.installed) ?? cellsOf[0];
     const discovered = found.find((c) => c.runtime === cli);
+    if (via === "local" && own?.installed === false && discovered?.installed && discovered.path) return { cli, kind, configured: false, runtimes: [], misplaced: names, ...pick(discovered) };
     const entry: CliEntry = { cli, kind, configured: names.length > 0, runtimes: names, ...pick(own ?? discovered) };
     if (!entry.version && discovered?.version) entry.version = discovered.version;
     if (!entry.path && discovered?.path) entry.path = discovered.path;
@@ -106,10 +114,13 @@ export type InventoryOptions = {
   peers: () => { machine: string; stale: boolean; inventory?: MachineInventory }[];
   /** Probe every runtime and CLI here again, and refresh the peers' snapshots. */
   probe: () => Promise<void>;
+  /** A runtime was added while ai-space runs: give it a status and its tiers before it is offered. */
+  onRuntimeAdded?: (spec: RuntimeSpec) => Promise<void>;
   /** The workspace, where runtimes.yaml lives. */
   home: string;
   /** Operator token; with the owner's session it is who may change runtimes.yaml. */
-  token: string;
+  /** The Space's manager only (auth/manager.ts). */
+  manager: ManagerGuard;
   env?: Record<string, string | undefined>;
 };
 
@@ -152,14 +163,16 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     "/api/model/inventory": { GET: list },
     "/api/model/status/probe": {
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         await opts.probe();
         return list();
       },
     },
     "/api/model/runtimes": {
       POST: async (req: Request) => {
-        if (!isOperator(req, opts.token)) return json({ ok: false, error: "unauthorized" }, 401);
+        const no = await opts.manager(req);
+        if (no) return no;
         const body = await bodyFields(req);
         const known = AGENT_CLIS.find((c) => c.kind === body?.kind);
         if (!known) return json({ ok: false, error: `kind must be one of ${AGENT_CLIS.map((c) => c.kind).join(", ")}` }, 400);
@@ -171,12 +184,15 @@ export function createInventoryRoutes(opts: InventoryOptions) {
         const f = Bun.file(file);
         let next: { text: string; name: string };
         try {
-          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path }, opts.env);
+          next = addRuntimeText((await f.exists()) ? await f.text() : undefined, { cli: known.cli, kind: known.kind, path: row.path, ...(row.misplaced ? { beside: row.misplaced } : {}) }, env);
         } catch (e) {
           return json({ ok: false, error: (e as Error).message }, 409);
         }
+        const spec = parseRuntimesYaml(next.text, env).config.runtimes.find((r) => r.name === next.name)!;
         await writeFileAtomic(file, next.text);
-        return json({ ok: true, runtime: next.name, restart: true });
+        opts.runtimes.add(spec);
+        await opts.onRuntimeAdded?.(spec);
+        return json({ ok: true, runtime: next.name });
       },
     },
   };

@@ -5,6 +5,7 @@ import { failureText } from "./call-trace.ts";
 import { localized, useLang } from "./i18n.ts";
 import { LOCALE, type Key } from "./messages.ts";
 import { HEALTH, Icon, STATUS } from "./Tiles.tsx";
+import { offlineLast } from "./offline-last.ts";
 import { Loading } from "./States.tsx";
 import { fmtCostOf } from "./Usage.tsx";
 
@@ -128,7 +129,7 @@ export default function SettingsStatus() {
       {mesh && (
         <>
           <p className="sethead sub">{t("settings.mesh")}</p>
-          {[...(mesh.self ? [mesh.self] : []), ...mesh.nodes].map((n) => {
+          {[...(mesh.self ? [mesh.self] : []), ...offlineLast(mesh.nodes, (n) => n.online)].map((n) => {
             const self = n === mesh.self;
             return (
               <div key={n.dnsName || n.name} className="svcrow" title={[n.dnsName, n.addresses.join(", "), [n.os, n.tags.join(", ")].filter(Boolean).join(" · "), n.relay ? `relay: ${n.relay}` : ""].filter(Boolean).join("\n")}>

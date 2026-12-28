@@ -28,7 +28,7 @@ export function LocalSpacePrefs() {
   }, []);
   const can = localControls(v);
   const managed = v.kind === "managed";
-  const status = v.loading ? w.t("localChecking") : v.action ? w.t(ACTION[v.action]) : v.kind === "none" ? w.t("localNotInstalled") : v.running ? w.t("localIsRunning") : w.t("localIsStopped");
+  const status = v.loading ? w.t("localChecking") : v.action ? w.t(ACTION[v.action]) : v.kind === "none" ? w.t("localNotInstalled") : w.t(v.running ? "localIsRunning" : v.silent ? "localIsSilent" : "localIsStopped");
   const openLogs = async () => {
     const r = await space.invoke("localSpace.openLogs");
     setNote(r.ok ? (r.data.copied ? w.t("localLogsCopied", { cmd: r.data.copied }) : null) : r.error);

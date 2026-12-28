@@ -1,4 +1,6 @@
+import type { RunSource } from "../../space/agents/run-source.ts";
 import type { Attach } from "../../space/agents/anchor.ts";
+import { commandOf } from "./develop-composer-rules.ts";
 import type { RuntimeFeatures } from "../../space/develop/api.ts";
 import type { CliUnavailable, CliView } from "../../space/develop/cli.ts";
 import type { FileHit, FileSearch } from "../../space/develop/files-search.ts";
@@ -47,7 +49,7 @@ export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?o
 export type HistoryMessage = HistoryMessageLike;
 
 /** A run as `GET …/runs/:id` answers it. */
-export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
+export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; source?: RunSource; startedAt: number; finishedAt: number | null };
 
 /** The Developer's routes on this Space. */
 export const DEVELOPER = "space/developer";
@@ -96,17 +98,31 @@ export const startTurn = async (s: Pick<SessionView, "id" | "model" | "permissio
 /** What a turn starts with, whichever conversation it belongs to. */
 export type TurnSettings = { model: string | null; permission: Permission; effort: string | null };
 
+/** The settings as the chat route reads them. */
+function settingsBody(s: TurnSettings): Record<string, unknown> {
+  const mode = permissionMode(s.permission);
+  return { interactive: true, ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) };
+}
+
+/**
+ * The person is writing: have the process that will answer started meanwhile (docs/runtimes.md#a-process-before-the-turn).
+ * `where` as for `startChat`. Only a head start: a machine that cannot (an older one) starts it with the message.
+ */
+export const warmChat = (base: string, where: Record<string, unknown>, s: TurnSettings): Promise<void> =>
+  fetch(`${base}/warm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...where, ...settingsBody(s) }) }).then(() => {}, () => {});
+
 /**
  * Start a turn through an agent's chat route: `where` names its conversation (`develop`, or `sessionId`
  * and `fork`; nothing for a new one). The answer names the run, and the conversation where the Space
  * keeps one (docs/unified-shell.md#conversations).
  */
 export async function startChat(base: string, where: Record<string, unknown>, s: TurnSettings, turn: Turn): Promise<{ runId: string; conversation: string | null }> {
-  const mode = permissionMode(s.permission);
+  // The words stay in the message: a peer too old to know the field hands them to its runtime, which may read them itself.
+  const command = where.aside ? null : commandOf(turn.message);
   const r = await fetch(`${base}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...where, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
+    body: JSON.stringify({ ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
   });
   const runId = r.headers.get("x-run-id");
   if (!r.ok || !runId) {

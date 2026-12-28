@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import type { PersonAsk } from "../agents/runs.ts";
 import { TeamStore } from "../team/store.ts";
-import { createPermissionRoutes } from "./api.ts";
+import { createPeerPermissionRoutes, createPermissionRoutes } from "./api.ts";
 import { PermissionService } from "./service.ts";
 import { PermissionStore } from "./store.ts";
 import type { PermissionsView, PolicyRow, PolicySubject, Scope } from "./types.ts";
@@ -274,6 +274,16 @@ describe("the routes", () => {
     expect((await call(routes, "GET", "/api/permissions/resolve?agent=notes/librarian")).body.resolved).toMatchObject({ level: "plan", apps: "off" });
     expect((await call(routes, "GET", "/api/permissions/resolve")).status).toBe(400);
     expect((await call(routes, "GET", "/api/permissions/resolve?agent=a/b&project=x")).status).toBe(400);
+  });
+
+  test("a hub hears the level a conversation begins with here, and nothing else", async () => {
+    const { service } = setup();
+    service.set(SPACE, { level: "full" });
+    const routes = createPeerPermissionRoutes(service);
+    const ask = async (q: string) => routes["/api/permissions/resolve"]!.GET!(Object.assign(new Request(`http://x/api/peer/permissions/resolve${q}`), { params: {} }), undefined as never) as Promise<Response>;
+    expect(await (await ask("?agent=space/developer&project=1")).json()).toEqual({ ok: true, resolved: { level: "full" } });
+    expect((await ask("")).status).toBe(400);
+    expect(Object.keys(routes)).toEqual(["/api/permissions/resolve"]);
   });
 
   test("an app's token and a turn's run token are refused", async () => {
