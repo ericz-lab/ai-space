@@ -101,9 +101,16 @@ final class TerminalStore: HubStore {
         }
         guard !list.isEmpty, let data = try? JSONEncoder().encode(list) else { return Self.forget(shelf) }
         try? FileManager.default.createDirectory(at: shelf.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Readable while the phone is unlocked only; Caches is in no backup.
-        try? data.write(to: shelf, options: [.atomic, .completeFileProtection])
+        // Caches is in no backup.
+        try? data.write(to: shelf, options: Self.locked)
     }
+
+    /// Readable while the phone is unlocked only. A Mac has no such files and refuses to write one.
+    #if targetEnvironment(macCatalyst)
+    private static let locked: Data.WritingOptions = [.atomic]
+    #else
+    private static let locked: Data.WritingOptions = [.atomic, .completeFileProtection]
+    #endif
 
     static func forget(_ shelf: URL) {
         try? FileManager.default.removeItem(at: shelf)
