@@ -52,6 +52,21 @@ describe("the run token of a conversation", () => {
     expect(tokens.callerOf(t.token)).toBe("stale");
   });
 
+  test("made ahead of a turn opens nothing, and is the next conversation's with that turn's own level", () => {
+    const { tokens, turn } = setup();
+    const { token } = tokens.warm("notes/assistant");
+    expect(tokens.warm("notes/assistant").token).toBe(token);
+    expect(tokens.callerOf(token)).toBe("stale");
+    expect(turn("todo/assistant").token).not.toBe(token);
+    const first = turn("notes/assistant", { level: "edit" });
+    expect(first.token).toBe(token);
+    expect(tokens.resolve(token)).toEqual({ agent: "notes/assistant", runId: first.run.id, level: "edit" });
+    expect(turn("notes/assistant").token).not.toBe(token);
+    // A conversation this process has no token of yet (the Space started again).
+    const kept = tokens.warm("notes/assistant", "s-9").token;
+    expect(turn("notes/assistant", { session: "s-9" }).token).toBe(kept);
+  });
+
   test("of a turn that did not start is gone", () => {
     const { tokens } = setup();
     const minted = tokens.mint("notes/assistant", { level: "ask" });
