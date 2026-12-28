@@ -311,7 +311,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
   // The status table (docs/model-machines.md#status): limits and successes from the calls, installed and signed in from probes.
-  const runtimeHealth = new RuntimeHealth({ prober: probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem()) });
+  const prober = probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem());
+  const runtimeHealth = new RuntimeHealth({ prober });
   runtimeHealth.seed(modelStore.lastOk());
   // Each runtime's last credit, quota or rate limit, read again from the ledger's errors and traces of the last eight days.
   runtimeHealth.seedLimits(modelStore.limitFailures(Date.now() - 8 * 86400_000));
@@ -486,7 +487,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
   // Signing in to an agent CLI from the panel (docs/runtimes.md#signing-in): only one the probes found here.
-  const cliLogins = new CliLogins({ pathOf: (kind) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind)?.path, onSignedIn: probeAll, env });
+  const cliLogins = new CliLogins({ pathOf: (kind) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind)?.path, signedIn: async (kind, path) => {
+    const r = await prober({ machine: "", spec: { name: kind, kind, bin: [path] } as RuntimeSpec });
+    return r.probeTimedOut ? undefined : r.signedIn === true;
+  }, onSignedIn: probeAll, env });
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
     here: () => readinessHere({ health: runtimeHealth, runtimes, resting: (provider) => modelGateway.restOf(provider) }),

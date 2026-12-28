@@ -24,6 +24,7 @@ export type SignInNow = {
   login: CliLogin | null;
   /** Why the last request did not go through. */
   error: string;
+  /** `here` given: the other way than the one that runs, picked in it. */
   start: (kind: string, here?: boolean) => Promise<void>;
   code: (code: string) => Promise<void>;
   cancel: () => Promise<void>;
@@ -88,6 +89,7 @@ const PROBLEMS: Record<NonNullable<CliLogin["problem"]>, Key> = {
   expired: "signin.expired",
   network: "signin.network",
   region: "signin.region",
+  unsure: "signin.unsure",
   other: "signin.other",
 };
 
