@@ -140,6 +140,8 @@ export class CliLogins {
         onOutput: (text) => this.heard(entry, text),
       });
       delete entry.write;
+      // Spent, whatever came of it.
+      for (const k of ["url", "code", "takesCode"] as const) delete login[k];
       if (r.aborted) return;
       if (r.timedOut) return void fail("expired");
       if (r.code !== 0) {

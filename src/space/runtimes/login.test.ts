@@ -67,7 +67,8 @@ describe.skipIf(process.platform === "win32")("a sign-in", () => {
     await s.logins.start("claude-code", true);
     await s.until((l) => Boolean(l.takesCode));
     s.logins.code("claude-code", "abc#bad");
-    expect(await s.until((l) => l.state === "failed")).toMatchObject({ problem: "code-refused" });
+    // Its page is spent, and no longer told.
+    expect(await s.until((l) => l.state === "failed")).toEqual({ kind: "claude-code", state: "failed", here: true, problem: "code-refused" });
     expect(s.looked()).toBe(0);
     expect(await s.ran()).toBe("auth login browser= token=\n");
     expect(s.logins.code("claude-code", "abc#good")).toBe(false);
@@ -80,7 +81,7 @@ describe.skipIf(process.platform === "win32")("a sign-in", () => {
     expect(await s.ran()).toStartWith("login --device-auth ");
     expect(s.logins.code("codex-cli", "abcd")).toBe(false);
     await writeFile(join(s.home, "approved"), "");
-    await s.until((l) => l.state === "done");
+    expect(await s.until((l) => l.state === "done")).toEqual({ kind: "codex-cli", state: "done", here: false });
     await s.logins.start("codex-cli", true);
     await Bun.sleep(100);
     expect(await s.ran()).toContain("\nlogin browser=");
