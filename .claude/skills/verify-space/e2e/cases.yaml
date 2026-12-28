@@ -39,7 +39,7 @@ cases:
       - see: role=link[name="Settings"]
       - see: role=button[name="Space Assistant"]
       - see: role=button[name="Director"]
-      - see: role=button[name="Engineer"]
+      - see: role=button[name="App Engineer"]
       - see: role=navigation[name="Screens"]
 
   - id: launcher-first-apps-card
@@ -120,7 +120,7 @@ cases:
       # Each chat case that sends talks to an agent of its own: cases run at once, and an agent's
       # open conversation is the Server's, shared by every tab.
       - goto: "/classic#chat=space/engineer"
-      - see: role=dialog[name="Engineer"]
+      - see: role=dialog[name="App Engineer"]
       - select: { in: 'role=combobox[name="Runtime and model tier (full context)"]', option: "claude · Basic · haiku" }
       - type: { into: 'role=textbox[name="Message"]', text: "basic tier check" }
       - press: Enter
@@ -663,7 +663,7 @@ cases:
       - click: '.tk-place [aria-label="Project: No project"]'
       - click: role=menuitemradio[name^="e2e-start-project"]
       - goto: "/#/?agent=space%2Fengineer"
-      - see: '.tk-who [aria-label="Who answers: Engineer"]'
+      - see: '.tk-who [aria-label="Who answers: App Engineer"]'
       - see: '.tk-place [aria-label="Project: No project"]'
       - click: role=link[name="New"]
       - see: '.tk-place [aria-label="Project: e2e-start-project"]'
