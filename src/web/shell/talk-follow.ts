@@ -64,6 +64,8 @@ export function useFollow(sent: number) {
   const col = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [away, setAway] = useState(false);
+  /** The person has let go, however near the end they are. */
+  const [loose, setLoose] = useState(false);
   const toNewest = () => {
     const el = box.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -71,6 +73,7 @@ export function useFollow(sent: number) {
   useLayoutEffect(() => {
     following.current = true;
     setAway(false);
+    setLoose(false);
     toNewest();
   }, [sent]);
   useEffect(() => {
@@ -84,6 +87,7 @@ export function useFollow(sent: number) {
       last = place();
       mark = following.current ? [] : markOf(el, inner);
       setAway(!following.current && last.height - last.view - last.top >= NEAR);
+      setLoose(!following.current);
     };
     const letGo = () => {
       if (!following.current || el.scrollHeight - el.clientHeight <= SAME) return;
@@ -152,9 +156,10 @@ export function useFollow(sent: number) {
   const toEnd = () => {
     following.current = true;
     setAway(false);
+    setLoose(false);
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: scrollBehavior() });
   };
   /** The page itself takes the reader somewhere else. */
   const leave = () => void (following.current = false);
-  return { box, col, away, toEnd, leave };
+  return { box, col, away, loose, toEnd, leave };
 }

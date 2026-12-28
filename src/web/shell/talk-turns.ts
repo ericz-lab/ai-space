@@ -40,32 +40,42 @@ export function showLines(text: string): { shown: Shown[]; text: string } {
   return shown.length ? { shown, text: text.replace(SHOW_RE, "").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
 }
 
+const says = (s: DevStep, clean: (text: string) => string) => s.kind === "text" && !!clean(s.text).trim();
+/** Which text of the turn is its newest: what `layTurn` keeps from, for a reader who stops following here. */
+export const newestText = (turn: DevTurn, clean: (text: string) => string): number => Math.max(0, turn.steps.filter((s) => says(s, clean)).length - 1);
+
 /**
  * A turn's words and what stands on its own; everything else is work. A message added to the turn
  * ends one part of it and begins the next: each part has its own line for its work, over its own
  * words, so what stood above the message stays as it was and what is done after it stands below. A
  * part says its newest text, so what it said on the way folds as the next text begins; the last part
  * of an ended turn says its closing texts (or, when it ended on a call, the last thing it said).
+ * `kept`: from this text of the turn on, counted from 0, all of them stand: somebody is reading there.
  */
-export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x): LaidTurn {
+export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x, kept = Number.POSITIVE_INFINITY): LaidTurn {
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
     for (const show of list) if (!blocks.some((b) => b.kind === "show" && showKey(b.show) === showKey(show))) blocks.push({ kind: "show", id: `show:${showKey(show)}`, show });
   };
+  let before = 0;
   // Named by their place in the turn: the stream and the transcript number their steps differently, and
   // a block keeps its element when the one takes the other's place.
   const part = (steps: DevStep[], n: number, last: boolean) => {
     let tail = steps.length;
     while (last && turn.end !== "running" && tail > 0 && steps[tail - 1]!.kind === "text") tail--;
-    const newest = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
+    // Which text of the turn each step is, and the first that stands: later ones are named by how far they are from it.
+    const nth = steps.map((s) => (says(s, clean) ? before++ : -1));
+    const newest = nth.findLastIndex((k) => k >= 0);
+    const first = nth.findIndex((k) => k >= kept);
+    const main = first < 0 ? newest : first;
     const line: Extract<Block, { kind: "work" }> = { kind: "work", id: `work:${n}`, steps: [], last, sent: 0 };
     const at = blocks.push(line) - 1;
     steps.forEach((s, i) => {
       if (s.kind === "text") {
         const { shown, text } = showLines(clean(s.text));
-        if (i === newest || i >= tail) {
-          if (text.trim()) blocks.push({ kind: "text", id: i === newest ? `say:${n}` : `say:${n}:${i - steps.length}`, text, live: s.live });
+        if (i >= main || i >= tail) {
+          if (text.trim()) blocks.push({ kind: "text", id: i === main ? `say:${n}` : `say:${n}:${nth[i]! - nth[main]!}`, text, live: s.live });
         } else if (text.trim()) line.steps.push(s);
         return shows(shown);
       }
@@ -94,9 +104,9 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
   return { turn, work, blocks };
 }
 
-/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. */
-export function layTurns(turns: DevTurn[], clean?: (text: string) => string): LaidTurn[] {
-  const laid = turns.map((t) => layTurn(t, clean));
+/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. `kept` by the turn's id. */
+export function layTurns(turns: DevTurn[], clean?: (text: string) => string, kept?: ReadonlyMap<string, number>): LaidTurn[] {
+  const laid = turns.map((t) => layTurn(t, clean, kept?.get(t.id)));
   const seen = new Set<string>();
   for (const l of laid.toReversed()) {
     l.blocks = l.blocks.filter((b) => b.kind !== "show" || !seen.has(showKey(b.show)));
