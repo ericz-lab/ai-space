@@ -1,6 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { connectionCaller } from "../auth/caller.ts";
+import { callerName, connectionCaller } from "../auth/caller.ts";
+import { createConnectionPeerServe } from "../peers/connection-serve.ts";
+import { PeerHub } from "../peers/hub.ts";
+import { createPeerServeRoutes } from "../peers/serve.ts";
 import { hostShell } from "../host-tools.ts";
 import { WINDOWS } from "../testing.ts";
 import { PASSPHRASE_HEADER, createTerminalRoutes, terminalWebSocket } from "./api.ts";
@@ -308,3 +311,47 @@ test("a viewer far behind gets the recent state once it can, not the whole flood
   expect(read(c)).toBeLessThan(got + KEPT_OUTPUT + 4096);
   expect(s.service.list()).toMatchObject([{ id, state: "open" }]);
 }, 20_000);
+
+// ------------------------------------------------------------------ through a hub
+
+test("through a hub: the peer keeps the shell and only the hub that opened it takes it up again", async () => {
+  const peer = space();
+  const gone = () => Response.json({ ok: true, apps: [], services: [], widgets: [], agents: [] });
+  const lists = new Proxy({}, { get: () => ({ GET: gone, POST: gone, DELETE: gone, PATCH: gone, PUT: gone }), has: () => true }) as never;
+  const terminal = createTerminalRoutes({ service: peer.service, name: "david" });
+  const peerServer = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createPeerServeRoutes({ token: "s3cret", name: "david", panel: lists, agents: lists, terminal }) as never, websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
+  const peers = new PeerHub([{ name: "david", url: `http://127.0.0.1:${peerServer.port}`, token: "s3cret", headers: {}, refreshMs: 10_000 }]);
+  const hubService = new TerminalService({ config: { ...CONFIG, enabled: false }, cwd: "/", log: () => {} });
+  const hubServer = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createTerminalRoutes({ service: hubService, name: "hub", hub: peers }), websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
+  stops.push(() => (peers.stop(), hubServer.stop(true), peerServer.stop(true)));
+  const hub = `http://127.0.0.1:${hubServer.port}`;
+  const path = "/api/peers/david/terminal";
+
+  const t = await j(await post(hub, `${path}/sessions`, { keep: true }, { origin: hub }));
+  const c = connect(wsUrl(hub, `${path}/ws`, t.ticket!));
+  await c.waitControl("ready");
+  c.send("sleep 0.5; echo away-$((6*7))\n");
+  await c.waitFor(/sleep 0.5/);
+  c.cut();
+  await kept(peer, t.id!);
+  // The peer's own page has the id from its status; even the key would not open it there.
+  expect((await ask(peer, t.id!, { key: t.resume })).status).toBe(404);
+  expect((await post(hub, `${path}/sessions/${t.id}/resume`, { key: t.resume }, { origin: "https://evil.example.com" })).status).toBe(403);
+  const r = await j(await post(hub, `${path}/sessions/${t.id}/resume`, { key: t.resume, offset: read(c) }, { origin: hub }));
+  expect(r.ok).toBe(true);
+  const d = connect(wsUrl(hub, `${path}/ws`, r.ticket!));
+  await d.waitFor(/away-42/);
+  // The page's end crosses the bridge as any frame does.
+  d.ws.send(JSON.stringify({ type: "end" }));
+  await d.closed;
+  expect(peer.row(t.id!)).toMatchObject({ reason: "closed", drops: 1, resumes: 1 });
+});
+
+test("a package connection carries its own name to the terminal, and a header cannot claim it", async () => {
+  const seen: string[] = [];
+  const route = { "/api/peer/terminal": { GET: (req: Request) => (seen.push(callerName(req)), Response.json({ ok: true })) } };
+  const serve = createConnectionPeerServe({ routes: route as never, allows: () => true });
+  const meta = { operation: "peer", method: "GET", path: "/api/peer/terminal", headers: [["authorization", "Bearer other"], ["x-space-caller", "connection:c2"]] };
+  for (const id of ["c1", "c2"]) expect((await serve({ id, remoteSpaceId: `space-${id}` } as never, meta, new ReadableStream(), new AbortController().signal)).status).toBe(200);
+  expect(seen).toEqual([connectionCaller("c1"), connectionCaller("c2")]);
+});

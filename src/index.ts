@@ -122,7 +122,7 @@ import { buildTalkScript } from "./web/talk/build.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
@@ -1269,6 +1269,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
+  // A shell kept for a hub to come back to ends with the grant it was opened under (docs/terminal.md#peers), as its open sockets do.
+  packageConnections.onChange((id, change) => { if (change.kind === "reset" || (change.kind === "grants" && change.revokedScopes.includes("terminal"))) terminal.endOf(connectionCaller(id)); });
   // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
     // Chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side

@@ -25,6 +25,7 @@ const mirrored = (req: Request): boolean => new URL(req.url).pathname.startsWith
  *
  *   GET    /api/peers/:peer/terminal           ┐ the same on a peer machine: forwarded to its /api/peer/terminal/…
  *   POST   /api/peers/:peer/terminal/sessions  │ with the hub's bearer token; the socket is bridged frame by frame
+ *   POST   /api/peers/:peer/terminal/sessions/:id/resume │
  *   DELETE /api/peers/:peer/terminal/sessions/:id │
  *   GET    /api/peers/:peer/terminal/ws        ┘
  *
@@ -212,6 +213,7 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
 
   routes["/api/peers/:peer/terminal"] = { GET: proxy(FORWARD_TIMEOUT_MS) };
   routes["/api/peers/:peer/terminal/sessions"] = { POST: guarded(proxy(FORWARD_TIMEOUT_MS)) };
+  routes["/api/peers/:peer/terminal/sessions/:id/resume"] = { POST: guarded(proxy(FORWARD_TIMEOUT_MS)) };
   routes["/api/peers/:peer/terminal/sessions/:id"] = { DELETE: guarded(proxy(FORWARD_TIMEOUT_MS)) };
   routes["/api/peers/:peer/terminal/ws"] = {
     GET: guarded((req, server) => {
