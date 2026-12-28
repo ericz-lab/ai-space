@@ -59,11 +59,13 @@ export type Site = {
   files: number;
   /** The current version's kind (kinds/): "page", "design", ... */
   kind: string;
+  /** The current version's own title, for a kind that has one (kinds/types.ts `title`); else "". */
+  title: string;
   createdAt: number;
   updatedAt: number;
 };
 /** `kind`: the version's kind (kinds/), from the marker file at its root. */
-export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: number; current: boolean; kind: string };
+export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: number; current: boolean; kind: string; /** Made by hand in the viewer (`edit`), not published. */ edited: boolean };
 export type Upload = { path: string; bytes: Uint8Array };
 
 /** A part of the page someone selected and attached to a message. */
@@ -211,6 +213,9 @@ export function contentType(path: string): string {
   return /\.(md|txt)$/i.test(path) ? "text/plain;charset=utf-8" : "application/octet-stream";
 }
 
+/** How long hand edits go into the version they started (`Store.edit`). */
+const EDIT_SPAN = 60 * 60_000;
+
 export type StoreOptions = { maxSiteBytes: number; maxFiles: number; keepVersions: number; now?: () => number };
 
 /**
@@ -294,6 +299,10 @@ export class Store {
   constructor(readonly db: Database, readonly objects: ObjectStore, readonly opts: StoreOptions) {
     this.now = opts.now ?? Date.now;
     this.db.exec(SCHEMA);
+    // Added after the first release.
+    const cols = new Set(this.db.query<{ name: string }, []>("PRAGMA table_info(pages_versions)").all().map((c) => c.name));
+    if (!cols.has("title")) this.db.exec("ALTER TABLE pages_versions ADD COLUMN title TEXT NOT NULL DEFAULT ''");
+    if (!cols.has("edited")) this.db.exec("ALTER TABLE pages_versions ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
   }
 
   /**
@@ -340,7 +349,7 @@ export class Store {
 
 
   private siteQuery(where = "") {
-    return `SELECT s.*, v.bytes, v.count, ${KIND_SQL} AS kind, (SELECT COUNT(*) FROM pages_versions x WHERE x.site = s.name) AS nversions
+    return `SELECT s.*, v.bytes, v.count, v.title, ${KIND_SQL} AS kind, (SELECT COUNT(*) FROM pages_versions x WHERE x.site = s.name) AS nversions
       FROM pages_sites s JOIN pages_versions v ON v.site = s.name AND v.num = s.current ${where}`;
   }
 
@@ -368,7 +377,7 @@ export class Store {
   versions(name: string): Version[] {
     const site = this.get(name);
     if (!site) throw new PageError("not_found", 404, name);
-    const rows = this.db.query(`SELECT num, bytes, count, note, origin, created_at, ${KIND_SQL} AS kind FROM pages_versions v WHERE site = ? ORDER BY num DESC`).all(name) as Row[];
+    const rows = this.db.query(`SELECT num, bytes, count, note, origin, created_at, edited, ${KIND_SQL} AS kind FROM pages_versions v WHERE site = ? ORDER BY num DESC`).all(name) as Row[];
     return rows.map((r) => ({
       num: Number(r.num),
       bytes: Number(r.bytes),
@@ -378,6 +387,7 @@ export class Store {
       createdAt: Number(r.created_at),
       current: Number(r.num) === site.current,
       kind: String(r.kind),
+      edited: Number(r.edited) === 1,
     }));
   }
 
@@ -411,7 +421,56 @@ export class Store {
     return this.exclusive(() => this.write(input, files, bytes, wanted));
   }
 
-  private async write(input: { hint?: string; visibility?: Visibility; spa?: boolean; note?: string; origin?: Origin | null }, files: Upload[], bytes: number, wanted: string | undefined): Promise<Site> {
+  /**
+   * Hand edits from the viewer: the current version with one file replaced and others added. `base`
+   * is the sha of that file as the editor read it; when another version came meanwhile this refuses
+   * (`edit_conflict`), and nothing is lost on either side. Edits within an hour of each other stay one
+   * version, so an afternoon of drawing does not push the published versions out of the kept ones;
+   * `apart` starts a new one all the same (keeping one's own board over another's edits).
+   */
+  async edit(name: string, input: { file: string; base: string; uploads: Upload[]; apart?: boolean }): Promise<{ site: Site; rev: string }> {
+    return this.exclusive(async () => {
+      const cur = this.files(name);
+      if (!cur) throw new PageError("not_found", 404, name);
+      if (cur.files[input.file]?.sha !== input.base) throw new PageError("edit_conflict", 409, name);
+      const next = new Map<string, Uint8Array>();
+      for (const [path, f] of Object.entries(cur.files)) {
+        const bytes = await this.objects.get(f.sha);
+        if (bytes) next.set(path, bytes);
+      }
+      for (const u of input.uploads) next.set(cleanPath(u.path), u.bytes);
+      // Undo and "keep mine" can bring back a picture that a version published meanwhile left out.
+      const lost = (kindOf((p) => next.has(p))?.names?.(next) ?? []).filter((p) => !next.has(p));
+      if (lost.length) {
+        for (const { files } of this.db.query<{ files: string }, [string]>("SELECT files FROM pages_versions WHERE site = ? ORDER BY num DESC").all(name)) {
+          const old = decode(files, FILES, `pages_versions ${name}`);
+          for (const p of lost) {
+            const bytes = !next.has(p) && old[p] ? await this.objects.get(old[p].sha) : null;
+            if (bytes) next.set(p, bytes);
+          }
+        }
+      }
+      const { files } = checkUpload([...next].map(([path, bytes]) => ({ path, bytes })));
+      if (files.length > this.opts.maxFiles) throw new PageError("too_many_files", 400, `${files.length} > ${this.opts.maxFiles}`);
+      const bytes = files.reduce((s, f) => s + f.bytes.byteLength, 0);
+      if (bytes > this.opts.maxSiteBytes) throw new PageError("too_large", 413, `${Math.round(this.opts.maxSiteBytes / 1048576)} MB`);
+      const v = this.db.query("SELECT num, edited, created_at FROM pages_versions WHERE site = ? ORDER BY num DESC LIMIT 1").get(name) as Row;
+      const amend = !input.apart && Number(v.edited) === 1 && Number(v.num) === cur.num && this.now() - Number(v.created_at) < EDIT_SPAN;
+      const site = await this.write({ edited: true, ...(amend ? { amend: cur.num } : {}) }, files, bytes, name);
+      return { site, rev: this.files(name)!.files[input.file]!.sha };
+    });
+  }
+
+  byImportKey(key: string): Site | null {
+    const r = this.db.query<{ name: string }, [string]>("SELECT name FROM pages_sites WHERE import_key = ?").get(key);
+    return r ? this.get(r.name) : null;
+  }
+
+  setImportKey(name: string, key: string): void {
+    this.db.query("UPDATE pages_sites SET import_key = ? WHERE name = ?").run(key, name);
+  }
+
+  private async write(input: { edited?: boolean; amend?: number; hint?: string; visibility?: Visibility; spa?: boolean; note?: string; origin?: Origin | null }, files: Upload[], bytes: number, wanted: string | undefined): Promise<Site> {
     const name = wanted ?? this.freeName(input.hint ?? "page", input.visibility === "unlisted");
 
     const map: Files = {};
@@ -425,6 +484,16 @@ export class Store {
     }
 
     const at = this.now();
+    const byPath = new Map(files.map((f) => [f.path, f.bytes]));
+    const title = (kindOf((p) => byPath.has(p))?.title?.(byPath) ?? "").slice(0, 200);
+    if (input.amend !== undefined) {
+      this.db.transaction(() => {
+        this.db.query("UPDATE pages_versions SET files = ?, bytes = ?, count = ?, title = ? WHERE site = ? AND num = ?").run(JSON.stringify(map), bytes, files.length, title, name, input.amend!);
+        this.db.query("UPDATE pages_sites SET updated_at = ? WHERE name = ?").run(at, name);
+      })();
+      this.changed(name);
+      return this.get(name)!;
+    }
     this.db.transaction(() => {
       const existing = this.get(name);
       const num = existing ? (this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ?").get(name) as { m: number }).m + 1 : 1;
@@ -432,8 +501,8 @@ export class Store {
         this.db.query("INSERT INTO pages_sites (name, visibility, spa, current, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
           .run(name, input.visibility ?? "public", input.spa ? 1 : 0, num, at, at);
       }
-      this.db.query("INSERT INTO pages_versions (site, num, files, bytes, count, note, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(name, num, JSON.stringify(map), bytes, files.length, (input.note ?? "").slice(0, 200), input.origin ? JSON.stringify(input.origin) : null, at);
+      this.db.query("INSERT INTO pages_versions (site, num, files, bytes, count, note, origin, created_at, title, edited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(name, num, JSON.stringify(map), bytes, files.length, (input.note ?? "").slice(0, 200), input.origin ? JSON.stringify(input.origin) : null, at, title, input.edited ? 1 : 0);
       this.db.query("UPDATE pages_sites SET current = ?, updated_at = ? WHERE name = ?").run(num, at, name);
       if (existing && input.visibility) this.db.query("UPDATE pages_sites SET visibility = ? WHERE name = ?").run(input.visibility, name);
       if (existing && input.spa !== undefined) this.db.query("UPDATE pages_sites SET spa = ? WHERE name = ?").run(input.spa ? 1 : 0, name);
@@ -497,9 +566,9 @@ export class Store {
     return r && origin ? { num: Number(r.num), origin, createdAt: Number(r.created_at) } : null;
   }
 
-  /** The newest version of a page published at or after `since`, if any. */
+  /** The newest version of a page published (not made by hand) at or after `since`, if any. */
   versionSince(name: string, since: number): number | null {
-    const r = this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ? AND created_at >= ?").get(name, since) as { m: number | null } | null;
+    const r = this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ? AND created_at >= ? AND edited = 0").get(name, since) as { m: number | null } | null;
     return r?.m ?? null;
   }
 
@@ -617,6 +686,7 @@ function toSite(r: Row): Site {
     bytes: Number(r.bytes),
     files: Number(r.count),
     kind: String(r.kind),
+    title: String(r.title ?? ""),
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
   };
