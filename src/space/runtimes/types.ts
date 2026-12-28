@@ -464,6 +464,8 @@ export type ClaudeCodeSpec = {
   sshHost?: string;
   /** Extra arguments appended to every chat turn (a permission wrapper, say). */
   chatArgs: string[];
+  /** Whether chats keep Claude Code's Artifact tool and the Claude Docs connector, which make pages on claude.ai; off by default. */
+  claudeAiPages?: boolean;
   /** Home directory whose `.claude/projects` holds the transcripts; default the process's (tests). */
   transcriptHome?: string;
   /**

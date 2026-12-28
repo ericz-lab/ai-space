@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { publishRule } from "../pages/prompt.ts";
 import type { Workspace } from "../workspace.ts";
 
 const BOARD_LINES = [
@@ -26,6 +27,7 @@ export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
     "Do what is asked rather than describe how. Find out yourself what you can; ask only for a decision that is the person's. Each command explains itself with --help; when a sandbox keeps `space` from reaching the Space, ask to run it outside.",
     `- Make an app: \`space app create <name> --title "<Title>" --description "<one sentence>"\` installs it from the template at once and it appears in the rail. The title and the description are the person's words for it, in their language; only <name> is a lowercase English id. Its source is app-src/<name>/: change the files there, then \`space app build <name>\`. For "make an app that ..." choose the name and the details yourself, create it right away, build a small first version that works, and show it; then check and improve it. The rules are in ${skill}.`,
     "- Change an app: follow app-src/<name>/AGENTS.md and finish as it says. One made here ends with `space app build <name>`; one with a deploy channel ends with a commit, and deploying it needs the person's yes. Never edit apps/<name>/.",
+    `- ${publishRule(sharedSkills)}`,
     ...BOARD_LINES,
   ].join("\n");
 }

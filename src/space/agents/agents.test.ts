@@ -103,7 +103,7 @@ describe("agents api", () => {
     expect(ev[0]).toMatchObject({ type: "system", session_id: "cafe0001-0000-4000-8000-000000000000" });
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     // The memory directory (docs/app-spec.md#memory) comes with its edit rule in the allow-list.
-    expect(text).toContain("--model --permission-mode --append-system-prompt --add-dir --allowedTools --extra");
+    expect(text).toContain("--model --permission-mode --append-system-prompt --add-dir --allowedTools --disallowedTools --extra");
     expect(text).toContain("prompt=You are the librarian.");
     expect(text).toContain(`cwd=${appDir}`);
     expect(ev.at(-1)).toEqual({ type: "done" });
@@ -131,7 +131,7 @@ describe("agents api", () => {
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     expect(text).toContain(`cwd=${home}`);
     // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
-    expect(text).toContain(process.platform === "win32" ? "--add-dir --extra" : "--add-dir --allowedTools --extra");
+    expect(text).toContain(process.platform === "win32" ? "--add-dir --disallowedTools --extra" : "--add-dir --allowedTools --disallowedTools --extra");
     expect(text).toContain("--model");
   });
 

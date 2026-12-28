@@ -23,7 +23,8 @@ import { MANIFEST_FILE } from "./manifest/manifest.ts";
  *   ├── logs/
  *   ├── icons/   the panel's icon packs, one directory per pack, made on the first upload (src/space/panel/icons.ts)
  *   ├── run/     files ai-space writes for other programs: the router's Caddyfile and admin socket (src/space/router/)
- *   ├── .claude/skills/  links to every shared and app skill, for sessions started by hand (src/space/skills.ts)
+ *   ├── .claude/skills/, .agents/skills/  links to every shared and app skill, for the Claude Code and Codex
+ *   │                    sessions that run here (src/space/skills.ts)
  *   ├── AGENTS.md        the workspace guide for such sessions, generated from a template plus
  *   │                    AGENTS.local.md (the operator's notes); CLAUDE.md links to it (src/space/guide.ts)
  *   └── .env     ai-space configuration and the secrets app manifests reference

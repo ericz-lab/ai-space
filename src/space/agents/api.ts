@@ -507,7 +507,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       return { ...who, systemPrompt: prompt, tools: [] };
     }
     if (app === SPACE_APP && name === DIRECTOR_NAME) {
-      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DELEGATE_TOOLS] : [] };
+      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? [], opts.sharedSkills), SPACE_APP), tools: opts.runTokens ? [...DELEGATE_TOOLS] : [] };
     }
     if (app === SPACE_APP && name === ENGINEER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;

@@ -201,10 +201,10 @@ export class RuntimeRegistry {
     if (!gateway) return undefined;
     const bin = this.claudeCommand() ?? [];
     const own = this.ownClaude();
-    const key = JSON.stringify([bin, own?.chatArgs, own?.transcriptHome]);
+    const key = JSON.stringify([bin, own?.chatArgs, own?.claudeAiPages, own?.transcriptHome]);
     let adapter = this.ofGateway.get(key);
     if (!adapter) {
-      adapter = createClaudeCode({ name: GATEWAY_RUNTIME, kind: "claude-code", bin, chatArgs: own?.chatArgs ?? [], ...(own?.transcriptHome ? { transcriptHome: own.transcriptHome } : {}), gateway: "space" }, { gateway, own: true });
+      adapter = createClaudeCode({ name: GATEWAY_RUNTIME, kind: "claude-code", bin, chatArgs: own?.chatArgs ?? [], ...(own?.claudeAiPages ? { claudeAiPages: true } : {}), ...(own?.transcriptHome ? { transcriptHome: own.transcriptHome } : {}), gateway: "space" }, { gateway, own: true });
       this.ofGateway.set(key, adapter);
     }
     return adapter;
