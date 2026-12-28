@@ -210,6 +210,12 @@ export class RuntimeRegistry {
     return adapter;
   }
 
+  /** Whose model a gateway id (`provider/model`) is, as the model menu names the vendor; undefined for a group, which has several. */
+  gatewayVendor(id: string): string | undefined {
+    const provider = id.slice(0, id.indexOf("/") + 1);
+    return provider ? (this.deps.gateway?.chatModels().find((m) => m.id.startsWith(provider))?.vendor ?? provider.slice(0, -1)) : undefined;
+  }
+
   /** What a conversation may pick from the gateway now (docs/model-gateway.md#in-a-conversation); undefined when it has no model for one. */
   gatewayChoices(): GatewayChoices | undefined {
     const models = this.deps.gateway?.chatModels() ?? [];

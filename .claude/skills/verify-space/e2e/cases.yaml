@@ -361,7 +361,10 @@ cases:
       - see: role=heading[name="Model gateway"]
       - click: role=button[name="DeepSeek"]
       - type: { into: ".gw-add input[type=password]", text: not-a-real-key }
-      - click: role=button[name="Add"]
+      # A key is tried before it is saved: at an address where nothing listens, not at the vendor.
+      - click: .gw-add summary
+      - type: { into: ".gw-add input[placeholder^='https://api.deepseek.com']", text: "http://127.0.0.1:9" }
+      - click: .gw-add .btn2.primary
       - see: role=button[name="Replace key"]
       - click: role=button[name="Remove"]
       - gone: ".gw-add"

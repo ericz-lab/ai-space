@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
-import { askWords, bareCommand, deniedTools, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, bareCommand, deniedTools, isTurnOf, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -202,4 +202,22 @@ test("words sent after a stopped turn are not a part of it, so neither turn is d
 test("a brief is drawn without its label; a result keeps the line it is known by", () => {
   expect(personText(turn("〔Delegation #3 · from the Director〕\nBuild it", []))).toBe("Build it");
   expect(personText(turn("〔Delegation #3 · engineer · done〕\nBuilt", []))).toStartWith("〔Delegation #3");
+});
+
+test("a failure belongs to the turn its run asked, and to no earlier one", () => {
+  const run = { id: "r2", message: "and now?", startedAt: 100_000, error: "exit code 1" };
+  expect(isTurnOf(turn("and now?", [], { startedAt: 100_200 }), run)).toBe(true);
+  // What an app or a card put before the words is in the transcript's.
+  expect(isTurnOf(turn("<context>…</context>\n\nand now?", [], { startedAt: 100_200 }), run)).toBe(true);
+  expect(isTurnOf(turn("before", [text("ok")], { startedAt: 90_000 }), run)).toBe(false);
+  // The same words, asked and answered before.
+  expect(isTurnOf(turn("and now?", [text("ok")], { startedAt: 90_000 }), run)).toBe(false);
+  expect(isTurnOf(turn("and now?", [text("ok")]), run)).toBe(false);
+  expect(isTurnOf(turn("and now?", [text("API Error: 402 Insufficient Balance")]), run)).toBe(true);
+  // Seen here to its end, a turn knows its run.
+  expect(isTurnOf(turn("and now?", [], { run: { id: "r1" } }), run)).toBe(false);
+  expect(isTurnOf(turn("and now?", [], { run: { id: "r2" } }), run)).toBe(true);
+  // One the agent began by itself.
+  expect(isTurnOf(turn(null, [], { startedAt: 100_200 }), { ...run, message: "" })).toBe(true);
+  expect(isTurnOf(undefined, run)).toBe(false);
 });

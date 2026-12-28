@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import type { ApprovalDecision, ApprovalScope, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
 import { addMissingColumns } from "../sqlite.ts";
+import { decode } from "../decode.ts";
+import { RUN_SOURCE, type RunSource } from "./run-source.ts";
 import { NO_RUNTIME } from "./turn.ts";
 
 /**
@@ -38,6 +40,8 @@ export type RunInfo = {
   message: string;
   runtime: string;
   model: string | null;
+  /** On whose account it ran, as known when it began (run-source.ts); absent where that was not certain. */
+  source?: RunSource;
   status: RunStatus;
   error: string | null;
   startedAt: number;
@@ -120,6 +124,8 @@ export type RunRegistryOptions = {
   /** Told when a turn starts and when it ends, e.g. for the usage service; a throw here never reaches the run. */
   onRunStart?: (run: RunInfo) => void;
   onRunEnd?: (run: RunInfo) => void;
+  /** On whose account a turn on this runtime and model runs (run-source.ts). */
+  sourceOf?: (runtime: string, model: string | null) => RunSource | undefined;
   now?: () => number;
 };
 
@@ -143,7 +149,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   finished_at INTEGER,
   last_seq    INTEGER NOT NULL DEFAULT 0,
   events      TEXT,
-  trigger     TEXT NOT NULL DEFAULT 'user'
+  trigger     TEXT NOT NULL DEFAULT 'user',
+  source      TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_runs_started ON agent_runs(started_at DESC);
 CREATE INDEX IF NOT EXISTS agent_runs_agent ON agent_runs(agent, started_at DESC);
@@ -166,6 +173,7 @@ type Row = {
   last_seq: number;
   events: string | null;
   trigger: RunTrigger | null;
+  source: string | null;
 };
 
 type Live = {
@@ -193,7 +201,7 @@ export class RunRegistry {
   private readonly live = new Map<string, Live>();
   private readonly opts: typeof DEFAULTS;
   private readonly now: () => number;
-  private readonly hooks: Pick<RunRegistryOptions, "onRunStart" | "onRunEnd">;
+  private readonly hooks: Pick<RunRegistryOptions, "onRunStart" | "onRunEnd" | "sourceOf">;
   private closing = false;
   /** Each conversation's background jobs, by `agent \n session`: the runtime's last whole list. */
   private readonly jobLists = new Map<string, BackgroundJob[]>();
@@ -207,9 +215,9 @@ export class RunRegistry {
   ) {
     this.opts = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => typeof v === "number")) };
     this.now = options.now ?? Date.now;
-    this.hooks = { onRunStart: options.onRunStart, onRunEnd: options.onRunEnd };
+    this.hooks = { onRunStart: options.onRunStart, onRunEnd: options.onRunEnd, sourceOf: options.sourceOf };
     db.exec(SCHEMA);
-    addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'" });
+    addMissingColumns(db, "agent_runs", { trigger: "TEXT NOT NULL DEFAULT 'user'", source: "TEXT" });
     // A run the previous process left running died with it.
     db.query("UPDATE agent_runs SET status = 'interrupted', error = 'ai-space restarted during the turn', finished_at = COALESCE(finished_at, ?) WHERE status = 'running'").run(this.now());
   }
@@ -492,14 +500,15 @@ export class RunRegistry {
 
   /** A new running run: in memory, in its row, its timeout armed, its start told. */
   private open(fields: Pick<RunInfo, "agent" | "sessionId" | "message" | "runtime" | "model" | "trigger">, aside = false): Live {
-    const info: RunInfo = { id: crypto.randomUUID(), ...fields, sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
+    const source = fields.runtime === NO_RUNTIME ? undefined : this.hooks.sourceOf?.(fields.runtime, fields.model);
+    const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
     const run: Live = { info, aside, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
     if (!aside) this.db
-      .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger);
+      .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+      .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger, source ? JSON.stringify(source) : null);
     if (!aside) this.notify("onRunStart", info);
     if (this.opts.timeoutMs > 0 && info.runtime !== NO_RUNTIME) {
       run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(this.opts.timeoutMs / 60_000)} min`), this.opts.timeoutMs);
@@ -711,7 +720,7 @@ function parseEvents(text: string | null): RunEvent[] {
 }
 
 /** A run's row without `events`, which can be megabytes and only a replay reads. */
-const INFO_COLUMNS = "id, agent, session_id, sid, message, runtime, model, status, error, started_at, finished_at, last_seq, trigger";
+const INFO_COLUMNS = "id, agent, session_id, sid, message, runtime, model, status, error, started_at, finished_at, last_seq, trigger, source";
 
 function fromRow(row: InfoRow): RunInfo {
   return {
@@ -722,6 +731,7 @@ function fromRow(row: InfoRow): RunInfo {
     message: row.message,
     runtime: row.runtime,
     model: row.model,
+    ...(row.source ? { source: decode(row.source, RUN_SOURCE, "agent_runs.source") } : {}),
     status: row.status,
     error: row.error,
     startedAt: row.started_at,

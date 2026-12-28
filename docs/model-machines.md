@@ -169,15 +169,16 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
 
   | cause | read from | rest |
   | --- | --- | --- |
-  | `credit` | `credit balance is too low`, `insufficient balance`, `insufficient_quota`, `API 402`, 余额不足 | 30 min |
-  | `quota` | `usage limit`, `hit your limit`, `limit reached`, `quota` (unless per minute), 额度 | 15 min |
-  | `rate` | `rate limit`, `429`, `too many requests`, `overloaded`, `529`, `at capacity`, a per-minute quota | 1 min, doubling on each one in a row up to 30 min |
+  | `credit` | `credit balance is too low`, `insufficient balance`, `insufficient_quota`, `API 402`, a free quota or tier that is used up, 余额不足, 欠费 | 30 min |
+  | `quota` | `usage limit`, `hit your limit`, `limit reached`, `quota` (unless per minute), tokens per day, 额度, 使用上限 (also where it adds that the balance does not cover more) | 15 min |
+  | `rate` | `rate limit`, `429`, `too many requests`, `overloaded`, `529`, `at capacity`, a per-minute quota (Alibaba's "Allocated quota exceeded" is one), a limit of concurrent requests | 1 min, doubling on each one in a row up to 30 min |
   | `transport` | `connection refused` or `reset`, `broken pipe`, `ssh:`, `fetch failed`, the link dropped, HTTP 5xx | 1 min, doubling up to 10 min |
   | `auth` | `401`, `403`, `not logged in`, `invalid api key`, a peer that rejected the token, `Permission denied (publickey)` | none: the hourly probe says signed out |
   | `other` | anything else: a bad request, a timeout, an aborted call | none |
 
   When the message names when the limit resets, that time is the rest instead (`restSaid`): Claude's `limit reached|<unix time>` and `resets 3pm (America/Los_Angeles)`, Codex's `try again at 3:05 PM` (in this machine's zone) and `resets_in_seconds`, an API's `Retry-After`, `try again in 2h 5m`, or an ISO time. A time already past or more than eight days off is not trusted. A rest never shortens a longer one already set; a run of rate or transport failures starts over when the next one comes 30 min after the last rest ended. The next successful call clears the rest, the cause and the run.
 - **last limit** (`lastLimit`): the last time a call met the account's or plan's limit here, `{ kind: credit | quota | rate, at, until, said? }`, `until` being the end of the rest it caused (the longer one when a rest was already running) and `said` when the runtime named that time. A success does not clear it: it is what the usage window's runtime limits and `space model status` show, so a limit met in the night is still visible in the morning. At boot each cell's last limit is read again from the ledger's last eight days, by the same reading of the same errors (each failed try of a trace, or a row's own error), so a restart does not forget it; when the rest it caused has not ended yet, the cell rests again until then, so a restart does not send calls back to an account that said when it is back. A hub keeps the later of a peer's own and what it saw of the calls it forwarded there. A call a [daily budget](model.md#budgets) refused never reached a runtime and is not a limit of one.
+- **conversations count too**: a chat turn that ended is told here as a call's outcome is (`noteTurn`), so an account that runs out in a conversation rests for apps and shows in the choices. A turn that was stopped or ran out of time says nothing, and the model gateway's models answer for their provider instead. A refused sign-in has the CLIs probed again at once.
 - **last error**: the last failure's message and cause (`lastErrorKind`), also for causes that do not rest.
 - **last success**: the time of the last call that succeeded.
 - **version**: the CLI's `--version`, read in the same probe (over ssh, in the same round trip).

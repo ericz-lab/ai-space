@@ -198,6 +198,45 @@ describe("providers from the page", () => {
     expect(await Bun.file(join(home, ".env")).text()).not.toContain(KEY);
   });
 
+  test("a key the provider refuses is not saved, and the one that worked stays; one that cannot be tried is saved", async () => {
+    const v = vendor();
+    const { call, env } = await setup();
+    const typo = "sk-fake-typo-key-0000-oops";
+    const added = await call("POST", "/api/model/gateway/providers", { name: "ds", preset: "deepseek", messages: v.url, key: typo, models: ["chat-a"] });
+    expect(added.status).toBe(400);
+    expect(added.json).toMatchObject({ ok: false, code: "key-refused", error: expect.stringContaining("HTTP 401") });
+    expect(added.text).not.toContain(typo);
+    expect(env.SPACE_GATEWAY_DS_KEY).toBeUndefined();
+    expect(await Bun.file(join(home, "gateway.yaml")).exists()).toBe(false);
+
+    expect((await call("POST", "/api/model/gateway/providers", { name: "ds", preset: "deepseek", messages: v.url, key: KEY, models: ["chat-a"] })).status).toBe(200);
+    expect((await call("PUT", "/api/model/gateway/providers/ds/key", { key: typo })).json).toMatchObject({ ok: false, code: "key-refused" });
+    expect(env.SPACE_GATEWAY_DS_KEY).toBe(KEY);
+    // Nothing listens there: that says nothing of the key.
+    expect((await call("POST", "/api/model/gateway/providers", { name: "away", messages: "http://127.0.0.1:1", key: typo, models: ["x"] })).status).toBe(200);
+  });
+
+  test("a key one address takes is saved, and the answer names the one that refuses it", async () => {
+    const takes = vendor(), refuses = vendor({ revoked: new Set([KEY, KEY2]) });
+    const { call, env, gateway } = await setup();
+    const at = () => gateway.link.chatModels().find((m) => m.id === "two/chat-a")?.refused;
+    const added = await call("POST", "/api/model/gateway/providers", { name: "two", messages: takes.url, openai: refuses.url, key: KEY, models: ["chat-a"] });
+    expect(added.status).toBe(200);
+    expect(added.json).toMatchObject({ ok: true, refusedAt: ["openai"] });
+    expect(env.SPACE_GATEWAY_TWO_KEY).toBe(KEY);
+    // Conversations use the Messages address, which takes it.
+    expect(at()).toBeUndefined();
+    expect((await call("GET", "/api/model/gateway")).json.providers[0].refusedAt).toEqual(["openai"]);
+
+    const other = await call("POST", "/api/model/gateway/providers", { name: "turned", messages: refuses.url, openai: takes.url, key: KEY, models: ["chat-a"] });
+    expect(other.json).toMatchObject({ ok: true, refusedAt: ["messages"] });
+    expect((await call("PUT", "/api/model/gateway/providers/turned/key", { key: KEY2 })).json).toMatchObject({ ok: true, refusedAt: ["messages"], key: { last4: "wxyz" } });
+    // Refused by one and nothing heard from the other: no address takes it.
+    const alone = await call("POST", "/api/model/gateway/providers", { name: "alone", messages: refuses.url, openai: "http://127.0.0.1:1", key: KEY, models: ["chat-a"] });
+    expect(alone.json).toMatchObject({ ok: false, code: "key-refused" });
+    expect(env.SPACE_GATEWAY_ALONE_KEY).toBeUndefined();
+  });
+
   test("edit, turn off, groups, tiers and remove: the hand-written comments stay; removing clears what named it and deletes only the page's key", async () => {
     const v = vendor();
     const { call, env, gateway } = await setup({ env: { MINE_KEY: KEY2 } });

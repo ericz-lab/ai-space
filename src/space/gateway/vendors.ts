@@ -187,7 +187,7 @@ export type TestResult = { base: "messages" | "openai"; ok: boolean; ms: number;
  * Messages call to `model` (it spends a few tokens, so it runs only when the owner asks); on
  * `openai`, the free model list. Never a picture or speech.
  */
-export async function testProvider(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string | undefined, model: string | undefined, doFetch: typeof fetch = fetch, now: () => number = Date.now): Promise<TestResult[]> {
+export async function testProvider(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string | undefined, model: string | undefined, doFetch: typeof fetch = fetch, now: () => number = Date.now, timeoutMs = LIST_TIMEOUT_MS * 2): Promise<TestResult[]> {
   const out: TestResult[] = [];
   if (p.messages) {
     const t0 = now();
@@ -198,7 +198,7 @@ export async function testProvider(p: { messages?: string; openai?: string; auth
           method: "POST",
           headers: { ...authHeaders(p.auth, key, true), "content-type": "application/json" },
           body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "Hi" }] }),
-          signal: AbortSignal.timeout(LIST_TIMEOUT_MS * 2),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         const ms = now() - t0;
         if (res.ok) {

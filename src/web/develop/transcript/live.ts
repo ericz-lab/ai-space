@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { followRun, type LiveRun, routeAt } from "../../run-follow.ts";
-import { fieldsOrNull } from "../../../space/decode.ts";
+import { RUN_SOURCE } from "../../../space/agents/run-source.ts";
+import { fieldsOrNull, lenient } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
 
 /**
@@ -92,11 +93,12 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       if (gone) return;
       const over = await readRun(base, runId).catch(() => null);
       const status = typeof over?.status === "string" ? over.status : undefined;
+      const source = lenient(RUN_SOURCE)(over?.source, "source");
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
       turn.end(endOf(status));
       // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
-      const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : turn.turn();
+      const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : { ...turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
       setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {

@@ -66,6 +66,10 @@ export const untilTime = (iso: string, lang: Lang = "en") => {
   return h < 24 ? translate(lang, "time.inH", { n: h }) : translate(lang, "time.inD", { n: Math.round(h / 24) });
 };
 
+/** The time of a moment, with its day when that is not today: "15:00", "Dec 28, 15:00". */
+export const localTime = (at: number, lang: Lang = "en", now = Date.now()) =>
+  new Date(at).toLocaleString(LOCALE[lang], { hour: "numeric", minute: "2-digit", ...(new Date(at).toDateString() === new Date(now).toDateString() ? {} : { month: "short", day: "numeric" }) });
+
 /** A date and time in the language's locale. */
 export const dateTime = (iso: string | number, lang: Lang = "en") => new Date(iso).toLocaleString(LOCALE[lang]);
 

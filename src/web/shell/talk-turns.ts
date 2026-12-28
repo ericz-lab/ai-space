@@ -8,6 +8,7 @@ import { commandOf } from "../develop/develop-composer-rules.ts";
 import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
+import { errorSaid, repeatsError } from "./failure-words.ts";
 import type { SeenTurn } from "./talk-state.ts";
 
 /**
@@ -226,8 +227,24 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.cards ? { cards: e.cards } : {}),
   ...(!t.images && e.images ? { images: e.images } : {}),
   ...(e.error ? { error: e.error } : {}),
+  ...(e.run ? { run: e.run } : {}),
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
+
+/**
+ * Whether `turn` is what `run` asked. A run may die before its message reaches the transcript, and the newest turn
+ * there is then an earlier one: it did not fail, and sending it again would ask something else.
+ */
+export function isTurnOf(turn: DevTurn | undefined, run: { id: string; message: string; startedAt: number; error: string }): boolean {
+  if (!turn || turn.end === "running") return false;
+  if (turn.run) return turn.run.id === run.id;
+  const own = run.message.trim();
+  if (own ? !turn.person?.includes(own) : turn.person !== null) return false;
+  if (turn.startedAt !== undefined) return turn.startedAt >= run.startedAt - 1000;
+  // The same words may be said twice: without a time, one that has an answer of its own is an earlier one.
+  const closing = closingText(turn);
+  return !closing || !!errorSaid(closing) || repeatsError(closing, run.error);
+}
 
 const marked = (t: DevTurn): boolean => t.steps.some((s) => s.kind === "compact");
 const closingText = (t: DevTurn): string => {

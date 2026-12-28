@@ -52,12 +52,14 @@ export default function GatewaySettings({ onModels }: { onModels?: () => void })
     setError("");
     setStatus("");
     try {
-      await what();
-      if (done) setStatus(done);
+      const said = (await what()) as { refusedAt?: string[] } | undefined;
+      // A key one of the addresses takes is saved: which one does not is said beside that.
+      const not = said?.refusedAt?.map((b) => t("gateway.keyNotAt", { base: t(b === "messages" ? "gateway.messagesBase" : "gateway.openaiBase") })) ?? [];
+      if (done || not.length) setStatus([done, ...not].filter(Boolean).join(" "));
       load();
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      setError((e as { code?: string }).code === "key-refused" ? t("gateway.keyNotSaved") : (e as Error).message);
       return false;
     } finally {
       setBusy(false);

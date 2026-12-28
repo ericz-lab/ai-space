@@ -15,7 +15,7 @@ import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, G
 import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
-import { VENDORS, customList, fetchModelList, presetList, redact, testProvider, testVerdict } from "./vendors.ts";
+import { VENDORS, customList, fetchModelList, presetList, redact, testProvider, testVerdict, type TestResult } from "./vendors.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
@@ -310,10 +310,15 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     }
     let variable = apiKeyEnvAsked;
     let wrote = false;
+    let tried: TestResult[] = [];
     if (key) {
       variable = pageKeyVar(name);
       const state = await keyState(variable);
       if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there, or remove it, then add the key here` }, 409);
+      const base = preset ? GATEWAY_PRESETS[preset] : undefined;
+      const results = await triedKey({ messages: str(body.messages) || base?.messages, openai: str(body.openai) || base?.openai, auth: (auth as GatewayAuth | undefined) ?? base?.auth ?? "bearer" }, key, list[0] ?? (preset ? VENDORS[preset]?.defaults[0] : undefined));
+      if (results instanceof Response) return results;
+      tried = results;
       setKey(variable, key);
       wrote = true;
     }
@@ -331,7 +336,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return failed(e, key);
     }
     log(`provider ${name} added from Settings${variable ? ` (key in ${variable})` : ""}`);
-    return json({ ok: true, provider: name, created: text === undefined });
+    return json({ ok: true, provider: name, created: text === undefined, ...(key ? noteTried(name, tried, key) : {}) });
   }
 
   async function editProvider(req: Req): Promise<Response> {
@@ -382,6 +387,25 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return json({ ok: true, provider: name });
   }
 
+  /**
+   * A typed key is tried before it is saved, at each address: one that is refused (401) and that no address takes is
+   * not saved, so a slip while pasting is said at once and a key that works stays. Where one address takes it, it is
+   * saved and the ones that refuse it are told. A provider that cannot be reached says nothing of the key.
+   */
+  async function triedKey(p: { messages?: string; openai?: string; auth: GatewayAuth }, key: string, model: string | undefined): Promise<Response | TestResult[]> {
+    const results = await testProvider({ messages: p.messages?.replace(/\/+$/, ""), openai: p.openai?.replace(/\/+$/, ""), auth: p.auth }, key, model, doFetch, Date.now, 10_000);
+    const no = results.find((r) => testVerdict(r) === "refused");
+    if (!no || results.some((r) => testVerdict(r) === "taken")) return results;
+    return json({ ok: false, code: "key-refused", error: `the provider refused this key, so it was not saved: ${redact(no.error ?? "HTTP 401", key)}` }, 400);
+  }
+
+  /** Keep what the addresses said of a key that is saved now; the ones that refuse it, for the answer. */
+  function noteTried(name: string, results: TestResult[], key: string): { refusedAt?: TestResult["base"][] } {
+    for (const r of results) o.gateway.keySaid(name, testVerdict(r), r.base, key);
+    const refusedAt = results.filter((r) => testVerdict(r) === "refused").map((r) => r.base);
+    return refusedAt.length ? { refusedAt } : {};
+  }
+
   async function replaceKey(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
     const body = await bodyFields(req);
@@ -394,6 +418,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const variable = p.apiKeyEnv ?? pageKeyVar(name);
     const state = await keyState(variable);
     if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there` }, 409);
+    const tried = await triedKey(p, key, p.models[0]);
+    if (tried instanceof Response) return tried;
     const before = o.env[variable];
     setKey(variable, key);
     try {
@@ -405,7 +431,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return failed(e, key);
     }
     log(`provider ${name}: key replaced from Settings (${variable})`);
-    return json({ ok: true, provider: name, key: await keyState(variable) });
+    return json({ ok: true, provider: name, key: await keyState(variable), ...noteTried(name, tried, key) });
   }
 
   async function removeProvider(req: Req): Promise<Response> {
