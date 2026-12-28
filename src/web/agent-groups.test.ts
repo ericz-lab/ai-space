@@ -114,6 +114,8 @@ describe("byUse", () => {
   });
   test("what another agent started is not the person's use", () => {
     expect(order(talks("e", 9, 0, "parent"))).toBe("abcde");
+    // Also from another machine.
+    expect(order(talks("e", 9, 0).map((c) => ({ ...c, railParentId: "mac/parent" })))).toBe("abcde");
   });
   test("the kept ones stand among the first, the least used give way", () => {
     expect(order([...talks("c", 2, 0), ...talks("d", 1, 0)], 3, ["x/e"])).toBe("cdeab");

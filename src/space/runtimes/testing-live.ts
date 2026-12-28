@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isLong, playLong } from "./testing-long.ts";
 import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
 
 /**
@@ -15,6 +16,11 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *   `wait`               a long step: the turn waits for a steered message (answered with
  *                        `heard: <text>`) or a stop; Claude: a steered `keep:<text>` is heard
  *                        and the turn goes on waiting
+ *   `long:<rounds>:<ms>[:child]`  a long turn at that pace, its words streamed, with calls, a
+ *                        closing answer longer than a phone's screen and, asked for, a child
+ *                        (testing-long.ts); messages added to it are read when a call ends
+ *   `/compact …`         the conversation is compacted, as each CLI tells it; Codex's own is `thread/compact/start`,
+ *                        which waits for a stop while FAKE_LIVE_COMPACT=hold; Claude's takes FAKE_LIVE_COMPACT_MS
  *   `huge`               starts an event line over live chat's limit and never ends it or the turn
  *   anything else        `echo: <text> [pid <pid>]`, so a test can tell whether a process was reused
  * Both read these from the message's last line, so a message under a header line (an order's, a delegation's) asks too.
@@ -68,8 +74,13 @@ let batch: string[] | null = null;
 let recordPath: string | null = null;
 const record = (m: unknown) => {
   const ev = m as Json;
-  if (!recordPath || (ev.type !== "user" && ev.type !== "assistant")) return;
-  const { isReplay: _replay, ...line } = ev;
+  if (!recordPath || (ev.type !== "user" && ev.type !== "assistant" && ev.subtype !== "compact_boundary")) return;
+  const { isReplay: _replay, isSynthetic: summary, compact_metadata: compact, ...rest } = ev;
+  // On disk the CLI writes three things its own way.
+  const c = compact as Json | undefined;
+  const said = (ev.message as Json | undefined)?.content;
+  const command = ev.type === "user" && typeof said === "string" ? /^\/compact\s*([\s\S]*)$/.exec(said) : null;
+  const line = { ...rest, ...(command ? { message: { role: "user", content: `<command-name>/compact</command-name>\n<command-args>${command[1]}</command-args>` } } : {}), ...(summary ? { isCompactSummary: true } : {}), ...(c ? { compactMetadata: { trigger: c.trigger, preTokens: c.pre_tokens } } : {}) };
   appendFileSync(recordPath, JSON.stringify({ ...line, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd: process.cwd() }) + "\n");
 };
 /** A message added to a running turn, recorded as Claude Code 2.1.340 records one: a `queued_command` attachment after the call's result. */
@@ -104,7 +115,7 @@ async function claude(args: string[]): Promise<void> {
   const resumed = args.includes("--resume") ? args[args.indexOf("--resume") + 1]! : undefined;
   const fresh = process.env.FAKE_LIVE_SESSION === "unique" ? crypto.randomUUID() : process.env.FAKE_LIVE_SESSION || "live-session";
   const sid = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : fresh;
-  if (process.env.FAKE_LIVE_RECORD === "1") {
+  if (process.env.FAKE_LIVE_RECORD === "1" && !args.includes("--no-session-persistence")) {
     const dir = join(homedir(), ".claude", "projects", claudeProjectDir(realpathSync(process.cwd())));
     mkdirSync(dir, { recursive: true });
     recordPath = join(dir, `${sid}.jsonl`);
@@ -132,7 +143,7 @@ async function claude(args: string[]): Promise<void> {
     lastUuid = uuid;
   };
   // The running turn: what it waits for next.
-  let turn: { waiting: "approval" | "question" | "steer" | "work" | null; command?: string } | null = null;
+  let turn: { waiting: "approval" | "question" | "steer" | "work" | "long" | null; command?: string } | null = null;
   // A `work` turn's pending approval: the answer it waits for.
   const pending: { answer: ((r: { behavior: string; updatedPermissions?: unknown[] }) => void) | null } = { answer: null };
   // The process's running cost, as the CLI's `total_cost_usd` is.
@@ -220,6 +231,22 @@ async function claude(args: string[]): Promise<void> {
   };
   /** The messages added to a `work` turn, read at its next step. */
   const held: { m: Json; said: string }[] = [];
+  const long = async (mine: { waiting: "long" }, asks: string) => {
+    const whole = await playLong(asks, {
+      delta: (t) => out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } }, session_id: sid }),
+      said: text,
+      call: (id, command) => out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] }, session_id: sid }),
+      result: (id, _command, output) => out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] }, session_id: sid }),
+      hear: () => {
+        for (const { m, said } of held.splice(0)) {
+          recordQueued(said);
+          out({ ...m, session_id: sid, isReplay: true }, false);
+        }
+      },
+      going: () => turn === mine,
+    });
+    if (whole) result();
+  };
   const hear = () => {
     for (const { m, said } of held.splice(0)) {
       recordQueued(said);
@@ -242,7 +269,11 @@ async function claude(args: string[]): Promise<void> {
   let calls = 0;
   let began = 0;
   const sums = { in: 0, out: 0 };
-  for await (const m of lines()) {
+  // A side question's turn is not live: its message is on stdin as plain text. Other one-shot calls (a title) get no answer.
+  const oneShot = async function* (): AsyncGenerator<Json> {
+    yield { type: "user", message: { role: "user", content: await new Response(Bun.stdin.stream()).text() } };
+  };
+  for await (const m of args.includes("--fork-session") && !args.includes("--input-format") ? oneShot() : lines()) {
     if (m.type === "control_request") {
       const req = m.request as Json;
       if (req.subtype === "set_model") model = String(req.model);
@@ -292,7 +323,7 @@ async function claude(args: string[]): Promise<void> {
       }
       continue;
     }
-    if (turn?.waiting === "work") {
+    if (turn?.waiting === "work" || turn?.waiting === "long") {
       // As the CLI does: read once the running call ends, then replayed and recorded.
       held.push({ m, said });
       continue;
@@ -339,10 +370,21 @@ async function claude(args: string[]): Promise<void> {
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "AskUserQuestion", input }] }, session_id: sid });
       // The CLI asks the host for this tool in every permission mode.
       out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, requires_user_interaction: true } });
+    } else if (said.startsWith("/compact")) {
+      out({ type: "system", subtype: "status", status: "compacting", session_id: sid });
+      await Bun.sleep(Number(process.env.FAKE_LIVE_COMPACT_MS ?? 0));
+      out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: sid });
+      out({ type: "system", subtype: "compact_boundary", session_id: sid, compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 9000 } });
+      out({ type: "user", message: { role: "user", content: "This session is being continued from a previous conversation." }, session_id: sid, isSynthetic: true });
+      result();
     } else if (asks === "work" || asks.startsWith("work:")) {
       const mine = { waiting: "work" as const };
       turn = mine;
       void work(mine, asks.startsWith("work:") ? asks.slice("work:".length) : "README.md");
+    } else if (isLong(asks)) {
+      const mine = { waiting: "long" as const };
+      turn = mine;
+      void long(mine, asks);
     } else if (asks === "wait") {
       turn = { waiting: "steer" };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "sleep" } }] }, session_id: sid });
@@ -393,7 +435,9 @@ async function codex(args: string[]): Promise<void> {
   const canAsk = args.some((a, i) => a === "--enable" && args[i + 1] === "default_mode_request_user_input");
   let thread = "";
   let serial = 0;
-  let turn: { id: string; waiting: "approval" | "steer" | null } | null = null;
+  let turn: { id: string; waiting: "approval" | "steer" | "long" | null } | null = null;
+  /** What was added to a `long` turn, read when its running call ends. */
+  const added: { text?: string }[][] = [];
   const unique = process.env.FAKE_LIVE_SESSION === "unique";
   // FAKE_LIVE_RECORD: a rollout as Codex 0.167 writes one, so the agent's transcript route reads it back.
   const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -432,6 +476,28 @@ async function codex(args: string[]): Promise<void> {
     note("turn/completed", { turn: { id: turn!.id, status, error: null } });
     turn = null;
   };
+  const long = async (mine: NonNullable<typeof turn>, asks: string) => {
+    const whole = await playLong(asks, {
+      delta: (t) => note("item/agentMessage/delta", { itemId: `msg-${serial + 1}`, delta: t }),
+      said: say,
+      call: (id, command) => {
+        roll("response_item", { type: "function_call", name: "Bash", arguments: JSON.stringify({ command }), call_id: id });
+        note("item/started", { item: { type: "commandExecution", id, command, status: "inProgress" } });
+      },
+      result: (id, command, output) => {
+        roll("response_item", { type: "function_call_output", call_id: id, output });
+        note("item/completed", { item: { type: "commandExecution", id, command, status: "completed", exitCode: 0, aggregatedOutput: output } });
+      },
+      hear: () => {
+        for (const input of added.splice(0)) {
+          roll("response_item", { type: "message", role: "user", content: input.map((i) => ({ type: "input_text", text: i.text ?? "" })) });
+          note("item/started", { item: { type: "userMessage", id: `u-${++serial}`, content: input } });
+        }
+      },
+      going: () => turn === mine,
+    });
+    if (whole) complete("completed");
+  };
   for await (const m of lines()) {
     const p = (m.params ?? {}) as Json;
     if (m.method === "initialize") out({ id: m.id, result: { userAgent: "fake" } });
@@ -445,10 +511,25 @@ async function codex(args: string[]): Promise<void> {
       openRollout(thread);
       out({ id: m.id, result: { thread: { id: thread } } });
     } else if (m.method === "thread/fork") {
+      if (p.ephemeral && !p.excludeTurns) {
+        out({ id: m.id, error: { code: -32600, message: "ephemeral paginated thread/fork requires `excludeTurns: true`" } });
+        continue;
+      }
       thread = unique ? crypto.randomUUID() : `${String(p.threadId)}-fork`;
       forkedThrough = typeof p.lastTurnId === "string" ? p.lastTurnId : null;
       openRollout(thread, String(p.threadId), forkedThrough ?? undefined);
       out({ id: m.id, result: { thread: { id: thread } } });
+    } else if (m.method === "thread/compact/start") {
+      out({ id: m.id, result: {} });
+      turn = { id: unique ? crypto.randomUUID() : `turn-${++serial}`, waiting: null };
+      const item = { type: "contextCompaction", id: "compact-1" };
+      note("turn/started", { turn: { id: turn.id, status: "inProgress" } });
+      note("item/started", { item });
+      if (process.env.FAKE_LIVE_COMPACT === "hold") continue;
+      note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }, last: { totalTokens: 300, inputTokens: 300, cachedInputTokens: 0, outputTokens: 0 }, modelContextWindow: 258000 } });
+      note("item/completed", { item });
+      roll("event_msg", { type: "item_completed", turn_id: turn.id, item: { type: "ContextCompaction", id: item.id } });
+      complete("completed");
     } else if (m.method === "turn/start") {
       const input = p.input as { type: string; text?: string }[];
       const whole = input.map((i) => (i.type === "text" ? i.text : `[${i.type}]`)).join(" ");
@@ -472,6 +553,9 @@ async function codex(args: string[]): Promise<void> {
       } else if (said.startsWith("ask:") && canAsk) {
         turn.waiting = "approval";
         out({ id: 101, method: "item/tool/requestUserInput", params: { threadId: thread, turnId: turn.id, itemId: "ask-1", isBlocking: true, questions: [{ id: "pick", header: "Pick", question: said.slice("ask:".length), isOther: true, isSecret: false, options: [{ label: "A", description: "the first" }, { label: "B", description: "" }] }] } });
+      } else if (isLong(said)) {
+        turn.waiting = "long";
+        void long(turn, said);
       } else if (said === "wait") {
         turn.waiting = "steer";
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
@@ -491,6 +575,9 @@ async function codex(args: string[]): Promise<void> {
         say(`echo: ${whole} [pid ${process.pid}] [model ${p.model ?? "default"}] [approval ${p.approvalPolicy}] [sandbox ${(p.sandboxPolicy as Json | undefined)?.type}]`);
         complete("completed");
       }
+    } else if (m.method === "turn/steer" && turn?.waiting === "long") {
+      added.push(p.input as { text?: string }[]);
+      out({ id: m.id, result: { turnId: turn.id } });
     } else if (m.method === "turn/steer") {
       if (!turn || turn.waiting !== "steer" || p.expectedTurnId !== turn.id) {
         out({ id: m.id, error: { code: -32600, message: "no active turn" } });

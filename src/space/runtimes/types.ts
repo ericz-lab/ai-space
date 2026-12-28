@@ -136,24 +136,26 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number];
  * Code's `--permission-mode plan`, Antigravity's ACP mode `plan`, Codex's read-only sandbox with no
  * approvals); `effort`, the `effort` field (Claude Code's `--effort`, Antigravity's `thought_level`);
  * `steer`, a message added to a running turn; `fork`, a turn on a copy of a session (`fork` in the
- * chat route, docs/sessions.md: Claude Code's `--fork-session`, Codex's `thread/fork` and `exec fork`).
+ * chat route, docs/sessions.md: Claude Code's `--fork-session`, Codex's `thread/fork` and `exec fork`);
+ * `compact`, the conversation's context summarized on request (`command` in the chat route); `aside`, a
+ * side question answered on a throwaway copy (`aside` there; docs/runtimes.md#compact-and-side-questions).
  * DeepSeek Harness reads `plan` as its read-only default and has none of the others; a runtime
  * without chat has none.
  */
-export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean; fork: boolean };
+export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean; fork: boolean; compact: boolean; aside: boolean };
 
 const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
-  "claude-code": { plan: true, effort: true, steer: true, fork: true },
-  "codex-cli": { plan: true, effort: false, steer: true, fork: true },
-  "deepseek-harness": { plan: false, effort: false, steer: false, fork: false },
-  "agy-cli": { plan: true, effort: true, steer: false, fork: false },
-  "anthropic-api": { plan: false, effort: false, steer: false, fork: false },
+  "claude-code": { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true },
+  "codex-cli": { plan: true, effort: false, steer: true, fork: true, compact: true, aside: true },
+  "deepseek-harness": { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
+  "agy-cli": { plan: true, effort: true, steer: false, fork: false, compact: true, aside: true },
+  "anthropic-api": { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
 };
 
 /** A runtime's chat features, from its kind; all false for a runtime that does not chat. */
 export function chatFeatures(r: { kind: string; capabilities: { chat: boolean } }): ChatFeatures {
   const known = CHAT_FEATURES[r.kind as RuntimeKind];
-  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false, fork: false };
+  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false };
 }
 
 /** An agent task: the prompt on stdin, the runtime's own tools, inside the app directory. */
@@ -236,7 +238,24 @@ export type ChatTurn = {
    * (docs/develop.md#checkpoints-and-rewind). The chat route refuses it for the other runtimes.
    */
   resumeAt?: string;
+  /**
+   * Not a message but something the runtime does to the conversation itself: `compact` summarizes its
+   * context, `message` being `/compact` and what the summary should keep. Only an interactive turn on a
+   * session, on a runtime whose chat features say `compact`. Each adapter reports it the same way:
+   * `system`/`status` with `status: "compacting"`, then `system`/`compact_boundary`.
+   */
+  command?: ChatCommand;
+  /**
+   * A side question (docs/runtimes.md#compact-and-side-questions): with `fork`, on a copy of the conversation
+   * that is thrown away once it has answered, in a process of its own, reading only. The conversation goes on
+   * meanwhile and never hears of it. Only where the chat features say `aside`.
+   */
+  aside?: boolean;
 };
+
+/** What a chat turn may ask of the runtime besides an answer (`ChatTurn.command`). */
+export const CHAT_COMMANDS = ["compact"] as const;
+export type ChatCommand = (typeof CHAT_COMMANDS)[number];
 
 /** A message the person adds to a running turn. */
 export type SteerInput = { message: string; images?: ChatImage[] };
@@ -351,13 +370,15 @@ export type ImageOutcome =
  * tools it called. `steps` holds the assistant's text and tool calls in the order they happened,
  * with each call's input and output, where the runtime's records have them.
  */
-export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
+export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string; /** Claude Code: added to the turn that ran, and read in it. */ added?: true } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
 
 export type TranscriptStep =
   | { kind: "text"; text: string }
   | { kind: "tool"; name: string; input: string; output: string; failed: boolean }
   /** A background job's report the agent answered (Claude Code's `<task-notification>`): one line, and the full text. */
-  | { kind: "notice"; text: string; detail: string };
+  | { kind: "notice"; text: string; detail: string }
+  /** The context was compacted here. */
+  | { kind: "compact" };
 
 export type RuntimeAdapter = {
   readonly name: string;
@@ -376,6 +397,11 @@ export type RuntimeAdapter = {
    * interactive turn on a runtime with live chat, to steer it and answer its approvals.
    */
   chat(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
+  /**
+   * Start the process an interactive turn would run in, before its message is there (docs/runtimes.md#a-process-before-the-turn):
+   * `turn` is that turn without its words. No model is asked anything. Absent: the runtime starts with the turn.
+   */
+  warm?(turn: ChatTurn): void;
   /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
   closeLive?(): Promise<void>;
   /** This runtime was replaced (`RuntimeRegistry.reset`): idle live processes close now, the others once their turn is over. */

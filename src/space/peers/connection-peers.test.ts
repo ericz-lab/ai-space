@@ -60,7 +60,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/agents/:app/:agent/chat": { POST: (req) => ticking("data: hello\n\n", () => { state.chatAborted = true; }, req.signal) },
   };
   for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: echo(`agents ${p}`) };
-  for (const p of ["runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
+  for (const p of ["warm", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
   agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [] }) };
   // The terminal's socket: an echo, and `terminalClosed` once it is closed from either end.
   const terminal = {
@@ -85,6 +85,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
   return {
     name: "box", id: "box-space-id", panel: panel as never, agents: agents as never, terminal: terminal as never,
     develop: { "/api/develop/projects": { GET: echo("projects"), POST: echo("new project") }, "/api/develop/dirs": { GET: echo("dirs") }, "/api/develop/sessions": { POST: echo("new session") } },
+    permissions: { "/api/permissions/resolve": { GET: echo("level") } },
     allowApp: (a) => a !== "pkg",
     servicePort: () => undefined,
     bus: {
@@ -275,6 +276,17 @@ test("a peer's Develop projects, folders and new sessions travel under the agent
   expect([await ask("GET", "projects"), await ask("POST", "sessions")]).toEqual([403, 403]);
 });
 
+test("the level a conversation begins with travels under the agents scope; setting one does not travel", async () => {
+  const s = await setup({ scopes: ["panel", "agents"] });
+  const ask = async (method: string, path: string) => {
+    const r = await fetch(`${s.base}/api/peers/box/${path}`, { method, headers: { cookie: "space_session=hub" }, ...(method === "PUT" ? { body: "{}" } : {}) });
+    return r.status === 200 ? ((await r.json()) as { route: string }).route : (await r.body?.cancel(), r.status);
+  };
+  expect([await ask("GET", "permissions/resolve?agent=space/developer&project=1"), await ask("PUT", "permissions"), await ask("GET", "permissions")]).toEqual(["level", 404, 404]);
+  s.peerConns.update(s.outgoing.id, { scopes: ["panel"] });
+  expect(await ask("GET", "permissions/resolve?agent=space/developer")).toBe(403);
+});
+
 test("the peer's pages travel under the pages scope: lists, and a preview the hub sandboxes itself", async () => {
   const s = await setup({ scopes: ["panel", "pages"] });
   await s.peers.get("box")!.refresh();
@@ -459,6 +471,30 @@ test("a legacy peer that is the same Space as a connection wins under its own na
   s.connectionPeers.sync();
   expect(s.peers.status().map((p) => [p.name, p.via])).toEqual([["david", "http"]]);
   expect(s.connectionPeers.status()[0]).toMatchObject({ name: "box", state: "shadowed", reason: expect.stringContaining("david") });
+});
+
+test("a hub that starts while the machine is asleep still has it, from what it last said; a revoked scope is not brought back", async () => {
+  const s = await setup({ scopes: ["panel"] });
+  await s.peers.get("box")!.refresh();
+  /** The hub started again on the same database, with no channel open. */
+  const again = () => {
+    const links = new PackageLinks(s.hubConns, { env: {}, name: "hub", apps: () => [] });
+    const hub = new PeerHub([], { store: s.store, channel: (id, meta, body, signal, o) => links.request(id, meta, body, signal, o) }, ["box"]);
+    const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+    const peers = new ConnectionPeers({ hub, catalogue, connections: s.hubConns, refreshMs: 3_600_000 });
+    cleanups.push(() => { peers.close(); catalogue.close(); hub.stop(); links.close(); });
+    return { hub, catalogue, peers };
+  };
+  const asleep = again();
+  expect(asleep.peers.status()).toEqual([{ connection: s.connection, name: "box", state: "peer", granted: { scopes: ["panel"], fullTrust: false } }]);
+  expect(asleep.hub.apps(new Set()).map((a) => [a.id, a.stale])).toEqual([["box/media", true]]);
+  await asleep.catalogue.refresh();
+  expect(asleep.hub.names()).toEqual(["box"]);
+  s.peerConns.update(s.outgoing.id, { scopes: [] });
+  await s.catalogue.refresh();
+  expect(again().hub.names()).toEqual([]);
+  s.hubConns.update(s.connection, { enabled: false });
+  expect(again().peers.status()).toEqual([]);
 });
 
 test("a machine moved from a legacy peer to a connection under the same name keeps its stored snapshot", async () => {

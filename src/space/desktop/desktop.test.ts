@@ -896,8 +896,9 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
     try {
       const { v } = await h.open({}, { ack: true });
       const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
-      expect(r.udp).toEqual({ iceServers: [] });
+      expect(r.udp).toEqual({ iceServers: [], input: true });
       const dc = pc.createDataChannel("desktop", { ordered: true, maxPacketLifeTime: 300 });
+      const typing = pc.createDataChannel("input", { ordered: true });
       const chunks = new Reassembler();
       const onUdp: NonNullable<ReturnType<typeof decodeFrame>>[] = [];
       dc.onMessage.subscribe((m) => {
@@ -924,6 +925,12 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       expect(v.frames.length - onSocket).toBeLessThanOrEqual(2);
       expect(v.controls.filter((c) => c.type === "rtc")).toHaveLength(1);
       expect(logLines(logFile).filter((l) => l.type === "hold")).toEqual([]);
+      // Input comes on its own channel; anything else there is not taken.
+      await v.until(() => typing.readyState === "open" || undefined, "the input channel");
+      typing.send(JSON.stringify({ type: "mode", mode: "pictures" }));
+      typing.send(JSON.stringify({ type: "key", code: "KeyA", key: "a", down: true }));
+      await v.until(() => logLines(logFile).some((l) => l.type === "key") || undefined, "the key");
+      expect(logLines(logFile).filter((l) => l.type === "mode")).toEqual([]);
       // The viewer's channel goes: the host says so and the frames come on the socket again, from a keyframe.
       void pc.close();
       const back = await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "ws"), "back on the socket", 12_000);
@@ -931,6 +938,8 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       const from = v.framesAt[v.controls.indexOf(back)]!;
       await v.until(() => v.frames.length > from + 5 || undefined, "frames on the socket again");
       expect(v.frames[from]!.key).toBe(true);
+      // The key's release was to come on the channel that is gone: the host let go of it.
+      expect(logLines(logFile).filter((l) => l.type === "key").map((l) => l.down)).toEqual([true, false]);
       expect(h.service.list()).toHaveLength(1);
       v.ws.close();
       await v.closed;
@@ -939,6 +948,46 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       h.stop();
     }
   }, 30_000);
+
+  test("keys that belong together arrive as one message and reach the helper in order", async () => {
+    const h = host(logFile, dir);
+    try {
+      const { v } = await h.open();
+      const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      expect(r.keys).toBe(true);
+      const before = logLines(logFile).length;
+      v.send({ type: "keys", keys: [{ code: "Digit5", key: "5", down: true }, { code: "Digit5", key: "5", down: false }] });
+      const seen = await v.until(() => { const l = logLines(logFile).slice(before).filter((x) => x.type === "key"); return l.length >= 2 ? l : undefined; }, "both");
+      expect(seen.map((l) => [l.code, l.key, l.down])).toEqual([["Digit5", "5", true], ["Digit5", "5", false]]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
+  test("across a channel a key whose release is late is let go before the desktop repeats it, and a held key repeats by the viewer's own", async () => {
+    const h = host(logFile, dir);
+    const before = logLines(logFile).length;
+    const keys = () => logLines(logFile).slice(before).filter((l) => l.type === "key").map((l) => `${l.down ? "down" : "up"} ${l.code}`);
+    try {
+      const { v } = await h.open({}, { channel: true });
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "key", code: "ShiftLeft", key: "", down: true, repeats: true });
+      v.send({ type: "key", code: "Digit5", key: "5", down: true, repeats: true });
+      await v.until(() => keys().includes("up Digit5") || undefined, "let go by the host");
+      // The viewer still holds it: each repeat is one more press; its own release then has nothing left to do.
+      v.send({ type: "key", code: "Digit5", key: "5", down: true, repeats: true });
+      v.send({ type: "key", code: "Digit5", key: "5", down: false });
+      v.send({ type: "key", code: "ShiftLeft", key: "", down: false });
+      await v.until(() => keys().includes("up ShiftLeft") || undefined, "shift let go");
+      expect(keys()).toEqual(["down ShiftLeft", "down Digit5", "up Digit5", "down Digit5", "up Digit5", "up ShiftLeft"]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
 
   test("the UDP path is not offered unless the host turns it on, and an offer is then ignored", async () => {
     let asked = 0;
@@ -970,7 +1019,7 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
     try {
       const { v } = await h.open();
       const r = await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
-      expect(r.udp).toEqual({ iceServers: [{ urls: "stun:stun.example.net:3478" }] });
+      expect(r.udp).toEqual({ iceServers: [{ urls: "stun:stun.example.net:3478" }], input: true });
       v.send({ type: "rtc", sdp: "v=0 viewer" });
       await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "udp"), "via udp");
       const back = await v.until(() => v.controls.find((c) => c.type === "via" && c.via === "ws"), "back on the socket", 8000);
@@ -1342,6 +1391,7 @@ describe("through a hub", () => {
     "/api/agents/:app/:agent/avatar": { GET: gone },
     "/api/widgets/:app/:name/embed": { GET: gone },
     "/api/agents/:app/:agent/chat": { POST: gone },
+    "/api/agents/:app/:agent/warm": { POST: gone },
     "/api/agents/:app/:agent/sessions": { GET: gone },
     "/api/agents/:app/:agent/sessions/:sid": { GET: gone },
     "/api/agents/:app/:agent/sessions/:sid/image": { GET: gone },

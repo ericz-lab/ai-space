@@ -2,7 +2,8 @@
 // with its address and versions). The shown version is mounted by its kind (web/kinds); comments
 // are web/threads.ts. Relative URLs only.
 import type { Key, Lang } from "./i18n.ts";
-import { webKind } from "./kinds/index.ts";
+import { WEB_KINDS, webKind } from "./kinds/index.ts";
+import type { MountContext, WebKind } from "./kinds/types.ts";
 import { placeChildren } from "./place.ts";
 import { asSite, previewAt, type SentSite, siteApi, sitesApi } from "./sites.ts";
 import { hooks, S, site, type Route } from "./state.ts";
@@ -96,7 +97,7 @@ function render() {
   $("home").hidden = S.route.view !== "home";
   $("new").hidden = S.route.view !== "new";
   $("viewer").hidden = S.route.view !== "page";
-  document.title = S.route.view === "page" ? `${site()?.name ?? ""} · ${t("app.title")}` : S.route.view === "new" ? `${t("new.title")} · ${t("app.title")}` : t("app.title");
+  document.title = S.route.view === "page" ? `${site()?.title || (site()?.name ?? "")} · ${t("app.title")}` : S.route.view === "new" ? `${t("new.title")} · ${t("app.title")}` : t("app.title");
   if (S.route.view === "home") renderHome();
   if (S.route.view === "new") renderNew();
   const s = site();
@@ -113,15 +114,16 @@ function renderHome() {
   const q = query.trim().toLowerCase();
   renderMachines();
   const here = S.sites.filter((s) => S.machine === null || (s.peer ?? "") === S.machine);
-  const shown = here.filter((s) => !q || s.id.includes(q) || s.url.toLowerCase().includes(q));
+  const shown = here.filter((s) => !q || s.id.includes(q) || s.url.toLowerCase().includes(q) || !!s.title?.toLowerCase().includes(q));
   const ul = $("cards");
   const keep = new Map(Array.from(ul.children, (li) => [(li as HTMLElement).dataset.key ?? "", li as HTMLElement]));
   placeChildren<Element>(ul, shown.map((s) => {
-    const key = `${s.id}@${s.current}`;
+    // A version changed by hand is drawn again too.
+    const key = `${s.id}@${s.current}${webKind(s.kind).editable ? `@${s.updatedAt}` : ""}`;
     const old = keep.get(key);
     if (old) {
       old.querySelector(".card-when")!.textContent = `${t("card.updated", { when: ago(s.updatedAt) })} · ${t("card.versions", { n: s.versions })}`;
-      old.querySelector<HTMLAnchorElement>(".card-link")!.setAttribute("aria-label", t("card.open", { name: s.name }));
+      old.querySelector<HTMLAnchorElement>(".card-link")!.setAttribute("aria-label", t("card.open", { name: s.title || s.name }));
       const b = old.querySelector<HTMLAnchorElement>(".card-browser")!;
       b.title = t("card.browser");
       b.setAttribute("aria-label", t("card.browser"));
@@ -173,7 +175,7 @@ function card(s: Site, key: string): HTMLElement {
   thumb.append(frame);
   thumbs.observe(thumb);
   const link = el("a", { class: "card-link", href: `#/p/${s.id}` });
-  link.setAttribute("aria-label", t("card.open", { name: s.name }));
+  link.setAttribute("aria-label", t("card.open", { name: s.title || s.name }));
   const tags = el("span", { class: "card-tags" });
   if (s.peer) tags.append(el("span", { class: "sp-chip", textContent: s.peer }));
   if (s.visibility === "unlisted") tags.append(el("span", { class: "sp-chip", textContent: t("tag.unlisted") }));
@@ -189,7 +191,7 @@ function card(s: Site, key: string): HTMLElement {
   const browser = el("a", { class: "sp-icon-btn card-browser", href: s.url, target: "_blank", rel: "noopener", title: t("card.browser") }, icon(ICON_OPEN));
   browser.setAttribute("aria-label", t("card.browser"));
   const body = el("div", { class: "card-body" },
-    el("div", { class: "card-title" }, el("b", { textContent: s.name }), tags),
+    el("div", { class: "card-title" }, el("b", { textContent: s.title || s.name }), tags),
     el("div", { class: "card-url", textContent: address(s) }),
     el("div", { class: "card-when sp-hint", textContent: `${t("card.updated", { when: ago(s.updatedAt) })} · ${t("card.versions", { n: s.versions })}` }));
   const li = el("li", { class: "sp-tile card" }, thumb, body, link, browser);
@@ -246,6 +248,18 @@ function closeLive() {
 }
 
 async function siteChanged(next: Site) {
+  // A view that is edited takes a new version in itself; the one it just saved is on screen already.
+  const sf = open(next) && S.previewVersion === null && mountKey ? S.surface : null;
+  let taken: string | null = null;
+  if (sf?.refresh) {
+    taken = await sf.refresh(next.updatedAt).catch(() => "remount");
+    if (S.surface !== sf || !open(next)) taken = null;
+    else if (taken !== "remount") {
+      mountKey = `${next.id}@${next.current}`;
+      // One that kept its own board goes on with the pictures of the version that was from.
+      if (taken !== "kept") shownVersion = next.current;
+    }
+  }
   const i = S.sites.findIndex((s) => s.id === next.id);
   const before = i >= 0 ? S.sites[i]!.current : null;
   if (i >= 0) S.sites[i] = next;
@@ -263,9 +277,10 @@ async function siteChanged(next: Site) {
   }
   // Another page was opened meanwhile: nothing here is about it.
   if (!open(next)) return;
-  if (before !== null && before !== next.current) {
+  if (taken === "remount") reloadFrame();
+  if (before !== null && before !== next.current && taken !== "own") {
     toast(t("toast.newVersion", { v: next.current }));
-    if (S.previewVersion === null) reloadFrame();
+    if (S.previewVersion === null && taken === null) reloadFrame();
   }
   const s = site();
   if (s) renderViewer(s);
@@ -278,6 +293,10 @@ function reloadFrame() {
 // ---------------------------------------------------------------- the shown version, mounted by its kind
 
 let mountKey = "";
+/** The version the mounted view shows: an edited one moves on with its own saves. */
+let shownVersion = 0;
+/** What the last view was still saving when it went. */
+let leaving: Promise<unknown> = Promise.resolve();
 /** What the last surface saved, for the next mount of the same page and kind (a canvas keeps its place). */
 let kept: { site: string; kind: string; state: unknown } | null = null;
 
@@ -286,6 +305,7 @@ function unmount() {
     const s = site();
     const state = S.surface.save?.();
     kept = s && state !== undefined ? { site: s.id, kind: S.kind, state } : kept;
+    if (S.surface.settle) leaving = S.surface.settle();
     S.surface.destroy();
   }
   S.surface = null;
@@ -303,6 +323,10 @@ async function mountView(s: Site, v: number) {
   const key = `${s.id}@${v}`;
   if (mountKey === key) return;
   mountKey = key;
+  // Nothing drawn by hand is lost to a view that read the page a moment too early.
+  if (S.surface?.settle) await S.surface.settle();
+  await leaving;
+  if (mountKey !== key || !open(s)) return;
   const ver = S.versions.find((x) => x.num === v);
   let kindId = ver?.kind ?? (v === s.current ? s.kind : "page");
   let data: unknown = null;
@@ -323,6 +347,8 @@ async function mountView(s: Site, v: number) {
   mountKey = key;
   const old = v !== s.current;
   const file = (f: string) => f.split("/").map(encodeURIComponent).join("/");
+  shownVersion = v;
+  const editing = kind.editable && !old && !s.peer;
   const previous = kept && kept.site === s.id && kept.kind === kind.id ? kept.state : undefined;
   S.kind = kind.id;
   S.surface = kind.mount({
@@ -333,8 +359,9 @@ async function mountView(s: Site, v: number) {
     readOnly: !!s.peer,
     data,
     previous,
-    previewUrl: (f) => `${previewAt(s, v)}${file(f)}`,
+    previewUrl: (f) => `${previewAt(s, editing ? shownVersion : v)}${file(f)}`,
     publicUrl: (f) => (old ? `${previewAt(s, v)}${file(f)}` : `${s.url}${file(f)}`),
+    ...(editing ? { edit: editOf(s, kind.id) } : {}),
     sandbox: "allow-scripts allow-forms allow-popups allow-modals",
     t,
     onError: (text) => toast(text, true),
@@ -343,6 +370,51 @@ async function mountView(s: Site, v: number) {
   $("select-tip").textContent = t(S.surface.tipKey);
   syncFrame();
   renderThreads();
+}
+
+/** Saving and reading a page that is changed by hand in its view. */
+function editOf(s: Site, kind: string): MountContext["edit"] {
+  return {
+    async save({ base, apart, files }) {
+      const form = new FormData();
+      form.append("base", base);
+      if (apart) form.append("apart", "1");
+      for (const f of files) {
+        form.append("file", f.body, f.path.split("/").pop()!);
+        form.append("path", f.path);
+      }
+      try {
+        const r = await api<{ site: SentSite; rev: string }>(`${siteApi(s)}/edit`, { method: "POST", body: form });
+        if (open(s) && S.previewVersion === null) shownVersion = r.site.current;
+        return { rev: r.rev, updatedAt: r.site.updatedAt };
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "edit_conflict") return "conflict";
+        throw e;
+      }
+    },
+    async read(show) {
+      const r = await api<{ version: number; kind: string; data: unknown }>(`${siteApi(s)}/view`);
+      if (show && open(s) && S.previewVersion === null) shownVersion = r.version;
+      return r.kind === kind ? r.data : null;
+    },
+  };
+}
+
+/** A new page of a kind that starts empty, opened at once. */
+async function newBlank(kind: WebKind) {
+  try {
+    const form = new FormData();
+    for (const [path, text] of Object.entries(kind.blank!())) {
+      form.append("file", new Blob([text]), path);
+      form.append("path", path);
+    }
+    form.append("hint", kind.id);
+    const r = await api<{ site: Site }>("/api/pages/sites", { method: "POST", body: form });
+    await loadSites();
+    go(`#/p/${r.site.name}`);
+  } catch (e) {
+    toast(t("toast.failed", { error: errorText(e) }), true);
+  }
 }
 
 function renderViewer(s: Site) {
@@ -371,7 +443,7 @@ function renderVersions(s: Site) {
     const title = el("div", { class: "v-title" }, el("b", { textContent: t("ver.version", { v: v.num }) }));
     if (v.current) title.append(el("span", { class: "sp-badge ok", textContent: t("ver.current") }));
     if (S.previewVersion === v.num) title.append(el("span", { class: "sp-chip", textContent: t("act.view") }));
-    const from = v.origin?.spaceAgent ? t("ver.fromAgent", { agent: agentName(v.origin.spaceAgent) }) : v.origin?.claudeSession || v.origin?.codexThread ? t("ver.fromSession") : t("ver.fromUpload");
+    const from = v.origin?.spaceAgent ? t("ver.fromAgent", { agent: agentName(v.origin.spaceAgent) }) : v.origin?.claudeSession || v.origin?.codexThread ? t("ver.fromSession") : v.edited ? t("ver.byHand") : t("ver.fromUpload");
     const sub = el("div", { class: "sp-hint", textContent: `${ago(v.createdAt)} · ${t("ver.files", { n: v.files, size: size(v.bytes) })} · ${from}` });
     const text = el("div", { class: "v-text" }, title, sub);
     if (v.note) text.append(el("div", { class: "v-note", textContent: v.note }));
@@ -609,6 +681,10 @@ $<HTMLInputElement>("search").addEventListener("input", (e) => {
   renderHome();
 });
 
+$("new-blank").addEventListener("click", () => {
+  const kind = WEB_KINDS.find((k) => k.blank);
+  if (kind) void newBlank(kind);
+});
 $("v-copy").addEventListener("click", () => {
   const s = site();
   if (s) void copy(s.url);

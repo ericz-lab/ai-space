@@ -5,8 +5,7 @@
  */
 import type { Placed } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { publicLang, readData, setHead, toast } from "../../shared/public.ts";
-import { Whiteboard } from "./board.ts";
-import { boardText } from "./index.ts";
+import { boardText, Whiteboard } from "./board.ts";
 import { STRINGS } from "./strings.ts";
 
 const doc = readData<Placed>();

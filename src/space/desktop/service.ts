@@ -5,7 +5,7 @@ import { type PassphraseCheck, PassphraseGate, TicketBook } from "../auth/passph
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { DesktopConfig, DesktopMode, SourceKind } from "./config.ts";
 import { type HelperHandle, type HelperOptions, type HostProbe, hostSupported, probeHost, startHelper } from "./helper.ts";
-import { type DesktopPath, HEADER_BYTES, type HostMessage, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, chunkFrame, encodeFrame } from "./protocol.ts";
+import { type DesktopPath, HEADER_BYTES, type HostMessage, type KeyStroke, KIND_PICTURE, KIND_VIDEO, type Quality, type SourceDisplay, type SourceRef, type SourceWindow, type ViewerMessage, chunkFrame, encodeFrame } from "./protocol.ts";
 import { MAX_SDP, type UdpEvents, type UdpLink, answerUdp } from "./udp.ts";
 import { HIDDEN_FPS, PICTURES_MAX_WIDTH, RATE_FLOOR_KBPS, type RatePlan, type RateState, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep } from "./rate.ts";
 import { HELPER_APP_NAME } from "./macos.ts";
@@ -135,6 +135,10 @@ type Session = {
   /** The viewer asked for the UDP path (once per session), and the path when it is up or coming up. */
   udpAsked: boolean;
   udp?: UdpLink;
+  /** Keys the helper holds down now. */
+  keysDown: Set<string>;
+  /** Keys watched for a late release: the timer that lets go, or `let go` once it did and the viewer's own release is still to come. */
+  watched: Map<string, ReturnType<typeof setTimeout> | "let go">;
 };
 
 export type DesktopServiceOptions = {
@@ -197,6 +201,14 @@ const MAX_OVERSIZED_PICTURES = 25;
 /** The viewer asks for the list at most this often, and switches at most this often. */
 const SOURCES_GAP_MS = 1000;
 const SWITCH_GAP_MS = 250;
+/**
+ * A key a viewer that repeats held keys itself has not mentioned for this long is let go: shorter than
+ * the 500 ms after which a desktop starts repeating a held key by itself (docs/desktop.md#keys-on-a-slow-path).
+ */
+export const KEY_WATCH_MS = 400;
+/** The most key events one `keys` message carries. */
+const MAX_KEYS = 256;
+const MODIFIER_KEY = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
 /** Bounds on the helper's list as it is passed to the viewer. */
 const MAX_DISPLAYS = 16;
 const MAX_WINDOWS = 200;
@@ -349,6 +361,8 @@ export class DesktopService {
       ended: false,
       via: "ws",
       udpAsked: false,
+      keysDown: new Set(),
+      watched: new Map(),
     };
     const { ticket } = this.tickets.issue(s, now);
     s.ticket = ticket;
@@ -576,7 +590,8 @@ export class DesktopService {
         unlocked: s.unlocked,
         ...(sw > 0 && sh > 0 ? { sourceWidth: sw, sourceHeight: sh } : {}),
         ...(at ?? {}),
-        ...(this.opts.config.udp ? { udp: { iceServers: this.opts.config.stun.map((urls) => ({ urls })) } } : {}),
+        ...(this.opts.config.udp ? { udp: { iceServers: this.opts.config.stun.map((urls) => ({ urls })), input: true } } : {}),
+        keys: true,
         ...(s.cursor ? { cursor: true } : {}),
       });
       this.log(`session ${s.id} ready (${e.source}, ${e.width}x${e.height}, ${s.mode})`);
@@ -683,9 +698,16 @@ export class DesktopService {
       case "rtc":
         this.openUdp(s, msg.sdp);
         return;
+      case "key":
+      case "keys": {
+        s.lastInputAt = this.now();
+        if (this.opts.config.viewOnly) return;
+        if (msg.type === "key") this.key(s, strokeOf(msg), msg.repeats === true);
+        else if (Array.isArray(msg.keys)) for (const k of msg.keys.slice(0, MAX_KEYS)) this.key(s, strokeOf(fieldsOrNull(k) ?? {}), false);
+        return;
+      }
       case "pointer":
       case "wheel":
-      case "key":
       case "text": {
         s.lastInputAt = this.now();
         if (this.opts.config.viewOnly) return;
@@ -733,6 +755,53 @@ export class DesktopService {
   }
 
   /**
+   * A key for the helper. The release of a key is a message of its own, and on a path that loses packets
+   * it can come a second after the press: the desktop would take the key for held and repeat it. A viewer
+   * that repeats held keys itself (`repeats`) is heard from while the key is down, so across a channel a
+   * key it has gone silent about is let go, and each repeat after that is one more press.
+   */
+  private key(s: Session, k: KeyStroke, repeats: boolean): void {
+    const press = (down: boolean) => {
+      if (down) s.keysDown.add(k.code);
+      else s.keysDown.delete(k.code);
+      s.helper?.send({ type: "key", ...k, down });
+    };
+    const watch = s.watched.get(k.code);
+    if (watch !== undefined && watch !== "let go") clearTimeout(watch);
+    if (!k.down) {
+      s.watched.delete(k.code);
+      if (watch !== "let go") press(false);
+      return;
+    }
+    if (watch === "let go" && repeats) {
+      press(true);
+      press(false);
+      return;
+    }
+    press(true);
+    if (!repeats || s.path !== "channel" || !k.code || MODIFIER_KEY.test(k.code)) {
+      s.watched.delete(k.code);
+      return;
+    }
+    s.watched.set(
+      k.code,
+      setTimeout(() => {
+        if (s.ended) return;
+        s.watched.set(k.code, "let go");
+        press(false);
+      }, KEY_WATCH_MS),
+    );
+  }
+
+  /** Lets go of every key the helper holds: the channel their releases were to come on is gone. */
+  private releaseKeys(s: Session): void {
+    for (const t of s.watched.values()) if (t !== "let go") clearTimeout(t);
+    s.watched.clear();
+    for (const code of s.keysDown) s.helper?.send({ type: "key", code, key: "", down: false });
+    s.keysDown.clear();
+  }
+
+  /**
    * The viewer's offer for the UDP path, once per session and only where the host offers the path. The
    * answer goes back on the socket; the frames move to the data channel when it opens and back to the
    * socket when it closes or stalls, each time from a keyframe (docs/desktop.md#the-udp-path).
@@ -753,6 +822,7 @@ export class DesktopService {
       onClosed: (why) => {
         if (s.ended || (link && s.udp !== link)) return;
         s.udp = undefined;
+        this.releaseKeys(s);
         if (s.via === "udp") {
           this.log(`session ${s.id}: back on the socket (${why})`);
           this.carry(s, "ws", `udp: ${why}`);
@@ -764,6 +834,9 @@ export class DesktopService {
       onText: (text) => {
         // Only acknowledgements come this way; everything else stays on the socket.
         if (text.length < 200 && text.includes('"ack"')) this.message(s, text);
+      },
+      onInput: (text) => {
+        if (s.udp && isInput(text)) this.message(s, text);
       },
     })
       .then((l) => {
@@ -802,6 +875,7 @@ export class DesktopService {
       const udp = s.udp;
       s.udp = undefined;
       udp?.close();
+      this.releaseKeys(s);
     }
     this.pace(s);
   }
@@ -864,7 +938,7 @@ export class DesktopService {
     const lower = Math.max(RATE_FLOOR_KBPS, Math.round(s.rate.targetKbps * 0.5));
     if (lower < s.rate.targetKbps) {
       s.rate = { ...s.rate, targetKbps: lower, lastStepAt: this.now(), calm: 0 };
-      s.budget = budgetOf(lower);
+      s.budget = budgetOf(lower, s.rate.minDelayMs);
       s.helper?.send({ type: "bitrate", kbps: lower });
     }
     s.helper?.send({ type: "keyframe" });
@@ -901,8 +975,8 @@ export class DesktopService {
     if (s.mode === "video" && !hiddenTick) {
       const before = s.rate.targetKbps;
       s.rate = rateStep(s.rate, { held, delayMs: s.delayMs, now });
+      s.budget = budgetOf(s.rate.targetKbps, s.rate.minDelayMs);
       if (s.rate.targetKbps !== before) {
-        s.budget = budgetOf(s.rate.targetKbps);
         s.helper?.send({ type: "bitrate", kbps: s.rate.targetKbps });
         this.pace(s);
       }
@@ -919,6 +993,8 @@ export class DesktopService {
     this.sessions.delete(s.id);
     if (s.ticket) this.tickets.revoke(s.ticket);
     if (s.stats) clearInterval(s.stats);
+    for (const t of s.watched.values()) if (t !== "let go") clearTimeout(t);
+    s.watched.clear();
     const udp = s.udp;
     s.udp = undefined;
     udp?.close();
@@ -1009,11 +1085,25 @@ export class TooManyDesktops extends Error {
 }
 
 /** Only the fields the helper reads, with their types: the viewer's message is never passed on as it came. */
+/** A key event as the helper takes it. */
+function strokeOf(m: { code?: unknown; key?: unknown; down?: unknown }): KeyStroke {
+  return { code: String(m.code ?? "").slice(0, 32), key: String(m.key ?? "").slice(0, 8), down: m.down === true };
+}
+
+/** Whether a message on the input channel is input: nothing else is taken there. */
+function isInput(text: string): boolean {
+  if (text.length > 64 * 1024) return false;
+  try {
+    return /^(pointer|wheel|key|keys|text)$/.test(String(fieldsOrNull(JSON.parse(text))?.type));
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeInput(m: ViewerMessage): Record<string, unknown> {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   if (m.type === "pointer") return { type: "pointer", x: Math.min(1, Math.max(0, num(m.x))), y: Math.min(1, Math.max(0, num(m.y))), buttons: num(m.buttons) & 7 };
   if (m.type === "wheel") return { type: "wheel", dx: Math.max(-5000, Math.min(5000, num(m.dx))), dy: Math.max(-5000, Math.min(5000, num(m.dy))) };
-  if (m.type === "key") return { type: "key", code: String(m.code ?? "").slice(0, 32), key: String(m.key ?? "").slice(0, 8), down: m.down === true };
   if (m.type === "text") {
     const text = cleanText(m.text);
     return text ? { type: "text", text } : { type: "noop" };

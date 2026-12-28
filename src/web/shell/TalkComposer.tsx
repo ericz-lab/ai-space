@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type SyntheticEvent, useEffect, useState } from "react";
 import { LEVELS } from "../../space/permissions/types.ts";
 import type { AgentInfo } from "../api.ts";
 import DevelopComposer, { type ComposerSession, type ComposerTools, type ComposerUsage, type PlainBar } from "../develop/DevelopComposer.tsx";
@@ -15,7 +15,7 @@ import ModelPill, { refusal } from "./ModelPill.tsx";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, heldBy, rows, autoFocus, onSend, onQueue, onStop, stopping = false, onSettings, runsOn = null, queue, onQueueChange, prompts, onNew, onFork }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -31,6 +31,10 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   heldBy?: string;
   rows?: number;
   autoFocus?: boolean;
+  /** The words in the box are on their way, and shown as sent: the box looks empty, and has them again if they are refused. */
+  going?: boolean;
+  /** The person writes a message, or is about to: again when what it would go with changes. */
+  onWriting?: () => void;
   onSend: (turn: Turn) => Promise<string | null>;
   onQueue?: (turn: Turn) => void;
   onStop?: () => void;
@@ -43,6 +47,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   prompts?: string[];
   onNew?: () => void;
   onFork?: () => void;
+  onAside?: (question: string) => void;
 }) {
   const { t } = useLang();
   const { reload } = useShell();
@@ -53,8 +58,18 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     if (said !== failed) reload();
     return said;
   };
+  // A finger in the box, the microphone or the first letter: a message is coming. (A box a page focuses by itself says nothing.)
+  const [writing, setWriting] = useState<unknown>(null);
+  const begins = (e: SyntheticEvent) => {
+    if (!(e.target instanceof Element) || !e.target.closest(e.type === "input" ? "textarea" : "textarea, .develop-mic")) return;
+    if (writing === session.id && !running) onWriting?.();
+    setWriting(session.id);
+  };
+  useEffect(() => {
+    if (writing === session.id && !running) onWriting?.();
+  }, [writing, session.id, running, settings.model, settings.permission, settings.effort]);
   const [modelAt, setModelAt] = useState<"model" | "effort" | null>(null);
-  const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
+  const tools: ComposerTools = { ...(develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null }), features: agent?.chat };
   const plain: PlainBar = {
     placeholder,
     permissions: LEVELS.map((value) => ({ value, label: t(`perms.level.${value}`), hint: t(`perms.says.${value}`) })),
@@ -67,7 +82,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     rows,
   };
   return (
-    <div className="tk-compose">
+    <div className={`tk-compose${going ? " going" : ""}`} onPointerDown={begins} onInput={begins}>
       <DevelopComposer
         session={{ ...session, ...settings, state: running ? "working" : "idle" }}
         report={report}
@@ -84,6 +99,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
         prompts={prompts}
         onNewSession={onNew}
         onFork={onFork}
+        onAside={onAside}
         tools={tools}
         plain={plain}
       />

@@ -14,6 +14,8 @@ function fake(conns: Conn[], answer: (id: string, meta: { operation: string; app
       get: (id: string) => conns.find((c) => c.id === id),
       onChange: (fn: (id: string, change: { kind: string }) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
       setRemoteName: () => {},
+      remotePeer: () => null,
+      setRemotePeer: () => {},
     },
     request: async (id: string, meta: { operation: string; app?: string }) => answer(id, meta),
   } as unknown as PackageLinks;

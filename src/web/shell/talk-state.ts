@@ -2,12 +2,13 @@ import { useSyncExternalStore } from "react";
 import { array, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
-import { type SessionView, type Turn, type TurnSettings, startChat, startTurn } from "../develop/develop-api.ts";
-import { joinTurns } from "../develop/develop-composer-rules.ts";
+import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
+import type { Aside } from "../develop/composer/SideQuestion.tsx";
+import { nextOfQueue } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { sendJson } from "../api.ts";
 import { atRisk } from "../leaving.ts";
-import { agentPath, followRun } from "../run-follow.ts";
+import { agentPath, followRun, stopRunAt } from "../run-follow.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
 
 /**
@@ -44,12 +45,16 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 // ------------------------------------------------------------------ this page's knowledge
 
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
+/** A turn seen here to its end; `at`: the turn of the transcript it can be at the earliest, when that was known while it ran. */
+export type SeenTurn = DevTurn & { at?: number };
 type Known = {
   started?: Started;
+  /** What the person just sent, from the press until its turn tells it. */
+  saying?: Turn;
   /** Read off the stream, before the list has it. */
   sid?: string;
   /** Turns seen to their end, oldest first. */
-  ended: DevTurn[];
+  ended: SeenTurn[];
   /** Runs that ended here while the list may still call them working. */
   over: ReadonlySet<string>;
   queue: Turn[];
@@ -59,6 +64,8 @@ type Known = {
   fresh?: ConversationView;
   /** The thing open in the app beside it that its agent was last told of, or that the person took off the box. */
   told?: string;
+  /** The question asked beside it, until it is closed. */
+  aside?: Aside;
 };
 const EMPTY: Known = { ended: [], over: new Set(), queue: [] };
 const known = new Map<string, Known>();
@@ -78,7 +85,7 @@ export const useKnown = (key: string): Known => useSyncExternalStore(subscribe, 
 
 /** The newest run of a conversation, and whether it still goes: the list's word, but for what this page saw first. */
 export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Known, "started" | "over">): { runId: string | null; running: boolean } {
-  // A run begun here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
+  // A run begun or followed here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
   const mine = k.started && (v.runId === null || v.runId === k.started.over || v.runId === k.started.runId) ? k.started.runId : null;
   const runId = mine ?? v.runId;
   if (!runId || k.over.has(runId)) return { runId, running: false };
@@ -88,16 +95,24 @@ export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Know
 export function started(key: string, runId: string, over: string | null): void {
   put(key, { started: { runId, over }, refused: undefined });
 }
+/** A message is on its way; undefined once its turn says it, or when it was refused. */
+export function setSaying(key: string, turn: Turn | undefined): void {
+  if (knownOf(key).saying !== turn) put(key, { saying: turn });
+}
+/** A run begun elsewhere is followed here: to its end, as one begun here is. */
+export function followed(key: string, runId: string): void {
+  if (knownOf(key).started?.runId !== runId) put(key, { started: { runId, over: null } });
+}
 export function sawSid(key: string, sid: string): void {
   if (knownOf(key).sid !== sid) put(key, { sid });
 }
 /** Ended turns kept per conversation; the transcript holds the older ones by then. */
 const ENDED_MAX = 20;
 /** A run is over; `turn` is null when nobody can say any more what it did. */
-export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
+export function sawEnd(key: string, runId: string, turn: SeenTurn | null): void {
   const k = knownOf(key);
   if (k.over.has(runId)) return;
-  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]) });
+  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]), saying: undefined });
 }
 /** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
 export const forgetEnded = (key: string) => put(key, { ended: [] });
@@ -127,8 +142,30 @@ export function sidIn(ev: Record<string, unknown>): string | null {
 /** Ids of a peer's conversations carry its name; its chat route answers its own id. */
 export const conversationId = (machine: string | null, id: string) => (machine && !id.startsWith(`${machine}/`) ? `${machine}/${id}` : id);
 
+/** How a turn names the conversation it goes on with. */
+const whereOf = (c: Reach): Record<string, unknown> =>
+  c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : c.source === "develop" && c.ref !== null ? { develop: c.ref } : {}) };
+
+/** Ask something beside a conversation (docs/develop.md#side-questions): it goes on meanwhile and never hears of it. */
+export async function askAside(c: Reach, settings: TurnSettings, question: string): Promise<void> {
+  const aside: Aside = { question, runId: null };
+  const before = knownOf(c.key).aside;
+  if (before?.runId) void stopRunAt(c.base, before.runId).catch(() => {});
+  put(c.key, { aside });
+  const told = (patch: Partial<Aside>) => knownOf(c.key).aside === aside && put(c.key, { aside: { ...aside, ...patch } });
+  try {
+    const where = c.source === "develop" && c.ref !== null && !c.machine ? { develop: c.ref } : whereOf(c);
+    told({ runId: (await startChat(c.base, { ...where, aside: true }, settings, { message: question, images: [] })).runId });
+  } catch (e) {
+    told({ error: (e as Error).message });
+  }
+}
+export const closeAside = (key: string) => put(key, { aside: undefined });
+
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
+  // The process started for this message is taken: the next one has another.
+  warmed.clear();
   // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too. The
   // first turn of a session made there has no id yet, and that Space's number is what names it.
   if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
@@ -139,22 +176,49 @@ export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extr
     return { run: null, conversation: null };
   }
   // The Space knows the session's newest id better than a page that was left open, and a conversation whose first turn named none.
-  const where = c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : c.source === "develop" && c.ref !== null ? { develop: c.ref } : {}) };
   // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
-  const r = await startChat(c.base, { permissionMode: "default", ...extra, ...where }, settings, turn);
+  const r = await startChat(c.base, { permissionMode: "default", ...extra, ...whereOf(c) }, settings, turn);
   return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };
 }
 
-/** The queue as one message once the turn it waited for ended. What the Space refuses goes back, and waits for the person. */
+/** How long a process started for a message still to come is taken as there; the Space keeps it a little longer. */
+const WARM_MS = 2 * 60_000;
+const warmed = new Map<string, number>();
+/**
+ * The person began to write to `c`: its next turn's process is started, once for the settings it would run with.
+ * `project`: the message will begin a session there. A copy and a topic without a conversation have none to start.
+ */
+export function warmUp(c: Reach, settings: TurnSettings, project: number | null = null, now = Date.now()): void {
+  if (c.forkOf || (c.source === "topic" && !c.sid)) return;
+  const own = c.source === "develop" && !c.machine;
+  const where = project !== null ? { project } : own ? { develop: c.ref } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : {}) };
+  const base = own ? developerBase : c.base;
+  // "Ask first" is said, as `startOn` says it.
+  const what = { ...(own ? {} : { permissionMode: "default" }), ...where };
+  const key = JSON.stringify([base, what, settings]);
+  if (now - (warmed.get(key) ?? -Infinity) < WARM_MS) return;
+  warmed.clear();
+  warmed.set(key, now);
+  void warmChat(base, what, settings);
+}
+
+const draining = new Set<string>();
+/** The queue as one message once the turn it waited for ended (a command in it as a turn of its own). What the Space refuses goes back, and waits for the person. */
 export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
   const { queue, refused } = knownOf(c.key);
-  if (!queue.length || refused !== undefined) return;
-  put(c.key, { queue: [] });
+  if (!queue.length || refused !== undefined || draining.has(c.key)) return;
+  const { turn, rest } = nextOfQueue(queue);
+  const going = queue.slice(0, queue.length - rest.length);
+  // What stays behind must not go while this one is on its way.
+  draining.add(c.key);
+  put(c.key, { queue: rest });
   try {
-    const { run } = await startOn(c, settings, joinTurns(queue));
+    const { run } = await startOn(c, settings, turn);
     if (run) started(c.key, run, over);
   } catch (e) {
-    put(c.key, { queue: [...queue, ...knownOf(c.key).queue], refused: (e as Error).message });
+    put(c.key, { queue: [...going, ...knownOf(c.key).queue], refused: (e as Error).message });
+  } finally {
+    draining.delete(c.key);
   }
 }
 

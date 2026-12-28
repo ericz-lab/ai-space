@@ -8,7 +8,21 @@ The first read makes them from the panel's screens, which stay as they are:
 
 - **Home** holds the home screen's widgets, or the first six widgets when it has none.
 - Every other screen becomes a dashboard with its widgets, and its apps as icons.
-- **The rail** starts with Home, the Director, the Engineer, then the home screen's first apps, ten entries in all. An app that is installed later, by the person or an agent, joins its end.
+- **The rail** of a new Space starts with the App Store. A Space counts as new while it has no screens, no app (a connected Space's included), no conversation and no order. The Director and the Engineer are there and work all the same ([orders.md](orders.md#built-in-members)); All lists them, and the person can pin them.
+- The rail of a Space that was in use before it had dashboards starts with Home, the Director, the Engineer, then the home screen's first apps, ten entries in all.
+- An app that is installed later, by the person or an agent, joins the rail's end.
+
+### A new Space's Home
+
+It begins without a card and is not in the rail; All lists it.
+
+- An app that is installed puts its first widget there, at the widget's own size, one card an app and six at most. An app that gets its first widget in a later version does so then.
+- With its first card Home goes to the top of the rail, once: taken off after that, it stays off.
+- The first change of its cards, by the person or by an agent for them, ends the filling for good, and so the cards are theirs: adding, removing, moving or resizing one. Its name and its layout do not count.
+
+`dashboards.filling` holds how far that is: `waiting`, `filling`, or null for a Home the person arranged and in every Space that is not new. `fills` in the dashboard's view says it to the page.
+
+The first dashboards are made once. A Space that has its dashboards keeps them, its rail and its order, whatever a later version would begin with.
 
 Home cannot be deleted. Deleting a dashboard or a component takes it off the rail and every dashboard.
 
@@ -48,6 +62,8 @@ Cards saved on the canvas are brought into the columns when the page is drawn (`
 **A phone** (below 520 px) shows the cards in one column, in their order, whatever the layout; moving one there changes the order only, and moving one on the page or the canvas gives it the turn its new place has.
 
 **Whole apps.** Four run at once; the others show their icon with Open, and opening one lets go of the one opened longest ago. An installed app gets a session made for the frame ([app-packages.md](app-packages.md#in-a-frame)), so it runs there wherever the panel is https or one of this machine's own names. Any other app runs in a frame only on the page's own site, where its sign-in cookie reaches it; elsewhere its card opens it in a tab.
+
+**Without a card** Home says what it is for and leads to the App Store and to a conversation that makes a card (its words are a draft, nothing is sent); Add is offered when there is something to choose from. Any other dashboard only offers Add. The Add list leads to the App Store while the Space has nothing a card can show.
 
 ## Components
 

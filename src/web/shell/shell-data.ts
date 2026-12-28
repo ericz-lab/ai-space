@@ -34,6 +34,7 @@ const conversation: Decoder<ConversationView> = object({
   archived: boolean,
   from: optional(object({ app: string, ref: string, title: string })),
   parentId: nullable(string),
+  railParentId: optional(string),
   createdAt: number,
   lastActiveAt: number,
 });
@@ -43,6 +44,7 @@ const dashboard: Decoder<DashboardView> = object({
   title: string,
   items: array(dashboardItem),
   layout: optional(dashboardLayout),
+  fills: optional((): true => true),
   createdAt: number,
   updatedAt: number,
 });

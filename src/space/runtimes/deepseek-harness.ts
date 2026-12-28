@@ -260,6 +260,11 @@ export function createDeepseekHarness(spec: DeepseekHarnessSpec): RuntimeAdapter
       return chatStream(bin, profile, patch, turn, cb, env(turnEnv));
     },
 
+    warm(turn) {
+      const effective = { ...turn, env: { ...env(turn.env ?? process.env), DSH_PERMISSION_MODE: dshPermissionMode(turn.permissionMode) } };
+      live.warm(effective, () => new DshLive({ bin, profile: liveProfile, provider, turn: effective }));
+    },
+
     closeLive: () => live.closeAll(),
     retireLive: () => live.retire(),
 

@@ -6,7 +6,7 @@ import type { ModelChoice } from "../api.ts";
 import { LangContext } from "../i18n.ts";
 import { noop } from "../develop/transcript/context.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
-import { noneUsable, whyNot } from "./ModelPill.tsx";
+import { modelToStart, noneUsable, whyNot } from "./ModelPill.tsx";
 import { type ReadinessNow, setupRows, setupWords } from "./readiness.ts";
 import StartSetup from "./StartSetup.tsx";
 import { lackOf, readLater, writeLater } from "./start-rules.ts";
@@ -114,4 +114,21 @@ test("the card put away stays away for what was missing then", () => {
   expect(readLater(kv)).toBe(":none");
   writeLater("", kv);
   expect(readLater(kv)).toBe("");
+});
+
+test("a new conversation begins with the pick while it can answer, else the default, else a model that can", () => {
+  const m = (value: string, unavailable?: "signed-out") => ({ value, runtime: value.split("/")[0]!, tier: value.split("/")[1] as "basic", model: value, ...(unavailable ? { unavailable } : {}) });
+  const agent = { defaultModel: "claude/intermediate", modelOptions: [m("claude/basic"), m("claude/intermediate"), m("codex/basic"), m("codex/intermediate")] };
+  expect(modelToStart(agent, "codex/basic")).toBe("codex/basic");
+  expect(modelToStart(agent, null)).toBeNull();
+  expect(modelToStart(agent, "gone/basic")).toBeNull();
+  // Not known yet, or an older peer that lists nothing: as it was picked.
+  expect(modelToStart(undefined, "codex/basic")).toBe("codex/basic");
+  const out = { ...agent, modelOptions: [m("claude/basic", "signed-out"), m("claude/intermediate", "signed-out"), m("codex/basic"), m("codex/intermediate")] };
+  expect(modelToStart(out, "claude/basic")).toBe("codex/intermediate");
+  // What stands in where nobody chose is what the page hands over, as Start.tsx does; one that is gone too gives way.
+  expect(modelToStart(out, "codex/basic")).toBe("codex/basic");
+  expect(modelToStart(out, "gone/basic")).toBe("codex/intermediate");
+  expect(modelToStart({ modelOptions: [m("codex/basic"), m("codex/intermediate")] }, null)).toBe("codex/intermediate");
+  expect(modelToStart({ defaultModel: "claude/basic", modelOptions: [m("claude/basic", "signed-out")] }, null)).toBeNull();
 });

@@ -33,13 +33,14 @@ const fakePeers = (): PeerSource => {
       },
     },
     eric: { health: () => "down", error: "connect ECONNREFUSED", snapshot: { agents: [peerAgent("board", "analyst", "claude", ["claude/basic"])], inventory: undefined } },
-    seoul: { health: () => "ok", error: undefined, snapshot: { agents: [], inventory: undefined } },
+    seoul: { health: () => "ok", error: undefined, snapshot: { agents: [peerAgent("space", "engineer", "codex", ["codex/basic", "codex/advanced"])], inventory: undefined } },
   };
   return { names: () => Object.keys(clients), get: (name) => clients[name] };
 };
 
 let home = "";
 let routes: ReturnType<typeof createAssistantRoutes>;
+let choices: AssistantChoices;
 const tokens: Record<string, string> = { "tok-board": "board", "tok-other": "other" };
 
 beforeAll(async () => {
@@ -52,8 +53,9 @@ beforeAll(async () => {
   const db = new Database(":memory:");
   const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: [], chatArgs: [] }, { name: "codex", kind: "codex-cli", bin: [] }] });
   const agents = createAgents({ ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes });
+  choices = new AssistantChoices(db);
   routes = createAssistantRoutes({
-    choices: new AssistantChoices(db), name: "mac", local: (app, agent) => agents.localChoices(app, agent), peers: fakePeers(),
+    choices, name: "mac", local: (app, agent) => agents.localChoices(app, agent), peers: fakePeers(),
     callerApp: async (req) => {
       const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
       return t ? tokens[t] ?? "" : null;
@@ -62,7 +64,7 @@ beforeAll(async () => {
 });
 afterAll(() => removeTemp(home));
 
-type Answer = { ok: boolean; error?: string; machines: MachineOptions[]; choice: { machine: string; model: string } | null; effective: ReturnType<typeof effectiveChoice> };
+type Answer = { ok: boolean; error?: string; machines: MachineOptions[]; choice: { machine: string; model: string } | null; picked: Record<string, string>; effective: ReturnType<typeof effectiveChoice> };
 const get = async (app: string, agent: string, token?: string) => {
   const r = await routes["/api/assistant/options"]!.GET!(new Request(`http://x/api/assistant/options?app=${app}&agent=${agent}`, token ? { headers: { authorization: `Bearer ${token}` } } : {}) as never);
   return { status: r.status, body: (await r.json()) as Answer };
@@ -121,6 +123,16 @@ describe("PUT /api/assistant/choice", () => {
     r = await put({ app: "board", agent: "analyst", machine: null, model: "" });
     expect(r.body.choice).toBeNull();
     expect(r.body.effective.source).toBe("manifest");
+  });
+
+  test("each machine keeps its own model, the Developer's too, which a peer does not list", async () => {
+    const dev = { app: "space", agent: "developer" };
+    expect((await get("space", "developer")).body.machines.map((m) => m.machine)).toEqual(["", "seoul"]);
+    await put({ ...dev, machine: "", model: "claude/basic" });
+    expect((await put({ ...dev, machine: "seoul", model: "codex/advanced" })).body.picked).toEqual({ "": "claude/basic", seoul: "codex/advanced" });
+    // One the machine offers no more is not what a conversation begins with.
+    choices.set("space", "developer", { machine: "seoul", model: "gone/basic" });
+    expect((await get("space", "developer")).body.picked).toEqual({ "": "claude/basic" });
   });
 
   test("a pick that is not offered is refused", async () => {

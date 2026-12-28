@@ -1,6 +1,7 @@
 /* A whiteboard on the plane (board.ts). UI colours from the --sv-* theme; the board's own palette is --wb-* (svg.ts). */
 .wb .pz-world { will-change: auto; }
-.wb-svg { position: absolute; overflow: visible; }
+/* `--z` stops here: nothing in the drawing uses it, and a zoom would restyle every item for it. */
+.wb-svg { position: absolute; overflow: visible; --z: 1; }
 .wb-svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
 .wb-svg .wb-i { cursor: pointer; }
 .wb-svg .wb-group { cursor: inherit; }
@@ -31,3 +32,87 @@
 .wb-link:focus-visible { outline: 2px solid var(--sv-accent, #7c5cff); outline-offset: 1px; }
 .wb-empty { padding: 6px 10px 10px; color: var(--sv-muted, #6b6b67); }
 @media (max-width: 520px) { .wb-btn-label { display: none; } .wb-btn { padding: 0 8px; } }
+
+/* Editing (editor.ts, chrome.ts): what is over the board follows the view in screen px. */
+.wb[data-tool="select"], .wb[data-tool="select"] .wb-i { cursor: default; }
+.wb[data-tool="hand"], .wb[data-tool="hand"] .wb-i { cursor: grab; }
+.wb:is([data-tool="pen"], [data-tool="highlight"], [data-tool="eraser"], [data-tool="arrow"], [data-tool="line"], [data-tool="shape"], [data-tool="note"], [data-tool="frame"], [data-tool="laser"]),
+.wb:is([data-tool="pen"], [data-tool="highlight"], [data-tool="eraser"], [data-tool="arrow"], [data-tool="line"], [data-tool="shape"], [data-tool="note"], [data-tool="frame"], [data-tool="laser"]) .wb-i { cursor: crosshair; }
+.wb[data-tool="text"], .wb[data-tool="text"] .wb-i { cursor: text; }
+.wb.commenting, .wb.commenting .wb-i { cursor: crosshair; }
+.wb-over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.wb-guides { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wb-guide { stroke: #e5484d; stroke-width: 1; fill: none; }
+.wb-ring { stroke: var(--sv-accent, #7c5cff); stroke-width: 2; fill: none; }
+.wb-laser { stroke: #ff3b30; stroke-linecap: round; fill: none; }
+.wb-brush { position: absolute; border: 1px solid var(--sv-accent, #7c5cff); background: color-mix(in srgb, var(--sv-accent, #7c5cff) 10%, transparent); }
+.wb-ghost { position: absolute; opacity: .35; max-width: none; }
+.wb-box { position: absolute; box-shadow: 0 0 0 1.5px var(--sv-accent, #7c5cff); }
+.wb-box[hidden], .wb-brush[hidden], .wb-ghost[hidden] { display: none; }
+.wb-box.line { box-shadow: none; }
+.wb-box.locked { box-shadow: 0 0 0 1.5px var(--sv-muted, #6b6b67); }
+.wb-h { position: absolute; display: block; width: 10px; height: 10px; margin: -5px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 1.5px var(--sv-accent, #7c5cff); pointer-events: auto; }
+/* A handle is easier to hit than it looks. */
+.wb-h::after { content: ""; position: absolute; inset: -5px; }
+.wb-h-nw, .wb-h-n, .wb-h-ne { top: 0; } .wb-h-sw, .wb-h-s, .wb-h-se { top: 100%; } .wb-h-e, .wb-h-w { top: 50%; }
+.wb-h-nw, .wb-h-w, .wb-h-sw { left: 0; } .wb-h-ne, .wb-h-e, .wb-h-se { left: 100%; } .wb-h-n, .wb-h-s, .wb-h-rotate { left: 50%; }
+.wb-h-nw, .wb-h-se { cursor: nwse-resize; } .wb-h-ne, .wb-h-sw { cursor: nesw-resize; } .wb-h-n, .wb-h-s { cursor: ns-resize; } .wb-h-e, .wb-h-w { cursor: ew-resize; }
+.wb-h:is(.wb-h-n, .wb-h-s, .wb-h-e, .wb-h-w) { background: transparent; box-shadow: none; }
+.wb-h:is(.wb-h-n, .wb-h-s)::after { inset: -1px; left: calc(-1 * var(--reach, 16px)); right: calc(-1 * var(--reach, 16px)); }
+.wb-h:is(.wb-h-e, .wb-h-w)::after { inset: -1px; top: calc(-1 * var(--reach, 16px)); bottom: calc(-1 * var(--reach, 16px)); }
+.wb-h-rotate { top: -22px; border-radius: 50%; cursor: grab; }
+.wb-h-from, .wb-h-to { border-radius: 50%; cursor: move; display: none; }
+.wb-box.line .wb-h { display: none; }
+.wb-box.line :is(.wb-h-from, .wb-h-to) { display: block; }
+.wb-box.locked .wb-h, .wb-box:is(.flat, .crop) .wb-h-rotate, .wb-box.small :is(.wb-h-n, .wb-h-s, .wb-h-e, .wb-h-w) { display: none; }
+.wb-write { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; outline: none; resize: none; overflow: hidden; background: transparent; pointer-events: auto; user-select: text; -webkit-user-select: text;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; white-space: pre-wrap; overflow-wrap: break-word; }
+.wb-write:is(.wb-write-connector, .wb-write-frame) { background: var(--sv-ui, #fff); border-radius: 6px; }
+
+.wb-head { left: 12px; top: 12px; max-width: calc(100% - 80px); }
+.wb-name { width: 180px; min-width: 60px; height: 30px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; font-weight: 500; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.wb-name:hover { background: var(--sv-hover, rgba(0,0,0,.07)); }
+.wb-name:focus { outline: 2px solid var(--sv-accent, #7c5cff); outline-offset: -2px; background: transparent; }
+.wb-saved { padding: 0 6px; font-size: 12px; color: var(--sv-muted, #6b6b67); white-space: nowrap; }
+.wb-saved:is(.failed, .conflict) { color: #d64545; }
+.wb-tool { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--sv-ink, #1b1b1b); font: inherit; font-size: 12px; cursor: pointer; }
+.wb-tool .pz-ic { width: 18px; height: 18px; }
+.wb-tool:hover { background: var(--sv-hover, rgba(0,0,0,.07)); }
+.wb-tool:disabled { opacity: .35; cursor: default; background: transparent; }
+.wb-look .wb-tool[aria-pressed="true"], .wb-shapes .wb-tool[aria-pressed="true"], .wb-head .wb-tool[aria-pressed="true"], .wb-btn[aria-pressed="true"] { background: var(--sv-sel, rgba(0,0,0,.12)); }
+.wb-tools .wb-tool[aria-pressed="true"] { background: var(--sv-accent, #7c5cff); color: #fff; }
+.wb-look { left: 12px; top: 60px; flex-direction: column; align-items: stretch; gap: 6px; width: 196px; box-sizing: border-box; padding: 8px; }
+.wb-look[hidden], .wb-clash[hidden], .wb-map[hidden] { display: none; }
+.wb-look-row { display: flex; gap: 2px; }
+.wb-inks { display: grid; grid-template-columns: repeat(7, 24px); gap: 2px; }
+.wb-ink { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; display: grid; place-items: center; }
+.wb-ink::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px var(--sv-line, rgba(0,0,0,.12)); }
+.wb-ink:hover { background: var(--sv-hover, rgba(0,0,0,.07)); }
+.wb-ink[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--sv-accent, #7c5cff); }
+.wb-dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+.wb-look:not(.wb-picked) .wb-only-sel { display: none; }
+.wb-tools { left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px); }
+.wb-strip { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; border-radius: 9px; }
+.wb-sep { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--sv-line, rgba(0,0,0,.1)); }
+.wb-shapes { z-index: 2; grid-template-columns: repeat(7, 32px); gap: 2px; min-width: 0; left: 0; bottom: 0; cursor: default; }
+.wb-shapes:not([hidden]) { display: grid; }
+.wb-context { z-index: 3; bottom: auto; min-width: 200px; max-height: calc(100% - 16px); cursor: default; }
+.wb-context .pz-menu-item { height: 28px; }
+.wb-context .pz-menu-item:disabled { opacity: .4; cursor: default; background: transparent; }
+.wb-context kbd { font: inherit; font-size: 12px; color: var(--sv-muted, #6b6b67); }
+.wb-rule { height: 1px; margin: 4px 8px; border: 0; background: var(--sv-line, rgba(0,0,0,.08)); }
+.wb-clash { left: 50%; top: 60px; transform: translateX(-50%); z-index: 2; gap: 6px; padding: 6px 6px 6px 14px; max-width: calc(100% - 24px); }
+.wb-strong { background: var(--sv-accent, #7c5cff); color: #fff; }
+.wb-strong:hover { background: var(--sv-accent, #7c5cff); filter: brightness(1.08); }
+.wb-map { right: 12px; bottom: 56px; width: 200px; height: 132px; padding: 0; color: var(--sv-ink, #1b1b1b); cursor: pointer; }
+.wb-bare :is(.wb-head, .wb-look, .wb-tools, .wb-over, .wb-map, .wb-clash) { display: none; }
+/* The tools have a row of their own where the bars beside them would not fit. */
+@media (max-width: 1080px) {
+  .wb-tools { bottom: 56px; }
+  .wb-map { bottom: 104px; }
+}
+@media (max-width: 520px) {
+  .wb-name { width: 104px; }
+  .wb-clash { flex-wrap: wrap; }
+  .wb-clash-text { flex: 1 0 100%; }
+}
