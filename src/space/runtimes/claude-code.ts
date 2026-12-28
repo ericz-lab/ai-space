@@ -150,8 +150,16 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       }
       const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
       const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
-      if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, priced));
+      // A side question asks nothing back: a one-shot process, whose copy of the conversation is not kept (`chatArgs`).
+      if (turn.interactive && !turn.aside) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, priced));
       return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
+    },
+
+    warm(original) {
+      const r = route(original.model);
+      if ("error" in r) return;
+      const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
+      live.warm(turn, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, r.run ? turnCosts(deps.gateway!, r.run) : undefined));
     },
 
     closeLive: () => live.closeAll(),
@@ -447,7 +455,7 @@ export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allo
 export function chatArgs(t: ChatTurn, extra: string[] = []): string[] {
   const args = ["-p", ...(t.images?.length ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (t.model) args.push("--model", t.model);
-  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.aside ? ["--no-session-persistence"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
   if ((PERMISSION_MODES as readonly string[]).includes(t.permissionMode ?? "")) args.push("--permission-mode", t.permissionMode!);
   if (t.effort && (CHAT_EFFORTS as readonly string[]).includes(t.effort)) args.push("--effort", t.effort);
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);

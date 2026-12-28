@@ -24,23 +24,104 @@ export const RAIL_ROWS = 30;
 /** Pinned entries the rail shows of a longer list, before "Show all". */
 export const PIN_ROWS = 6;
 
-const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
+const parentKey = (c: ConversationView) => c.railParentId ?? (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
 
-/** A conversation's mark; a child that waits for the person marks its parent, since the rail does not list it. */
-export function markOf(c: ConversationView, all: ConversationView[]): Mark {
-  if (c.state === "needs-you" || all.some((x) => x.state === "needs-you" && !x.archived && parentKey(x) === c.id)) return "needs-you";
-  if (c.state === "working") return c.state;
+/** What a conversation says of itself. */
+function ownMark(c: ConversationView): Mark {
+  if (c.state === "needs-you" || c.state === "working") return c.state;
   // A failure the person has looked at is history: red is for one they have not.
   if (c.state === "failed") return c.unread ? "failed" : null;
   return c.unread || c.state === "done" ? "new" : null;
 }
 
-/** What the rail lists: no archived ones and no children (their parent shows them), pinned first, then the newest. */
+/** A conversation's mark; a child that waits for the person marks its parent, even when the child is below the fold. */
+export const markOf = (c: ConversationView, all: ConversationView[]): Mark =>
+  all.some((x) => x.state === "needs-you" && !x.archived && parentKey(x) === c.id) ? "needs-you" : ownMark(c);
+
+const byPlace = (a: ConversationView, b: ConversationView) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt;
+
+/** Recent search suggestions are the top-level conversations; one whose parent is archived is one of them. */
 export function railConversations(all: ConversationView[]): ConversationView[] {
-  const ids = new Set(all.map((c) => c.id));
-  return all
-    .filter((c) => !c.archived && !ids.has(parentKey(c) ?? ""))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt);
+  const shown = all.filter((c) => !c.archived), ids = new Set(shown.map((c) => c.id));
+  return shown.filter((c) => !ids.has(parentKey(c) ?? "")).sort(byPlace);
+}
+
+/** Children shown under one parent before the rest are folded into one row. */
+const RAIL_CHILDREN = 3;
+/** What a folded row's mark says first, and which children stay out of the fold. */
+const URGENCY: Mark[] = ["needs-you", "working", "failed", "new", null];
+
+/** A conversation, or the row that folds and unfolds the other children of `under`; `hidden` counts what is under them too. */
+export type RailRow = { talk: ConversationView; depth: number } | { under: ConversationView; depth: number; hidden: number; mark: Mark; open: boolean };
+
+/**
+ * The rail's recent rows: each family together at the place of its most recent or pinned member, the first
+ * `families` of them (`more`: there are others), so that no family is cut and none costs another its place.
+ * Of many children the current one, then those that need the person, work or are unread stay in sight.
+ * A child whose parent is not listed stands by itself. The walk is iterative, as a peer's parents may form a loop.
+ */
+export function railRows(all: ConversationView[], families: number, at: { current?: string; open?: ReadonlySet<string> } = {}): { rows: RailRow[]; more: boolean } {
+  const ordered = all.filter((c) => !c.archived).sort(byPlace);
+  const byId = new Map(ordered.map((c) => [c.id, c]));
+  const children = new Map<string, ConversationView[]>();
+  for (const c of ordered) {
+    const parent = parentKey(c);
+    if (!parent || !byId.has(parent)) continue;
+    const group = children.get(parent) ?? [];
+    group.push(c);
+    children.set(parent, group);
+  }
+  /** A conversation and everything under it. */
+  const family = (c: ConversationView) => {
+    const found = new Set([c]);
+    for (const x of found) for (const kid of children.get(x.id) ?? []) found.add(kid);
+    return [...found];
+  };
+  const rank = (c: ConversationView) => {
+    const members = family(c);
+    return members.some((x) => x.id === at.current) ? -1 : Math.min(...members.map((x) => URGENCY.indexOf(ownMark(x))));
+  };
+  const rows: RailRow[] = [];
+  const seen = new Set<string>();
+  let count = 0;
+  for (const c of ordered) {
+    if (seen.has(c.id)) continue;
+    if (count++ === families) return { rows, more: true };
+    let root = c;
+    const path = new Set<string>();
+    while (!path.has(root.id)) {
+      path.add(root.id);
+      const parent = byId.get(parentKey(root) ?? "");
+      if (!parent) break;
+      root = parent;
+    }
+    const stack: RailRow[] = [{ talk: root, depth: 0 }];
+    while (stack.length) {
+      const row = stack.pop()!;
+      if ("under" in row) {
+        rows.push(row);
+        continue;
+      }
+      if (seen.has(row.talk.id)) continue;
+      seen.add(row.talk.id);
+      rows.push(row);
+      const kids = (children.get(row.talk.id) ?? []).filter((k) => !seen.has(k.id)), depth = row.depth + 1;
+      let shown = kids;
+      // One child too many takes the place its fold would.
+      if (kids.length > RAIL_CHILDREN + 1) {
+        const open = !!at.open?.has(row.talk.id);
+        const first = new Set(kids.map((k) => ({ k, rank: rank(k) })).sort((a, b) => a.rank - b.rank).slice(0, RAIL_CHILDREN).map((x) => x.k));
+        const rest = kids.filter((k) => !first.has(k)).flatMap(family);
+        if (!open) {
+          shown = kids.filter((k) => first.has(k));
+          for (const r of rest) seen.add(r.id);
+        }
+        stack.push({ under: row.talk, depth, hidden: rest.length, mark: open ? null : URGENCY[Math.min(...rest.map((r) => URGENCY.indexOf(ownMark(r))))]!, open });
+      }
+      for (const kid of [...shown].reverse()) stack.push({ talk: kid, depth });
+    }
+  }
+  return { rows, more: false };
 }
 
 /** Whether something waits for the person: the amber dot on a phone's menu button. */

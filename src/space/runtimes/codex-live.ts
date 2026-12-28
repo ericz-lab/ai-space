@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { isPlainCall } from "./plain-command.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -19,6 +19,10 @@ import { clipOutput } from "./tool-text.ts";
  *   every turn; its questions reach the panel as an approval request with `questions`.
  * - Steering: `turn/steer` adds input to the running turn; it fails once the turn has ended.
  * - Stop: `turn/interrupt`; the thread stays open for the next turn.
+ * - Compact: `thread/compact/start` runs a turn of its own that says nothing but its `contextCompaction` item
+ *   (Codex compacts by itself in the middle of a turn with the same item). It would replace a running turn, so
+ *   it only ever starts on an idle thread.
+ * - A side question: an `ephemeral` fork, which Codex never writes to disk.
  */
 
 type Sandbox = { mode: "read-only" | "workspace-write" | "danger-full-access"; policy: Record<string, unknown> };
@@ -41,6 +45,10 @@ type Item = { type?: string; id?: string; text?: string; command?: string; aggre
 type Turn = {
   cb: ChatCallbacks;
   spaceCommands: readonly string[];
+  /** The turn is a compaction the person asked for; it takes no messages. */
+  compact: boolean;
+  /** What the context held when a compaction began. */
+  before?: number;
   id: string | null;
   /** The turn's own message item has not shown up yet. */
   ownPending: boolean;
@@ -110,7 +118,7 @@ export class CodexLive implements LiveProcess {
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
     // A new thread starts from nothing; a resumed or forked one from what Codex reports, once it has.
     const base = this.tokens?.total ?? (this.first.sessionId ? undefined : NO_TOKENS);
-    const t: Turn = { cb, spaceCommands: turn.spaceCommands ?? [], id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
+    const t: Turn = { cb, spaceCommands: turn.spaceCommands ?? [], compact: turn.command === "compact", id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -120,6 +128,12 @@ export class CodexLive implements LiveProcess {
       cb.onSession?.(threadId);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: threadId, model: turn.model ?? "codex" }));
       if (t.stopping) return this.endTurn("stopped");
+      if (t.compact) {
+        // Its answer is empty: `turn/started` names the turn, `turn/completed` ends it.
+        t.cb.onEvent(COMPACTING);
+        await this.call("thread/compact/start", { threadId });
+        return;
+      }
       const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, [...(turn.addDirs ?? []), ...(turn.workDirs ?? [])]);
       const result = await this.call("turn/start", {
         threadId,
@@ -155,7 +169,7 @@ export class CodexLive implements LiveProcess {
   // ------------------------------------------------------------------ turn operations
 
   private async steer(t: Turn, input: SteerInput): Promise<void> {
-    if (this.current !== t || t.stopping || !t.id || !this.sid) throw new Error("the turn cannot take a message now; send it as a new one");
+    if (this.current !== t || t.stopping || t.compact || !t.id || !this.sid) throw new Error("the turn cannot take a message now; send it as a new one");
     await this.call("turn/steer", { threadId: this.sid, expectedTurnId: t.id, input: await this.input(input) });
   }
 
@@ -216,7 +230,7 @@ export class CodexLive implements LiveProcess {
       ...(t.env?.SPACE_RUN_TOKEN ? { config: { shell_environment_policy: { set: { SPACE_RUN_TOKEN: t.env.SPACE_RUN_TOKEN } } } } : {}),
     };
     // A rewound conversation (docs/develop.md#checkpoints-and-rewind) is a copy through an earlier turn: `lastTurnId`.
-    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...(t.fork && t.resumeAt ? { lastTurnId: t.resumeAt } : {}), ...params }) : await this.call("thread/start", params);
+    const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...(t.fork && t.resumeAt ? { lastTurnId: t.resumeAt } : {}), ...(t.aside ? { ephemeral: true, excludeTurns: true } : {}), ...params }) : await this.call("thread/start", params);
     const id = (result.thread as { id?: string } | undefined)?.id;
     if (!id) throw new Error("Codex did not name the thread");
     return id;
@@ -294,6 +308,14 @@ export class CodexLive implements LiveProcess {
     if (!t || (this.sid && p.threadId !== undefined && p.threadId !== this.sid)) return;
     if (t.id && p.turnId !== undefined && p.turnId !== t.id) return;
     const emit = (event: unknown) => t.cb.onEvent(JSON.stringify(event));
+    if (method === "turn/started" && t.compact && !t.id) {
+      const id = (p.turn as { id?: unknown } | undefined)?.id;
+      if (typeof id !== "string") return;
+      t.id = id;
+      this.name(t, id);
+      if (t.stopping) this.interrupt(t);
+      return;
+    }
     if (method === "serverRequest/resolved") {
       this.questions.delete(`codex-${String(p.requestId)}`);
       return void this.approvals?.take(`codex-${String(p.requestId)}`, "cancelled");
@@ -319,6 +341,18 @@ export class CodexLive implements LiveProcess {
     }
     if (method !== "item/started" && method !== "item/completed") return;
     const item = (p.item ?? {}) as Item;
+    if (item.type === "contextCompaction") {
+      if (method === "item/started") {
+        t.before = this.context()?.tokens;
+        // The turn that was asked for has said so already.
+        return t.compact ? undefined : t.cb.onEvent(COMPACTING);
+      }
+      t.cb.onEvent(compactedLine(t.compact ? "manual" : "auto", t.before));
+      // Codex counts what is left before it says the item is done: said again, for the reader drops the old count here.
+      const context = this.context();
+      if (context && context.tokens !== t.before) emit({ type: "system", subtype: "context_usage", ...context });
+      return;
+    }
     if (item.type === "reasoning" && method === "item/completed" && item.summary?.length) {
       return emit({ type: "assistant", message: { content: [{ type: "thinking", thinking: item.summary.join("\n\n") }] } });
     }
