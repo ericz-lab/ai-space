@@ -182,9 +182,6 @@ export const testVerdict = (r: TestResult) => keyVerdict(r.ok ? 200 : (r.status 
 
 export type TestResult = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };
 
-/** The provider answered 401 to the key. */
-export const refusesKey = (r: TestResult): boolean => !r.ok && (r.status === 401 || !!r.error?.startsWith("HTTP 401"));
-
 /**
  * One minimal request per base the provider has, with its key: on `messages`, a one-token
  * Messages call to `model` (it spends a few tokens, so it runs only when the owner asks); on
