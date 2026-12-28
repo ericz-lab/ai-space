@@ -532,7 +532,7 @@ cases:
     steps:
       - viewport: 375
       - goto: /
-      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 503, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
+      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 400, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
       - type: { into: main textarea, text: "keep these words" }
       - press: Enter
       - js: document.querySelector("main textarea")?.value === "keep these words"
