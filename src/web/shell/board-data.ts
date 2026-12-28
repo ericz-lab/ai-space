@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentView } from "../../space/components/types.ts";
 import { type BoardNews, type DashboardView, dashboardItem, dashboardLayout } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, number, nullable, object, optional, string, tagged, unknown } from "../../space/decode.ts";
@@ -124,6 +124,23 @@ const components = new Shared(async () => (await getJson<{ components: Component
 
 /** The widgets with their data, as the panel's own cards have them; refreshed every five minutes. */
 export const useWidgets = () => useSyncExternalStore(widgets.subscribe, widgets.get, widgets.get);
+/**
+ * Whether the widgets `refs` name were looked for. One the list does not have may belong to an app that
+ * arrived since the list was read, so it is read again, once for the same missing ones.
+ */
+export function useWidgetsFor(refs: string[]): boolean {
+  const { data } = useWidgets();
+  const missing = data ? missingWidgets(refs, data).join(" ") : "";
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    if (!missing) return;
+    let here = true;
+    void widgets.load().then(() => here && setAsked(missing));
+    return () => void (here = false);
+  }, [missing]);
+  return !missing || missing === asked;
+}
+export const missingWidgets = (refs: string[], there: { id: string }[]) => refs.filter((r) => r.startsWith("widget:") && !there.some((w) => r === `widget:${w.id}`));
 export const updateWidget = (w: WidgetInfo) => widgets.change((all) => all.map((x) => (x.id === w.id ? { ...x, ...w } : x)));
 export const useComponents = () => useSyncExternalStore(components.subscribe, components.get, components.get);
 

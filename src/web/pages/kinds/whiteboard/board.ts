@@ -4,15 +4,26 @@
  * bar at the bottom left with the frames outline (jump to a region, copy its link) and export
  * (SVG, PNG). Used by the pages port's whiteboard page (public.ts) and the app's viewer (index.ts).
  */
-import type { Box, PItem, Placed } from "../../../../space/pages/kinds/whiteboard/layout.ts";
+import { boundsOf, type Box, type PItem, type Placed } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { paletteCss, renderSvg } from "../../../../space/pages/kinds/whiteboard/svg.ts";
-import { node, PanZoom, svgIcon, type PanZoomText, type View } from "../../shared/panzoom.ts";
+import { type Grab, node, PanZoom, svgIcon, type PanZoomText, type View } from "../../shared/panzoom.ts";
+import { Layer } from "./layer.ts";
 import "./whiteboard.css";
 
 export type BoardText = PanZoomText & {
   frames: string; whole: string; untitled: string; noFrames: string; link: string;
   export: string; svg: string; png: string; exportFailed: string; items(n: number): string;
 };
+
+export function boardText(t: (k: string) => string): BoardText {
+  return {
+    zoomIn: t("whiteboard.zoomIn"), zoomOut: t("whiteboard.zoomOut"), fit: t("whiteboard.fit"), actual: t("whiteboard.actual"), zoom: t("whiteboard.zoom"),
+    frames: t("whiteboard.frames"), whole: t("whiteboard.whole"), untitled: t("whiteboard.untitled"), noFrames: t("whiteboard.noFrames"),
+    link: t("whiteboard.link"), export: t("whiteboard.export"), svg: t("whiteboard.svg"), png: t("whiteboard.png"),
+    exportFailed: t("whiteboard.exportFailed"),
+    items: (n) => (n === 1 ? t("whiteboard.items.one") : t("whiteboard.items").replace("{n}", String(n))),
+  };
+}
 
 export type BoardOptions = {
   host: HTMLElement;
@@ -21,7 +32,10 @@ export type BoardOptions = {
   /** An image file's URL. */
   src(file: string): string;
   /** The board's SVG export (`_k/board.svg` or `_k/board-dark.svg`) on the same origin as this page. */
-  svgUrl(dark: boolean): string;
+  svgUrl(dark: boolean): string | Promise<string>;
+  /** Drawn item by item, for a board that is edited (`show`). */
+  live?: boolean;
+  onGrab?(target: Element, at: { x: number; y: number }, e: PointerEvent): Grab | null;
   view?: View;
   onView?(): void;
   /** A press that did not move: the item under it (null: the board) and the board point. */
@@ -41,6 +55,9 @@ let styled = false;
 export class Whiteboard {
   readonly pz: PanZoom;
   private byId = new Map<string, PItem>();
+  private layer: Layer | null = null;
+  private box: Box | null = null;
+  doc: Placed;
   private hover: HTMLElement;
   private sel: HTMLElement;
   private panel: HTMLElement;
@@ -54,19 +71,24 @@ export class Whiteboard {
       document.head.append(s);
       styled = true;
     }
+    this.doc = o.doc;
     for (const it of o.doc.items) this.byId.set(it.id, it);
     this.pz = new PanZoom({
       host: o.host,
       text: o.text,
       fitTop: 40,
-      bounds: () => o.doc.bounds,
+      bounds: () => (this.layer ? (this.box ??= boundsOf(this.doc.items)) : this.doc.bounds),
+      ...(o.onGrab ? { onGrab: o.onGrab } : {}),
       ...(o.view ? { view: o.view } : {}),
       onView: () => o.onView?.(),
       onTap: (target, at) => o.onTap?.(this.itemAt(target), at),
       onHover: (target, at) => o.onHover?.(target ? this.itemAt(target) : null, at),
     });
     this.pz.el.classList.add("wb");
-    this.pz.world.innerHTML = renderSvg(o.doc, { paint: "vars", hit: true, src: o.src });
+    if (o.live) {
+      this.layer = new Layer(this.pz.world, o.src);
+      this.layer.draw(o.doc.items);
+    } else this.pz.world.innerHTML = renderSvg(o.doc, { paint: "vars", hit: true, src: o.src });
     this.hover = node("div", "wb-hl");
     this.sel = node("div", "wb-hl wb-sel");
     this.hover.hidden = this.sel.hidden = true;
@@ -83,9 +105,11 @@ export class Whiteboard {
     // A long outline scrolls instead of panning the board.
     this.panel.addEventListener("wheel", (e) => e.stopPropagation());
     this.menu.setAttribute("role", "menu");
-    frames.addEventListener("click", () => this.toggle(this.panel, frames));
+    frames.addEventListener("click", () => {
+      this.buildOutline();
+      this.toggle(this.panel, frames);
+    });
     exp.addEventListener("click", () => this.toggle(this.menu, exp));
-    this.buildOutline();
     this.menu.append(
       this.menuItem(o.text.svg, () => void this.download("svg")),
       this.menuItem(o.text.png, () => void this.download("png")),
@@ -104,12 +128,35 @@ export class Whiteboard {
     return this.pz.view;
   }
 
+  /** The board as it is now (a live one), drawn. `drawn`: shown in its place, while words are being typed over one. */
+  show(items: readonly PItem[], title = this.doc.title, drawn = items) {
+    this.box = null;
+    this.doc = { ...this.doc, title, items: items as PItem[] };
+    this.byId = new Map(items.map((p) => [p.id, p]));
+    this.layer?.draw(drawn);
+  }
+
+  /** One more way to export, in the export menu. */
+  addExport(label: string, run: () => void) {
+    this.menu.append(this.menuItem(label, run));
+  }
+
+  /** Room for one more button in the bar at the bottom left. */
+  addButton(icon: string, label: string, run: () => void): HTMLButtonElement {
+    const b = this.barButton(icon, label);
+    b.removeAttribute("aria-haspopup");
+    b.removeAttribute("aria-expanded");
+    b.addEventListener("click", run);
+    this.panel.before(b);
+    return b;
+  }
+
   item(id: string): PItem | undefined {
     return this.byId.get(id);
   }
 
   get items(): readonly PItem[] {
-    return this.o.doc.items;
+    return this.doc.items;
   }
 
   /** A board point on the screen, relative to the plane. */
@@ -178,7 +225,9 @@ export class Whiteboard {
   private buildOutline() {
     const t = this.o.text;
     const rows: HTMLElement[] = [this.menuItem(t.whole, () => this.pz.fit())];
-    const frames = this.o.doc.items.filter((i) => i.type === "frame");
+    const frames = this.doc.items.filter((i) => i.type === "frame");
+    const held = new Map<string, number>();
+    for (const i of this.doc.items) if (i.frame && i.type !== "group") held.set(i.frame, (held.get(i.frame) ?? 0) + 1);
     const depth = (it: PItem) => {
       let d = 0;
       for (let f = it.frame; f; f = this.byId.get(f)?.frame) d++;
@@ -186,7 +235,7 @@ export class Whiteboard {
     };
     for (const f of frames) {
       if (f.type !== "frame") continue;
-      const row = this.menuItem(f.title || t.untitled, () => this.focus(f.id), [node("span", "wb-count", String(f.count))]);
+      const row = this.menuItem(f.title || t.untitled, () => this.focus(f.id), [node("span", "wb-count", String(this.layer ? (held.get(f.id) ?? 0) : f.count))]);
       row.style.setProperty("--wb-indent", String(depth(f)));
       if (this.o.onLink) {
         const link = node("button", "wb-link");
@@ -230,20 +279,25 @@ export class Whiteboard {
     return m ? Number(m[1]) * 0.3 + Number(m[2]) * 0.59 + Number(m[3]) * 0.11 < 110 : false;
   }
 
+  /** Hands a file named after the board to the browser. */
+  offer(blob: Blob, ext: string) {
+    const name = (this.doc.title || "board").replace(/[\\/:*?"<>|]+/g, " ").trim() || "board";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name}.${ext}`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  }
+
   private async download(kind: "svg" | "png") {
-    const name = (this.o.doc.title || "board").replace(/[\\/:*?"<>|]+/g, " ").trim() || "board";
     try {
-      const r = await fetch(this.o.svgUrl(this.dark()));
+      const r = await fetch(await this.o.svgUrl(this.dark()));
       if (!r.ok) throw new Error(String(r.status));
       const svg = await r.text();
       const blob = kind === "svg" ? new Blob([svg], { type: "image/svg+xml" }) : await toPng(svg);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${name}.${kind}`;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      this.offer(blob, kind);
     } catch (e) {
       console.error("[whiteboard] export", e);
       this.o.onError?.(this.o.text.exportFailed);

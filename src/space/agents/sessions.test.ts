@@ -191,6 +191,7 @@ describe("routes: fork and search", () => {
     const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [
       { name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] },
       { name: "agy", kind: "agy-cli", bin: ["agy-is-not-run-here"] },
+      { name: "dsh", kind: "deepseek-harness", bin: ["dsh-is-not-run-here"], profile: "headless" },
     ] });
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, index, defaultModel: "sonnet", home }) });
     base = `http://127.0.0.1:${server.port}`;
@@ -229,6 +230,31 @@ describe("routes: fork and search", () => {
     expect(((await r.json()) as { error: string }).error).toBe("runtime agy cannot fork a conversation; start a new one instead");
     const list = (await (await fetch(`${base}/api/agents/notes/librarian/sessions`)).json()) as { sessions: { sid: string; forkable: boolean }[] };
     expect(list.sessions.find((s) => s.sid === "a9a90001-0000-4000-8000-000000000000")!.forkable).toBe(false);
+  });
+
+  test("compact and a side question: what they need, what the runtime is told, and what is kept of them", async () => {
+    const sid = "cafe0001-0000-4000-8000-000000000000";
+    const why = async (body: unknown) => { const r = await chat(body); return [r.status, ((await r.json()) as { error: string }).error]; };
+    expect((await why({ command: "compact" }))[0]).toBe(409);
+    expect((await why({ message: "why?", aside: true }))[0]).toBe(409);
+    expect((await why({ command: "clear", sessionId: sid }))[0]).toBe(400);
+    expect((await why({ command: "compact", fork: true, sessionId: sid }))[0]).toBe(400);
+    expect((await why({ message: "why?", aside: true, command: "compact", sessionId: sid }))[0]).toBe(400);
+    sessions.record("notes/librarian", "d5d50001-0000-4000-8000-000000000000", undefined, "on dsh", "dsh");
+    expect(await why({ command: "compact", sessionId: "d5d50001-0000-4000-8000-000000000000" })).toEqual([501, "runtime dsh cannot compact a conversation"]);
+    expect(await why({ message: "why?", aside: true, sessionId: "d5d50001-0000-4000-8000-000000000000" })).toEqual([501, "runtime dsh cannot answer a side question"]);
+
+    const before = sessions.list("notes/librarian").map((s) => s.sid);
+    const listed = runs.list().length;
+    const side = await chat({ message: "why?", aside: true, sessionId: sid, permissionMode: "bypassPermissions" });
+    const said = await side.text();
+    expect(side.status).toBe(200);
+    expect(said).toContain("--fork-session --no-session-persistence");
+    expect(said).toContain("[A side question");
+    expect(side.headers.get("x-conversation-id")).toBeNull();
+    expect(sessions.list("notes/librarian").map((s) => s.sid)).toEqual(before);
+    expect(runs.list()).toHaveLength(listed);
+    expect(runs.get(side.headers.get("x-run-id")!)).toMatchObject({ message: "why?" });
   });
 
   test("search finds a turn's words once it ended, and points at the message", async () => {

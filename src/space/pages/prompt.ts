@@ -47,14 +47,17 @@ function request(text: string, chips: Chip[], kind?: PageFacts["kind"]): string 
 }
 
 /** Into the conversation that published the page: it knows the source; it is asked to change and republish it. */
-export function continueMessage(page: PageFacts, text: string, chips: Chip[], opts: { source?: string; publish: string }): string {
+export function continueMessage(page: PageFacts, text: string, chips: Chip[], opts: { source?: string; publish: string; workDir?: string }): string {
   return [
     `[W-Pages] The user is looking at the web page "${page.name}" (version ${page.version}, ${page.url}), which was published from this conversation${opts.source ? ` (from ${opts.source})` : ""}, and asks for a change.`,
     "",
     request(text, chips, page.kind),
     "",
+    opts.workDir
+      ? `Someone has changed this page by hand in W-Pages since it was published, so its source here is out of date. Its current files are in ${opts.workDir}: bring those changes into the source first (or work from that folder), and keep them.\n`
+      : null,
     `Edit the page's source and publish it again under the same name with the publish-page skill, for example \`${opts.publish} <source> --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
-  ].join("\n");
+  ].filter((l) => l !== null).join("\n");
 }
 
 /** To W-Pages' own editor, with the page's files exported into a work directory. */

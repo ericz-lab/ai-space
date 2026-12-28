@@ -294,15 +294,16 @@ Escape closes, several mentions per message. `GET /api/develop/sessions/:id/file
 
 | Group | Source | Picking it |
 | --- | --- | --- |
-| This page | `new` (the new-session flow of this project), `fork`, `compact`, `clear-queue`, `stop`, `model`, `effort`, `permission`, `plan` | acts at once: opens the pill's menu, toggles plan, clears the queue, stops, sends `/compact` |
+| This page | `new` (the new-session flow of this project), `fork`, `btw`, `compact`, `clear-queue`, `stop`, `model`, `effort`, `permission`, `plan` | acts at once: opens the pill's menu, toggles plan, clears the queue, stops, [compacts](#compact); `btw` writes `/btw ` and waits for [its question](#side-questions) |
 | The agent's commands | what the runtime reported (below) | inserts `/name ` as the first word, for the runtime to read |
 | The project's skills | `.claude/skills/*/SKILL.md` under the session's directory (`GET …/commands`), the ones the runtime did not already name | Claude Code: `/name `; another runtime: `Follow the skill in .claude/skills/<name>/SKILL.md: ` |
 
 A page command that cannot act now is shown greyed with why (a fork while a turn runs, plan on a
 runtime without it). `fork` is offered only when the shell passes `onFork`; this version of the page
 does not (a fork of a Develop conversation needs a session row for it, which part A's service does
-not make), so it is not listed. `compact` is offered only when the runtime reported a `compact`
-command. A page command's name wins over the runtime's command of the same name.
+not make), so it is not listed. `compact` and `btw` are offered only where the runtime can
+(`chatFeatures`); typed all the same, the box says why not and keeps the words. A page command's
+name wins over the runtime's command of the same name.
 
 What each runtime reports, found in the adapters and, for Claude Code 2.1.340, with an
 `initialize` request to the installed CLI (it answers before any model call):
@@ -315,14 +316,31 @@ What each runtime reports, found in the adapters and, for Claude Code 2.1.340, w
   to 200 characters) and gives every turn of the process an event
   `{"type":"commands","commands":[…]}` ([runtimes.md](runtimes.md#live-chat)).
   The `system`/`init` line is not used.
-- **Codex** (`app-server`), **DeepSeek Harness** and **Antigravity** (ACP): the adapters receive no
-  command list (ACP's `available_commands_update` is not read by them), so the group is empty and
-  nothing is invented; the project's skills are offered as sentences naming their file.
+- **Antigravity** (ACP): the `available_commands_update` it sends when a session opens, as the same event.
+- **Codex** (`app-server`) and **DeepSeek Harness** (ACP): the adapters receive no command list, so the
+  group is empty and nothing is invented; the project's skills are offered as sentences naming their file.
 
 The composer reads the commands event from the session's newest run (the stream the
 transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
 list survives a reload; before the first turn of a session only the page's commands and the
 project's skills show.
+
+### Compact
+
+`/compact`, with what the summary should keep after it if the person likes, or Compact now in the ring.
+It is never a message: the page catches it (`commandOf`), the transcript shows no bubble for it but
+"Compacting the context…" on the running turn's line, with Stop, and then the divider where it was
+compacted. While a turn runs it waits in the queue; the queue sends it as a turn of its own, after the
+messages before it and before those behind it (`nextOfQueue`), and what is written while it waits queues
+behind it instead of joining the running turn. A command has no Send now until the turn ends. What each runtime does: [runtimes.md](runtimes.md#compact-and-side-questions).
+
+### Side questions
+
+`/btw <question>` (or `/side`) asks something without disturbing the conversation, also while a turn
+runs. The answer comes in a card over the box (`composer/SideQuestion.tsx`) with Stop, Copy and Close;
+the question and the answer never enter the conversation, and closing the card stops the answer and
+forgets both. One at a time: a new question takes the card. The shell keeps it with the conversation
+while the page is open, so leaving and coming back finds the answer.
 
 ### The queue
 
@@ -383,11 +401,13 @@ missing.
   `modelContextWindow`, which the schema allows to be null), passed on by the live adapter as
   `system`/`context_usage` while the turn runs and as the result line's `context`. The window comes
   only from Codex (no table in the repository holds model windows); when it names none, the ring
-  stays hidden. DeepSeek Harness and Antigravity: hidden, their live events carry no usage.
+  stays hidden.
+- **Antigravity**: its `usage_update` (`used`, `size`), as the same event; the one a compaction ends with counts the
+  compaction itself and is left out. DeepSeek Harness: hidden, its live events carry no usage.
 - **The popover**: tokens used of the window, tokens left, the session's cost so far when the shell
   gives it (`usage.costUsd`; the usage part owns the session's totals; a process's
-  `total_cost_usd` is per process, so it is not used), and Compact now (sends `/compact` as a turn;
-  only where the runtime reported `compact`; disabled while a turn runs).
+  `total_cost_usd` is per process, so it is not used), and Compact now ([Compact](#compact);
+  only where the runtime can; while a turn runs it says that it goes when the turn ends).
 
 The last report is kept with the commands (`develop.report.<id>`).
 

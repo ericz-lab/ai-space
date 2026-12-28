@@ -196,7 +196,7 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
  * lead yet. Never blank: a topic whose transcript cannot be read here shows its orders and the
  * lead's last words. The composer is the window's.
  */
-export function TopicCentre({ open, topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer, onChanged, goalEditAt }: {
+export function TopicCentre({ open, topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer, onChanged, goalEditAt, note }: {
   /** The Orders window is open; closed, it stays mounted and what is polled here stops. */
   open: boolean;
   topic: TopicView;
@@ -217,6 +217,8 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
   onChanged?: () => void;
   /** The box's Goal pill: open the goal's form, once per value. */
   goalEditAt?: number;
+  /** A word about Orders itself, over the conversation. */
+  note?: ReactNode;
 }) {
   const { lang, t } = useLang();
   const root = useRef<HTMLDivElement>(null);
@@ -240,6 +242,7 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
       <OrdersHead {...head}>
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
+      {note}
       <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} open={open} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
       <RaceBlocks session={topic.sessionId} working={topic.state === "working"} open={open} refreshKey={`${topic.lastActiveAt}:${topic.state}:${(known ?? []).map((d) => d.state).join(",")}`} />
       <GoalStrip key={`goal:${topic.id}:${topic.goal?.setAt ?? ""}`} topicId={topic.id} goal={topic.goal} archived={topic.archived} onChanged={() => onChanged?.()} editAt={goalEditAt} />

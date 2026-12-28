@@ -48,6 +48,30 @@ describe("the team", () => {
     expect(engineer).toMatchObject({ permission: "full", model: "claude/advanced" });
     expect(engineer.summary).toContain("opens a pull request");
   });
+
+  /** The table as 0.6.1 wrote it, the Engineer as `over` left it. */
+  const at061 = (over: { title?: string; i18n?: unknown } = {}) => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE team_members (role TEXT PRIMARY KEY, title TEXT NOT NULL, i18n TEXT NOT NULL DEFAULT '{}', agent TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', model TEXT, permission TEXT NOT NULL DEFAULT 'ask', enabled INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
+    db.query("INSERT INTO team_members VALUES ('engineer', ?, ?, 'space/engineer', 'mine', 'claude/advanced', 'full', 0, 1, 5)").run(over.title ?? "Engineer", JSON.stringify(over.i18n ?? { zh: { title: "工程师" } }));
+    return db;
+  };
+
+  test("the Engineer of an older Space is renamed once, and nothing else of its row changes", () => {
+    const db = at061();
+    const { former, ...engineer } = new TeamStore(db).get("engineer")!;
+    expect(engineer).toEqual({ role: "engineer", title: "App Engineer", i18n: { zh: { title: "应用工程师" } }, agent: "space/engineer", summary: "mine", model: "claude/advanced", permission: "full", enabled: false, builtin: true, updatedAt: 5 });
+    expect(former).toBe("工程师");
+    // The person takes the old names back: they stay, also after the next start.
+    new TeamStore(db).update("engineer", { title: "Engineer", i18n: { zh: { title: "工程师" } } });
+    expect(new TeamStore(db).get("engineer")).toMatchObject({ title: "Engineer", i18n: { zh: { title: "工程师" } } });
+  });
+
+  test("a name the person gave the Engineer stays, each language on its own", () => {
+    expect(new TeamStore(at061({ title: "Bob", i18n: { zh: { title: "小王" } } })).get("engineer")).toMatchObject({ title: "Bob", i18n: { zh: { title: "小王" } } });
+    expect(new TeamStore(at061({ i18n: { zh: { title: "小王" } } })).get("engineer")).toMatchObject({ title: "App Engineer", i18n: { zh: { title: "小王" } } });
+    expect(new TeamStore(at061({ title: "Bob" })).get("engineer")).toMatchObject({ title: "Bob", i18n: { zh: { title: "应用工程师" } } });
+  });
 });
 
 describe("GET/PUT /api/team", () => {

@@ -49,7 +49,7 @@ function scripted(turns: Turn[], agent: () => string) {
 
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 /** Each runtime's chat features in the harness: Claude takes all, Codex no effort, DeepSeek Harness no plan or effort. */
-const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true }, codex: { plan: true, effort: false, steer: true, fork: true }, dsh: { plan: false, effort: false, steer: false, fork: false } };
+const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, codex: { plan: true, effort: false, steer: true, fork: true, compact: true, aside: true }, dsh: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false } };
 
 function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number } } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2026-12-07T00:00:00Z") };
@@ -188,7 +188,7 @@ describe("a topic led by a team member", () => {
     expect(h.turns[0]!.steered.map((s) => s.message)).toEqual(["and the footer"]);
     // The view names the lead.
     const list = await h.call("/api/orders");
-    expect(list.body.topics[0]).toMatchObject({ id: 1, lead: { agent: engineer, role: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, permission: "edit" }, mode: null, effort: null, queued: 0 });
+    expect(list.body.topics[0]).toMatchObject({ id: 1, lead: { agent: engineer, role: "engineer", title: "App Engineer", i18n: { zh: { title: "应用工程师" } }, permission: "edit" }, mode: null, effort: null, queued: 0 });
     // Ended with no status line: done. The session is the member's, and pinned for that agent only.
     h.turns[0]!.end("Fixed both.", "sid-eng");
     await h.service.idle();
@@ -302,7 +302,7 @@ describe("a topic led by a team member", () => {
     expect((await h.call("/api/orders", "POST", { text: "ok", to: "director", topic: t.id })).status).toBe(201);
     h.team.update("engineer", { enabled: true });
     const led = h.store.addTopic("Engineer's", engineer);
-    await refused({ topic: led.id, to: "director" }, "is led by Engineer");
+    await refused({ topic: led.id, to: "director" }, "is led by App Engineer");
     expect((await h.call("/api/orders", "POST", { text: "ok", to: "engineer", topic: led.id })).status).toBe(201);
     // A removed member's topic: the lead is synthesized from its agent.
     const gone = h.store.addTopic("Gone", "old/agent");
@@ -367,12 +367,12 @@ describe("mode and effort", () => {
   test("capabilities: the map the routes are given, and the runtimes' own table", async () => {
     const h = harness();
     expect((await h.call("/api/orders")).body.capabilities).toEqual(FEATURES);
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true });
-    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true });
-    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
-    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false });
-    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true, compact: true, aside: true });
+    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true, compact: true, aside: true });
+    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
+    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false, compact: true, aside: true });
+    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false, compact: false, aside: false });
   });
 });
 

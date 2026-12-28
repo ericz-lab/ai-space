@@ -21,35 +21,69 @@
  * (`w`, `h`) are optional: frames and groups lay out what they hold (`layout`: grid, row, column,
  * or flow: a layered graph by the connectors between their items), and the board itself is a
  * container laid out the same way (top to bottom by default). Inside a frame or group, `x`/`y` are
- * relative to its top left corner. Pure: the server validates with it, layout.ts places with it.
+ * relative to its top left corner.
+ *
+ * `"canvas": true` is a board placed by hand, as the editor writes it: items are drawn in the order
+ * of the list, at exactly the sizes given (nothing grows to fit its words), and it may be empty. Pure: the server validates with it, layout.ts places with it.
  */
 import { PageError } from "../../errors.ts";
 
 export const BOARD_FILE = "board.json";
-export const MAX_ITEMS = 2000;
+export const MAX_ITEMS = 20_000;
 export const MAX_DEPTH = 4;
 export const ID = /^[A-Za-z0-9_-]{1,40}$/;
 
 /** Fill colours of notes, shapes and frames. */
 export const FILLS = ["yellow", "orange", "pink", "green", "blue", "purple", "gray", "white"] as const;
 /** Ink colours of text, connectors, pen strokes and shape outlines. */
-export const INKS = ["ink", "gray", "red", "orange", "green", "blue", "purple"] as const;
+export const INKS = [
+  "ink", "gray", "red", "orange", "green", "blue", "purple",
+  "yellow", "violet", "light-violet", "light-blue", "light-green", "light-red", "white",
+] as const;
 export type Fill = (typeof FILLS)[number] | `#${string}`;
 export type Ink = (typeof INKS)[number] | `#${string}`;
 
 export const SIZES = { small: 14, body: 18, large: 28, title: 44 } as const;
 export type Size = keyof typeof SIZES;
-export const SHAPES = ["rect", "rounded", "pill", "ellipse", "diamond"] as const;
+export const SHAPES = [
+  "rect", "rounded", "pill", "ellipse", "diamond",
+  "triangle", "pentagon", "hexagon", "octagon", "star", "rhombus", "rhombus-left", "trapezoid",
+  "arrow-right", "arrow-left", "arrow-up", "arrow-down", "x-box", "check-box", "cloud", "heart",
+] as const;
 export type ShapeKind = (typeof SHAPES)[number];
 export const LAYOUTS = ["grid", "row", "column", "flow"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 export type Direction = "right" | "down";
 export type Align = "left" | "center" | "right";
 
-type Geo = { id: string; x?: number; y?: number; w?: number; h?: number };
-export type Note = Geo & { type: "note"; text: string; color: Fill; size: Size };
+/** How a line is drawn; `draw` is by hand, with a slight wobble. */
+export const DASHES = ["solid", "dashed", "dotted", "draw"] as const;
+export type Dash = (typeof DASHES)[number];
+/** A shape filled from its `stroke` colour instead of a `color` of its own; `paper` hides what is behind. */
+export const SHAPE_FILLS = ["none", "paper", "tint", "hatch", "solid"] as const;
+export type ShapeFill = (typeof SHAPE_FILLS)[number];
+
+/** What any item can carry: all optional, absent when it is the default. */
+export type Look = {
+  /** Percent, 10 to 99 (absent: 100). */
+  opacity?: number;
+  /** Cannot be picked in the editor. */
+  locked?: true;
+  /** Items with the same name are picked and moved together. */
+  group?: string;
+  /** The font size in px, over `size`. */
+  px?: number;
+};
+type Geo = Look & {
+  id: string; x?: number; y?: number; w?: number; h?: number;
+  /** Degrees clockwise about the middle. */
+  rotation?: number;
+  flipX?: true;
+  flipY?: true;
+};
+export type Note = Geo & { type: "note"; text: string; color: Fill; size: Size; /** Words in the middle of the note. */ center?: true };
 export type TextItem = Geo & { type: "text"; text: string; size: Size; color: Ink; align: Align; bold: boolean };
-export type Shape = Geo & { type: "shape"; shape: ShapeKind; text: string; color?: Fill; stroke?: Ink; size: Size };
+export type Shape = Geo & { type: "shape"; shape: ShapeKind; text: string; color?: Fill; stroke?: Ink; size: Size; fill?: ShapeFill; line?: number; dash?: Dash };
 export type Container = Geo & {
   type: "frame" | "group";
   title: string;
@@ -58,10 +92,14 @@ export type Container = Geo & {
   columns?: number;
   direction: Direction;
   gap?: number;
+  /** Where a frame's title stands: in it (the default) or over its top edge. */
+  heading?: "above";
+  /** What a frame holds is cut at its edges, and the frame keeps its size. */
+  clip?: true;
   items: Item[];
 };
 export type End = { id: string } | { x: number; y: number };
-export type Connector = {
+export type Connector = Look & {
   id: string;
   type: "connector";
   from: End;
@@ -71,11 +109,13 @@ export type Connector = {
   arrow: "end" | "start" | "both" | "none";
   dashed: boolean;
   color: Ink;
+  line?: number;
+  dash?: Dash;
 };
-export type ImageItem = Geo & { type: "image"; file: string; alt: string };
-export type Stroke = Geo & { type: "stroke"; points: [number, number][]; color: Ink; width: number };
+export type ImageItem = Geo & { type: "image"; file: string; alt: string; /** The part shown, as fractions of the picture: left, top, right, bottom. */ crop?: [number, number, number, number] };
+export type Stroke = Geo & { type: "stroke"; points: [number, number][]; color: Ink; width: number; dash?: Dash; /** Straight lines through the points, not a curve. */ straight?: true; /** A highlighter: wide and see-through. */ highlight?: true };
 export type Item = Note | TextItem | Shape | Container | Connector | ImageItem | Stroke;
-export type Board = { title: string; layout: Layout; columns?: number; direction: Direction; gap?: number; items: Item[] };
+export type Board = { title: string; layout: Layout; columns?: number; direction: Direction; gap?: number; canvas?: true; items: Item[] };
 
 const bad = (detail: string) => new PageError("whiteboard_invalid", 400, detail);
 const str = (v: unknown, n: number): string => (typeof v === "string" ? v.slice(0, n) : typeof v === "number" ? String(v) : "");
@@ -122,11 +162,32 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad("not an object");
   const r = raw as Record<string, unknown>;
-  if (!Array.isArray(r.items) || !r.items.length) throw bad("items: a list of at least one item");
+  if (!Array.isArray(r.items) || (!r.items.length && r.canvas !== true)) throw bad("items: a list of at least one item");
   const ids = new Set<string>();
   const connectors: Connector[] = [];
   let count = 0;
 
+  const between = (v: unknown, min: number, max: number, what: string): number | undefined => {
+    if (v === undefined || v === null) return undefined;
+    if (!num(v) || (v as number) < min || (v as number) > max) throw bad(`${what} must be a number from ${min} to ${max}`);
+    return v as number;
+  };
+  const look = (o: Record<string, unknown>, id: string, g: Look) => {
+    const opacity = between(o.opacity, 10, 100, `${id}: opacity`);
+    if (opacity !== undefined && opacity < 100) g.opacity = opacity;
+    const px = between(o.px, 6, 400, `${id}: px`);
+    if (px !== undefined) g.px = px;
+    if (o.locked === true) g.locked = true;
+    if (o.group !== undefined && o.group !== null) {
+      if (typeof o.group !== "string" || !ID.test(o.group)) throw bad(`${id}: group is a name (letters, digits, - and _, up to 40)`);
+      g.group = o.group;
+    }
+  };
+  const lined = (o: Record<string, unknown>, id: string, g: { line?: number; dash?: Dash }) => {
+    const line = between(o.line, 0.5, 40, `${id}: line`);
+    if (line !== undefined) g.line = line;
+    if (o.dash !== undefined) g.dash = oneOf(o.dash, DASHES, "solid", `${id}: dash`);
+  };
   const geo = (o: Record<string, unknown>, id: string, g: Geo) => {
     const hasX = o.x !== undefined && o.x !== null;
     const hasY = o.y !== undefined && o.y !== null;
@@ -137,9 +198,14 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
     }
     for (const k of ["w", "h"] as const) {
       if (o[k] === undefined || o[k] === null) continue;
-      if (!num(o[k]) || (o[k] as number) < 8 || (o[k] as number) > 20000) throw bad(`${id}: ${k} must be a number from 8 to 20000`);
-      g[k] = Math.round(o[k] as number);
+      if (!num(o[k]) || (o[k] as number) < 1 || (o[k] as number) > 100000) throw bad(`${id}: ${k} must be a number from 1 to 100000`);
+      g[k] = Math.max(1, Math.round(o[k] as number));
     }
+    const turned = between(o.rotation, -360, 360, `${id}: rotation`);
+    if (turned) g.rotation = Math.round(turned * 100) / 100;
+    if (o.flipX === true) g.flipX = true;
+    if (o.flipY === true) g.flipY = true;
+    look(o, id, g);
   };
   const containerOpts = (o: Record<string, unknown>, id: string) => {
     const out: { layout?: Layout; columns?: number; direction: Direction; gap?: number } = {
@@ -172,6 +238,7 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
       switch (type) {
         case "note": {
           const n: Note = { id, type, text: str(o.text, 4000), color: colour(o.color, FILLS, `${id}: color`) ?? "yellow", size };
+          if (o.center === true) n.center = true;
           geo(o, id, n);
           out.push(n);
           break;
@@ -191,6 +258,8 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
           if (c) s.color = c;
           const k = colour(o.stroke, INKS, `${id}: stroke`);
           if (k) s.stroke = k;
+          if (o.fill !== undefined) s.fill = oneOf(o.fill, SHAPE_FILLS, "none", `${id}: fill`);
+          lined(o, id, s);
           geo(o, id, s);
           out.push(s);
           break;
@@ -202,6 +271,8 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
           const f: Container = { id, type, title: type === "frame" ? str(o.title, 200) : "", ...containerOpts(o, id), items: [] };
           const c = colour(o.color, FILLS, `${id}: color`);
           if (c) f.color = c;
+          if (o.heading === "above") f.heading = "above";
+          if (o.clip === true) f.clip = true;
           geo(o, id, f);
           f.items = list((o.items as unknown[] | undefined) ?? [], depth + 1, id);
           out.push(f);
@@ -218,6 +289,8 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
             dashed: o.dashed === true,
             color: colour(o.color, INKS, `${id}: color`) ?? "gray",
           };
+          lined(o, id, c);
+          look(o, id, c);
           connectors.push(c);
           out.push(c);
           break;
@@ -226,19 +299,27 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
           const file = imageFile(o.file, id);
           if (!has(file)) throw new PageError("whiteboard_file_missing", 400, `${id}: ${file}`);
           const m: ImageItem = { id, type, file, alt: str(o.alt, 300) };
+          if (o.crop !== undefined) {
+            const c = o.crop as [number, number, number, number];
+            if (!Array.isArray(c) || c.length !== 4 || !c.every((v) => num(v) && v >= 0 && v <= 1) || c[2] - c[0] < 1e-3 || c[3] - c[1] < 1e-3) throw bad(`${id}: crop is [left, top, right, bottom], each from 0 to 1`);
+            m.crop = [...c];
+          }
           geo(o, id, m);
           out.push(m);
           break;
         }
         case "stroke": {
-          if (!Array.isArray(o.points) || o.points.length < 2 || o.points.length > 4000) throw bad(`${id}: points is a list of 2 to 4000 [x, y] pairs`);
+          if (!Array.isArray(o.points) || o.points.length < 2 || o.points.length > 20000) throw bad(`${id}: points is a list of 2 to 20000 [x, y] pairs`);
           const points = (o.points as unknown[]).map((p) => {
             if (!Array.isArray(p) || p.length !== 2 || !num(p[0]) || !num(p[1])) throw bad(`${id}: points are [x, y] pairs`);
-            return [Math.round(p[0] as number), Math.round(p[1] as number)] as [number, number];
+            return [Math.round((p[0] as number) * 10) / 10, Math.round((p[1] as number) * 10) / 10] as [number, number];
           });
-          const width = o.width === undefined ? 4 : num(o.width) && (o.width as number) >= 1 && (o.width as number) <= 40 ? (o.width as number) : NaN;
-          if (Number.isNaN(width)) throw bad(`${id}: width must be a number from 1 to 40`);
+          const width = o.width === undefined ? 4 : num(o.width) && (o.width as number) >= 1 && (o.width as number) <= 60 ? (o.width as number) : NaN;
+          if (Number.isNaN(width)) throw bad(`${id}: width must be a number from 1 to 60`);
           const s: Stroke = { id, type, points, color: colour(o.color, INKS, `${id}: color`) ?? "ink", width };
+          if (o.dash !== undefined) s.dash = oneOf(o.dash, DASHES, "solid", `${id}: dash`);
+          if (o.straight === true) s.straight = true;
+          if (o.highlight === true) s.highlight = true;
           geo(o, id, s);
           delete s.w;
           delete s.h;
@@ -254,14 +335,16 @@ export function parseBoard(text: string, has: (path: string) => boolean): Board 
 
   const top = containerOpts(r, "board");
   const items = list(r.items as unknown[], 0, "board");
+  const lines = new Set(connectors.map((c) => c.id));
   for (const c of connectors) {
     for (const e of [c.from, c.to]) {
-      if ("id" in e && (!ids.has(e.id) || connectors.some((x) => x.id === e.id))) throw new PageError("whiteboard_unknown_item", 400, `${c.id}: ${e.id}`);
+      if ("id" in e && (!ids.has(e.id) || lines.has(e.id))) throw new PageError("whiteboard_unknown_item", 400, `${c.id}: ${e.id}`);
     }
   }
   const board: Board = { title: str(r.title, 200).trim(), layout: top.layout ?? "column", direction: top.direction, items };
   if (top.columns) board.columns = top.columns;
   if (top.gap !== undefined) board.gap = top.gap;
+  if (r.canvas === true) board.canvas = true;
   return board;
 }
 

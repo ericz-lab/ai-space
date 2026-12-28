@@ -507,7 +507,7 @@ final class AppModel: ObservableObject {
     /// The Space's Remote Desktop, one session at a time, with its decoder (kept while the app runs).
     func desktop(for connection: Connection) -> DesktopStore {
         if let s = desktops[connection.id] { return s }
-        let s = DesktopStore(api: loader(for: connection).api, space: connection.id.uuidString, sink: DesktopDecoder())
+        let s = DesktopStore(api: loader(for: connection).api, space: connection.id.uuidString, sink: DesktopDecoder(), direct: { DesktopDirectLink() })
         desktops[connection.id] = s
         return s
     }

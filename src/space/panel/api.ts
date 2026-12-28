@@ -6,7 +6,7 @@ import { dropSameLink, dropSameUrl } from "../peers/merge.ts";
 import { SPACE_APP } from "../space-app.ts";
 import type { Workspace } from "../workspace.ts";
 import type { HealthProbe } from "./health.ts";
-import { ICON_HEADERS, type IconPacks, MAX_ICON_BYTES, type Overrides, NotFound as IconNotFound, applyToApp, applyToService, applyToWidget, builtinIcons, isIconKind } from "./icons.ts";
+import { ICON_HEADERS, type IconPacks, MAX_ICON_BYTES, type Overrides, NotFound as IconNotFound, applyToApp, applyToService, applyToWidget, builtinIcons, isIconKind, pictureCache } from "./icons.ts";
 import { type LayoutStore, orderBy, withLayout } from "./layout.ts";
 import { createLinkApp, parseLinkApp } from "./links.ts";
 import type { AppRegistry, RegisteredApp } from "./registry.ts";
@@ -330,7 +330,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
         const icon = opts.sharedIcon?.(req.params.connection ?? "", req.params.app ?? "");
         if (!icon) throw new NotFound("app has no icon");
         // The image comes from another Space: the same headers as an uploaded pack icon.
-        return new Response(icon.bytes as BodyInit, { headers: { "content-type": icon.type, ...ICON_HEADERS } });
+        return new Response(icon.bytes as BodyInit, { headers: { "content-type": icon.type, ...ICON_HEADERS, ...pictureCache(req) } });
       }),
     },
 
@@ -338,18 +338,18 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
       GET: wrap(async (req) => {
         const m = entryOf(name(req.params.app)).manifest;
         if (!m.icon) throw new NotFound("app has no icon");
-        return serveFile(m.dir, m.icon);
+        return serveFile(req, m.dir, m.icon);
       }),
     },
 
     "/api/agents/:app/:agent/avatar": {
       GET: wrap(async (req) => {
         const own = req.params.app === SPACE_APP ? builtinAvatar(req.params.agent ?? "") : undefined;
-        if (own) return new Response(own, { headers: { "content-type": "image/svg+xml", ...ICON_HEADERS } });
+        if (own) return new Response(own, { headers: { "content-type": "image/svg+xml", ...ICON_HEADERS, ...pictureCache(req) } });
         const m = entryOf(name(req.params.app)).manifest;
         const a = agentOf(m, req.params.agent ?? "");
         if (!a) throw new NotFound(`unknown agent: ${req.params.app}/${req.params.agent}`);
-        return serveFile(m.dir, a.avatar ?? m.icon ?? "");
+        return serveFile(req, m.dir, a.avatar ?? m.icon ?? "");
       }),
     },
 
@@ -513,7 +513,7 @@ function iconRoutes(icons: IconPacks, wrap: (h: Handler) => Handler): Routes {
         const t = target(req);
         const f = await icons.file(t.pack, t.kind, t.id);
         if (!f) throw new NotFound("icon not found");
-        return new Response(Bun.file(f.path), { headers: { "content-type": f.type, ...ICON_HEADERS } });
+        return new Response(Bun.file(f.path), { headers: { "content-type": f.type, ...ICON_HEADERS, ...pictureCache(req) } });
       }),
       PUT: wrap(async (req) => {
         const t = target(req);
@@ -543,11 +543,11 @@ function name(v: string | undefined): string {
 }
 
 /** Serve a file from inside an app directory; paths that escape it are 404. */
-async function serveFile(dir: string, rel: string): Promise<Response> {
+async function serveFile(req: Request, dir: string, rel: string): Promise<Response> {
   const root = resolve(dir);
   const path = resolve(root, rel);
   if (!rel || (path !== root && !path.startsWith(root + sep))) throw new NotFound("file not found");
   const file = Bun.file(path);
   if (!(await file.exists())) throw new NotFound("file not found");
-  return new Response(file, { headers: { "cache-control": "no-cache", "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff" } });
+  return new Response(file, { headers: { ...pictureCache(req), "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff" } });
 }

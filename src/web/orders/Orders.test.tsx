@@ -3,7 +3,7 @@ import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import { LangContext } from "../i18n.ts";
-import { OrdersLayout, ShortcutSheet } from "./Orders.tsx";
+import { KeepNote, OrdersLayout, ShortcutSheet, isFirstOrder } from "./Orders.tsx";
 import { translate } from "../messages.ts";
 import { DelegationCentre, NewCentre, TopicCentre, TopicFacts } from "./OrdersConversation.tsx";
 import OrdersBoard from "./OrdersBoard.tsx";
@@ -346,6 +346,18 @@ test("while the lead's turn runs: Queue beside Send, a hint for the keys, and St
   const noSteer = box({ topic: 7, to: undefined, lead, running: { canSteer: false, onStop: noop, stopping: false }, initialText: "x" });
   expect(noSteer).not.toEqual(running);
   expect(noSteer).toContain("orders-hint");
+});
+
+test("only the first topic there ever was, while it is alone and the Director's, says that Orders can stay in the sidebar", () => {
+  const at = "2026-12-01T10:00:00Z";
+  const first = topic(1, "Budget", "working", at, []), later = topic(7, "Trip", "working", at, []);
+  expect(isFirstOrder([first], 0)).toBe(true);
+  expect([isFirstOrder([], 0), isFirstOrder([later], 0), isFirstOrder([first, later], 0), isFirstOrder([first], 1)]).toEqual([false, false, false, false]);
+  expect(isFirstOrder([{ ...first, lead: { agent: "space/engineer", role: "engineer", title: "Engineer", permission: "edit" } }], 0)).toBe(false);
+  expect(isFirstOrder([{ ...first, state: "failed" }], 0)).toBe(false);
+  const html = render(h(KeepNote, { name: "Chief", onKeep: noop, onClose: noop }));
+  expect(html).toContain(translate("en", "orders.keep", { name: "Chief" }));
+  expect(html).toContain(translate("en", "orders.keepAdd"));
 });
 
 test("the topic centre is never blank: without a transcript the orders show as bubbles and the summary as the lead's reply", () => {

@@ -24,7 +24,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-icon, .tk .tk-appbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-m); height: var(--ctl-m); padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); cursor: pointer; }
 .tk .tk-icon:hover, .tk .tk-appbtn:hover, .tk .tk-icon[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
 .tk .tk-quiet { display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: var(--ctl-s); padding: 0 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
-.tk .tk-quiet:hover, .tk .tk-quiet[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
+.tk .tk-quiet.still { cursor: default; }
+.tk .tk-quiet:not(.still):hover, .tk .tk-quiet[aria-expanded="true"] { background: var(--fill-hover); color: var(--text); }
 
 .tk-beside svg { transform: scaleX(-1); }
 
@@ -73,7 +74,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 
 /* The turns. */
 .tk-scrollwrap { position: relative; flex: 1; display: flex; min-height: 0; }
-.tk-scroll { width: 100%; }
+/* A long URL or code in the words also counts as breakable where a row or a table asks how narrow they get, so it widens
+   nothing. Only the words: on the whole column it would let a button's own word break. */
+/* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
+.tk-scroll { width: 100%; overflow-anchor: none; }
+.tk-scroll .md { overflow-wrap: anywhere; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
 .tk-turn { scroll-margin-top: 16px; border-radius: var(--radius-sm); transition: background-color var(--dur-3, 300ms) ease; }
@@ -85,6 +90,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .develop-person-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 6px; }
 .develop-person-images:last-child { margin-bottom: 2px; }
 .develop-person-images img { display: block; max-width: min(240px, 100%); max-height: 200px; border-radius: var(--radius-xs); }
+.tk-answer > .person { margin-bottom: 8px; }
+.tk-say { min-width: 0; transition: min-height var(--dur-2) ease; }
 .tk-work { min-width: 0; }
 .tk .tk-workline { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin: 0; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1.5; text-align: left; cursor: pointer; }
 .tk .tk-workline:is(:disabled, p) { cursor: default; }
@@ -100,14 +107,16 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
 .tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
 /* A finger: the newest answer's show, the others' come with a tap on the turn. */
-@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) > .person .develop-actions { opacity: 0; } }
-.tk .tk-after .develop-copy { margin-left: -8px; color: var(--muted); }
+@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0; } }
+.tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
+.tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk .tk-after .develop-copy:hover { color: var(--text); }
 .tk .tk-changes { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; height: var(--ctl-s); padding: 0 8px; margin-left: -8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .tk .tk-changes:hover { background: var(--fill-hover); color: var(--text); }
 .tk-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--tone-negative); overflow-wrap: anywhere; }
 .tk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); }
-.tk-waiting { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+/* Copy and what becomes of the message are one row under it, always there. */
+.tk .tk-waiting .develop-msg-wrap.person .develop-actions { position: static; align-items: center; gap: 8px; min-height: 24px; opacity: 1; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 
@@ -151,11 +160,13 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-offer strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tk-offer > span:last-child { flex: none; color: var(--muted); }
 
-/* The box. */
+/* The shell already reserves the bottom safe area. Add only the missing part of the gutter. */
 .tk-foot { flex: none; min-width: 0; }
 .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 56px); max-width: 704px; margin: 0 auto 8px; box-sizing: border-box; }
 .tk .develop-todobar { width: calc(100% - 56px); max-width: 704px; margin-bottom: 8px; }
-.tk .develop-compose { padding: 0 28px max(16px, env(safe-area-inset-bottom)); }
+.tk .develop-aside { width: calc(100% - 56px); max-width: 704px; margin: 0 auto 8px; }
+.tk .develop-compose { padding: 0 28px 16px; }
+.tk-foot .develop-compose { padding-bottom: max(0px, 16px - var(--sh-safe-bottom)); }
 .tk .orders-composer { padding: 12px 8px 8px 16px; border-radius: 22px; background: var(--solid); }
 /* It has the focus from the start, and its caret says so: a thin ring in place of the bright one. */
 .tk .orders-composer:focus-within { outline: 1px solid color-mix(in srgb, var(--text) 50%, transparent); outline-offset: -1px; }
@@ -164,6 +175,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .orders-pill { font-size: 13px; }
 .tk .orders-pill .orders-pill-text { display: inline; }
 .tk .orders-pill-chev { display: none; }
+/* The level keeps its width: where the row is short, the agent's and the model's names give way, not the space between them. */
+.tk .orders-pill-perm { flex: none; }
 .tk .orders-composer .orders-pill-perm .orders-menu { left: 0; right: auto; }
 /* A level is its name with what it means under it, both whole. */
 .tk .orders-pill-perm .orders-menu { max-height: min(480px, 75vh / var(--sh-zoom)); }
@@ -195,11 +208,19 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 
 /* The start. */
 /* Its column centres itself by its margin, so one taller than the page still begins at the top. */
-.tk-start { align-items: center; overflow-y: auto; }
+.tk-start { align-items: center; overflow: hidden auto; }
 /* The start has no head, only its place above the line. */
 .tk-start-top { position: sticky; z-index: 1; top: 0; flex: none; width: 100%; height: var(--sh-top); background: var(--bg); }
 .phone .tk-start-top { display: none; }
 .tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
+/* The first message on its way: the box is where the conversation will have it. */
+.tk-start.going { align-items: stretch; overflow: hidden; }
+.tk-start.going > .tk-start-top, .tk-start.going > .tk-start-col > :not(.tk-compose) { display: none; }
+.tk-start.going > .tk-start-col { flex: none; max-width: none; margin: 0; padding: 0; }
+.tk.tk-start.going .orders-composer textarea { min-height: 0; }
+.tk-start.going:has(> .tk-start-top) > .tk-scrollwrap { padding-top: var(--sh-top); }
+.tk-compose.going textarea { color: transparent; caret-color: transparent; }
+.tk-compose.going textarea::spelling-error { text-decoration: none; }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
@@ -238,11 +259,17 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-place .tk-quiet > svg, .tk-place .tk-quiet > small { flex: none; }
 .tk-place .tk-menu { min-width: 240px; }
 .tk-begin { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* Things to try, before the first conversation. */
+.tk-try { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 28px; padding: 0; }
+.tk .tk-try button { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 100%; min-height: 66px; padding: 12px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
+.tk .tk-try button:hover { background: var(--fill-hover); }
+.tk-try strong { font-weight: 500; }
+.tk-try small { font-size: 12px; line-height: 1.4; color: var(--muted); }
 .tk.tk-start .orders-composer textarea { min-height: 72px; }
 .tk.tk-start .orders-composer .orders-pill-perm .orders-menu { left: auto; right: 0; }
 .tk .tk-begin button { height: var(--ctl-m); padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 /* An app's earlier chats: the list, and one to read. */
-.tk-kept { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.tk-kept { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 4px; }
 .tk-kept .tk-menu-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 4px 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
 .tk-kept .tk-menu-row small { flex: none; }
 .tk-kept .tk-menu-row:is(:hover, :focus-visible) { background: var(--fill-hover); }
@@ -262,13 +289,15 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
   .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
-  .tk .develop-todobar { width: calc(100% - 24px); }
-  .tk .develop-compose { padding: 0 12px max(12px, env(safe-area-inset-bottom)); }
+  .tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
+  .tk .develop-compose { padding: 0 12px 12px; }
+  .tk-foot .develop-compose { padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
   .tk-looking { padding: 0 16px; }
   .tk-setup { padding: 0 12px; }
   .tk-setup-line { margin-inline: 16px; }
   .tk-setup-run { padding-left: 0; }
   /* Its menus take the row's width, wherever their buttons stand. */
+  .tk-try { grid-template-columns: 1fr; margin: 0 12px; }
   .tk-place { position: relative; margin: -4px 12px 20px; }
   .tk-place .tk-menuwrap { position: static; }
   .tk-place .tk-menu { left: 0; right: 0; width: auto; max-width: none; }
@@ -283,5 +312,5 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk .tk-menu-find input { height: 44px; font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tk-workline > svg, .tk-after, .tk-turn { transition: none; }
+  .tk-workline > svg, .tk-after, .tk-turn, .tk-say { transition: none; }
 }

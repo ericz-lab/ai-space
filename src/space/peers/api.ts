@@ -36,6 +36,7 @@ import { error, json } from "../http.ts";
  *   GET   /api/peers/:peer/apps/:app/appcolor           ┐ forwarded to the peer's /api/peer/... with
  *   GET   /api/peers/:peer/widgets/:app/:name/embed     │ the token and extra headers added, the
  *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ answer streamed back as is
+ *   POST  /api/peers/:peer/agents/:app/:agent/warm      │
  *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image]] │
  *   GET   /api/peers/:peer/agents/runs                  │
  *   GET   /api/peers/:peer/agents/:app/:agent/runs[/:id[/events]] │
@@ -45,9 +46,10 @@ import { error, json } from "../http.ts";
  *   POST  /api/peers/:peer/agents/cards/state       │
  *   POST  /api/peers/:peer/agents/cards/action      │
  *   GET   /api/peers/:peer/agents/:app/:agent/watch     │
- *   GET, POST /api/peers/:peer/develop/projects         │ (the owner's only, as are the next two)
+ *   GET, POST /api/peers/:peer/develop/projects         │ (the owner's only, as are the next three)
  *   GET   /api/peers/:peer/develop/dirs                 │
  *   POST  /api/peers/:peer/develop/sessions             │
+ *   GET   /api/peers/:peer/permissions/resolve          │
  *   GET   /api/peers/:peer/apps/:app/proxy/api/*        ┘ (the peer app's own API; docs/peers.md)
  *
  * A WebSocket upgrade on the last one is bridged to the peer app's socket at that path, frame
@@ -319,6 +321,8 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // A chat stream stays open as long as the peer's does; the browser leaving only detaches it,
     // the turn goes on on the peer as a background run (docs/panel.md#chat).
     "/api/peers/:peer/agents/:app/:agent/chat": { POST: agentProxy() },
+    // The person's own page alone: it starts the process of the message being written there.
+    "/api/peers/:peer/agents/:app/:agent/warm": { POST: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/runs": { GET: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs/:id": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
@@ -334,6 +338,8 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     "/api/peers/:peer/develop/projects": { GET: agentProxy(FORWARD_TIMEOUT_MS), POST: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/develop/dirs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
+    // What a conversation there begins with is that machine's to say (docs/permissions.md#the-level).
+    "/api/peers/:peer/permissions/resolve": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS) },

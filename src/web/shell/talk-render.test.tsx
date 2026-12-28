@@ -9,6 +9,7 @@ import type { DevStep } from "../develop/develop-turns.ts";
 import { TranscriptContext, noop } from "../develop/transcript/context.ts";
 import { LangContext } from "../i18n.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
+import { Who } from "./Start.tsx";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { modelItems, modelNow, refusal } from "./ModelPill.tsx";
@@ -103,4 +104,17 @@ test("a gateway's model that is gone is named, marked, and does not become anoth
   const t = ((k: string, v?: Record<string, string>) => `${k} ${v?.model ?? ""}`) as never;
   expect(refusal(gatewayModelGone("minimax/MiniMax-M3"), t)).toBe("talk.modelGone MiniMax-M3");
   expect(refusal("exited with 1", t)).toBe("exited with 1");
+});
+
+test("who answers is a name while there is nobody else to choose, and a menu once there is", () => {
+  const all: AgentInfo[] = ["assistant", "director"].map((name) => ({ id: `space/${name}`, app: "space", name, title: name, avatar: "", appIcon: "", runtime: "claude" }));
+  const who = (rail: string[], over: Partial<Parameters<typeof Who>[0]> = {}) =>
+    renderToStaticMarkup(h(LangContext.Provider, { value: "en" }, h(Who, { agents: all, rail, talks: [], who: { agent: "space/assistant", machine: null }, developer: false, info: all[0], fixed: false, onWho: () => {}, ...over })));
+  expect(who([])).toContain('aria-label="Who answers: assistant"');
+  expect(who([])).not.toContain("<button");
+  expect(who(["agent:space/director"])).toContain("<button");
+  // Reached by an address: the way back to the assistant is there.
+  expect(who([], { who: { agent: "space/director", machine: null }, info: all[1] })).toContain("<button");
+  // A copy stays with who answered.
+  expect(who(["agent:space/director"], { fixed: true })).not.toContain("<button");
 });

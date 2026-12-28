@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, childLevel, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, askAside, childLevel, closeAside, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -93,6 +93,49 @@ describe("a message goes", () => {
   });
 });
 
+describe("the process of a message being written is asked for", () => {
+  const at = (n: number) => calls.map((c) => c.path)[n];
+  const quiet = { interactive: true, permissionMode: "default" };
+  test("once for what it will go with, again when that changes and after a message took it", async () => {
+    warmUp(reachOf(row), settings);
+    warmUp(reachOf(row), settings);
+    expect(calls).toEqual([{ method: "POST", path: "/api/agents/space/assistant/warm", body: { ...quiet, sessionId: "s1", conversationId: "c1" } }]);
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body.model).toBe("agy/basic");
+    answer = () => runAnswer("r1");
+    await startOn(reachOf(row), { ...settings, model: "agy/basic" }, say("hi"));
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" });
+    expect(calls).toHaveLength(4);
+    // Taken back by its Space after a while.
+    warmUp(reachOf(row), { ...settings, model: "agy/basic" }, null, Date.now() + 3 * 60_000);
+    expect(calls).toHaveLength(5);
+  });
+
+  test("where the message will go: a project here or on a peer, a session here; a copy has none", () => {
+    const fresh = { ...row, id: "", source: "develop" as const, agent: "space/developer", sid: null };
+    warmUp(reachOf(fresh), settings, 3);
+    expect(at(0)).toBe("/api/agents/space/developer/warm");
+    expect(calls[0]!.body).toEqual({ interactive: true, project: 3 });
+    warmUp(reachOf({ ...fresh, machine: "lab" }), settings, 3);
+    expect(at(1)).toBe("/api/peers/lab/agents/space/developer/warm");
+    expect(calls[1]!.body).toEqual({ ...quiet, project: 3 });
+    warmUp(reachOf({ ...row, source: "develop", agent: "space/developer", ref: 7 }), settings);
+    expect(calls[2]!.body).toEqual({ interactive: true, develop: 7 });
+    warmUp(reachOf({ ...row, id: "", sid: null }, "s0"), settings);
+    warmUp(reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 }), settings);
+    expect(calls).toHaveLength(3);
+  });
+});
+
+test("what the person just sent is kept until its turn is over", () => {
+  setSaying("s9", say("hi"));
+  started("s9", "r1", null);
+  expect(knownOf("s9").saying?.message).toBe("hi");
+  sawEnd("s9", "r1", null);
+  expect(knownOf("s9").saying).toBeUndefined();
+});
+
 describe("messages that wait for a turn to end", () => {
   test("go as one; refused, they come back and wait for the person", async () => {
     const c = reachOf({ ...row, id: "q1" });
@@ -109,6 +152,20 @@ describe("messages that wait for a turn to end", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("a command between them goes alone; what is behind it waits for its end, however often the queue is looked at", async () => {
+    const c = reachOf({ ...row, id: "q3" });
+    setQueue("q3", [say("a"), say("/compact keep a"), say("b")]);
+    answer = () => runAnswer("r1");
+    await Promise.all([drain(c, settings, "r0"), drain(c, settings, "r0")]);
+    expect(calls.map((x) => x.body.message)).toEqual(["a"]);
+    await drain(c, settings, "r1");
+    expect(calls[1]!.body).toMatchObject({ message: "/compact keep a", command: "compact" });
+    expect(knownOf("q3").queue).toEqual([say("b")]);
+    answer = () => Response.json({ ok: false, error: "busy" }, { status: 409 });
+    await drain(c, settings, "r2");
+    expect(knownOf("q3")).toMatchObject({ queue: [say("b")], refused: "busy" });
+  });
+
   test("go also when the conversation was left", async () => {
     const c = reachOf({ ...row, id: "q2" });
     setQueue("q2", [say("later")]);
@@ -120,6 +177,23 @@ describe("messages that wait for a turn to end", () => {
     await Bun.sleep(5);
     expect(calls[0]!.body.message).toBe("later");
   });
+});
+
+test("a side question names its conversation and is nothing the conversation knows; a newer one takes its place", async () => {
+  const c = reachOf({ ...row, id: "a1" });
+  answer = (path) => (path.endsWith("/chat") ? runAnswer(`side${calls.length}`) : Response.json({ ok: true }));
+  await askAside(c, settings, "why?");
+  expect(calls[0]).toMatchObject({ body: { message: "why?", aside: true, sessionId: "s1", conversationId: "a1" } });
+  expect(knownOf("a1")).toMatchObject({ aside: { question: "why?", runId: "side1" }, queue: [] });
+  expect(knownOf("a1").started).toBeUndefined();
+  await askAside(c, settings, "/compact is what?");
+  expect(calls[1]!.path).toEndWith("/runs/side1/stop");
+  expect(calls[2]!.body.command).toBeUndefined();
+  closeAside("a1");
+  expect(knownOf("a1").aside).toBeUndefined();
+  answer = () => Response.json({ ok: false, error: "cannot" }, { status: 501 });
+  await askAside(c, settings, "and now?");
+  expect(knownOf("a1").aside).toEqual({ question: "and now?", runId: null, error: "cannot" });
 });
 
 test("a conversation that got its id keeps what is known of it, and an end is taken once", () => {

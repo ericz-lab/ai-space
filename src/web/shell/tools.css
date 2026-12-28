@@ -6,7 +6,6 @@
 
 /* The head: the entry's icon and name, as over an app. */
 .sh-tool .win-head { gap: 10px; }
-.sh-tool :is(.win-head, .orders-side-head, .develop-side-head, .develop-head-name) > .sh-icon { background: none; }
 .sh-tool .win-heading { flex: 0 1 auto; }
 .sh-tool .win-actions { margin-left: auto; }
 .sh-tool :is(.win-title, .orders-side-head b, .develop-side-head h2) { font-size: 15px; font-weight: 650; }
@@ -72,7 +71,7 @@
 .sh-tool .orders-rail-card + .orders-rail-card { border-top: 1px solid var(--hairline); }
 
 /* Settings: rows between hairlines on the sheet, no boxes, the same in every section (twice named, over the classic panel's own padding). */
-.sh-tool.settings .setbody.setbody { padding: 24px 32px calc(48px + env(safe-area-inset-bottom)); }
+.sh-tool.settings .setbody.setbody { padding: 24px 32px 48px; }
 .sh-tool.settings .setbody > * { width: 100%; max-width: 720px; margin-inline: auto; }
 /* The desktop client's section stands here, in a view of the client's own (ClientPlace.tsx), over whatever the column still holds. */
 .sh-tool.settings :is(.set-client, .setbody:has(+ .set-client)) { grid-area: 1 / 2; min-width: 0; min-height: 0; }
@@ -134,6 +133,6 @@
   .phone .sh-tool .setnav { border-right: 0; }
   .phone .sh-tool.settings .setlayout { grid-template-columns: minmax(0, 1fr); }
   .phone .sh-tool.settings :is(.set-client, .setbody:has(+ .set-client)) { grid-area: 2 / 1; }
-  .phone .sh-tool.settings .setbody.setbody { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+  .phone .sh-tool.settings .setbody.setbody { padding: 16px 16px 32px; }
 }
 .phone .sh-tool:is(.store, .shortcuts, .desktop) :is(.store-bar, .store-body, .sc-body, .desk-scroll) { padding-inline: 16px; }
