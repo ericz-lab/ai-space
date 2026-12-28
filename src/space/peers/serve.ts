@@ -546,7 +546,8 @@ function withBody(req: Request & { params: Record<string, string> }, body: strin
   return Object.assign(new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal }), { params: req.params });
 }
 
-function handlerOf(routes: Routes, path: string, method: Method): Handler {
+/** One route's handler, called in process. */
+export function handlerOf(routes: Routes, path: string, method: Method): Handler {
   const entry = routes[path];
   const h = typeof entry === "function" ? entry : entry?.[method];
   if (!h) throw new Error(`no ${method} handler for ${path}`);

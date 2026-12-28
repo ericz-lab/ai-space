@@ -71,15 +71,16 @@ export default function Talk({ id, agent, machine, about, onBegun, compact = fal
 
 /** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for, for as long as that takes: a read that failed does not say it is gone. */
 function useUnlisted(id: string | null): ConversationView | null | undefined {
-  const { conversations } = useShell();
+  const { conversations, listed } = useShell();
   const [held, setHeld] = useState<{ id: string; view: ConversationView | null } | null>(null);
   useEffect(() => {
-    if (!id) return;
+    // Before the list is here nothing says that it leaves this one out.
+    if (!id || listed === false) return;
     const ctrl = new AbortController();
     const path = "/api/conversations?archived=1";
     keepAsking(path, () => getJson<ConversationList>(path), { signal: ctrl.signal }).then((d) => !ctrl.signal.aborted && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => {});
     return () => ctrl.abort();
-  }, [id, conversations]);
+  }, [id, conversations, listed]);
   return held?.id === id ? held?.view : undefined;
 }
 

@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from "react";
 import { decodeValue, fieldsOrNull } from "../../space/decode.ts";
 import { type Change, DEFAULT_INTERFACE, type Interface, type InterfacePatch, type InterfaceView } from "../../space/interface/types.ts";
+import { fetchEarly } from "../early.ts";
 import { type KV, browserStorage, storedIn } from "../storage.ts";
 import { INTERFACE_KEY, paintLook } from "../theme.ts";
 import { watchBoards } from "./board-data.ts";
@@ -191,7 +192,7 @@ export const PLAIN_PARAM = "interface";
 export const asksPlain = (search: string) => new URLSearchParams(search).get(PLAIN_PARAM) === "default";
 export const PLAIN_ASKED = typeof location !== "undefined" && asksPlain(location.search);
 
-const store = new InterfaceStore({ fetch: (path, init) => fetch(path, init), kv: browserStorage, paint: paintLook });
+const store = new InterfaceStore({ fetch: fetchEarly, kv: browserStorage, paint: paintLook });
 
 export const startInterface = () => store.start(PLAIN_ASKED);
 export const loadInterface = () => store.load();

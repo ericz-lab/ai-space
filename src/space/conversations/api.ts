@@ -1,5 +1,6 @@
 import { boolean, decodeValue, mapping, optional, string } from "../decode.ts";
 import { type Handler, error, json } from "../http.ts";
+import { type TranscriptReads, openingResponse } from "./opening.ts";
 import { ConversationError, type ConversationService, digestOf } from "./service.ts";
 import type { ConversationPatch } from "./types.ts";
 
@@ -9,6 +10,7 @@ import type { ConversationPatch } from "./types.ts";
  *   GET   /api/conversations[?archived=1]   this machine's and its peers', newest activity first; the archived ones too when asked
  *   PATCH /api/conversations/:id            { title?, pinned?, archived?, read?: true }; a peer's id is one segment, encoded (`david%2F<uuid>`)
  *   GET   /api/conversations/watch[?open=]  server-sent events: `{"type":"changed"}` whenever the list changed; `open`, once for each: the conversations a visible page shows, which send no notification meanwhile
+ *   GET   /api/conversations/:id/transcript  { seen, reads: [{ path, answer }] }: what the page would ask for next to show it, in one answer (openingResponse)
  *
  * and for a hub (`createPeerConversationRoutes`, mirrored by peers/serve.ts):
  *
@@ -49,7 +51,7 @@ const openIn = (req: Request) => new URL(req.url).searchParams.getAll("open").fi
 
 const bodyOf = (req: Request) => req.json().catch(() => null);
 
-export function createConversationRoutes(opts: { service: ConversationService; callerApp?: (req: Request) => Promise<string | null>; heartbeatMs?: number }): Routes {
+export function createConversationRoutes(opts: { service: ConversationService; reads?: TranscriptReads; callerApp?: (req: Request) => Promise<string | null>; heartbeatMs?: number }): Routes {
   const { service } = opts;
   const owner = (h: Handler): Handler =>
     guarded(async (req, server) => (opts.callerApp && (await opts.callerApp(req)) !== null ? error(403, "conversations are the owner's") : h(req, server)));
@@ -57,6 +59,7 @@ export function createConversationRoutes(opts: { service: ConversationService; c
     "/api/conversations": { GET: owner((req) => json(service.list({ archived: new URL(req.url).searchParams.get("archived") === "1" }))) },
     "/api/conversations/watch": { GET: owner((req) => watchResponse(service, openIn(req), opts.heartbeatMs)) },
     "/api/conversations/:id": { PATCH: owner(async (req) => json({ ok: true, conversation: await service.patch(req.params.id ?? "", patchOf(await bodyOf(req))) })) },
+    ...(opts.reads ? { "/api/conversations/:id/transcript": { GET: owner((req, server) => openingResponse(service, opts.reads!, req, server)) } } : {}),
   };
 }
 

@@ -380,6 +380,7 @@ The person's conversations as one list: chat sessions, Orders topics and Develop
 - `open.ts` (what someone looks at now) and `notices.ts` (the notification of a conversation that waits or ended, docs/notify.md#conversations) with `notices.test.ts`
 - `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
 - `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
+- `opening.ts` (a conversation's transcript by its id alone, for a page that opens on it) with `opening.test.ts`
 
 Design notes in `docs/unified-shell.md`.
 
@@ -1124,6 +1125,7 @@ The web UI, bundled by Bun as the Server starts:
 - `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
 - `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `shell/`, dashboards (docs/dashboards.md): `Dashboard.tsx` (the page and its Edit mode), `BoardCard.tsx` (one card of each kind), `BoardAdd.tsx` (the list to add from), `ShowCard.tsx` (a card in a conversation, with Pin), `ComponentFrame.tsx` (a component's frame and its messages), `board-data.ts` (the news stream, the lists and the component states every card shares), `board-rules.ts` (the order, framing, the draft that saves itself), `board.css`, `strings/board.ts`
+- `early.ts` (the requests `index.html` makes before the script is here, handed to what asks for them) with `early.test.ts`
 - `bundle.ts` (the page and its files built and kept packed) with `bundle.test.ts`, `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 

@@ -5,10 +5,11 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
 import { type AgentInfo, type ChatSession, getJson, peerApi } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
-import { DEVELOPER, type HistoryMessage, type SessionView, loadDevelopTranscript, loadRun, loadSession, loadTranscript } from "../develop/develop-api.ts";
+import { DEVELOPER, type HistoryMessage, type SessionView, loadDevelopTranscript, loadOpening, loadRun, loadSession, loadTranscript, openingPath } from "../develop/develop-api.ts";
 import { useSessionReport } from "../develop/composer/session-report.ts";
 import { type DevTurn, buildTurns, messagesToEvents } from "../develop/develop-turns.ts";
 import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
+import { askedEarly } from "../early.ts";
 import { agentPath } from "../run-follow.ts";
 import { browserStorage, storedIn } from "../storage.ts";
 import { keepAsking } from "../live-stream.ts";
@@ -43,12 +44,24 @@ type History = Transcript & {
   rest: Pick<History, "turns" | "asked"> | null;
 };
 
-async function readHistory(c: Reach, sid: string): Promise<Transcript> {
+/** The transcript index.html asked for by the conversation's id alone (early.ts), unless a turn began or ended between the list and it. */
+async function readOpening(view: ConversationView): Promise<{ asked: number; answer: (path: string) => unknown } | null> {
+  const asked = askedEarly(openingPath(view.id));
+  if (asked === undefined) return null;
+  const o = await loadOpening(view.id).catch(() => null);
+  const goes = (state: string) => state === "working" || state === "needs-you";
+  if (!o || o.seen.runId !== view.runId || o.seen.lastActiveAt !== view.lastActiveAt || goes(o.seen.state) !== goes(view.state)) return null;
+  return { asked, answer: (path) => o.reads.find((r) => r.path === path)?.answer };
+}
+
+async function readHistory(c: Reach, sid: string, view: ConversationView): Promise<Transcript & { asked?: number }> {
+  const opening = await readOpening(view);
   // Claude Code's own lines carry the full inputs; every other transcript comes from the agent's route.
-  const own = c.source === "develop" && c.ref !== null && !c.machine ? await loadDevelopTranscript(c.ref).catch(() => null) : null;
-  if (own?.events) return { turns: buildTurns(own.events), messages: [], kept: false };
-  const { messages, archivedText } = await loadTranscript(sid, c.base);
-  return { turns: buildTurns(messagesToEvents(messages, own?.marks, own?.cutAfter)), messages, kept: !!archivedText };
+  const own = c.source === "develop" && c.ref !== null && !c.machine ? await loadDevelopTranscript(c.ref, opening?.answer).catch(() => null) : null;
+  const asked = opening ? { asked: opening.asked } : {};
+  if (own?.events) return { turns: buildTurns(own.events), messages: [], kept: false, ...asked };
+  const { messages, archivedText } = await loadTranscript(sid, c.base, opening?.answer);
+  return { ...asked, turns: buildTurns(messagesToEvents(messages, own?.marks, own?.cutAfter)), messages, kept: !!archivedText };
 }
 
 /** The transcripts read on this page, the newest last: a conversation opened again is there at once and whole, and read again meanwhile. */
@@ -64,7 +77,7 @@ function keepRead(key: string, h: History): void {
 }
 
 /** The transcript, read again when `mark` changes; what is shown stays until a newer one is here. `during`: the run going on now. */
-function useHistory(c: Reach, sid: string | null, mark: string, during: string | null): { history: History | null; error: string } {
+function useHistory(c: Reach, view: ConversationView, sid: string | null, mark: string, during: string | null): { history: History | null; error: string } {
   const [held, setHeld] = useState<{ key: string; history: History | null; error: string }>(() => ({ key: c.key, history: read.get(c.key) ?? null, error: "" }));
   // Each read has a number. Reading takes seconds on some runtimes, longer than it takes for the next to be asked for: one that is newer than what is shown is shown.
   const asks = useRef({ key: c.key, last: 0, shown: 0 });
@@ -73,14 +86,15 @@ function useHistory(c: Reach, sid: string | null, mark: string, during: string |
     if (!sid) return;
     const now = asks.current;
     const n = ++now.last;
-    const asked = Date.now();
+    const began = Date.now();
     // Another read takes over from one that is still being tried; one that is under way may come in all the same.
     const ctrl = new AbortController();
     const failed = (e: Error) => asks.current === now && n === now.last && setHeld((h) => ({ key: c.key, history: h.key === c.key ? h.history : null, error: e.message }));
-    keepAsking(c.base, () => readHistory(c, sid), { signal: ctrl.signal, onDown: failed }).then(
+    keepAsking(c.base, () => readHistory(c, sid, view), { signal: ctrl.signal, onDown: failed }).then(
       (t) => {
         if (asks.current !== now || n <= now.shown) return;
         now.shown = n;
+        const asked = t.asked ?? began;
         const rest = during === null ? { turns: t.turns, asked } : (read.get(c.key)?.rest ?? null);
         const history: History = { ...t, during, asked, rest };
         keepRead(c.key, history);
@@ -130,7 +144,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   const { runId, running } = runOf(view, k);
   const sid = c.sid ?? c.forkOf;
   // Read when it opens, and again when a turn ended or one began elsewhere.
-  const { history, error } = useHistory(c, sid, `${running ? runId : `${k.over.size}:${view.lastActiveAt}`}`, running ? runId : null);
+  const { history, error } = useHistory(c, view, sid, `${running ? runId : `${k.over.size}:${view.lastActiveAt}`}`, running ? runId : null);
   const { report, tap: reportTap } = useSessionReport(view.source === "develop" && view.ref !== null ? view.ref : view.id, runId, running, c.base);
   const tap = useMemo(() => ({
     event: (ev: Record<string, unknown>) => {
