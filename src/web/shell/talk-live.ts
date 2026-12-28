@@ -5,9 +5,9 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
 import { type AgentInfo, type ChatSession, getJson, peerApi } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
-import { DEVELOPER, type HistoryMessage, type SessionView, loadDevelopTranscript, loadOpening, loadRun, loadSession, loadTranscript, openingPath } from "../develop/develop-api.ts";
+import { DEVELOPER, type HistoryMessage, type PartQuery, type SessionView, loadDevelopTranscript, loadOpening, loadRun, loadSession, loadTranscript, openingPath } from "../develop/develop-api.ts";
 import { useSessionReport } from "../develop/composer/session-report.ts";
-import { type DevTurn, buildTurns, messagesToEvents } from "../develop/develop-turns.ts";
+import type { DevTurn } from "../develop/develop-turns.ts";
 import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
 import { askedEarly } from "../early.ts";
 import { agentPath } from "../run-follow.ts";
@@ -15,6 +15,7 @@ import { browserStorage, storedIn } from "../storage.ts";
 import { keepAsking } from "../live-stream.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, childLevel, delegated, followed, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
+import { type Part, TURNS, newerThan, olderThan, placeIn, turnsOf, withNewer, withOlder } from "./talk-part.ts";
 import { splitAtRuns, startOfRun, withEnded, withJobs } from "./talk-turns.ts";
 
 /** What a conversation on screen reads (docs/unified-shell.md#the-shell): its history, its running turn, its settings. */
@@ -34,7 +35,7 @@ export function useDevelopSession(view: ConversationView): { session: SessionVie
   return { session: held.session?.id === id ? held.session : null, error: held.error, reload, put };
 }
 
-type Transcript = { turns: DevTurn[]; /** As the route gave them, to find a search hit's message. */ messages: HistoryMessage[]; /** Only the words are left of it. */ kept: boolean };
+type Transcript = { part: Part; turns: DevTurn[] };
 type History = Transcript & {
   /** The run that went on while it was read: the transcript may hold the first part of its turn. */
   during: string | null;
@@ -46,22 +47,28 @@ type History = Transcript & {
 
 /** The transcript index.html asked for by the conversation's id alone (early.ts), unless a turn began or ended between the list and it. */
 async function readOpening(view: ConversationView): Promise<{ asked: number; answer: (path: string) => unknown } | null> {
-  const asked = askedEarly(openingPath(view.id));
+  const asked = askedEarly(openingPath(view.id, TURNS));
   if (asked === undefined) return null;
-  const o = await loadOpening(view.id).catch(() => null);
+  const o = await loadOpening(view.id, TURNS).catch(() => null);
   const goes = (state: string) => state === "working" || state === "needs-you";
   if (!o || o.seen.runId !== view.runId || o.seen.lastActiveAt !== view.lastActiveAt || goes(o.seen.state) !== goes(view.state)) return null;
   return { asked, answer: (path) => o.reads.find((r) => r.path === path)?.answer };
 }
 
-async function readHistory(c: Reach, sid: string, view: ConversationView): Promise<Transcript & { asked?: number }> {
-  const opening = await readOpening(view);
+/** A part of the transcript; `here`: answers that came already. A Space or a peer from before parts sends all of it. */
+async function readPart(c: Reach, sid: string, want: PartQuery, here?: (path: string) => unknown): Promise<Part> {
   // Claude Code's own lines carry the full inputs; every other transcript comes from the agent's route.
-  const own = c.source === "develop" && c.ref !== null && !c.machine ? await loadDevelopTranscript(c.ref, opening?.answer).catch(() => null) : null;
-  const asked = opening ? { asked: opening.asked } : {};
-  if (own?.events) return { turns: buildTurns(own.events), messages: [], kept: false, ...asked };
-  const { messages, archivedText } = await loadTranscript(sid, c.base, opening?.answer);
-  return { ...asked, turns: buildTurns(messagesToEvents(messages, own?.marks, own?.cutAfter)), messages, kept: !!archivedText };
+  const own = c.source === "develop" && c.ref !== null && !c.machine ? await loadDevelopTranscript(c.ref, want, here).catch(() => null) : null;
+  if (own?.events) return { lines: true, from: own.from ?? 0, items: own.events, kept: false };
+  // A conversation gone back in ends before its newest turns: which of them it has, the page finds in the whole.
+  const { messages, from, archivedText } = await loadTranscript(sid, c.base, own?.cutAfter ? {} : want, here);
+  return { lines: false, from: from ?? 0, items: messages, kept: !!archivedText, ...(own?.marks ? { marks: own.marks } : {}), ...(own?.cutAfter ? { cutAfter: own.cutAfter } : {}) };
+}
+
+/** What was said since `have` was read, or how the conversation ends. */
+async function readNewest(c: Reach, sid: string, view: ConversationView, have: Part | undefined): Promise<{ got: Part; asked?: number }> {
+  const opening = await readOpening(view);
+  return { got: await readPart(c, sid, opening ? { turns: TURNS } : newerThan(have), opening?.answer), ...(opening ? { asked: opening.asked } : {}) };
 }
 
 /** The transcripts read on this page, the newest last: a conversation opened again is there at once and whole, and read again meanwhile. */
@@ -76,8 +83,11 @@ function keepRead(key: string, h: History): void {
   }
 }
 
-/** The transcript, read again when `mark` changes; what is shown stays until a newer one is here. `during`: the run going on now. */
-function useHistory(c: Reach, view: ConversationView, sid: string | null, mark: string, during: string | null): { history: History | null; error: string } {
+/** The turns before those on the page, while there are any: what became of reading them, and `read`, as far as entry `to` where that is given. */
+export type Older = { state: "there" | "reading" | "failed"; read: (to?: number) => void };
+
+/** The transcript's newest part, read again when `mark` changes; what is shown stays until a newer one is here. `during`: the run going on now. */
+function useHistory(c: Reach, view: ConversationView, sid: string | null, mark: string, during: string | null): { history: History | null; older: Older | null; error: string } {
   const [held, setHeld] = useState<{ key: string; history: History | null; error: string }>(() => ({ key: c.key, history: read.get(c.key) ?? null, error: "" }));
   // Each read has a number. Reading takes seconds on some runtimes, longer than it takes for the next to be asked for: one that is newer than what is shown is shown.
   const asks = useRef({ key: c.key, last: 0, shown: 0 });
@@ -90,13 +100,15 @@ function useHistory(c: Reach, view: ConversationView, sid: string | null, mark: 
     // Another read takes over from one that is still being tried; one that is under way may come in all the same.
     const ctrl = new AbortController();
     const failed = (e: Error) => asks.current === now && n === now.last && setHeld((h) => ({ key: c.key, history: h.key === c.key ? h.history : null, error: e.message }));
-    keepAsking(c.base, () => readHistory(c, sid, view), { signal: ctrl.signal, onDown: failed }).then(
-      (t) => {
+    keepAsking(c.base, () => readNewest(c, sid, view, read.get(c.key)?.part), { signal: ctrl.signal, onDown: failed }).then(
+      ({ got, asked = began }) => {
         if (asks.current !== now || n <= now.shown) return;
         now.shown = n;
-        const asked = t.asked ?? began;
-        const rest = during === null ? { turns: t.turns, asked } : (read.get(c.key)?.rest ?? null);
-        const history: History = { ...t, during, asked, rest };
+        const had = read.get(c.key);
+        const part = withNewer(had?.part, got);
+        const turns = turnsOf(part);
+        const rest = during === null ? { turns, asked } : (had?.rest ?? null);
+        const history: History = { part, turns, during, asked, rest };
         keepRead(c.key, history);
         setHeld({ key: c.key, history, error: "" });
       },
@@ -105,7 +117,34 @@ function useHistory(c: Reach, view: ConversationView, sid: string | null, mark: 
     return () => ctrl.abort();
   }, [c.key, c.base, sid, mark]);
   useEffect(() => () => void (asks.current = { key: "", last: 0, shown: 0 }), []);
-  return held.key === c.key ? held : { history: read.get(c.key) ?? null, error: "" };
+  const [older, setOlder] = useState<{ key: string; state: Older["state"] }>({ key: c.key, state: "there" });
+  const going = useRef<{ key: string; ctrl: AbortController } | null>(null);
+  useEffect(() => () => (going.current?.ctrl.abort(), void (going.current = null)), [c.key]);
+  const readOlder = useCallback((to?: number) => {
+    const have = read.get(c.key);
+    if (!have?.part.from || !sid || going.current) return;
+    const mine = (going.current = { key: c.key, ctrl: new AbortController() });
+    const done = (state: Older["state"]) => {
+      if (going.current !== mine) return;
+      going.current = null;
+      setOlder({ key: c.key, state });
+    };
+    setOlder({ key: c.key, state: "reading" });
+    keepAsking(c.base, () => readPart(c, sid, olderThan(have.part, to)), { signal: mine.ctrl.signal }).then(
+      (got) => {
+        const now = read.get(c.key);
+        const part = now && withOlder(now.part, got);
+        if (going.current !== mine || !part) return done("failed");
+        const history: History = { ...now, part, turns: turnsOf(part) };
+        keepRead(c.key, history);
+        setHeld({ key: c.key, history, error: "" });
+        done("there");
+      },
+      () => done("failed"),
+    );
+  }, [c.key, c.base, sid]);
+  const { history, error } = held.key === c.key ? held : { history: read.get(c.key) ?? null, error: "" };
+  return { history, error, older: history?.part.from ? { state: older.key === c.key ? older.state : "there", read: readOlder } : null };
 }
 
 /** A run that failed, with what was asked and on whose account it ran. */
@@ -114,7 +153,11 @@ export type FailedRun = { id: string; error: string; message: string; startedAt:
 export type Live = {
   /** Every turn before the running one; null while they are read. */
   history: DevTurn[] | null;
+  /** As the route gave them, to find a search hit's message: the first is message `from` of the whole. */
   messages: HistoryMessage[];
+  from: number;
+  /** The turns before `history`, while there are any that are not here. */
+  older: Older | null;
   live: DevTurn | null;
   running: boolean;
   runId: string | null;
@@ -144,7 +187,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   const { runId, running } = runOf(view, k);
   const sid = c.sid ?? c.forkOf;
   // Read when it opens, and again when a turn ended or one began elsewhere.
-  const { history, error } = useHistory(c, view, sid, `${running ? runId : `${k.over.size}:${view.lastActiveAt}`}`, running ? runId : null);
+  const { history, older, error } = useHistory(c, view, sid, `${running ? runId : `${k.over.size}:${view.lastActiveAt}`}`, running ? runId : null);
   const { report, tap: reportTap } = useSessionReport(view.source === "develop" && view.ref !== null ? view.ref : view.id, runId, running, c.base);
   const tap = useMemo(() => ({
     event: (ev: Record<string, unknown>) => {
@@ -160,11 +203,11 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     if (running && runId) followed(view.id, runId);
   }, [running, runId]);
   /** Where the running turn stands in the transcript, for when it ended. */
-  const begins = useRef<{ run: string | null; at: number | undefined }>({ run: null, at: undefined });
+  const begins = useRef<{ run: string | null; at: number | undefined; first?: string | undefined }>({ run: null, at: undefined });
   useEffect(() => {
     if (!run.over) return;
-    const at = begins.current.run === run.over ? begins.current.at : undefined;
-    sawEnd(view.id, run.over, run.ended && { ...run.ended, id: turnId(run.over), ...(at !== undefined ? { at } : {}) });
+    const { at, first } = begins.current.run === run.over ? begins.current : {};
+    sawEnd(view.id, run.over, run.ended && { ...run.ended, id: turnId(run.over), ...(at !== undefined ? { at, ...(first ? { first } : {}) } : {}) });
   }, [run.over]);
   // A lost run the list says is over: nobody here saw its end, and the transcript tells it.
   useEffect(() => {
@@ -182,7 +225,11 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [view.id, view.runId, view.state, running]);
   const own = useMemo(() => {
     const said = [...k.ended.map((e) => e.person ?? ""), run.message ?? ""];
-    return { turns: splitAtRuns(history?.turns ?? [], said), rest: history?.rest ? { length: splitAtRuns(history.rest.turns, said).length, asked: history.rest.asked } : null };
+    const turns = splitAtRuns(history?.turns ?? [], said);
+    // Older turns may have come before both since.
+    const past = history?.rest && placeIn(turns, history.rest.turns[0]?.id, splitAtRuns(history.rest.turns, said).length);
+    const ended = k.ended.map((e) => (e.at === undefined ? e : { ...e, at: placeIn(turns, e.first, e.at) }));
+    return { turns, ended, rest: history?.rest && past !== undefined && past !== null ? { length: past, asked: history.rest.asked } : null };
   }, [history, k.ended, run.message]);
   // A stream that was lost leaves its turn as far as it came; one that ended is on screen until it is among the ended ones.
   const goes = run.live || (running && (!!run.error || run.over === runId));
@@ -195,14 +242,14 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const at = startOfRun(own.turns, run.message, past ?? 0);
     return { at, sure: past !== null || at < own.turns.length };
   }, [goes, own, history, run.startedAt, run.message, runId]);
-  if (cut) begins.current = { run: runId, at: history ? (cut.sure ? cut.at : undefined) : sid ? undefined : 0 };
+  if (cut) begins.current = { run: runId, at: history ? (cut.sure ? cut.at : undefined) : sid ? undefined : 0, first: own.turns[0]?.id };
   const before = useMemo(() => {
     // Known here before its transcript is: what was seen of it.
     if (!history && sid && !error) return k.ended.length ? k.ended : null;
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
-    return withEnded(turns, k.ended).map((x) => withJobs(x, jobs));
+    return withEnded(turns, own.ended).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, sid, error, jobs]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.kept, error: history ? "" : error, failure, report };
+  return { history: before, messages: history && !history.part.lines ? history.part.items : [], from: history?.part.from ?? 0, older, live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.part.kept, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */

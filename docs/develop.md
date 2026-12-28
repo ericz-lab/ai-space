@@ -734,7 +734,8 @@ sub-agent's under its call, by `parent_tool_use_id`), approvals, steering, compa
 comes from `GET /api/develop/sessions/:id/transcript`, which serves the session's Claude Code
 record trimmed (user, assistant, `compact_boundary` and `queued_command` attachment lines only,
 sub-agent side files left out, text clipped at 12k, a message of the person's at 40k so picked
-elements stay whole, a tool's input at 40k, the last 4,000 lines); another runtime's session falls
+elements stay whole, a tool's input at 40k, the last 4,000 lines), or
+[a part of it](panel.md#a-transcript-in-parts), as the shell asks; another runtime's session falls
 back to the agent's transcript route, with one-line tool inputs. The live run is the raw run
 stream (`useDevelopRun`).
 

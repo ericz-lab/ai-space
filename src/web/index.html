@@ -29,7 +29,7 @@
     ask("/api/interface");
     ask("/api/conversations");
     var talk = /^#\/talk\/([^/?]+)/.exec(location.hash);
-    if (talk) ask("/api/conversations/" + encodeURIComponent(decodeURIComponent(talk[1])) + "/transcript");
+    if (talk) ask("/api/conversations/" + encodeURIComponent(decodeURIComponent(talk[1])) + "/transcript?turns=20");
   } catch (e) {}
 })();
 </script>

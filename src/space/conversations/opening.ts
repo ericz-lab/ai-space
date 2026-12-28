@@ -25,17 +25,19 @@ export async function openingResponse(service: Pick<ConversationService, "list">
     const res = await reads[by](own, asked);
     return res?.status === 200 ? res.text() : (await res?.body?.cancel(), null);
   };
+  // The part the page asks for is asked of each, and is in the address it knows the answer by.
+  const part = new URL(req.url).search;
   const got: string[] = [];
   const keep = (path: string, answer: string) => void got.push(`{"path":${JSON.stringify(path)},"answer":${answer}}`);
   if (view.source === "develop" && view.ref !== null && !view.machine) {
-    const path = `/api/develop/sessions/${view.ref}/transcript`;
+    const path = `/api/develop/sessions/${view.ref}/transcript${part}`;
     const answer = await read("develop", path, { id: String(view.ref) });
     if (answer) keep(path, answer);
     // Claude Code's own lines are the whole of it; another runtime's are read from its agent.
     if (!answer || !/^\{"ok":true,"events":null/.test(answer)) return whole(seen, got);
   }
   if (view.sid) {
-    const path = `/agents/${encodeURIComponent(app)}/${encodeURIComponent(agent)}/sessions/${encodeURIComponent(view.sid)}`;
+    const path = `/agents/${encodeURIComponent(app)}/${encodeURIComponent(agent)}/sessions/${encodeURIComponent(view.sid)}${part}`;
     const at = view.machine ? `/api/peers/${encodeURIComponent(view.machine)}${path}` : `/api${path}`;
     const answer = await read(view.machine ? "peer" : "chat", at, { app, agent, sid: view.sid, ...(view.machine ? { peer: view.machine } : {}) });
     if (answer) keep(at, answer);

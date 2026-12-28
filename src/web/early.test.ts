@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { openingPath } from "./develop/develop-api.ts";
 import { askedEarly, fetchEarly } from "./early.ts";
+import { TURNS } from "./shell/talk-part.ts";
 
 /** index.html's own script, run over a page at `href`. */
 const html = await Bun.file(join(import.meta.dir, "index.html")).text();
@@ -34,7 +36,7 @@ afterEach(() => {
 const LISTS = ["/api/auth/session", "/api/interface", "/api/conversations"];
 
 test("the page asks for what it shows first before its script is here, the address's conversation too", () => {
-  expect(open("/#/talk/box%2F12-ab")).toEqual([...LISTS, "/api/conversations/box%2F12-ab/transcript"]);
+  expect(open("/#/talk/box%2F12-ab")).toEqual([...LISTS, openingPath("box/12-ab", TURNS)]);
 });
 
 test("another page asks for no conversation, and the old panel for nothing", () => {

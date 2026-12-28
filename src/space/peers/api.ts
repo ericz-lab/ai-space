@@ -13,7 +13,8 @@ import { bridgeTo, wantsWebSocket } from "../terminal/api.ts";
 import { EMBED_HEADERS } from "../panel/widgets.ts";
 import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
-import { bodyFields } from "../decode.ts";
+import { bodyFields, fieldsOrNull } from "../decode.ts";
+import { asksPart, messagesPart } from "../agents/window.ts";
 import { error, json } from "../http.ts";
 import { newSession, takenOnce, takenRun } from "./sent.ts";
 
@@ -166,6 +167,17 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       } catch (e) {
         return error(502, `peer ${client.name} unreachable: ${String((e as Error).message ?? e).slice(0, 200)}`);
       }
+    };
+
+  /** A peer from before parts sends the whole transcript whatever is asked for: the part is cut here, so a phone waits for no more than that. */
+  const inParts =
+    (read: PeerHandler): PeerHandler =>
+    async (req, server) => {
+      const res = await read(req, server);
+      if (!res?.ok || !asksPart(req)) return res;
+      const body = fieldsOrNull(await res.json().catch(() => null));
+      if (!body) return error(502, `peer ${req.params.peer} sent no transcript`);
+      return json(typeof body.from === "number" || !Array.isArray(body.messages) ? body : { ...body, ...messagesPart(req, body.messages) });
     };
 
   /**
@@ -351,7 +363,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // What a conversation there begins with is that machine's to say (docs/permissions.md#the-level).
     "/api/peers/:peer/permissions/resolve": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: inParts(agentProxy(FORWARD_TIMEOUT_MS)) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     // An app on this hub reading a peer app's API; the peer bounds the call with its own timeout.
     // A legacy peer of that name wins; otherwise a connection whose Space has that label and shares the app.

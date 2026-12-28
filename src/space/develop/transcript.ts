@@ -95,13 +95,13 @@ export function pageLine(raw: unknown): Rec | null {
   }
   if (ev.type === "system" && ev.subtype === "compact_boundary") {
     const meta = rec(ev.compactMetadata) ?? {};
-    return { type: "system", subtype: "compact_boundary", timestamp, compactMetadata: { trigger: meta.trigger, preTokens: meta.preTokens } };
+    return { type: "system", subtype: "compact_boundary", timestamp, ...uuidOf(ev), compactMetadata: { trigger: meta.trigger, preTokens: meta.preTokens } };
   }
   return null;
 }
 
-/** A Claude Code transcript's lines as the page reads them, the newest `LINES_MAX` of them. */
-export function pageLines(jsonl: string): Rec[] {
+/** A Claude Code transcript's lines as the page reads them, the newest `max` of them. */
+export function pageLines(jsonl: string, max = LINES_MAX): Rec[] {
   const out: Rec[] = [];
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
@@ -114,11 +114,11 @@ export function pageLines(jsonl: string): Rec[] {
     const kept = pageLine(parsed);
     if (kept) out.push(kept);
   }
-  return out.length > LINES_MAX ? out.slice(-LINES_MAX) : out;
+  return out.length > max ? out.slice(-max) : out;
 }
 
 /** The session's Claude Code transcript as page lines; null when there is none. */
-export async function readSessionLines(cwd: string, sid: string, home = homedir()): Promise<Rec[] | null> {
+export async function readSessionLines(cwd: string, sid: string, home = homedir(), max?: number): Promise<Rec[] | null> {
   let path: string;
   try {
     path = claudeTranscriptPath(cwd, sid, home);
@@ -127,5 +127,5 @@ export async function readSessionLines(cwd: string, sid: string, home = homedir(
   }
   const file = Bun.file(path);
   if (!(await file.exists())) return null;
-  return pageLines(await file.text());
+  return pageLines(await file.text(), max);
 }

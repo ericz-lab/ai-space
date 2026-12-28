@@ -29,6 +29,7 @@ import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
 import { type Choice, adopt, askAside, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -272,9 +273,11 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const [reveal, setReveal] = useState<string | null>(null);
   useEffect(() => {
     if (hit?.key !== view.id || !talk.history) return;
-    setReveal(turnOfMessage(talk.messages, hit.seq, talk.history));
+    // In a turn that is not here yet: read as far as there first, and some before it, so that the way there does not bring the next part in.
+    if (hit.seq < talk.from && talk.messages.length && talk.older && talk.older.state !== "failed") return talk.older.read(Math.max(0, hit.seq - 2 * TURNS));
+    setReveal(turnOfMessage(talk.messages, hit.seq - talk.from, talk.history));
     hitDone();
-  }, [hit, talk.history]);
+  }, [hit, talk.history, talk.older?.state]);
 
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
   // A transcript read meanwhile may tell it first.
@@ -288,7 +291,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">

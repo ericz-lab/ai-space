@@ -7,13 +7,13 @@ const view = (over: Partial<ConversationView>): ConversationView => ({ id: "one"
 const CODEX = { ok: true, events: null, marks: { t1: {} } };
 
 /** Opens `id` over a list of `views`, its reads answered by `answers`; which reads were made, by which route. */
-async function open(id: string, views: ConversationView[], answers: Partial<Record<keyof TranscriptReads, unknown>> = {}) {
+async function open(id: string, views: ConversationView[], answers: Partial<Record<keyof TranscriptReads, unknown>> = {}, part = "") {
   const made: unknown[] = [];
   const by = (kind: keyof TranscriptReads) => (req: RouteRequest) => {
-    made.push([kind, new URL(req.url).pathname, req.params, req.headers.get("cookie")]);
+    made.push([kind, req.url.slice("http://space.test".length), req.params, req.headers.get("cookie")]);
     return answers[kind] ? Response.json(answers[kind]) : Response.json({ ok: false }, { status: 404 });
   };
-  const req = Object.assign(new Request(`http://space.test/api/conversations/${encodeURIComponent(id)}/transcript`, { headers: { cookie: "session=1" } }), { params: { id } });
+  const req = Object.assign(new Request(`http://space.test/api/conversations/${encodeURIComponent(id)}/transcript${part}`, { headers: { cookie: "session=1" } }), { params: { id } });
   const res = await openingResponse({ list: () => ({ ok: true, conversations: views, machines: [] }) }, { chat: by("chat"), peer: by("peer"), develop: by("develop") }, req, undefined);
   return { status: res.status, body: await res.json(), made };
 }
@@ -29,8 +29,8 @@ test("a chat's transcript comes under the address its page would ask for", async
 
 test("a peer's conversation is read through the hub's own route, also a Develop session there", async () => {
   const peer = { ok: true, messages: [] };
-  const { body } = await open("box/one", [view({ id: "box/one", machine: "box", source: "develop", ref: 4 })], { peer });
-  expect(body).toEqual({ ok: true, seen, reads: [{ path: "/api/peers/box/agents/media/helper/sessions/s1", answer: peer }] });
+  const { body } = await open("box/one", [view({ id: "box/one", machine: "box", source: "develop", ref: 4 })], { peer }, "?turns=20");
+  expect(body).toEqual({ ok: true, seen, reads: [{ path: "/api/peers/box/agents/media/helper/sessions/s1?turns=20", answer: peer }] });
 });
 
 test("a Develop session's own lines are enough; one without them is read from its agent too", async () => {

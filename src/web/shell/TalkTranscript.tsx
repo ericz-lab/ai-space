@@ -25,9 +25,11 @@ import ShowCard from "./ShowCard.tsx";
 import TurnFailure, { type FailureActs } from "./TurnFailure.tsx";
 import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
+import TalkOlder from "./TalkOlder.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
+import { bornHere } from "./talk-part.ts";
 import { type Block, type LaidTurn, cleanFor, deniedTools, isTurnOf, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
@@ -288,7 +290,8 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const laid = shownNow.size ? past.map((l) => (l.blocks.some((b) => shownNow.has(b.id)) ? { ...l, blocks: l.blocks.filter((b) => !shownNow.has(b.id)) } : l)) : past;
   const unread = rows.flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" && !b.view ? [b.delegation] : [])));
   const delegations = useDelegations(unread, !view.machine);
-  const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived);
+  // While older turns are not here, a child of one of them must not stand under a newer one.
+  const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived && (!talk.older || bornHere(c, all)));
   const named = new Set(rows.flatMap((l) => l.blocks.flatMap((b) => {
     const to = b.kind === "child" ? (b.view ?? delegations.known.get(b.delegation))?.to : undefined;
     return [to?.session, to?.runId].flatMap((x) => x ?? []);
@@ -340,6 +343,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     <TranscriptContext.Provider value={actions}>
       <div className="tk-scrollwrap">
         <div className="develop-scroll tk-scroll" ref={box}>
+          <TalkOlder older={talk.older} from={talk.from} box={box} col={col} />
           <div className="tk-col" ref={col}>
             {history === null && <Loading />}
             {talk.error && !all.length && !talk.running && <p className="tk-note" role="alert">{t("talk.noHistory", { error: talk.error })}</p>}

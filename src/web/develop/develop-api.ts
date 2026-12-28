@@ -85,16 +85,22 @@ export const patchSession = (id: number, patch: { title?: string; pinned?: boole
 /** An answer that came with another (`Opening`), by its address. */
 type Here = (path: string) => unknown;
 const read = async <T>(path: string, here?: Here): Promise<T> => (here?.(path) as T | undefined) ?? getJson<T>(path);
-/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). */
-export const loadTranscript = (sid: string, base = developerBase, here?: Here) => read<{ messages: HistoryMessage[]; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}`, here);
+/** Which part of a transcript (docs/panel.md#a-transcript-in-parts); nothing: all of it. */
+export type PartQuery = { turns?: number; before?: number; since?: number };
+const partQuery = (part: PartQuery): string => {
+  const q = new URLSearchParams(Object.entries(part).map(([k, v]) => [k, String(v)]));
+  return q.size ? `?${q}` : "";
+};
+/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). `from`: the first message's place in the whole, where a part was asked for and the Space knows of parts. */
+export const loadTranscript = (sid: string, base = developerBase, part: PartQuery = {}, here?: Here) => read<{ messages: HistoryMessage[]; from?: number; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}${partQuery(part)}`, here);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
-export const loadDevelopTranscript = (id: number, here?: Here) => read<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`, here);
+export const loadDevelopTranscript = (id: number, part: PartQuery = {}, here?: Here) => read<{ events: unknown[] | null; from?: number; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript${partQuery(part)}`, here);
 /** What a conversation's page asks for next, by its id alone (`GET /api/conversations/:id/transcript`), as index.html asks for it before this script is here. `seen`: the conversation as the Space had it when it was read. */
 export type Opening = { seen: { runId: string | null; state: string; lastActiveAt: number }; reads: { path: string; answer: unknown }[] };
-export const openingPath = (id: string) => `/api/conversations/${encodeURIComponent(id)}/transcript`;
-export const loadOpening = (id: string) => getJson<Opening>(openingPath(id));
+export const openingPath = (id: string, turns: number) => `/api/conversations/${encodeURIComponent(id)}/transcript${partQuery({ turns })}`;
+export const loadOpening = (id: string, turns: number) => getJson<Opening>(openingPath(id, turns));
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 

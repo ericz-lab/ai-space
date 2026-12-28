@@ -49,7 +49,7 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
 /** A turn seen here to its end; `at`: the turn of the transcript it can be at the earliest, when that was known while it ran. */
-export type SeenTurn = DevTurn & { at?: number };
+export type SeenTurn = DevTurn & { at?: number | undefined; /** The first turn the page had then: `at` is counted from it. */ first?: string };
 type Known = {
   started?: Started;
   /** What the person just sent, from the press until its turn tells it. */

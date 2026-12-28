@@ -512,7 +512,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `POST /api/agents/:app/:agent/chat` | one chat turn as a background run, SSE |
 | `POST /api/agents/:app/:agent/warm` | start the process of a turn still being written; the owner's only ([runtimes.md](runtimes.md#a-process-before-the-turn)) |
 | `GET /api/agents/runs`, `GET /api/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | chat runs: list, one, replay and follow, stop, add a message, answer an approval ([Background runs](#background-runs)) |
-| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript |
+| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript, or [a part of it](#a-transcript-in-parts) |
 | `GET /api/sessions/search?q=` | messages of every agent's sessions holding the words, with where they are ([sessions.md](sessions.md#search)) |
 | `POST /api/agents/cards/state`, `POST /api/agents/cards/action` | a chat card's current items and its Undo ([chat-cards.md](chat-cards.md)) |
 | `GET /api/inbox`, `GET /api/inbox/watch`, `POST /api/inbox/mark`, `POST /api/inbox/read-all`, `POST /api/inbox/quiet` | the inbox: threads with read and done state, changing it, and apps set to alerts only ([notify.md](notify.md#inbox)) |
@@ -536,6 +536,26 @@ The Server packs what a phone would otherwise wait for (`src/space/compress.ts`,
 On a phone's network each request that waits for another costs a round trip, and the page's script is the longest wait. So `index.html` asks for what the shell shows first in its own script, beside the files it names: the session, the interface, the conversations and, where the address names a conversation, `GET /api/conversations/:id/transcript`. What asks for one of them later (`fetchEarly` in `src/web/early.ts`) is handed the answer that is on its way, once; a refusal, as before a sign-in, is asked for again, and an answer nobody took within a minute is let go of.
 
 `GET /api/conversations/:id/transcript` answers for a conversation by its id alone, which is all the address says: `{ ok, seen, reads: [{ path, answer }] }`, each read being the transcript route's own answer under its own address, on this Space or through its peer. `seen` is the conversation's run, state and time as the list had them before the transcript was read; where the list the page has says otherwise, the transcript is read again.
+
+### A transcript in parts
+
+A conversation opens with its newest turns; older ones come as the person goes up. A transcript's routes (`GET …/sessions/:sid` here and through a hub, `GET /api/develop/sessions/:id/transcript`, and `GET /api/conversations/:id/transcript`, which passes it on) take a part (`src/space/agents/window.ts`):
+
+| Query | Part |
+| --- | --- |
+| `turns=N` | the newest N turns, fewer once they come to 200,000 characters, never less than two |
+| `turns=N&before=SEQ` | the same of what stands before entry SEQ |
+| `since=SEQ` | from the turn that holds entry SEQ to the end (or to `before`); with `turns`, whichever is less |
+
+The answer then says where its first entry stands (`from`) and how many there are (`total`); an entry's number is its place in the whole, which is also what a search hit names. Without a query it is the whole transcript, as the old panel, an app and an older hub ask for it. A part is cut only where a turn begins whatever stood before it, so it draws the same turns as the whole. A peer from before parts sends everything; its hub cuts the part, so the phone waits for no more than that.
+
+In the shell (`src/web/shell/talk-part.ts`, `talk-live.ts`, `TalkOlder.tsx`):
+
+- It asks for 20 turns, again for 20 older ones 1600 px before the person reaches the top, or by "Show earlier messages". What comes above is made up for in the scroll position before it is drawn, so what is being read stays where it is.
+- When a turn ends it asks only for what was said since the last entry it has. Both asks bring one entry that the page has already: when that one differs, the conversation was gone back in or compacted, and the newest part takes the place of all that was there.
+- A turn is named by the number (or a line's id) of what began it, so it is the same turn on the page when older ones come before it.
+- A search hit in an older turn is read up to, with the 20 turns before it. Fork, rewind and side questions are the Server's, by the session, and need nothing of it here. A child conversation that no turn on the page names stands under none while older turns are missing, unless it began since the oldest of them, works or waits.
+- The todo list above the message box, and the messages that Up brings back into it, come from the turns that are here.
 
 ## Trust boundary
 

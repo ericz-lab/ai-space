@@ -6,6 +6,7 @@ import { projectSkills } from "./commands.ts";
 import { FileIndex, GREP_LIMITS } from "./files-search.ts";
 import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
+import { asksPart, linesPart } from "../agents/window.ts";
 import { readSessionLines } from "./transcript.ts";
 import { type DevelopStatus, type StatusNews } from "./status.ts";
 import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
@@ -289,11 +290,13 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         const s = service.session(idOf(req.params.id));
         // A session made as a copy shows the conversation it copies until its first turn.
         const sid = s.sid ?? s.forkSid;
-        const events = sid ? await readSessionLines(s.cwd, sid, opts.claudeHome) : [];
+        // A part is counted from the conversation's beginning, so none of it is left out before the part is cut.
+        const events = sid ? await readSessionLines(s.cwd, sid, opts.claudeHome, asksPart(req) ? Number.POSITIVE_INFINITY : undefined) : [];
         // Rewind: each message of the person's carries its turn's snapshot (`snapshot`), and the figures of its run (`turn`).
         // Transcript figures: a conversation the page reads elsewhere (Codex) gets its turns' marks by turn id.
         const marks = events === null && opts.rewind?.runtimeMarks ? await opts.rewind.runtimeMarks(s) : null;
-        return json({ events: opts.rewind ? await opts.rewind.annotate(s, events) : events, ...(marks ?? {}) });
+        const lines = opts.rewind ? await opts.rewind.annotate(s, events) : events;
+        return json({ ...(lines ? linesPart(req, lines) : { events: null }), ...(marks ?? {}) });
       }),
     },
     "/api/develop/sessions/:id/fork": {

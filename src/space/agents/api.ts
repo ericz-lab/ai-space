@@ -51,6 +51,7 @@ import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELE
 import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
+import { messagesPart } from "./window.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler, type RouteRequest } from "../http.ts";
 import { pathOf, withPath } from "../host-tools.ts";
@@ -1156,7 +1157,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "").catch((e: unknown) => { if (e instanceof NotFound) return null; throw e; });
         const restored = agent ? await sessionTranscript(agent, sid, isLocal(req, server)) : storedText(id, sid);
         if (!restored) return error(404, agent ? "transcript not found" : `unknown agent: ${id}`);
-        return json({ ok: true, ...restored });
+        return json({ ok: true, ...restored, ...messagesPart(req, restored.messages) });
       }),
     },
 

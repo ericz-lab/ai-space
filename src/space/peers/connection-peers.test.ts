@@ -30,6 +30,8 @@ type Req = Request & { params: Record<string, string> };
 /** What reached a stubbed route of the peer: enough to tell the hub's credentials did not travel. */
 const seen: { route: string; authorization: string | null; cookie: string | null; caller: string | null }[] = [];
 /** A conversation long enough to be worth packing. */
+/** A conversation as a peer from before parts sends it: all of it, whatever part is asked for. */
+const WHOLE = { ok: true, context: null, messages: Array.from({ length: 60 }, (_, n) => ({ role: n % 2 ? "ai" : "user", text: `said ${n}` })) };
 const LONG = { ok: true, text: "said again and again ".repeat(2000) };
 const echo = (route: string) => async (req: Req) => {
   seen.push({ route, authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), caller: req.headers.get("x-space-caller") });
@@ -62,7 +64,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/agents": { GET: () => Response.json({ ok: true, agents: [{ id: "media/helper", app: "media", name: "helper", title: "Helper", avatar: "/api/agents/media/helper/avatar", appIcon: "" }] }) },
     "/api/agents/:app/:agent/chat": { POST: (req) => ticking("data: hello\n\n", () => { state.chatAborted = true; }, req.signal) },
   };
-  for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: (req) => (req.params.sid === "long" ? Response.json(LONG) : echo(`agents ${p}`)(req)) };
+  for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: (req) => (req.params.sid === "long" ? Response.json(LONG) : req.params.sid === "whole" ? Response.json(WHOLE) : echo(`agents ${p}`)(req)) };
   for (const p of ["warm", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
   agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [] }) };
   // The terminal's socket: an echo, and `terminalClosed` once it is closed from either end.
@@ -283,6 +285,13 @@ test("a transcript travels the channel gzipped to a hub that asks for it, and re
   // Packed for the browser by the hub's own wrapper (index.ts `packReads`), once.
   const hub = gzipped(new Request("http://hub.test/", { headers: { "accept-encoding": "gzip" } }), await fetch(`${s.base}/api/peers/box/agents/media/helper/sessions/long`));
   expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(await (await hub).arrayBuffer()))))).toEqual(LONG);
+});
+
+test("a part of a transcript is cut on the hub when the peer sends all of it", async () => {
+  const s = await setup({ scopes: ["panel", "agents"] });
+  const read = async (query: string) => (await fetch(`${s.base}/api/peers/box/agents/media/helper/sessions/whole${query}`)).json();
+  expect(await read("?turns=5")).toEqual({ ...WHOLE, messages: WHOLE.messages.slice(50), from: 50, total: 60 });
+  expect(await read("")).toEqual(WHOLE);
 });
 
 test("a peer's Develop projects, folders and new sessions travel under the agents scope, and the rest of Develop does not", async () => {
