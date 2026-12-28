@@ -21,14 +21,12 @@ describe("parseDefaultApps", () => {
 });
 
 describe("a new workspace's .env", () => {
-  test("no default apps, a package port, and a model only when Claude Code is missing", () => {
+  test("no default apps, a package port, and no model", () => {
     const text = newWorkspaceEnv({}, { packagePort: 8702 });
     expect(text).toContain("\nSPACE_DEFAULT_APPS=none\n");
     expect(text).toContain("\nSPACE_PACKAGE_PORT=8702\n");
     expect(text).not.toContain("SPACE_MODEL_DEFAULT");
     expect(newWorkspaceEnv({ SPACE_DEFAULT_APPS: " notes=/srv/notes.git " }, { packagePort: 1 })).toContain("\nSPACE_DEFAULT_APPS=notes=/srv/notes.git\n");
-    const codex = newWorkspaceEnv({}, { packagePort: 8702, modelDefault: "junior" });
-    expect(codex).toEndWith("\nSPACE_MODEL_DEFAULT=junior\n");
   });
 
   test("the package port: the environment's, else two above the panel's when free, else any free one", () => {

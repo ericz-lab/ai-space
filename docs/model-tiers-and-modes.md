@@ -462,7 +462,8 @@ and model; choose a new conversation to use a changed workspace default.
 `GET /api/model/preferences` returns `defaultModel`, `appDefault`, `baseDefault` and
 available `options`. `PUT /api/model/preferences` accepts
 `{"defaultModel":"codex/intermediate"}`. Passing `null` restores the environment
-fallbacks: `SPACE_MODEL_DEFAULT` for apps and `SPACE_CHAT_MODEL` for Space Assistant. These
+fallbacks: `SPACE_MODEL_DEFAULT` for apps and `SPACE_CHAT_MODEL` for Space Assistant
+([runtimes.md](runtimes.md#when-nobody-chose) has what stands in while those are signed out). These
 routes use the same access boundary as other panel preferences.
 
 App deployments must also use versions that omit hardcoded model defaults.

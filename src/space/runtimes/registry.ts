@@ -102,19 +102,38 @@ export class RuntimeRegistry {
   private foundClaude: (() => string | undefined) | undefined;
   /** The gateway's own models' runtime, by the command it starts; each may still hold live conversations. */
   private readonly ofGateway = new Map<string, RuntimeAdapter>();
+  /** The runtimes of a configuration that was replaced: turns may still run on them. */
+  private readonly retired: RuntimeAdapter[] = [];
   private readonly deps: RegistryDeps;
-  /** Where a bare model name goes; undefined when every model must name its runtime. */
-  readonly default: RuntimeAdapter | undefined;
+  private byDefault: RuntimeAdapter | undefined;
 
   constructor(config: RuntimesConfig, deps: RegistryDeps = {}) {
     this.deps = deps;
+    this.load(config);
+  }
+
+  /** Where a bare model name goes; undefined when every model must name its runtime. */
+  get default(): RuntimeAdapter | undefined {
+    return this.byDefault;
+  }
+
+  /** Run another configuration in place of this one: of a workspace that had none (model/unchosen.ts). A turn that runs goes on where it began; the gateway's own models' runtime does not change. */
+  reset(config: RuntimesConfig): void {
+    const old = [...this.byName.values(), ...this.machineAdapters.values()];
+    for (const r of old) r.retireLive?.();
+    this.retired.push(...old.filter((r) => r.closeLive));
+    for (const m of [this.byName, this.specs, this.models, this.machines, this.machineAdapters, this.fallback]) m.clear();
+    this.load(config);
+  }
+
+  private load(config: RuntimesConfig): void {
     for (const m of config.machines ?? []) {
       if (this.machines.has(m.name)) throw new Error(`duplicate machine name: ${m.name}`);
       this.machines.set(m.name, m);
     }
     for (const spec of config.runtimes) {
       if (this.byName.has(spec.name)) throw new Error(`duplicate runtime name: ${spec.name}`);
-      const adapter = createAdapter(spec, deps);
+      const adapter = createAdapter(spec, this.deps);
       // A runtime's own ssh (the older shape): its answers run on that host, and the ledger says so.
       const sshHost = "sshHost" in spec ? spec.sshHost : undefined;
       this.byName.set(spec.name, sshHost ? { ...adapter, machine: sshHost } : adapter);
@@ -123,22 +142,20 @@ export class RuntimeRegistry {
       this.models.set(spec.name, { ...TIER_DEFAULTS[spec.kind], ...spec.models });
     }
     for (const [key, list] of Object.entries(config.fallback ?? {})) this.fallback.set(key, [...list]);
-    if (config.default === undefined) this.default = undefined;
+    if (config.default === undefined) this.byDefault = undefined;
     else {
       const def = this.byName.get(config.default);
       if (!def) throw new Error(`default runtime is not configured: ${config.default}`);
-      this.default = def;
+      this.byDefault = def;
     }
   }
 
   /**
-   * One more runtime while ai-space runs, as Settings → Model gateway wrote it to runtimes.yaml: only one
-   * that answers through the built-in model gateway, which needs nothing started at boot. False
-   * when the name is taken. It is not the default; the next probe gives it a status.
+   * One more runtime while ai-space runs, as Settings or the start page wrote it to runtimes.yaml. False when the
+   * name is taken. It is not the default; the next probe gives it a status.
    */
   add(spec: RuntimeSpec): boolean {
     if (this.byName.has(spec.name)) return false;
-    if (!((spec.kind === "claude-code" || spec.kind === "anthropic-api") && spec.gateway === "space")) throw new Error(`only a runtime through the built-in model gateway is added while ai-space runs; restart for ${spec.name}`);
     this.byName.set(spec.name, createAdapter(spec, this.deps));
     this.specs.set(spec.name, spec);
     this.models.set(spec.name, { ...TIER_DEFAULTS[spec.kind], ...spec.models });
@@ -211,6 +228,16 @@ export class RuntimeRegistry {
   /** Hand over what the probes know, so the choices leave out what cannot run (`tierOptions`, `machineTierOptions`). */
   setAvailability(fn: AvailabilityOf): void {
     this.availability = fn;
+  }
+
+  /** Whether it can be asked now, as the probes know it; one not probed yet can. */
+  usable(name: string): boolean {
+    return this.availability === undefined || this.availability("", name).state === "ok";
+  }
+
+  /** The gateway's `provider/model` for a tier, when its `tiers:` name one. */
+  gatewayTier(tier: ModelTier): string | undefined {
+    return this.deps.gateway?.tiers()[tier];
   }
 
   /** A runtime's configuration, as runtimes.yaml (or the environment) gave it. */
@@ -321,7 +348,7 @@ export class RuntimeRegistry {
 
   /** Close every runtime's live chat processes (service shutdown; docs/runtimes.md#live-chat). */
   closeLive(): Promise<void> {
-    const closing = [...this.byName.values(), ...this.machineAdapters.values(), ...this.ofGateway.values()].map((r) => r.closeLive?.());
+    const closing = [...this.byName.values(), ...this.machineAdapters.values(), ...this.ofGateway.values(), ...this.retired].map((r) => r.closeLive?.());
     return Promise.all(closing).then(() => {});
   }
 

@@ -185,6 +185,7 @@ describe("routes", () => {
     const runtimes = new RuntimeRegistry(parseRuntimesYaml(yaml, {}).config);
     const health = new RuntimeHealth({ prober: table(answers) });
     let probes = 0;
+    const added: string[] = [];
     const routes = createInventoryRoutes({
       health,
       runtimes,
@@ -193,11 +194,12 @@ describe("routes", () => {
         probes++;
         await health.discover([{ machine: "" }]);
       },
+      onRuntimeAdded: async (spec) => void added.push(spec.name),
       home,
       token: "op",
       env: {},
     });
-    return { routes, runtimes, probes: () => probes };
+    return { routes, runtimes, added, probes: () => probes };
   };
   const call = (h: { GET?: unknown; POST?: unknown; PUT?: unknown }, method: "GET" | "POST" | "PUT", body?: unknown, token = "op") =>
     (h[method] as (r: Request) => Promise<Response>)(new Request("http://x/", { method, headers: token ? { authorization: `Bearer ${token}`, "content-type": "application/json" } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }));
@@ -212,7 +214,7 @@ describe("routes", () => {
   });
 
   test("add to runtimes.yaml: operator only, a known kind, found here and not configured; the path is this side's own", async () => {
-    const { routes } = await setup({ "|codex": { installed: true, path: "/opt/codex" }, "|dsh": { installed: false } });
+    const { routes, runtimes, added } = await setup({ "|codex": { installed: true, path: "/opt/codex" }, "|dsh": { installed: false } });
     await call(routes["/api/model/status/probe"], "POST");
     const add = routes["/api/model/runtimes"];
     expect((await call(add, "POST", { kind: "codex-cli" }, "wrong")).status).toBe(401);
@@ -222,15 +224,17 @@ describe("routes", () => {
     expect((await call(add, "POST", { kind: "deepseek-harness" })).status).toBe(409); // not found here
     const ok = await call(add, "POST", { kind: "codex-cli", path: "/tmp/evil" });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ ok: true, runtime: "codex", restart: true });
+    expect(await ok.json()).toEqual({ ok: true, runtime: "codex" });
     const text = await Bun.file(join(home, "runtimes.yaml")).text();
     expect(text).toContain('"/opt/codex"');
     expect(text).not.toContain("evil");
     expect(parseRuntimesYaml(text, {}).config.runtimes.map((x) => x.name)).toEqual(["codex", "claude"]);
-    // Until a restart loads it, this space's row says it waits; the button's 409 is not offered again.
+    // It runs at once, beside what there was, and is not offered again.
+    expect(runtimes.list().map((x) => x.name)).toEqual(["claude", "codex"]);
+    expect(added).toEqual(["codex"]);
     const shown = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { machines: { clis: { cli: string; configured: boolean; pending?: string[] }[] }[] };
-    expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).toMatchObject({ configured: false, pending: ["codex"] });
-    expect(shown.machines[0]!.clis.find((c) => c.cli === "claude")).not.toHaveProperty("pending");
+    expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).toMatchObject({ configured: true, runtimes: ["codex"] });
+    expect(shown.machines[0]!.clis.find((c) => c.cli === "codex")).not.toHaveProperty("pending");
   });
 
   test("pending: the file's runtimes of a kind the registry does not run; none once loaded, none without a file", () => {

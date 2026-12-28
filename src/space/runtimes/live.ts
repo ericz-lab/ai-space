@@ -84,6 +84,8 @@ export class LivePool {
   private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number; /** Opened before its first turn, and not taken yet. */ warm?: { model?: string; fresh: boolean } }>();
   /** Every process opened here that has not exited yet, kept or not: what `closeAll` waits for. */
   private readonly exiting = new Set<Promise<unknown>>();
+  /** Nothing new comes here any more: a process ends with the turn it runs. */
+  private retired = false;
 
   /** `fingerprint`: what a turn must match to reuse a process, `liveFingerprint` unless the runtime fixes more at spawn. */
   constructor(private readonly opts: { idleMs?: number; maxIdle?: number; backgroundMs?: number; warmMs?: number; fingerprint?: (turn: ChatTurn) => string; /** The session of a new conversation whose process closed without a turn, for a runtime that stores it at once. */ unused?: (sid: string, turn: ChatTurn) => void } = {}) {}
@@ -170,6 +172,7 @@ export class LivePool {
     const entry = this.procs.get(p);
     if (!entry) return;
     if (!p.alive) return void this.procs.delete(p);
+    if (this.retired && !p.busy && !p.background) return this.drop(p, true);
     entry.idleSince = Date.now();
     this.arm(p, this.opts.idleMs ?? LIVE_IDLE_MS);
     this.cap();
@@ -228,6 +231,12 @@ export class LivePool {
   /** Processes alive now, busy or idle (tests, status). */
   get size(): number {
     return [...this.procs.keys()].filter((p) => p.alive).length;
+  }
+
+  /** Another configuration took this pool's place: close what is idle, and let what runs, background jobs too, finish first. */
+  retire(): void {
+    this.retired = true;
+    for (const p of [...this.procs.keys()]) if (!p.busy && !p.background) this.drop(p, true);
   }
 
   /** Close every process; settles when every process opened here has exited, so nothing of theirs (a working directory) is held after. */

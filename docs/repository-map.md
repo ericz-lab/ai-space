@@ -550,6 +550,7 @@ Model calls for apps and agent tasks:
 - `tasks.ts` (scheduler hook for agent runs)
 - `import.ts` (an app's own history)
 - `preferences.ts` (the space's default model)
+- `unchosen.ts` (what stands in where nobody chose: a runtime that is signed in, and the runtimes.yaml of a workspace without one)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the route that adds a CLI found here to `runtimes.yaml`; the text edits are `src/space/runtimes/edit.ts`)

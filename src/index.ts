@@ -16,13 +16,14 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
+import { RuntimeWorked, adoptFound, appDefault, standIn } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
-import { chatFeatures } from "./space/runtimes/types.ts";
+import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
 import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
@@ -304,8 +305,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
   const consumers = new Consumers({ store: busStore, bus });
   const modelPreferences = new ModelPreferences(store.db, runtimes);
-  const appDefaultModel = () => modelPreferences.read() ?? config.model.defaultModel;
-  const baseDefaultModel = () => modelPreferences.read() ?? config.chatModel;
+  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: config.chatModel });
+  const appDefaultModel = () => modelPreferences.read() ?? plainDefaults().model;
+  const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
   // The status table (docs/model-machines.md#status): limits and successes from the calls, installed and signed in from probes.
   const runtimeHealth = new RuntimeHealth({ prober: probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem()) });
@@ -465,12 +467,22 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         return info ? [{ machine: name, cells: info.cells, serves: info.serves }] : [];
       }),
     });
-  const probeAll = () =>
+  const codexTiers = (specs: RuntimeSpec[]) => refreshCodexTiers(runtimes, specs, (l) => console.log(`[runtimes] ${l}`), undefined, runtimes.machineList().map((m) => m.ssh));
+  const probeOnce = () =>
     Promise.all([
       runtimeHealth.probe(probeTargets(runtimes)),
       // Every agent CLI on each machine, used or not: the Models page's inventory.
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
+  const runtimeWorked = new RuntimeWorked(store.db);
+  const probeAll = async () => {
+    await probeOnce();
+    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes, worked: runtimeWorked });
+    if (!adopted) return;
+    console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
+    void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
+    await probeOnce();
+  };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
@@ -847,7 +859,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1315,6 +1327,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runtimes,
         peers: () => peers.names().map((name) => ({ machine: name, stale: peers.get(name)?.health() !== "ok", inventory: peers.get(name)?.snapshot?.inventory })),
         probe: () => Promise.all([probeAll(), peers.refreshAll()]).then(() => undefined),
+        onRuntimeAdded: async (spec) => {
+          await Promise.all([probeOnce(), codexTiers([spec])]);
+        },
         home: ws.home,
         token: config.apiToken,
         env,
@@ -1361,7 +1376,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         ...("reason" in gatewayBase(config.host, config.port) ? { unavailable: (gatewayBase(config.host, config.port) as { reason: string }).reason } : {}),
         onRuntimeAdded: () => probeRuntimes(),
       })],
-      ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
+      ["owner", createModelPreferenceRoutes(modelPreferences, plainDefaults)],
       // The peers' ledgers whatever `peers` holds now: a connection peer joins it once its catalogue is read, after boot.
       ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, peerLedgers: new PeerLedgers(peers, config.name) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],

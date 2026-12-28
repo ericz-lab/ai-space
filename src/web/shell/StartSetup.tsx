@@ -53,19 +53,20 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
   const words = setupWords(now, there);
   const vars = { name, vendor: now.refused.map((p) => p.vendor).join(", ") };
   const peer = now.machine !== "";
-  const check = () => void ready.recheck().then(() => setAsked(true));
+  const check = (looking: Promise<unknown>) => void looking.then(() => setAsked(true));
   const act = (row: SetupRow, first: boolean) => {
     const { act } = row;
     if (!act) return null;
     const cls = `tk-pill${first ? " ink" : ""}`;
     if (act.kind === "page") return <a className={cls} href={act.href} target="_blank" rel="noreferrer">{t(act.label)}</a>;
-    // A peer's settings are on the peer.
-    if (act.kind === "settings" && peer) return null;
+    // A peer's settings and runtimes are on the peer.
+    if ((act.kind === "settings" || act.kind === "use") && peer) return null;
     const label = act.kind === "command" ? t(act.label, { name: act.name }) : t(act.label);
+    if (act.kind === "use") return <button type="button" className={cls} disabled={ready.checking} onClick={() => check(ready.use(act.runtime))}>{label}</button>;
     if (act.kind === "command") return <button type="button" className={cls} aria-expanded={shown === row.key} onClick={() => setShown(shown === row.key ? null : row.key)}>{label}</button>;
     return <button type="button" className={cls} onClick={() => (act.kind === "others" ? setOthers(true) : act.kind === "settings" && shell.go({ at: "settings", section: act.section }))}>{label}</button>;
   };
-  const says = (row: SetupRow) => (row.act?.kind === "settings" && peer ? t(row.act.section === "gateway" ? "talk.setup.keyThere" : "talk.setup.useThere", vars) : t(row.says));
+  const says = (row: SetupRow) => (peer && row.act?.kind === "settings" ? t("talk.setup.keyThere", vars) : peer && row.act?.kind === "use" ? t("talk.setup.useThere", vars) : t(row.says));
   return (
     <section className="tk-setup" aria-labelledby="tk-setup-title">
       <h1 id="tk-setup-title">{t(words.title, vars)}</h1>
@@ -86,7 +87,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
         ))}
       </ul>
       <p className="tk-setup-foot">
-        <button type="button" className="tk-link" disabled={ready.checking} onClick={check}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
+        <button type="button" className="tk-link" disabled={ready.checking} onClick={() => check(ready.recheck())}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
       {(asked || refused) && !ready.checking && (

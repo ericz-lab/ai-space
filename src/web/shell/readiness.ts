@@ -29,6 +29,8 @@ export type ReadinessNow = {
   read: () => Promise<Readiness | undefined>;
   /** Have the machine look again, then read. */
   recheck: () => Promise<Readiness | undefined>;
+  /** Have this Space run a CLI that is signed in here, by its runtime kind, then read. */
+  use: (kind: string) => Promise<Readiness | undefined>;
 };
 
 export function useReadiness(machine: string | null): ReadinessNow {
@@ -43,14 +45,12 @@ export function useReadiness(machine: string | null): ReadinessNow {
       () => undefined,
     );
   const looked = useRef(0);
-  const recheck = async () => {
+  const look = async (ask: () => Promise<Readiness | undefined>) => {
     looked.current = Date.now();
     setChecking(true);
     setFailed("");
     try {
-      const a = await sendJson<ReadinessAnswer>("POST", "/api/model/readiness", { machine: machine ?? "" });
-      setAnswer(a);
-      return of(a);
+      return await ask();
     } catch (e) {
       setFailed((e as Error).message);
       return undefined;
@@ -58,6 +58,13 @@ export function useReadiness(machine: string | null): ReadinessNow {
       setChecking(false);
     }
   };
+  const recheck = () =>
+    look(async () => {
+      const a = await sendJson<ReadinessAnswer>("POST", "/api/model/readiness", { machine: machine ?? "" });
+      setAnswer(a);
+      return of(a);
+    });
+  const use = (kind: string) => look(() => sendJson("POST", "/api/model/runtimes", { kind }).then(read));
   useEffect(() => void read(), [machine]);
   const unknown = now?.state === "unknown" && !machine;
   useEffect(() => {
@@ -77,7 +84,7 @@ export function useReadiness(machine: string | null): ReadinessNow {
       removeEventListener("focus", back);
     };
   }, [held, machine]);
-  return { space: answer?.name ?? "", now, checking, failed, read, recheck };
+  return { space: answer?.name ?? "", now, checking, failed, read, recheck, use };
 }
 
 /** One way to an answer, as the card lists it. `act`: what its button does; absent, there is nothing to do from here. */
@@ -88,7 +95,7 @@ export type SetupRow = {
   name?: string;
   title?: Key;
   says: Key;
-  act?: { kind: "command"; label: Key; name: string; command: string } | { kind: "page"; label: Key; href: string } | { kind: "settings"; label: Key; section: "gateway" | "models" } | { kind: "others"; label: Key };
+  act?: { kind: "command"; label: Key; name: string; command: string } | { kind: "page"; label: Key; href: string } | { kind: "settings"; label: Key; section: "gateway" } | { kind: "use"; label: Key; runtime: string } | { kind: "others"; label: Key };
 };
 
 /** The agent CLIs whose account a person is likely to have, the likelier first, and the others by the name they go by. */
@@ -106,8 +113,8 @@ function cliRow(c: ReadinessCli): SetupRow[] {
   if (!known) return [];
   const { mark, name } = known;
   // Not known: a CLI may answer with a key or an address of its own (runtimes/own-access.ts).
-  if (c.installed && c.signedIn === undefined) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unusedOwn", act: { kind: "settings", label: "talk.setup.use", section: "models" } }];
-  if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "settings", label: "talk.setup.use", section: "models" } }];
+  if (c.installed && c.signedIn === undefined) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unusedOwn", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
+  if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
   if (c.installed && !known.login) return [{ key: c.cli, mark, name, says: "talk.setup.ownSignIn" }];
   if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login } }];
   return known.title && known.uses && known.page ? [{ key: c.cli, mark, title: known.title, says: known.uses, act: { kind: "page", label: "talk.setup.install", href: known.page } }] : [];

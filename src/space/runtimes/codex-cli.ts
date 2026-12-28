@@ -131,6 +131,7 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     },
     warm: (turn) => void (turn.allowedTools?.length || live.warm(turn, () => new CodexLive(bin, turn))),
     closeLive: () => live.closeAll(),
+    retireLive: () => live.retire(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
     // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
     interactiveCli: (s) => ({

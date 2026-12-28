@@ -31,8 +31,8 @@ export class ModelPreferences {
 }
 
 /** Like other panel preferences, these routes use the panel's access boundary. */
-export function createModelPreferenceRoutes(preferences: ModelPreferences, defaults: { model: string; base: string }) {
-  const view = () => ({ ok: true, defaultModel: preferences.read() ?? null, appDefault: preferences.read() ?? defaults.model, baseDefault: preferences.read() ?? defaults.base, options: preferences.options() });
+export function createModelPreferenceRoutes(preferences: ModelPreferences, defaults: () => { model: string; base: string }) {
+  const view = () => ({ ok: true, defaultModel: preferences.read() ?? null, appDefault: preferences.read() ?? defaults().model, baseDefault: preferences.read() ?? defaults().base, options: preferences.options() });
   return {
     "/api/model/preferences": {
       GET: () => Response.json(view(), { headers: { "cache-control": "no-store" } }),

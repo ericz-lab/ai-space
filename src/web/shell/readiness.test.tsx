@@ -20,11 +20,11 @@ const keys = (x: Readiness, others = false) => setupRows(x, others).map((row) =>
 test("accounts first, what is installed before what is not, the key always in sight", () => {
   expect(keys(r("none", [CLAUDE, CODEX, AGY]))).toEqual(["claude:page", "codex:page", "key:settings"]);
   expect(keys(r("signed-out", [CLAUDE, { ...CODEX, ...OUT }]))).toEqual(["codex:command", "claude:page", "key:settings"]);
-  expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:settings", "claude:command", "key:settings"]);
+  expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:use", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
   expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:page", "codex:page", "dsh:none", "key:settings"]);
   // Whether it is signed in cannot be told: it is offered as it is, not sent to sign in.
-  expect(keys(r("signed-out", [{ ...CLAUDE, installed: true }, { ...CODEX, ...OUT }]))).toEqual(["claude:settings", "codex:command", "key:settings"]);
+  expect(keys(r("signed-out", [{ ...CLAUDE, installed: true }, { ...CODEX, ...OUT }]))).toEqual(["claude:use", "codex:command", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
   expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:page", "codex:page", "key:settings"]);
 });
@@ -46,7 +46,7 @@ test("another computer is named, whatever it lacks; a refused key is the vendor'
 });
 
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents: [], conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
-const ready: ReadinessNow = { space: "study", now: undefined, checking: false, failed: "", read: async () => undefined, recheck: async () => undefined };
+const ready: ReadinessNow = { space: "study", now: undefined, checking: false, failed: "", read: async () => undefined, recheck: async () => undefined, use: async () => undefined };
 const card = (now: Readiness, over: { there?: boolean; name?: string; open?: boolean; refused?: boolean; anyway?: boolean } = {}) =>
   renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(ShellContext.Provider, { value: shell }, h(StartSetup, { now, ready, there: false, name: "study", open: true, onOpen: noop, refused: false, anyway: false, onAnyway: noop, heading: "想做什么？", ...over }) as ReactElement)));
 const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -111,6 +111,9 @@ test("a new conversation begins with the pick while it can answer, else the defa
   expect(modelToStart(undefined, "codex/basic")).toBe("codex/basic");
   const out = { ...agent, modelOptions: [m("claude/basic", "signed-out"), m("claude/intermediate", "signed-out"), m("codex/basic"), m("codex/intermediate")] };
   expect(modelToStart(out, "claude/basic")).toBe("codex/intermediate");
+  // What stands in where nobody chose is what the page hands over, as Start.tsx does; one that is gone too gives way.
+  expect(modelToStart(out, "codex/basic")).toBe("codex/basic");
+  expect(modelToStart(out, "gone/basic")).toBe("codex/intermediate");
   expect(modelToStart({ modelOptions: [m("codex/basic"), m("codex/intermediate")] }, null)).toBe("codex/intermediate");
   expect(modelToStart({ defaultModel: "claude/basic", modelOptions: [m("claude/basic", "signed-out")] }, null)).toBeNull();
 });

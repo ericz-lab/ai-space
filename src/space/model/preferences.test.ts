@@ -16,7 +16,7 @@ const runtimes = () => new RuntimeRegistry({ default: "claude", runtimes: [
 test("preferences persist, validate eight tiers, and reset to environment defaults", async () => {
   const db = new Database(":memory:");
   const prefs = new ModelPreferences(db, runtimes());
-  const routes = createModelPreferenceRoutes(prefs, { model: "haiku", base: "sonnet" });
+  const routes = createModelPreferenceRoutes(prefs, () => ({ model: "haiku", base: "sonnet" }));
   const endpoint = routes["/api/model/preferences"];
   const put = (body: unknown) => endpoint.PUT(new Request("http://localhost/api/model/preferences", { method: "PUT", body: JSON.stringify(body) }));
   try {
