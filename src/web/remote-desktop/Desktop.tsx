@@ -4,6 +4,7 @@ import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 import { type DeskStatus, type Machine, type Prefs, type Quality, RECONNECT_DELAYS_MS, type SourceRef, isMacViewer, loadPrefs, machineState, mergeRecent, offersMetaAsCtrl, reconnects, savePrefs, sessionBody, sourceReasonKey } from "./desktop-rules.ts";
 import { DesktopHome, DesktopSession, type MachineView, type Overlay } from "./DesktopViews.tsx";
 import { useLang } from "../i18n.ts";
+import { offlineLast } from "../offline-last.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { browserStorage } from "../storage.ts";
 import { Window } from "../Window.tsx";
@@ -118,7 +119,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
     return () => document.removeEventListener("fullscreenchange", on);
   }, []);
 
-  const machines = status?.machines ?? [];
+  const machines = offlineLast(status?.machines ?? [], (m) => m.health === "ok");
   const statusOf = (m: Machine): DeskStatus | undefined => (m.peer ? (peers[m.name] ?? undefined) : (status ?? undefined));
   const views: MachineView[] = machines.map((m) => ({ machine: m, status: statusOf(m), state: machineState(m, statusOf(m)) }));
   const viewOf = (name: string) => views.find((v) => v.machine.name === name);

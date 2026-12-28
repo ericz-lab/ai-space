@@ -288,6 +288,8 @@ class Page {
 
   async init() {
     await Promise.all([this.send("Page.enable"), this.send("Runtime.enable"), this.send("Log.enable"), this.send("Network.enable"), this.send("DOM.enable")]);
+    // Windows of cases that run side by side cover each other: without this all but one are hidden pages that draw nothing.
+    if (!this.host) await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.viewport("1440");
   }
 
@@ -296,6 +298,12 @@ class Page {
     const vp = parseViewport(spec, spec === "375");
     await this.send("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: vp.scale, mobile: vp.mobile });
     await this.send("Emulation.setTouchEmulationEnabled", { enabled: vp.mobile, ...(vp.mobile ? { maxTouchPoints: 5 } : {}) });
+  }
+
+  /** The insets a phone's status bar and home indicator give a page: what env(safe-area-inset-*) reads. */
+  async safeArea({ top = 0, bottom = 0 }: { top?: number; bottom?: number }) {
+    if (this.host) return;
+    await this.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, topMax: top, bottom, bottomMax: bottom, left: 0, leftMax: 0, right: 0, rightMax: 0 } });
   }
 
   async eval<T = unknown>(expression: string): Promise<T> {
@@ -478,6 +486,7 @@ async function runStep(page: Page, s: Step, timeout: number, out: string, id: st
   if ("press" in s) return page.press(s.press);
   if ("select" in s) return page.select(s.select.in, s.select.option, timeout);
   if ("viewport" in s) return page.viewport(String(s.viewport));
+  if ("safeArea" in s) return page.safeArea(s.safeArea);
   if ("shot" in s) return page.screenshot(join(out, `${id}-${s.shot}.png`));
   if ("see" in s) return void (await page.one(s.see, timeout));
   if ("gone" in s) return void (await poll(`${s.gone} to be hidden or gone`, async () => (await page.find(s.gone)).every((f) => !f.visible)));

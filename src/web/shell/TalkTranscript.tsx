@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type DelegationView, parseResultHeader } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type AgentInfo, type AppInfo, getJson, peerApi } from "../api.ts";
@@ -22,9 +22,10 @@ import { Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
 import ShowCard from "./ShowCard.tsx";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
+import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type LaidTurn, cleanFor, deniedTools, layTurns, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
+import { type Block, type LaidTurn, cleanFor, deniedTools, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -42,38 +43,50 @@ const COUNT_KEY: Record<keyof TurnCounts, [Key, Key]> = {
   tools: ["talk.tools1", "talk.tools"],
 };
 
-/** "Read 3 files, ran a command, 48s": what a turn did, in words. */
-export function useWorkWords(laid: LaidTurn): string {
+type Work = Extract<Block, { kind: "work" }>;
+
+/** "Read 3 files, ran a command, 48s": what a part of a turn did, in words; how the turn went stands on its last one. */
+function useWorkWords(turn: DevTurn, { steps: work, last, sent }: Work): string {
   const { t, lang } = useLang();
-  const { turn, work } = laid;
   const refused = refusedCalls(work);
   const counts = turnCounts(work.filter((s) => !refused.some((r) => r === s)));
   const did = COUNT_ORDER.filter((k) => counts[k] > 0).map((k) => t(COUNT_KEY[k][counts[k] === 1 ? 0 : 1], { n: counts[k] }));
   // Nothing but helpers sent out: say that, not that it thought.
-  const sent = laid.blocks.filter((b) => b.kind === "child").length;
   if (!did.length && sent) did.push(t(COUNT_KEY.agents[sent === 1 ? 0 : 1], { n: sent }));
   if (refused.length) did.push(t(refused.length === 1 ? "talk.refused1" : "talk.refused", { n: refused.length }));
-  const ms = turnDuration(turn);
-  const head = turn.end === "interrupted" ? [t("talk.stopped")] : turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];
+  const ms = last ? turnDuration(turn) : undefined;
+  const head = last && turn.end === "interrupted" ? [t("talk.stopped")] : last && turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];
   const words = [...head, ...did, ...(ms !== undefined && ms >= 1000 ? [fmtDuration(ms, lang)] : [])].join(t("talk.sep"));
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function WorkLine({ laid, onAnswer, link }: { laid: LaidTurn; onAnswer?: Answer; link: Live["link"] }) {
+/** This long after its last word, an agent that has not ended is working on something. */
+const QUIET_MS = 2_000;
+
+function WorkLine({ turn, line, waits, onAnswer, link }: { turn: DevTurn; line: Work; /** The agent waits for an answer. */ waits: boolean; onAnswer?: Answer; link: Live["link"] }) {
   const { t, lang } = useLang();
-  const { turn, work } = laid;
-  const running = turn.end === "running";
+  const work = line.steps;
+  const running = line.last && turn.end === "running";
   const [open, setOpen] = useState(false);
   const keep = useKeepPlace<HTMLButtonElement>(open);
   const now = useNow(running);
   // While it asks, the question says what is going on; the line is only the way to what was done before.
-  const waits = laid.blocks.some((b) => b.kind === "ask");
-  const words = useWorkWords(waits ? { ...laid, work: work.filter((s) => s.kind !== "tool" || s.state !== "running") } : laid);
-  if (waits ? !work.some((s) => s.kind !== "tool" || s.state !== "running") : !running && !work.length && turn.end === "done") return null;
+  // Words being written stand where the line was, so an answer without work does not lose it at its end. When nothing follows them the line comes back: the agent is at something.
+  const said = turn.steps.at(-1);
+  const saying = running && !work.length && said?.kind === "text" ? said.text.length : 0;
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    if (!saying) return;
+    const timer = setTimeout(() => setQuiet(true), QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [saying]);
+  const words = useWorkWords(turn, waits ? { ...line, steps: work.filter((s) => s.kind !== "tool" || s.state !== "running") } : line);
+  if (waits && !work.some((s) => s.kind !== "tool" || s.state !== "running")) return null;
+  if (saying && !quiet && !turn.compacting) return null;
   const time = running && turn.startedAt !== undefined && now - turn.startedAt >= 1000 ? fmtDuration(now - turn.startedAt, lang) : "";
-  const doing = link === "retrying" ? t("talk.retrying") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
+  const doing = link === "retrying" ? t("talk.retrying") : turn.compacting ? t("develop.t.compacting") : stepAbout(work.findLast((s) => s.kind === "tool" && s.state === "running")) || t("talk.working");
   return (
-    <div className={`tk-work ${turn.end}`}>
+    <div className={`tk-work ${line.last ? turn.end : "done"}`}>
       <button type="button" ref={keep.ref} className="tk-workline" disabled={!work.length} aria-expanded={work.length ? open : undefined} onClick={() => (keep.mark(), setOpen(!open))}>
         {running && !waits && <StateMark state="working" />}
         <span>{running && !waits ? doing : words}</span>
@@ -83,6 +96,26 @@ function WorkLine({ laid, onAnswer, link }: { laid: LaidTurn; onAnswer?: Answer;
       {open && <div className="tk-steps"><StepList steps={work} onAnswer={onAnswer} /></div>}
     </div>
   );
+}
+
+/** The height the words of a running turn keep at most, in px: five lines. */
+const HELD = 120;
+/**
+ * What a part of a turn says. While it runs its next words take the place of the last ones, and begin
+ * as one line where several stood: the place keeps its height until the turn ends, so the end of the
+ * conversation does not go up and down with every step.
+ */
+function Say({ text, live, running }: { text: string; live: boolean; running: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const held = useRef(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const words = el?.firstElementChild;
+    if (!el || !(words instanceof HTMLElement)) return;
+    held.current = running ? Math.max(held.current, Math.min(words.offsetHeight, HELD)) : 0;
+    el.style.minHeight = `${held.current}px`;
+  }, [text, running]);
+  return <div className="tk-say" ref={box}><Markdown text={text} live={live} /></div>;
 }
 
 type TurnProps = {
@@ -113,31 +146,36 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
   const said = personText(turn);
   const reply = blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
   const files = running ? [] : turnChanges(turn);
+  const waits = blocks.some((b) => b.kind === "ask");
+  // The words the next ones will take the place of; those above a message are settled.
+  const newest = blocks.findLast((b) => b.kind === "text" || b.kind === "added");
+  const content: ReactNode[] = blocks.map((b) => {
+    switch (b.kind) {
+      case "work":
+        return <WorkLine key={b.id} turn={turn} line={b} waits={b.last && waits} onAnswer={onAnswer} link={link} />;
+      case "text":
+        return <Say key={b.id} text={b.text} live={b.live} running={running && b === newest} />;
+      case "show":
+        return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} machine={view.machine} /></div>;
+      case "child": {
+        // Known by its number alone (a peer's, one that is gone): its conversation stands under the turn it began in, if there is one.
+        const of = b.view ?? delegations.get(b.delegation);
+        return of && <Child key={b.id} parent={view} delegation={of} />;
+      }
+      case "ask":
+        return onAnswer ? <div key={b.id} className="tk-alone"><Ask step={b.step} onAnswer={onAnswer} /></div> : null;
+      case "added":
+        return parseResultHeader(b.text) ? <Result key={b.id} text={b.text} /> : <PersonMessage key={b.id} text={b.text} />;
+      case "compact":
+        return <CompactDivider key={b.id} step={b.step} />;
+    }
+  });
   const denied = last && onAllow ? deniedTools(turn) : [];
   return (
     <div className={`tk-turn${last ? " last" : ""}`} data-turn={turn.id}>
       {said !== null && (parseResultHeader(said) ? <Result text={said} /> : <PersonMessage text={said} images={turn.images} extra={onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null} />)}
       <div className="tk-answer">
-        <WorkLine laid={laid} onAnswer={onAnswer} link={link} />
-        {blocks.map((b) => {
-          switch (b.kind) {
-            case "text":
-              return <Markdown key={b.id} text={b.text} live={b.live} />;
-            case "show":
-              return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} machine={view.machine} /></div>;
-            case "child": {
-              // Known by its number alone (a peer's, one that is gone): its conversation stands under the turn it began in, if there is one.
-              const of = b.view ?? delegations.get(b.delegation);
-              return of && <Child key={b.id} parent={view} delegation={of} />;
-            }
-            case "ask":
-              return onAnswer ? <div key={b.id} className="tk-alone"><Ask step={b.step} onAnswer={onAnswer} /></div> : null;
-            case "added":
-              return parseResultHeader(b.text) ? <Result key={b.id} text={b.text} /> : <PersonMessage key={b.id} text={b.text} />;
-            case "compact":
-              return <CompactDivider key={b.id} step={b.step} />;
-          }
-        })}
+        {content}
         {kids.map((c) => <Child key={c.id} parent={view} conversation={c} />)}
         {turn.cards?.length ? <ChatCards cards={turn.cards} apiBase={peerApi(view.machine)} agent={view.agent} app={agent ? cardApp(agent, apps, lang) : undefined} actionable={last && !running} /> : null}
         {offers.map((a) => <AppOffer key={a.id} app={a} />)}
@@ -154,10 +192,11 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             <button type="button" className="tk-pill" onClick={() => onAllow!(denied)}>{t("talk.allowRetry")}</button>
           </p>
         )}
-        {!running && reply && (
+        {/* Its place is kept while the turn runs: at the end the words stay where they are. */}
+        {(running || reply) && (
           <div className="tk-after">
-            <CopyButton text={reply} label={t("develop.t.copy")} />
-            <TurnFooter turn={turn} />
+            {!running && <CopyButton text={reply} label={t("develop.t.copy")} />}
+            {!running && <TurnFooter turn={turn} />}
           </div>
         )}
       </div>
@@ -179,42 +218,6 @@ function useDelegations(ids: number[], local: boolean): { known: ReadonlyMap<num
     }
   }, [ids.join(","), local]);
   return { known, all: !local || ids.every((id) => known.has(id) || missing.has(id)) };
-}
-
-/** Stay at the newest content while the person is there; scrolled up, nothing moves and a button leads back. */
-function useFollow(key: string) {
-  const box = useRef<HTMLDivElement>(null);
-  const col = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    near.current = true;
-    setAway(false);
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [key]);
-  useEffect(() => {
-    const el = box.current;
-    if (!el || !col.current) return;
-    const onScroll = () => {
-      near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      setAway(!near.current);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const grown = new ResizeObserver(() => {
-      if (near.current) el.scrollTop = el.scrollHeight;
-    });
-    grown.observe(col.current);
-    grown.observe(el);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      grown.disconnect();
-    };
-  }, []);
-  const toEnd = (smooth = true) => {
-    near.current = true;
-    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: smooth ? scrollBehavior() : "instant" });
-  };
-  return { box, col, away, toEnd };
 }
 
 const NONE: ConversationView[] = [];
@@ -240,7 +243,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, toEnd } = useFollow(view.id);
+  const { box, col, away, toEnd, leave } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;
@@ -261,21 +264,23 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   }), [cwd, code, reach.base, reach.sid]);
   const clean = useMemo(() => cleanFor(view.agent), [view.agent]);
   const all = useMemo(() => [...(history ?? []), ...(live ? [live] : [])], [history, live]);
-  const past = useMemo(() => layTurns(history ?? [], clean), [history, clean]);
+  const historyRows = useMemo(() => layTurns(history ?? [], clean), [history, clean]);
   // The running turn is laid apart, so a word that comes leaves the turns above as they are.
-  const now = useMemo(() => (live ? layTurns([live], clean)[0]! : null), [live, clean]);
+  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean)] : historyRows), [historyRows, live, clean]);
+  const past = live ? rows.slice(0, -1) : rows;
+  const now = live ? rows.at(-1)! : null;
   const shownNow = new Set(now?.blocks.flatMap((b) => (b.kind === "show" ? [b.id] : [])));
   const laid = shownNow.size ? past.map((l) => (l.blocks.some((b) => shownNow.has(b.id)) ? { ...l, blocks: l.blocks.filter((b) => !shownNow.has(b.id)) } : l)) : past;
-  const unread = [...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" && !b.view ? [b.delegation] : [])));
+  const unread = rows.flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" && !b.view ? [b.delegation] : [])));
   const delegations = useDelegations(unread, !view.machine);
   const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived);
-  const named = new Set([...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => {
+  const named = new Set(rows.flatMap((l) => l.blocks.flatMap((b) => {
     const to = b.kind === "child" ? (b.view ?? delegations.known.get(b.delegation))?.to : undefined;
     return [to?.session, to?.runId].flatMap((x) => x ?? []);
   })));
   const placed = delegations.all && born.length ? placeChildren(born, named, all) : new Map<string, ConversationView[]>();
   // An app is offered under the newest turn that touched it, unless a card of the conversation shows it already.
-  const carded = new Set([...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => (b.kind === "show" && b.show.kind === "app" ? [b.show.id] : []))));
+  const carded = new Set(rows.flatMap((l) => l.blocks.flatMap((b) => (b.kind === "show" && b.show.kind === "app" ? [b.show.id] : []))));
   const offers = new Map<string, AppInfo[]>();
   const offered = new Set<string>();
   for (const x of all.toReversed()) {
@@ -294,12 +299,10 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     changes: () => code !== null && openTab.current({ kind: "changes", session: code }),
   }), [code]);
   useEffect(() => {
-    if (sent) toEnd();
-  }, [sent]);
-  useEffect(() => {
     if (!reveal || !history) return;
     const el = [...(col.current?.querySelectorAll<HTMLElement>("[data-turn]") ?? [])].find((x) => x.dataset.turn === reveal);
     if (el) {
+      leave();
       el.scrollIntoView({ block: "start", behavior: scrollBehavior() });
       el.classList.add("tk-hit");
       setTimeout(() => el.classList.remove("tk-hit"), 2000);
@@ -318,14 +321,13 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
           <div className="tk-col" ref={col}>
             {history === null && <Loading />}
             {talk.error && !all.length && !talk.running && <p className="tk-note" role="alert">{t("talk.noHistory", { error: talk.error })}</p>}
-            {laid.map((l, i) => (
+            {[...laid, ...(now ? [now] : [])].map((l, i, shown) => (
               <div key={l.turn.id} className="tk-row">
-                {markers.get(l.turn.id)?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === l.turn.uuid} />)}
-                {row(l, !live && i === laid.length - 1)}
+                {(markers.get(l.turn.id) ?? (l === now ? markers.get("end") : undefined))?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === l.turn.uuid} />)}
+                {row(l, i === shown.length - 1)}
               </div>
             ))}
-            {markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
-            {now && row(now, true)}
+            {!now && markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
             {after}
           </div>
         </div>

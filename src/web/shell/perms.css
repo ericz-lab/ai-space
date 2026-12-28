@@ -49,7 +49,7 @@
 .pm-adding { margin-top: 16px; }
 .pm-find { display: flex; align-items: center; gap: 8px; }
 .pm-find .lib-search { flex: 1; min-width: 0; margin: 0; }
-.pm-choices { max-height: 320px; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.pm-choices { max-height: 320px; margin: 8px 0 0; padding: 0; overflow: hidden auto; list-style: none; }
 .pm-choice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pm-choice:hover { background: var(--fill-hover); }
 .pm-choice:focus-visible { outline-offset: -2px; }

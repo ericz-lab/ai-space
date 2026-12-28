@@ -45,6 +45,7 @@ const view: Decoder<ConversationView> = object({
   archived: boolean,
   from: optional(object({ app: string, ref: string, title: string })),
   parentId: nullable(string),
+  childKeys: optional(array(string)),
   createdAt: number,
   lastActiveAt: number,
 });
@@ -167,7 +168,7 @@ export class PeerConversations {
     }
   }
 
-  private spaceOf(name: string): string | undefined {
+  spaceOf(name: string): string | undefined {
     const c = this.hub.get(name);
     return c?.config.spaceId ?? c?.snapshot?.id;
   }
