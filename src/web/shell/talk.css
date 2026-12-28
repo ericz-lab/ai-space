@@ -314,6 +314,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   &.tk .tk-pill { height: 40px; }
 }
 @media (pointer: coarse) {
+  /* Safari on a phone zooms into a field whose letters are under 16px, and the page stays shifted. */
+  .tk .orders-composer textarea { font-size: max(15px, 16px / var(--sh-zoom)); }
   .tk .tk-menu-row { min-height: 44px; }
   .tk .tk-begin button, .tk-place .tk-quiet { height: 44px; }
   .tk .tk-menu-find input { height: 44px; font-size: 16px; }
