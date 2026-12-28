@@ -17,6 +17,7 @@ import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
 import { type Mark, PIN_ROWS, RAIL_ROWS, type RailRow, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
+import { useKnown } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
@@ -400,6 +401,8 @@ function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renam
     was.current = renaming;
   }, [renaming]);
   const indent = indentOf(depth);
+  // It waits for the person: a page that is gone left it, and nothing sends it by itself.
+  const k = useKnown(c.id), unsent = !!k.held || k.going.some((g) => g.kept);
   if (renaming) return (
       <li className="sh-row" style={indent}>
         <RenameBox title={talkTitle(c)} onDone={onRename} />
@@ -411,7 +414,7 @@ function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renam
         {depth > 0 && <span className="sh-branch" aria-hidden="true" />}
         <span className="sh-label">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}
-        <StateMark mark={mark} />
+        {unsent ? <span className="sh-mark needs-you" role="img" aria-label={t("talk.kept.mark")} title={t("talk.kept.mark")} /> : <StateMark mark={mark} />}
       </a>
       <MoreButton name={title} onMenu={onMenu} />
     </li>

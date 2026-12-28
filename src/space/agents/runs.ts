@@ -191,6 +191,8 @@ type Live = {
   asking: Map<string, string>;
   /** Of those, the ones ai-space asks itself (`askPerson`): the runtime knows nothing of them. */
   own: Map<string, { always?: () => void; settle: (decision: ApprovalDecision) => void }>;
+  /** What each request was answered with, so an answer that is sent again (its first one's receipt was lost) is no refusal. */
+  answered: Map<string, string>;
   ended: Promise<void>;
   resolveEnded: () => void;
 };
@@ -458,10 +460,23 @@ export class RunRegistry {
     own.settle(decision === "allow" ? "allow" : "deny");
   }
 
-  /** Answer an approval or a question the running turn is waiting on; false when the run or the request is not open, or does not offer the scope. */
+  /**
+   * Answer an approval or a question the running turn is waiting on; false when the run or the request is not open, or
+   * does not offer the scope. The same answer again is true and changes nothing, also when the turn is over by then.
+   */
   respond(id: string, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     const r = this.live.get(id);
-    if (!r || r.info.status !== "running" || r.ending) return false;
+    if (!r) return false;
+    const said = JSON.stringify([decision, answers ?? null, scope ?? null]);
+    const before = r.answered.get(requestId);
+    if (before !== undefined) return before === said;
+    const took = this.take(r, requestId, decision, answers, scope);
+    if (took) r.answered.set(requestId, said);
+    return took;
+  }
+
+  private take(r: Live, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
+    if (r.info.status !== "running" || r.ending) return false;
     const own = r.own.get(requestId);
     if (own) {
       if (scope && (scope !== "always" || !own.always)) return false;
@@ -504,7 +519,7 @@ export class RunRegistry {
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, aside, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
+    const run: Live = { info, aside, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), answered: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
     if (!aside) this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")

@@ -19,6 +19,7 @@ import DevelopSidebar, { NewSession, NewSessionStart } from "./DevelopSidebar.ts
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
 import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { atRisk } from "../leaving.ts";
+import { AnswerLost } from "../send-once.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
@@ -313,17 +314,13 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     try {
       if (running && commandOf(turn.message)) setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
       else if (running && session.runId) {
-        try {
-          await steerTurn(session.runId, turn);
-        } catch {
-          // The turn cannot take words now (it is ending): they go after it.
-          setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
-        }
+        // The turn cannot take words now (it is ending): they go after it.
+        if (await steerTurn(session.runId, turn)) setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
       } else await startTurn(session, turn);
       await reload();
       return null;
     } catch (e) {
-      return (e as Error).message;
+      return e instanceof AnswerLost ? t("chat.mayHave") : (e as Error).message;
     }
   };
   // A question beside the session (docs/develop.md#side-questions), one at a time.
@@ -560,7 +557,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
       {palette && projects && <DevelopPalette sessions={sessions} projects={projects} start={start} onClose={() => setPalette(false)} onOpen={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))} onNew={(p) => newSession(p)} />}
       {help && <ShortcutSheet rows={KEYS} note={null} onClose={() => setHelp(false)} />}
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), newSession(p), void reload())} />}
-      {making && <NewSession key={`${making.id}:${makingWhere ?? ""}`} where={makingWhere} project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} standIn={developer?.standIn} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), pickStart(s.projectId), openSession(s.id), void reload())} />}
+      {making && <NewSession key={`${making.id}:${makingWhere ?? ""}`} where={makingWhere} project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} standIn={developer?.standIn} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(id) => (setMaking(null), pickStart(making.id), openSession(id), void reload())} />}
       <StatusAnnouncer sessions={projects ? sessions : null} openId={openId} />
       {confirm.dialog}
       {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}

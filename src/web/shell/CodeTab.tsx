@@ -11,6 +11,7 @@ import { useLang } from "../i18n.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
+import { refusal } from "./ModelPill.tsx";
 import type { PaneTab } from "./route.ts";
 import { fileAsked, onFileAsk, started } from "./talk-state.ts";
 
@@ -47,7 +48,10 @@ export default function CodeTab({ tab }: { tab: CodePane }) {
     if (!session) return null;
     try {
       const turn = { message: text, images: [] };
-      if (isRunning(session) && session.runId) await steerTurn(session.runId, turn);
+      if (isRunning(session) && session.runId) {
+        const refused = await steerTurn(session.runId, turn);
+        if (refused) return refused;
+      }
       else {
         const run = await startTurn(session, turn);
         if (row) started(row.id, run, row.runId);
@@ -55,7 +59,7 @@ export default function CodeTab({ tab }: { tab: CodePane }) {
       shell.reload();
       return null;
     } catch (e) {
-      return (e as Error).message;
+      return refusal((e as Error).message, t);
     }
   };
   if (!session) return <div className="tk-code">{error ? <EmptyState title={t("talk.noSession", { error })} small /> : <Loading />}</div>;

@@ -409,12 +409,15 @@ describe("live turns over HTTP", () => {
         answers = (async () => [
           (await post(`/runs/${id}/approvals/${rid}`, { decision: "maybe" })).status,
           (await post(`/runs/${id}/approvals/${rid}`, { decision: "allow" })).status,
+          // The same again (its receipt was lost) is no refusal; another answer is.
+          (await post(`/runs/${id}/approvals/${rid}`, { decision: "allow" })).status,
           (await post(`/runs/${id}/approvals/${rid}`, { decision: "deny" })).status,
         ])();
       }
       return false;
     });
-    expect(await answers).toEqual([400, 200, 409]);
+    expect(await answers).toEqual([400, 200, 200, 409]);
+    expect(frames.filter(([, d]) => d.type === "approval_resolved")).toHaveLength(1);
     expect(frames.map(([, d]) => d.type)).toEqual(expect.arrayContaining(["approval_request", "approval_resolved", "result", "done"]));
     expect(frames.find(([, d]) => d.type === "approval_resolved")![1]).toMatchObject({ decision: "allow" });
     expect(liveRuns.get(id)!.status).toBe("done");

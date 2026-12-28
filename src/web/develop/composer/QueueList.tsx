@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
 import type { Turn } from "../develop-api.ts";
 import { commandOf, editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
@@ -10,7 +10,7 @@ import { useLang } from "../../i18n.ts";
  * up and down, edit in place, and remove. The list belongs to the page (`Develop.tsx`), which
  * sends it when the turn ends; this only shows and changes it.
  */
-export default function QueueList({ queue, onChange, onSendNow, running }: { queue: Turn[]; onChange: (q: Turn[]) => void; onSendNow: (turn: Turn, index: number) => void; running: boolean }) {
+export default function QueueList({ queue, onChange, onSendNow, running, title }: { /** In place of "sent when the turn ends", where it is not. */ title?: ReactNode; queue: Turn[]; onChange: (q: Turn[]) => void; onSendNow: (turn: Turn, index: number) => void; running: boolean }) {
   const { t } = useLang();
   const [editing, setEditing] = useState<{ i: number; text: string } | null>(null);
   if (!queue.length) return null;
@@ -22,7 +22,7 @@ export default function QueueList({ queue, onChange, onSendNow, running }: { que
   return (
     <section className="develop-queue" aria-label={t("develop.queue.title")}>
       <h2 className="develop-queue-title">
-        <Glyph name="queue" size={12} /> {t("develop.queue.title")}
+        <Glyph name="queue" size={12} /> {title ?? t("develop.queue.title")}
       </h2>
       <ol>
         {queue.map((q, i) => (

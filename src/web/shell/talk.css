@@ -123,6 +123,13 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* Copy and what becomes of the message are one row under it, always there. */
 .tk .tk-waiting .develop-msg-wrap.person .develop-actions { position: static; align-items: center; gap: 8px; min-height: 24px; opacity: 1; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+/* A message without an answer: what is known of it, and under that what the person can do. */
+.tk .tk-way .develop-msg-wrap.person .develop-actions { flex-direction: row-reverse; justify-content: flex-start; align-items: flex-start; }
+.tk-way .develop-copy { display: none; }
+.tk-way small { flex-wrap: wrap; justify-content: flex-end; line-height: 1.5; text-align: right; }
+.tk-way-acts .tk-quiet { color: var(--text); }
+.tk-start-col > .tk-way { box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 12px; padding: 0 16px; }
+.tk-way-acts { display: flex; flex: none; gap: 4px; margin-right: -8px; white-space: nowrap; }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 
 /* Something the person decides; a child; an app to open. */

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
@@ -394,6 +394,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
   const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)), sourceOf: (runtime, model) => runSource({ runtimes, signedIn: (name) => runtimeHealth.get("", name)?.signedIn }, runtime, model) });
+  const sentMessages = new SentMessages(store.db);
   /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
   const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
     // A refused sign-in: what the probe said an hour ago may not hold.
@@ -880,7 +881,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, sent: sentMessages, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1242,7 +1243,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return route(new Request(req, { headers }));
   };
   // The hub's forwarding to its peers' agents and apps (docs/peers.md), here because the assistant reaches its agent on a peer through it.
-  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
+  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, sent: sentMessages, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
   // The assistant on every app's own origin (docs/assistant.md#routes): bound to the manifest's agent and permission, through the router or the package gateway.
   const assistantChoiceSources = { choices: new AssistantChoices(store.db), name: config.name, local: (app: string, agent: string) => agents.localChoices(app, agent), peers };
   // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
@@ -1290,7 +1291,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
-  const developRoutes = createDevelopRoutes({ service: develop, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+  const developRoutes = createDevelopRoutes({ service: develop, sent: sentMessages, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
     // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
     search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind });
 

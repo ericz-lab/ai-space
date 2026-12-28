@@ -3,18 +3,22 @@ import { type ConversationView, ownWords } from "../../space/conversations/types
 import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
-import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
+import { DEVELOPER, type Permission, type ProjectView, type Turn } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
+import type { Send } from "../send-once.ts";
 import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
-import { modelToStart } from "./ModelPill.tsx";
+import { modelToStart, refusal } from "./ModelPill.tsx";
+import { StartSession } from "./start-session.ts";
+import { type Began, rowOf, startKey } from "./kept.ts";
+import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
@@ -25,7 +29,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, type Going, conversationId, deliver, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -185,41 +189,63 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
 
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
-  const made = useRef<{ at: string; session: number } | null>(null);
+  const [session] = useState(() => new StartSession());
   /** The first message's words are being written: its process starts now, where something there can answer. */
   const warm = () => {
     if (!online || waiting || ready.now?.canSend === false) return;
     warmUp(reachOf({ id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref: null }, forkOf?.sid ?? null), settings, project?.id ?? null);
   };
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState<Turn | null>(null);
   // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
   const [going, setGoing] = useState<Turn | null>(null);
-  const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
-    setSending(true);
+  const box = startKey(app);
+  const onTheirWay = useKnown(box).going;
+  const asking = onTheirWay.find((g) => g.asking && g.turn === going);
+  /** A conversation begun here is known before the list has it; its key. */
+  const begins = (row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, r: { run: string | null; conversation: string | null }, turn: Turn): string => {
+    const id = r.conversation ?? `${STAND_IN}${r.run}`;
+    const now = Date.now();
+    setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
+    if (r.run) {
+      started(id, r.run, null);
+      setSaying(id, turn);
+    }
+    return id;
+  };
+  const here = useRef(true);
+  useEffect(() => ((here.current = true), () => void (here.current = false)), []);
+  const open = (conversation: string | null, id: string) => {
+    shell.reload();
+    // The person went elsewhere meanwhile, and is left there: the list has it.
+    if (!here.current) return;
+    if (conversation) onBegun(id);
+    else onStandIn(id);
+  };
+  // A message an earlier page left here goes to whom it was written, whoever is chosen now.
+  const shownAs = {
+    at: box,
+    back: (turn: Turn) => setPrefill({ text: turn.message, images: turn.images }),
+    onBegan: (b: Began, { post, turn }: Going) => {
+      const row = post && rowOf(post);
+      if (!row) return shell.reload();
+      const conversation = b.conversation && conversationId(row.machine, b.conversation);
+      open(conversation, begins(row, { run: b.run, conversation }, turn));
+    },
+  };
+  // Among the unsent from the press: the look at who answers and the project's session take their time before it leaves.
+  const send = (turn: Turn, intentId?: string): Promise<string | null> => deliver(box, turn, (ask) => sendFirst(turn, ask, intentId));
+  const sendFirst = async (turn: Turn, ask: Send, intentId?: string): Promise<string | null> => {
+    setSending(turn);
     try {
       const held = await heldBack();
       if (held) return held;
       setGoing(turn);
       // What is on the page now is what goes.
       goTo(who.agent, who.machine, project);
-      let ref: number | null = null;
-      if (project) {
-        const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
-        const at = `${who.machine ?? ""}:${project.id}`;
-        if (made.current?.at !== at) made.current = { at, session: (await createSession({ project: project.id, mode: "checkout", ...chosen }, who.machine)).session.id };
-        // On a peer the turn itself carries what was chosen since.
-        else if (!who.machine) await patchSession(made.current.session, chosen);
-        ref = made.current.session;
-      }
+      const ref = project ? await session.take(project.id, who.machine, { model: settings.model, permission: settings.permission, effort: settings.effort }, ask) : null;
       const row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref"> = { id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref };
-      const r = await startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, { ...(intentId ? { intentId, timezone: browserZone() } : {}), ...(looking && !project ? { context: looking } : {}) });
-      const id = r.conversation ?? `${STAND_IN}${r.run}`;
-      const now = Date.now();
-      setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
-      if (r.run) {
-        started(id, r.run, null);
-        setSaying(id, turn);
-      }
+      const r = await startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, { ...(intentId ? { intentId, timezone: browserZone() } : {}), ...(looking && !project ? { context: looking } : {}) }, ask);
+      const id = begins(row, r, turn);
       const item = openItem(looking ?? front);
       if (item) setTold(id, itemKey(item));
       // Only what the person picked, or what stood in: the rest follows the Space, and a session here keeps its own.
@@ -227,14 +253,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       if (project) writeLast({ machine: who.machine, project });
       else if (left.current) writeLast({ machine: null, project: null });
       if (!app) primeStart(null);
-      shell.reload();
-      if (r.conversation) onBegun(id);
-      else onStandIn(id);
+      open(r.conversation, id);
       return null;
     } catch (e) {
       return (e as Error).message;
     } finally {
-      setSending(false);
+      setSending(null);
       setGoing(null);
     }
   };
@@ -247,7 +271,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     if (!prime || took.current === prime.at) return;
     took.current = prime.at;
     if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => {
-        setError(e ?? "");
+        setError(e ? refusal(e, t) : "");
         // Not sent: the words wait in the box.
         if (e) setPrefill({ text: prime.text! });
       });
@@ -309,8 +333,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         <div className="tk-scrollwrap">
           <div className="tk-scroll">
             <div className="tk-col">
-              <PersonMessage text={going.message} images={going.images} />
-              <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+              {asking ? <OnItsWay {...shownAs} going={asking} /> : (
+                <>
+                  <PersonMessage text={going.message} images={going.images} />
+                  <p className="tk-workline tk-starting" role="status"><StateMark state="working" /><span>{t("talk.sending")}</span></p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -333,8 +361,9 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         )}
         {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
         {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
+        {onTheirWay.filter((g) => g.turn !== sending).map((g) => <OnItsWay key={g.id} {...shownAs} going={g} />)}
         <TalkComposer
-          session={{ id: app ? `new ${app}` : "new", sid: forkOf?.sid ?? null, missing: false, runtime: null }}
+          session={{ id: box, sid: forkOf?.sid ?? null, missing: false, runtime: null }}
           develop={null}
           settings={settings}
           agent={info}

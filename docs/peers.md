@@ -210,6 +210,7 @@ Module `src/space/peers/`:
 | `serve.ts` | The peer side (`/api/peer/*`): `createPeerServeHandlers`, and the HTTPS routes that put them behind the token. |
 | `model.ts` | A peer's runtimes as model adapters: answers and pictures forwarded to `/api/peer/model/*` ([model-machines.md](model-machines.md)). |
 | `delegates.ts` | Which peers this Space may run Orders delegates on, and what is missing ([Delegation to a peer's agents](#delegation-to-a-peers-agents)). |
+| `sent.ts` | A message to a peer taken once: passed on as it came to a peer that keeps the ids, counted here for an older one ([A message to a peer](#a-message-to-a-peer)). |
 | `ledgers.ts` | The peers' model ledgers for the hub's usage page: every peer at once, 4 s at most, the last answer when one is late. |
 | `api.ts` | `GET /api/peers`, the hub-side hide, the forwarded uninstall, the forwarded app-model list and override change (`GET /api/peers/:peer/model/apps`, `PATCH /api/peers/:peer/apps/:app/model`, same-origin browser requests only, like the local route), the forwarded task list, runs, task models and task model change (`GET /api/peers/:peer/tasks`, `GET /api/peers/:peer/tasks/:id/runs`, `GET /api/peers/:peer/tasks/models`, `PATCH /api/peers/:peer/tasks/:id/model`, the last under the same rule), and the `/api/peers/:peer/*` proxy routes, including `GET /api/peers/:peer/apps/:app/proxy/api/*` for an app on the hub that reads its counterpart's API on the peer (65 s limit, the peer's own 60 s inside it); the same path as a WebSocket is bridged to the peer's (`bridge` in `terminal/api.ts`, the one the terminal uses); a name that is no legacy peer may resolve to a package connection instead ([An app's own API](#an-apps-own-api)). |
 
@@ -224,6 +225,17 @@ What changed in the existing modules:
 - **Create and uninstall**: creating an app stays local. Uninstalling a peer app from the hub is supported (`DELETE /api/peers/:peer/apps/:app`, under the `manage` scope for connection peers); link-app deletion (`manifestOnly`) does not apply to peer apps.
 
 Proxy routes on the hub, all under `/api/peers/:peer/`, forward to the peer's `/api/peer/` with the bearer and extra headers added and the response streamed back as is (status, `content-type`, body). They accept only the paths in the table above; anything else under `/api/peers/` is 404 on the hub without a call to the peer.
+
+### A message to a peer
+
+A chat turn and a message for a running one carry the id the page gave them ([panel.md](panel.md#a-message-is-taken-once)), through the hub to the peer, over HTTPS and over a connection alike. `sent.ts` sees that the peer takes each once:
+
+- **A peer whose snapshot says `requestIds: true`** keeps the ids itself. The hub forwards every request as it came, a repeat too, so the page may ask again after the hub's 8 s for a steer are over, after a 502, or after its own connection to the hub was cut.
+- **An older peer** ignores the id, so a second request would run twice. The hub keeps count for it, in its own `agent_sent`: it forwards the message once, on a signal of its own (the phone may leave meanwhile), and answers a repeat with the run the peer named. When the peer's answer never came, or a tunnel answered in its place, nobody can know whether the message arrived: the hub answers `502` with `code: "unsure"`, to a repeat too, and does not forward it again. The page then stops asking, says that the message may not have arrived and gives the words back; the conversation shows whether it did.
+
+The making of a project's session (`POST /api/peers/:peer/develop/sessions`) is taken once in the same way. For an older peer the hub answers a repeat with `{ session: { id } }` alone, which is all it knows and all a first message needs; after `unsure` the page says that nothing was sent, and the next try is a new request.
+
+`GET …/runs?sent=<id>` goes through as well; for an older peer the hub adds what it knows, and an answer without `sent` means that nobody knows.
 
 ### An app's own API
 

@@ -221,7 +221,7 @@ export const parseAnchor = (v: unknown): Anchor | null => (isFields(v) && typeof
 // ---------------------------------------------------------------- the chat request
 
 export type ChatImage = { name: string; mediaType: string; data: string };
-export type Turn = { message: string; images?: ChatImage[]; context?: Anchor; attach?: Attach };
+export type Turn = { message: string; images?: ChatImage[]; context?: Anchor; attach?: Attach; /** The id it was sent under when nobody heard the answer: sent again, it is the same message (send-once.ts). */ requestId?: string };
 
 /**
  * The body of `POST …/chat` (docs/panel.md#page-context): the panel's, without a permission, an

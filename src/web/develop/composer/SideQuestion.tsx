@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
 import { useLang } from "../../i18n.ts";
 import { stopRunAt } from "../../run-follow.ts";
+import { MAY_HAVE } from "../../send-once.ts";
 import type { DevTurn } from "../develop-turns.ts";
 import { useDevelopRun } from "../transcript/live.ts";
 import Markdown, { CopyButton } from "../transcript/Markdown.tsx";
@@ -27,7 +28,7 @@ export default function SideQuestion({ aside, base, onClose }: { aside: Aside; /
   const turn = run.turn ?? run.ended;
   const over = !!aside.error || !!run.error || (!!aside.runId && run.over === aside.runId);
   const text = asideAnswer(turn);
-  const failed = aside.error || run.error || turn?.error || (over && !text ? t(turn?.end === "interrupted" ? "develop.aside.stopped" : "develop.aside.none") : "");
+  const failed = (aside.error === MAY_HAVE ? t("chat.mayHave") : aside.error) || run.error || turn?.error || (over && !text ? t(turn?.end === "interrupted" ? "develop.aside.stopped" : "develop.aside.none") : "");
   const stop = () => {
     if (!aside.runId || over) return;
     setStopping(true);

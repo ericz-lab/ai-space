@@ -285,6 +285,8 @@ describe("peer side", () => {
     expect(r.body.name).toBe("peer-box");
     // The stable id (`/api/space`): a hub follows the peer by it through a rename.
     expect(r.body.id).toBe("peer-space-id");
+    // It keeps the ids of messages itself, so the hub need not (sent.ts).
+    expect(r.body.requestIds).toBe(true);
     expect(r.body.apps.map((a: Body) => a.name)).toEqual(["media"]);
     expect(r.body.agents.map((a: Body) => a.id)).toEqual(["media/helper", "space/assistant", "space/director", "space/engineer", "space/operator", "space/page-editor", "space/platform-engineer", "space/ui-fixer"]);
     // The CLIs on the peer go with the snapshot, whatever it offers other spaces.

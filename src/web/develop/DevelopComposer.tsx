@@ -72,7 +72,9 @@ export type PlainBar = {
   /** Beside send: the model, chosen there. */
   model?: ReactNode;
   /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
-  prefill?: { text: string; before?: boolean } | null;
+  prefill?: { text: string; before?: boolean; images?: ChatImage[] } | null;
+  /** Over the queue when it waits for the person instead of the turn's end. */
+  queueTitle?: ReactNode;
   /** What held a message back changed: why the last one was refused is no longer true, and goes. */
   heldBy?: string;
   autoFocus?: boolean;
@@ -80,6 +82,8 @@ export type PlainBar = {
 };
 
 const prefilled = new WeakSet<object>();
+/** The boxes on the page, by what they are of: words that come back find the box of now, not the one they left. */
+const boxes = new Map<SessionKey, (said: string, pictures: ChatImage[], why?: string) => void>();
 
 export default function DevelopComposer({
   session,
@@ -191,6 +195,16 @@ export default function DevelopComposer({
       stay();
     };
   }, [text, images, lostImages, loadedFor, session.id]);
+  useEffect(() => {
+    if (loadedFor !== session.id) return;
+    const take = (said: string, pictures: ChatImage[], why = "") => {
+      setText((now) => [said, now].filter((x) => x.trim()).join("\n\n"));
+      setImages((now) => [...pictures, ...now]);
+      if (why) setErr(why);
+    };
+    boxes.set(session.id, take);
+    return () => void (boxes.get(session.id) === take && boxes.delete(session.id));
+  }, [loadedFor, session.id]);
   // The project's skills and what each runtime can do.
   useEffect(() => {
     setView(null);
@@ -265,6 +279,7 @@ export default function DevelopComposer({
     const own = text.trim() && text !== lastPrefill.current ? text : "";
     const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
     lastPrefill.current = p.text;
+    if (p.images?.length) setImages((now) => [...p.images!, ...now]);
     put(next, next.length);
   }, [plain?.prefill, loadedFor]);
   useEffect(() => setErr(""), [plain?.heldBy]);
@@ -350,13 +365,10 @@ export default function DevelopComposer({
     setWalk({ index: -1, draft: "" });
   };
   /** What did not go is in the box again, before what was written since; in its draft when another session is open. */
-  const giveBack = (said: string, pictures: ChatImage[] = []) => {
+  const giveBack = (said: string, pictures: ChatImage[] = [], why = "") => {
     const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
-    if (shown.current === session.id) {
-      setText(words);
-      setImages((now) => [...pictures, ...now]);
-      return;
-    }
+    const box = boxes.get(session.id);
+    if (box) return box(said, pictures, why);
     const d = decodeDraft(stored.get(draftKey(session.id)));
     const draft = encodeDraft({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages });
     if (draft !== null) stored.set(draftKey(session.id), draft);
@@ -397,8 +409,7 @@ export default function DevelopComposer({
     if (!failed) return;
     if (picks.length) setPicks(session.id, picks);
     if (consoleNote) setConsoleNote(session.id, consoleNote);
-    giveBack(text, images);
-    setErr(failed);
+    giveBack(text, images, failed);
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
@@ -467,7 +478,7 @@ export default function DevelopComposer({
   const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
-      {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
+      {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
       <div
         className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {

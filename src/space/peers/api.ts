@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { IMPLICIT_NAME } from "../agents/implicit.ts";
 import type { LayoutStore } from "../panel/layout.ts";
 import type { AppRegistry } from "../panel/registry.ts";
@@ -6,6 +7,7 @@ import { peerId } from "./merge.ts";
 import { RenameError, type PeerRenamed, type RenameCounts } from "./rename.ts";
 import { ANSWERED_IN_SPACE, isOwnRequest } from "../agents/runs.ts";
 import { sameOrigin } from "../auth/caller.ts";
+import { SentMessages } from "../agents/sent.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { bridgeTo, wantsWebSocket } from "../terminal/api.ts";
 import { EMBED_HEADERS } from "../panel/widgets.ts";
@@ -13,6 +15,7 @@ import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json } from "../http.ts";
+import { newSession, takenOnce, takenRun } from "./sent.ts";
 
 /**
  * The hub side of peers, shaped as a Bun.serve `routes` table.
@@ -78,6 +81,8 @@ export type PeerApiOptions = {
    * name for its token, `""` for any other credential. Absent: everyone is the owner.
    */
   callerApp?: (req: Request) => Promise<string | null>;
+  /** The messages forwarded to a peer that does not keep their ids itself (sent.ts); default: in memory. */
+  sent?: SentMessages;
   /** Apps the operator lets reach every app's agents with their own token (SPACE_AGENT_CALLERS), on the peers too. */
   agentCallers?: readonly string[];
   /**
@@ -92,8 +97,8 @@ export type PeerApiOptions = {
 };
 
 // The server argument only matters to the app proxy, which may upgrade the request to a socket.
-type Handler = (req: Request & { params: Record<string, string> }, server: Bun.Server<unknown>) => Response | undefined | Promise<Response | undefined>;
-type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", Handler>>>;
+export type PeerHandler = (req: Request & { params: Record<string, string> }, server: Bun.Server<unknown>) => Response | undefined | Promise<Response | undefined>;
+type Routes = Record<string, PeerHandler | Partial<Record<"GET" | "POST" | "PATCH" | "DELETE", PeerHandler>>>;
 
 const FORWARD_TIMEOUT_MS = 8_000;
 /** Larger than any icon or avatar a Space accepts; a bigger answer is not a picture. */
@@ -104,6 +109,7 @@ const CARD_TIMEOUT_MS = 35_000;
 
 export function createPeerRoutes(opts: PeerApiOptions): Routes {
   const { hub, layout, registry } = opts;
+  const sent = opts.sent ?? new SentMessages(new Database(":memory:"));
 
   const clientOf = (name: string | undefined) => {
     const c = name ? hub.get(name) : undefined;
@@ -113,7 +119,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
 
   /** Forward to the same path on the peer with `/api/peers/<peer>` replaced by `/api/peer`. */
   const proxy =
-    (timeoutMs?: number): Handler =>
+    (timeoutMs?: number): PeerHandler =>
     async (req) => {
       if (escaped(req)) return error(404, "not found");
       let client;
@@ -139,7 +145,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
    * alike), and sent with its length.
    */
   const picture =
-    (timeoutMs: number): Handler =>
+    (timeoutMs: number): PeerHandler =>
     async (req) => {
       if (escaped(req)) return error(404, "not found");
       let client;
@@ -167,7 +173,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
    * (docs/panel.md#apps-and-their-agents); never a peer's Space Assistant. The peer sees the hub's token either way.
    */
   const agentProxy =
-    (timeoutMs?: number): Handler =>
+    (timeoutMs?: number, forward = proxy(timeoutMs)): PeerHandler =>
     async (req, server) => {
       if (opts.callerApp) {
         const caller = await opts.callerApp(req);
@@ -182,8 +188,12 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         const declared = opts.hub.get(req.params.peer ?? "")?.snapshot?.agents.some((a) => a.app === target && a.name === name);
         if (caller !== null && name === IMPLICIT_NAME && !declared) return error(403, "this app's assistant answers its owner only");
       }
-      return proxy(timeoutMs)(req, server);
+      return forward(req, server);
     };
+
+  /** A route that takes a person's message on the peer, once by its `requestId` whatever the peer's age (sent.ts). */
+  const keepsIds = (peer: string) => hub.get(peer)?.snapshot?.requestIds === true;
+  const agentMessage = (timeoutMs?: number) => agentProxy(timeoutMs, takenOnce(sent, keepsIds, proxy(timeoutMs)));
 
   /**
    * The app proxy over a package connection (docs/peers.md#an-apps-own-api): the same limits as a legacy
@@ -320,15 +330,15 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     },
     // A chat stream stays open as long as the peer's does; the browser leaving only detaches it,
     // the turn goes on on the peer as a background run (docs/panel.md#chat).
-    "/api/peers/:peer/agents/:app/:agent/chat": { POST: agentProxy() },
+    "/api/peers/:peer/agents/:app/:agent/chat": { POST: agentMessage() },
     // The person's own page alone: it starts the process of the message being written there.
     "/api/peers/:peer/agents/:app/:agent/warm": { POST: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/runs": { GET: proxy(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/agents/:app/:agent/runs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/agents/:app/:agent/runs": { GET: agentProxy(FORWARD_TIMEOUT_MS, takenRun(sent, proxy(FORWARD_TIMEOUT_MS))) },
     "/api/peers/:peer/agents/:app/:agent/runs/:id": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs/:id/events": { GET: agentProxy() },
     "/api/peers/:peer/agents/:app/:agent/runs/:id/stop": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/agents/:app/:agent/runs/:id/steer": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/agents/:app/:agent/runs/:id/steer": { POST: agentMessage(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/runs/:id/approvals/:rid": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/watch": { GET: agentProxy() },
     // A peer agent's chat cards (docs/chat-cards.md): the owner's only, like the chat they come from.
@@ -337,7 +347,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // The projects of a peer's Developer (docs/develop.md#from-another-machine): they name no app, so no app's token passes.
     "/api/peers/:peer/develop/projects": { GET: agentProxy(FORWARD_TIMEOUT_MS), POST: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/develop/dirs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS, takenOnce(sent, keepsIds, proxy(FORWARD_TIMEOUT_MS), newSession)) },
     // What a conversation there begins with is that machine's to say (docs/permissions.md#the-level).
     "/api/peers/:peer/permissions/resolve": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
