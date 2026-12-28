@@ -1,7 +1,7 @@
 import type { Server, WebSocketHandler } from "bun";
 import type { PeerHub } from "../peers/hub.ts";
-import { type TerminalService, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
-import { sameOrigin } from "../auth/caller.ts";
+import { type TerminalService, type Ticket, TooManySessions, type WsAttachment, type WsData } from "./service.ts";
+import { callerName, sameOrigin } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json } from "../http.ts";
 
@@ -15,8 +15,10 @@ const mirrored = (req: Request): boolean => new URL(req.url).pathname.startsWith
  * the one `websocket` handler the server needs.
  *
  *   GET    /api/terminal                       status, the machines a terminal can open on, open and recent sessions
- *   POST   /api/terminal/sessions              { cols, rows, develop? } → { id, ticket, expiresIn }; header x-terminal-passphrase when one is set;
- *                                              `develop` (a Develop session's id) starts the shell in that session's directory
+ *   POST   /api/terminal/sessions              { cols, rows, develop?, keep? } → { id, ticket, expiresIn }; header x-terminal-passphrase when one is set;
+ *                                              `develop` (a Develop session's id) starts the shell in that session's directory;
+ *                                              `keep: true` also answers { resume, keepMs }: the key that takes the session up again after a lost connection
+ *   POST   /api/terminal/sessions/:id/resume   { key, offset?, cols?, rows? } → { id, ticket, expiresIn }, with the same checks as opening one
  *   DELETE /api/terminal/sessions/:id          end a session
  *   GET    /api/terminal/ws?ticket=            the session's socket: binary frames are keystrokes and output,
  *                                              text frames are JSON control ({type:"resize"}, {type:"exit"}, …)
@@ -27,7 +29,7 @@ const mirrored = (req: Request): boolean => new URL(req.url).pathname.startsWith
  *   GET    /api/peers/:peer/terminal/ws        ┘
  *
  * Like the other panel routes these carry no bearer token (docs/panel.md);
- * what they add is a same-origin check on every request that opens or ends a
+ * what they add is a same-origin check on every request that opens, takes up or ends a
  * session, so a page on another site that a logged-in operator visits cannot
  * open a shell through their browser, and the one-time ticket, so the socket
  * carries no standing credential. docs/terminal.md has the whole boundary.
@@ -66,6 +68,8 @@ export type DevelopCliStart = {
   cancel(): void;
 };
 
+const numberOf = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+
 type Req = Request & { params: Record<string, string> };
 type Handler = (req: Req, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "DELETE", Handler>>>;
@@ -99,6 +103,16 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
       }
     };
 
+  /** What stands in front of a shell, a new one or one taken up again: the terminal is on here, and the passphrase. */
+  const refusal = (req: Request): Response | undefined => {
+    if (!service.enabled) return error(404, service.config.enabled ? "no pseudo-terminal available on this machine (needs Bun.Terminal or python3)" : "terminal is not enabled (SPACE_TERMINAL_ENABLED)");
+    const pass = service.checkPassphrase(req.headers.get(PASSPHRASE_HEADER));
+    if (pass === "required") return error(401, "passphrase required");
+    if (pass === "wrong") return error(401, "passphrase wrong");
+    if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
+    return undefined;
+  };
+
   const machines = (): MachineView[] => [
     { name: opts.name, enabled: service.enabled, health: "ok" },
     ...(hub?.status().map((s) => ({ name: s.name, peer: s.name, enabled: hub.get(s.name)?.snapshot?.terminal === true, health: s.health })) ?? []),
@@ -111,12 +125,16 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
 
     "/api/terminal/sessions": {
       POST: guarded(async (req) => {
-        if (!service.enabled) return error(404, service.config.enabled ? "no pseudo-terminal available on this machine (needs Bun.Terminal or python3)" : "terminal is not enabled (SPACE_TERMINAL_ENABLED)");
-        const pass = service.checkPassphrase(req.headers.get(PASSPHRASE_HEADER));
-        if (pass === "required") return error(401, "passphrase required");
-        if (pass === "wrong") return error(401, "passphrase wrong");
-        if (pass === "locked") return error(429, "too many wrong passphrases; try again in a minute");
+        const refused = refusal(req);
+        if (refused) return refused;
         const body = (await bodyFields(req)) ?? {};
+        const asked = {
+          cols: numberOf(body.cols),
+          rows: numberOf(body.rows),
+          agent: req.headers.get("user-agent") ?? "",
+          // Only a client that can come back asks for it: for any other a lost connection ends the shell.
+          ...(body.keep === true ? { keep: { caller: callerName(req) } } : {}),
+        };
         let cwd: string | undefined;
         // Develop: chat or CLI
         if (body.cli !== undefined) {
@@ -124,9 +142,9 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
           if (!opts.developCli || mirrored(req)) return error(404, "the Develop page's CLI is not served here");
           const cli = await opts.developCli(body.develop);
           if (!cli.ok) return error(cli.status, cli.error);
-          let t: { id: string; ticket: string; expiresIn: number };
+          let t: Ticket;
           try {
-            t = service.create({ cwd: cli.cwd, cmd: cli.cmd, onEnd: cli.onEnd, cols: typeof body.cols === "number" ? body.cols : undefined, rows: typeof body.rows === "number" ? body.rows : undefined, agent: req.headers.get("user-agent") ?? "" });
+            t = service.create({ ...asked, cwd: cli.cwd, cmd: cli.cmd, onEnd: cli.onEnd });
           } catch (e) {
             cli.cancel();
             throw e;
@@ -140,13 +158,18 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
           if (!dir) return error(404, `no Develop session #${body.develop} with a directory on this machine`);
           cwd = dir;
         }
-        const t = service.create({
-          ...(cwd ? { cwd } : {}),
-          cols: typeof body.cols === "number" ? body.cols : undefined,
-          rows: typeof body.rows === "number" ? body.rows : undefined,
-          agent: req.headers.get("user-agent") ?? "",
-        });
-        return json({ ok: true, ...t });
+        return json({ ok: true, ...service.create({ ...asked, ...(cwd ? { cwd } : {}) }) });
+      }),
+    },
+
+    "/api/terminal/sessions/:id/resume": {
+      POST: guarded(async (req) => {
+        const refused = refusal(req);
+        if (refused) return refused;
+        const body = (await bodyFields(req)) ?? {};
+        const t = service.resume(req.params.id ?? "", { key: typeof body.key === "string" ? body.key : "", caller: callerName(req), offset: numberOf(body.offset), cols: numberOf(body.cols), rows: numberOf(body.rows) });
+        // One answer for a session that is not there, a wrong key and another caller.
+        return t ? json({ ok: true, ...t }) : error(404, "no such session to take up again");
       }),
     },
 
@@ -159,9 +182,9 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         const ticket = new URL(req.url).searchParams.get("ticket") ?? "";
         const s = ticket ? service.redeem(ticket) : undefined;
         if (!s) return error(401, "ticket is unknown, used or expired");
-        const attachment = service.attachment(s.id);
+        const attachment = service.attachment(s.id, s.resume);
         if (server.upgrade(req, { data: { attachment } })) return undefined;
-        service.kill(s.id, "upgrade failed");
+        if (!s.resume) service.kill(s.id, "upgrade failed");
         return error(400, "expected a websocket upgrade");
       }),
     },

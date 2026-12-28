@@ -11,59 +11,14 @@ import { PASSPHRASE_TRIES, TerminalService } from "./service.ts";
 import { TerminalStore } from "./store.ts";
 import { hostShell, windowsShell } from "../host-tools.ts";
 import { WINDOWS, removeTemp } from "../testing.ts";
+import { connect, j, post, wsUrl } from "./testing.ts";
 
 // Real shells in real pseudo-terminals, through the routes a browser uses, then through a hub.
 
 // Windows has no /bin/sh: the POSIX shell there is Git for Windows', run under ConPTY.
 const SHELL = WINDOWS ? hostShell("sh") : "/bin/sh";
-const CONFIG: TerminalConfig = { enabled: true, shell: [SHELL], passphrase: "", idleMs: 0, maxSessions: 2 };
+const CONFIG: TerminalConfig = { enabled: true, shell: [SHELL], passphrase: "", idleMs: 0, keepMs: 120_000, maxSessions: 2 };
 const quiet = () => {};
-
-type Client = {
-  ws: WebSocket;
-  out: () => string;
-  controls: Record<string, unknown>[];
-  send: (text: string) => void;
-  waitFor: (re: RegExp, ms?: number) => Promise<string>;
-  waitControl: (type: string, ms?: number) => Promise<Record<string, unknown>>;
-  closed: Promise<{ code: number; reason: string }>;
-};
-
-function connect(url: string): Client {
-  const ws = new WebSocket(url);
-  ws.binaryType = "arraybuffer";
-  let out = "";
-  const controls: Record<string, unknown>[] = [];
-  const dec = new TextDecoder();
-  ws.onmessage = (e) => {
-    if (typeof e.data === "string") controls.push(JSON.parse(e.data) as Record<string, unknown>);
-    else out += dec.decode(new Uint8Array(e.data as ArrayBuffer), { stream: true });
-  };
-  const closed = new Promise<{ code: number; reason: string }>((res) => (ws.onclose = (e) => res({ code: e.code, reason: e.reason })));
-  const until = async <T>(probe: () => T | undefined, ms: number, what: string): Promise<T> => {
-    const t0 = Date.now();
-    for (;;) {
-      const v = probe();
-      if (v !== undefined) return v;
-      if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}; output so far: ${JSON.stringify(out)} controls: ${JSON.stringify(controls)}`);
-      await Bun.sleep(20);
-    }
-  };
-  return {
-    ws,
-    out: () => out,
-    controls,
-    send: (text) => ws.send(new TextEncoder().encode(text)),
-    waitFor: (re, ms = 5000) => until(() => (re.test(out) ? out : undefined), ms, String(re)),
-    waitControl: (type, ms = 5000) => until(() => controls.find((c) => c.type === type), ms, `control ${type}`),
-    closed,
-  };
-}
-
-const j = async (r: Response) => (await r.json()) as Record<string, unknown> & { ok: boolean; error?: string; ticket?: string; id?: string };
-const post = (base: string, path: string, body: unknown = {}, headers: Record<string, string> = {}) =>
-  fetch(base + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
-const wsUrl = (base: string, path: string, ticket: string) => `${base.replace(/^http/, "ws")}${path}?ticket=${encodeURIComponent(ticket)}`;
 
 describe("config", () => {
   test("off by default; every value has a safe default", () => {
@@ -72,6 +27,7 @@ describe("config", () => {
     // A Windows default is PowerShell, whatever SHELL says.
     expect(config.shell).toEqual(WINDOWS ? windowsShell({ SHELL: "/bin/zsh" }) : ["/bin/zsh", "-l"]);
     expect(config.idleMs).toBe(30 * 60_000);
+    expect(config.keepMs).toBe(30 * 60_000);
     expect(config.maxSessions).toBe(4);
     expect(config.passphrase).toBe("");
     expect(warnings).toEqual([]);
@@ -82,6 +38,10 @@ describe("config", () => {
     expect(config).toMatchObject({ enabled: true, shell: ["/usr/bin/fish", "--login"], idleMs: 7_200_000, maxSessions: 4, passphrase: "short" });
     expect(warnings.join("\n")).toContain("SPACE_TERMINAL_MAX_SESSIONS");
     expect(warnings.join("\n")).toContain("shorter than 8");
+    expect(loadTerminalConfig({ SPACE_TERMINAL_KEEP: "0" }).config.keepMs).toBe(0);
+    expect(loadTerminalConfig({ SPACE_TERMINAL_KEEP: "2h" }).config.keepMs).toBe(7_200_000);
+    const bad = loadTerminalConfig({ SPACE_TERMINAL_KEEP: "a while" });
+    expect([bad.config.keepMs, bad.warnings]).toEqual([30 * 60_000, ['SPACE_TERMINAL_KEEP "a while" is not a duration (30m, 2h, 90s, 0); using 30m']]);
   });
 
   test("durations", () => {

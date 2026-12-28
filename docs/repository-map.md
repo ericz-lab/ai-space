@@ -310,7 +310,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `gate.ts` (route policies `public`/`self`/`app`/`app-read`/`owner`, `composeRoutes`, `gateRoutes`, the session cookie, device credentials as the owner)
 - `api.ts` (`/api/auth/*`)
 - `operator-token.ts` (`run/operator-token` when no `SPACE_API_TOKEN` is set)
-- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
+- `caller.ts` (who may call the Space API, in either mode: bearer parsing, constant-time token comparison, `isOperator`, `identify` (operator, the owner's session marked by the gate, or the app behind its `SPACE_APP_TOKEN`), `sameOrigin`, `callerName` (who a request comes from, to compare with an earlier one's: a kept terminal session is its opener's), and `guardBrowserWrites`, which refuses a tokenless write from another site's page across the whole route table (docs/panel.md#trust-boundary); every API module checks tokens through it and imports it directly)
 - `manager.ts` (`managerGuard`: the Space's manager and nobody else, for the routes that change what it runs on)
 - `hosts.ts` (which `Host` names the Space API answers (IPs, localhost, `SPACE_PANEL_HOST`, `SPACE_DOMAIN`, `SPACE_ALLOWED_HOSTS`): a request for any other name without a credential is a 421, against DNS rebinding (docs/auth.md#host-names))
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
@@ -919,9 +919,11 @@ The web terminal (docs/terminal.md):
 - `index.ts` (what the rest of ai-space imports)
 - `config.ts` (`SPACE_TERMINAL_*`, the environment strip)
 - `pty.ts` (the forkpty helper, `Bun.Terminal` and `python3` PTY backends; `pty_helper.py`, and `pty_helper.c`, used when a release carries it built as `runtime/space-pty` or `SPACE_PTY_HELPER` names it; on Windows `conpty_helper.ts`, the same frame protocol over a pseudoconsole through `kernel32`)
-- `service.ts` (sessions, cap, idle sweep; its tickets and passphrase lockout through `auth/passphrase.ts`)
+- `service.ts` (sessions, cap, idle sweep, a shell kept while its connection is lost and taken up again; its tickets and passphrase lockout through `auth/passphrase.ts`)
+- `output.ts` (a session's recent output, bounded and in memory, and the screen modes that were on where it starts)
 - `store.ts` (audit rows in `space.db`)
-- `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal).
+- `api.ts` (routes, same-origin check, the `websocket` handler, the bridge to a peer's terminal)
+- `testing.ts` (tests only: a page's end of a session).
 
 ### src/space/usage/
 

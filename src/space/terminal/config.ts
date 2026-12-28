@@ -7,7 +7,8 @@ import { windowsShell } from "../host-tools.ts";
  *   SPACE_TERMINAL_SHELL=/bin/zsh -l    the command a session runs; default: $SHELL -l, else bash, else sh
  *   SPACE_TERMINAL_PASSPHRASE=…         optional second check typed in the browser before a session opens
  *   SPACE_TERMINAL_IDLE=30m             a session with no keystroke for this long is closed; 0 = never
- *   SPACE_TERMINAL_MAX_SESSIONS=4       open sessions (and unredeemed tickets) at the same time
+ *   SPACE_TERMINAL_KEEP=30m             a shell whose connection was lost waits this long for its page to come back; 0 = ends at once
+ *   SPACE_TERMINAL_MAX_SESSIONS=4       open sessions (kept shells and unredeemed tickets too) at the same time
  *
  * The client never chooses the command, the directory or the environment:
  * everything about what runs comes from here.
@@ -21,10 +22,14 @@ export type TerminalConfig = {
   passphrase: string;
   /** Idle limit in milliseconds; 0 = none. */
   idleMs: number;
+  /** How long a shell whose socket was lost is kept for it to be taken up again, in milliseconds; 0 = not at all. */
+  keepMs: number;
   maxSessions: number;
 };
 
 export const DEFAULT_IDLE_MS = 30 * 60_000;
+/** As long as the idle limit's default: a machine that lets a shell nobody types in stay that long gives up nothing more. */
+export const DEFAULT_KEEP_MS = DEFAULT_IDLE_MS;
 export const DEFAULT_MAX_SESSIONS = 4;
 
 export type TerminalLoad = { config: TerminalConfig; warnings: string[] };
@@ -39,6 +44,12 @@ export function loadTerminalConfig(env: Record<string, string | undefined> = pro
   } catch (e) {
     warnings.push(`${(e as Error).message}; using 30m`);
   }
+  let keepMs = DEFAULT_KEEP_MS;
+  try {
+    keepMs = parseDuration("SPACE_TERMINAL_KEEP", env.SPACE_TERMINAL_KEEP, DEFAULT_KEEP_MS);
+  } catch (e) {
+    warnings.push(`${(e as Error).message}; using 30m`);
+  }
   const rawMax = env.SPACE_TERMINAL_MAX_SESSIONS?.trim();
   let maxSessions = DEFAULT_MAX_SESSIONS;
   if (rawMax) {
@@ -48,7 +59,7 @@ export function loadTerminalConfig(env: Record<string, string | undefined> = pro
   }
   const passphrase = env.SPACE_TERMINAL_PASSPHRASE ?? "";
   if (passphrase && passphrase.length < 8) warnings.push("SPACE_TERMINAL_PASSPHRASE is shorter than 8 characters");
-  return { config: { enabled, shell, passphrase, idleMs, maxSessions }, warnings };
+  return { config: { enabled, shell, passphrase, idleMs, keepMs, maxSessions }, warnings };
 }
 
 export function isOn(raw: string | undefined): boolean {
@@ -69,11 +80,13 @@ export function parseShell(raw: string | undefined, env: Record<string, string |
   return [found, "-l"];
 }
 
-/** `30m`, `2h`, `90s`, plain seconds, or `0` for never. */
-export function parseIdle(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === "") return DEFAULT_IDLE_MS;
+export const parseIdle = (raw: string | undefined): number => parseDuration("SPACE_TERMINAL_IDLE", raw, DEFAULT_IDLE_MS);
+
+/** `30m`, `2h`, `90s`, plain seconds, or `0`; at least ten seconds otherwise. */
+function parseDuration(name: string, raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
   const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(s|m|h)?$/);
-  if (!m) throw new Error(`SPACE_TERMINAL_IDLE "${raw}" is not a duration (30m, 2h, 90s, 0)`);
+  if (!m) throw new Error(`${name} "${raw}" is not a duration (30m, 2h, 90s, 0)`);
   const n = Number(m[1]);
   const ms = m[2] === "m" ? n * 60_000 : m[2] === "h" ? n * 3_600_000 : n * 1000;
   return ms === 0 ? 0 : Math.max(10_000, Math.round(ms));
