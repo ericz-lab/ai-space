@@ -1127,6 +1127,7 @@ The web UI, bundled by Bun as the Server starts:
 - `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `shell/`, dashboards (docs/dashboards.md): `Dashboard.tsx` (the page and its Edit mode), `BoardCard.tsx` (one card of each kind), `BoardAdd.tsx` (the list to add from), `ShowCard.tsx` (a card in a conversation, with Pin), `ComponentFrame.tsx` (a component's frame and its messages), `board-data.ts` (the news stream, the lists and the component states every card shares), `board-rules.ts` (the order, framing, the draft that saves itself), `board.css`, `strings/board.ts`
 - `early.ts` (the requests `index.html` makes before the script is here, handed to what asks for them) with `early.test.ts`
+- `later.tsx` (a part of the page that comes when it is opened)
 - `bundle.ts` (the page and its files built and kept packed) with `bundle.test.ts`, `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 

@@ -6,8 +6,8 @@ import { type Facts, loadFacts } from "../develop/panels/api.ts";
 import ChangesPanel from "../develop/panels/Changes.tsx";
 import FilesPanel from "../develop/panels/Files.tsx";
 import PreviewPanel from "../develop/panels/Preview.tsx";
-import TerminalPanel from "../develop/panels/Terminal.tsx";
 import { useLang } from "../i18n.ts";
+import { later } from "../later.tsx";
 import { pollWhileVisible } from "../poll.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
@@ -16,6 +16,7 @@ import type { PaneTab } from "./route.ts";
 import { fileAsked, onFileAsk, started } from "./talk-state.ts";
 
 type CodePane = Extract<PaneTab, { session: number }>;
+const TerminalPanel = later(() => import("../develop/panels/Terminal.tsx"));
 const BODY: Record<CodePane["kind"], ComponentType<PanelProps>> = { changes: ChangesPanel, files: FilesPanel, terminal: TerminalPanel, preview: PreviewPanel };
 const KIND = { changes: "changes", files: "files", terminal: "terminal", pr: "changes" } as const;
 /** As often as the Develop page reads git's facts (DevelopPanels.tsx). */

@@ -7,24 +7,26 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { InboxSummary } from "../api.ts";
 import type { CatalogChange } from "../AppCatalog.tsx";
-import Develop from "../develop/Develop.tsx";
 import Inbox from "../Inbox.tsx";
+import { later } from "../later.tsx";
 import { DIRECTOR_AGENT } from "../orders-rules.ts";
-import Orders from "../orders/Orders.tsx";
 import { PageContext } from "../page-context.ts";
 import Pages from "../Pages.tsx";
 import type { PanelPage } from "../panel-link.ts";
-import Desktop from "../remote-desktop/Desktop.tsx";
 import Settings from "../Settings.tsx";
 import Shortcuts from "../Shortcuts.tsx";
 import Store from "../Store.tsx";
 import Tasks from "../Tasks.tsx";
-import Terminal from "../Terminal.tsx";
 import { useLang } from "../i18n.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, toolEntry } from "./entries.tsx";
 import type { Route, Tool } from "./route.ts";
 import { orderFocus } from "./shell-rules.ts";
+
+const Develop = later(() => import("../develop/Develop.tsx"));
+const Orders = later(() => import("../orders/Orders.tsx"));
+const Desktop = later(() => import("../remote-desktop/Desktop.tsx"));
+const Terminal = later(() => import("../Terminal.tsx"));
 
 export type ToolName = Tool | "inbox" | "settings";
 

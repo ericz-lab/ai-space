@@ -557,6 +557,14 @@ In the shell (`src/web/shell/talk-part.ts`, `talk-live.ts`, `TalkOlder.tsx`):
 - A search hit in an older turn is read up to, with the 20 turns before it. Fork, rewind and side questions are the Server's, by the session, and need nothing of it here. A child conversation that no turn on the page names stands under none while older turns are missing, unless it began since the oldest of them, works or waits.
 - The todo list above the message box, and the messages that Up brings back into it, come from the turns that are here.
 
+### Parts that come later
+
+The terminal, Orders, Develop, Remote Desktop and the old panel (`/classic`) are files of their own (`later.tsx` over `import()`), asked for when one is first opened: a quarter of what a first visit would load. Every file is named by its content, including the names of the files it asks for, so one kept for good is never beside another build's. Their stylesheet is in the page's own, because the bundler gives a later part's a file that nothing asks for.
+
+After an update the Server no longer has the files an open page names. A part that cannot be had makes the page ask whether a newer one is served; if so it loads that, once for each build, at the same address and with the words in the message box. Else it says that the part did not load, with Reload. The desktop client's own copy of the old panel is built whole.
+
+Both languages' texts stay in the script: a second dictionary is about 40 kB packed, and asking for the right one is a round trip more before anything can be drawn.
+
 ## Trust boundary
 
 These routes carry no bearer token. The browser cannot hold `SPACE_API_TOKEN`, and the panel is reached the way the previous panel was: through the operator's tunnel and access layer from outside, through loopback on the machine. This section describes the default, `SPACE_AUTH=external`; under `builtin` ai-space signs the owner in itself and every route needs a session or a credential, loopback included ([auth.md](auth.md)). The machine-side routes (tasks, storage, notify) keep the token. Consequences to be aware of:

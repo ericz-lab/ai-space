@@ -71,6 +71,12 @@ test("the Server's own build: the page names its files, each is sent in the smal
       // A part of a packed file would be a part of nothing.
       expect((await get(path, { range: "bytes=0-9" })).status).toBe(200);
     }
+    // What the first screen does not need is in files of its own, named by the script, and none waits for a stylesheet the page has not.
+    const text = async (path: string) => (await get(path, { "accept-encoding": "identity" })).text();
+    const [css, js] = [await text(files.find((f) => f.endsWith(".css"))!), await text(files.find((f) => f.endsWith(".js"))!)];
+    const later = Object.keys(built.panel.files).filter((f) => /\.(js|css)$/.test(f) && !files.includes(f));
+    expect([css.includes(".xterm-viewport"), js.includes("xterm-viewport"), later.some((f) => js.includes(f.slice(1)))]).toEqual([true, false, true]);
+    for (const f of later) if (f.endsWith(".css")) expect(css).toContain((await text(f)).trim().slice(0, 200));
     expect((await get("/pages/")).status).toBe(200);
     expect((await get("/chunk-gone.js")).status).toBe(404);
   } finally {

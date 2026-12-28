@@ -50,6 +50,7 @@ export async function buildPage(html: string): Promise<Built> {
     entrypoints: [html],
     target: "browser",
     minify: true,
+    splitting: true,
     publicPath: "/",
     // The names an open page knows a newer build by (shell/build-watch.ts).
     naming: { entry: "chunk-[hash].[ext]", chunk: "chunk-[hash].[ext]", asset: "chunk-[name]-[hash].[ext]" },
