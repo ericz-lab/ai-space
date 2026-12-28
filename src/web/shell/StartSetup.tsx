@@ -3,7 +3,7 @@ import type { Readiness, ReadinessAnswer } from "../../space/model/readiness.ts"
 import type { CliInstall as Install } from "../../space/runtimes/install.ts";
 import type { CliLogin } from "../../space/runtimes/login.ts";
 import { getJson } from "../api.ts";
-import CliInstall, { useCliInstall } from "../CliInstall.tsx";
+import CliInstall, { InstallRefused, useCliInstall } from "../CliInstall.tsx";
 import CliSignIn, { SignInRefused, refusedWords, useCliSignIn } from "../CliSignIn.tsx";
 import { CopyButton } from "../develop/transcript/Markdown.tsx";
 import { untilTime } from "../format.ts";
@@ -123,7 +123,7 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, refu
       {/* One begun from a row that is not shown now goes on, with its Cancel. */}
       {!peer && signIns(signIn.logins.filter((l) => !rows.some((row) => kindOf(row) === l.kind)))}
       {!peer && installing(install.installs.filter((i) => !rows.some((row) => row.act?.kind === "install" && row.act.runtime === i.kind)))}
-      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <p className="cli-signin err" role="alert">{install.failed.error}</p>}
+      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <InstallRefused failed={install.failed} />}
       {signIn.failed && !signIn.logins.some((l) => l.kind === signIn.failed?.kind) && <SignInRefused failed={signIn.failed} />}
       {(asked || refused) && !ready.checking && (
         <p className="tk-setup-line" role="status">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory } from "./api.ts";
 import { relTime } from "./format.ts";
-import CliInstall, { INSTALL, useCliInstall } from "./CliInstall.tsx";
+import CliInstall, { INSTALL, InstallRefused, useCliInstall } from "./CliInstall.tsx";
 import CliSignIn, { SIGN_IN, SignInRefused, refusedWords, useCliSignIn } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
@@ -100,7 +100,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
       {signIn.logins.map((l) => <CliSignIn key={l.kind} now={signIn} login={l} there="" />)}
       {signIn.failed && !signIn.logins.some((l) => l.kind === signIn.failed?.kind) && <SignInRefused failed={signIn.failed} />}
       {install.installs.map((i) => <CliInstall key={i.kind} now={install} install={i} />)}
-      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <p className="cli-signin err" role="alert">{install.failed.error}</p>}
+      {install.failed && !install.installs.some((i) => i.kind === install.failed?.kind) && <InstallRefused failed={install.failed} />}
       {onGateway && rows !== null && <GatewayLink names={through} onOpen={onGateway} t={t} />}
       <div className="setbtns">
         {checked && <span className="setnote">{t("clis.checked", { time: relTime(checked, lang) })}</span>}

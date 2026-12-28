@@ -1,6 +1,7 @@
 import type { CliInstall as Install } from "../space/runtimes/install.ts";
 import { sendJson } from "./api.ts";
 import { type StepError, useFollowed } from "./cli-follow.ts";
+import { isUnauthorized, refusedWords } from "./CliSignIn.tsx";
 import { useLang } from "./i18n.ts";
 import type { Key } from "./messages.ts";
 import { Spinner } from "./States.tsx";
@@ -39,6 +40,20 @@ export function useCliInstall(onDone: (kind: string, mine: boolean) => void): In
   };
 }
 
+/** What did not go through before an install began: where the page may not, the maker's page for doing it by hand. */
+export function InstallRefused({ failed }: { failed: StepError }) {
+  const { t } = useLang();
+  const by = INSTALL[failed.kind];
+  if (!isUnauthorized(failed.error) || !by) return <p className="cli-signin err" role="alert">{refusedWords(failed.error, t)}</p>;
+  return (
+    <div className="cli-signin" role="alert">
+      <b>{t("manager.refused")}</b>
+      <small>{t("install.byHandThere")}</small>
+      <span className="cli-signin-acts"><a className="btn2" href={by.page} target="_blank" rel="noreferrer">{t("install.byHand")}</a></span>
+    </div>
+  );
+}
+
 const PROBLEMS: Record<NonNullable<Install["problem"]>, Key> = {
   network: "install.network",
   region: "install.region",
@@ -56,6 +71,7 @@ const PROBLEMS: Record<NonNullable<Install["problem"]>, Key> = {
 export default function CliInstall({ now, install }: { now: InstallNow; install: Install }) {
   const { t } = useLang();
   const { name, page } = INSTALL[install.kind]!;
+  const error = now.failed?.kind === install.kind ? refusedWords(now.failed.error, t) : "";
   const cancel = <button type="button" className="btn2" onClick={() => void now.cancel(install.kind)}>{t("signin.cancel")}</button>;
   if (install.state === "failed")
     return (
@@ -67,6 +83,7 @@ export default function CliInstall({ now, install }: { now: InstallNow; install:
           <a className="btn2" href={page} target="_blank" rel="noreferrer">{t("install.byHand")}</a>
           {cancel}
         </span>
+        {error && <small className="err">{error}</small>}
       </div>
     );
   return (
@@ -74,6 +91,7 @@ export default function CliInstall({ now, install }: { now: InstallNow; install:
       <b role="status"><Spinner size="sm" /> {t(install.state === "checking" ? "install.checking" : install.state === "installing" ? "install.installing" : "install.downloading", { name })}</b>
       <small>{t("install.what")}</small>
       {install.state !== "checking" && <span className="cli-signin-acts">{cancel}</span>}
+      {error && <small className="err">{error}</small>}
     </div>
   );
 }
