@@ -27,7 +27,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -193,7 +193,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   };
   useEffect(() => {
     if (!running && k.queue.length && k.refused === undefined) void drain(reach, settings, view.runId).then(refresh);
-  }, [running, k.queue.length, k.refused, k.going.length]);
+  }, [running, k.queue.length, k.refused, k.held, k.going.length]);
   // Left with messages waiting: they still go when the turn ends.
   useEffect(() => {
     unwatchQueue(view.id);
@@ -280,7 +280,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   // A transcript read meanwhile may tell it first.
   const begins = k.saying && !live && turns.at(-1)?.person?.trim() !== k.saying.message.trim() ? k.saying : null;
   // The message that begins a turn is shown as the turn will be, until it has no answer.
-  const going = k.going.filter((g) => g.asking || g.turn !== k.saying);
+  // One the running turn has read arrived, whatever became of the answer.
+  const heard = new Set(live?.steps.flatMap((s) => (s.kind === "steer" ? [s.text.trim()] : [])));
+  const going = k.going.filter((g) => g.kept || ((g.asking || g.turn !== k.saying) && !heard.has(g.turn.message.trim())));
   const saying = going.some((g) => g.turn === begins) ? null : begins;
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
@@ -296,7 +298,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
             </small>} />
           </div>
         ))}
-        {going.map((g) => <OnItsWay key={g.id} going={g} />)}
+        {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId), refresh())} />)}
         {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
@@ -331,6 +333,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
+          queueTitle={k.held && <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
           onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
           onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}

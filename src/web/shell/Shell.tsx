@@ -36,6 +36,7 @@ import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts
 import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
 import { openHere, openRoute } from "./interface-rules.ts";
+import { keepUnsent } from "./kept.ts";
 import Pane, { PANE, clampShare } from "./Pane.tsx";
 import { Rail } from "./Rail.tsx";
 import { type MenuItem, useMenu } from "./RailMenu.tsx";
@@ -354,6 +355,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     const timer = setTimeout(() => setArchived(null), 6_000);
     return () => clearTimeout(timer);
   }, [archived]);
+  useEffect(() => keepUnsent(reload), []);
   useEffect(() => {
     if (!data.failed) return;
     const timer = setTimeout(() => data.setFailed(null), 6_000);

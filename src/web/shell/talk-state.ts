@@ -3,14 +3,16 @@ import { array, bodyFields, decodeValue, lenient, nullable, object, oneOf, optio
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
 import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
+import type { ChatImage } from "../chat-images.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
 import { nextOfQueue } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { atRisk } from "../leaving.ts";
 import { requestId } from "../request-id.ts";
 import { agentPath, followRun, stopRunAt } from "../run-follow.ts";
-import { AnswerLost, type Send, type SendOptions, sendOnce } from "../send-once.ts";
+import { AnswerLost, type Post, type Send, type SendOptions, sendOnce } from "../send-once.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
+import type { UnsentBook } from "./unsent.ts";
 
 /**
  * What the shell knows of its conversations beyond the Space's list, for as long as the page is open:
@@ -63,6 +65,8 @@ type Known = {
   queue: Turn[];
   /** Why the queue did not go; it waits for the person then. */
   refused?: string;
+  /** The queue is from a page that is gone: it waits for the person's tap (kept.ts). `lostImages`: pictures the browser had no room for. */
+  held?: { lostImages: number };
   /** Its row until the list has it. */
   fresh?: ConversationView;
   /** The thing open in the app beside it that its agent was last told of, or that the person took off the box. */
@@ -78,15 +82,37 @@ export type Going = {
   asking: boolean;
   /** Ask no more: whoever sent it has the words again, and is told that they may have arrived. */
   stop: () => void;
+  /** Its request, once there is one. */
+  post?: Post;
+  /** From a page that is gone (kept.ts): it goes on with the person's tap only. */
+  kept?: KeptState;
+  /** Pictures the browser had no room for. */
+  lostImages?: number;
 };
+/** Whether the Space has a kept message: not known yet, no, or nobody can say; `error`: why it was refused since. */
+export type KeptState = { arrived: "looking" | "no" | "unknown"; error?: string };
 const EMPTY: Known = { ended: [], over: new Set(), queue: [], going: [] };
 const known = new Map<string, Known>();
 const listeners = new Set<() => void>();
-atRisk(() => [...known.values()].some((k) => k.queue.length > 0 || k.going.length > 0));
+let book: UnsentBook | null = null;
+/** Whether the page takes something unsent with it when it goes: no storage, or a picture too large for it. */
+let losesSome = false;
+atRisk(() => losesSome);
+/** Keep what is unsent in `b` from now on (kept.ts). */
+export function keepIn(b: UnsentBook | null): void {
+  book = b;
+  keep();
+}
+function keep(): void {
+  const talks = Object.fromEntries([...known].flatMap(([key, { queue, going, held }]) =>
+    queue.length || going.length ? [[key, { queue, going: going.map(({ turn, post, lostImages }) => ({ turn, ...(post ? { post } : {}), ...(lostImages ? { lostImages } : {}) })), ...(held?.lostImages ? { lostImages: held.lostImages } : {}) }]] : []));
+  losesSome = book ? !book.write(talks) : Object.keys(talks).length > 0;
+}
 
 export const knownOf = (key: string): Known => known.get(key) ?? EMPTY;
-function put(key: string, patch: Partial<Known>): void {
+export function put(key: string, patch: Partial<Known>): void {
   known.set(key, { ...knownOf(key), ...patch });
+  if ("queue" in patch || "going" in patch) keep();
   for (const l of listeners) l();
 }
 const subscribe = (l: () => void) => {
@@ -133,8 +159,11 @@ export const setFresh = (v: ConversationView) => put(v.id, { fresh: v });
 /** The list has it: from now on its word holds, also when it leaves it out (archived, removed). */
 export const dropFresh = (key: string) => put(key, { fresh: undefined });
 export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])): void {
-  put(key, { queue: typeof next === "function" ? next(knownOf(key).queue) : next, refused: undefined });
+  const k = knownOf(key), queue = typeof next === "function" ? next(k.queue) : next;
+  put(key, { queue, refused: undefined, ...(queue.length ? {} : { held: undefined }) });
 }
+/** The person sends what waited since an earlier page. */
+export const releaseQueue = (key: string) => put(key, { held: undefined, refused: undefined });
 /** A conversation known by a stand-in key got its id: what is known of it goes with it. */
 export function adopt(from: string, id: string): void {
   const k = known.get(from);
@@ -157,20 +186,37 @@ export const conversationId = (machine: string | null, id: string) => (machine &
 /** Answers lost before the page says so: the first is asked again within a second. */
 const TELL_AFTER = 2;
 let lastGoing = 0;
+/** Another message among those on their way. What comes back finds it, and changes it (null: it is no longer one), also when its conversation got its id meanwhile. */
+export function goes(key: string, g: Omit<Going, "id">): OneGoing {
+  const id = ++lastGoing;
+  put(key, { going: [...knownOf(key).going, { ...g, id }] });
+  return goingBy(id);
+}
+export type OneGoing = { now: () => Going | undefined; change: (patch: Partial<Going> | null) => void };
+export function goingBy(id: number): OneGoing {
+  return {
+    now: () => [...known.values()].flatMap((k) => k.going).find((x) => x.id === id),
+    change: (patch) => {
+      const at = [...known].find(([, k]) => k.going.some((x) => x.id === id))?.[0];
+      if (at !== undefined) put(at, { going: knownOf(at).going.flatMap((x) => (x.id !== id ? [x] : patch ? [{ ...x, ...patch }] : [])) });
+    },
+  };
+}
 /**
  * One message on its way for a conversation: `work` makes the request and sends it with what it is given, which asks
  * until the Space answers (send-once.ts), for as long as the page is open or until the person has it back.
  */
 export async function deliver<T>(key: string, turn: Turn, work: (send: Send) => Promise<T>, asks: Pick<SendOptions, "waitsMs"> = {}): Promise<T> {
   const ctrl = new AbortController();
-  const id = ++lastGoing;
-  const at = () => [...known].find(([, k]) => k.going.some((g) => g.id === id))?.[0] ?? key;
-  const change = (next: (all: Going[]) => Going[]) => put(at(), { going: next(knownOf(at()).going) });
-  change((all) => [...all, { id, turn, asking: false, stop: () => ctrl.abort(new AnswerLost()) }]);
+  const { change } = goes(key, { turn, asking: false, stop: () => ctrl.abort(new AnswerLost()) });
   try {
-    return await work((post) => sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost: (times) => times === TELL_AFTER && change((all) => all.map((g) => (g.id === id ? { ...g, asking: true } : g))) }));
+    return await work((post) => {
+      // Kept with its id before it leaves: a page that ends now can still ask whether it arrived.
+      change({ post });
+      return sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost: (times) => times === TELL_AFTER && change({ asking: true }) });
+    });
   } finally {
-    change((all) => all.filter((g) => g.id !== id));
+    change(null);
   }
 }
 
@@ -239,16 +285,18 @@ export function warmUp(c: Reach, settings: TurnSettings, project: number | null 
 const draining = new Set<string>();
 /** The queue as one message once the turn it waited for ended (a command in it as a turn of its own). What the Space refuses goes back, and waits for the person. */
 export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
-  const { queue, refused, going: before } = knownOf(c.key);
+  const { queue, refused, held, going: before } = knownOf(c.key);
   // One that is still on its way may turn out to be for this queue, or the turn it waits for.
-  if (!queue.length || refused !== undefined || before.length || draining.has(c.key)) return;
+  if (!queue.length || held || refused !== undefined || before.some((g) => !g.kept) || draining.has(c.key)) return;
   const { turn, rest } = nextOfQueue(queue);
   const going = queue.slice(0, queue.length - rest.length);
   // What stays behind must not go while this one is on its way.
   draining.add(c.key);
-  put(c.key, { queue: rest });
   try {
-    const { run } = await deliver(c.key, turn, (send) => startOn(c, settings, turn, {}, send));
+    // Among those on their way before it leaves the queue: a page that ends in between has it still.
+    const sent = deliver(c.key, turn, (send) => startOn(c, settings, turn, {}, send));
+    put(c.key, { queue: rest });
+    const { run } = await sent;
     if (run) started(c.key, run, over);
   } catch (e) {
     put(c.key, { queue: [...going, ...knownOf(c.key).queue], refused: (e as Error).message });
@@ -325,10 +373,10 @@ export const usePrime = (): Prime | null =>
   useSyncExternalStore((l) => (primeListeners.add(l), () => void primeListeners.delete(l)), () => prime, () => null);
 
 /** Words from elsewhere (an app beside it, a link) for the open conversation's box; never sent by themselves. */
-let words: { key: string; text: string; at: number } | null = null;
+let words: { key: string; text: string; images: ChatImage[]; at: number } | null = null;
 const wordListeners = new Set<() => void>();
-export function putWords(key: string, text: string): void {
-  words = { key, text, at: Date.now() };
+export function putWords(key: string, text: string, images: ChatImage[] = []): void {
+  words = { key, text, images, at: Date.now() };
   for (const l of wordListeners) l();
 }
 export const useWords = (key: string) => {

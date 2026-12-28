@@ -76,7 +76,7 @@ async function attempt(url: string, body: string, signal: AbortSignal | undefine
 }
 
 /** Until the time is over, or the network or the person is back. */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   const page = typeof window === "undefined" ? null : window;
   return new Promise((resolve, reject) => {
     const done = () => {

@@ -15,7 +15,7 @@ import ModelPill, { refusal } from "./ModelPill.tsx";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, queueTitle, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -28,6 +28,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   placeholder: string;
   before?: ReactNode;
   prefill?: PlainBar["prefill"];
+  queueTitle?: ReactNode;
   heldBy?: string;
   rows?: number;
   autoFocus?: boolean;
@@ -82,6 +83,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     model: <ModelPill agent={agent} settings={settings} session={runsOn} begun={!!session.sid} onSettings={onSettings} at={modelAt} onAt={setModelAt} />,
     before,
     prefill,
+    queueTitle,
     heldBy,
     autoFocus,
     rows,
