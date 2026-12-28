@@ -198,8 +198,11 @@ test("a built-in page has its icon, name and controls in one head", () => {
 
 test("an empty Home names where its first card comes from, and offers what is here only when something is", () => {
   const say = (k: Key) => translate("en", k);
-  const html = draw(<HomeEmpty />);
+  const html = draw(<HomeEmpty fills={false} />);
   for (const k of ["board.home.title", "board.home.text", "board.home.store", "board.home.ask"] as const) expect(html).toContain(say(k).replace("'", "&#x27;"));
   expect(html).not.toContain(say("board.home.add"));
-  expect(draw(<HomeEmpty onAdd={noop} />)).toContain(say("board.home.add"));
+  expect(draw(<HomeEmpty fills={false} onAdd={noop} />)).toContain(say("board.home.add"));
+  // Said only where it is so: not on a Home the person emptied.
+  expect(html).not.toContain(say("board.home.fills"));
+  expect(draw(<HomeEmpty fills />)).toContain(say("board.home.fills"));
 });

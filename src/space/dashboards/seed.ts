@@ -14,7 +14,8 @@ import { type DashboardItem, HOME_DASHBOARD, defaultSize, firstTitle, parseRef }
 export type Catalogue = { apps: string[]; widgets: { id: string; size: string }[] };
 export type Seed = { dashboards: { id: string; title: string; items: DashboardItem[] }[]; rail: string[] };
 
-const HOME_WIDGETS = 6;
+/** As many cards as Home begins with, and as many as come to it by themselves. */
+export const HOME_WIDGETS = 6;
 const RAIL_MAX = 10;
 
 /** `fresh`: nobody has used this Space yet. `zh`: the person reads Chinese; a title is the person's to change after. */
@@ -32,12 +33,12 @@ export function seedDashboards(screens: Layout["screens"], catalogue: Catalogue,
   const rest = (screens ?? []).filter((s) => s.id !== HOME_SCREEN);
   return {
     dashboards: [
-      { id: HOME_DASHBOARD, title: firstTitle(opts.zh), items: itemsOf(widgets.length ? widgets : catalogue.widgets.slice(0, HOME_WIDGETS).map((w) => `widget:${w.id}`)) },
+      { id: HOME_DASHBOARD, title: firstTitle(opts.zh), items: opts.fresh ? [] : itemsOf(widgets.length ? widgets : catalogue.widgets.slice(0, HOME_WIDGETS).map((w) => `widget:${w.id}`)) },
       ...rest.map((s, i) => ({ id: opts.newId(), title: s.name || firstTitle(opts.zh, i + 2), items: itemsOf(of(s, "widget", "app")) })),
     ],
     // Space Assistant is what "New" opens, so it has no line of its own. The Director and the Engineer work
-    // without one: a person who has not met them yet finds the App Store instead.
-    rail: opts.fresh ? [`dashboard:${HOME_DASHBOARD}`, "builtin:store"] : [`dashboard:${HOME_DASHBOARD}`, ...[DIRECTOR_AGENT, ENGINEER_AGENT].map((a) => `agent:${a}`), ...(apps.length ? apps : catalogue.apps.map((a) => `app:${a}`))].slice(0, RAIL_MAX),
+    // without one: a person who has not met them yet finds the App Store instead. Home joins with its first card.
+    rail: opts.fresh ? ["builtin:store"] : [`dashboard:${HOME_DASHBOARD}`, ...[DIRECTOR_AGENT, ENGINEER_AGENT].map((a) => `agent:${a}`), ...(apps.length ? apps : catalogue.apps.map((a) => `app:${a}`))].slice(0, RAIL_MAX),
   };
 }
 

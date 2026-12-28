@@ -141,7 +141,7 @@ process.exit(await p.exited);
       return { status: r.status, body: (await r.json()) as T };
     };
     const rail = async () => (await call<{ rail: string[] }>("GET", "/api/dashboards")).body.rail;
-    const first = ["dashboard:home", "builtin:store"];
+    const first = ["builtin:store"];
     expect(await rail()).toEqual(first);
 
     type Topic = { id: number; title: string; state: string; lead: { agent: string } };

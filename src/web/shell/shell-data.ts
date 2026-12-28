@@ -44,6 +44,7 @@ const dashboard: Decoder<DashboardView> = object({
   title: string,
   items: array(dashboardItem),
   layout: optional(dashboardLayout),
+  fills: optional((): true => true),
   createdAt: number,
   updatedAt: number,
 });

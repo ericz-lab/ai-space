@@ -71,12 +71,125 @@ function boards(world: World = {}) {
   return { service, routes, call, list };
 }
 
+describe("a new Space's Home fills itself", () => {
+  /** A new Space, and apps to install into it: `a0`…, each with two widgets, and `plain` without one. */
+  const start = (db?: Database) => {
+    const catalogue: Catalogue = { apps: [], widgets: [] };
+    const b = boards({ ...NEW, catalogue, ...(db ? { db } : {}) });
+    const install = (...apps: string[]) => {
+      for (const a of apps) {
+        catalogue.apps.push(a);
+        if (a !== "plain") catalogue.widgets.push({ id: `${a}/first`, size: "2x1" }, { id: `${a}/second`, size: "1x1" });
+        b.service.arrived(a);
+      }
+    };
+    const home = () => b.service.get("home");
+    return { ...b, catalogue, install, home, refs: () => home().items.map((i) => i.ref) };
+  };
+
+  test("the first card of an app that arrives goes there at its own size, and Home to the top of the rail", async () => {
+    const { list, install, home, refs, service } = start();
+    await list();
+    install("plain");
+    expect([refs(), service.rail()]).toEqual([[], ["builtin:store", "app:plain"]]);
+    install("a0");
+    expect(home().items).toMatchObject([{ ref: "widget:a0/first", w: 2, h: 2 }]);
+    expect(service.rail()).toEqual(["dashboard:home", "builtin:store", "app:plain", "app:a0"]);
+    install("a1");
+    expect(refs()).toEqual(["widget:a0/first", "widget:a1/first"]);
+    // Installed again: its card is still there.
+    service.arrived("a1");
+    expect(refs()).toEqual(["widget:a0/first", "widget:a1/first"]);
+  });
+
+  test("an app that gets its first card later has it there then", async () => {
+    const { list, install, catalogue, refs, service } = start();
+    await list();
+    install("plain");
+    service.carded("plain");
+    expect(refs()).toEqual([]);
+    catalogue.widgets.push({ id: "plain/new", size: "1x1" });
+    service.carded("plain");
+    expect([refs(), service.rail()]).toEqual([["widget:plain/new"], ["dashboard:home", "builtin:store", "app:plain"]]);
+  });
+
+  test("six at most", async () => {
+    const { list, install, refs } = start();
+    await list();
+    install(...Array.from({ length: 8 }, (_, i) => `a${i}`));
+    expect(refs()).toEqual(Array.from({ length: 6 }, (_, i) => `widget:a${i}/first`));
+  });
+
+  test("any change of its cards ends it, also taking the last one off; a new name or layout does not", async () => {
+    type Items = DashboardView["items"];
+    const changes: [string, (items: Items) => unknown][] = [
+      ["removed", (i) => i.slice(1)],
+      ["all removed", () => []],
+      ["added", (i) => [...i, { ref: "widget:a0/second" }]],
+      ["resized", (i) => [{ ...i[0]!, h: 3 }, ...i.slice(1)]],
+      ["put in another order", (i) => [...i].reverse()],
+    ];
+    for (const [what, change] of changes) {
+      const { list, service, install, home, refs } = start();
+      await list();
+      install("a0", "a1");
+      service.change("home", { title: "Mine", layout: "canvas", items: home().items });
+      install("a2");
+      expect([what, refs().length, home().fills]).toEqual([what, 3, true]);
+      expect(service.change("home", { items: change(home().items) }).fills).toBeUndefined();
+      const kept = refs();
+      install("a3");
+      expect([what, refs()]).toEqual([what, kept]);
+    }
+  });
+
+  test("Home is put in the rail once: taken off, it stays off, whoever put it there", async () => {
+    const one = start();
+    await one.list();
+    one.install("a0");
+    one.service.setRail(["app:a0"]);
+    one.install("a1");
+    expect(one.service.rail()).toEqual(["app:a0", "app:a1"]);
+    expect(one.refs()).toHaveLength(2);
+    // Pinned by the person while it was empty, and taken off again.
+    const two = start();
+    await two.list();
+    two.service.setRail(["builtin:store", "dashboard:home"]);
+    two.install("a0");
+    expect(two.service.rail()).toEqual(["builtin:store", "dashboard:home", "app:a0"]);
+    two.service.setRail(["builtin:store"]);
+    two.install("a1");
+    expect(two.service.rail()).toEqual(["builtin:store", "app:a1"]);
+  });
+
+  test("a first card the person or an agent puts there shows Home too, and is the last to come with its place", async () => {
+    const { list, install, refs, service } = start();
+    await list();
+    service.change("home", { items: [{ ref: "component:c1" }] });
+    expect(service.rail()).toEqual(["dashboard:home", "builtin:store"]);
+    install("a0");
+    expect([refs(), service.rail()]).toEqual([["component:c1"], ["dashboard:home", "builtin:store", "app:a0"]]);
+  });
+
+  test("how far it is outlives a restart", async () => {
+    const db = new Database(":memory:");
+    await start(db).list();
+    const second = start(db);
+    second.install("a0");
+    expect([second.refs().length, second.service.rail()[0]]).toEqual([1, "dashboard:home"]);
+    second.service.change("home", { items: [] });
+    const third = start(db);
+    third.install("a0", "a1");
+    expect(third.refs()).toEqual([]);
+  });
+});
+
 /** What an earlier version left in `space.db`: its tables as they were, a Home, and the rail given. */
-function kept(rail: readonly string[]): Database {
+function kept(rail: readonly string[], items = '[{"id":"a","ref":"widget:todo/today","w":2,"h":2,"x":1,"y":3}]'): Database {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE dashboards (id TEXT PRIMARY KEY, title TEXT NOT NULL, items TEXT NOT NULL, agent TEXT, layout TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
   db.exec("CREATE TABLE dashboard_rail (pos INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE)");
-  db.exec(`INSERT INTO dashboards VALUES ('home', 'Home', '[{"id":"a","ref":"widget:todo/today","w":2,"h":2,"x":1,"y":3}]', NULL, 'canvas', 1, 5), ('d2', 'Work', '[]', NULL, NULL, 2, 2)`);
+  db.exec(`INSERT INTO dashboards VALUES ('home', 'Home', '${items}', NULL, 'canvas', 1, 5), ('d2', 'Work', '[]', NULL, NULL, 2, 2)`);
   rail.forEach((ref, i) => db.query("INSERT INTO dashboard_rail VALUES (?, ?)").run(i, ref));
   return db;
 }
@@ -85,14 +198,17 @@ const NEW = { screens: null, catalogue: { apps: [], widgets: [] }, used: () => f
 const TODO: Catalogue = { apps: ["todo"], widgets: [{ id: "todo/today", size: "2x1" }] };
 
 describe("a new Space", () => {
-  test("its rail is Home and the App Store; the Director and the Engineer are not in it", async () => {
-    expect((await boards(NEW).list()).rail).toEqual(["dashboard:home", "builtin:store"]);
+  test("its rail is the App Store alone: Home is empty, and the person has not met the Director and the Engineer", async () => {
+    const { rail, dashboards } = await boards(NEW).list();
+    expect(rail).toEqual(["builtin:store"]);
+    expect(dashboards).toMatchObject([{ id: "home", items: [], fills: true }]);
   });
 
   test("the app whose installation comes before the page was ever opened does not make it a used one; another app does", async () => {
     const one = boards({ ...NEW, catalogue: TODO, used: (arriving) => arriving !== "todo" });
     one.service.arrived("todo");
     expect((await one.list()).rail).toEqual(["dashboard:home", "builtin:store", "app:todo"]);
+    expect((await one.list()).dashboards[0]!.items.map((i) => i.ref)).toEqual(["widget:todo/today"]);
     const two = boards({ ...NEW, catalogue: { ...TODO, apps: ["calendar", "todo"] } });
     two.service.arrived("todo");
     expect((await two.list()).rail).toEqual(["dashboard:home", "agent:space/director", "agent:space/engineer", "app:calendar", "app:todo"]);
@@ -118,6 +234,7 @@ describe("a Space that was in use keeps what it had", () => {
           ["home", "Home", "canvas", [{ id: "a", ref: "widget:todo/today", w: 2, h: 2, x: 1, y: 3 }], 5],
           ["d2", "Work", "page", [], 2],
         ]);
+        expect(now.dashboards.map((d) => d.fills)).toEqual([undefined, undefined]);
         // A new app joins the rail's end, as before, and nothing else moves.
         service.arrived("calendar");
         const after = await list();
@@ -125,6 +242,18 @@ describe("a Space that was in use keeps what it had", () => {
         expect(after.dashboards).toEqual(now.dashboards);
       }
     });
+
+  test("its Home takes no card by itself, with room or empty, in the rail or not", async () => {
+    const catalogue = { apps: ["new"], widgets: [{ id: "new/card", size: "2x1" }] };
+    for (const items of [undefined, "[]"])
+      for (const rail of [["dashboard:home", "agent:space/director", "agent:space/engineer"], ["app:todo"]]) {
+        const { list, service } = boards({ ...NEW, catalogue, db: kept(rail, items) });
+        const before = (await list()).dashboards;
+        service.arrived("new");
+        service.carded("new");
+        expect(await list()).toMatchObject({ dashboards: before, rail: [...rail, "app:new"] });
+      }
+  });
 
   test("one from before there were dashboards begins as it always did, whatever shows its use: screens, an app, a conversation or an order", async () => {
     const agents = ["dashboard:home", "agent:space/director", "agent:space/engineer"];
