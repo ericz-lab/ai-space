@@ -74,6 +74,8 @@ export type FollowOptions = {
    * `POST /chat` that starts a turn and answers with its stream. The run's id is then its `x-run-id`.
    */
   start?: (signal?: AbortSignal) => Promise<Response>;
+  /** What was read of the run before: it goes on after its last seq, and is where the reading is then counted. */
+  read?: SseParser;
   /** After each good answer, the first and every reattach, with the run's id (null if `start`'s named none). */
   onResponse?: (runId: string | null) => void;
   /** Before each wait to reattach. */
@@ -90,7 +92,7 @@ export type FollowOptions = {
  */
 export async function followRun(base: string, runId: string | null, onEvent: (ev: Record<string, unknown>) => void, opts: FollowOptions = {}): Promise<string | null> {
   const { signal, start, onResponse, onRetry } = opts;
-  const parser = new SseParser();
+  const parser = opts.read ?? new SseParser();
   let id = runId;
   let opened = false;
   try {

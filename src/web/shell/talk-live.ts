@@ -99,8 +99,8 @@ export type Live = {
   live: DevTurn | null;
   running: boolean;
   runId: string | null;
-  /** The stream dropped and is being had again, or was lost. */
-  link: "ok" | "retrying" | "lost";
+  /** The stream dropped and is being had again, or was lost; `catching`: what was done before the page came is still being read. */
+  link: "ok" | "retrying" | "catching" | "lost";
   /** Have a lost stream again. */
   again: () => void;
   /** Its runtime no longer has it: the words may be read, not gone on with. */
@@ -179,7 +179,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
     return withEnded(turns, k.ended).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, sid, error, jobs]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", again: run.again, kept: !!history?.kept, error: history ? "" : error, failure, report };
+  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : run.catching ? "catching" : "ok", again: run.again, kept: !!history?.kept, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */

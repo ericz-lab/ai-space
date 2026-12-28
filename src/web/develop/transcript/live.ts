@@ -1,12 +1,13 @@
 import { NO_RUNTIME } from "../../../space/agents/turn.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadTranscript, type SessionView } from "../develop-api.ts";
-import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
+import { buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { Refused, keepAsking } from "../../live-stream.ts";
-import { followRun, type LiveRun, readRun } from "../../run-follow.ts";
+import { type LiveRun, readRun } from "../../run-follow.ts";
 import { RUN_SOURCE } from "../../../space/agents/run-source.ts";
 import { lenient } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
+import { type RunCopy, copyOf, keepCopy, leaveCopy, newCopy, playRun, takeCopy } from "./run-copy.ts";
 
 /**
  * The Develop page's transcript as the shell holds it (docs/develop.md#transcript): the session's
@@ -15,20 +16,27 @@ import type { RunTap } from "../composer/session-report.ts";
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** What happened before the page came is still being read. */ catching?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
 type Followed = Omit<DevelopRun, "again">;
 
 const endOf = (status: string): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
+const NOTHING: Followed = { live: false, message: null, error: "", turn: null, ended: null };
+const asCopied = (c: RunCopy): Followed => ({ ...NOTHING, live: true, message: c.message, startedAt: c.startedAt, turn: c.turn.turn() });
+
 /**
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
  * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
- * which a transcript does not record) until another run is followed. `tap` is given its events too.
+ * which a transcript does not record) until another run is followed. `tap` is given its events too,
+ * and a run followed with one is kept as far as it was read (run-copy.ts): opened again, it is there at once.
  * `late`: a run that already ended is played from its kept events all the same.
  * `said`: the message of a run this page just started, whose stream is then opened without asking for the run first.
  */
 export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false, said?: string): DevelopRun {
-  const [state, setState] = useState<Followed>({ live: false, message: null, error: "", turn: null, ended: null });
+  const [state, setState] = useState<Followed>(() => {
+    const copy = base && runId && active && tap ? copyOf(base, runId) : undefined;
+    return copy ? asCopied(copy) : NOTHING;
+  });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
   const tapRef = useRef(tap);
@@ -43,49 +51,49 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   const again = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {
     if (!base || !runId || !active) {
-      setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended, over: s.over }));
+      setState((s) => ({ ...NOTHING, ended: s.ended, over: s.over }));
       return;
     }
     // The same run followed again (a lost stream): what is on screen stays until the stream is back.
     const again = of.current === runId;
     of.current = runId;
-    setState((s) => (again && s.turn && !s.ended ? { ...s, live: true, error: "", retrying: true } : { live: false, message: null, error: "", turn: null, ended: null }));
-    const ctrl = new AbortController();
     const report = tapRef.current;
+    let copy = report && takeCopy(base, runId);
+    const had = copy && asCopied(copy);
+    setState((s) => (again && s.turn && !s.ended ? { ...s, live: true, error: "", retrying: true } : (had ?? NOTHING)));
+    const ctrl = new AbortController();
     let gone = false;
     const retrying = () => !gone && setState((s) => (s.retrying ? s : { ...s, retrying: true }));
     /** How the stream said it ended, for when the Space cannot be asked. */
     let told = "done";
     (async () => {
-      const run = saidRef.current ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
+      const run = saidRef.current && !copy ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(() => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
+        if (copy) leaveCopy(base, runId, copy, true);
         setState((s) => ({ ...s, live: false, retrying: false, turn: null, ...(late ? { over: runId } : {}) }));
         return;
       }
-      const message = typeof run.message === "string" ? run.message : null;
-      const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
-      const turn = new LiveTurn(message, startedAt ?? undefined);
-      setState((s) => ({ live: true, message, error: "", startedAt, turn: (again && s.turn) || turn.turn(), ended: null }));
-      // The events one read of the stream brought (a whole turn, when it is opened late) are drawn once.
-      let due = false;
-      const draw = () => {
-        due = false;
-        if (gone) return;
-        const now = turn.turn();
-        setState((s) => ({ ...s, turn: now }));
-      };
-      await followRun(base, runId, (ev) => {
-        turn.apply(ev, Date.now());
-        if (ev.type === "error" && typeof ev.status === "string") told = ev.status;
-        report?.event(ev);
-        if (!due) queueMicrotask(draw);
-        due = true;
-      }, {
+      if (!copy) {
+        copy = newCopy(typeof run.message === "string" ? run.message : null, typeof run.startedAt === "number" ? run.startedAt : null);
+        if (report) keepCopy(base, runId, copy);
+      }
+      const { message, startedAt, turn } = copy;
+      const until = "lastSeq" in run && typeof run.lastSeq === "number" ? run.lastSeq : 0;
+      const first = turn.turn();
+      setState((s) => ({ ...NOTHING, live: true, message, startedAt, turn: (again && s.turn) || first, catching: until > copy!.read.lastSeq }));
+      await playRun(base, runId, copy, {
+        until,
+        draw: (now) => setState((s) => ({ ...s, turn: now, catching: false })),
+        event: (ev) => {
+          if (ev.type === "error" && typeof ev.status === "string") told = ev.status;
+          report?.event(ev);
+        },
         signal: ctrl.signal,
         onResponse: () => !gone && setState((s) => (s.retrying ? { ...s, retrying: false } : s)),
         onRetry: retrying,
       });
+      leaveCopy(base, runId, copy, true);
       report?.whole(runId);
       if (gone) return;
       const over = await readRun(base, runId).catch(() => null);
@@ -107,6 +115,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     return () => {
       gone = true;
       ctrl.abort();
+      if (copy) leaveCopy(base, runId, copy);
     };
   }, [base, runId, active, tries]);
   return { ...state, again };
