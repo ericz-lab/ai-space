@@ -8,6 +8,7 @@ import type { EventTrigger, RunStatus, Schedule } from "../space/scheduler/types
 import type { Kind as UsageKind, UsageRow } from "../space/usage/types.ts";
 import { recordDeviceAppOpen } from "./device-usage.ts";
 import type { I18n } from "./i18n.ts";
+import { failureOf, fetchWhole } from "./live-stream.ts";
 
 /**
  * Types of the panel API as the browser sees them, plus tiny fetch helpers. A type the Server already
@@ -303,10 +304,14 @@ export type ChatRun = {
   trigger?: "user" | "background" | "delegation";
 };
 
-export async function getJson<T>(path: string): Promise<T> {
-  const r = await fetch(path);
-  const j = (await r.json()) as T & { ok: boolean; error?: string };
-  if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+/** The longest a Space takes to answer a read: one it forwards to a peer it gives up itself after 65 s. */
+const READ_MS = 70_000;
+
+/** A read; it fails when it is not answered (`answerMs`) or its answer stops coming, so that one lost to a poor network does not hold up what waits for it. */
+export async function getJson<T>(path: string, answerMs = READ_MS): Promise<T> {
+  const r = await fetchWhole(path, { answerMs });
+  const j = (await r.clone().json().catch(() => null)) as (T & { ok: boolean }) | null;
+  if (!j?.ok) throw await failureOf(r);
   return j;
 }
 
@@ -327,7 +332,7 @@ export type PeerAnswer<T> = ({ peer: string } & T) | { peer: string; old: true }
  */
 export async function loadPeer<T extends object>(peer: string, path: string, pick: (body: Record<string, unknown>) => T): Promise<PeerAnswer<T>> {
   try {
-    const r = await fetch(peerApi(peer, path));
+    const r = await fetchWhole(peerApi(peer, path), { answerMs: READ_MS });
     if (r.status === 404) {
       const body: unknown = await r.clone().json().catch(() => ({}));
       const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : "";
@@ -335,7 +340,7 @@ export async function loadPeer<T extends object>(peer: string, path: string, pic
     }
     // An older core answers a path it does not know with its page, not JSON.
     if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d: unknown = await r.json();
+    const d: unknown = await r.json().catch(() => null);
     const body: Record<string, unknown> = d && typeof d === "object" ? { ...d } : {};
     if (r.status === 403 && typeof body.error === "string" && body.error.includes("is not available over a connection")) return { peer, old: true };
     if (!body.ok) return { peer, error: (typeof body.error === "string" && body.error) || `HTTP ${r.status}` };

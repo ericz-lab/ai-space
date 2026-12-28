@@ -57,7 +57,9 @@ export const dashboardList = object({ dashboards: rows(dashboard), rail: rows(st
 const railSaved = object({ rail: rows(string) });
 export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fields(raw, path).dashboard, `${path}.dashboard`);
 
-const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path), d, path);
+/** How long the lists wait for an answer. They are asked for again anyway, and one that hangs keeps the later ones waiting. */
+const LIST_MS = 15_000;
+const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path, LIST_MS), d, path);
 
 /** The archived conversations of every machine, which the shell's own list leaves out. */
 export const readArchived = async () => (await read("/api/conversations?archived=1", conversationList)).conversations.filter((c) => c.archived);
@@ -90,7 +92,7 @@ export function useShellData() {
   const [failed, setFailed] = useState<string | null>(null);
 
   const readApps = () =>
-    getJson<{ apps: AppInfo[] }>("/api/apps").then((d) => {
+    getJson<{ apps: AppInfo[] }>("/api/apps", LIST_MS).then((d) => {
       setApps(d.apps);
       return d.apps;
     });
@@ -139,7 +141,7 @@ export function useShellData() {
       readApps().then((got) => {
         if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
       }),
-      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1").then((d) => setAgents(d.agents)),
+      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1", LIST_MS).then((d) => setAgents(d.agents)),
       readDashboards(),
     ]);
     const { again } = reading.current;

@@ -41,12 +41,12 @@ export function onWake(wake: (network: boolean) => void): () => void {
 }
 
 /**
- * Calls `dead` once a connection has been silent too long: `ANSWER_MS` for its answer, then
- * `SILENT_MS`; `heard` is called with each sign of life. Time the page was suspended is not silence, and a changed network may have taken the
- * connection with it: then the connection has a moment to bring what was held back for it (a beat it
- * should have had by then), and is dead when nothing comes.
+ * Calls `dead` once a connection has been silent too long: `answerMs` for its answer, then
+ * `SILENT_MS`; `heard` is called with each sign of life. Time the page was suspended is not silence,
+ * and a changed network may have taken the connection with it: then the connection has a moment to
+ * bring what was held back for it (a beat it should have had by then), and is dead when nothing comes.
  */
-function watchSilence(dead: () => void): { heard: () => void; stop: () => void } {
+function watchSilence(dead: () => void, answerMs = ANSWER_MS): { heard: () => void; stop: () => void } {
   let heardAt = Date.now();
   let probing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +61,7 @@ function watchSilence(dead: () => void): { heard: () => void; stop: () => void }
     wait(ms);
   };
   const unwake = onWake((network) => probe(network ? PROBE_MS : Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now())));
-  wait(ANSWER_MS);
+  wait(answerMs);
   return {
     heard: () => {
       heardAt = Date.now();
@@ -82,6 +82,8 @@ type StreamReader = {
   /** The request. One without an answer is given up like a silent stream, unless it is `once`: one that must not be sent again. */
   open: (signal: AbortSignal) => Promise<Response>;
   once?: boolean;
+  /** How long its answer may take. */
+  answerMs?: number;
   /** The answer, before its body is read; what it throws ends the reading. */
   onOpen: (r: Response) => void | Promise<void>;
   /** The next piece of the stream; true ends the reading. */
@@ -91,7 +93,7 @@ type StreamReader = {
 /**
  * Read one connection to its end. Resolves when it ended, or fell silent; rejects when it could not be had or broke, and with an `AbortError` once `signal` aborts.
  */
-async function readStream({ signal, open, once, onOpen, onText }: StreamReader): Promise<"ended" | "silent"> {
+async function readStream({ signal, open, once, answerMs, onOpen, onText }: StreamReader): Promise<"ended" | "silent"> {
   if (signal?.aborted) throw aborted();
   const ctrl = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -107,7 +109,7 @@ async function readStream({ signal, open, once, onOpen, onText }: StreamReader):
   };
   const leave = () => end("left");
   signal?.addEventListener("abort", leave);
-  let quiet = once ? undefined : watchSilence(() => end("silent"));
+  let quiet = once ? undefined : watchSilence(() => end("silent"), answerMs);
   try {
     const r = await Promise.race([open(ctrl.signal), given]);
     quiet ??= watchSilence(() => end("silent"));
@@ -260,11 +262,11 @@ export async function keepAsking<T>(ask: () => Promise<T>, { signal, onDown }: {
   }
 }
 
-/** A `fetch` read to its end under the same watch: rejects when no answer comes, or its body stops coming. */
-export async function fetchWhole(url: string, init: { signal?: AbortSignal } = {}): Promise<Response> {
+/** A `fetch` read to its end under the same watch: rejects when no answer comes within `answerMs`, or its body stops coming. */
+export async function fetchWhole(url: string, { signal, answerMs }: { signal?: AbortSignal; answerMs?: number } = {}): Promise<Response> {
   let head: Response | undefined;
   let body = "";
-  const ended = await readStream({ signal: init.signal, open: (signal) => fetch(url, { signal }), onOpen: (r) => void (head = r), onText: (text) => void (body += text) });
+  const ended = await readStream({ signal, answerMs, open: (s) => fetch(url, { signal: s }), onOpen: (r) => void (head = r), onText: (text) => void (body += text) });
   if (!head || ended === "silent") throw new Error("no answer in time");
   return new Response(body || null, { status: head.status, headers: head.headers });
 }
