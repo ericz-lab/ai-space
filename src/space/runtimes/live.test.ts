@@ -173,6 +173,46 @@ for (const which of ["claude", "codex"] as const) {
       expect(pidOf(forkAgain)).toBe(pidOf(fork)!);
     });
 
+    test("a compaction is told the same way by every runtime, takes no message, and the conversation goes on", async () => {
+      const rt = make(which);
+      const first = turn(rt, { message: which === "codex" ? "usage" : "one" });
+      await first.done;
+      let refused = "";
+      const c = turn(rt, { message: "/compact keep the names", command: "compact", sessionId: first.sid }, (ev, h) => {
+        if (ev.status === "compacting") void h.steer!({ message: "and this" }).catch((e: Error) => (refused = e.message));
+      });
+      await c.done;
+      await Bun.sleep(1);
+      expect(c.error).toBeNull();
+      expect(c.sid).toBe(first.sid!);
+      const told = ofType(c, "system").filter((e) => e.subtype === "status" || e.subtype === "compact_boundary").map((e) => e.status ?? e.compact_metadata).filter(Boolean);
+      expect(told).toMatchObject(["compacting", { trigger: "manual", pre_tokens: which === "codex" ? 1050 : 42000 }]);
+      expect(texts(c)).toEqual([]);
+      expect(refused).toContain("as a new one");
+      const after = turn(rt, { message: "two", sessionId: first.sid });
+      await after.done;
+      expect(texts(after)[0]).toContain("echo: two");
+    });
+
+    test("a side question is answered on a copy while the conversation works on, and leaves no process", async () => {
+      const rt = make(which);
+      const main = turn(rt, { message: "wait" });
+      while (!main.sid) await Bun.sleep(5);
+      const side = turn(rt, { message: "what is this about?", sessionId: main.sid, fork: true, aside: true, permissionMode: "plan" });
+      await side.done;
+      expect(side.error).toBeNull();
+      expect(side.sid).not.toBe(main.sid);
+      expect(texts(side).join(" ")).toContain("what is this about?");
+      expect(main.error).toBeUndefined();
+      const pid = Number(pidOf(side));
+      const gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
+      for (let i = 0; i < 100 && !gone(); i++) await Bun.sleep(20);
+      expect(gone()).toBe(true);
+      await main.handle.steer!({ message: "go" });
+      await main.done;
+      expect(main.error).toBeNull();
+    });
+
     test("a different agent identity never reuses the conversation's process", async () => {
       const rt = make(which);
       const first = turn(rt, { message: "one", systemPrompt: "agent A" });

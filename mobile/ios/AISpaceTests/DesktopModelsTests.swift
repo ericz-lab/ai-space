@@ -218,15 +218,20 @@ struct DesktopModelsTests {
     @Test func aSlowPathSwitchesToPicturesOnce() {
         var s = DesktopSlowPath()
         var seen: [Bool] = []
-        for _ in 0..<6 { seen.append(s.feed(mode: .video, remote: true, delayMs: 300, picturesOffered: true)) }
+        for _ in 0..<6 { seen.append(s.feed(mode: .video, remote: true, held: 0.9, targetKbps: 300, picturesOffered: true)) }
         #expect(seen == [false, false, false, false, true, false])
         var local = DesktopSlowPath()
         seen = []
-        for _ in 0..<8 { seen.append(local.feed(mode: .video, remote: false, delayMs: 300, picturesOffered: true)) }
+        for _ in 0..<8 { seen.append(local.feed(mode: .video, remote: false, held: 0.9, targetKbps: 300, picturesOffered: true)) }
+        #expect(!seen.contains(true))
+        // A path that is only far keeps its video.
+        var far = DesktopSlowPath()
+        seen = []
+        for _ in 0..<8 { seen.append(far.feed(mode: .video, remote: true, held: 0.3, targetKbps: 1500, picturesOffered: true)) }
         #expect(!seen.contains(true))
         var reset = DesktopSlowPath()
         seen = []
-        for d in [300.0, 300, 300, 300, 20, 300] { seen.append(reset.feed(mode: .video, remote: true, delayMs: d, picturesOffered: true)) }
+        for d in [0.9, 0.9, 0.9, 0.9, 0.1, 0.9] { seen.append(reset.feed(mode: .video, remote: true, held: d, targetKbps: 300, picturesOffered: true)) }
         #expect(!seen.contains(true))
     }
 }

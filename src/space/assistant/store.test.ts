@@ -2,6 +2,20 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { AssistantChoices } from "./store.ts";
 
+test("the model picked on each machine is kept beside the others', and an earlier version's pick counts", () => {
+  const db = new Database(":memory:");
+  const choices = new AssistantChoices(db);
+  choices.set("space", "developer", { machine: "", model: "claude/basic" });
+  choices.set("space", "developer", { machine: "david", model: "codex/basic" });
+  choices.set("space", "assistant", { machine: "david", model: "codex/advanced" });
+  expect(choices.models("space", "developer")).toEqual({ "": "claude/basic", david: "codex/basic" });
+  // The default chosen on one machine leaves the other's.
+  choices.set("space", "developer", { machine: "david", model: "" });
+  expect(choices.models("space", "developer")).toEqual({ "": "claude/basic" });
+  db.exec("DROP TABLE assistant_models");
+  expect(new AssistantChoices(db).models("space", "assistant")).toEqual({ david: "codex/advanced" });
+});
+
 test("a pick is kept per app agent, replaced by the next, and removed by an empty one", () => {
   const db = new Database(":memory:");
   const choices = new AssistantChoices(db);

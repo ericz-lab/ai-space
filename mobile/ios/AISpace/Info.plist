@@ -58,6 +58,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Show a machine on the same network straight from it, without the way through the Space.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Pages of your Space can take a photo or video to upload.</string>
 	<key>NSMicrophoneUsageDescription</key>

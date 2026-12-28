@@ -466,11 +466,13 @@ def force_keyframe(pipe):
     """A GstForceKeyUnit event upstream from the video sink (what gst_video_event_new_upstream_force_key_unit builds)."""
     sink = pipe.get_by_name("vsink")
     if not sink:
-        return
+        return False
     s = Gst.Structure.new_empty("GstForceKeyUnit")
     s.set_value("all-headers", True)
     s.set_value("count", 0)
-    sink.get_static_pad("sink").send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, s))
+    # push_event, not send_event: a sink pad sends events on towards the source by pushing them to its peer,
+    # and refuses an upstream event sent to itself ("wrong direction"), so the encoder never heard of it.
+    return sink.get_static_pad("sink").push_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, s))
 
 
 def set_bitrate(pipe, encoder, kbps):

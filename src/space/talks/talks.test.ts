@@ -90,7 +90,7 @@ async function space() {
   let talks: TalkService | undefined;
   const agentRoutes = createAgentRoutes({
     ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, conversations: () => conversations, callerApp, agentCallers: ["other"], clipMode: (a, m) => permissions.clip(a, m), isTalk: (a, at) => talks?.holds(a, at) ?? false,
-    develop: { turn: (id) => develop.turn(id), started: (id, run) => develop.started(id, run), sessionStarted: (id, sid) => develop.sessionStarted(id, sid) },
+    develop: { turn: (id) => develop.turn(id), place: (at) => develop.place(at), started: (id, run) => develop.started(id, run), sessionStarted: (id, sid) => develop.sessionStarted(id, sid) },
   }) as Record<string, Partial<Record<string, Handler>>>;
   /** What reached the chat route, for the level a turn was started at. */
   const turns: Body[] = [];

@@ -4,9 +4,11 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AppInfo } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
-import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import { commandOf } from "../develop/develop-composer-rules.ts";
+import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
+import type { SeenTurn } from "./talk-state.ts";
 
 /**
  * How the shell draws a conversation's turns (docs/unified-shell.md#the-shell): the work behind one
@@ -22,8 +24,10 @@ export type Block =
   | { kind: "child"; id: string; delegation: number; view?: DelegationView }
   | { kind: "ask"; id: string; step: Step<"approval"> }
   | { kind: "added"; id: string; text: string }
+  /** The line for what was done from here to the next message: `steps` behind it, `last` when none follows. */
+  | { kind: "work"; id: string; steps: DevStep[]; last: boolean; /** Children sent out in it. */ sent: number }
   | { kind: "compact"; id: string; step: Step<"compact"> };
-/** One turn as drawn: `work` behind the line, `blocks` below it. */
+/** One turn as drawn: `work` is all that stands behind its lines, `blocks` in reading order. */
 export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[] };
 
 const showKey = (s: Shown) => `${s.kind}:${s.id}`;
@@ -36,36 +40,56 @@ export function showLines(text: string): { shown: Shown[]; text: string } {
 }
 
 /**
- * A turn's words and what stands on its own; everything else is work. An ended turn says its closing
- * text (or, when it ended on a call, the last thing it said); a running one the newest text, so
- * what it said on the way folds as the next text begins.
+ * A turn's words and what stands on its own; everything else is work. A message added to the turn
+ * ends one part of it and begins the next: each part has its own line for its work, over its own
+ * words, so what stood above the message stays as it was and what is done after it stands below. A
+ * part says its newest text, so what it said on the way folds as the next text begins; the last part
+ * of an ended turn says its closing texts (or, when it ended on a call, the last thing it said).
  */
 export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x): LaidTurn {
-  const steps = turn.steps;
-  let tail = steps.length;
-  while (tail > 0 && steps[tail - 1]!.kind === "text") tail--;
-  const lastText = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
-  const says = (i: number) => i === lastText || (turn.end !== "running" && i >= tail);
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
     for (const show of list) if (!blocks.some((b) => b.kind === "show" && showKey(b.show) === showKey(show))) blocks.push({ kind: "show", id: `show:${showKey(show)}`, show });
   };
-  steps.forEach((s, i) => {
-    if (s.kind === "text") {
-      const { shown, text } = showLines(clean(s.text));
-      if (says(i)) {
-        if (text.trim()) blocks.push({ kind: "text", id: s.id, text, live: s.live });
-      } else if (text.trim()) work.push(s);
-      return shows(shown);
-    }
-    if (s.kind === "approval" && s.state === "waiting") return void blocks.push({ kind: "ask", id: s.id, step: s });
-    if (s.kind === "steer") return void blocks.push({ kind: "added", id: s.id, text: s.text });
-    if (s.kind === "compact") return void blocks.push({ kind: "compact", id: s.id, step: s });
-    if (s.kind === "delegation") return void blocks.push({ kind: "child", id: s.id, delegation: s.delegation, ...(s.view ? { view: s.view } : {}) });
-    work.push(s);
-    if (s.kind === "tool") shows(showLines(s.output).shown);
-  });
+  // Named by their place in the turn: the stream and the transcript number their steps differently, and
+  // a block keeps its element when the one takes the other's place.
+  const part = (steps: DevStep[], n: number, last: boolean) => {
+    let tail = steps.length;
+    while (last && turn.end !== "running" && tail > 0 && steps[tail - 1]!.kind === "text") tail--;
+    const newest = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
+    const line: Extract<Block, { kind: "work" }> = { kind: "work", id: `work:${n}`, steps: [], last, sent: 0 };
+    const at = blocks.push(line) - 1;
+    steps.forEach((s, i) => {
+      if (s.kind === "text") {
+        const { shown, text } = showLines(clean(s.text));
+        if (i === newest || i >= tail) {
+          if (text.trim()) blocks.push({ kind: "text", id: i === newest ? `say:${n}` : `say:${n}:${i - steps.length}`, text, live: s.live });
+        } else if (text.trim()) line.steps.push(s);
+        return shows(shown);
+      }
+      if (s.kind === "approval" && s.state === "waiting") return void blocks.push({ kind: "ask", id: s.id, step: s });
+      if (s.kind === "compact") return void blocks.push({ kind: "compact", id: s.id, step: s });
+      if (s.kind === "delegation") {
+        line.sent++;
+        return void blocks.push({ kind: "child", id: s.id, delegation: s.delegation, ...(s.view ? { view: s.view } : {}) });
+      }
+      line.steps.push(s);
+      if (s.kind === "tool") shows(showLines(s.output).shown);
+    });
+    // Nothing was done in it: no line, but for a turn that runs or did not end well, which says so on its last.
+    if (!line.steps.length && (!last || turn.end === "done")) blocks.splice(at, 1);
+    work.push(...line.steps);
+  };
+  let from = 0;
+  let n = 0;
+  for (const [i, s] of turn.steps.entries()) {
+    if (s.kind !== "steer") continue;
+    part(turn.steps.slice(from, i), n, false);
+    blocks.push({ kind: "added", id: `added:${n++}`, text: s.text });
+    from = i + 1;
+  }
+  part(turn.steps.slice(from), n, true);
   return { turn, work, blocks };
 }
 
@@ -80,24 +104,69 @@ export function layTurns(turns: DevTurn[], clean?: (text: string) => string): La
   return laid;
 }
 
+/** A result can repeat a delegation from an earlier run. Update its original card in place,
+ * keeping untouched turns referentially stable as the live response grows. */
+export function mergeChildren(turns: LaidTurn[]): LaidTurn[] {
+  const first = new Map<number, Block>();
+  const latest = new Map<number, DelegationView>();
+  let repeated = false;
+  for (const turn of turns) for (const block of turn.blocks) {
+    if (block.kind !== "child") continue;
+    if (first.has(block.delegation)) repeated = true;
+    else first.set(block.delegation, block);
+    if (block.view) latest.set(block.delegation, block.view);
+  }
+  if (!repeated) return turns;
+  return turns.map((turn) => {
+    if (!turn.blocks.some((b) => b.kind === "child")) return turn;
+    const blocks = turn.blocks.filter((b) => b.kind !== "child" || first.get(b.delegation) === b).map((b) => {
+      if (b.kind !== "child") return b;
+      const view = latest.get(b.delegation);
+      return view && view !== b.view ? { ...b, view } : b;
+    });
+    return blocks.length === turn.blocks.length && blocks.every((b, i) => b === turn.blocks[i]) ? turn : { ...turn, blocks };
+  });
+}
+
 /** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */
 export const cleanFor = (agent: string) => (agent === "space/director" ? liveWords : (x: string) => x);
 /** What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). */
 export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
 
 /**
- * The transcript with the turns seen here to their end: a turn it holds takes what only the stream
- * said (time, tokens, cost, the cards' token, pictures, the error); one it does not hold yet, or
- * never will (a runtime without a transcript), is kept after it.
+ * Where the turn that runs begins in a transcript read while it ran, or its length when it is not in it
+ * yet; `from`: the turns known to be before it, for the same words may have been said earlier.
  */
-export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
-  // From the newest back, for the same words may be said twice; an answer that differs is another turn's.
+export function startOfRun(turns: DevTurn[], message: string | null, from: number): number {
+  const own = (message ?? "").trim();
+  if (!own) return turns.length;
+  // A compaction has no message to find: the transcript may end with its mark.
+  if (commandOf(own)) return Math.max(from, turnsBeforeRun(turns, own).length);
+  const at = turns.findLastIndex((t, i) => i >= from && !!t.person?.includes(own));
+  return at < 0 ? turns.length : at;
+}
+
+/**
+ * The transcript with the turns seen here to their end: a turn it holds takes what only the stream
+ * said (time, tokens, cost, the cards' token, pictures, the error) and the id it was drawn under, so
+ * it stays the same turn on the page; one it does not hold yet, or never will (a runtime without a
+ * transcript), is kept after it. One whose place is known (`at`) is the turn there whatever it says:
+ * a transcript read while the turn ran holds a part of it.
+ */
+export function withEnded(history: DevTurn[], ended: SeenTurn[]): DevTurn[] {
+  // From the newest back, for the same words may be said twice; without a place, an answer that differs is another turn's.
   const at = new Map<DevTurn, number>();
   let before = history.length;
   for (const e of ended.toReversed()) {
     const own = e.person?.trim();
     const closing = closingText(e);
-    const found = history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
+    const from = e.at;
+    // A compaction the person asked for says nothing: it is known by its mark.
+    const compacted = !own && !closing && marked(e);
+    const begun = (t: DevTurn | undefined) => !!t && (compacted ? marked(t) : own ? !!t.person?.includes(own) : t.person === null);
+    const found = from !== undefined
+      ? from < before && begun(history[from]) ? from : history.findLastIndex((t, i) => i > from && i < before && begun(t))
+      : history.findLastIndex((t, i) => i < before && begun(t) && (compacted || (own ? [closing, ""].includes(closingText(t)) : !!closing && closingText(t) === closing)));
     if (found < 0) continue;
     at.set(e, found);
     before = found;
@@ -106,10 +175,10 @@ export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
   const out: DevTurn[] = [];
   let next = 0;
   let waiting: DevTurn[] = [];
-  for (const [n, e] of ended.entries()) {
+  for (const e of ended) {
     const found = at.get(e);
     if (found === undefined) {
-      waiting.push({ ...e, id: `${e.id}:seen${n}` });
+      waiting.push(e);
       continue;
     }
     // One the transcript lacks stands where it was seen: before the next one it has.
@@ -147,8 +216,9 @@ export function splitAtRuns(history: DevTurn[], said: string[]): DevTurn[] {
 /** A turn of the transcript with what only the stream said of it. */
 const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...t,
+  id: e.id,
   // Read as the turn ends, a transcript may still lack its last steps; some never name a call.
-  ...(e.steps.length > t.steps.length ? { steps: e.steps } : {}),
+  ...(e.steps.length >= t.steps.length ? { steps: e.steps } : {}),
   ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
   ...(t.startedAt === undefined && e.startedAt !== undefined ? { startedAt: e.startedAt, ...(e.endedAt !== undefined ? { endedAt: e.endedAt } : {}) } : {}),
   ...(e.usage ? { usage: e.usage } : {}),
@@ -159,6 +229,7 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
 
+const marked = (t: DevTurn): boolean => t.steps.some((s) => s.kind === "compact");
 const closingText = (t: DevTurn): string => {
   const last = t.steps.findLast((s) => s.kind === "text");
   return last?.kind === "text" ? last.text.trim() : "";

@@ -34,6 +34,7 @@ const conversation: Decoder<ConversationView> = object({
   archived: boolean,
   from: optional(object({ app: string, ref: string, title: string })),
   parentId: nullable(string),
+  railParentId: optional(string),
   createdAt: number,
   lastActiveAt: number,
 });
