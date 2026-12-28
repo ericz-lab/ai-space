@@ -17,7 +17,7 @@ function shell(db = new Database(":memory:")) {
   const components = new Set(["c1", "c2"]);
   const widgets = [{ id: "todo/today", size: "2x1" }];
   let at = 1000, ids = 0, runs = 0;
-  const dashboards = new DashboardService({ store: new DashboardStore(db), screens: () => null, catalogue: () => ({ apps: ["todo", "calendar"], widgets }), componentExists: (id) => components.has(id), now: () => ++at });
+  const dashboards = new DashboardService({ store: new DashboardStore(db), screens: () => null, catalogue: () => ({ apps: ["todo", "calendar"], widgets }), componentExists: (id) => components.has(id), used: () => true, now: () => ++at });
   const service = new InterfaceService({ store: new InterfaceStore(db), dashboards, componentExists: (id) => components.has(id), now: () => ++at, newId: () => `p${++ids}` });
   const news: BoardNews[] = [];
   dashboards.watch((n) => news.push(n));

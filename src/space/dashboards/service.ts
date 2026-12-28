@@ -25,6 +25,8 @@ export type DashboardServiceOptions = {
   screens: () => Layout["screens"];
   catalogue: () => Catalogue;
   componentExists: (id: string) => boolean;
+  /** Whether this Space has been used: it has, or had, an app besides `arriving`, a conversation or an order. */
+  used: (arriving?: string) => boolean;
   now?: () => number;
   newId?: () => string;
 };
@@ -138,7 +140,7 @@ export class DashboardService {
 
   /** An app that was just installed, by the person or an agent, is in the rail at once, after what is there. */
   arrived(app: string): void {
-    this.seed(false);
+    this.seed(false, app);
     const { store } = this.opts;
     const rail = store.rail(), ref = `app:${app}`;
     if (!rail.includes(ref) && rail.length < MAX_RAIL) store.setRail([...rail, ref]);
@@ -186,10 +188,13 @@ export class DashboardService {
     });
   }
 
-  private seed(zh: boolean): void {
+  /** `arriving`: the app whose installation asks, which does not make the Space a used one. */
+  private seed(zh: boolean, arriving?: string): void {
     const { store } = this.opts;
     if (store.get(HOME_DASHBOARD)) return;
-    const seed: Seed = seedDashboards(this.opts.screens(), this.opts.catalogue(), { zh, newId: this.newId });
+    const screens = this.opts.screens(), catalogue = this.opts.catalogue();
+    const others = catalogue.apps.some((a) => a !== arriving) || catalogue.widgets.some((w) => w.id.slice(0, w.id.lastIndexOf("/")) !== arriving);
+    const seed: Seed = seedDashboards(screens, catalogue, { fresh: !screens?.length && !others && !this.opts.used(arriving), zh, newId: this.newId });
     const at = this.now();
     store.atomic(() => {
       for (const d of seed.dashboards) store.put({ ...d, title: d.title.slice(0, 60), agent: null, createdAt: at, updatedAt: at });

@@ -827,7 +827,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Dashboards and the components agents make for them (docs/dashboards.md), and how the shell around them looks (docs/interface.md).
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists });
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any() });
   const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
