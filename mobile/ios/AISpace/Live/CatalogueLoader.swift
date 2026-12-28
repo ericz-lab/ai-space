@@ -80,6 +80,8 @@ final class CatalogueLoader: ObservableObject {
             outcome = .ok
         } catch SpaceAPIError.authenticationRequired {
             outcome = .signInNeeded
+        } catch SpaceAPIError.http(let code, let message) where SpaceCheck.isAway(code) {
+            outcome = .unreachable("HTTP \(code) \(message)")
         } catch SpaceAPIError.http(let code, let message) {
             outcome = .incompatible("HTTP \(code) \(message)")
         } catch SpaceAPIError.invalidResponse {

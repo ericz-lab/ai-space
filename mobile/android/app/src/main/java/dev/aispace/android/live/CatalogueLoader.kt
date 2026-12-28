@@ -121,7 +121,8 @@ class CatalogueLoader(
         } catch (e: SpaceApiError.AuthenticationRequired) {
             LoaderStatus.SignInNeeded
         } catch (e: SpaceApiError.Http) {
-            LoaderStatus.Incompatible("HTTP ${e.code} ${e.msg}")
+            val said = "HTTP ${e.code} ${e.msg}"
+            if (SpaceCheck.isAway(e.code)) LoaderStatus.Unreachable(said) else LoaderStatus.Incompatible(said)
         } catch (e: SpaceApiError.InvalidResponse) {
             LoaderStatus.Incompatible(notASpaceText)
         } catch (e: CatalogueError.NotASpace) {

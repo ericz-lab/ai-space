@@ -25,6 +25,16 @@ struct ShellView: View {
                 }
                 .background(.bar)
             }
+            if session.unanswered, !failed, !waiting {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("The Space does not answer. Trying again…").foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    spacesButton
+                }
+                .font(.footnote).padding(.horizontal, 16).padding(.vertical, 6)
+                .background(.bar)
+            }
             ZStack {
                 Color(uiColor: session.pageBackground).ignoresSafeArea()
                 ShellContainer(session: session)

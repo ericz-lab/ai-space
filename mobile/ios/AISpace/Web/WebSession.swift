@@ -31,6 +31,15 @@ final class WebSession: NSObject, ObservableObject {
     /// A shell under the light or dark its page is in; nil until one has said.
     @Published private(set) var pageIsDark: Bool?
     private var signInWatch: Task<Void, Never>?
+    /// The page is on show and the Space did not answer lately whether it is its own; it is asked again.
+    @Published private(set) var unanswered = false
+    private var asks = Backoff.check
+    private var askAgain: Task<Void, Never>?
+    /// Counts the checks, so the answer to one of an earlier page is dropped.
+    private var checks = 0
+    /// WebKit holds the shell's page. The address alone does not say it: it is already the next page's while
+    /// that loads, and still the last one's when the page's process ended.
+    private var holdsShell = false
 
     @Published private(set) var state: SpaceState = .connecting {
         didSet {
@@ -207,6 +216,7 @@ final class WebSession: NSObject, ObservableObject {
 
     func stop() {
         signInWatch?.cancel()
+        forgetCheck()
         webView.stopLoading()
         isLoading = false
     }
@@ -231,6 +241,8 @@ final class WebSession: NSObject, ObservableObject {
     var showsAppPage: Bool { appHost != nil && webView.url?.host == appHost }
 
     private func check() {
+        forgetCheck()
+        let asked = checks
         if showsAppPage {
             state = .ready
             return
@@ -244,13 +256,36 @@ final class WebSession: NSObject, ObservableObject {
             return
         }
         webView.callAsyncJavaScript(SpaceCheck.script, arguments: ["path": SpaceCheck.path], in: nil, in: .defaultClient) { [weak self] result in
-            guard let self else { return }
+            guard let self, asked == self.checks else { return }
             switch result {
-            case .success(let value): self.state = SpaceCheck.classify(scriptResult: value)
-            case .failure(let error): self.state = .incompatible(error.localizedDescription)
+            case .success(let value): self.settle(SpaceCheck.classify(scriptResult: value))
+            case .failure(let error): self.settle(.unreachable(error.localizedDescription))
             }
-            if self.state == .ready { self.goToPending() } else if self.state == .authenticationRequired { self.watchSignIn() }
         }
+    }
+
+    private func settle(_ verdict: SpaceState) {
+        if case .unreachable = verdict {
+            // Nobody answered, so nothing is known: the page stays as it is, and is asked about again.
+            let wait = asks.next()
+            unanswered = asks.tries > 2
+            askAgain = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                if !Task.isCancelled { self?.check() }
+            }
+            return
+        }
+        asks.reset()
+        unanswered = false
+        state = verdict
+        if state == .ready { goToPending() } else if state == .authenticationRequired { watchSignIn() }
+    }
+
+    /// The check on its way, and the one waited for, are of a page that is not there any more.
+    private func forgetCheck() {
+        checks += 1
+        askAgain?.cancel()
+        askAgain = nil
     }
 
     /// The Space's own sign-in card (docs/auth.md) finishes without loading a page, so nothing would say it did.
@@ -267,7 +302,17 @@ final class WebSession: NSObject, ObservableObject {
     private func fail(_ error: Error) {
         isLoading = false
         hasContent = true
-        if let s = SpaceCheck.classify(error: error) { state = s }
+        if let s = SpaceCheck.classify(error: error) { lost(s) }
+    }
+
+    /// The page asked for did not come. The shell that is still there stays, whoever asked for it anew.
+    private func lost(_ why: SpaceState) {
+        isLoading = false
+        hasContent = true
+        if holdsShell { return check() }
+        forgetCheck()
+        unanswered = false
+        state = why
     }
 
     private func presenter() -> UIViewController? {
@@ -313,7 +358,13 @@ extension WebSession: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let http = response.response as? HTTPURLResponse
+        if verifiesSpace, response.isForMainFrame, let http, SpaceCheck.isAway(http.statusCode), let url = http.url, ConnectionRules.sameOrigin(url, space) {
+            // The tunnel's or the hub's word for a Space that is away is not a page of the Space.
+            decisionHandler(.cancel)
+            return lost(.unreachable("HTTP \(http.statusCode)"))
+        }
+        let disposition = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attachment = disposition.lowercased().hasPrefix("attachment")
         decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
     }
@@ -324,6 +375,10 @@ extension WebSession: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        forgetCheck()
+        asks.reset()
+        unanswered = false
+        holdsShell = showsShell
         // The shell draws once its script has run, which is by the time the page is whole.
         if showsSpacePage && !isShell { hasContent = true }
         if showsShell, let place = pendingPlace, webView.url.flatMap({ ShellAddress.fragment(of: $0, space: space) }) == place { pendingPlace = nil }
@@ -340,11 +395,14 @@ extension WebSession: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        // Cut off while it arrived: half a page is none.
+        if state != .ready { holdsShell = false }
         fail(error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // iOS ends the page's process under memory pressure; the page restores itself from the server.
+        holdsShell = false
         state = .connecting
         if webView.url == nil || isShell { load() } else { webView.reload() }
     }

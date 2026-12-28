@@ -86,6 +86,7 @@
 /* Pages */
 "Signing in at %@" = "正在 %@ 登录";
 "Cannot load this page" = "无法载入这个页面";
+"The Space does not answer. Trying again…" = "Space 没有应答，正在重试…";
 "Download failed" = "下载失败";
 "Close" = "关闭";
 "Back" = "后退";

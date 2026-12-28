@@ -24,15 +24,23 @@ enum SpaceCheck {
 
     /// Runs in an isolated content world of the page; page scripts cannot see or change it.
     static let script = """
-    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual" });
+    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15000) });
     return [r.status, r.headers.get("content-type") || "", r.type === "opaqueredirect" ? "" : await r.text()];
     """
 
+    /// No answer to what was asked, whoever wrote it: the Space, or the tunnel or hub before it, is away,
+    /// starts, or is too busy (Cloudflare's 52x and 530 among them). It says nothing about the address.
+    static func isAway(_ status: Int) -> Bool {
+        status >= 500 || status == 408 || status == 425 || status == 429
+    }
+
+    /// `unreachable` when nobody answered the question, which is no verdict on the page that asked it.
     static func classify(status: Int, contentType: String, body: String) -> SpaceState {
         // A redirect away from the API, typically to an access layer's login page.
         if status == 0 || (300..<400).contains(status) || status == 401 || status == 403 {
             return .authenticationRequired
         }
+        if isAway(status) { return .unreachable("HTTP \(status)") }
         guard status == 200 else { return .incompatible("HTTP \(status)") }
         guard contentType.lowercased().contains("json"),
               let data = body.data(using: .utf8),

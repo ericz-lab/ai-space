@@ -23,6 +23,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -379,7 +380,14 @@ class WebSession(
         if (!verifiesSpace || url == null || !ConnectionRules.sameOrigin(url, space)) return setState(SpaceState.Ready)
         val token = ++checkToken
         scope.launch {
-            val result = verify(url)
+            var result = verify(url)
+            var tries = 0
+            // Nobody answered, so nothing is known: the page stays as it is, and is asked about again.
+            while (result is SpaceState.Unreachable) {
+                delay(CHECK_WAITS[tries++.coerceAtMost(CHECK_WAITS.lastIndex)])
+                if (token != checkToken || destroyed) return@launch
+                result = verify(url)
+            }
             if (token == checkToken && !destroyed) setState(result)
         }
     }
@@ -393,7 +401,7 @@ class WebSession(
                 SpaceCheck.classify(r.code, r.header("Content-Type") ?: "", r.body?.string() ?: "")
             }
         } catch (e: IOException) {
-            SpaceState.Incompatible(e.localizedMessage ?: e.toString())
+            SpaceState.Unreachable(e.localizedMessage ?: e.toString())
         }
     }
 
@@ -547,6 +555,13 @@ class WebSession(
             fail(error.errorCode, error.description?.toString() ?: "")
         }
 
+        /** The tunnel's or the hub's word for a Space that is away is not a page of the Space. */
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (view !== webView || !request.isForMainFrame || !verifiesSpace || !SpaceCheck.isAway(response.statusCode)) return
+            val url = Urls.parse(request.url.toString()) ?: return
+            if (ConnectionRules.sameOrigin(url, space)) fail(response.statusCode, "HTTP ${response.statusCode}")
+        }
+
         /** Android ends a page's renderer under memory pressure; the page is made again from the server. */
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (view !== webView || destroyed) {
@@ -696,6 +711,9 @@ class WebSession(
 
     companion object {
         private const val TAG = "ai-space"
+
+        /** The waits before a page that is there is asked about again, the last one again and again. */
+        private val CHECK_WAITS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
 
         private val checkClient: OkHttpClient by lazy {
             dev.aispace.android.core.SpaceApi.sharedClient.newBuilder()

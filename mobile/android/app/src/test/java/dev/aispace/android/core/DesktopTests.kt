@@ -312,6 +312,14 @@ class SpaceCheckTests {
         assertNotEquals(SpaceState.Ready, SpaceCheck.classifyScriptResult("garbage"))
     }
 
+    /** The tunnel's 502 while the Space restarts, Cloudflare's 530 for a tunnel that is down, a hub's limit. */
+    @Test fun nobodyAnsweringIsNoVerdictOnThePage() {
+        for (status in listOf(408, 425, 429, 500, 502, 503, 504, 521, 530)) {
+            assertEquals(SpaceState.Unreachable("HTTP $status"), SpaceCheck.classify(status, "text/html", "<html>Bad gateway"))
+        }
+        assertEquals(SpaceState.Incompatible("not an ai-space response"), SpaceCheck.classify(200, "text/html", "<html>"))
+    }
+
     @Test fun accessLayerAnswersMeanSignIn() {
         for (status in listOf(0, 302, 401, 403)) {
             assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(status, "", ""))
