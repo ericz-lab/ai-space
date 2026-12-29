@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
@@ -182,6 +183,12 @@ export default function DevelopComposer({
   const written = useRef({ text, images });
   written.current = { text, images };
   const input = useRef<HTMLTextAreaElement>(null);
+  /** An input method is at work in the box. */
+  const composing = useRef(false);
+  const compose = (on: boolean) => {
+    composing.current = on;
+    dictationAt(session.id)?.compose(on);
+  };
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
   // What is being said into this box; `waits`: Enter was pressed, and it goes with the last words.
@@ -227,7 +234,13 @@ export default function DevelopComposer({
   useEffect(() => {
     if (loadedFor !== session.id) return;
     const take = (said: string, pictures: ChatImage[], why = "") => {
-      setText((now) => [said, now].filter((x) => x.trim()).join("\n\n"));
+      const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
+      const spoken = dictationAt(session.id);
+      if (spoken) {
+        const next = words(spoken.text);
+        spoken.edit(next, next.length - spoken.text.length);
+        setText(next);
+      } else setText(words);
       setImages((now) => [...pictures, ...now]);
       if (why) setErr(why);
     };
@@ -312,16 +325,33 @@ export default function DevelopComposer({
     el.focus();
     return el;
   };
-  const put = (next: string, at: number) => {
+  const place = (next: string, at: number) => {
     // The last words of a dictation, while another session is shown.
     if (shown.current !== session.id) return;
     setText(next);
     setCaret(at);
     requestAnimationFrame(() => {
       const el = refocus();
-      if (!el) return;
-      el.setSelectionRange(at, at);
+      // Not when more was written or heard by now.
+      if (el?.value === next) el.setSelectionRange(at, at);
     });
+  };
+  /** The box's words as the person has them now: what is still being said into it joins them, and never goes over them. */
+  const put = (next: string, at: number) => {
+    if (shown.current === session.id) dictationAt(session.id)?.edit(next, at);
+    place(next, at);
+  };
+  /** Words heard: drawn at once, so that the next key is typed into them. The caret stays where the person put it, else it is at the end. */
+  const hear = (next: string) => {
+    const el = input.current;
+    if (shown.current !== session.id || !el) return;
+    const { selectionStart, selectionEnd, value } = el;
+    const [from, to] = el === document.activeElement && selectionStart < value.length ? [selectionStart, selectionEnd] : [next.length, next.length];
+    flushSync(() => {
+      setText(next);
+      setCaret(from);
+    });
+    refocus()?.setSelectionRange(from, to);
   };
   // Words put in from outside (a sentence start on the shell's start, a link's draft).
   const lastPrefill = useRef("");
@@ -485,13 +515,19 @@ export default function DevelopComposer({
   const tell = (x: Trouble) => setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
   // As it was last drawn for this session, so that the message goes there with what is attached, whichever is shown by then.
   useEffect(() => {
-    if (loadedFor === session.id) dictationAt(session.id)?.attach({ write: (said) => put(said, said.length), send: (said, alt) => void submit(alt, said), tell });
+    if (loadedFor !== session.id) return;
+    // What was said until now is drawn with the effect; React draws nothing at once from inside one.
+    let attaching = true;
+    dictationAt(session.id)?.attach({ write: (said) => (attaching ? place(said, said.length) : hear(said)), send: (said, alt) => void submit(alt, said), tell });
+    attaching = false;
   });
   const press = () => {
     const spoken = dictationAt(session.id);
     if (spoken) return spoken.stop();
     setErr("");
-    dictate(session.id, text, (before, onText, onState, onError) => new LiveVoice(before, onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang))).start();
+    const begun = dictate(session.id, text, (onText, onState, onError) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang)));
+    if (composing.current) begun.compose(true);
+    begun.start();
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
@@ -652,12 +688,14 @@ export default function DevelopComposer({
           // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
           aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
-            // Written in after the microphone stopped: the words still to come would go over it.
-            if (voice?.state === "transcribing") dictationAt(session.id)?.drop();
+            const at = e.target.selectionStart ?? e.target.value.length;
+            dictationAt(session.id)?.edit(e.target.value, at);
             setText(e.target.value);
-            setCaret(e.target.selectionStart ?? e.target.value.length);
+            setCaret(at);
             if (walk.index >= 0) setWalk({ index: -1, draft: "" });
           }}
+          onCompositionStart={() => compose(true)}
+          onCompositionEnd={() => compose(false)}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onBlur={() => setDismissed(`${caret}:${text}`)}
           onFocus={() => setDismissed(null)}

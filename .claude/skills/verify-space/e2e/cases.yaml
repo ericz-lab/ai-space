@@ -740,6 +740,85 @@ cases:
       - text: "echo: 主页修改，提交，然后推送到GitHub。"
       - js: 'document.querySelector(".develop-composer textarea").value === ""'
 
+  - id: shell-dictate-type
+    title: What is typed while it records stays as typed, what is heard after it follows, and Enter sends all of it once
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      # The start draws its examples late, and the box moves for them.
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - type: { into: main textarea, text: "看盘的那个" }
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "看盘的那个 主页是修改、提交，然后"'
+      - type: { into: main textarea, text: "（手打）" }
+      - js: 'document.querySelector("main textarea").value === "看盘的那个 主页是修改、提交，然后（手打）推送到"'
+      - shot: typed
+      - press: Enter
+      - text: "echo: 看盘的那个 主页是修改、提交，然后（手打）推送到GitHub。"
+      - js: 'document.querySelector("main textarea").value === "" && document.querySelectorAll(".develop-person").length === 1'
+
+  - id: shell-dictate-type-middle
+    title: Typed into the middle of what was said, on a phone; the caret stays there, and the words behind it are still corrected
+    tags: [shell, chat, dictation, phone]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - click: main textarea
+      - js: '(document.querySelector("main textarea").setSelectionRange(2, 2), true)'
+      - type: { into: main textarea, text: "（新）" }
+      - js: 'document.querySelector("main textarea").value === "主页（新）修改，提交，然后推送到"'
+      - js: 'document.querySelector("main textarea").selectionStart === 5'
+      - type: { into: main textarea, text: "的" }
+      - click: role=button[name="Send"]
+      - text: "echo: 主页（新）的修改，提交，然后推送到GitHub。"
+
+  - id: shell-dictate-type-stopped
+    title: Typed after the microphone went off; the last words still come, behind what was typed, and nothing goes by itself
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - click: .develop-mic
+      - see: .develop-mic.transcribing
+      - type: { into: main textarea, text: "（手打）" }
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后（手打）推送到GitHub。"'
+      - see: .develop-mic.idle
+      - js: 'document.querySelectorAll(".develop-person").length === 0'
+
+  - id: shell-dictate-pinyin
+    title: While an input method composes nothing is written over it; the words heard meanwhile come when it is done
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - js: '(document.querySelector("main textarea").focus(), document.activeElement.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })))'
+      - type: { into: main textarea, text: "nihao" }
+      # The longer draft comes 2.5 s after the first.
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('main textarea').value === '主页是修改、提交，然后nihao'), 3500))"
+      - js: '(document.querySelector("main textarea").setSelectionRange(11, 16), true)'
+      - type: { into: main textarea, text: "你好" }
+      - js: 'document.activeElement.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你好" }))'
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后你好推送到"'
+
   - id: shell-choices
     title: The answers a reply ends with are buttons; a press sends the words and the buttons go
     tags: [shell, chat]

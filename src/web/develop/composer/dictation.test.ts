@@ -3,13 +3,13 @@ import type { VoiceState } from "../../voice.ts";
 import { type Trouble, dictate, dictationAt } from "./dictation.ts";
 
 /** A recorder the test speaks for: `heard`, `turn` and `fail` are what the speech service would say. */
-function spoken(at: string, before = "", waitMs?: number) {
+function spoken(at: string, before = "", waitMs?: number, typingMs?: number) {
   let on!: { text: (t: string) => void; state: (s: VoiceState) => void; error: (e: string) => void };
   const did: string[] = [];
-  const d = dictate(at, before, (_, text, state, error) => {
+  const d = dictate(at, before, (text, state, error) => {
     on = { text, state, error };
     return { start: async () => void did.push("start"), stop: () => void did.push("stop"), dispose: () => void did.push("dispose") };
-  }, waitMs);
+  }, waitMs, typingMs);
   d.start();
   on.state("recording");
   return { d, did, heard: (t: string) => on.text(t), turn: (s: VoiceState) => on.state(s), fail: (e: string) => (on.error(e), on.state("idle")) };
@@ -22,7 +22,7 @@ function box() {
 test("Enter over a draft ends the recording, waits, and sends the corrected whole once", () => {
   const v = spoken("a", "typed"), b = box();
   v.d.attach(b);
-  v.heard("typed half a");
+  v.heard("half a");
   v.d.send(false);
   expect(v.did).toEqual(["start", "stop"]);
   expect(v.d.view.sends).toBe(true);
@@ -31,13 +31,13 @@ test("Enter over a draft ends the recording, waits, and sends the corrected whol
   v.d.send(true);
   v.turn("transcribing");
   expect(b.sent).toEqual([]);
-  v.heard("typed half a sentence.");
+  v.heard("half a sentence.");
   v.turn("idle");
   expect(b.sent).toEqual([["typed half a sentence.", false]]);
   expect(dictationAt("a")).toBeUndefined();
   // Whatever still comes writes and sends nothing.
   const wrote = b.wrote.length;
-  v.heard("typed half a sentence. And more");
+  v.heard("half a sentence. And more");
   v.turn("idle");
   v.d.send(false);
   expect([b.wrote.length, b.sent.length, b.told.length]).toEqual([wrote, 1, 0]);
@@ -92,7 +92,7 @@ test("kept: nothing goes by itself, and Enter may be pressed again", () => {
   expect(b.sent).toEqual([["words", true]]);
 });
 
-test("written over by the person: the recorder is let go and says nothing more", () => {
+test("let go: the recorder is off and says nothing more", () => {
   const v = spoken("a"), b = box();
   v.d.attach(b);
   v.d.stop();
@@ -143,4 +143,95 @@ test("a conversation that got its key takes over what is said, also when it ends
   expect(next.wrote).toEqual(["whole"]);
   expect(next.sent).toEqual([["whole", false]]);
   expect(dictationAt("c1")).toBeUndefined();
+});
+
+/** Long enough for a pause of 5 ms in the typing to be over. */
+const pause = () => Bun.sleep(30);
+
+test("words heard while the person types wait until they pause, and join what they wrote", async () => {
+  const v = spoken("a", "", undefined, 5), b = box();
+  v.d.attach(b);
+  v.heard("half");
+  v.d.edit("half X", 6);
+  v.heard("half a");
+  v.heard("half a sentence");
+  expect(b.wrote).toEqual(["", "half"]);
+  await pause();
+  expect(b.wrote).toEqual(["", "half", "half X a sentence"]);
+  expect(v.did).toEqual(["start"]);
+});
+
+test("Enter right after a key: the last words join what was typed, and it goes once", () => {
+  const v = spoken("a"), b = box();
+  v.d.attach(b);
+  v.heard("half");
+  v.d.edit("half X", 6);
+  v.heard("half a");
+  v.d.send(false);
+  expect(b.wrote.at(-1)).toBe("half X a");
+  v.turn("transcribing");
+  v.heard("Half a sentence.");
+  v.turn("idle");
+  expect(b.sent).toEqual([["half X a sentence.", false]]);
+});
+
+test("typed after the microphone went off: the last words still come, behind it", async () => {
+  const v = spoken("a", "", undefined, 5), b = box();
+  v.d.attach(b);
+  v.heard("half");
+  v.d.stop();
+  v.turn("transcribing");
+  v.d.edit("half X", 6);
+  v.heard("half a sentence");
+  v.turn("idle");
+  // Over for the recorder, not for the box.
+  expect(v.d.view.state).toBe("transcribing");
+  await pause();
+  expect(b.wrote.at(-1)).toBe("half X a sentence");
+  expect(b.sent).toEqual([]);
+  expect(dictationAt("a")).toBeUndefined();
+});
+
+test("Enter when it ended while the person was typing sends at once, and a failure then is told", () => {
+  for (const fails of [false, true]) {
+    const v = spoken("a"), b = box();
+    v.d.attach(b);
+    v.heard("half");
+    v.d.edit("half X", 6);
+    if (fails) v.fail("the line dropped");
+    else v.turn("idle");
+    expect([b.sent, b.told]).toEqual([[], []]);
+    v.d.send(true);
+    expect(b.sent).toEqual(fails ? [] : [["half X", true]]);
+    expect(b.told).toEqual(fails ? [{ error: "the line dropped", unsent: true }] : []);
+  }
+});
+
+test("nothing is written while an input method composes, however long, and Pinyin becomes its characters", async () => {
+  const v = spoken("a", "", undefined, 5), b = box();
+  v.d.attach(b);
+  v.heard("主页");
+  v.d.compose(true);
+  v.d.edit("主页n", 3);
+  v.d.edit("主页ni hao", 8);
+  v.heard("主页修改");
+  await pause();
+  expect(b.wrote).toEqual(["", "主页"]);
+  v.d.edit("主页你好", 4);
+  v.d.compose(false);
+  await pause();
+  expect(b.wrote).toEqual(["", "主页", "主页你好修改"]);
+});
+
+test("left while typing: its box has what was typed and heard, and the last words when they come", () => {
+  const v = spoken("a"), b = box(), away = box();
+  v.d.attach(b);
+  v.heard("half");
+  v.d.edit("half X", 6);
+  v.heard("half a");
+  v.d.leave(away);
+  expect(away.wrote).toEqual(["half X a"]);
+  v.heard("half a sentence");
+  v.turn("idle");
+  expect(away.wrote.at(-1)).toBe("half X a sentence");
 });

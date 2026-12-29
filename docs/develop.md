@@ -373,13 +373,21 @@ otherwise.
 Drafts of what is said arrive while the person speaks; the corrected last words come after the recording
 stops, usually within a second, up to about 15 s when the recognizer has to load its model first. So a
 dictation is kept outside the box, one per conversation (`composer/dictation.ts`), and until it is over only
-it writes and sends its words:
+it sends its words:
 
 - **Enter, or Send, means the person has finished speaking.** The recording ends, the box says "Sends when
   transcribed" and cannot be written in, and the whole message goes once when the last words are in, with what
   was typed before it and what is attached. Pressed again meanwhile it does nothing more.
-- **Don't send** (Esc) keeps the words in the box; those still to come join them. Writing in the box before
-  they do ends the dictation, so they never go over what the person wrote.
+- **Don't send** (Esc) keeps the words in the box; those still to come join them.
+- **What is typed while something is being said stays** (`composer/spoken-text.ts`), also after the microphone
+  went off. The text up to the last change stands as the person left it, deletions included: the recognizer's
+  later corrections do not reach it, and only words that are new follow it. What was said behind the change is
+  still corrected. A result is lined up with the words the person wrote into; where the recognizer has changed
+  just the last of them, that word is shown again rather than left out. The recognizer is a moment behind the
+  voice, so a word said right before typing can land after what was typed.
+- **Words heard while the person types wait** until they have paused for a second, and while an input method
+  (Pinyin) composes until it is done, so none lands inside a word. Enter does not wait for the pause. The caret
+  stays where the person put it; at the end of the box it stays at the end.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the

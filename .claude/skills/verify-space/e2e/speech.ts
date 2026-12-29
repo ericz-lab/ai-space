@@ -7,6 +7,7 @@
  *   zh  the whole sentence, corrected, `LATE_MS` after the stop
  *   ko  an error, `LATE_MS` after the stop
  *   ja  nothing, ever
+ *   en  as zh, and the person goes on speaking: a longer draft that revises the first comes `MORE_FRAMES` later
  */
 import { identityProof } from "../../../../src/space/speech/speech-server.ts";
 import { fieldsOrNull } from "../../../../src/space/decode.ts";
@@ -15,7 +16,11 @@ export const SPEECH_TOKEN = "e2e-speech-token";
 /** Long enough for a case to look at the box, and do something, before the last words arrive. */
 export const LATE_MS = 1500;
 const DRAFT = "主页是修改、提交，然后";
+const MORE = "主页修改，提交，然后推送到";
 const WHOLE = "主页修改，提交，然后推送到GitHub。";
+
+/** Frames of 100 ms between the two drafts: long enough to write something in between. */
+const MORE_FRAMES = 25;
 
 type Hears = { language: string; frames: number };
 
@@ -35,6 +40,7 @@ export function startSpeech(): { url: string; stop(): void } {
         const say = (event: Record<string, unknown>) => void ws.send(JSON.stringify(event));
         if (typeof m !== "string") {
           if (++ws.data.frames === 3) say({ type: "partial", segment_id: 0, text: DRAFT });
+          if (ws.data.frames === 3 + MORE_FRAMES && ws.data.language === "en") say({ type: "partial", segment_id: 0, text: MORE });
           return;
         }
         const said = fieldsOrNull(JSON.parse(m));
