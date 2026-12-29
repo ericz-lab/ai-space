@@ -33,9 +33,16 @@ jobs:
 
   # The Server on Windows itself (docs/install.md#windows): the same suite. A test of something Windows
   # does not have (POSIX file modes and signals, systemd and launchd units, the sh installers) skips
-  # itself there; `src/space/testing.ts` holds what the tests share for that.
+  # itself there; `src/space/testing.ts` holds what the tests share for that. The typecheck is the Linux
+  # job's: it reads the same files and gives the same answer on every system.
   server-windows:
-    name: Server on Windows
+    name: Server on Windows ${{ matrix.shard }}/2
+    # Two machines, each with half of the files (scripts/test.ts --shard): the suite takes about three
+    # times as long here as on Linux, and every pull request waited for it.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -44,13 +51,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
       # The Windows runner now and then stalls for seconds, in any test: one that takes 0.25 s has taken
       # 4.9 s. Bun's 5 s limit then fails a test that works, so it is 20 s here (a test's own limit wins).
       # The runner passes the flag to every file's `bun test`.
       # AI_SPACE_TEST_STRICT_TEMP: a test that removes its folder with something still open in it fails
       # here, the one system that refuses (src/space/testing.ts, docs/testing.md#closing-before-removing).
-      - run: bun run test --timeout 20000
+      - run: bun run test --timeout 20000 --shard ${{ matrix.shard }}/2
         env:
           AI_SPACE_TEST_STRICT_TEMP: "1"
 

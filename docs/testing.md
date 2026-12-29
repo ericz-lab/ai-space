@@ -7,7 +7,8 @@
 `bun run test` (`scripts/test.ts`) runs every file the root `bun test` finds (every `*.test.*`/`*.spec.*` outside `node_modules` and dot-folders) in a `bun test` process of its own:
 
 - one per core, at most 16; `--jobs N` or `AI_SPACE_TEST_JOBS` sets it;
-- the slowest files of the last run first (`node_modules/.cache/ai-space-test/times.json`);
+- the slowest files of the last run first (`node_modules/.cache/ai-space-test/times.json`), or on a machine without one, such as a CI runner, those of `scripts/test-times.json`;
+- with `--shard I/N` one of N parts of the files, for N machines: the Windows CI job runs as two. The parts are balanced by `scripts/test-times.json`, the slow files' times in ms on the Windows runner, which is checked in because every machine must split the files the same way. A shard's summary names its 40 slowest files: when the two jobs drift apart, copy the new times in from there;
 - each with its own temporary folder (TMPDIR) and HOME in it, removed when the file ends; on Windows only the HOME, since Git Bash maps `/tmp` to the TEMP of the first MSYS process and keeps it while any lives, so a per-file TEMP that was removed broke every later `bash`;
 - path filters as `bun test` takes them, and `bun test` flags passed to every file (`bun run test src/space/bus --timeout 20000`);
 - a failing file's whole output, then a summary with the slowest files; exit code 1 on any failure;
