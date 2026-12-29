@@ -50,3 +50,10 @@ test("a width told by data-narrow or data-box is one of its limits, and names ev
   expect(sheets.match(/(?<!\]:not\()(?<!\w)\[data-box/g)).toBeNull();
   expect([560, 560.5, 1100, 1101].map((w) => within(w, LIMITS))).toEqual(["560 700 1100", "700 1100", "1100", ""]);
 });
+
+test("what a tap on a turn shows was not quite hidden: iOS would take the tap for a look and not press the button under it", async () => {
+  const css = await Bun.file(join(import.meta.dir, "shell/talk.css")).text();
+  const finger = [...css.matchAll(/@media \(hover: none\) \{(?:[^{}]*\{[^{}]*\})*\s*\}/g)].map((m) => m[0]).join("\n");
+  expect(finger).toContain(".develop-actions { opacity: 0.01; }");
+  expect(finger).not.toMatch(/opacity: 0;/);
+});
