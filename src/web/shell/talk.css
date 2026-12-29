@@ -183,9 +183,9 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .develop-compose { padding: 0 28px 16px; }
 .tk-foot .develop-compose { padding-bottom: max(0px, 16px - var(--sh-safe-bottom)); }
 .tk .orders-composer { padding: 12px 8px 8px 16px; border-radius: 22px; background: var(--solid); }
-/* It has the focus from the start, and its caret says so: a thin ring in place of the bright one. */
-.tk .orders-composer:focus-within { outline: 1px solid color-mix(in srgb, var(--text) 50%, transparent); outline-offset: -1px; }
-.tk .orders-composer textarea { font-size: 15px; }
+/* Its caret says that it has the focus: no ring, and no grey over it under a finger. */
+.tk .orders-composer:focus-within { outline: none; }
+.tk .orders-composer textarea { font-size: 15px; -webkit-tap-highlight-color: transparent; }
 .tk .orders-composer-tools { flex-wrap: nowrap; gap: 4px; margin-left: -8px; }
 .tk .orders-pill { font-size: 13px; }
 .tk .orders-pill .orders-pill-text { display: inline; }
