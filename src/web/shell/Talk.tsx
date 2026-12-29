@@ -20,6 +20,7 @@ import { EmptyState, Loading } from "../States.tsx";
 import { useRise } from "./above-keyboard.ts";
 import { appOfTalk, itemKey, openItem, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
+import { pageOfLink, usePageAddress, usePublished } from "./page-links.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
@@ -170,6 +171,16 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       return (e as Error).message;
     }
   };
+  // The pages of this machine: a link to one opens it beside, and one published in a turn seen here comes by itself.
+  const pages = usePageAddress(view.machine === null);
+  const onLink = (e: React.MouseEvent) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    const name = a instanceof HTMLAnchorElement ? pageOfLink(a.href, pages) : null;
+    if (!name) return;
+    e.preventDefault();
+    shell.openTab({ kind: "page", id: name });
+  };
   // What is open in its app beside it goes with the next message, once for each thing.
   const front = useFront(appOfTalk(shell.apps, view)?.id);
   const item = openItem(front), open = item && itemKey(item) !== k.told ? item : null;
@@ -292,6 +303,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   }, [hit, talk.history, talk.older?.state]);
 
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
+  usePublished({ sid: view.machine === null && !compact ? reach.sid : null, running, unread: view.unread, liveSince: live?.startedAt, lastSince: talk.history?.at(-1)?.startedAt }, (names) => shell.putBeside?.(view.id, names.map((name) => ({ kind: "page", id: name }))));
   // A transcript read meanwhile may tell it first.
   const begins = k.saying && !live && turns.at(-1)?.person?.trim() !== k.saying.message.trim() ? k.saying : null;
   // The message that begins a turn is shown as the turn will be, until it has no answer.
@@ -301,7 +313,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const saying = going.some((g) => g.turn === begins) ? null : begins;
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
-    <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow}>
+    <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow} onClick={onLink}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}

@@ -23,6 +23,8 @@ export type ShellApi = {
   turnEnded?: (id: string) => void;
   /** Show a tab in the right pane beside the conversation; a phone shows it over the page. */
   openTab: (t: PaneTab) => void;
+  /** Put tabs beside this conversation, the last in front, wherever the person is by now; a phone keeps its page. */
+  putBeside?: (conversation: string, tabs: PaneTab[]) => void;
   /** The lists have been read once: an app that is not among them is gone, not still coming. */
   loaded?: boolean;
   /** The conversations have been read once: an empty list means there is none. */

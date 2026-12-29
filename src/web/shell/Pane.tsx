@@ -13,6 +13,8 @@ import { IconButton } from "../Window.tsx";
 import AppView from "./AppView.tsx";
 import CodeTab from "./CodeTab.tsx";
 import ComponentFrame from "./ComponentFrame.tsx";
+import PageView from "./PageView.tsx";
+import { usePageAt } from "./page-links.ts";
 import { useFraming } from "./client-frames.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
@@ -34,12 +36,14 @@ function useTabName(tab: PaneTab): string {
   const { lang, t } = useLang();
   const { apps, agents, conversations } = useShell();
   const [title, setTitle] = useState("");
+  const page = usePageAt(tab.kind === "page" ? tab.id : null);
   const id = tab.kind === "component" ? tab.id : "";
   useEffect(() => {
     if (!id) return;
     const path = `/api/components/${encodeURIComponent(id)}`;
     getJson<unknown>(path).then((d) => setTitle(decodeValue(d, component, path).component.title)).catch(() => {});
   }, [id]);
+  if (tab.kind === "page") return page?.title || tab.id;
   if (tab.kind === "app") {
     const app = apps.find((a) => a.id === tab.id);
     return app ? appEntry(app, lang).title : tab.id;
@@ -78,6 +82,7 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
   useEffect(() => {
     if (key) setSeen((s) => (s.has(key) ? s : new Set(s).add(key)));
   }, [key]);
+  const published = usePageAt(front?.kind === "page" ? front.id : null);
   if (!front) return null;
 
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -97,7 +102,7 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
     el.addEventListener("lostpointercapture", end);
   };
   const app = front.kind === "app" ? apps.find((a) => a.id === front.id) : undefined;
-  const url = app && appUrl(app.id);
+  const url = front.kind === "page" ? published?.url : app && appUrl(app.id);
   return (
     <aside ref={root} className={`sh-pane${dragging ? " dragging" : ""}`} aria-label={t("shell.pane")} style={{ "--sh-share": `${share * 100}%` } as React.CSSProperties}>
       <div
@@ -126,14 +131,14 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
         <IconButton icon="plus" label={t("shell.pane.add")} onClick={onAdd} />
         <span className="sh-head-actions">
           <span ref={setSlot} className="sh-pane-slot" />
-          {framing(app, url) === "frame" && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
+          {(front.kind === "page" || framing(app, url) === "frame") && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
           {url && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
           <IconButton icon="close" label={t("shell.pane.close")} onClick={onClose} />
         </span>
       </header>
       {pane.tabs.filter((tab) => tab === front || seen.has(tabKey(tab))).map((tab) => (
         <div key={`${tabKey(tab)} ${fresh[tabKey(tab)] ?? 0}`} className="sh-pane-body" role="tabpanel" hidden={tab !== front}>
-          {tab.kind === "app" ? <AppView id={tab.id} bare shown={tab === front} slot={tab === front ? slot : null} /> : tab.kind === "start" ? <NewTalk id={tab.id} onBegun={(id) => onBegun(tab, id)} /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
+          {tab.kind === "app" ? <AppView id={tab.id} bare shown={tab === front} slot={tab === front ? slot : null} /> : tab.kind === "start" ? <NewTalk id={tab.id} onBegun={(id) => onBegun(tab, id)} /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "page" ? <PageView name={tab.id} slot={tab === front ? slot : null} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
         </div>
       ))}
     </aside>

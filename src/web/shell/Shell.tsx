@@ -230,6 +230,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     savePane(paneKey(routeRef.current), (p) => withTab(p, tab));
     setOver(true);
   }, []);
+  const putBeside = useCallback((conversation: string, tabs: PaneTab[]) => savePane(conversation, (p) => tabs.reduce(withTab, p)), []);
   // What stands beside a new conversation stays beside it once it has an id: one that was not in the list as the person began.
   const known = useRef<Set<string> | null>(null);
   const before = useRef(route);
@@ -461,7 +462,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
   const waits = somethingWaits(conversations);
   const given = useClientWindow();
   // The drawer's page keeps the client's bar: its head has no room for both.

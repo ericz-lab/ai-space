@@ -177,6 +177,7 @@ const paneTab: Decoder<PaneTab> = tagged("kind", {
   start: object({ kind: () => "start" as const, id }),
   component: object({ kind: () => "component" as const, id }),
   talk: object({ kind: () => "talk" as const, id }),
+  page: object({ kind: () => "page" as const, id }),
   changes: object({ kind: () => "changes" as const, session }),
   files: object({ kind: () => "files" as const, session }),
   terminal: object({ kind: () => "terminal" as const, session }),

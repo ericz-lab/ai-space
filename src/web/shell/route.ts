@@ -25,6 +25,8 @@ export type PaneTab =
   | { kind: "start"; id: string }
   | { kind: "component"; id: string }
   | { kind: "talk"; id: string }
+  /** A page published on this machine (docs/pages.md), by its name. */
+  | { kind: "page"; id: string }
   | { kind: "changes" | "files" | "terminal" | "preview"; session: number };
 
 const enc = encodeURIComponent;
