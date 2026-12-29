@@ -50,6 +50,7 @@ export type LayoutOf = {
   open: string;
   /** The start page's question; null: the shell's, in the reader's language. */
   title: string | null;
+  /** What stands under the start's box: none, until the person or an agent puts some there. */
   shortcuts: Shortcut[];
 };
 
@@ -65,7 +66,7 @@ export type Interface = { look: Look; layout: LayoutOf; parts: Part[] };
 
 export const DEFAULT_INTERFACE: Interface = {
   look: { theme: null, light: null, dark: null, text: "normal", density: "normal", radius: null },
-  layout: { railSide: "left", railWidth: 272, recent: 20, hide: [], open: "start", title: null, shortcuts: [...SHORTCUTS] },
+  layout: { railSide: "left", railWidth: 272, recent: 20, hide: [], open: "start", title: null, shortcuts: [] },
   parts: [],
 };
 

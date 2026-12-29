@@ -1,6 +1,6 @@
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import { SHORTCUTS, type Shortcut } from "../../space/interface/types.ts";
+import type { Shortcut } from "../../space/interface/types.ts";
 import type { Readiness } from "../../space/model/readiness.ts";
 import { type AgentGroup, groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
@@ -46,13 +46,13 @@ export const EXAMPLES = ["mail", "notes", "compare", "app"] as const;
 export type Example = (typeof EXAMPLES)[number];
 
 /**
- * What stands under the box: the shortcuts, or in their place the examples, while there was no conversation yet
- * and `plain`: the assistant answers here, in no project, and nothing is said to be missing. A line of the person's
- * own stays. Null while it is not known whether there was a conversation, so neither gives way to the other.
+ * What stands under the box: the person's own shortcuts, or the examples, while there was no conversation yet
+ * and `plain`: the assistant answers here, in no project, and nothing is said to be missing. Null for nothing,
+ * also while it is not known whether there was a conversation.
  */
 export function underBox(begun: boolean | null, plain: boolean, shortcuts: Shortcut[]): "examples" | "shortcuts" | null {
-  const own = shortcuts.length !== SHORTCUTS.length || SHORTCUTS.some((s, i) => shortcuts[i] !== s);
-  return begun || !plain || own ? "shortcuts" : begun === null ? null : "examples";
+  if (shortcuts.length) return "shortcuts";
+  return plain && begun === false ? "examples" : null;
 }
 
 /** Set once this browser saw a conversation: the examples do not come back, and the start need not wait to know. */

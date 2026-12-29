@@ -398,7 +398,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             ))}
           </ul>
         )}
-        {!app && under === "shortcuts" && shortcuts.length > 0 && (
+        {!app && under === "shortcuts" && (
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
               // A person's own puts its words into the box, for them to go on with; it sends nothing.
