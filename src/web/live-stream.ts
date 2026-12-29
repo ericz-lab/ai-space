@@ -15,6 +15,12 @@ import { gate } from "./gate.ts";
 export const SILENT_MS = 45_000;
 /** A request without an answer for this long is not getting one. A Space from before a quiet run was answered at once takes up to 20 s. */
 const ANSWER_MS = 30_000;
+/**
+ * How long the answer may take when a stream is opened again, twice as long each time none came: the
+ * browser may put the request on a connection that died with the old network and does not know it, and
+ * only giving the request up makes it take another.
+ */
+const AGAIN_MS = 4_000;
 /** The longest time between two beats of a live stream, with the network's own delay. */
 const BEAT_MS = 27_000;
 /** After the page slept or the network changed: what a live connection held back is here within this. */
@@ -244,6 +250,8 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
   const retry = retrying(signal);
   const wanted = connection.wants(path);
   let done = false;
+  let answerMs = ANSWER_MS;
+  let failed = false;
   try {
     while (!done) {
       let openedAt = 0;
@@ -254,6 +262,7 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
           signal,
           open,
           once: !again(),
+          answerMs,
           onOpen: async (r) => {
             if (!r.ok || !r.body) throw await failureOf(r);
             onOpen?.(r);
@@ -276,6 +285,9 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
       tellDown(wanted, why);
       onDown?.();
       if (openedAt && Date.now() - openedAt > STEADY_MS) retry.fine();
+      if (openedAt || !failed) answerMs = AGAIN_MS;
+      else if (ended === "silent") answerMs = Math.min(ANSWER_MS, answerMs * 2);
+      failed = true;
       // A silent one was waited for already.
       if (ended !== "silent") await retry.wait();
     }

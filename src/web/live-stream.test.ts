@@ -6,16 +6,29 @@ import { watchWhileVisible } from "./watch-stream.ts";
 
 let net: Scripted;
 beforeEach(() => void (net = scripted()));
-afterEach(() => net.restore());
+const open = new Set<AbortController>();
+afterEach(() => {
+  // One left open would be woken by the next test's streams.
+  for (const ctrl of open) ctrl.abort();
+  open.clear();
+  net.restore();
+});
 
 const event = (seq: number, type = "a") => `id: ${seq}\ndata: ${JSON.stringify({ type, seq })}\n\n`;
 const DONE = 'data: {"type":"done"}\n\n';
 const BEAT = ": keepalive\n\n";
 
+/** Lets time pass until there were `n` requests, 20 s at most: a try is answered as it is made. */
+async function untilAsked(asked: () => unknown[], n: number) {
+  for (let i = 0; i < 40 && asked().length < n; i++) await net.pass(500);
+  expect(asked()).toHaveLength(n);
+}
+
 /** A followed run, with what came of it. */
 function follow(o: Parameters<typeof followRun>[3] = {}, runId: string | null = "r1") {
   const seen: unknown[] = [];
   const ctrl = new AbortController();
+  open.add(ctrl);
   const f = { seen, ctrl, retries: 0, end: undefined as unknown };
   followRun("/api/agents/a/b", runId, (ev) => seen.push(ev.seq ?? ev.type), { signal: ctrl.signal, onRetry: () => f.retries++, ...o }).then((id) => (f.end = id), (e) => (f.end = e));
   return f;
@@ -169,13 +182,12 @@ test("ten minutes without a network: it is asked for again every 15 s at most, a
 
 test("a tunnel that is down (530, 52x), a Server that fails and one that is too busy are away, not an end", async () => {
   const f = follow();
-  for (const status of [530, 522, 502, 500, 503, 429, 408]) {
-    await net.pass(20_000);
+  for (const [i, status] of [530, 522, 502, 500, 503, 429, 408].entries()) {
+    await untilAsked(() => net.asked, i + 1);
     net.last().reply(new Response("<html>error</html>", { status }));
   }
-  await net.pass(20_000);
+  await untilAsked(() => net.asked, 8);
   expect(f.end).toBeUndefined();
-  expect(net.asked).toHaveLength(8);
   net.last().json({ ok: false, error: "unknown run" }, 404);
   await net.pass(60_000);
   expect((f.end as Error).message).toBe("unknown run");
@@ -197,6 +209,30 @@ test("the network is back, the page is shown again or taken from the cache: aske
   }
 });
 
+test("opened again on a connection that died with the old network, a stream is given up after 4 s, then 8, 16 and 30", async () => {
+  const f = follow();
+  const at: number[] = [];
+  const watch = async (ms: number) => {
+    for (let t = 0; t < ms; t += 250) {
+      await net.pass(250);
+      if (at.length < net.asked.length) at.push(Date.now());
+    }
+  };
+  await watch(250);
+  net.last().open(event(1));
+  await watch(250);
+  await net.online(true);
+  await watch(95_000);
+  expect(at.slice(2).map((t, i) => (t - at[i + 1]!) / 1000)).toEqual([4, 8, 16, 30, 30]);
+  // Answered, it is as patient with the next quiet as ever, and quick again after it.
+  const opened = Date.now();
+  net.last().open(event(2));
+  await watch(50_000);
+  expect(at.slice(7).map((t) => (t - opened) / 1000)).toEqual([45, 49]);
+  expect(net.last().url).toContain("after=2");
+  f.ctrl.abort();
+});
+
 test("one stream that is back brings the others back: a request lost with the old network is sent again, a quiet stream is left alone", async () => {
   const ctrl = new AbortController();
   const at = (base: string) => net.asked.filter((a) => a.url.startsWith(base));
@@ -214,7 +250,7 @@ test("one stream that is back brings the others back: a request lost with the ol
   // One that waits for its next try does not wait on.
   for (let i = 1; i < 6; i++) {
     at("/lost")[i]!.drop();
-    await net.pass(i < 5 ? 16_000 : 0);
+    if (i < 5) await untilAsked(() => at("/lost"), i + 2);
     at("/quiet")[0]!.say(BEAT);
   }
   const tried = at("/lost").length;

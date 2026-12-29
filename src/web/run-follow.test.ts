@@ -121,9 +121,9 @@ function chatCases(name: string, follow: ChatFollow) {
     let waits: number[] = [];
     beforeEach(() => {
       waits = [];
-      // The backoff is recorded, not waited for; the watch over a silent stream is not a wait.
+      // The backoff is recorded, not waited for; the watch over a stream (4 s and more, in whole seconds) is not a wait.
       globalThis.setTimeout = ((fn: () => void, ms: number) => {
-        if (ms > 15_000) return realTimeout(fn, ms);
+        if (ms >= 4_000 && ms % 1_000 === 0) return realTimeout(fn, ms);
         waits.push(ms);
         return realTimeout(fn, 0);
       }) as unknown as typeof setTimeout;
