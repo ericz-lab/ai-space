@@ -81,7 +81,7 @@ describe("dispatch", () => {
   });
 
   test("its help, from the noun and from a flag; a directory may be named like a verb", async () => {
-    for (const argv of [["code", "help"], ["code", "--help"], ["help", "code"], ["-p", "--help"], ["--on", "david", "-h"]]) {
+    for (const argv of [["code", "help"], ["code", "--help"], ["help", "code"], ["-c", "--help"], ["--on", "david", "-h"]]) {
       const r = await runCli(argv);
       expect([r.code, r.out[0]]).toEqual([EXIT.ok, usage]);
       expect(r.out.join("\n")).toContain("--deny");
@@ -107,13 +107,31 @@ describe("PATH", () => {
     const url = ["--url", "https://space.example.com"];
     const r = await at([...url]);
     expect(r.code).toBe(EXIT.usage);
-    expect(r.err[0]).toBe("space: PATH is required: the Space at https://space.example.com is on another machine, where this directory means nothing. Name a directory there, or --on MACHINE");
+    expect(r.err[0]).toBe("space: PATH is required: https://space.example.com is not this workspace's own Space and may be on another machine, where this directory means nothing. Name a directory there, or --on MACHINE");
     expect(await opened(["code", "/srv/x", ...url])).toEqual(["start here /srv/x"]);
     expect((await opened(["code", "x", ...url]))[0]).toBe("space: x is a directory on the Space's machine: type it absolute, or from ~");
     expect((await opened([], undefined, { io: { env: { SPACE_API_URL: "http://10.0.0.9:8700" } } }))[0]).toContain("PATH is required");
-    expect(await opened([], undefined, { io: { env: { SPACE_API_URL: "http://127.0.0.1:8701" } } })).toEqual([`start here ${dir}`]);
     // This Space's own address, from its .env's names, is still this machine.
     expect(await opened([], undefined, { io: { env: { SPACE_HOST: "10.0.0.5" } } })).toEqual([`start here ${dir}`]);
+  });
+
+  test("a given address is this machine's only as the workspace's own: a port may be forwarded", async () => {
+    const env = (more: Record<string, string>) => ({ io: { env: { SPACE_HOME: "/nonexistent/space-cli-test", ...more } } });
+    const here = [`start here ${dir}`];
+    const forwarded = { SPACE_API_URL: "http://127.0.0.1:8701" };
+    expect((await opened([], undefined, env(forwarded)))[0]).toStartWith("space: PATH is required: http://127.0.0.1:8701 is not this workspace's own Space");
+    expect(await opened(["code", "/srv/x"], undefined, env(forwarded))).toEqual(["start here /srv/x"]);
+    expect((await opened(["--url", "http://localhost:8701"], undefined, env({})))[0]).toContain("PATH is required");
+    expect(await opened([], undefined, env({ SPACE_API_URL: "http://localhost:8700" }))).toEqual(here);
+    expect(await opened([], undefined, env({ ...forwarded, SPACE_PORT: "8701" }))).toEqual(here);
+    // The workspace's .env names the port.
+    writeFileSync(join(dir, ".env"), "SPACE_PORT=8701\n");
+    expect(await opened([], undefined, env({ ...forwarded, SPACE_HOME: dir }))).toEqual(here);
+    // In a turn, a task and an app the address is the Space's own.
+    for (const inside of [{ SPACE_AGENT_ID: "space/developer" }, { SPACE_APP: "notes" }] as Record<string, string>[]) {
+      expect(await opened([], undefined, env({ ...forwarded, ...inside }))).toEqual(here);
+      expect((await opened(["--url", "http://127.0.0.1:9"], undefined, env({ ...forwarded, ...inside })))[0]).toContain("PATH is required");
+    }
   });
 });
 
@@ -206,7 +224,6 @@ describe("what does not go together", () => {
       [["code", "--json"], "--json goes with -p"],
       [["-p"], '-p needs the message: space -p "...", or - to read it from stdin'],
       [["-p", "  "], '-p needs the message: space -p "...", or - to read it from stdin'],
-      [["-p", "--on", "david"], '-p needs the message: space -p "...", or - to read it from stdin'],
       [["-p", "fix", "work", "it"], 'unexpected argument: it (quote the message: space -p "...")'],
       [["--on"], "--on needs a value"],
       [["code", "--frob"], "unknown option --frob"],
@@ -234,6 +251,10 @@ describe("the message of -p", () => {
     expect((await sent(["-p", "x", "work"])).log[0]).toBe(`start here ${join(dir, "work")}`);
     expect(await sent(["-p", "-"], "from a pipe\n")).toEqual({ read: 1, code: 0, log: [`start here ${dir}`, "send from a pipe", "close"] });
     expect((await sent(["-p", "-"], "\n")).code).toBe(EXIT.usage);
+    // The word after -p is the message, also when it is written like a flag.
+    for (const word of ["-h", "--help", "--json", "-q", "-c", "--url", "--"]) expect((await sent(["-p", word])).log[1]).toBe(`send ${word}`);
+    expect((await sent(["-q", "code", "-p", "--json", "work", "--permission", "plan"])).log).toEqual([`start here ${join(dir, "work")} {"permission":"plan"}`, "send --json", "close"]);
+    expect((await sent(["--print=-h"])).log[1]).toBe("send -h");
   });
 });
 
@@ -243,13 +264,25 @@ describe("what a screen leaves for", () => {
     const other = resumable({ machine: "david", session: 9 });
     const r = await at(["--effort", "low"], space, { leaves: [{ code: 0, next: { resume: other } }, { code: 0, next: { fresh: true } }, { code: 0 }] });
     expect(r.code).toBe(EXIT.ok);
-    expect(space.log).toEqual([`start here ${dir} {"effort":"low"}`, "resume david 9", 'start david /work {"effort":"low"}']);
+    expect(space.log).toEqual([`start here ${dir} {"effort":"low"}`, "resume david 9", 'start david /work {"permission":"ask"}']);
     expect(r.screens.map((s) => s.session)).toEqual(space.sessions);
     for (const s of space.sessions) expect(s.log).toEqual(["close"]);
   });
 
+  test("a fresh one runs with what the conversation has by then, not with the command line's", async () => {
+    const space = new FakeSpace();
+    const start = space.start.bind(space);
+    space.start = async (where, options) => {
+      const s = (await start(where, options)) as FakeSession;
+      s.update({ permission: "plan", model: "codex/junior", effort: "high" });
+      return s;
+    };
+    await at(["--permission", "full"], space, { leaves: [{ code: 0, next: { fresh: true } }] });
+    expect(space.log).toEqual([`start here ${dir} {"permission":"full"}`, `start here ${dir} {"model":"codex/junior","permission":"plan","effort":"high"}`]);
+  });
+
   test("a fresh one from a conversation whose directory is not told asks for a project; none chosen goes back", async () => {
-    for (const [picks, last] of [[[0], "start david /home/u/shop"], [[null], 'resume david 7 {"permission":"ask"}']] as const) {
+    for (const [picks, last] of [[[0], 'start david /home/u/shop {"permission":"ask"}'], [[null], 'resume david 7 {"permission":"ask"}']] as const) {
       const space = new FakeSpace();
       space.conversations = [resumable({ machine: "david" })];
       const resume = space.resume.bind(space);
@@ -267,11 +300,11 @@ describe("what a screen leaves for", () => {
   test("one that does not open brings the last one back, with why", async () => {
     const space = new FakeSpace();
     space.resume = async () => {
-      throw new Error("david does not answer");
+      throw new Error("david does \u001b[2Jnot answer");
     };
     const r = await at([], space, { leaves: [{ code: 0, next: { resume: resumable() } }, { code: 0 }] });
     expect(space.log).toEqual([`start here ${dir}`, `start here ${dir} {"permission":"ask"}`]);
-    expect(r.screens.map((s) => [s.session, s.opts.notice])).toEqual([[space.sessions[0]!, undefined], [space.sessions[1]!, "david does not answer"]]);
+    expect(r.screens.map((s) => [s.session, s.opts.notice])).toEqual([[space.sessions[0]!, undefined], [space.sessions[1]!, "david does [2Jnot answer"]]);
 
     // One with a session is gone back to by its number; one that is gone too leaves the error.
     const old = new FakeSpace();

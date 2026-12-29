@@ -105,7 +105,7 @@ export class FakeSpace implements CodeSpace {
   async start(at: { machine: string | null; path: string }, options: OpenOptions = {}): Promise<CodeSession> {
     this.log.push(`start ${at.machine ?? "here"} ${at.path}${Object.keys(options).length ? ` ${JSON.stringify(options)}` : ""}`);
     if (this.startError) throw this.startError;
-    return this.open({ ...at, project: "p" }, null);
+    return this.open({ ...at, project: "p" }, null, options);
   }
   async resumable(filter: { machine?: string | null; path?: string } = {}): Promise<Resumable[]> {
     this.log.push(`resumable ${JSON.stringify(filter)}`);
@@ -113,17 +113,18 @@ export class FakeSpace implements CodeSpace {
   }
   async resume(which: Resumable, options: OpenOptions = {}): Promise<CodeSession> {
     this.log.push(`resume ${which.machine ?? "here"} ${which.session}${Object.keys(options).length ? ` ${JSON.stringify(options)}` : ""}`);
-    return this.open({ machine: which.machine, path: "/work", project: "p" }, which.session);
+    return this.open({ machine: which.machine, path: "/work", project: "p" }, which.session, options);
   }
-  private open(place: Place, session: number | null): FakeSession {
+  private open(place: Place, session: number | null, options: OpenOptions): FakeSession {
     const s = new FakeSession(place, session, this.play);
+    s.update(options);
     this.sessions.push(s);
     return s;
   }
 }
 
 type Screen = Awaited<ReturnType<CodeDeps["ui"]>>;
-export type Ran = TestRun & { screens: { session: CodeSession; opts: Parameters<Screen["runCodeScreen"]>[1] }[]; picks: { title: string; labels: string[] }[]; exits: number[]; press: () => void };
+export type Ran = TestRun & { screens: { session: CodeSession; opts: Parameters<Screen["runCodeScreen"]>[1] }[]; picks: { title: string; labels: string[] }[]; exits: number[]; press: (code: number) => void };
 
 /**
  * `space <argv>` on `space`. `leaves`: how each screen in turn is left (default: closed, code 0);
@@ -132,12 +133,12 @@ export type Ran = TestRun & { screens: { session: CodeSession; opts: Parameters<
 export async function runCode(
   argv: string[],
   space: FakeSpace,
-  script: { io?: Partial<Io>; leaves?: Awaited<ReturnType<Screen["runCodeScreen"]>>[]; picks?: (number | null)[]; press?: (press: () => void) => void } = {},
+  script: { io?: Partial<Io>; leaves?: Awaited<ReturnType<Screen["runCodeScreen"]>>[]; picks?: (number | null)[]; press?: (press: (code: number) => void) => void } = {},
 ): Promise<Ran> {
   const screens: Ran["screens"] = [];
   const picks: Ran["picks"] = [];
   const exits: number[] = [];
-  let press = () => {};
+  let press = (_code: number) => {};
   const r = await runCli(argv, undefined, { cwd: process.cwd(), ...script.io }, {
     code: {
       space: async () => space,
@@ -160,7 +161,7 @@ export async function runCode(
       exit: (code) => void exits.push(code),
     },
   });
-  return { ...r, screens, picks, exits, press: () => press() };
+  return { ...r, screens, picks, exits, press: (code) => press(code) };
 }
 
 /** Both ends a terminal, as a person's shell. */

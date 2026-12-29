@@ -10,7 +10,7 @@ import { apiNoun } from "./api.ts";
 import { appNoun } from "./app.ts";
 import { backupNoun } from "./backup.ts";
 import { chatNoun } from "./chat.ts";
-import { CODE_FLAGS, type CodeDeps, codeNoun, isCodeFlag } from "./code.ts";
+import { CODE_FLAGS, type CodeDeps, codeNoun, harmless, isCodeFlag } from "./code.ts";
 import { completionNoun } from "./completion.ts";
 import { consumerNoun } from "./consumer.ts";
 import { delegateNoun } from "./delegate.ts";
@@ -165,25 +165,27 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
   const called = noun.self ? noun.name : `${noun.name} ${verbName}`;
   // A conversation's errors are the Space's own words, also when no `code` was typed.
   const at = noun.self ? "" : `${called}: `;
+  // They hold names and words from other machines and runtimes.
+  const err = noun.self ? (line: string) => io.err(harmless(line)) : io.err;
   try {
     return await verb.run(ctx, args);
   } catch (e) {
     if (e instanceof UsageError) {
-      io.err(`space: ${e.message}`);
+      err(`space: ${e.message}`);
       io.err(`usage: space ${called} ${verb.usage}`.trim());
       return EXIT.usage;
     }
     if (e instanceof Unreachable) {
-      io.err(`space: ${e.message}`);
+      err(`space: ${e.message}`);
       io.err(`space: ${unreachableHint(e.url)}`);
       if (alone) io.err("space: `space help` lists the commands");
       return EXIT.unreachable;
     }
     if (e instanceof ApiError) {
-      io.err(`space: ${at}${e.message}`);
+      err(`space: ${at}${e.message}`);
       return EXIT.failed;
     }
-    io.err(`space: ${at}${(e as Error).message ?? String(e)}`);
+    err(`space: ${at}${(e as Error).message ?? String(e)}`);
     return EXIT.failed;
   }
 }
@@ -239,7 +241,10 @@ function splitGlobal(argv: string[]): { global: string[]; rest: string[] } {
     }
     // `notify send --url <link>` is the notification's link; the API's address goes before `notify` there.
     const own = (a === "--url" || a.startsWith("--url=")) && rest[0] === "notify" && !NOTIFY_OTHER_VERBS.has(rest[1] ?? "");
-    if (GLOBAL_WORDS.has(a)) global.push(a);
+    // The word after `space -p` is the message, whatever it looks like.
+    const message = (a === "-p" || a === "--print") && (rest[0] === undefined || rest[0] === codeNoun.name || isCodeFlag(rest[0]));
+    if (message) rest.push(...argv.slice(i, ++i + 1));
+    else if (GLOBAL_WORDS.has(a)) global.push(a);
     else if (own) rest.push(a);
     else if (GLOBAL_VALUES.has(a)) global.push(a, argv[++i] ?? "");
     else if ([...GLOBAL_VALUES].some((g) => a.startsWith(`${g}=`))) global.push(a);
@@ -303,10 +308,25 @@ function readSecret(question: string): Promise<string> {
 }
 
 function realIo(): Io {
+  let written: Promise<void> = Promise.resolve();
+  let unread = () => {};
   return {
     out: (l) => console.log(l),
     err: (l) => console.error(l),
-    write: (chunk) => process.stdout.write(chunk),
+    write: (chunk) => {
+      // Chunks leave in order, so the last one's callback is all of them's; an empty one is called back at once.
+      if (chunk) written = new Promise((resolve) => {
+        process.stdout.write(chunk, (e) => {
+          if (e) unread();
+          resolve();
+        });
+      });
+    },
+    drained: () => written,
+    closed: (gone) => {
+      unread = gone;
+      process.stdout.on("error", gone);
+    },
     fetch: globalThis.fetch,
     env: process.env,
     stdin: () => Bun.stdin.text(),

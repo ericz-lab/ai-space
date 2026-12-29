@@ -3,8 +3,9 @@ import { isAbsolute, resolve } from "node:path";
 import { expandHome } from "../space/host-fs.ts";
 import { LEVELS, type Level } from "../space/permissions/types.ts";
 import { CHAT_EFFORTS, type ChatEffort } from "../space/runtimes/types.ts";
+import { readWorkspaceEnv, resolveHome, workspacePaths } from "../space/workspace.ts";
 import { type FlagSpec, parseArgs } from "./args.ts";
-import { type Client, isLoopback } from "./client.ts";
+import { type Client, resolveTarget, sameSpace } from "./client.ts";
 import { progress } from "./common.ts";
 import type { CodeSession, CodeSpace, CodeView, OpenOptions, Resumable } from "./code/types.ts";
 import { type Ctx, EXIT, type Noun, UsageError } from "./types.ts";
@@ -27,21 +28,29 @@ export type CodeUi = {
   pickOne(items: { label: string; description?: string }[], opts: { title: string; lang: Lang }): Promise<number | null>;
 };
 
+/**
+ * What an agent, a runtime or another machine wrote must not move a terminal's cursor or turn its text
+ * around: control characters go, but for tab and newline.
+ */
+export const harmless = (text: string): string => text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
+
 /** What the command stands on; the tests pass their own. */
 export type CodeDeps = {
   space: (client: Client) => Promise<CodeSpace>;
   ui: () => Promise<CodeUi>;
-  /** Calls back at each Ctrl+C while `-p` runs; returns how to let go of it. */
-  interrupts: (pressed: () => void) => () => void;
+  /** Calls back with the exit code at each Ctrl+C and SIGTERM while `-p` runs; returns how to let go of them. */
+  interrupts: (stop: (code: number) => void) => () => void;
   exit: (code: number) => void;
 };
 
 const DEPS: CodeDeps = {
   space: async (client) => (await import("./code/space.ts")).createCodeSpace(client),
   ui: () => import("./code/ui/index.ts"),
-  interrupts: (pressed) => {
-    process.on("SIGINT", pressed);
-    return () => void process.off("SIGINT", pressed);
+  interrupts: (stop) => {
+    const int = () => stop(130);
+    const term = () => stop(143);
+    process.on("SIGINT", int).on("SIGTERM", term);
+    return () => void process.off("SIGINT", int).off("SIGTERM", term);
   },
   exit: (code) => process.exit(code),
 };
@@ -65,7 +74,7 @@ export const isCodeFlag = (word: string): boolean => CODE_FLAGS.includes(word.st
 
 /**
  * `-p` and `-r` may stand without their value, which the parser does not know: they become
- * `--print=WORDS` and `--resume=ID`, empty without one. Words may begin with a dash, unless they are a flag of ours.
+ * `--print=WORDS` and `--resume=ID`, empty without one. The word after `-p` is the message, whatever it looks like.
  */
 function withValues(argv: string[]): string[] {
   const out: string[] = [];
@@ -73,10 +82,8 @@ function withValues(argv: string[]): string[] {
     const a = argv[i]!;
     if (a === "--") return [...out, ...argv.slice(i)];
     const next = argv[i + 1];
-    if (a === "-p" || a === "--print") {
-      const words = next !== undefined && next !== "--" && !isCodeFlag(next);
-      out.push(`--print=${words ? argv[++i] : ""}`);
-    } else if (a === "-r" || a === "--resume") {
+    if (a === "-p" || a === "--print") out.push(`--print=${argv[++i] ?? ""}`);
+    else if (a === "-r" || a === "--resume") {
       out.push(`--resume=${next !== undefined && !next.startsWith("-") ? argv[++i] : ""}`);
     } else {
       out.push(a);
@@ -136,11 +143,10 @@ const run = async (ctx: Ctx, argv: string[]): Promise<number> => {
   const words = WORDS[lang];
 
   const client = await ctx.client();
-  // The API is another machine's only when someone named it; SPACE_HOST in this workspace's .env is this one.
-  const elsewhere = Boolean(ctx.flags.url?.trim() || io.env.SPACE_API_URL?.trim()) && !isLoopback(client.url);
+  const elsewhere = await mayBeElsewhere(ctx, client.url);
   const here = flags.on === undefined && !elsewhere;
   if (elsewhere && flags.on === undefined && flags.resume === undefined && typed === undefined) {
-    throw new UsageError(`PATH is required: the Space at ${client.url} is on another machine, where this directory means nothing. Name a directory there, or --on MACHINE`);
+    throw new UsageError(`PATH is required: ${client.url} is not this workspace's own Space and may be on another machine, where this directory means nothing. Name a directory there, or --on MACHINE`);
   }
   let path = typed === undefined ? undefined : here ? localDir(ctx, typed) : typed;
   if (!here && path !== undefined && !isAbsolutePath(path)) throw new UsageError(`${path} is a directory on ${flags.on ?? "the Space's machine"}: type it absolute, or from ~`);
@@ -202,23 +208,42 @@ const run = async (ctx: Ctx, argv: string[]): Promise<number> => {
     try {
       const { machine, path: at } = from.place;
       // A conversation gone on with on another machine does not tell its directory.
-      session = "resume" in left.next ? await space.resume(left.next.resume) : await space.start({ machine, path: at || (machine === null ? io.cwd : await projectOn(machine)) }, options);
+      session = "resume" in left.next ? await space.resume(left.next.resume) : await space.start({ machine, path: at || (machine === null ? io.cwd : await projectOn(machine)) }, settingsOf(from));
     } catch (e) {
       // Back to the one it came from, with what went wrong; when that fails too, this is the error.
       const back = await reopen(space, from).catch(() => null);
       if (!back) throw e;
       session = back;
-      if (!(e instanceof NothingChosen)) notice = (e as Error).message;
+      if (!(e instanceof NothingChosen)) notice = harmless((e as Error).message);
     }
   }
 };
 
+/** What a conversation runs with now, which the person may have changed since the command line. */
+const settingsOf = ({ model, permission, effort }: CodeView): OpenOptions => ({ ...(model ? { model } : {}), permission, ...(effort ? { effort } : {}) });
+
 /** The conversation of a screen that was left (it closed its session). */
-async function reopen(space: CodeSpace, { place, session, model, permission, effort }: CodeView): Promise<CodeSession | null> {
-  const options: OpenOptions = { ...(model ? { model } : {}), permission, ...(effort ? { effort } : {}) };
+async function reopen(space: CodeSpace, view: CodeView): Promise<CodeSession | null> {
+  const { place, session } = view;
+  const options = settingsOf(view);
   if (session === null) return space.start(place, options);
   const found = (await space.resumable({ machine: place.machine })).find((r) => r.session === session && r.machine === place.machine);
   return found ? space.resume(found, options) : null;
+}
+
+/**
+ * Whether the API address may be another machine's. One that was named (`--url`, SPACE_API_URL) is, unless it is this
+ * workspace's own: a port of this machine may be forwarded to another. What the Space runs itself (a turn, a task,
+ * an app) has the Space's address in SPACE_API_URL, also where the workspace does not know the port.
+ */
+async function mayBeElsewhere({ flags, io }: Ctx, url: string): Promise<boolean> {
+  const named = flags.url?.trim();
+  const given = io.env.SPACE_API_URL?.trim();
+  if (!named && !given) return false;
+  const inside = Boolean(given && (io.env.SPACE_AGENT_ID || io.env.SPACE_APP));
+  if (inside && (!named || sameSpace(named, given!))) return false;
+  const own = await resolveTarget({}, { ...io.env, SPACE_API_URL: undefined }, () => readWorkspaceEnv(workspacePaths(resolveHome(io.env))));
+  return !sameSpace(url, own.url);
 }
 
 /** Absolute as another machine may write it: `/x`, `~`, `~/x`, `C:\x`. */

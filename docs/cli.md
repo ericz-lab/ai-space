@@ -198,6 +198,8 @@ It is a client of the running ai-space, not an agent of its own. The conversatio
 | `--effort low\|medium\|high\|xhigh\|max` | how long the model thinks |
 | `-p`, `--print WORDS` | one message without a screen, [below](#one-message-space--p) |
 
+`--model`, `--permission` and `--effort` are kept with the conversation: it has them the next time too, here and in the panel (another machine's does not, [below](#not-yet)). `/new` begins with what the conversation has by then.
+
 The flags work without the noun (`space -c`, `space --on david ~/work/x`): no noun begins with a dash. A bare word stays a noun, so a mistyped one gets its `did you mean`, and is never read as a path or as a message.
 
 | Key | Does |
@@ -210,6 +212,8 @@ The flags work without the noun (`space -c`, `space --on david ~/work/x`): no no
 | ↑ ↓ | earlier messages |
 | Ctrl+C | clear what is typed; twice, leave |
 
+A Windows terminal may not pass Shift+Tab on; `/permission` does the same.
+
 An approval or a question stands above the editor until it is answered, here or elsewhere: ↑ ↓ and Enter, a number on its own, or Esc to deny. It takes no key in its first half second, and none while you write: words, digits and Enter then go into the draft, and ↑, ↓ or Esc goes back to the answers. So a message typed without looking never allows anything.
 
 `/help`, `/model`, `/permission`, `/effort`, `/compact [what to keep]`, `/new`, `/resume`, `/stop` and `/exit` are the screen's own commands; any other `/word` goes to the agent, as its skills do. `@` completes a file of the directory. The words around the conversation are Chinese when `LC_ALL`, `LC_MESSAGES` or `LANG` says so (the first of them that is set), else English.
@@ -218,7 +222,7 @@ An approval or a question stands above the editor until it is answered, here or 
 
 `space --on david ~/work/x` talks to the Developer of a peer ([peers.md](peers.md)), through the Space the command talks to. PATH is a directory there and is taken as typed, absolute or from `~`. Without it, a terminal offers that machine's projects; without a terminal, the error lists them. An unknown or offline machine is an error that names the ones there are. `space -c --on david` goes on with the newest conversation of that machine: a peer does not tell in which directory each one works.
 
-When `--url` or `SPACE_API_URL` names a Space on another machine, the current directory means nothing there, so PATH, `--on` or `--resume` is required.
+When `--url` or `SPACE_API_URL` names another address than this workspace's own, the Space may be on another machine, where the current directory means nothing. So PATH, `--on` or `--resume` is required, also for a port of this machine: it may be forwarded, as `http://127.0.0.1:8701` is above. What the Space runs itself (a turn, a task, an app) has the Space's own address in `SPACE_API_URL`, and needs none of them.
 
 ### One message: `space -p`
 
@@ -229,18 +233,20 @@ space -p "run the tests and fix what fails" --permission edit --deny
 space -p "is the build green?" --json | jq -r .text
 ```
 
+- **The message** is the word right after `-p`, whatever it looks like (`space -p "--json"` sends `--json`). It is at most 20,000 characters, which a `git diff` reaches quickly.
 - **stdout** is the answer's text as it is written, and nothing else. With `--json` it is one object at the end: `machine`, `session`, `title`, `end` (`done`, `failed`, `stopped`, `lost`), `text`, `error`.
-- **stderr**, when it is a terminal and without `-q`, shows a line per tool, and at the end how to go on with the conversation.
+- **stderr**, when it is a terminal and without `-q`, shows a line per tool, and at the end how to go on with the conversation. The permission the turn runs with is told first when it is not `ask` or the conversation is an earlier one; `full` is told also where stderr is no terminal.
 - **Requests.** Nobody can press Allow here. An approval or a question is told once on stderr, and the turn waits until it is answered in the panel or on the phone. With `--deny` every request is denied at once, so a script never hangs on one.
-- **Exit codes.** `0` done; `1` failed, stopped or lost; `2` usage, also for an empty message; `3` ai-space not reachable; `130` after Ctrl+C, which stops the turn on the Space first (a second Ctrl+C leaves at once).
-- It works with `--continue`, `--resume ID` and `--on`. A message to a conversation whose turn still runs is added to that turn, and what the agent says after reading it is the answer.
+- **Exit codes.** `0` done; `1` failed, stopped or lost; `2` usage, also for an empty message; `3` ai-space not reachable; `130` after Ctrl+C and `143` after SIGTERM, which stop the turn on the Space first (a second one leaves at once); `141` when nobody reads stdout any more (`| head -1`), which stops the turn too.
+- **A Space that goes away.** The command takes the line up again. When it has been down for 5 minutes, it ends with `lost`; the turn may still go on there, and `space --resume` shows it.
+- It works with `--continue`, `--resume ID` and `--on`. A message to a conversation whose turn still runs is added to that turn, and what the agent says after reading it is the answer. When the turn ends before the agent read it, there is no answer: stderr says so, and the exit code is `1`.
 
 ### Not yet
 
 - **Pictures.** Paste one in the panel; the conversation is the same.
 - **`@` files on another machine.** Type the path; the agent finds it.
 - **A new worktree.** `space develop sessions new PROJECT --worktree` makes one, and `space --resume NUMBER` works in it.
-- **A peer's settings.** The model, permission and effort chosen here for a conversation on another machine are sent with each turn, but not kept with it there.
+- **A peer's settings.** The model, permission and effort chosen here for a conversation on another machine are sent with each turn, but not kept with it there. Gone on with later, it runs at `ask`, or at that machine's own level where that allows less, until you choose another.
 
 ## The one new route: logs
 

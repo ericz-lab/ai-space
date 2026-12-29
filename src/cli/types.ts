@@ -20,6 +20,10 @@ export type Io = {
   err: (line: string) => void;
   /** Raw stdout, for streams (no newline added). */
   write: (chunk: string) => void;
+  /** Resolves once everything `write` was given has left the process: it may have to wait for a slow reader. */
+  drained?: () => Promise<void>;
+  /** Calls back when nobody reads stdout any more (`| head -1`), instead of the error that would end the process. */
+  closed?: (gone: () => void) => void;
   fetch: typeof fetch;
   env: Record<string, string | undefined>;
   /** All of stdin, once. */

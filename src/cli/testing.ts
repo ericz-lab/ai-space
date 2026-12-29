@@ -26,6 +26,8 @@ export function testIo(overrides: Partial<Io> = {}): { io: Io; out: string[]; er
         partial = partial.slice(i + 1);
       }
     },
+    drained: async () => {},
+    closed: () => {},
     fetch: scripted.fetch as unknown as typeof fetch,
     env: { SPACE_HOME: "/nonexistent/space-cli-test", SPACE_API_TOKEN: "op-token" },
     stdin: async () => "",
