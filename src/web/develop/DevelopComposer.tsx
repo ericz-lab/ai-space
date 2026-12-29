@@ -3,6 +3,7 @@ import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
+import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands, whyNot } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
@@ -499,6 +500,7 @@ export default function DevelopComposer({
     <div className="develop-compose">
       {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
       <div
+        ref={tellBox}
         className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {

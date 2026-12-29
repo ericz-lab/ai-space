@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
+import { tellBox } from "../narrow.ts";
 import { type ModelChoice, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { reasonKey, savedModel } from "../model-choices.tsx";
@@ -338,6 +339,7 @@ export function Composer(p: ComposerProps) {
         </ul>
       )}
       <div
+        ref={tellBox}
         className={`composer orders-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {

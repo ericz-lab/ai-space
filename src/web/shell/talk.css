@@ -205,11 +205,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-model > .tk-quiet > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-model > .tk-quiet > small { flex: none; font-size: 12px; }
 .tk-model .tk-menu { min-width: 240px; }
-@container orders-box (max-width: 400px) {
-  /* A phone's start has four things in a row: their names before their marks. */
-  .tk.tk-start .orders-pill-perm .orders-pill svg { display: none; }
-  .tk.tk-start .orders-pill-perm .orders-pill, .tk.tk-start .tk-model > .tk-quiet { padding: 0 5px; }
-  .tk.tk-start .orders-composer-send { gap: 2px; }
+/* A phone's start has four things in a row: their names before their marks. */
+.tk.tk-start :where(.orders-composer[data-box~="400"]) {
+  .orders-pill-perm .orders-pill svg { display: none; }
+  .orders-pill-perm .orders-pill, .tk-model > .tk-quiet { padding: 0 5px; }
+  .orders-composer-send { gap: 2px; }
 }
 .tk-model .tk-menu-row small { flex: none; max-width: none; }
 /* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */

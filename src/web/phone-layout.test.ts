@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { LIMITS, narrowAt } from "./narrow.ts";
+import { BOX_LIMITS, LIMITS, within } from "./narrow.ts";
 
 // The rules that keep a phone's page still, checked on the panel's stylesheets as they are written.
 
@@ -33,16 +33,20 @@ test("the home indicator is counted once: only the frames that keep clear of it 
 
 test("what scrolls while an answer is written stands in no size container: WebKit takes the page's own scrolling back in one", async () => {
   const containers = (await rules()).filter((r) => /(^|[;\s])container(-type)?:(?!\s*none)/.test(r.body));
-  // Each holds no conversation of the shell or of Develop (the Orders window holds its own). One more goes here
-  // only when none stands in it either; the width of what does is told by `data-narrow` (narrow.ts).
+  // Each holds no conversation (the board scrolls, and by the person alone). One more goes here only when none
+  // stands in it either; the width of what does is told by `data-narrow` or `data-box` (narrow.ts).
   expect(containers.map((r) => r.selector)).toEqual([
-    ".chat-card.gallery", ':root[data-widget-style="mono"] .wb-hbars', ".tasks.orders", ".orders-side", ".orders-composer", ".orders-board",
+    ".chat-card.gallery", ':root[data-widget-style="mono"] .wb-hbars', ".orders-board",
     ".sh-pane-head", ".sh-rail:not(.narrow)",
   ]);
 });
 
-test("a width told by data-narrow is one of its limits, and names every limit it is within", async () => {
-  const asked = (await Promise.all(SHEETS.map((sheet) => Bun.file(join(import.meta.dir, sheet)).text()))).flatMap((css) => [...css.matchAll(/data-narrow~="(\d+)"/g)].map((m) => Number(m[1])));
-  expect([...new Set(asked)].sort((a, b) => a - b)).toEqual(LIMITS);
-  expect([560, 560.5, 1100, 1101].map(narrowAt)).toEqual(["560 700 1100", "700 1100", "1100", ""]);
+test("a width told by data-narrow or data-box is one of its limits, and names every limit it is within", async () => {
+  const sheets = (await Promise.all(SHEETS.map((sheet) => Bun.file(join(import.meta.dir, sheet)).text()))).join("\n");
+  const asked = (name: string) => [...new Set([...sheets.matchAll(new RegExp(`data-${name}~="([\\d.]+)"`, "g"))].map((m) => Number(m[1])))].sort((a, b) => a - b);
+  expect(asked("narrow")).toEqual(LIMITS);
+  expect(asked("box")).toEqual(BOX_LIMITS);
+  // Boxes stand in one another: a rule that named none would ask the width of any of them.
+  expect(sheets.match(/(?<!\]:not\()(?<!\w)\[data-box/g)).toBeNull();
+  expect([560, 560.5, 1100, 1101].map((w) => within(w, LIMITS))).toEqual(["560 700 1100", "700 1100", "1100", ""]);
 });
