@@ -84,7 +84,7 @@ describe("Claude Code's tools", () => {
 
   test("the to-do list: a checklist in the turn, and the bar above the box", () => {
     const html = render(h(TodoTool, { step: tool(first.steps, "toolu_todo1") }));
-    expect(text(html)).toContain("To-do · Adding the --json flag 1 of 4");
+    expect(text(html)).toContain("To-do · Add the --json flag 1 of 4");
     expect(html).toContain('<li class="done">');
     expect(html).toContain('<li class="active">');
     const bar = text(render(h(DevelopTodoBar, { turns: history, running: false })));

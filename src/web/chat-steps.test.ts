@@ -78,8 +78,8 @@ test("a restored transcript's steps draw as finished text and tool rows in order
 
 test("tool rows pick a variant across runtimes and summarize to one line", () => {
   expect(["Bash", "bash", "command_execution", "exec"].map(toolVariant)).toEqual(["bash", "bash", "bash", "bash"]);
-  expect(["Read", "Edit", "MultiEdit", "Write", "Grep", "Glob", "WebFetch", "web_search", "run_code", "Task", "TodoWrite"].map(toolVariant))
-    .toEqual(["read", "edit", "edit", "write", "search", "search", "web", "web", "code", "task", "plan"]);
+  expect(["Read", "Edit", "MultiEdit", "Write", "Grep", "Glob", "WebFetch", "web_search", "run_code", "Task", "TodoWrite", "TaskUpdate"].map(toolVariant))
+    .toEqual(["read", "edit", "edit", "write", "search", "search", "web", "web", "code", "task", "plan", "plan"]);
   expect(toolVariant("mcp__github__search")).toBe("search");
   expect(toolVariant("space_notify")).toBe("other");
   expect(toolSummary("\n  for d in *; do\n  echo $d\ndone")).toBe("for d in *; do");
