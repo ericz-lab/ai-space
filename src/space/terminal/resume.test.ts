@@ -303,8 +303,10 @@ test("a viewer far behind gets the recent state once it can, not the whole flood
   const total = (WINDOWS ? 1.5 : 6) * 1024 * 1024;
   c.ws.send(JSON.stringify({ type: "ack", offset: read(c) })); // it says what it drew, then stops: a slow link
   c.send(`head -c ${total} /dev/zero | tr '\\0' 'y' | fold -w 99; echo tail-$((6*7))\n`);
-  await until(() => (s.service.list()[0]?.bytesOut ?? 0) > total * 0.95, "the flood", 30_000);
-  await Bun.sleep(400);
+  const said = () => s.service.list()[0]?.bytesOut ?? 0;
+  await until(() => said() > total * 0.95, "the flood", 30_000);
+  // To its end: this viewer reports once more, and would be behind again by what came after that.
+  for (let was = 0; was !== said(); await Bun.sleep(400)) was = said();
   const got = read(c);
   expect(got).toBeLessThan(BEHIND_BYTES + 256 * 1024);
   expect(c.out()).not.toContain("tail-42");
