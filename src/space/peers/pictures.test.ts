@@ -98,3 +98,77 @@ describe("a path whose dot segments leave the route is not forwarded", () => {
     expect(seen).toEqual(["/api/peer/apps/a/proxy/api/latest?n=1"]);
   });
 });
+
+describe("a photo an agent's reply shows, from a peer on a slow link", () => {
+  const PHOTO = "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image";
+  const params = { peer: "box", app: "space", agent: "assistant", sid: "s1" };
+  const path = "/api/peers/box/agents/space/assistant/sessions/s1/image?path=%2Ftmp%2Fa.png";
+  /** A hub whose one peer sends `pieces` of the photo, one every `everyMs`, then ends (or falls silent). */
+  async function hubOf(pieces: number, everyMs: number, silent = false) {
+    const peer = Bun.serve({
+      port: 0,
+      fetch: () => {
+        let n = 0;
+        const size = PNG.byteLength / 8;
+        const body = new ReadableStream<Uint8Array>({
+          async pull(c) {
+            if (n === pieces) return silent ? new Promise(() => {}) : c.close();
+            await Bun.sleep(everyMs);
+            c.enqueue(PNG.slice(n * size, ++n * size));
+          },
+        });
+        return new Response(body, { headers: { "content-type": "image/png", "cache-control": "private, max-age=300" } });
+      },
+    });
+    return { peer, client: new PeerClient({ name: "box", url: `http://127.0.0.1:${peer.port}`, token: "t", headers: {}, refreshMs: 30_000 }, {}) };
+  }
+
+  test("one that takes longer than the limit on silence comes whole", async () => {
+    const { peer, client } = await hubOf(8, 40);
+    try {
+      const res = await client.forward(new Request(`http://hub${path}`), "/x", { timeoutMs: 200, keepsCache: true });
+      const from = performance.now();
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG);
+      expect(performance.now() - from).toBeGreaterThan(200);
+      expect(res.headers.get("cache-control")).toBe("private, max-age=300");
+    } finally {
+      peer.stop(true);
+    }
+  });
+
+  test("a peer that falls silent half way breaks the answer off", async () => {
+    const { peer, client } = await hubOf(4, 1, true);
+    try {
+      const res = await client.forward(new Request(`http://hub${path}`), "/x", { timeoutMs: 100 });
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      await expect(res.arrayBuffer()).rejects.toThrow("timed out");
+    } finally {
+      peer.stop(true);
+    }
+  });
+
+  test("a reader that takes its time is no silence of the peer's", async () => {
+    const { peer, client } = await hubOf(8, 1);
+    try {
+      const reader = (await client.forward(new Request(`http://hub${path}`), "/x", { timeoutMs: 60 })).body!.getReader();
+      let got = 0;
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        got += r.value.byteLength;
+        await Bun.sleep(80);
+      }
+      expect(got).toBe(PNG.byteLength);
+    } finally {
+      peer.stop(true);
+    }
+  });
+
+  test("a browser sees one the link cut as failed, not as a shorter photo", async () => {
+    const { routes } = routesAnswering(cutShort);
+    const hub = Bun.serve({ port: 0, fetch: () => get(routes, PHOTO, params, path) });
+    try {
+      await expect(fetch(hub.url).then((res) => res.arrayBuffer())).rejects.toThrow();
+    } finally {
+      hub.stop(true);
+    }
+  });
+});
