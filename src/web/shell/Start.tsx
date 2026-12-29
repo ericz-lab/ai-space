@@ -21,6 +21,7 @@ import { StartSession } from "./start-session.ts";
 import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
+import { useOverKeyboard } from "./over-keyboard.ts";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -329,12 +330,15 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     return () => clearTimeout(timer);
   }, []);
   const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => tellNarrow(page.current), []);
+  const writing = useOverKeyboard(page);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`} ref={tellNarrow}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}${writing ? " writing" : ""}`} ref={page}>
       {going && (
         <div className="tk-scrollwrap">
           <div className="tk-scroll">
