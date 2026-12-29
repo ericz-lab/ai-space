@@ -151,7 +151,7 @@ bun run ios:device   # build, renew the development profile, install over the co
 
 `scripts/device.sh` builds the Debug configuration for the first paired iPhone (`AISPACE_DEVICE=<udid>` picks another) with automatic signing for the first team signed in to Xcode (`AISPACE_TEAM` overrides it; the repository carries no team), lets `xcodebuild` create or renew the profiles (`-allowProvisioningUpdates`), and installs with `devicectl` over the app already there. The bundle id and team stay the same, so the app keeps its saved Spaces, sign-ins and screens; deleting the app first is never needed.
 
-A free (Personal Team) profile lasts 7 days, after which iOS refuses to open the app. Xcode keeps using its cached profile until it has expired, so the script removes the app's and the Share Extension's cached profiles when less than two days are left, and the build fetches new ones. Run daily, it keeps the app working without a reinstall by hand. A LaunchAgent does that (`AISPACE_NO_LAUNCH=1` installs without opening the app):
+A free (Personal Team) profile lasts 7 days, after which iOS refuses to open the app. Xcode keeps using its cached profile until it has expired, so the script removes the app's and the Share Extension's cached profiles once they are a day old, and the build fetches new ones. Every install then leaves close to 7 days, the longest the phone can be away from the Mac. Run daily, it keeps the app working without a reinstall by hand. A LaunchAgent does that (`AISPACE_NO_LAUNCH=1` installs without opening the app):
 
 ```xml
 <!-- ~/Library/LaunchAgents/dev.ai-space.ios-resign.plist; load with

@@ -33,10 +33,11 @@ for d in json.load(open(sys.argv[1]))["result"]["devices"]:
 fi
 [[ -n "$device" ]] || { echo "no paired iPhone reachable: connect it by cable or on the same Wi-Fi" >&2; exit 1; }
 
-# Xcode keeps a cached profile until it has expired; drop ours two days early so the next build
-# fetches a fresh one before the app on the phone stops opening.
+# Xcode keeps a cached profile until it has expired, so installing again would not make the app last
+# any longer. Drop ours once it is a day old: every install then leaves close to the full 7 days,
+# which is how long the phone can be away from this Mac.
 profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-soon=$(( $(date +%s) + 2 * 86400 ))
+soon=$(( $(date +%s) + 6 * 86400 ))
 for p in "$profiles"/*.mobileprovision; do
   [[ -e "$p" ]] || continue
   plist="$(security cms -D -i "$p" 2>/dev/null)" || continue
