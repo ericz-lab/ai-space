@@ -89,13 +89,22 @@ function cells(line: string): string[] {
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 
 /** Small streaming-friendly renderer, shared by final replies and individual work messages. */
-export function mdHtml(source: string, opts: MdOptions = {}): string {
+export const mdHtml = (source: string, opts: MdOptions = {}): string => mdBlocks(source, opts).join("");
+
+/** The same by its blocks, one element each (a list, a table, a paragraph): as a reply is written only the last of them change. */
+export function mdBlocks(source: string, opts: MdOptions = {}): string[] {
   const lines = source.split("\n");
   const drawn = new Set(Array.from(source.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g), (m) => filePath(m[1]!)));
+  const blocks: string[] = [];
   let out = "";
   const lists: { indent: number; tag: "ol" | "ul" }[] = [];
   const closeList = () => { const list = lists.pop()!; out += `</li></${list.tag}>`; };
-  const closeLists = () => { while (lists.length) closeList(); };
+  /** Ends the block before the next one begins. */
+  const closeLists = () => {
+    while (lists.length) closeList();
+    if (out) blocks.push(out);
+    out = "";
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const t = line.trim();
@@ -141,6 +150,7 @@ export function mdHtml(source: string, opts: MdOptions = {}): string {
       if (lists.length && lists.at(-1)!.indent === indent && lists.at(-1)!.tag !== tag) closeList();
       if (lists.at(-1)?.indent === indent) out += "</li><li>";
       else {
+        if (!lists.length) closeLists();
         out += `<${tag}${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
         lists.push({ indent, tag });
       }
@@ -154,5 +164,5 @@ export function mdHtml(source: string, opts: MdOptions = {}): string {
     else out += `<p>${inline(t, opts, drawn)}</p>`;
   }
   closeLists();
-  return out;
+  return blocks;
 }

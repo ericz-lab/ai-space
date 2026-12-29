@@ -15,6 +15,7 @@ import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { DevelopTodoBar } from "../develop/transcript/TodoTool.tsx";
 import { useLang } from "../i18n.ts";
 import { MAY_HAVE } from "../send-once.ts";
+import { tellNarrow } from "../narrow.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { appOfTalk, itemKey, openItem, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
@@ -294,7 +295,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const saying = going.some((g) => g.turn === begins) ? null : begins;
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
-    <div className={`tk${compact ? " compact" : ""}`}>
+    <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}

@@ -8,6 +8,7 @@ import FilesPanel from "../develop/panels/Files.tsx";
 import PreviewPanel from "../develop/panels/Preview.tsx";
 import TerminalPanel from "../develop/panels/Terminal.tsx";
 import { useLang } from "../i18n.ts";
+import { tellNarrow } from "../narrow.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
@@ -65,7 +66,7 @@ export default function CodeTab({ tab }: { tab: CodePane }) {
   if (!session) return <div className="tk-code">{error ? <EmptyState title={t("talk.noSession", { error })} small /> : <Loading />}</div>;
   const Body = BODY[tab.kind];
   return (
-    <div className="tk-code develop-tabbody">
+    <div className="tk-code develop-tabbody" ref={tellNarrow}>
       <Body key={`${id}-${tab.kind}`} session={session} facts={facts} request={newest} api={api} onSend={say} reloadFacts={reloadFacts} />
     </div>
   );

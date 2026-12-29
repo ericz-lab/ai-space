@@ -11,6 +11,7 @@ import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
 import type { Send } from "../send-once.ts";
+import { tellNarrow } from "../narrow.ts";
 import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
@@ -333,7 +334,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`} ref={tellNarrow}>
       {going && (
         <div className="tk-scrollwrap">
           <div className="tk-scroll">

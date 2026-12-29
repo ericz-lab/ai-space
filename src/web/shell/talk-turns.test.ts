@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
-import { askWords, bareCommand, deniedTools, isTurnOf, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, bareCommand, deniedTools, isTurnOf, layTurn, layTurns, mergeChildren, newestText, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -25,6 +25,23 @@ describe("a turn as the shell draws it", () => {
 
   test("a running turn shows its newest words only", () => {
     expect(kinds(turn("go", [text("First."), tool("Bash", { command: "ls" }), text("Second.", true)], { end: "running" }))).toEqual(["Second."]);
+  });
+
+  test("words somebody reads stay as the next ones come, under their name; the calls between go into the line", () => {
+    const ls = () => tool("Bash", { command: "ls" });
+    const steps = [text("Old."), ls(), text("Read here.")];
+    const at = turn("go", steps, { end: "running" });
+    const kept = newestText(at, (x) => x);
+    const more = [...steps, ls(), text("Next."), ls(), text("Newest.", true)];
+    const shown = (t: DevTurn, from?: number) => layTurn(t, undefined, from).blocks.map((b) => (b.kind === "text" ? `${b.id} ${b.text}` : b.kind === "work" ? `work ${b.steps.length}` : b.kind));
+    expect(shown(at)).toEqual(["work 2", "say:0 Read here."]);
+    const reading = ["work 4", "say:0 Read here.", "say:0:1 Next.", "say:0:2 Newest."];
+    expect(shown(turn("go", more, { end: "running" }), kept)).toEqual(reading);
+    // At the turn's end too; a message added meanwhile begins a part whose texts all stand.
+    expect(shown(turn("go", more), kept)).toEqual(reading);
+    expect(shown(turn("go", [...more, steer("And?"), text("One."), ls(), text("Two.")], { end: "running" }), kept).slice(4)).toEqual(["added", "work 1", "say:1 One.", "say:1:1 Two."]);
+    // Back at the end they fold, and the newest takes the place of the first.
+    expect(shown(turn("go", more, { end: "running" }))).toEqual(["work 6", "say:0 Newest."]);
   });
 
   test("a message added to a turn ends one part of it: the work before stays above, the work after stands below", () => {

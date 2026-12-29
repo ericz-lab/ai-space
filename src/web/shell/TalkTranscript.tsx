@@ -28,7 +28,7 @@ import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type Block, type LaidTurn, cleanFor, deniedTools, isTurnOf, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
+import { type Block, type LaidTurn, cleanFor, deniedTools, isTurnOf, layTurns, mergeChildren, newestText, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -233,6 +233,7 @@ function useDelegations(ids: number[], local: boolean): { known: ReadonlyMap<num
 
 const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
+const NOTHING_KEPT: ReadonlyMap<string, number> = new Map();
 
 export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
@@ -258,7 +259,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, toEnd, leave } = useFollow(sent);
+  const { box, col, away, loose, toEnd, leave } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;
@@ -279,9 +280,14 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   }), [cwd, code, reach.base, reach.sid]);
   const clean = useMemo(() => cleanFor(view.agent), [view.agent]);
   const all = useMemo(() => [...(history ?? []), ...(live ? [live] : [])], [history, live]);
-  const historyRows = useMemo(() => layTurns(history ?? [], clean), [history, clean]);
+  // What a turn says while the person reads away from its end stays, from the text it was at when they let go; back at the end it folds.
+  const [kept, setKept] = useState(NOTHING_KEPT);
+  if (!loose && kept.size) setKept(NOTHING_KEPT);
+  else if (loose && live && !kept.has(live.id)) setKept(new Map([...kept, [live.id, newestText(live, clean)]]));
+  const keptPast = history?.some((x) => kept.has(x.id)) ? kept : NOTHING_KEPT;
+  const historyRows = useMemo(() => layTurns(history ?? [], clean, keptPast), [history, clean, keptPast]);
   // The running turn is laid apart, so a word that comes leaves the turns above as they are.
-  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean)] : historyRows), [historyRows, live, clean]);
+  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean, kept)] : historyRows), [historyRows, live, clean, kept]);
   const past = live ? rows.slice(0, -1) : rows;
   const now = live ? rows.at(-1)! : null;
   const shownNow = new Set(now?.blocks.flatMap((b) => (b.kind === "show" ? [b.id] : [])));
