@@ -430,6 +430,28 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
   }, 120_000);
 });
 
+describe("the space command the Windows installer writes", () => {
+  /** What the command file was up to 0.6.x, which had no line after its command. */
+  const OLD = '@echo off\r\nrem Written by the ai-space installer. Runs the release that current points at.\r\n"%~dp0..\\current\\runtime\\bun.exe" "%~dp0..\\current\\src\\index.ts" %*\r\n';
+
+  test("goes on where cmd.exe stopped reading the file it replaces, during an upgrade", async () => {
+    // The text as PowerShell makes it of the installer's own lines: '…' as it is, "…" with $run and `" in it.
+    const ps1 = (await Bun.file(join(import.meta.dir, "install.ps1")).text()).replace(/\r\n/g, "\n");
+    const run = /^ *\$run = '(.*)'$/m.exec(ps1)![1]!;
+    const lines = /^ *\$shim = @\(\n([\s\S]*?)\n *\) -join "`r`n"$/m.exec(ps1)![1]!.split("\n").map((l) => l.trim());
+    const shim = lines.map((l) => (l.startsWith("'") ? l.slice(1, -1) : l.slice(1, -1).replace("$run", () => run).replaceAll('`"', '"'))).join("\r\n");
+    expect(shim).toMatch(/^[\x00-\x7f]*$/); // written as ASCII: a character is a byte
+
+    const command = `${run} %*\r\n`;
+    const stopped = OLD.indexOf(command) + command.length;
+    expect(OLD).toContain(command);
+    expect(stopped).toBe(161);
+    expect(shim.slice(stopped).split("\r\n")).toEqual(["exit /b %errorlevel%", ":alone", `${run} ""`, ""]);
+    // So it does when a later version replaces this one.
+    expect(shim.indexOf(command) + command.length).toBe(stopped);
+  });
+});
+
 describe("the release's names on each system", () => {
   test("the archive is named for its system, and the Windows one carries bun.exe", () => {
     expect(releaseOs("win32")).toBe("windows");
