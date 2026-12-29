@@ -91,7 +91,7 @@ The page takes a message only from the component's own window and only in the sh
 
 ## A card in a conversation
 
-A tool that prints `[[show component:ID]]` (or `widget`, `dashboard`, `app`) shows it there, live, with Pin and Open. Pin lists the dashboards; a dashboard is pinned to the rail.
+A tool that prints `[[show component:<id>]]` (or `widget`, `dashboard`, `app`) alone on a line shows it there, live, with Pin and Open. Inside a sentence or a quoted string it is only words, so an agent may read a page or source that mentions one; examples write the id as `<id>`, which is never a card. Pin lists the dashboards; a dashboard is pinned to the rail.
 
 ## Commands
 
