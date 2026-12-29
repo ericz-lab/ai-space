@@ -547,6 +547,278 @@ cases:
       - text: "echo: first"
       - js: document.querySelector("main textarea").value === "second"
 
+  # --- Dictation into the message box (speech.ts: a draft that stops halfway, the whole sentence 1.5 s after the stop) ---
+  - id: shell-dictate-enter
+    title: Enter while the last words are being transcribed waits for them and sends the whole message once
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - type: { into: main textarea, text: "dictated here" }
+      - press: Enter
+      - text: "echo: dictated here"
+      - type: { into: main textarea, text: "看盘的那个" }
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value.endsWith("主页是修改、提交，然后")'
+      - press: Enter
+      - see: text="Sends when transcribed"
+      - shot: waits
+      - press: Enter
+      - press: Enter
+      # The microphone is off and nothing went yet.
+      - js: '!document.querySelector(".develop-mic.recording") && document.querySelectorAll(".develop-person").length === 1'
+      - text: "echo: 看盘的那个 主页修改，提交，然后推送到GitHub。"
+      - gone: text="Sends when transcribed"
+      - js: 'document.querySelector("main textarea").value === "" && document.querySelectorAll(".develop-person").length === 2'
+      # Nothing comes back into the box, and the next message is an ordinary one.
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('main textarea').value === '' && !document.body.innerText.includes('主页是修改')), 2000))"
+      - type: { into: main textarea, text: "typed" }
+      - press: Enter
+      - text: "echo: typed"
+
+  - id: shell-dictate-send-button
+    title: Send does what Enter does, on the start and at a phone's width, before any word was heard
+    tags: [shell, phone, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - click: .develop-mic
+      - see: .develop-mic.recording
+      - click: role=button[name="Send"]
+      - see: text="Sends when transcribed"
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+      - shot: waits
+      - text: "echo: 主页修改，提交，然后推送到GitHub。"
+      - js: 'document.querySelector("main textarea").value === "" && document.querySelectorAll(".develop-person").length === 1'
+
+  - id: shell-dictate-keep
+    title: Escape keeps the words in the box, with the last ones, and nothing goes
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - type: { into: main textarea, text: "kept here" }
+      - press: Enter
+      - text: "echo: kept here"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value.endsWith("主页是修改、提交，然后")'
+      - press: Enter
+      - see: role=button[name="Don't send"]
+      - press: Escape
+      - gone: text="Sends when transcribed"
+      - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。" && document.querySelectorAll(".develop-person").length === 1'
+      - press: Enter
+      - text: "echo: 主页修改，提交，然后推送到GitHub。"
+
+  - id: shell-dictate-failed
+    title: When the last words cannot be transcribed nothing goes, and the box keeps what was heard and says so
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'ko'), true)"
+      - type: { into: main textarea, text: "failed here" }
+      - press: Enter
+      - text: "echo: failed here"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value.endsWith("主页是修改、提交，然后")'
+      - press: Enter
+      - text: "Not sent: the end of what you said could not be transcribed"
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后" && document.querySelectorAll(".develop-person").length === 1'
+      - shot: failed
+
+  - id: shell-dictate-elsewhere
+    title: The conversation is left while the last words come; the message goes to it and not to the one shown
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - type: { into: main textarea, text: "spoken in this one" }
+      - press: Enter
+      - text: "echo: spoken in this one"
+      - js: "!!(window.spokenIn = location.hash)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value.endsWith("主页是修改、提交，然后")'
+      - press: Enter
+      - see: text="Sends when transcribed"
+      - js: "(location.hash = '#/', true)"
+      - gone: 'text="echo: spoken in this one"'
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('main textarea').value === ''), 2500))"
+      - js: "(location.hash = spokenIn, true)"
+      - text: "echo: 主页修改，提交，然后推送到GitHub。"
+      - js: 'document.querySelector("main textarea").value === "" && document.querySelectorAll(".develop-person").length === 2'
+
+  - id: shell-dictate-left
+    title: Left without Enter, what was said waits in its own conversation's box, whole
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - type: { into: main textarea, text: "only spoken here" }
+      - press: Enter
+      - text: "echo: only spoken here"
+      - js: "!!(window.spokenIn = location.hash)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value.endsWith("主页是修改、提交，然后")'
+      - js: "(location.hash = '#/', true)"
+      - gone: 'text="echo: only spoken here"'
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('main textarea').value === ''), 2500))"
+      - js: "(location.hash = spokenIn, true)"
+      - js: 'document.querySelector("main textarea")?.value === "主页修改，提交，然后推送到GitHub。" && document.querySelectorAll(".develop-person").length === 1'
+
+  - id: shell-dictate-second
+    title: The second message is spoken on the start while the first is on its way; it goes on in the conversation, with its picture
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - js: "(() => { const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith('/chat')) await new Promise((r) => setTimeout(r, 1500)); return f(u, o); }; return true; })()"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - js: |-
+          (async () => {
+            const canvas = new OffscreenCanvas(8, 8);
+            canvas.getContext("2d").fillRect(0, 0, 8, 8);
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([await canvas.convertToBlob()], "dot.png", { type: "image/png" }));
+            document.querySelector("main textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+            return true;
+          })()
+      - see: .orders-chip-img
+      - js: /^#\/talk\/.+/.test(location.hash) && document.querySelector(".develop-mic.recording") && document.querySelector("main textarea").value === "主页是修改、提交，然后"
+      - see: .orders-chip-img
+      - press: Enter
+      - see: text="Sends when transcribed"
+      - text: "heard: 主页修改，提交，然后推送到GitHub。"
+      - js: 'document.querySelector("main textarea").value === "" && !document.querySelector(".orders-chip-img")'
+
+  - id: develop-dictate-elsewhere
+    title: The Develop page's one box; words spoken into a session go to it, and what is written in another stays there
+    tags: [develop, dictation]
+    speech: true
+    # The new project's folder is no repository, so its Changes tab has none to show.
+    allow: ["GET .*/diff\\?scope=uncommitted 409"]
+    timeout: 15000
+    steps:
+      - goto: /classic?page=develop
+      - js: |-
+          (async () => {
+            localStorage.setItem("panel-voice-language", "zh");
+            const post = async (path, body) => (await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
+            const { path } = await (await fetch("/api/develop/dirs")).json();
+            const { project } = await post("/api/develop/projects", { in: path, name: "e2e-dictate" });
+            for (const title of ["Spoken into", "Written in"]) await post("/api/develop/sessions", { project: project.id, mode: "checkout", title });
+            return true;
+          })()
+      - goto: /classic?page=develop
+      - click: text="Spoken into"
+      - click: .develop-mic
+      - js: 'document.querySelector(".develop-composer textarea").value === "主页是修改、提交，然后"'
+      - press: Enter
+      - see: text="Sends when transcribed"
+      - click: text="Written in"
+      - gone: text="Sends when transcribed"
+      - type: { into: .develop-composer textarea, text: "mine" }
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('.develop-composer textarea').value === 'mine'), 2500))"
+      - click: text="Spoken into"
+      - text: "echo: 主页修改，提交，然后推送到GitHub。"
+      - js: 'document.querySelector(".develop-composer textarea").value === ""'
+
+  - id: shell-dictate-type
+    title: What is typed while it records stays as typed, what is heard after it follows, and Enter sends all of it once
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      # The start draws its examples late, and the box moves for them.
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - type: { into: main textarea, text: "看盘的那个" }
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "看盘的那个 主页是修改、提交，然后"'
+      - type: { into: main textarea, text: "（手打）" }
+      - js: 'document.querySelector("main textarea").value === "看盘的那个 主页是修改、提交，然后（手打）推送到"'
+      - shot: typed
+      - press: Enter
+      - text: "echo: 看盘的那个 主页是修改、提交，然后（手打）推送到GitHub。"
+      - js: 'document.querySelector("main textarea").value === "" && document.querySelectorAll(".develop-person").length === 1'
+
+  - id: shell-dictate-type-middle
+    title: Typed into the middle of what was said, on a phone; the caret stays there, and the words behind it are still corrected
+    tags: [shell, chat, dictation, phone]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - click: main textarea
+      - js: '(document.querySelector("main textarea").setSelectionRange(2, 2), true)'
+      - type: { into: main textarea, text: "（新）" }
+      - js: 'document.querySelector("main textarea").value === "主页（新）修改，提交，然后推送到"'
+      - js: 'document.querySelector("main textarea").selectionStart === 5'
+      - type: { into: main textarea, text: "的" }
+      - click: role=button[name="Send"]
+      - text: "echo: 主页（新）的修改，提交，然后推送到GitHub。"
+
+  - id: shell-dictate-type-stopped
+    title: Typed after the microphone went off; the last words still come, behind what was typed, and nothing goes by itself
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - click: .develop-mic
+      - see: .develop-mic.transcribing
+      - type: { into: main textarea, text: "（手打）" }
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后（手打）推送到GitHub。"'
+      - see: .develop-mic.idle
+      - js: 'document.querySelectorAll(".develop-person").length === 0'
+
+  - id: shell-dictate-pinyin
+    title: While an input method composes nothing is written over it; the words heard meanwhile come when it is done
+    tags: [shell, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: "new Promise((r) => { const y = () => document.querySelector('.develop-mic')?.getBoundingClientRect().y; const was = y(); setTimeout(() => r(was > 0 && was === y()), 300); })"
+      - js: "(localStorage.setItem('panel-voice-language', 'en'), true)"
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - js: '(document.querySelector("main textarea").focus(), document.activeElement.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })))'
+      - type: { into: main textarea, text: "nihao" }
+      # The longer draft comes 2.5 s after the first.
+      - js: "new Promise((r) => setTimeout(() => r(document.querySelector('main textarea').value === '主页是修改、提交，然后nihao'), 3500))"
+      - js: '(document.querySelector("main textarea").setSelectionRange(11, 16), true)'
+      - type: { into: main textarea, text: "你好" }
+      - js: 'document.activeElement.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你好" }))'
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后你好推送到"'
+
   - id: shell-choices
     title: The answers a reply ends with are buttons; a press sends the words and the buttons go
     tags: [shell, chat]
