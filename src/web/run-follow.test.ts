@@ -121,9 +121,9 @@ function chatCases(name: string, follow: ChatFollow) {
     let waits: number[] = [];
     beforeEach(() => {
       waits = [];
-      // The backoff is recorded, not waited for; the watch over a stream (whole seconds) is not a wait, which chance makes uneven.
+      // The backoff is recorded, not waited for; the watch over a stream, a second at least, is not one of these waits, the longest of which is under a second.
       globalThis.setTimeout = ((fn: () => void, ms: number) => {
-        if (ms % 1_000 === 0) return realTimeout(fn, ms);
+        if (ms >= 1_000) return realTimeout(fn, ms);
         waits.push(ms);
         return realTimeout(fn, 0);
       }) as unknown as typeof setTimeout;

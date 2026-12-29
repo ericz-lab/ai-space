@@ -232,14 +232,15 @@ test("opened again on a connection that died with the old network, a stream is g
 
 test("one stream that is back brings the others back: a request lost with the old network is sent again, a quiet stream is left alone", async () => {
   const ctrl = new AbortController();
+  open.add(ctrl);
   const at = (base: string) => net.asked.filter((a) => a.url.startsWith(base));
   for (const base of ["/lost", "/quiet", "/back"]) void followRun(base, "r", () => {}, { signal: ctrl.signal }).catch(() => {});
   at("/quiet")[0]!.open();
   at("/back")[0]!.drop();
   await net.pass(500);
   expect(at("/back")).toHaveLength(2);
-  // Its first answer after a failure.
-  at("/back")[1]!.open();
+  // Its first answer after a failure, with something new: the next failure is a first one again.
+  at("/back")[1]!.open(event(1));
   await net.pass(3_000);
   expect(at("/lost")).toHaveLength(1);
   await net.pass(1_500);
@@ -263,6 +264,7 @@ test("one stream that is back brings the others back: a request lost with the ol
 
 test("one stream that fell silent and is back has the others looked at: one overdue is opened again, not after its own 45 s", async () => {
   const ctrl = new AbortController();
+  open.add(ctrl);
   const at = (base: string) => net.asked.filter((a) => a.url.startsWith(base));
   for (const base of ["/list", "/answer"]) void followRun(base, "r", () => {}, { signal: ctrl.signal }).catch(() => {});
   at("/list")[0]!.open();
