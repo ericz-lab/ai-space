@@ -18,9 +18,9 @@ export class BrowserError extends Error {
   }
 }
 
-export type TaskView = { id: string; name: string; account: string; control: "agent" | "person"; reason: string; url: string; title: string; createdAt: number };
+export type TaskView = { id: string; name: string; account: string; control: "agent" | "person"; reason: string; url: string; title: string; createdAt: number; /** Made for a computer's screen: at a phone's width much of it is cut off. */ wide: boolean };
 
-type Task = Omit<TaskView, "url" | "title"> & { ego: EgoPage; viewer?: Viewer; waiters: Set<() => void> };
+type Task = Omit<TaskView, "url" | "title" | "wide"> & { ego: EgoPage; viewer?: Viewer; waiters: Set<() => void> };
 
 /** Pictures sent and not yet drawn: enough that a far phone is not held to one per round trip, few enough that none is old. */
 const IN_FLIGHT = 3;
@@ -29,6 +29,23 @@ const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, Backspace: { code: "Backspace", vk: 8 },
   ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
 };
+
+/**
+ * Whether much of the page's text begins past the right edge. Its own word is no help: Xiaohongshu's creator
+ * site says it fits any width and is 1200 pixels wide all the same. A row that slides holds only a few such texts.
+ */
+const WIDE_JS = `(() => {
+  if (innerWidth > screen.width * 1.3) return true; // no word about phones: the browser drew it wide and shrank it
+  let all = 0, past = 0;
+  for (const e of document.querySelectorAll("body *")) {
+    if (e.childElementCount || !e.textContent.trim()) continue;
+    const r = e.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    all++;
+    if (r.left >= innerWidth) past++;
+  }
+  return past >= 8 && past / all > 0.2;
+})()`;
 
 /** The keyboard takes most of a phone's screen: what is typed in stays in sight. */
 const SHOW_FIELD_JS = `(() => { const e = document.activeElement; if (e && e !== document.body && e.scrollIntoViewIfNeeded) e.scrollIntoViewIfNeeded(); })()`;
@@ -196,7 +213,7 @@ export class BrowserService {
   async show(t: Task, size: { width: number; height: number; scale: number }): Promise<void> {
     if (t.control === "person") await t.ego.cdp("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: size.scale, mobile: size.width < 700 });
     if (t.control === "person") await t.ego.call("evaluate", { js: SHOW_FIELD_JS });
-    await t.ego.call("cast", { params: { format: "jpeg", quality: 70, maxWidth: size.width * size.scale, maxHeight: size.height * size.scale } });
+    await t.ego.call("cast", { params: { format: "jpeg", quality: 70, maxWidth: Math.round(size.width * size.scale), maxHeight: Math.round(size.height * size.scale) } });
   }
 
   /** @internal */
@@ -272,8 +289,9 @@ export class BrowserService {
   }
 
   private async view(t: Task): Promise<TaskView> {
-    const at = await t.ego.call("where").catch(() => ({}) as Fields);
-    return { id: t.id, name: t.name, account: t.account, control: t.control, reason: t.reason, url: str(at.url), title: str(at.title), createdAt: t.createdAt };
+    const none = () => ({}) as Fields;
+    const [at, wide] = await Promise.all([t.ego.call("where").catch(none), t.viewer ? t.ego.call("evaluate", { js: WIDE_JS }).catch(none) : none()]);
+    return { id: t.id, name: t.name, account: t.account, control: t.control, reason: t.reason, url: str(at.url), title: str(at.title), createdAt: t.createdAt, wide: wide.value === true };
   }
 
   private tell(t: Task): void {
@@ -291,7 +309,7 @@ export class BrowserService {
   private event(id: string, e: Fields): void {
     const t = this.tasks.get(id);
     if (!t) return;
-    if (e.event === "frame") t.viewer?.frame(Buffer.from(str(e.data), "base64"));
+    if (e.event === "frame") t.viewer?.frame(Buffer.from(str(e.data), "base64"), num(e.width, 0, 10_000) / num(e.height, 1, 10_000));
     else {
       if (e.event === "page") void t.viewer?.restart().catch(() => undefined);
       this.tell(t);
@@ -320,6 +338,8 @@ class Viewer implements WsAttachment {
   private ws?: ServerWebSocket<WsData>;
   private size?: { width: number; height: number; scale: number };
   private flying = 0;
+  private misfits = 0;
+  private refit?: ReturnType<typeof setTimeout>;
   private latest?: Uint8Array;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -347,7 +367,7 @@ class Viewer implements WsAttachment {
     // In order: a touch must not overtake the one before it.
     this.queue = this.queue.then(async () => {
       if (m.t === "size") {
-        this.size = { width: Math.round(num(m.width, 280, 1600)), height: Math.round(num(m.height, 200, 1600)), scale: Math.round(num(m.scale, 1, 2)) };
+        this.size = { width: Math.round(num(m.width, 280, 1600)), height: Math.round(num(m.height, 200, 2400)), scale: num(m.scale, 1, 2) };
         await this.restart();
         this.say({ t: "task", task: (await this.service.list()).find((t) => t.id === this.task.id) });
         return;
@@ -360,6 +380,7 @@ class Viewer implements WsAttachment {
 
   close(ws: ServerWebSocket<WsData> | string): void {
     if (typeof ws === "string") this.ws?.close(4000, ws);
+    clearTimeout(this.refit);
     this.service.detach(this.task, this);
   }
 
@@ -372,8 +393,22 @@ class Viewer implements WsAttachment {
   }
 
   /** The page's size in CSS pixels, which touches are sent in (two 16-bit numbers; 0 when it is not the person's), then the JPEG. */
-  frame(jpeg: Buffer): void {
-    const { width, height } = (this.task.control === "person" && this.size) || { width: 0, height: 0 };
+  frame(jpeg: Buffer, shape: number): void {
+    const size = this.task.control === "person" ? this.size : undefined;
+    // A picture of another shape is from before the page was laid out for this screen, or ego has put the page back
+    // to its window's size (seen once, 2026-12-29, cause unknown). Touches on it would land elsewhere.
+    if (size && this.misfits < 5 && Math.abs(shape / (size.width / size.height) - 1) > 0.03) {
+      this.refit ??= setTimeout(() => {
+        this.refit = undefined;
+        this.misfits++;
+        void this.restart().catch(() => undefined);
+      }, 400);
+      return;
+    }
+    clearTimeout(this.refit);
+    this.refit = undefined;
+    this.misfits = 0;
+    const { width, height } = size ?? { width: 0, height: 0 };
     const b = new Uint8Array(4 + jpeg.length);
     new DataView(b.buffer).setUint16(0, width);
     new DataView(b.buffer).setUint16(2, height);

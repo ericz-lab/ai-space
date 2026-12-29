@@ -60,6 +60,7 @@ withEgo("the person signs in and gives the page back; meanwhile the agent gets n
   const ws = new WebSocket(socket);
   ws.binaryType = "arraybuffer";
   let picture: (size: number[]) => void = () => {};
+  const drawn: string[] = [];
   let focus: (kind: unknown) => void = () => {};
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
@@ -68,6 +69,8 @@ withEgo("the person signs in and gives the page back; meanwhile the agent gets n
       return;
     }
     const v = new DataView(e.data);
+    ws.send(JSON.stringify({ t: "drawn" }));
+    drawn.push(new TextDecoder().decode(new Uint8Array(e.data, 4)));
     picture([v.getUint16(0), v.getUint16(2)]);
   };
   const say = (m: Fields) => ws.send(JSON.stringify(m));
@@ -75,6 +78,11 @@ withEgo("the person signs in and gives the page back; meanwhile the agent gets n
   await new Promise((r) => { ws.onopen = r; });
   // Touches are in the size the viewer asked for, whatever pixels are drawn.
   expect(await new Promise<number[]>((r) => { picture = r; say({ t: "size", width: 375, height: 600, scale: 2 }); })).toEqual([375, 600]);
+  // The page falls back to ego's window size: that picture is never shown, and the size is set again.
+  const back = new Promise<number[]>((r) => { picture = r; });
+  await tap(550);
+  expect(await Promise.race([back, Bun.sleep(3000)])).toEqual([375, 600]);
+  expect(drawn).toEqual(["375", "375"]);
   expect(await tap(70)).toBe("password");
   expect(await tap(20)).toBe("text");
   say({ t: "text", text: "2468" });

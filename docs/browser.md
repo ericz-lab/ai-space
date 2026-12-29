@@ -35,6 +35,10 @@ Chrome's screencast sends a JPEG whenever the page changes and nothing while it 
 
 Text is typed with the phone's own keyboard and sent whole, so an input method works as anywhere else. It is sent by its button, by return, and by the next touch on the page, so it always lands in the field it was typed for. While the keyboard is up, the page is laid out in the room above it, with the field in sight.
 
+Some sites only fit a computer's screen, whatever they say. When much of a page's text starts past the right edge of the phone, or the browser had to draw it wide, it is laid out 1280 pixels wide and shown whole: two fingers zoom, one moves, and touching a field zooms in on it. The Desktop button switches by hand, and the choice stays for that site while the view is open. Its pictures are several times larger, so it is slower on a thin connection.
+
+A picture whose shape is not the one asked for is not shown, and the size is set again: on 2026-12-29 ego once put a page back to its window's size, cause unknown.
+
 A sideways swipe drags what is under the finger, as slider checks want; up and down scrolls. The Drag button drags in every direction.
 
 ## Routes

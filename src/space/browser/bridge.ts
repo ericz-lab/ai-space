@@ -87,12 +87,13 @@ async function bridge(config: BridgeConfig): Promise<void> {
       if (n % (casting ? 12 : 2) === 0) await follow();
       for (const e of await page.events()) {
         if (e.method === "Page.screencastFrame") {
-          say({ event: "frame", data: e.params.data });
+          const m = e.params.metadata as { deviceWidth: number; deviceHeight: number };
+          say({ event: "frame", data: e.params.data, width: m.deviceWidth, height: m.deviceHeight });
           await page.cdp("Page.screencastFrameAck", { sessionId: e.params.sessionId });
         } else if (e.method === "Page.javascriptDialogOpening") {
           // A native dialog stops the page. A notice is passed; a question is answered no.
           await page.cdp("Page.handleJavaScriptDialog", { accept: e.params.type === "alert" || e.params.type === "beforeunload" });
-        } else if (e.method === "Page.frameNavigated" && !(e.params.frame as Reply).parentId) say({ event: "moved" });
+        } else if (e.method === "Page.loadEventFired" || (e.method === "Page.frameNavigated" && !(e.params.frame as Reply).parentId)) say({ event: "moved" });
       }
     } catch {
       // The page is changing, or the person took the space in ego's own window: what is asked next says so.

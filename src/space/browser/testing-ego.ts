@@ -4,7 +4,7 @@
  * only a few fields, so the hand-over is tested without a browser (browser.test.ts). The page: a code
  * field at y < 50, a password below it, a sign-in button at y >= 100; the right code opens the drafts.
  */
-const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0 };
+const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941 };
 
 const page = {
   label: "p1",
@@ -15,15 +15,19 @@ const page = {
   evaluate: async (js: string) => (js.includes("readyState") ? state.url : js.includes("document.title") ? { url: state.url, title: "Shop" } : js.includes("activeElement") ? state.field : null),
   cdp: async (method: string, params: Record<string, unknown> = {}) => {
     if (method === "Page.startScreencast") Object.assign(state, { cast: true, frames: 1 });
+    if (method === "Emulation.setDeviceMetricsOverride") Object.assign(state, { width: params.width, height: params.height });
+    if (method === "Emulation.clearDeviceMetricsOverride") Object.assign(state, { width: 1728, height: 941 });
     if (method === "Input.insertText" && state.field === "text") state.code += String(params.text);
     if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") {
       const y = Number(params.y);
+      // The far bottom loses the size the page was given, as ego once did.
+      if (y > 500) Object.assign(state, { width: 1728, height: 941, frames: 1 });
       state.field = y < 50 ? "text" : y < 100 ? "password" : "";
       if (y >= 100 && state.code === "2468") state.signedIn = true;
     }
     return {};
   },
-  events: async () => (state.frames-- > 0 ? [{ method: "Page.screencastFrame", params: { sessionId: 1, data: Buffer.from("jpeg").toString("base64") } }] : []),
+  events: async () => (state.frames-- > 0 ? [{ method: "Page.screencastFrame", params: { sessionId: 1, metadata: { deviceWidth: state.width, deviceHeight: state.height }, data: Buffer.from(`${state.width}`).toString("base64") } }] : []),
 };
 Object.assign(globalThis, {
   profiles: async () => [{ id: "Profile 1", name: "shop", isDefault: true }],

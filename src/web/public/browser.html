@@ -21,12 +21,12 @@
   #line { display: flex; gap: 8px; flex: 1 0 260px; }
   input { flex: 1; min-width: 0; font-size: 16px; }
   button[aria-pressed="true"], #main { background: var(--act); color: var(--on); border-color: var(--act); }
-  #stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+  #stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
   /* With the keyboard up, one row of tools leaves the room to the page. */
-  .typing #back, .typing #drag, .typing #where { display: none; }
+  .typing #back, .typing #drag, .typing #wide, .typing #where { display: none; }
   .typing #line { flex-basis: 150px; }
   .typing #reason { font-size: 13px; line-height: 1.3; max-height: 3.9em; overflow: auto; }
-  canvas { object-fit: contain; max-width: 100%; max-height: 100%; touch-action: none; background: #fff; }
+  canvas { position: absolute; touch-action: none; background: #fff; }
   #note { color: var(--dim); padding: 24px; text-align: center; }
   /* Before the first answer the bars keep their place, so the page is laid out once, at its real size. */
   .new #main, .new #tools { visibility: hidden; }
@@ -43,20 +43,21 @@
   <div id="line"><input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="type"></button></div>
   <button id="back"></button>
   <button id="drag" aria-pressed="false"></button>
+  <button id="wide" aria-pressed="false"></button>
   <button id="erase" aria-label="Backspace">⌫</button>
   <button id="enter" aria-label="Enter">⏎</button>
 </footer>
 <script type="module">
 const zh = (new URLSearchParams(location.search).get("lang") || navigator.language).startsWith("zh");
 const T = zh
-  ? { back: "后退", drag: "拖动", type: "输入", ph: "先点页面里的输入框", pw: "密码（不会显示给 agent）", give: "交还给 agent", take: "我来操作", busy: "agent 正在操作", you: "页面在你手里", wait: "正在连接…", lost: "连接断了，正在重连…", over: "这个任务已经结束。", other: "已在别处打开。", signin: "请先登录 ai-space。" }
-  : { back: "Back", drag: "Drag", type: "Type", ph: "Tap a field in the page first", pw: "Password (the agent never sees it)", give: "Give back to agent", take: "Take over", busy: "The agent is working", you: "You have the page", wait: "Connecting…", lost: "Connection lost, trying again…", over: "This task has ended.", other: "Opened somewhere else.", signin: "Sign in to ai-space first." };
+  ? { back: "后退", drag: "拖动", wide: "电脑版", type: "输入", ph: "先点页面里的输入框", pw: "密码（不会显示给 agent）", give: "交还给 agent", take: "我来操作", busy: "agent 正在操作", you: "页面在你手里", wait: "正在连接…", lost: "连接断了，正在重连…", over: "这个任务已经结束。", other: "已在别处打开。", signin: "请先登录 ai-space。" }
+  : { back: "Back", drag: "Drag", wide: "Desktop", type: "Type", ph: "Tap a field in the page first", pw: "Password (the agent never sees it)", give: "Give back to agent", take: "Take over", busy: "The agent is working", you: "You have the page", wait: "Connecting…", lost: "Connection lost, trying again…", over: "This task has ended.", other: "Opened somewhere else.", signin: "Sign in to ai-space first." };
 document.documentElement.lang = zh ? "zh" : "en";
 const $ = (id) => document.getElementById(id);
 const id = location.hash.slice(1);
 const canvas = $("page"), draw = canvas.getContext("2d");
 let ws, task, page = { w: 1, h: 1 }, drag = false, ended = false;
-$("back").textContent = T.back; $("drag").textContent = T.drag; $("type").textContent = T.type; $("text").placeholder = $("text").ariaLabel = T.ph;
+$("back").textContent = T.back; $("drag").textContent = T.drag; $("wide").textContent = T.wide; $("type").textContent = T.type; $("text").placeholder = $("text").ariaLabel = T.ph;
 const note = (s) => { $("note").textContent = s; $("note").hidden = !s; canvas.hidden = !!s; };
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 
@@ -69,9 +70,41 @@ function show(t) {
   $("main").textContent = mine ? T.give : T.take;
   $("main").hidden = false;
   $("tools").hidden = !mine;
+  if (mine && t.wide && r0().width < 700 && !wide.has(host())) setWide(true);
+  $("wide").setAttribute("aria-pressed", String(!!wide.get(host())));
 }
+// Sites that only fit a computer's screen are laid out for one and looked at through this one: two fingers
+// zoom, one moves. What the person chose for a site stays.
+const wide = new Map(), WIDE = 1280;
+const r0 = () => $("stage").getBoundingClientRect();
+const host = () => { try { return new URL(task.url).host; } catch { return ""; } };
+const setWide = (on) => { wide.set(host(), on); view = { z: 1, x: 0, y: 0 }; size(); };
+const typing = () => document.body.classList.contains("typing");
+
+/** What part of the page is seen: `z` times its fitted size, its corner at x, y in the stage. */
+let view = { z: 1, x: 0, y: 0 };
+function place() {
+  const s = r0(), k = (typing() && wide.get(host()) ? s.width / page.w : Math.min(s.width / page.w, s.height / page.h)) * view.z;
+  const w = page.w * k, h = page.h * k, keep = (at, has, room) => has <= room ? (room - has) / 2 : Math.min(0, Math.max(room - has, at));
+  view.x = keep(view.x, w, s.width); view.y = keep(view.y, h, s.height);
+  Object.assign(canvas.style, { width: `${w}px`, height: `${h}px`, left: `${view.x}px`, top: `${view.y}px` });
+  return { k, roomy: w > s.width + 1 || h > s.height + 1 };
+}
+/** The page's point p comes to the stage's point q, at zoom z. */
+function look(z, p, q) {
+  view.z = Math.min(5, Math.max(1, z));
+  const { k } = place();
+  view.x = q.x - p.x * k; view.y = q.y - p.y * k;
+  place();
+}
+
 const size = () => {
-  const r = $("stage").getBoundingClientRect();
+  const r = r0();
+  if (wide.get(host())) {
+    // The keyboard only covers part of a page this size; laying it out again would move the field away.
+    if (!typing()) send({ t: "size", width: WIDE, height: WIDE * r.height / r.width, scale: 1.5 });
+    return;
+  }
   send({ t: "size", width: r.width, height: r.height, scale: Math.min(2, devicePixelRatio) });
 };
 
@@ -94,6 +127,7 @@ async function connect() {
         $("text").inputMode = ["tel", "email", "numeric", "decimal", "url"].includes(m.kind) ? m.kind : "text";
         $("text").placeholder = m.kind === "password" ? T.pw : m.kind ? T.type : T.ph;
         if (m.kind) $("text").focus(); else $("text").blur();
+        if (m.kind && wide.get(host()) && tapped) setTimeout(() => { const s = r0(); look(Math.max(view.z, WIDE / 480), tapped, { x: s.width / 2, y: s.height / 2 }); }, 350);
       }
       return;
     }
@@ -102,8 +136,7 @@ async function connect() {
       const img = await createImageBitmap(new Blob([new Uint8Array(e.data, 4)], { type: "image/jpeg" }));
       page = { w: v.getUint16(0) || img.width, h: v.getUint16(2) || img.height };
       if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
-      const box = $("stage").getBoundingClientRect(), k = Math.min(box.width / page.w, box.height / page.h);
-      canvas.style.width = `${page.w * k}px`; canvas.style.height = `${page.h * k}px`;
+      place();
       draw.drawImage(img, 0, 0);
       note("");
     } finally { send({ t: "drawn" }); }
@@ -114,16 +147,44 @@ function end(s) { ended = true; $("tools").hidden = $("main").hidden = true; $("
 function again() { if (ended) return; note(T.lost); setTimeout(connect, 1500); }
 
 const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * page.w, y: (e.clientY - r.top) / r.height * page.h }; };
-let down = null;
+let down = null, tapped, pinch;
+const fingers = new Map();
+const pair = () => { const s = r0(), [a, b] = [...fingers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2 - s.left, y: (a.y + b.y) / 2 - s.top }; };
+const lift = (e) => { fingers.delete(e.pointerId); if (!fingers.size) pinch = null; };
 canvas.onpointerdown = (e) => {
-  if (task?.control !== "person") return;
   canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size === 2) {
+    if (down?.drag) send({ t: "up", x: down.x, y: down.y });
+    down = null;
+    const p = pair(), { k } = place();
+    pinch = { d: p.d, z: view.z, at: { x: (p.x - view.x) / k, y: (p.y - view.y) / k } };
+  }
+  if (pinch || task?.control !== "person") return;
   type(); // what was typed belongs to the field before this touch
-  down = { ...at(e), last: at(e).y, moved: false, drag };
+  down = { ...at(e), last: at(e).y, moved: false, drag, cx: e.clientX, cy: e.clientY };
   if (drag) send({ t: "down", ...at(e) });
 };
 canvas.onpointermove = (e) => {
+  const was = fingers.get(e.pointerId);
+  if (!was) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) {
+    if (fingers.size === 2) { const q = pair(); look(pinch.z * q.d / pinch.d, pinch.at, q); }
+    return;
+  }
   if (!down) return;
+  const { k, roomy } = place();
+  if (roomy && !down.drag) {
+    // The view moves first; what is left over at its top or bottom scrolls the page.
+    if (!down.moved && Math.hypot(e.clientX - down.cx, e.clientY - down.cy) < 8) return;
+    const dx = e.clientX - (down.moved ? was.x : down.cx), dy = e.clientY - (down.moved ? was.y : down.cy), y = view.y + dy;
+    down.moved = true;
+    view.x += dx; view.y = y;
+    place();
+    if (Math.abs(y - view.y) > 0.5) send({ t: "scroll", x: down.x, y: down.y, dy: (view.y - y) / k });
+    return;
+  }
   const p = at(e);
   if (!down.drag && !down.moved) {
     if (Math.hypot(p.x - down.x, p.y - down.y) < 8) return;
@@ -136,12 +197,13 @@ canvas.onpointermove = (e) => {
   down.last = p.y;
 };
 canvas.onpointerup = (e) => {
+  lift(e);
   if (!down) return;
   if (down.drag) send({ t: "up", ...at(e) });
-  else if (!down.moved) send({ t: "tap", x: down.x, y: down.y });
+  else if (!down.moved) { tapped = { x: down.x, y: down.y }; send({ t: "tap", ...tapped }); }
   down = null;
 };
-canvas.onpointercancel = () => { if (down?.drag) send({ t: "up", x: down.x, y: down.y }); down = null; };
+canvas.onpointercancel = (e) => { lift(e); if (down?.drag) send({ t: "up", x: down.x, y: down.y }); down = null; };
 // Safari's swipe back from the edge would take a drag that starts near it.
 canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 canvas.onwheel = (e) => { e.preventDefault(); send({ t: "scroll", ...at(e), dy: e.deltaY }); };
@@ -162,6 +224,7 @@ $("back").onclick = () => send({ t: "back" });
 $("erase").onclick = () => send({ t: "key", key: "Backspace" });
 $("enter").onclick = () => { type(); send({ t: "key", key: "Enter" }); };
 $("drag").onclick = () => { drag = !drag; $("drag").setAttribute("aria-pressed", String(drag)); };
+$("wide").onclick = () => { setWide(!wide.get(host())); $("wide").setAttribute("aria-pressed", String(!!wide.get(host()))); };
 $("main").onclick = () => { type(); send({ t: task.control === "person" ? "done" : "take" }); };
 // Another task's link opened in this tab changes only the hash.
 addEventListener("hashchange", () => location.reload());
@@ -174,7 +237,9 @@ $("text").onblur = () => document.body.classList.remove("typing");
 // A tool pressed must not take the keyboard away.
 for (const b of ["type", "erase", "enter"]) $(b).onpointerdown = (e) => e.preventDefault();
 let resized;
-new ResizeObserver(() => { clearTimeout(resized); resized = setTimeout(size, 200); }).observe($("stage"));
+// Not under a finger: a page laid out again in the middle of a drag moves away from it.
+const later = () => { resized = setTimeout(() => (fingers.size ? later() : size()), 200); };
+new ResizeObserver(() => { if (canvas.width) place(); clearTimeout(resized); later(); }).observe($("stage"));
 connect();
 </script>
 </body>
