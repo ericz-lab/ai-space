@@ -86,6 +86,7 @@ Platform services, one doc each:
 - `cross-machine.md` (proposal: one gateway for every package's page and API from another machine, the roads to it, service tokens, and the staged retirement of the spec-1 paths)
 - `auth.md` (built-in sign-in: modes, sessions, the access policy of every route)
 - `terminal.md` (the web terminal and its trust boundary)
+- `browser.md` (agents' browser: accounts, tasks, the person taking a page over from a phone)
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)
 - `livedesk.md` (Live Desk: one realtime model that hears the person, watches this screen, speaks and acts on it at once; the three layers of reading the screen, two pointers (acting in the background), the tools, interrupts and safety, the dry run, what each system can do)
 - `orders.md` (a spoken order handled by a built-in Director, one agent delegating to another, also on another machine, with stop and added messages, and the old path's import, retiring which is still a proposal; topics from GitHub issues, goals, races, and the background of the development capabilities built with worktrees, sessions, inbox replies, budgets and memory)
@@ -318,6 +319,17 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `passphrase.ts` (`PassphraseGate`, the constant-time passphrase check with its lockout, and `TicketBook`, the one-time socket tickets: one definition for the terminal and the desktop, each with its own numbers) with `passphrase.test.ts`.
 
 The panel's side is `src/web/Auth.tsx`; the CLI's is `src/cli/auth.ts`.
+
+### src/space/browser/
+
+Agents' browser (docs/browser.md):
+
+- `service.ts` (`BrowserService`: the accounts' Chromes, the tasks, who has a page, the person's `Viewer` and its pacing) with its tests (the whole hand-over against a real Chrome, skipped where there is none)
+- `api.ts` (the routes under `/api/browser`)
+- `chrome.ts` (finding and starting Chrome on an account's profile), `cdp.ts` (the DevTools client)
+- `snapshot.ts` (what runs in the page: its text with numbered things, where one is, what has the focus)
+
+The person's page is `src/web/public/browser.html` at `/browser#<task>`; the command is `src/cli/browser.ts`.
 
 ### src/space/bus/
 

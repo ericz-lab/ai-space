@@ -51,6 +51,8 @@ import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
+import { createBrowserRoutes } from "./space/browser/api.ts";
+import { BrowserService } from "./space/browser/service.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
@@ -1310,6 +1312,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
   // SPACE_LOCAL_OPEN hands out loopback addresses.
   const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
+  // Agents' browser, opt-in (docs/browser.md); only a person's client opens the view a page is taken over in.
+  const browser = new BrowserService({
+    env,
+    dataDir: ws.data,
+    notify: (t) => notify.sendSpace({ level: "warn", title: t.name, text: t.reason, url: `${panelBase ?? `http://127.0.0.1:${config.port}`}/browser#${t.id}`, key: `browser:${t.id}` }),
+  });
+  const browserRoutes = createBrowserRoutes({ service: browser, person: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   // Live Desk (docs/livedesk.md): a realtime model that hears, sees and acts on this machine's screen; off by default,
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
@@ -1574,6 +1583,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", peerRoutes],
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
+      ["owner", browserRoutes],
       ["owner", livedesk.routes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.
       ["owner", createMigrateRoutes({ token: config.apiToken, deps: { hub: peers, connections: packageConnections, links: packageLinks, connectionPeers, catalogue: packageCatalogue, envFile: ws.envFile, env, ...(panelBase ? { hubUrl: panelBase } : {}), ...(config.router.domain ? { domain: config.router.domain } : {}) } })],
@@ -1755,6 +1765,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await packageLifecycle.drain();
     await packageRuntime.close(config.drainMs);
     await bus.idle();
+    await browser.stop();
     await notify.idle();
     await shortcuts.idle();
     uptime.stop();
