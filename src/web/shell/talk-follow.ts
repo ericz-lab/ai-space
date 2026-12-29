@@ -19,8 +19,8 @@ const OWN = 200;
 /** A finger that went this far is not a tap that shook: browsers begin to scroll at about 10. */
 const PULL = 8;
 
-/** A view that sprang back from past its end (iOS) is at rest when no scroll was told for this long. */
-const REST_MS = 150;
+/** A view that goes on after the finger left it, or springs back from past its end (iOS), is at rest when no scroll was told for this long. */
+const REST_MS = 200;
 
 export type Place = { top: number; height: number; view: number };
 /**
@@ -60,8 +60,8 @@ function markOf(box: HTMLElement, col: HTMLElement): Mark {
       if (kids[mid]!.getBoundingClientRect().bottom > line) hi = mid;
       else lo = mid + 1;
     }
-    // The Loading row goes away with what it waits for, and would take the reader's place along.
-    while (kids[lo]?.classList.contains("loading")) lo++;
+    // What says that something is still to come goes away with it, and would take the reader's place along.
+    while (kids[lo]?.matches(".loading")) lo++;
     el = kids[lo];
     if (el) mark.push({ el, top: el.getBoundingClientRect().top - edge });
   }
@@ -96,11 +96,33 @@ export function useFollow(sent: number) {
     let mark: Mark = [];
     /** Where the finger on the glass came down. */
     let finger: number | null = null;
-    /** Set while the view springs back from past its end. The browser moves it then, and takes back what the page writes. */
-    let spring: ReturnType<typeof setTimeout> | null = null;
+    /** Set while the view moves on its own. WebKit goes on from where it was then, and takes back what the page scrolls; under a finger it does too. */
+    let glide: ReturnType<typeof setTimeout> | null = null;
+    /** It was past its end, and springs back. */
+    let past = false;
     const still = () => {
-      if (spring) clearTimeout(spring);
-      spring = null;
+      if (glide) clearTimeout(glide);
+      glide = null;
+      past = false;
+    };
+    /** By how much the content is moved up instead (`--tk-owed`, talk.css) until the page can scroll: what came in above is out of reach for that long. */
+    let owed = 0;
+    const owe = (by: number) => {
+      owed = by;
+      el.style.setProperty("--tk-owed", `${-by}px`);
+    };
+    const glides = () => {
+      if (glide) clearTimeout(glide);
+      glide = setTimeout(() => {
+        still();
+        if (owed) {
+          const by = owed;
+          owe(0);
+          el.scrollTop += by;
+        }
+        if (following.current) toNewest();
+        seen();
+      }, REST_MS);
     };
     const seen = () => {
       last = place();
@@ -123,20 +145,15 @@ export function useFollow(sent: number) {
       if (!kept) return;
       const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
       const moved = (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) + el.scrollTop - last.top;
-      if (Math.abs(moved) >= SAME) el.scrollTop += moved;
+      if (Math.abs(moved) < SAME) return;
+      if (glide || finger !== null) owe(owed + moved);
+      else el.scrollTop += moved;
     };
     const onScroll = () => {
       const now = place();
-      following.current = follows(following.current, last, now, spring !== null);
-      if (spring || now.height - now.view - now.top < -SAME) {
-        still();
-        spring = setTimeout(() => {
-          still();
-          if (!following.current || finger !== null) return;
-          toNewest();
-          seen();
-        }, REST_MS);
-      }
+      following.current = follows(following.current, last, now, past);
+      if (now.height - now.view - now.top < -SAME) past = true;
+      if (finger === null && (glide || past)) glides();
       // A scroll is told before the observer is: a picture that loaded under a moving finger is seen here.
       if (!following.current && el.scrollHeight !== last.height) keep();
       seen();
@@ -154,6 +171,7 @@ export function useFollow(sent: number) {
     };
     const onTouchEnd = () => {
       finger = null;
+      glides();
       seen();
     };
     const onWheel = (e: WheelEvent) => {
@@ -169,7 +187,7 @@ export function useFollow(sent: number) {
     };
     settle.current = () => {
       if (!following.current) keep();
-      else if (!spring) toNewest();
+      else if (!past) toNewest();
       seen();
     };
     const changed = new ResizeObserver(() => settle.current());

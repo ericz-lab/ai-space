@@ -79,6 +79,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
 .tk-scroll { width: 100%; overflow-anchor: none; }
 .tk-scroll .md { overflow-wrap: anywhere; }
+/* What came in above while the view moves under a finger or on its own: talk-follow.ts turns it into scrolling when the view is at rest. */
+.tk-scroll > :first-child { margin-top: var(--tk-owed, 0); }
 .tk-older { display: flex; justify-content: center; padding-top: 16px; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
