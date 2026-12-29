@@ -37,10 +37,20 @@ export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[]; /** Th
 const showKey = (s: Shown) => `${s.kind}:${s.id}`;
 const isShown = (kind: string | undefined): kind is Shown["kind"] => kind === "widget" || kind === "component" || kind === "dashboard" || kind === "app";
 
-/** What a tool's output, or the agent's words, ask to show; and the words without those lines. */
-export function showLines(text: string): { shown: Shown[]; text: string } {
-  const shown = [...text.matchAll(SHOW_RE)].flatMap((m) => (isShown(m[1]) && m[2] ? [{ kind: m[1], id: m[2] }] : []));
-  return shown.length ? { shown, text: text.replace(SHOW_RE, "").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
+const FENCE = /^\s*(?:```|~~~)/;
+/** What a tool's output, or the agent's words, ask to show; and the words without those lines. In `words` a code block is an example. */
+export function showLines(text: string, words = false): { shown: Shown[]; text: string } {
+  const shown: Shown[] = [];
+  if (!text.includes("[[show ")) return { shown, text };
+  let code = false;
+  const rest = text.split("\n").map((line) => {
+    if (words && FENCE.test(line)) code = !code;
+    const m = code ? null : SHOW_RE.exec(line);
+    if (!m || !isShown(m[1]) || !m[2]) return line;
+    shown.push({ kind: m[1], id: m[2] });
+    return "";
+  });
+  return shown.length ? { shown, text: rest.join("\n").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
 }
 
 const says = (s: DevStep, clean: (text: string) => string) => s.kind === "text" && !!splitChoices(clean(s.text), s.live).text.trim();
@@ -103,7 +113,7 @@ export function layTurn(whole: DevTurn, clean: (text: string) => string = (x) =>
     if (list && listed-- === 0) blocks.push({ kind: "list", id: "list", items: list });
     steps.forEach((s, i) => {
       if (s.kind === "text") {
-        const { shown, text } = showLines(splitChoices(clean(s.text), s.live).text);
+        const { shown, text } = showLines(splitChoices(clean(s.text), s.live).text, true);
         if (i >= main || i >= tail) {
           if (text.trim()) blocks.push({ kind: "text", id: i === main ? `say:${n}` : `say:${n}:${nth[i]! - nth[main]!}`, text, live: s.live });
         } else if (text.trim()) line.steps.push(s);
