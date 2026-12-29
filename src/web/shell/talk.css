@@ -231,8 +231,6 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-start.going > .tk-start-col { flex: none; max-width: none; margin: 0; padding: 0; }
 .tk.tk-start.going .orders-composer textarea { min-height: 0; }
 .tk-start.going:has(> .tk-start-top) > .tk-scrollwrap { padding-top: var(--sh-top); }
-.tk-compose.going textarea { color: transparent; caret-color: transparent; }
-.tk-compose.going textarea::spelling-error { text-decoration: none; }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }

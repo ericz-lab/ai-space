@@ -28,7 +28,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, setQueue, setSaying, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, begun as beginTurn, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -142,12 +142,19 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   latest.current = { reach, settings, runId, running };
   // On the page from the press; its turn says it once the stream is open.
   useEffect(() => void (live && setSaying(view.id, undefined)), [!!live]);
+  /** Before the message stops counting as on its way: the queue would go without it. */
+  const held = (e: Error): never => {
+    holdQueue(view.id, e.message);
+    throw e;
+  };
+  const away = useRef(false);
   const begin = async (turn: Turn, over = settings): Promise<string | null> => {
     setSaying(view.id, turn);
     try {
-      const { run } = await deliver(view.id, turn, (ask) => startOn(reach, over, turn, {}, ask));
-      if (run) started(view.id, run, view.runId);
-      else {
+      const { run } = await deliver(view.id, turn, (ask) => beginTurn(reach, over, turn, view.runId, ask).catch(held));
+      // Left meanwhile: what was written after it still goes.
+      if (run && away.current) watchQueue(reach, over, run);
+      if (!run) {
         setSaying(view.id, undefined);
         if (turn.images.length > 1) setNote(t("talk.oneImage"));
       }
@@ -181,13 +188,13 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     if (commandOf(turn.message)) return setQueue(view.id, (q) => [...q, turn]), null;
     let refused: string | null;
     try {
-      refused = await deliver(view.id, turn, (ask) => steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined, turn.attach, ask));
+      refused = await deliver(view.id, turn, (ask) => steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined, turn.attach, ask).then((no) => (no && requeue(view.id, turn), no), held));
     } catch (e) {
       // Nobody can say whether it arrived: the words are the person's again, not the next turn's.
       return (e as Error).message;
     }
-    if (refused) setQueue(view.id, (q) => [...q, turn]);
-    else setAdded((a) => [...a, { text: turn.message, run: runId }]);
+    // The turn is over: it is in the queue already, for the next one.
+    if (!refused) setAdded((a) => [...a, { text: turn.message, run: runId }]);
     return null;
   };
   useEffect(() => {
@@ -196,7 +203,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   // Left with messages waiting: they still go when the turn ends.
   useEffect(() => {
     unwatchQueue(view.id);
+    away.current = false;
     return () => {
+      away.current = true;
       const now = latest.current;
       if (now.running && now.runId && knownOf(view.id).queue.length) watchQueue(now.reach, now.settings, now.runId);
     };
@@ -327,13 +336,12 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           settings={settings}
           agent={agent}
           running={running}
-          going={!!k.saying && !running}
           report={talk.report}
           usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
-          queueTitle={k.held && <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
+          queueTitle={!k.held ? (k.queue.every((x) => x.behind) ? t("talk.behind") : undefined) : <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
           onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
           onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}

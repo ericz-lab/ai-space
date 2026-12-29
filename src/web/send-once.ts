@@ -1,3 +1,4 @@
+import { connection } from "./connection.ts";
 import { requestId } from "./request-id.ts";
 
 /**
@@ -76,12 +77,13 @@ async function attempt(url: string, body: string, signal: AbortSignal | undefine
   }
 }
 
-/** Until the time is over, or the network or the person is back. */
+/** Until the time is over, or the network, the Space or the person is back. */
 export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   const page = typeof window === "undefined" ? null : window;
   return new Promise((resolve, reject) => {
     const done = () => {
       clearTimeout(timer);
+      unback();
       page?.removeEventListener("online", done);
       page?.document.removeEventListener("visibilitychange", shown);
       signal?.removeEventListener("abort", done);
@@ -90,6 +92,7 @@ export function pause(ms: number, signal: AbortSignal | undefined): Promise<void
     };
     const shown = () => !page?.document.hidden && done();
     const timer = setTimeout(done, ms);
+    const unback = connection.onBack(done);
     page?.addEventListener("online", done);
     page?.document.addEventListener("visibilitychange", shown);
     signal?.addEventListener("abort", done, { once: true });

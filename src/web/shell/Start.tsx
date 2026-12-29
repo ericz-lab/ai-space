@@ -4,7 +4,7 @@ import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } fro
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn } from "../develop/develop-api.ts";
-import type { PlainBar } from "../develop/DevelopComposer.tsx";
+import { type PlainBar, emptyBox } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
@@ -29,7 +29,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, type Going, conversationId, deliver, primeStart, reachOf, readChoice, setFresh, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, type Going, conversationId, deliver, handQueue, holdQueue, primeStart, putWords, reachOf, readChoice, setFresh, setQueue, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -199,7 +199,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // On its way: the page looks as the conversation will, which opens with the Space's answer. Refused, it is the start again.
   const [going, setGoing] = useState<Turn | null>(null);
   const box = startKey(app);
-  const onTheirWay = useKnown(box).going;
+  const { going: onTheirWay, queue } = useKnown(box);
   const asking = onTheirWay.find((g) => g.asking && g.turn === going);
   /** A conversation begun here is known before the list has it; its key. */
   const begins = (row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, r: { run: string | null; conversation: string | null }, turn: Turn): string => {
@@ -216,8 +216,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   useEffect(() => ((here.current = true), () => void (here.current = false)), []);
   const open = (conversation: string | null, id: string) => {
     shell.reload();
+    handQueue(box, id);
     // The person went elsewhere meanwhile, and is left there: the list has it.
     if (!here.current) return;
+    // What is being written is for the conversation by now.
+    const more = emptyBox(box);
+    if (more?.text.trim() || more?.images.length) putWords(id, more.text, more.images);
     if (conversation) onBegun(id);
     else onStandIn(id);
   };
@@ -233,7 +237,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     },
   };
   // Among the unsent from the press: the look at who answers and the project's session take their time before it leaves.
-  const send = (turn: Turn, intentId?: string): Promise<string | null> => deliver(box, turn, (ask) => sendFirst(turn, ask, intentId));
+  const send = (turn: Turn, intentId?: string): Promise<string | null> => deliver(box, turn, (ask) => sendFirst(turn, ask, intentId)).then((failed) => (failed && holdQueue(box, failed), failed));
   const sendFirst = async (turn: Turn, ask: Send, intentId?: string): Promise<string | null> => {
     setSending(turn);
     try {
@@ -254,6 +258,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       else if (left.current) writeLast({ machine: null, project: null });
       if (!app) primeStart(null);
       open(r.conversation, id);
+      if (!here.current && r.run) watchQueue(reachOf({ ...row, id }), settings, r.run);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -373,7 +378,10 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
-          going={!!going}
+          queue={queue}
+          queueTitle={t(sending ? "talk.behind" : "talk.notSent")}
+          onQueue={(turn) => setQueue(box, (q) => [...q, turn])}
+          onQueueChange={(q) => setQueue(box, q)}
           onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}

@@ -8,6 +8,7 @@
  */
 import { fieldsOrNull } from "../space/decode.ts";
 import { type Wanted, connection } from "./connection.ts";
+import { gate } from "./gate.ts";
 
 /** A stream that brought nothing for this long is dead: two beats did not come. */
 export const SILENT_MS = 45_000;
@@ -171,7 +172,8 @@ const away = (status: number) => status >= 500 || status === 408 || status === 4
 export async function failureOf(r: Response): Promise<Error> {
   const body = fieldsOrNull(await r.json().catch(() => null));
   const words = typeof body?.error === "string" && body.error ? body.error : `HTTP ${r.status}`;
-  return away(r.status) ? new Away(words, r.status, body !== null) : new Refused(words, r.status);
+  // A sign-in that is over is not an answer to what was asked either: it is asked again after the next one.
+  return away(r.status) || (r.status === 401 && gate.shut) ? new Away(words, r.status, body !== null) : new Refused(words, r.status);
 }
 
 /** Tell the page's connection why something wanted did not come. */

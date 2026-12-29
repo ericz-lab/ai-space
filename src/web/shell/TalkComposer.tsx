@@ -15,7 +15,7 @@ import ModelPill, { refusal } from "./ModelPill.tsx";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, queueTitle, heldBy, rows, autoFocus, going = false, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, queueTitle, heldBy, rows, autoFocus, onWriting, onSend, onQueue, onStop, stopping = false, onSettings, modelAsked = 0, runsOn = null, queue, onQueueChange, prompts, onNew, onFork, onAside }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -32,8 +32,6 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   heldBy?: string;
   rows?: number;
   autoFocus?: boolean;
-  /** The words in the box are on their way, and shown as sent: the box looks empty, and has them again if they are refused. */
-  going?: boolean;
   /** The person writes a message, or is about to: again when what it would go with changes. */
   onWriting?: () => void;
   onSend: (turn: Turn) => Promise<string | null>;
@@ -89,7 +87,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
     rows,
   };
   return (
-    <div className={`tk-compose${going ? " going" : ""}`} onPointerDown={begins} onInput={begins}>
+    <div className="tk-compose" onPointerDown={begins} onInput={begins}>
       <DevelopComposer
         session={{ ...session, ...settings, state: running ? "working" : "idle" }}
         report={report}

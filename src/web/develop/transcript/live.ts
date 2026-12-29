@@ -16,7 +16,7 @@ import { type RunCopy, copyOf, keepCopy, leaveCopy, newCopy, playRun, readEarlie
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** What happened before the page came is still being read. */ catching?: boolean; /** The turn's beginning was left out: it is there to be read (`readEarlier`), or on its way. */ earlier?: "there" | "reading"; readEarlier: () => void; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** What happened before the page came is still being read. */ catching?: boolean; /** The turn's beginning was left out: it is there to be read (`readEarlier`), or on its way. */ earlier?: "there" | "reading"; readEarlier: () => void; /** The run whose end is known here: `ended` is its turn, or null when nobody here saw its end: then `turn` is as far as it came. */ over?: string; /** Follow it again after `error`. */ again: () => void };
 type Followed = Omit<DevelopRun, "again" | "readEarlier">;
 
 const endOf = (status: string): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
@@ -76,7 +76,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         if (copy) leaveCopy(base, runId, copy, true);
-        setState((s) => ({ ...s, live: false, retrying: false, turn: null, ...(late ? { over: runId } : {}) }));
+        setState((s) => ({ ...s, live: false, retrying: false, ...(late ? { over: runId } : { turn: null }) }));
         return;
       }
       if (!copy) {
@@ -120,12 +120,12 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       mine.turn.end(endOf(status));
       // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
       const ended = over?.runtime === NO_RUNTIME && status === "done" ? null : { ...mine.turn.turn(), run: { id: runId, ...(source ? { source } : {}) } };
-      setState((s) => ({ ...s, live: false, ended, over: runId }));
+      setState((s) => ({ ...s, live: false, ended, over: runId, ...(ended ? {} : { turn: null }) }));
       endRef.current?.();
     })().catch((e) => {
       if (gone || (e as Error).name === "AbortError") return;
-      // Nobody has the run any more: it is over, and the transcript tells it.
-      if (late && e instanceof Refused && e.status === 404) return setState((s) => ({ ...s, live: false, retrying: false, turn: null, over: runId }));
+      // Nobody has the run any more: it is over, and the transcript tells it. What was seen of it stays in `turn`.
+      if (late && e instanceof Refused && e.status === 404) return setState((s) => ({ ...s, live: false, retrying: false, over: runId }));
       setState((s) => ({ ...s, live: false, retrying: false, error: (e as Error).message || String(e) }));
     });
     return () => {

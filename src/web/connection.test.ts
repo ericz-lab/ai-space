@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Connection, type Trouble, calmly, connection } from "./connection.ts";
+import { Gate } from "./gate.ts";
 import { keepAsking } from "./live-stream.ts";
 import { followRun, readRun } from "./run-follow.ts";
 import { type Scripted, scripted } from "./testing-net.ts";
@@ -21,7 +22,7 @@ function line(c: Connection = connection) {
 }
 
 test("which leg is down: the machine when the Space says so or answers itself, the Space, or this device", async () => {
-  const c = new Connection();
+  const c = new Connection(new Gate());
   const own = c.wants(OWN);
   const home = c.wants(HOME);
   expect(c.trouble()).toBeNull();
@@ -51,7 +52,7 @@ test("which leg is down: the machine when the Space says so or answers itself, t
 });
 
 test("trouble is said after five seconds, stays two at least, and goes after one that is well", async () => {
-  const c = new Connection();
+  const c = new Connection(new Gate());
   const own = c.wants(OWN);
   const l = line(c);
   own.down();
@@ -81,7 +82,7 @@ test("trouble is said after five seconds, stays two at least, and goes after one
 });
 
 test("a connection that comes and goes is said too, and what is down is told anew when it changes", async () => {
-  const c = new Connection();
+  const c = new Connection(new Gate());
   const own = c.wants(OWN);
   const l = line(c);
   for (let i = 0; i < 6; i++) {
@@ -99,7 +100,7 @@ test("a connection that comes and goes is said too, and what is down is told ane
 });
 
 test("the time a phone was away is not trouble: the count begins as the page is shown", async () => {
-  const c = new Connection();
+  const c = new Connection(new Gate());
   const own = c.wants(OWN);
   const l = line(c);
   await net.hide(true);

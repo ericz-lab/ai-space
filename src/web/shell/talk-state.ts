@@ -49,7 +49,7 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
 /** A turn seen here to its end; `at`: the turn of the transcript it can be at the earliest, when that was known while it ran. */
-export type SeenTurn = DevTurn & { at?: number };
+export type SeenTurn = DevTurn & { at?: number; /** Not all of it was seen: the transcript has the rest (talk-seen.ts). */ partial?: true };
 type Known = {
   started?: Started;
   /** What the person just sent, from the press until its turn tells it. */
@@ -162,6 +162,23 @@ export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])):
   const k = knownOf(key), queue = typeof next === "function" ? next(k.queue) : next;
   put(key, { queue, refused: undefined, ...(queue.length ? {} : { held: undefined }) });
 }
+/** A message into the queue again: before those that were written after it. */
+export function requeue(key: string, turn: Turn): void {
+  const at = knownOf(key).queue.findIndex((x) => x.behind);
+  setQueue(key, (q) => (at < 0 ? [...q, turn] : [...q.slice(0, at), turn, ...q.slice(at)]));
+}
+/** A message did not go: what was written after it may mean nothing without it, and waits for the person. */
+export function holdQueue(key: string, why: string): void {
+  const { queue } = knownOf(key);
+  if (queue.length) put(key, { queue: queue.map(({ behind: _, ...turn }) => turn), refused: why });
+}
+/** What was written after a first message goes with the conversation that message began. */
+export function handQueue(from: string, to: string): void {
+  const { queue, held } = knownOf(from);
+  if (!queue.length) return;
+  put(to, { queue: [...knownOf(to).queue, ...queue], ...(held ? { held } : {}) });
+  setQueue(from, []);
+}
 /** The person sends what waited since an earlier page. */
 export const releaseQueue = (key: string) => put(key, { held: undefined, refused: undefined });
 /** A conversation known by a stand-in key got its id: what is known of it goes with it. */
@@ -183,8 +200,9 @@ export function sidIn(ev: Record<string, unknown>): string | null {
 /** Ids of a peer's conversations carry its name; its chat route answers its own id. */
 export const conversationId = (machine: string | null, id: string) => (machine && !id.startsWith(`${machine}/`) ? `${machine}/${id}` : id);
 
-/** Answers lost before the page says so: the first is asked again within a second. */
+/** Answers lost before the page says so: the first is asked again within a second. One that was waited for in vain is said at once. */
 const TELL_AFTER = 2;
+const TELL_AFTER_MS = 5_000;
 let lastGoing = 0;
 /** Another message among those on their way. What comes back finds it, and changes it (null: it is no longer one), also when its conversation got its id meanwhile. */
 export function goes(key: string, g: Omit<Going, "id">): OneGoing {
@@ -208,12 +226,14 @@ export function goingBy(id: number): OneGoing {
  */
 export async function deliver<T>(key: string, turn: Turn, work: (send: Send) => Promise<T>, asks: Pick<SendOptions, "waitsMs"> = {}): Promise<T> {
   const ctrl = new AbortController();
-  const { change } = goes(key, { turn, asking: false, stop: () => ctrl.abort(new AnswerLost()) });
+  const { now, change } = goes(key, { turn, asking: false, stop: () => ctrl.abort(new AnswerLost()) });
   try {
     return await work((post) => {
       // Kept with its id before it leaves: a page that ends now can still ask whether it arrived.
       if (!post.before) change({ post, asking: false });
-      return sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost: (times) => times === TELL_AFTER && change({ asking: true }) });
+      const from = Date.now();
+      const onLost = (times: number) => (times >= TELL_AFTER || Date.now() - from > TELL_AFTER_MS) && !now()?.asking && change({ asking: true });
+      return sendOnce(post, { ...asks, forMs: Infinity, signal: ctrl.signal, onLost });
     });
   } finally {
     change(null);
@@ -282,6 +302,13 @@ export function warmUp(c: Reach, settings: TurnSettings, project: number | null 
   void warmChat(base, what, settings);
 }
 
+/** Start a turn and have it known while its message still counts as on its way: what waits behind it never finds neither. */
+export async function begun(c: Reach, settings: TurnSettings, turn: Turn, over: string | null, send: Send): Promise<{ run: string | null }> {
+  const { run } = await startOn(c, settings, turn, {}, send);
+  if (run) started(c.key, run, over);
+  return { run };
+}
+
 const draining = new Set<string>();
 /** The queue as one message once the turn it waited for ended (a command in it as a turn of its own). What the Space refuses goes back, and waits for the person. */
 export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
@@ -294,12 +321,12 @@ export async function drain(c: Reach, settings: TurnSettings, over: string | nul
   draining.add(c.key);
   try {
     // Among those on their way before it leaves the queue: a page that ends in between has it still.
-    const sent = deliver(c.key, turn, (send) => startOn(c, settings, turn, {}, send));
+    const sent = deliver(c.key, turn, (send) => begun(c, settings, turn, over, send));
     put(c.key, { queue: rest });
-    const { run } = await sent;
-    if (run) started(c.key, run, over);
+    await sent;
   } catch (e) {
-    put(c.key, { queue: [...going, ...knownOf(c.key).queue], refused: (e as Error).message });
+    put(c.key, { queue: [...going, ...knownOf(c.key).queue] });
+    holdQueue(c.key, (e as Error).message);
   } finally {
     draining.delete(c.key);
   }

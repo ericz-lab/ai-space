@@ -5,8 +5,9 @@ import App from "./App.tsx";
 import MicNotice from "./MicNotice.tsx";
 import { startInterface } from "./shell/interface-data.ts";
 import ShellPage from "./shell/ShellPage.tsx";
-import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
+import { type AuthState, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
 import { FRONT } from "./front.ts";
+import { backInPlace, gate } from "./gate.ts";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
 import { markRelColorMath } from "./widgets/mono-accent.ts";
 import { initAppearance } from "./theme.ts";
@@ -19,6 +20,7 @@ if (FRONT === "shell") startInterface();
 // Before the first render too, so a mono card never shows the fallback mark first.
 markRelColorMath();
 watchSignOut();
+backInPlace();
 
 /** The root owns the page language (saved preference, else the browser's) and provides it; see docs/i18n.md. */
 function Root() {
@@ -26,13 +28,11 @@ function Root() {
   // Under SPACE_AUTH=builtin the panel waits for a session (docs/auth.md#the-panel); an expired one
   // opens the sign-in card over the page, so what is open stays open.
   const [auth, setAuth] = useState<AuthState | null>(null);
-  const [expired, setExpired] = useState(false);
+  const [expired, setExpired] = useState(gate.shut === "card");
   const ready = auth !== null && (auth.mode === "external" || auth.signedIn === true);
   useEffect(() => {
     void loadAuth().then(setAuth);
-    const onSignedOut = () => setExpired(true);
-    window.addEventListener(SIGNED_OUT, onSignedOut);
-    return () => window.removeEventListener(SIGNED_OUT, onSignedOut);
+    return gate.watch((shut) => setExpired(shut === "card"));
   }, []);
   useEffect(() => (ready ? startDeviceUsage() : undefined), [ready]);
   // Saved elsewhere (another tab, or the desktop client): taken at once, as the appearance is.
@@ -52,7 +52,7 @@ function Root() {
     const next = safeNext(location.search);
     // The Server's redirect names no fragment (it never sees one), so the browser left it on this address.
     if (next) return location.assign(next.includes("#") ? next : next + location.hash);
-    setExpired(false);
+    gate.opened();
     setAuth((a) => (a ? { ...a, signedIn: true } : a));
   };
   return (
