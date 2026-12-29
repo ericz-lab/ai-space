@@ -8,7 +8,7 @@ import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
 import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
-import { pumpLines, quiet, spawnCollect } from "./process.ts";
+import { pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
 import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES, SSH_HOST_PATTERN, type AgentRun, type Backend, type ChatCallbacks, type ChatTurn, type ClaudeCodeSpec, type CompleteFile, type CompleteInput, type CompleteOutcome, type OnDelta, type RuntimeAdapter, type TierModels, type Usage } from "./types.ts";
@@ -492,8 +492,7 @@ function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () =
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
     proc = Bun.spawn(cmd, { cwd: t.cwd, env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    quiet(proc.stdin.write(chatInput(t)));
-    quiet(proc.stdin.end());
+    sendInput(proc.stdin, chatInput(t));
   } catch (e) {
     queueMicrotask(() => cb.onFinish(`could not start the runtime: ${(e as Error).message}`));
     return { kill: () => {} };
