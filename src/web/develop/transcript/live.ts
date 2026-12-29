@@ -30,9 +30,10 @@ const asCopied = (c: RunCopy): Followed => ({ ...NOTHING, live: true, message: c
  * which a transcript does not record) until another run is followed. `tap` is given its events too,
  * and a run followed with one is kept as far as it was read (run-copy.ts): opened again, it is there at once.
  * `late`: a run that already ended is played from its kept events all the same.
- * `said`: the message of a run this page just started, whose stream is then opened without asking for the run first.
+ * `said`: the message of a run this page just started, whose stream is then opened without asking for the run first, and
+ * when it was sent: the run began no earlier, and may be over by now where the answer to the message was lost.
  */
-export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false, said?: string): DevelopRun {
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false, said?: { message: string; at: number }): DevelopRun {
   const [state, setState] = useState<Followed>(() => {
     const copy = base && runId && active && tap ? copyOf(base, runId) : undefined;
     return copy ? asCopied(copy) : NOTHING;
@@ -72,7 +73,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     /** How the stream said it ended, for when the Space cannot be asked. */
     let told = "done";
     (async () => {
-      const run = saidRef.current && !copy && !again ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await keepAsking(base, () => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
+      const run = saidRef.current && !copy && !again ? { status: "running", message: saidRef.current.message, startedAt: saidRef.current.at } : await keepAsking(base, () => readRun(base, runId, ctrl.signal), { signal: ctrl.signal, onDown: retrying });
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         if (copy) leaveCopy(base, runId, copy, true);

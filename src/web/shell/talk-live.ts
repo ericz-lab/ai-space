@@ -198,7 +198,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     },
     whole: reportTap.whole,
   }), [view.id, reportTap]);
-  const run: DevelopRun = useDevelopRun(c.base, runId, running, onChange, tap, true, k.started?.runId === runId ? k.saying?.message : undefined);
+  const run: DevelopRun = useDevelopRun(c.base, runId, running, onChange, tap, true, k.started?.runId === runId && k.saying ? { message: k.saying.message, at: k.sayingAt ?? Date.now() } : undefined);
   // To its end: the list may call it over before its last words are here, and a turn dropped then is gone until the transcript is read.
   useEffect(() => {
     if (running && runId) followed(view.id, runId);

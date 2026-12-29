@@ -590,6 +590,23 @@ cases:
       - js: "new Promise((r) => setTimeout(() => r(window.missed === 0), 500))"
       - js: "(window.read(), new Promise((r) => setTimeout(() => r(window.missed === 0), 1000)))"
 
+  - id: shell-lost-answer
+    title: A message whose answer was lost, asked again after its turn is over, stands on the page once
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "first" }
+      - press: Enter
+      - text: "echo: first"
+      - js: "(() => { const f = window.fetch; window.sent = 0; window.fetch = async (u, o) => { const r = await f(u, o); if (!String(u).endsWith('/chat') || window.sent++) return r; await new Promise((y) => setTimeout(y, 2500)); throw new TypeError('lost'); }; return true; })()"
+      - type: { into: main textarea, text: "only once" }
+      - press: Enter
+      - js: window.sent === 2
+      - text: "echo: only once"
+      - js: "new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.msg.user')].filter((e) => e.textContent.includes('only once')).length === 1 && document.querySelector('.tk-col').textContent.split('echo: only once').length === 2), 1500))"
+
   - id: shell-refused-send
     title: A message the server refuses comes back into the box, at the start and in a conversation
     tags: [shell, phone, chat]

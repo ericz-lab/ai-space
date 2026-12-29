@@ -54,6 +54,8 @@ type Known = {
   started?: Started;
   /** What the person just sent, from the press until its turn tells it. */
   saying?: Turn;
+  /** When `saying` was sent, by this page's clock. */
+  sayingAt?: number;
   /** The messages on their way, oldest first: from the press until the Space has them, or says no. */
   going: Going[];
   /** Read off the stream, before the list has it. */
@@ -135,7 +137,7 @@ export function started(key: string, runId: string, over: string | null): void {
 }
 /** A message is on its way; undefined once its turn says it, or when it was refused. */
 export function setSaying(key: string, turn: Turn | undefined): void {
-  if (knownOf(key).saying !== turn) put(key, { saying: turn });
+  if (knownOf(key).saying !== turn) put(key, { saying: turn, sayingAt: turn && Date.now() });
 }
 /** A run begun elsewhere is followed here: to its end, as one begun here is. */
 export function followed(key: string, runId: string): void {
