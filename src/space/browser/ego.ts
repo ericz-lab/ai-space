@@ -88,7 +88,8 @@ export class EgoPage {
   static async open(o: { binary: string; env: Record<string, string | undefined>; door: EgoDoor; name: string; profile: string; event: (e: Fields) => void; close: () => void }): Promise<EgoPage> {
     const ego = new EgoPage(o);
     const script = bridgeScript({ socket: o.door.expect(ego), name: o.name, profile: o.profile });
-    const proc = Bun.spawn([o.binary, "nodejs"], { stdin: Buffer.from(script), stdout: "ignore", stderr: "pipe", env: scriptEnv(o.env) });
+    // A group of its own: a signal to the Server's whole group would end the script before it closes its space.
+    const proc = Bun.spawn([o.binary, "nodejs"], { stdin: Buffer.from(script), stdout: "ignore", stderr: "pipe", env: scriptEnv(o.env), detached: true });
     ego.proc = proc;
     let said = "";
     void proc.stderr.pipeTo(new WritableStream({ write: (chunk) => { said = (said + Buffer.from(chunk).toString()).slice(-600); } })).catch(() => undefined);
