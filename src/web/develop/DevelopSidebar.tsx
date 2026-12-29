@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { type ModelChoice } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
-import { type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, createSession, loadBranches } from "./develop-api.ts";
+import { type LimitView, type NewSessionBody, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, createSession, loadBranches, sessionPost } from "./develop-api.ts";
+import { AnswerLost, type Post, sendOnce } from "../send-once.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
 import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, type SideSort, placesOf, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "../i18n.ts";
@@ -401,6 +402,9 @@ function RenameDialog({ current, onSave, onCancel }: { current: string; onSave: 
   );
 }
 
+/** A worktree of a large repository takes its time. */
+const MAKING_MS = 120_000;
+
 /**
  * A new session on a project: on its checkout, or on a new worktree with a branch of its own; then
  * the model, with effort and permission under More: the composer's choices and defaults. The last
@@ -411,7 +415,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
   project: ProjectView;
   /** Where the session works, chosen before the dialog opened (the empty page's New worktree); else as last time. */
   where?: Where;
-  onMade: (s: SessionView) => void;
+  onMade: (session: number) => void;
   onCancel: () => void;
   /** The Developer's model choices, as the composer gets them. */
   models?: ModelChoice[];
@@ -440,15 +444,21 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
   const sent = fitChoice(choice, features);
   const mode = choice.where;
   const setMode = (where: Where) => setChoice({ ...choice, where });
+  // The request whose answer never came: Start asks for the same session again while nothing else is chosen.
+  const asked = useRef<{ body: string; post: Post } | null>(null);
   const make = async () => {
     setBusy(true);
     setErr("");
     try {
-      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...(mode === "worktree" && base.trim() ? { base: base.trim() } : {}), ...choiceBody({ ...sent, model: sent.model ?? standIn ?? null }) })).session;
+      const body: NewSessionBody = { project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...(mode === "worktree" && base.trim() ? { base: base.trim() } : {}), ...choiceBody({ ...sent, model: sent.model ?? standIn ?? null }) };
+      const key = JSON.stringify(body);
+      if (asked.current?.body !== key) asked.current = { body: key, post: sessionPost(body) };
+      const made = await createSession(asked.current.post, (post) => sendOnce(post, { forMs: MAKING_MS }));
       stored.set(choiceKey(project.id), encodeChoice(choice));
       onMade(made);
     } catch (e) {
-      setErr((e as Error).message);
+      if (!(e instanceof AnswerLost)) asked.current = null;
+      setErr(e instanceof AnswerLost ? t("develop.newSessionLost") : (e as Error).message);
     } finally {
       setBusy(false);
     }

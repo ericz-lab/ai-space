@@ -1,6 +1,6 @@
 /* The shell: the conversation (docs/unified-shell.md#the-shell). Imported by ../styles.css, before its
    own rules: what restyles a part shared with Develop names .tk first, so it wins by its weight. */
-.tk { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--text); container: develop / inline-size; }
+.tk { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--text); }
 .tk button { font-family: inherit; }
 
 /* The head: who, the title and its menu, what stands beside; `--sh-lead` leaves room for a phone's menu button (shell.css). */
@@ -30,7 +30,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-beside svg { transform: scaleX(-1); }
 
 /* A conversation in the right pane: its menu, in the pane's head. */
-.tk.tk-paneacts { flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; height: auto; container: none; }
+.tk.tk-paneacts { flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; height: auto; }
 
 /* Square = an app, circle = an agent. */
 .tk-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; background: var(--fill-on); color: var(--text); font-weight: 600; line-height: 1; }
@@ -79,6 +79,9 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
 .tk-scroll { width: 100%; overflow-anchor: none; }
 .tk-scroll .md { overflow-wrap: anywhere; }
+/* What came in above while the view moves under a finger or on its own: talk-follow.ts turns it into scrolling when the view is at rest. */
+.tk-scroll > :first-child { margin-top: var(--tk-owed, 0); }
+.tk-older { display: flex; justify-content: center; padding-top: 16px; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
 .tk-turn { scroll-margin-top: 16px; border-radius: var(--radius-sm); transition: background-color var(--dur-3, 300ms) ease; }
@@ -106,8 +109,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* In the space between two turns, which it must not widen: 4px under the words, and its height given back. */
 .tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
 .tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
-/* A finger: the newest answer's show, the others' come with a tap on the turn. */
-@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0; } }
+/* A finger: the newest answer's show, the others' come with a tap on the turn. Never quite 0: iOS takes a tap that shows what was hidden for a look, and does not press the button under it. */
+@media (hover: none) { .tk-turn:not(.last, :hover, :focus-within) .tk-after { opacity: 0.01; } .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0.01; } }
 .tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
 .tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk .tk-after .develop-copy:hover { color: var(--text); }
@@ -123,6 +126,13 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* Copy and what becomes of the message are one row under it, always there. */
 .tk .tk-waiting .develop-msg-wrap.person .develop-actions { position: static; align-items: center; gap: 8px; min-height: 24px; opacity: 1; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+/* A message without an answer: what is known of it, and under that what the person can do. */
+.tk .tk-way .develop-msg-wrap.person .develop-actions { flex-direction: row-reverse; justify-content: flex-start; align-items: flex-start; }
+.tk-way .develop-copy { display: none; }
+.tk-way small { flex-wrap: wrap; justify-content: flex-end; line-height: 1.5; text-align: right; }
+.tk-way-acts .tk-quiet { color: var(--text); }
+.tk-start-col > .tk-way { box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 12px; padding: 0 16px; }
+.tk-way-acts { display: flex; flex: none; gap: 4px; margin-right: -8px; white-space: nowrap; }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 
 /* Something the person decides; a child; an app to open. */
@@ -197,11 +207,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-model > .tk-quiet > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-model > .tk-quiet > small { flex: none; font-size: 12px; }
 .tk-model .tk-menu { min-width: 240px; }
-@container orders-box (max-width: 400px) {
-  /* A phone's start has four things in a row: their names before their marks. */
-  .tk.tk-start .orders-pill-perm .orders-pill svg { display: none; }
-  .tk.tk-start .orders-pill-perm .orders-pill, .tk.tk-start .tk-model > .tk-quiet { padding: 0 5px; }
-  .tk.tk-start .orders-composer-send { gap: 2px; }
+/* A phone's start has four things in a row: their names before their marks. */
+.tk.tk-start :where(.orders-composer[data-box~="400"]) {
+  .orders-pill-perm .orders-pill svg { display: none; }
+  .orders-pill-perm .orders-pill, .tk-model > .tk-quiet { padding: 0 5px; }
+  .orders-composer-send { gap: 2px; }
 }
 .tk-model .tk-menu-row small { flex: none; max-width: none; }
 /* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */
@@ -224,8 +234,6 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-start.going > .tk-start-col { flex: none; max-width: none; margin: 0; padding: 0; }
 .tk.tk-start.going .orders-composer textarea { min-height: 0; }
 .tk-start.going:has(> .tk-start-top) > .tk-scrollwrap { padding-top: var(--sh-top); }
-.tk-compose.going textarea { color: transparent; caret-color: transparent; }
-.tk-compose.going textarea::spelling-error { text-decoration: none; }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
@@ -288,16 +296,16 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-who small { flex: none; font-size: 12px; color: var(--muted); }
 
 /* A Develop session's panel in the pane. */
-.tk-code { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: develop / inline-size; }
+.tk-code { width: 100%; height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
 /* Narrow: a phone, or the pane beside another page. */
-@container develop (max-width: 560px) {
+:where([data-narrow~="560"]) {
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
   .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
   .tk-fail > p > span { flex-basis: 100%; }
-  .tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
-  .tk .develop-compose { padding: 0 12px 12px; }
+  &.tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
+  &.tk .develop-compose { padding: 0 12px 12px; }
   .tk-foot .develop-compose { padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
   .tk-looking { padding: 0 16px; }
   .tk-setup { padding: 0 12px; }
@@ -311,9 +319,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-ask { flex-direction: column; align-items: stretch; gap: 12px; }
   .tk-ask-answers > .tk-pill, .tk-ask-answers > .tk-allow { flex: 1; }
   .tk-allow > .tk-pill { flex: 1; }
-  .tk .tk-pill { height: 40px; }
+  &.tk .tk-pill { height: 40px; }
 }
 @media (pointer: coarse) {
+  /* Safari on a phone zooms into a field whose letters are under 16px, and the page stays shifted. */
+  .tk .orders-composer textarea { font-size: max(15px, 16px / var(--sh-zoom)); }
   .tk .tk-menu-row { min-height: 44px; }
   .tk .tk-begin button, .tk-place .tk-quiet { height: 44px; }
   .tk .tk-menu-find input { height: 44px; font-size: 16px; }

@@ -32,9 +32,9 @@ function setup(answer: Answer, name = "david") {
   const db = new Database(":memory:");
   const config: PeerConfig = { name, url: server.url.origin, token: "t", headers: {}, refreshMs: 3_600_000, spaceId: "david-space" };
   const hubs: PeerHub[] = [];
-  const open = (as = name) => {
+  const open = (as = name, shown: string[] = []) => {
     hubs.push(new PeerHub([{ ...config, name: as }]));
-    return new PeerConversations(hubs.at(-1)!, new ConversationStore(db), { timeoutMs: 300 });
+    return new PeerConversations(hubs.at(-1)!, new ConversationStore(db), { timeoutMs: 300, open: () => shown });
   };
   return { peer, open, hubs };
 }
@@ -51,6 +51,14 @@ test("a peer's conversations are listed under its name; an unchanged list is not
   const { conversations, machines } = p.read();
   expect(conversations).toEqual([{ ...list[0]!, id: "david/a", machine: "david" }, { ...list[1]!, id: "david/b", machine: "david", parentId: "david/a" }]);
   expect(machines).toEqual([{ name: "david", online: true, heardAt: expect.any(Number) }]);
+});
+
+test("the peer hears which of its conversations a page here shows, and of no other", async () => {
+  const { peer, open } = setup(() => Response.json({ ok: true, digest: "d", conversations: [row("a")] }));
+  const p = open("david", ["david/a&b", "mine", "box/c"]);
+  await p.refresh("david");
+  await p.refresh("david");
+  expect(peer.asked).toEqual(["GET /api/peer/conversations?open=a%26b", "GET /api/peer/conversations?known=d&open=a%26b"]);
 });
 
 test("a peer that is away keeps its last rows, after a restart here and under another name too", async () => {

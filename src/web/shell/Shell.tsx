@@ -29,6 +29,7 @@ import AppView from "./AppView.tsx";
 import ClientPlace from "./ClientPlace.tsx";
 import { PLACE_ATTR, clientSection, useGivenSettings } from "./client-settings.ts";
 import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
+import ConnectionLine from "./ConnectionLine.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
 import { type Entry, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
@@ -36,6 +37,7 @@ import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts
 import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
 import { openHere, openRoute } from "./interface-rules.ts";
+import { keepUnsent } from "./kept.ts";
 import Pane, { PANE, clampShare } from "./Pane.tsx";
 import { Rail } from "./Rail.tsx";
 import { type MenuItem, useMenu } from "./RailMenu.tsx";
@@ -354,6 +356,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     const timer = setTimeout(() => setArchived(null), 6_000);
     return () => clearTimeout(timer);
   }, [archived]);
+  useEffect(() => keepUnsent(reload), []);
   useEffect(() => {
     if (!data.failed) return;
     const timer = setTimeout(() => data.setFailed(null), 6_000);
@@ -458,7 +461,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, openTab, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
   const waits = somethingWaits(conversations);
   const given = useClientWindow();
   // The drawer's page keeps the client's bar: its head has no room for both.
@@ -498,6 +501,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     />
   );
   const paneShown = pane.tabs.length > 0 && (!phone || over);
+  const beside = paneShown ? (pane.tabs[pane.at] ?? pane.tabs[0]) : undefined;
+  const shownTalks = [...(route.at === "talk" ? [route.id] : []), ...(beside?.kind === "talk" ? [beside.id] : [])];
+  useEffect(() => data.showing(shownTalks), [shownTalks.join(" ")]);
   return (
     <DirectContext.Provider value={direct}>
       <ShellContext.Provider value={api}>
@@ -555,6 +561,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
               />
             </main>
             {paneShown && <Pane key={key} pane={pane} share={share} usual={usualShare} onShare={setShare} onPane={(p) => savePane(key, () => p)} onBegun={(tab, id) => begun(key, tab, id)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : savePane(key, () => NO_PANE))} />}
+            <ConnectionLine away={talk?.machine && data.machines.some((m) => m.name === talk.machine && !m.online) ? talk.machine : null} />
           </div>
           {phone && drawer && (
             <div className="sh-drawer" onClick={(e) => e.target === e.currentTarget && setDrawer(false)} onKeyDown={(e) => {

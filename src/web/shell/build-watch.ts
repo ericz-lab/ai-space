@@ -29,6 +29,22 @@ async function served(): Promise<string[] | null> {
   }
 }
 
+const RELOADED = "space-reloaded-for-parts";
+/** A part of this page could not be had (later.tsx): when the Server serves a newer one, load that, once for each. */
+export async function reloadIfNewer(): Promise<boolean> {
+  const files = await served();
+  if (!files || !isNewer(OPEN, files)) return false;
+  const build = files.join(" ");
+  try {
+    if (sessionStorage.getItem(RELOADED) === build) return false;
+    sessionStorage.setItem(RELOADED, build);
+  } catch {
+    return false;
+  }
+  location.reload();
+  return true;
+}
+
 /** `returns`: how often the news stream came back (`ShellApi.returns`). */
 export function useNewerBuild(returns = 0): boolean {
   const [newer, setNewer] = useState(false);

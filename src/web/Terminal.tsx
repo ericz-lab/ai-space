@@ -4,7 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef, useState } from "react";
 import { getJson, peerApi } from "./api.ts";
 import { dateTime, fmtDuration, relTime } from "./format.ts";
-import { type Key, useLang } from "./i18n.ts";
+import { useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
@@ -12,6 +12,7 @@ import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
 import { offlineLast } from "./offline-last.ts";
+import { CLOSED_REASON, type LinkState, TerminalLink, keptSessions } from "./terminal-link.ts";
 import { Passphrases } from "./terminal-pass.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "./terminal-keys.ts";
 
@@ -19,9 +20,9 @@ import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSeque
 // - Mounted permanently (closing only slides it away) so sessions survive closing the panel.
 // - One tab per session; each has its own xterm and socket. Keystrokes go as binary frames,
 //   resizes as JSON text frames; output comes back as binary, control messages as JSON.
-// - Opening a session is two requests: POST for a one-time ticket (same-origin, optional
-//   passphrase header), then the socket with the ticket. Passphrases live in memory only, one per
-//   machine (terminal-pass.ts).
+// - Opening a session, its socket and taking it up again after a lost connection are terminal-link.ts.
+//   Passphrases live in memory only, one per machine (terminal-pass.ts). A page the system threw away
+//   in the background shows the tabs it had again.
 // - Nothing here decides what runs: the server picks the shell, the directory and the environment.
 // - On a phone a row of the keys a soft keyboard lacks sits under the terminal (TerminalKeyRow.tsx,
 //   terminal-keys.ts). Its keys go through `term.input`, so they reach the socket the way typing
@@ -29,7 +30,8 @@ import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSeque
 
 type Machine = { name: string; peer?: string; enabled: boolean; health: "ok" | "down" };
 type Recent = { id: string; startedAt: number; endedAt?: number; exitCode?: number | null; reason?: string; agent: string; bytesIn: number; bytesOut: number };
-type Status = { enabled: boolean; backend?: string; shell: string; passphrase: boolean; idleMs: number; maxSessions: number; active: number; machines: Machine[]; sessions: { id: string }[]; recent: Recent[] };
+type Open = { id: string; state?: "pending" | "open" | "kept"; keptUntil?: number };
+type Status = { enabled: boolean; backend?: string; shell: string; passphrase: boolean; idleMs: number; maxSessions: number; active: number; machines: Machine[]; sessions: Open[]; recent: Recent[] };
 
 type Tab = {
   key: string;
@@ -37,12 +39,23 @@ type Tab = {
   n: number;
   term: XTerm;
   fit: FitAddon;
-  ws?: WebSocket;
-  state: "connecting" | "open" | "closed";
+  link?: TerminalLink;
+  state: LinkState;
   started: boolean;
-  /** The tab was closed; a ticket or socket still on its way is let go instead of opening a shell. */
+  /** Its place among the sessions this browser tab remembers. */
+  slot: string;
+  /** Remembered from before this page was loaded, and not seen again yet. */
+  found?: boolean;
+  /** It was open on this page. */
+  shown?: boolean;
+  /** Waits for the machine's passphrase. */
+  locked?: boolean;
+  /** The tab was closed. */
   gone?: boolean;
 };
+
+const kept = keptSessions();
+const SLOT = "window:";
 
 const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 // ANSI colors stay fixed per brightness so program output keeps its contrast; the ground, text,
@@ -55,7 +68,6 @@ const themeOf = (a: Appearance = currentAppearance()) => {
   const dark = luminance(terminal) < 0.3;
   return { ...(dark ? { ...DARK_ANSI, black: terminal } : LIGHT_ANSI), background: terminal, foreground: terminalText, cursor: terminalText, cursorAccent: terminal, selectionBackground: selection };
 };
-const CLOSED_REASON: Record<string, Key> = { idle: "term.closedIdle", killed: "term.closedKilled", shutdown: "term.closedShutdown" };
 const dim = (s: string) => `\r\n\x1b[2m[${s}]\x1b[0m\r\n`;
 const red = (s: string) => `\r\n\x1b[31m${s}\x1b[0m\r\n`;
 
@@ -90,11 +102,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     () => () => {
       for (const tab of tabsRef.current) {
         tab.gone = true;
-        try {
-          tab.ws?.close(1000, "closed");
-        } catch {
-          /* already closed */
-        }
+        tab.link?.close();
         tab.term.dispose();
       }
     },
@@ -110,7 +118,8 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
         setErr("");
         setMachine((m) => (m && s.machines.some((x) => x.name === m) ? m : (s.machines.find((x) => x.enabled) ?? s.machines[0])?.name ?? ""));
       })
-      .catch((e) => setErr(String((e as Error).message || e)));
+      // Over an open terminal the message would cover its output; the tab says itself that the connection is lost.
+      .catch((e) => !tabsRef.current.length && setErr(String((e as Error).message || e)));
 
   useEffect(() => {
     if (!open) return;
@@ -183,73 +192,53 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     [],
   );
 
-  const connect = async (tab: Tab) => {
+  const connect = (tab: Tab) => {
     const { term } = tab;
-    const base = baseOf(tab.machine);
-    let ticket: string;
-    try {
-      const r = await fetch(`${base}/sessions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...passes.headers(tab.machine) },
-        body: JSON.stringify({ cols: term.cols, rows: term.rows }),
-      });
-      const j = (await r.json().catch(() => ({}))) as { ok?: boolean; ticket?: string; error?: string };
-      if (!r.ok || !j.ok || !j.ticket) {
-        if (r.status === 401) {
+    const link = new TerminalLink({
+      base: baseOf(tab.machine),
+      headers: () => passes.headers(tab.machine),
+      size: () => ({ cols: term.cols, rows: term.rows }),
+      slot: kept.slot(tab.slot, { name: tab.machine.name, ...(tab.machine.peer ? { peer: tab.machine.peer } : {}) }),
+      draw: (data, drawn) => term.write(data, drawn),
+      onError: (error) => term.write(red(error)),
+      onState: (state) => {
+        // Focused once: a session that comes back does not take the focus from where the person is.
+        const first = state === "open" && !tab.shown;
+        bump(tab, { state, ...(state === "open" ? { found: false, shown: true } : {}) });
+        if (first && curRef.current === tab.key) term.focus();
+        if (state === "open") void load();
+      },
+      onEnded: (e) => {
+        if (tab.gone) return;
+        // Remembered from before this page, and over: nothing of it was on the screen, so there is nothing to say.
+        if (tab.found && e.kind === "gone") return closeTab(tab);
+        const tt = tRef.current;
+        if (e.kind === "exit") term.write(dim(tt("term.exited", { code: e.code ?? "signal" })) + (e.detail ? red(e.detail) : ""));
+        else if (e.kind === "closed") {
+          if (e.reason) term.write(dim(CLOSED_REASON[e.reason] ? tt(CLOSED_REASON[e.reason]!) : e.reason));
+        } else if (e.kind === "gone") term.write(dim(tt("term.gone")));
+        else term.write(red(e.error));
+        if (e.kind === "passphrase") {
           passes.forget(tab.machine);
           if (machineRef.current === tab.machine.name) setPass("");
-          setNeedPass({ machine: tab.machine.name, error: j.error || "passphrase required" });
+          else if (tab.link?.resumes) setMachine(tab.machine.name); // the form is about the picked machine
+          setNeedPass({ machine: tab.machine.name, error: e.error });
         }
-        throw new Error(j.error || `HTTP ${r.status}`);
-      }
-      ticket = j.ticket;
-    } catch (e) {
-      if (tab.gone) return;
-      term.write(red((e as Error).message));
-      bump(tab, { state: "closed" });
-      return;
-    }
-    // Closed while the ticket was on its way: redeeming it now would start a shell nobody sees,
-    // left running until the idle limit. Unredeemed, the Space drops the ticket by itself.
-    if (tab.gone) return;
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/ws?ticket=${encodeURIComponent(ticket)}`);
-    ws.binaryType = "arraybuffer";
-    tab.ws = ws;
+        bump(tab, { locked: e.kind === "passphrase" });
+        void load();
+      },
+    });
+    tab.link = link;
     const enc = new TextEncoder();
-    ws.onopen = () => {
-      bump(tab, { state: "open" });
-      ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-      term.focus();
-    };
-    ws.onmessage = (e) => {
-      if (typeof e.data !== "string") {
-        term.write(new Uint8Array(e.data as ArrayBuffer));
-        return;
-      }
-      let c: { type?: string; code?: number | null; error?: string; reason?: string; detail?: string };
-      try {
-        c = JSON.parse(e.data) as typeof c;
-      } catch {
-        return;
-      }
-      const tt = tRef.current;
-      if (c.type === "exit") term.write(dim(tt("term.exited", { code: c.code === null || c.code === undefined ? "signal" : c.code })) + (c.detail ? red(c.detail) : ""));
-      else if (c.type === "error" && c.error) term.write(red(c.error));
-      else if (c.type === "closed") term.write(dim(tt(CLOSED_REASON[c.reason ?? ""] ?? "term.closed")));
-    };
-    ws.onclose = (e) => {
-      bump(tab, { state: "closed" });
-      if (e.code !== 1000 && e.reason && !CLOSED_REASON[e.reason]) term.write(dim(e.reason));
-      void load();
-    };
     term.onData((d) => {
       // A Ctrl or Alt armed on the key row applies to the next character from the keyboard.
       const { data, spent } = typedSequence(d, modsRef.current);
       if (spent) disarm();
-      if (ws.readyState === 1) ws.send(enc.encode(data));
+      link.send(enc.encode(data));
     });
-    term.onBinary((d) => ws.readyState === 1 && ws.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
-    term.onResize(({ cols, rows }) => ws.readyState === 1 && ws.send(JSON.stringify({ type: "resize", cols, rows })));
+    term.onBinary((d) => link.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
+    term.onResize(({ cols, rows }) => link.resize(cols, rows));
+    link.start();
   };
 
   /** The pane's ref callback: open the xterm in it once, fit, then connect. */
@@ -264,7 +253,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
         /* hidden */
       }
       tab.term.focus();
-      void connect(tab);
+      connect(tab);
     });
   };
 
@@ -279,24 +268,37 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       setErr(t("term.disabled", { name: m.name }));
       return;
     }
+    addTab(m);
+    setErr("");
+  };
+
+  /** A tab on `m`, for a new session or for the one remembered in `slot`. */
+  const addTab = (m: Machine, slot?: string) => {
     const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, convertEol: false });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    const tab: Tab = { key: `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, machine: m, n: (counters.current[m.name] = (counters.current[m.name] ?? 0) + 1), term, fit, state: "connecting", started: false };
+    const key = `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const tab: Tab = { key, machine: m, n: (counters.current[m.name] = (counters.current[m.name] ?? 0) + 1), term, fit, state: "connecting", started: false, slot: slot ?? SLOT + key, ...(slot ? { found: true } : {}) };
     setTabs((all) => [...all, tab]);
     setCur(tab.key);
-    setErr("");
   };
+
+  // The sessions this browser tab had before its page was loaded anew (iOS throws one away in the background).
+  const recalled = useRef(false);
+  useEffect(() => {
+    if (!open || recalled.current) return;
+    recalled.current = true;
+    for (const { name: slot, about } of kept.list(SLOT)) {
+      if (typeof about.name !== "string") continue;
+      addTab({ name: about.name, ...(typeof about.peer === "string" ? { peer: about.peer } : {}), enabled: true, health: "ok" }, slot);
+    }
+  }, [open]);
 
   // Closing a tab ends its shell and what runs in it: a live session asks once more, in place (the
   // shared ConfirmButton); a session already closed just leaves.
   const closeTab = (tab: Tab) => {
     tab.gone = true;
-    try {
-      tab.ws?.close(1000, "closed");
-    } catch {
-      /* already closed */
-    }
+    tab.link?.close();
     tab.term.dispose();
     setTabs((all) => {
       const rest = all.filter((x) => x !== tab);
@@ -338,7 +340,13 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     passes.keep(selected, pass);
     setPass("");
     setNeedPass((n) => (n?.machine === selected.name ? null : n));
-    newTab();
+    // A session that waits for it goes on; else it was typed for a new one.
+    const waiting = tabsRef.current.filter((x) => x.locked && x.machine.name === selected.name && x.link?.resumes);
+    for (const tab of waiting) {
+      tab.locked = false;
+      tab.link?.start();
+    }
+    if (!waiting.length) newTab();
   };
 
   const label = (m: Machine) => (m.peer ? m.name : t("term.thisMachine", { name: m.name }));
@@ -355,7 +363,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       className="term"
       surfaceRef={panelRef}
       title={t("term.title")}
-      subtitle={status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && x.state === "open").length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}
+      subtitle={status ? `${t("term.openCount", { n: status.sessions.length + tabs.filter((x) => x.machine.peer && (x.state === "open" || x.state === "lost")).length })}${status.idleMs ? ` · ${t("term.idleAfter", { idle: fmtDuration(status.idleMs, lang) })}` : ""}` : ""}
       // Escape belongs to the shell while the terminal has the focus; elsewhere in the window it
       // closes the session list, then the window.
       onEscape={() => !!document.activeElement?.closest(".xterm") || (hist ? (setHist(false), true) : false)}
@@ -403,7 +411,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
               >
                 <i />
                 {tab.machine.name} #{tab.n}
-                {tab.state === "open" ? (
+                {tab.state === "open" || tab.state === "lost" ? (
                   <ConfirmButton className="term-tab-x" label="✕" title={t("term.closeTab")} ask={t("term.closeConfirm")} onConfirm={() => closeTab(tab)} />
                 ) : (
                   <button type="button" className="term-tab-x" title={t("term.closeTab")} aria-label={t("term.closeTab")} onClick={(e) => { e.stopPropagation(); closeTab(tab); }}>
@@ -435,20 +443,24 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           <div className="term-hist">
             <p className="sethead">{t("term.history")}</p>
             {!status?.recent.length && <EmptyState small title={t("term.noHistory")} />}
-            {status?.recent.map((r) => (
+            {status?.recent.map((r) => {
+              const waits = status.sessions.find((x) => x.id === r.id && x.state === "kept");
+              return (
               <div key={r.id} className="runrow" title={`${r.agent}\n${r.bytesIn} B in · ${r.bytesOut} B out`}>
                 <div className="run-line">
-                  <span className={`status ${r.endedAt === undefined ? "running" : r.reason === "exit" && r.exitCode === 0 ? "ok" : r.reason === "exit" ? "down" : "paused"}`}>
+                  <span className={`status ${waits ? "paused" : r.endedAt === undefined ? "running" : r.reason === "exit" && r.exitCode === 0 ? "ok" : r.reason === "exit" ? "down" : "paused"}`}>
                     <i />
-                    {r.endedAt === undefined ? t("term.open") : r.reason === "exit" ? t("term.exitCode", { code: r.exitCode ?? "signal" }) : (CLOSED_REASON[r.reason ?? ""] ? t(CLOSED_REASON[r.reason ?? ""]!) : (r.reason ?? ""))}
+                    {waits ? t("term.waits", { until: dateTime(waits.keptUntil ?? 0, lang) }) : r.endedAt === undefined ? t("term.open") : r.reason === "exit" ? t("term.exitCode", { code: r.exitCode ?? "signal" }) : (CLOSED_REASON[r.reason ?? ""] ? t(CLOSED_REASON[r.reason ?? ""]!) : (r.reason ?? ""))}
                   </span>
                   <span className="run-time" title={dateTime(r.startedAt, lang)}>
                     {relTime(r.startedAt, lang)}
                   </span>
                   {r.endedAt !== undefined && <span className="run-dur">{fmtDuration(r.endedAt - r.startedAt, lang)}</span>}
+                  {waits && <ConfirmButton className="btn2 sm" label={t("term.end")} title={t("term.closeTab")} ask={t("term.closeConfirm")} onConfirm={() => void fetch(`/api/terminal/sessions/${r.id}`, { method: "DELETE" }).then(load)} />}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div className="term-body" ref={bodyRef}>
@@ -459,7 +471,11 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           {tabs.map((tab) => (
             <div key={tab.key} className={`term-pane ${tab.key === cur ? "" : "hidden"}`} ref={(el) => mount(tab, el)} />
           ))}
-          {current && current.state === "connecting" && <span className="term-state">{t("term.connecting")}</span>}
+          {current && (current.state === "connecting" || current.state === "lost") && (
+            <span className={`term-state ${current.state}`} role="status">
+              {t(current.state === "lost" ? "term.lost" : "term.connecting")}
+            </span>
+          )}
         </div>
         <p className="term-note">{t("term.securityNote")}</p>
         {current && <TerminalKeyRow mods={mods} onKey={pressKey} t={t} />}

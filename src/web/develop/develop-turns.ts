@@ -81,7 +81,7 @@ export type TurnEnd = "running" | "done" | "interrupted" | "failed";
 export type TurnUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 export type DevTurn = {
-  /** `turn:<n>`: the nth turn of the transcript, from 0 (a running turn is `turn:live`). */
+  /** `turn:<what began it>`: the entry's number (`seq`) or its id (`uuid`), else its place among the turns, from 0 (a running turn is `turn:live`). */
   id: string;
   /** The person's message; null for a turn the agent started by itself. */
   person: string | null;
@@ -133,7 +133,12 @@ const INTERRUPTED = /^\[Request interrupted by user/;
 export class TurnBuilder {
   private list: DevTurn[] = [];
   private streaming: string | null = null;
-  private serial = 0;
+  serial = 0;
+  /** What names the event being read, whatever part of the transcript is here; and how many turns it began. */
+  private key: string | undefined;
+  private began = 0;
+  /** Before the number of a step: the turn's own name, where it has one. */
+  private of = "";
   private readonly tools = new Map<string, ToolStep>();
   /**
    * The last line was the results of the agent's tool calls: the agent is between two calls of one
@@ -142,10 +147,18 @@ export class TurnBuilder {
    */
   private betweenCalls = false;
 
+  private id(kind: "turn" | "compact"): string {
+    return `${kind}:${this.key === undefined ? this.list.length : this.began ? `${this.key}.${this.began}` : this.key}`;
+  }
+
   /** A turn of the person's (or the agent's, with `null`) begins. */
-  start(person: string | null, at?: number, id?: string): DevTurn {
+  start(person: string | null, at?: number, id = this.id("turn")): DevTurn {
     this.close();
-    const turn: DevTurn = { id: id ?? `turn:${this.list.length}`, person, steps: [], end: "running", ...(at !== undefined ? { startedAt: at } : {}) };
+    if (this.key !== undefined) {
+      this.of = `${this.key}.${this.began++}.`;
+      this.serial = 0;
+    }
+    const turn: DevTurn = { id, person, steps: [], end: "running", ...(at !== undefined ? { startedAt: at } : {}) };
     this.list.push(turn);
     return turn;
   }
@@ -159,7 +172,7 @@ export class TurnBuilder {
     const last = this.list.at(-1);
     if (!own && (this.betweenCalls || (last && hasRunning(last.steps))) && last && last.end === "running") {
       this.betweenCalls = false;
-      last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
+      last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text });
       this.stamp(last, at);
       return null;
     }
@@ -172,7 +185,7 @@ export class TurnBuilder {
     this.betweenCalls = false;
     const last = this.list.at(-1);
     if (!last) return void this.start(text, at);
-    last.steps.push({ kind: "steer", id: `steer:${++this.serial}`, text });
+    last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text });
     this.stamp(last, at);
   }
 
@@ -227,7 +240,7 @@ export class TurnBuilder {
       }
       return;
     }
-    const id = `text:${++this.serial}`;
+    const id = `text:${this.of}${++this.serial}`;
     turn.steps.push({ kind: "text", id, text, live: !final });
     if (!final) this.streaming = id;
   }
@@ -235,6 +248,9 @@ export class TurnBuilder {
   apply(raw: unknown, seenAt?: number): void {
     const ev = rec(raw);
     if (!ev) return;
+    const key = num(ev.seq)?.toString() ?? str(ev.uuid);
+    if (key !== this.key) this.began = 0;
+    this.key = key;
     const type = str(ev.type);
     const at = time(ev.timestamp) ?? seenAt;
     const parent = str(ev.parent_tool_use_id) ?? undefined;
@@ -251,7 +267,7 @@ export class TurnBuilder {
       const ownNote = ev.isSynthetic === true;
       if (typeof content === "string") {
         const notice = taskNotice(content);
-        if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
+        if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
         if (ownNote) return;
         if (isPersonText(content)) {
@@ -300,7 +316,7 @@ export class TurnBuilder {
       const mode = str(att.commandMode);
       if (mode === "task-notification") {
         const notice = taskNotice(text);
-        if (notice) this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
+        if (notice) this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: notice.line, detail: notice.detail });
         return;
       }
       if (mode !== undefined && mode !== "prompt") return;
@@ -319,12 +335,12 @@ export class TurnBuilder {
       for (const b of list(content).map(rec)) {
         if (!b) continue;
         if (b.type === "text" && typeof b.text === "string" && b.text) {
-          if (parent) into.push({ kind: "text", id: `text:${++this.serial}`, text: b.text, live: false });
+          if (parent) into.push({ kind: "text", id: `text:${this.of}${++this.serial}`, text: b.text, live: false });
           else this.text(turn, b.text, true);
         }
         if (b.type === "thinking" || b.type === "redacted_thinking") {
           const ms = num(ev.thinkingDurationMs);
-          into.push({ kind: "thinking", id: `thinking:${++this.serial}`, text: str(b.thinking) ?? "", ...(ms !== undefined ? { ms } : {}) });
+          into.push({ kind: "thinking", id: `thinking:${this.of}${++this.serial}`, text: str(b.thinking) ?? "", ...(ms !== undefined ? { ms } : {}) });
         }
         if (b.type === "tool_use" && typeof b.id === "string") {
           const known = this.tools.get(b.id);
@@ -368,13 +384,13 @@ export class TurnBuilder {
         const last = this.list.at(-1);
         if (last) delete last.compacting;
         const answered = last?.steps.at(-1)?.kind === "text" && !hasRunning(last.steps);
-        const turn = last && last.end === "running" && !answered ? last : this.start(null, at, `compact:${this.list.length}`);
-        turn.steps.push({ kind: "compact", id: `compact:${++this.serial}`, trigger: str(meta.trigger) ?? "auto", ...(pre !== undefined ? { preTokens: pre } : {}) });
+        const turn = last && last.end === "running" && !answered ? last : this.start(null, at, this.id("compact"));
+        turn.steps.push({ kind: "compact", id: `compact:${this.of}${++this.serial}`, trigger: str(meta.trigger) ?? "auto", ...(pre !== undefined ? { preTokens: pre } : {}) });
         if (turn.id.startsWith("compact:")) this.finish(turn, "done");
       }
       if (sub === "task_notification") {
         const summary = str(ev.summary) ?? str(ev.task_id) ?? "";
-        this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: summary, detail: [summary, str(ev.status) && `status: ${str(ev.status)}`].filter(Boolean).join("\n") });
+        this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: summary, detail: [summary, str(ev.status) && `status: ${str(ev.status)}`].filter(Boolean).join("\n") });
       }
       return;
     }
@@ -439,8 +455,8 @@ export class TurnBuilder {
     }
     // The Space's own word that the run failed (the process died, a timeout): no result line comes then.
     if (type === "error" && typeof ev.error === "string" && ev.status !== "stopped") return void (this.current(at).error = ev.error);
-    if (type === "steer" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "steer", id: `steer:${++this.serial}`, text: ev.text });
-    if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: ev.text, detail: str(ev.detail) ?? "" });
+    if (type === "steer" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text: ev.text });
+    if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: ev.text, detail: str(ev.detail) ?? "" });
   }
 
   /** Rewind: the message's id and the snapshot the transcript route placed on it. */
@@ -515,9 +531,16 @@ export function buildTurns(events: unknown[], lastEnd?: "failed"): DevTurn[] {
 export class LiveTurn {
   private readonly b = new TurnBuilder();
 
-  constructor(message: string | null, startedAt?: number) {
+  /** `count`: the number of steps to count its own on from (a turn whose beginning is put in counts it below 1). */
+  constructor(message: string | null, startedAt?: number, count = 0) {
     // `/compact` is nothing the person said: the turn is its mark.
     this.b.start(message?.trim() && !commandOf(message) ? message : null, startedAt, "turn:live");
+    this.b.serial = count;
+  }
+
+  /** The number of the newest step that has no id of its own. */
+  get count(): number {
+    return this.b.serial;
   }
 
   apply(ev: unknown, at: number): void {
@@ -570,40 +593,45 @@ export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; 
  * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
  * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
  * snapshot, its run's start as the turn's time, and its figures); a second message of the same turn was added while it ran, as was one marked `added` (Claude Code). With
- * `cutAfter` (a pending conversation rewind) the history stops after that turn.
+ * `cutAfter` (a pending conversation rewind) the history stops after that turn. `from`: the messages are a
+ * part, whose first is this one of the whole; each event then says which it came from (`seq`), so a turn
+ * keeps its name when an older part comes before it.
  */
-export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string): unknown[] {
+export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<string, unknown>, cutAfter?: string, from?: number): unknown[] {
   const out: unknown[] = [];
+  const at = from === undefined ? () => ({}) : (i: number) => ({ seq: from + i });
   let n = 0;
   let turnId: string | undefined;
   let passed = false;
-  for (const m of messages) {
+  for (const [i, m] of messages.entries()) {
+    const seq = at(i);
+    if (from !== undefined) n = 0;
     if (m.role === "user") {
       if (cutAfter && passed && m.turnId !== cutAfter) break;
       if (cutAfter && m.turnId === cutAfter) passed = true;
       if (m.added || (m.turnId && m.turnId === turnId)) {
-        out.push({ type: "steer", text: m.text });
+        out.push({ ...seq, type: "steer", text: m.text });
         continue;
       }
       turnId = m.turnId;
       const mark = m.turnId ? rec(marks?.[m.turnId]) : undefined;
-      const at = mark ? num(mark.at) : undefined;
-      out.push({ type: "user", message: { content: m.text }, ...(m.images?.length ? { images: m.images } : {}), ...(m.turnId ? { uuid: m.turnId } : {}), ...(at !== undefined ? { timestamp: new Date(at).toISOString() } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
+      const began = mark ? num(mark.at) : undefined;
+      out.push({ ...seq, type: "user", message: { content: m.text }, ...(m.images?.length ? { images: m.images } : {}), ...(m.turnId ? { uuid: m.turnId } : {}), ...(began !== undefined ? { timestamp: new Date(began).toISOString() } : {}), ...(mark && num(mark.snapshot) !== undefined ? { snapshot: mark.snapshot } : {}), ...(mark && rec(mark.turn) ? { turn: mark.turn } : {}) });
       continue;
     }
     const steps = m.steps?.length ? m.steps : [{ kind: "text" as const, text: m.text }];
     for (const s of steps) {
-      if (s.kind === "text") out.push({ type: "assistant", message: { content: [{ type: "text", text: s.text }] } });
-      else if (s.kind === "notice") out.push({ type: "notice", text: s.text, detail: s.detail });
-      else if (s.kind === "compact") out.push({ type: "system", subtype: "compact_boundary" });
-      else if (delegationStarted(s) !== undefined) out.push({ type: "delegation", id: delegationStarted(s) });
+      if (s.kind === "text") out.push({ ...seq, type: "assistant", message: { content: [{ type: "text", text: s.text }] } });
+      else if (s.kind === "notice") out.push({ ...seq, type: "notice", text: s.text, detail: s.detail });
+      else if (s.kind === "compact") out.push({ ...seq, type: "system", subtype: "compact_boundary" });
+      else if (delegationStarted(s) !== undefined) out.push({ ...seq, type: "delegation", id: delegationStarted(s) });
       else {
-        const id = `h${++n}`;
-        out.push({ type: "assistant", message: { content: [{ type: "tool_use", id, name: s.name, input: inputOf(s.name, s.input) }] } });
-        out.push({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: s.output, is_error: s.failed }] } });
+        const id = from === undefined ? `h${++n}` : `h${from + i}.${++n}`;
+        out.push({ ...seq, type: "assistant", message: { content: [{ type: "tool_use", id, name: s.name, input: inputOf(s.name, s.input) }] } });
+        out.push({ ...seq, type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: s.output, is_error: s.failed }] } });
       }
     }
-    if (m.cards?.length) out.push({ type: "cards", cards: m.cards });
+    if (m.cards?.length) out.push({ ...seq, type: "cards", cards: m.cards });
   }
   return out;
 }

@@ -7,6 +7,7 @@ export { MemorySync, createMemoryPeerRoutes } from "./memory-sync.ts";
 export { DelegationService } from "./delegations.ts";
 export { DelegationStore } from "./delegation-store.ts";
 export { RunTokens } from "./run-tokens.ts";
+export { SentMessages } from "./sent.ts";
 export { createDelegationRoutes } from "./delegations-api.ts";
 export { RaceService, RaceStore } from "./races.ts";
 export { runSource } from "./run-source.ts";

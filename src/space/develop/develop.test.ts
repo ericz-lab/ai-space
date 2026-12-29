@@ -15,6 +15,7 @@ import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { WorktreeService } from "../worktrees/service.ts";
 import { WorktreeStore } from "../worktrees/store.ts";
+import { SentMessages } from "../agents/sent.ts";
 import { createDevelopRoutes } from "./api.ts";
 import { inside, listDirs, within } from "./paths.ts";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
@@ -152,7 +153,7 @@ describe("projects, sessions and the Developer's turns", () => {
     });
     sessions.exempt((agent) => develop.pinnedSessions(agent));
     const callerApp = async () => caller;
-    const routes = { ...createAgentRoutes({ ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, defaultModel: "sonnet", home, develop }), ...createDevelopRoutes({ service: develop, callerApp }) };
+    const routes = { ...createAgentRoutes({ ws, registry, layout: new LayoutStore(db), sessions, runtimes, runs, defaultModel: "sonnet", home, develop }), ...createDevelopRoutes({ service: develop, sent: new SentMessages(db), callerApp }) };
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -200,6 +201,36 @@ describe("projects, sessions and the Developer's turns", () => {
     expect(renamed.body.project).toMatchObject({ name: "Shop", pinned: true });
     const dirs = await call<{ entries: { name: string; hidden: boolean; git: boolean }[] }>("GET", `/api/develop/dirs?path=${encodeURIComponent(join(root, "code"))}`);
     expect(dirs.body.entries).toEqual([{ name: "shop", hidden: false, git: true }]);
+  });
+
+  test("a session is made once for the same request id: again, at the same time and after a restart; another body is refused", async () => {
+    const count = () => develop.views({ projectId }).then((all) => all.length);
+    const before = await count();
+    const ask = { project: projectId, mode: "checkout", requestId: "33333333-3333-4333-8333-333333333333" };
+    const make = (body: object = ask) => call<{ session: SessionView; code?: string }>("POST", "/api/develop/sessions", body);
+    const both = await Promise.all([make(), make()]);
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    const made = both[0]!.body.session;
+    expect(both[1]!.body.session.id).toBe(made.id);
+    expect((await make()).body.session).toEqual(made);
+    // Another start of the Space on the same space.db.
+    const again = createDevelopRoutes({ service: develop, sent: new SentMessages(db) })["/api/develop/sessions"]!.POST!;
+    const late = await again(Object.assign(new Request(`${base}/api/develop/sessions`, { method: "POST", body: JSON.stringify(ask) }), { params: {} }));
+    expect((await late.json() as { session: SessionView }).session.id).toBe(made.id);
+    expect(await count()).toBe(before + 1);
+    const other = await make({ ...ask, model: "claude/opus" });
+    expect([other.status, other.body.code]).toEqual([409, "request-id-used"]);
+    // A refusal is not kept: the same request is taken once it can be.
+    const bad = { ...ask, requestId: `${ask.requestId}-b`, project: 9_999 };
+    expect([(await make(bad)).status, (await make(bad)).status]).toEqual([404, 404]);
+    expect((await make({ ...ask, requestId: "x" })).status).toBe(400);
+    expect(await count()).toBe(before + 1);
+    // Without an id each request makes one, as before.
+    const more = [await make({ project: projectId, mode: "checkout" }), await make({ project: projectId, mode: "checkout" })];
+    expect(await count()).toBe(before + 3);
+    for (const id of [made.id, ...more.map((r) => r.body.session.id)]) await call("DELETE", `/api/develop/sessions/${id}`);
+    // Forgotten since: it is not made anew.
+    expect((await make()).status).toBe(404);
   });
 
   test("a new project's folder is made in a chosen one, and nothing that is there is touched", async () => {

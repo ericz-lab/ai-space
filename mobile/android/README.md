@@ -32,7 +32,7 @@ Where Android differs:
 | Area | Android |
 | --- | --- |
 | Per-Space session | One `androidx.webkit` profile per saved Space (`ProfileStore`, `WebViewFeature.MULTI_PROFILE`), the counterpart of `WKWebsiteDataStore(forIdentifier:)`. App pages, the panel and the native calls (which read that profile's `CookieManager`) share one sign-in. On a WebView without multi-profile support every Space shares the default profile: signing out of one clears all; this is logged at start. A removed Space's profile is cleared at once and its files deleted at the next launch (WebView refuses to delete a profile it has loaded in this process). |
-| Space check | A native `GET /api/panel/layout` with the profile's cookies once the panel page has loaded; `evaluateJavascript` cannot await a promise and the app exposes no JavaScript bridge. |
+| Space check | A native `GET /api/panel/layout` with the profile's cookies once the panel page has loaded; `evaluateJavascript` cannot await a promise and the app exposes no JavaScript bridge. When nobody answers it (a 5xx, 408, 425, 429 or a network error) the page stays and is asked about again. |
 | Page background | The page's computed `html`/`body` background, read by a small script after load and every 2.5 s (WebView has no `underPageBackgroundColor`), drawn behind the system bars. |
 | Downloads | Same-origin, `data:` and `blob:` downloads to the cache and the share sheet through `FileProvider`; a `blob:` URL is read inside the page (its revocation is delayed by a document-start script where WebView supports one). |
 | File inputs | The system picker (`createIntent()`): pick a file or photo; taking a new photo from a file input is not offered. |

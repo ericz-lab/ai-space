@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { loadPeer, peerApi } from "./api.ts";
+import { getJson, loadPeer, peerApi } from "./api.ts";
+import { scripted } from "./testing-net.ts";
 
 describe("peerApi", () => {
   test("this Space's route, or the same route through a peer", () => {
@@ -57,5 +58,49 @@ describe("loadPeer", () => {
       throw new Error("offline");
     }) as unknown as typeof fetch;
     expect(await loadPeer("lab", "/tasks", pick)).toEqual({ peer: "lab", error: "offline" });
+  });
+});
+
+describe("a read over a poor network", () => {
+  test("one that is not answered fails at its limit, and what waits for it goes on", async () => {
+    const net = scripted();
+    try {
+      const ends: string[] = [];
+      const read = (ms?: number) => void getJson("/api/apps", ms).then(() => ends.push("read"), (e: Error) => ends.push(e.message));
+      read(15_000);
+      await net.pass(14_000);
+      expect(ends).toEqual([]);
+      await net.pass(1_500);
+      expect(ends).toEqual(["no answer in time"]);
+      expect(net.last().gone).toBe(true);
+      // The Space gives a peer 65 s to answer, and that answer is waited for.
+      read();
+      await net.pass(66_000);
+      net.last().json({ ok: true });
+      await net.pass(0);
+      expect(ends).toEqual(["no answer in time", "read"]);
+    } finally {
+      net.restore();
+    }
+  });
+
+  test("a tunnel's page in place of an answer is told by its status, a refusal in its own words", async () => {
+    const net = scripted();
+    try {
+      const failing = async (r: Response) => {
+        const end = getJson("/api/apps").then(() => "read", (e: Error) => e.message);
+        await net.pass(0);
+        net.last().reply(r);
+        return end;
+      };
+      expect(await failing(new Response("<html>error code: 530</html>", { status: 530 }))).toBe("HTTP 530");
+      expect(await failing(Response.json({ ok: false, error: "no such app" }, { status: 404 }))).toBe("no such app");
+      const peer = loadPeer("lab", "/tasks", () => ({}));
+      await net.pass(0);
+      net.last().reply(new Response("<html>", { status: 524 }));
+      expect(await peer).toEqual({ peer: "lab", error: "HTTP 524" });
+    } finally {
+      net.restore();
+    }
   });
 });

@@ -25,10 +25,12 @@ import ShowCard from "./ShowCard.tsx";
 import TurnFailure, { type FailureActs } from "./TurnFailure.tsx";
 import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
+import TalkOlder from "./TalkOlder.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type Block, type LaidTurn, cleanFor, deniedTools, isTurnOf, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
+import { bornHere } from "./talk-part.ts";
+import { type Block, type Kept, type LaidTurn, cleanFor, deniedTools, isTurnOf, keptAt, keptIn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -132,6 +134,9 @@ type TurnProps = {
   offers: AppInfo[];
   last: boolean;
   link: Live["link"];
+  /** Its beginning was left out: there to be read, or on its way. */
+  earlier?: Live["earlier"];
+  onEarlier?: () => void;
   onAnswer?: Answer;
   /** Go back to before this message (a Develop session). */
   onRewind?: (turn: DevTurn) => void;
@@ -147,7 +152,7 @@ type TurnProps = {
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
   const { t, lang } = useLang();
   const { turn } = laid;
   const running = turn.end === "running";
@@ -186,6 +191,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
     <div className={`tk-turn${last ? " last" : ""}`} data-turn={turn.id}>
       {said !== null && (parseResultHeader(said) ? <Result text={said} /> : <PersonMessage text={said} images={turn.images} extra={onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null} />)}
       <div className="tk-answer">
+        {earlier && <p className="tk-note tk-earlier">{t("talk.earlierLeft")}<button type="button" className="tk-pill" disabled={earlier === "reading"} onClick={onEarlier}>{t(earlier === "reading" ? "talk.stepsReading" : "talk.steps")}</button></p>}
         {content}
         {kids.map((c) => <Child key={c.id} parent={view} conversation={c} />)}
         {turn.cards?.length ? <ChatCards cards={turn.cards} apiBase={peerApi(view.machine)} agent={view.agent} app={agent ? cardApp(agent, apps, lang) : undefined} actionable={last && !running} /> : null}
@@ -233,6 +239,7 @@ function useDelegations(ids: number[], local: boolean): { known: ReadonlyMap<num
 
 const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
+const NOTHING_KEPT: ReadonlyMap<string, Kept> = new Map();
 
 export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
@@ -258,7 +265,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, toEnd, leave } = useFollow(sent);
+  const { box, col, away, loose, toEnd, leave, hold } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;
@@ -279,16 +286,28 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   }), [cwd, code, reach.base, reach.sid]);
   const clean = useMemo(() => cleanFor(view.agent), [view.agent]);
   const all = useMemo(() => [...(history ?? []), ...(live ? [live] : [])], [history, live]);
-  const historyRows = useMemo(() => layTurns(history ?? [], clean), [history, clean]);
+  // What a turn says while the person reads away from its end stays, from the text it was at when they let go; back at the end it folds.
+  const [kept, setKept] = useState(NOTHING_KEPT);
+  if (!loose && kept.size) setKept(NOTHING_KEPT);
+  else if (loose) {
+    const now = new Map(all.flatMap((x) => {
+      const at = kept.get(x.id);
+      return at ? [[x.id, keptIn(x, clean, at)] as const] : x === live ? [[x.id, keptAt(x, clean)] as const] : [];
+    }));
+    if ([...now].some(([id, at]) => kept.get(id) !== at)) setKept(now);
+  }
+  const keptPast = history?.some((x) => kept.has(x.id)) ? kept : NOTHING_KEPT;
+  const historyRows = useMemo(() => layTurns(history ?? [], clean, keptPast), [history, clean, keptPast]);
   // The running turn is laid apart, so a word that comes leaves the turns above as they are.
-  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean)] : historyRows), [historyRows, live, clean]);
+  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean, kept)] : historyRows), [historyRows, live, clean, kept]);
   const past = live ? rows.slice(0, -1) : rows;
   const now = live ? rows.at(-1)! : null;
   const shownNow = new Set(now?.blocks.flatMap((b) => (b.kind === "show" ? [b.id] : [])));
   const laid = shownNow.size ? past.map((l) => (l.blocks.some((b) => shownNow.has(b.id)) ? { ...l, blocks: l.blocks.filter((b) => !shownNow.has(b.id)) } : l)) : past;
   const unread = rows.flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" && !b.view ? [b.delegation] : [])));
   const delegations = useDelegations(unread, !view.machine);
-  const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived);
+  // While older turns are not here, a child of one of them must not stand under a newer one.
+  const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived && (!talk.older || bornHere(c, all)));
   const named = new Set(rows.flatMap((l) => l.blocks.flatMap((b) => {
     const to = b.kind === "child" ? (b.view ?? delegations.known.get(b.delegation))?.to : undefined;
     return [to?.session, to?.runId].flatMap((x) => x ?? []);
@@ -333,13 +352,14 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const row = (l: LaidTurn, last: boolean) => (
     <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
       error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
-      {...(l === now ? { onAnswer: stable.answer } : { onAllow: stable.allow })}
+      {...(l === now ? { onAnswer: stable.answer, earlier: talk.earlier, onEarlier: talk.readEarlier } : { onAllow: stable.allow })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );
   return (
     <TranscriptContext.Provider value={actions}>
       <div className="tk-scrollwrap">
         <div className="develop-scroll tk-scroll" ref={box}>
+          <TalkOlder older={talk.older} from={talk.from} box={box} hold={hold} />
           <div className="tk-col" ref={col}>
             {history === null && <Loading />}
             {talk.error && !all.length && !talk.running && <p className="tk-note" role="alert">{t("talk.noHistory", { error: talk.error })}</p>}

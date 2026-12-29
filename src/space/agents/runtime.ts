@@ -1,4 +1,4 @@
-import type { RunRegistry } from "./runs.ts";
+import type { RunEvent, RunRegistry } from "./runs.ts";
 
 /**
  * Chat over HTTP: one turn of a conversation with an agent, run on the
@@ -26,9 +26,13 @@ export const HEARTBEAT_MS = 20_000;
  * A comment line every `heartbeatMs` keeps the connection alive through a long tool call.
  * Closing the response (client gone) only unsubscribes: the run goes on, and `runs.stop` is
  * what ends it. Null for an unknown run.
+ * `tail` bounds the replay to the newest events, about that many characters: a line
+ * `{"type":"earlier","to":<seq>}` before them says what was left out, and `to` reads that,
+ * ending with `done` at that seq though the run goes on.
  */
-export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { heartbeatMs?: number; acknowledge?: boolean } = {}): Response | null {
+export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { heartbeatMs?: number; tail?: number; to?: number } = {}): Response | null {
   if (!runs.get(id)) return null;
+  const { to } = opts;
   const enc = new TextEncoder();
   let unsubscribe: (() => void) | null = null;
   let beat: ReturnType<typeof setInterval> | undefined;
@@ -44,12 +48,20 @@ export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { he
         }
       };
       const send = (line: string) => write(`data: ${line}\n\n`);
-      // Bun flushes headers with the first bytes. Give a new chat its run and conversation ids
-      // before the runtime speaks, even when it is still starting. A comment takes no event id.
-      if (opts.acknowledge) write(": keepalive\n\n");
+      // Bun flushes headers with the first bytes. A new chat has its run and conversation ids before
+      // the runtime speaks, and a page that comes back to a quiet run knows at once that it is
+      // connected. A comment takes no event id.
+      write(": keepalive\n\n");
+      const onEvent = (ev: RunEvent) => write(`id: ${ev.seq}\ndata: ${ev.line}\n\n`);
+      if (to !== undefined) {
+        for (const ev of runs.upTo(id, to) ?? []) if (ev.seq > after) onEvent(ev);
+        send('{"type":"done"}');
+        return controller.close();
+      }
       beat = setInterval(() => write(": keepalive\n\n"), opts.heartbeatMs ?? HEARTBEAT_MS);
       unsubscribe = runs.subscribe(id, after, {
-        onEvent: (ev) => write(`id: ${ev.seq}\ndata: ${ev.line}\n\n`),
+        onEarlier: (seq) => send(JSON.stringify({ type: "earlier", to: seq })),
+        onEvent,
         onEnd: (run) => {
           clearInterval(beat);
           if (run.status !== "done") send(JSON.stringify({ type: "error", error: run.error ?? run.status, status: run.status }));
@@ -61,7 +73,7 @@ export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { he
             /* already closed */
           }
         },
-      });
+      }, opts.tail);
     },
     cancel() {
       clearInterval(beat);
@@ -77,6 +89,12 @@ export function runResponse(runs: RunRegistry, id: string, after = 0, opts: { he
       "x-run-id": id,
     },
   });
+}
+
+/** The stream of a run this Space keeps nothing of any more: its name and its end, for one who asks again for a message taken long ago. */
+export function forgottenRun(id: string): Response {
+  const said = [{ type: "error", error: "this turn is over, and this Space no longer keeps it", status: "interrupted" }, { type: "done" }];
+  return new Response(said.map((ev) => `data: ${JSON.stringify(ev)}\n\n`).join(""), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-run-id": id } });
 }
 
 /**

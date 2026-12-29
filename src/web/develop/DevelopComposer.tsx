@@ -3,6 +3,7 @@ import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
+import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands, whyNot } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
@@ -72,7 +73,9 @@ export type PlainBar = {
   /** Beside send: the model, chosen there. */
   model?: ReactNode;
   /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
-  prefill?: { text: string; before?: boolean } | null;
+  prefill?: { text: string; before?: boolean; images?: ChatImage[] } | null;
+  /** Over the queue when it waits for the person instead of the turn's end. */
+  queueTitle?: ReactNode;
   /** What held a message back changed: why the last one was refused is no longer true, and goes. */
   heldBy?: string;
   autoFocus?: boolean;
@@ -80,6 +83,10 @@ export type PlainBar = {
 };
 
 const prefilled = new WeakSet<object>();
+/** The boxes on the page, by what they are of: words that come back find the box of now, not the one they left. */
+const boxes = new Map<SessionKey, { take: (said: string, pictures: ChatImage[], why?: string) => void; empty: () => { text: string; images: ChatImage[] } }>();
+/** What is written in a box, taken out of it: the page it is on goes, and the words go on elsewhere. */
+export const emptyBox = (id: SessionKey) => boxes.get(id)?.empty();
 
 export default function DevelopComposer({
   session,
@@ -141,6 +148,8 @@ export default function DevelopComposer({
   shown.current = session.id;
   const [sending, setSending] = useState<SessionKey[]>([]);
   const busy = sending.includes(session.id);
+  // The shell's queue takes what is written while a message is on its way, in its order (docs/unified-shell.md#a-message-on-a-bad-line).
+  const follows = busy && !!plain && !!onQueueChange;
   const [errs, setErrs] = useState<Record<SessionKey, string>>({});
   const err = errs[session.id] ?? "";
   const setErr = (why: string) => setErrs((all) => ({ ...all, [session.id]: why }));
@@ -153,6 +162,8 @@ export default function DevelopComposer({
   const [sent, setSent] = useState<string[]>([]);
   const [files, setFiles] = useState<{ q: string; hits: FileHit[]; partial: boolean; error: string } | null>(null);
   const [view, setView] = useState<CommandsView | null>(null);
+  const written = useRef({ text, images });
+  written.current = { text, images };
   const input = useRef<HTMLTextAreaElement>(null);
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
@@ -191,6 +202,23 @@ export default function DevelopComposer({
       stay();
     };
   }, [text, images, lostImages, loadedFor, session.id]);
+  useEffect(() => {
+    if (loadedFor !== session.id) return;
+    const take = (said: string, pictures: ChatImage[], why = "") => {
+      setText((now) => [said, now].filter((x) => x.trim()).join("\n\n"));
+      setImages((now) => [...pictures, ...now]);
+      if (why) setErr(why);
+    };
+    const empty = () => {
+      stored.remove(draftKey(session.id));
+      setText("");
+      setImages([]);
+      return written.current;
+    };
+    const box = { take, empty };
+    boxes.set(session.id, box);
+    return () => void (boxes.get(session.id) === box && boxes.delete(session.id));
+  }, [loadedFor, session.id]);
   // The project's skills and what each runtime can do.
   useEffect(() => {
     setView(null);
@@ -265,6 +293,7 @@ export default function DevelopComposer({
     const own = text.trim() && text !== lastPrefill.current ? text : "";
     const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
     lastPrefill.current = p.text;
+    if (p.images?.length) setImages((now) => [...p.images!, ...now]);
     put(next, next.length);
   }, [plain?.prefill, loadedFor]);
   useEffect(() => setErr(""), [plain?.heldBy]);
@@ -333,12 +362,12 @@ export default function DevelopComposer({
   };
   /** Compact the conversation, now or when the running turn ends; false when it did not go, and the box says why. */
   const compact = async (message = "/compact"): Promise<boolean> => {
-    if (busy) return false;
+    if (busy && !follows) return false;
     const why = whyNot(pageState, "compact");
     setErr(why ? t(`develop.cmd.why.${why}`) : "");
     if (why) return false;
     const turn = { message, images: [] };
-    if (running) return onQueue(turn), true;
+    if (running || follows) return onQueue(turn), true;
     const failed = await sendNow(turn);
     if (failed) setErr(failed);
     return !failed;
@@ -350,20 +379,17 @@ export default function DevelopComposer({
     setWalk({ index: -1, draft: "" });
   };
   /** What did not go is in the box again, before what was written since; in its draft when another session is open. */
-  const giveBack = (said: string, pictures: ChatImage[] = []) => {
+  const giveBack = (said: string, pictures: ChatImage[] = [], why = "") => {
     const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
-    if (shown.current === session.id) {
-      setText(words);
-      setImages((now) => [...pictures, ...now]);
-      return;
-    }
+    const box = boxes.get(session.id);
+    if (box) return box.take(said, pictures, why);
     const d = decodeDraft(stored.get(draftKey(session.id)));
     const draft = encodeDraft({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages });
     if (draft !== null) stored.set(draftKey(session.id), draft);
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
-    if (empty || busy || session.missing) return;
+    if (empty || (busy && !follows) || session.missing) return;
     // What the box does itself is never sent as a message.
     if (commandOf(message)) {
       took(message);
@@ -393,21 +419,26 @@ export default function DevelopComposer({
     setWalk({ index: -1, draft: "" });
     refocus();
     if (sendWhen(running, canSteer, alt) === "queue") return onQueue(turn);
+    if (follows) return onQueue({ ...turn, behind: true });
     const failed = await sendNow(turn);
     if (!failed) return;
     if (picks.length) setPicks(session.id, picks);
     if (consoleNote) setConsoleNote(session.id, consoleNote);
-    giveBack(text, images);
-    setErr(failed);
+    giveBack(text, images, failed);
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
-    const failed = await onSend(turn);
+    const { behind: _, ...said } = turn;
+    const failed = await sendNow(said);
     if (!failed) return;
     // Not taken: back where it was.
-    onQueueChange?.((now) => [...now.slice(0, i), turn, ...now.slice(i)]);
+    onQueueChange?.((now) => [...now.slice(0, i), said, ...now.slice(i)]);
     setErr(failed);
   };
+  // The message before it is there: into the running turn, as it would have gone at the press. Without one the page sends the queue.
+  useEffect(() => {
+    if (queue[0]?.behind && running && canSteer && !busy) void sendQueued(queue[0], 0);
+  }, [queue, running, canSteer, busy]);
 
   const history = promptHistory(prompts, sent);
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -467,8 +498,9 @@ export default function DevelopComposer({
   const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
-      {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
+      {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
       <div
+        ref={tellBox}
         className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {
@@ -581,7 +613,7 @@ export default function DevelopComposer({
               </button>
             )}
             {(!running || !plain || !empty) && (
-              <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} disabled={empty || busy || session.missing} onClick={() => void submit(false)}>
+              <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} disabled={empty || (busy && !follows) || session.missing} onClick={() => void submit(false)}>
                 <Glyph name="send" size={16} weight={1.6} />
               </button>
             )}

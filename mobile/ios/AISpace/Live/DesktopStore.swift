@@ -9,9 +9,13 @@ import Foundation
 ///   the new ticket is asked for before the old session is let go, so a screen the host unlocked is
 ///   not locked and unlocked again in between.
 /// - A session that drops (neither the host nor the viewer ended it) is opened again after 1, 2, 4
-///   and 8 s, inside the host's relock grace; an answer of the host's is never tried again.
+///   and 8 s, inside the host's relock grace, then every 15 s for as long as it is on show, and at once
+///   when the network changed (`wake`); an answer of the host's is never tried again. The old one still
+///   has its place there until the host notices: it is ended once the new one has its ticket, which is
+///   when the host no longer locks the screen for it.
 /// - Leaving (Disconnect, the page closing, the app going to the background) says `bye`, closes the
-///   socket and then ends the session by its route, so nothing stays open behind the phone.
+///   socket and then ends the session by its route, so nothing stays open behind the phone. The home then
+///   offers the machine the app was on when it went to the background (`last`).
 /// - Passphrases are kept in memory only; the choices per machine in the app's defaults.
 @MainActor
 final class DesktopStore: HubStore {
@@ -38,6 +42,8 @@ final class DesktopStore: HubStore {
     @Published private(set) var reconnecting = false
     @Published private(set) var slowConnect = false
     @Published private(set) var toast: String?
+    /// The machine whose session ended because the app went to the background.
+    @Published private(set) var last: String?
     @Published var asking: Ask?
     // View state lives here, as on the other pages (no `@State`).
     @Published var passphraseDraft = ""
@@ -62,7 +68,10 @@ final class DesktopStore: HubStore {
     private var passphrases: [String: String] = [:]
     private var gen = 0
     private var leaving: DesktopSession?
-    private var retries: Int?
+    /// While a dropped session is on its way back.
+    private var retries: Backoff?
+    /// The sessions that dropped and may still hold a place at their host.
+    private var dropped: [String] = []
     private var lastSource: DesktopSourceRef?
     private var unlockedSaid = false
     private var noticeSeen = 0
@@ -81,7 +90,7 @@ final class DesktopStore: HubStore {
         self.direct = direct
         prefsStore = DesktopPrefsStore(defaults: defaults, space: space)
         self.fetch = fetch ?? { [api] path in try await api.get(path, as: DeskStatus.self) }
-        self.ticket = ticket ?? { [api] path, body, headers in try await api.answer("POST", path, json: body, headers: headers) }
+        self.ticket = ticket ?? { [api] path, body, headers in try await api.answer("POST", path, json: body, headers: headers, timeout: 15) }
         self.openSocket = openSocket ?? { [api] url in WebSocketTaskSocket(task: await api.socket(url)) }
         self.end = end ?? { [api] path in _ = try? await api.answer("DELETE", path, json: [:]) }
         self.sleep = sleep ?? { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
@@ -138,6 +147,7 @@ final class DesktopStore: HubStore {
         endSession(keepOld: keep)
         let g = gen
         current = name
+        last = nil
         asking = nil
         slowConnect = false
         slow = DesktopSlowPath()
@@ -182,9 +192,14 @@ final class DesktopStore: HubStore {
             case .signIn:
                 throw SpaceAPIError.authenticationRequired
             case .refused(let message):
-                throw DesktopRefused(message: message)
+                throw DesktopRefused(message: message, final: true)
+            case .away(let message):
+                // The place it wants may be the dropped session's own.
+                endDropped()
+                throw DesktopRefused(message: message, final: false)
             case .ticket(let id, let t):
                 dropOld()
+                endDropped()
                 guard let url = DesktopRoute.socket(v.machine, ticket: t, space: api.base) else { throw SpaceAPIError.invalidResponse }
                 let socket = await openSocket(url)
                 guard g == gen else {
@@ -199,18 +214,35 @@ final class DesktopStore: HubStore {
         } catch {
             guard g == gen else { return }
             dropOld()
-            let note = (error as? DesktopRefused)?.message ?? HubStore.message(error)
-            if retry, retries != nil {
-                retryLater(name, DesktopInfo(state: .closed), note: note)
+            let refused = error as? DesktopRefused
+            let note = refused?.message ?? HubStore.message(error)
+            var final = refused?.final ?? false
+            if case SpaceAPIError.authenticationRequired = error { final = true }
+            if retry, retries != nil, !final {
+                retryLater(name, DesktopInfo(state: .closed))
                 return
             }
+            retries = nil
             reconnecting = false
             info = DesktopInfo(state: .closed, note: note)
         }
     }
 
+    /// The network is back or another one: a connection made over the last one is likely dead.
+    func wake() {
+        guard let name = current else { return }
+        if let session, session.info.state == .open { return session.suspect() }
+        guard info?.state == .connecting else { return }
+        let again = retries != nil
+        retries?.reset()
+        Task { await connect(name, keep: again, retry: again) }
+    }
+
     /// Back to the machines: the session ends (`bye`, then its route) and nothing waits to reopen it.
-    func leave() {
+    /// `away`: the app went to the background, so the machine is offered on return.
+    func leave(away: Bool = false) {
+        last = away ? current : nil
+        endDropped()
         let s = session ?? leaving
         let machine = current.flatMap { view($0)?.machine }
         retries = nil
@@ -325,18 +357,17 @@ final class DesktopStore: HubStore {
         leaving = nil
     }
 
-    private func retryLater(_ name: String, _ i: DesktopInfo, note: String?) {
-        let n = retries ?? 0
-        guard n < DesktopReasons.reconnectDelays.count else {
-            retries = nil
-            reconnecting = false
-            var closed = i
-            closed.state = .closed
-            closed.note = note ?? "dropped"
-            info = closed
-            return
-        }
-        retries = n + 1
+    private func endDropped() {
+        let paths = dropped
+        dropped = []
+        guard !paths.isEmpty else { return }
+        Task { [end] in for path in paths { await end(path) } }
+    }
+
+    private func retryLater(_ name: String, _ i: DesktopInfo) {
+        var waits = retries ?? .desktop
+        let wait = waits.next()
+        retries = waits
         var waiting = i
         waiting.state = .connecting
         info = waiting
@@ -344,7 +375,7 @@ final class DesktopStore: HubStore {
         let g = gen
         Task { [weak self] in
             guard let self else { return }
-            await self.sleep(DesktopReasons.reconnectDelays[n])
+            await self.sleep(wait)
             if g == self.gen { await self.connect(name, keep: true, retry: true) }
         }
     }
@@ -352,7 +383,8 @@ final class DesktopStore: HubStore {
     private func sessionChanged(_ g: Int, _ m: DeskMachine, _ i: DesktopInfo) {
         guard g == gen else { return }
         if i.state == .closed, !i.left, i.drawn || retries != nil, DesktopReasons.reconnects(i.note, hostSaid: i.answered) {
-            return retryLater(m.name, i, note: i.note)
+            if let id = session?.id, !id.isEmpty { dropped.append(DesktopRoute.session(m, id: id)) }
+            return retryLater(m.name, i)
         }
         if i.drawn { retries = nil }
         info = i
@@ -396,6 +428,8 @@ final class DesktopStore: HubStore {
 
 private struct DesktopRefused: Error {
     let message: String
+    /// An answer, which trying again does not change.
+    let final: Bool
 }
 
 private extension DesktopInfo {

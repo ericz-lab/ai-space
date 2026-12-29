@@ -117,6 +117,7 @@ describe("a Developer turn's usage and status", () => {
   const sent: DevelopNotification[] = [];
   const titled: string[] = [];
   let refusal: { message: string; resetsAt: number } | undefined;
+  let inShell = 0;
   let titleAnswer: string | undefined = "Look at the cart";
   let develop: DevelopService;
   let status: DevelopStatus;
@@ -152,6 +153,7 @@ describe("a Developer turn's usage and status", () => {
       runs,
       ledger: (row) => rows.push(row),
       budget: () => refusal,
+      shown: (id) => id === inShell,
       price: () => undefined,
       notify: async (n) => void sent.push(n),
       title: async (message) => {
@@ -323,6 +325,15 @@ describe("a Developer turn's usage and status", () => {
     const run = (await view(s.id)).runId!;
     runs.stop(run);
     await until(s.id, (x) => x.state === "idle");
+    // Open in the shell, as a conversation, is open too.
+    inShell = s.id;
+    await turn(s.id, "approve:ls");
+    const again = (await until(s.id, (x) => x.state === "needs-you")).runId!;
+    await Bun.sleep(30);
+    expect(sent.length).toBe(before);
+    runs.stop(again);
+    await until(s.id, (x) => x.state === "idle");
+    inShell = 0;
     expect((await call("PATCH", "/api/develop/settings", { notify: "loud" })).status).toBe(400);
     expect((await call<{ notify: string }>("PATCH", "/api/develop/settings", { notify: "all" })).body.notify).toBe("all");
     await turn(s.id, "plain");

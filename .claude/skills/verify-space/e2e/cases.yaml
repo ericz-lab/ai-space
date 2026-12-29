@@ -506,6 +506,28 @@ cases:
       - text: "heard: finish"
       - gone: .tk-work.running
 
+  - id: shell-phone-reading
+    title: While an answer is written, its finished words stay the elements they are and nothing folds under a reader; back at the end it does
+    tags: [shell, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:1:20" }
+      - press: Enter
+      - see: text=Closing line 24
+      - gone: .tk-work.running
+      - type: { into: main textarea, text: "long:3:600" }
+      - press: Enter
+      - js: '!!(window.said = document.querySelector(".tk-turn.last .tk-say p"))?.innerText.startsWith("Round 1")'
+      - js: '(() => { const box = document.querySelector(".tk-scroll"); box.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true })); box.scrollTop -= 40; window.at = box.scrollTop; return true; })()'
+      - js: '!!(window.item = document.querySelectorAll(".tk-turn.last .tk-say li")[2])'
+      - js: 'said.isConnected && said.innerText.startsWith("Round 1") && document.querySelectorAll(".tk-turn.last .tk-say").length === 4'
+      - gone: .tk-work.running
+      - js: 'item.isConnected && said.isConnected && document.querySelectorAll(".tk-turn.last li").length === 24 && Math.abs(document.querySelector(".tk-scroll").scrollTop - at) < 60'
+      - click: .tk-latest
+      - js: 'document.querySelectorAll(".tk-turn.last .tk-say").length === 1'
+
   - id: shell-write-while-sending
     title: What is written while a message is on its way stays in the box, and on a phone Send leaves the box unfocused
     tags: [shell, phone, chat]
@@ -525,6 +547,66 @@ cases:
       - text: "echo: first"
       - js: document.querySelector("main textarea").value === "second"
 
+  - id: shell-send-behind
+    title: What is sent while a message has no answer yet is taken, and goes after it in its order, from the start on
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { const f = window.fetch; window.held = []; window.asked = []; window.fetch = async (u, o) => { if (/\\/(chat|steer)$/.test(String(u))) { asked.push(JSON.parse(o.body)); if (held) await new Promise((r) => held.push(r)); } return f(u, o); }; window.free = () => { const h = held; window.held = null; h.forEach((r) => r()); return h.length === 1; }; return true; })()"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - type: { into: main textarea, text: "keep:the second" }
+      - press: Enter
+      - type: { into: main textarea, text: "keep:the third" }
+      - press: Enter
+      - type: { into: main textarea, text: "being written" }
+      - text: Goes once the message before it has arrived
+      - js: document.querySelectorAll(".develop-queued").length === 2
+      - js: free()
+      - text: "heard: keep:the third"
+      - js: asked.map((x) => x.message).join() === "wait,keep:the second,keep:the third" && new Set(asked.map((x) => x.requestId)).size === 3
+      - js: document.querySelector("main textarea").value === "being written" && getComputedStyle(document.querySelector("main textarea")).color !== "rgba(0, 0, 0, 0)"
+      - js: "!document.querySelector('.develop-queued')"
+
+  - id: shell-answer-stays
+    title: An answer on the page stays there when its run cannot be had any more, until the transcript is read and after
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(() => { const f = window.fetch, gone = () => Response.json({ ok: false, error: 'gone' }, { status: 404 }); window.lose = () => {}; window.fetch = async (u, o) => { const p = String(u); if (window.lost && /\\/runs\\/[^/]+\\/events/.test(p)) return gone(); if (window.lost && /\\/sessions\\//.test(p)) { window.asked = true; await window.lost; } const r = await f(u, o); if (!/\\/events/.test(p) || !r.body) return r; const cut = new TransformStream({ start: (c) => { window.lose = () => { let go; window.lost = new Promise((y) => (go = y)); window.read = go; c.error(new TypeError('cut')); return true; }; } }); return new Response(r.body.pipeThrough(cut), { status: r.status, headers: r.headers }); }; return true; })()"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - see: .tk-work.running
+      - type: { into: main textarea, text: "keep:an answer that is here" }
+      - press: Enter
+      - text: "heard: keep:an answer that is here"
+      - js: "(() => { window.missed = 0; const look = () => { if (!document.querySelector('.tk-col')?.textContent.includes('heard: keep:an answer')) window.missed++; requestAnimationFrame(look); }; look(); return lose(); })()"
+      - js: window.asked === true
+      - gone: .tk-work.running
+      - js: "new Promise((r) => setTimeout(() => r(window.missed === 0), 500))"
+      - js: "(window.read(), new Promise((r) => setTimeout(() => r(window.missed === 0), 1000)))"
+
+  - id: shell-lost-answer
+    title: A message whose answer was lost, asked again after its turn is over, stands on the page once
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "first" }
+      - press: Enter
+      - text: "echo: first"
+      - js: "(() => { const f = window.fetch; window.sent = 0; window.fetch = async (u, o) => { const r = await f(u, o); if (!String(u).endsWith('/chat') || window.sent++) return r; await new Promise((y) => setTimeout(y, 2500)); throw new TypeError('lost'); }; return true; })()"
+      - type: { into: main textarea, text: "only once" }
+      - press: Enter
+      - js: window.sent === 2
+      - text: "echo: only once"
+      - js: "new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.msg.user')].filter((e) => e.textContent.includes('only once')).length === 1 && document.querySelector('.tk-col').textContent.split('echo: only once').length === 2), 1500))"
+
   - id: shell-refused-send
     title: A message the server refuses comes back into the box, at the start and in a conversation
     tags: [shell, phone, chat]
@@ -532,7 +614,7 @@ cases:
     steps:
       - viewport: 375
       - goto: /
-      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 503, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
+      - js: "(() => { window.real = window.fetch; window.refuse = () => { window.fetch = async (u, o) => String(u).endsWith('/chat') ? new Response(JSON.stringify({ ok: false, error: 'not now' }), { status: 400, headers: { 'content-type': 'application/json' } }) : real(u, o); return true; }; return refuse(); })()"
       - type: { into: main textarea, text: "keep these words" }
       - press: Enter
       - js: document.querySelector("main textarea")?.value === "keep these words"

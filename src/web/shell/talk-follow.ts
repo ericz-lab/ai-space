@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { scrollBehavior } from "../motion.ts";
 
 /**
  * Where the reader is in a conversation (docs/unified-shell.md#the-shell). At the newest words the
  * view follows them; anywhere else it stays on what is being read, whatever changes above or below it:
  * an older part of the transcript arrives, a picture gets its height, a turn takes another form.
- * The page does this itself, with the browser's own scroll anchoring off: Safari has none.
+ * The page does this itself, with the browser's own scroll anchoring off: Safari before 27 has none.
  */
 
 /** This close to the end, a reader coming down is at the end. */
@@ -16,68 +16,76 @@ const SAME = 1.5;
 /** Moves up smaller than this may be the content's own, when it changed since the last look. */
 const OWN = 200;
 
-/** Safari on a phone tells the place of a scroll late: for this long after the page moved the view, it may name one the view just left. */
-const LATE_MS = 600;
-/** The view is taken to the end once such late news stopped for this long. */
-const SETTLE_MS = 150;
+/** A finger that went this far is not a tap that shook: browsers begin to scroll at about 10. */
+const PULL = 8;
+
+/** A view that goes on after the finger left it, or springs back from past its end (iOS), is at rest when no scroll was told for this long. */
+const REST_MS = 200;
 
 export type Place = { top: number; height: number; view: number };
 /**
- * Whether the view still follows the newest words after a scroll: at the end it does, and coming down
- * to it; the smallest move up lets go. Content that got shorter moves the view up too, and may have
+ * Whether the view follows the newest words after a scroll. Coming down to the end it does again, and
+ * only so: at the end because what stood there got shorter, a reader who had let go stays let go. The
+ * smallest move up lets go. Content that got shorter moves the view up too, and may have
  * grown again by the time the scroll is told: with another height a small move says nothing of the
- * person, whose finger and wheel are heard on their own. `passed` is the highest place the view was
- * lately brought from while nobody touched it: back at one it came through is late news, not a person.
+ * person, whose finger and wheel are heard on their own. Nor does one while the view springs back
+ * from past its end: the browser goes on from where it was, over a new end the page has moved to.
  */
-export function follows(was: boolean, before: Place, now: Place, passed = Number.POSITIVE_INFINITY): boolean {
+export function follows(was: boolean, before: Place, now: Place, springing = false): boolean {
   const left = now.height - now.view - now.top;
-  if (left <= SAME) return true;
+  if (was && (springing || left <= SAME)) return true;
   const changed = now.height !== before.height || now.view !== before.view;
-  if (now.top < before.top - (changed && was ? OWN : 0.5)) return was && now.top >= passed - SAME;
-  return was || (now.top > before.top && left < NEAR);
+  if (now.top < before.top - (changed && was ? OWN : 0.5)) return false;
+  return was || (now.top > before.top + SAME && left < NEAR);
 }
 
 type Mark = { el: Element; top: number }[];
 
-/** What stands at the top of the view, from the turn down to the line, each with where it is. */
+/** How far down the view the line is that stays: about where one reads. What grows in view above it (a picture that loads) goes up, not the line down. */
+const READ = 1 / 3;
+
+/** What stands on that line, from the turn down to the words, each with where it is. */
 function markOf(box: HTMLElement, col: HTMLElement): Mark {
-  const edge = box.getBoundingClientRect().top;
+  const { top: edge, height } = box.getBoundingClientRect();
+  const line = edge + height * READ;
   const mark: Mark = [];
   let el: Element | undefined = col;
   for (let depth = 0; el && depth < 8; depth++) {
-    // Children stand one under another: the first whose foot is in view, found by halves.
+    // Children stand one under another: the first whose foot is under the line, found by halves.
     const kids: HTMLCollection = el.children;
     let lo = 0;
     let hi = kids.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (kids[mid]!.getBoundingClientRect().bottom > edge) hi = mid;
+      if (kids[mid]!.getBoundingClientRect().bottom > line) hi = mid;
       else lo = mid + 1;
     }
+    // What says that something is still to come goes away with it, and would take the reader's place along.
+    while (kids[lo]?.matches(".loading, .tk-earlier")) lo++;
     el = kids[lo];
     if (el) mark.push({ el, top: el.getBoundingClientRect().top - edge });
   }
   return mark;
 }
 
-/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. */
-export function useFollow(sent: number) {
+/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. `hold`: do so now, for what was just put in and no scroll or size has told of yet. `sent`: with another one the view is at the newest words again. `given`: the ref of the content, where the page has one. */
+export function useFollow(sent: number | string, given?: RefObject<HTMLDivElement | null>) {
   const box = useRef<HTMLDivElement>(null);
-  const col = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  const col = given ?? own;
   const following = useRef(true);
+  const settle = useRef(() => {});
   const [away, setAway] = useState(false);
-  /** The places the page itself moved the view from, and when. */
-  const from = useRef<{ top: number; at: number }[]>([]);
+  /** The person has let go, however near the end they are. */
+  const [loose, setLoose] = useState(false);
   const toNewest = () => {
     const el = box.current;
-    if (!el) return;
-    const now = performance.now();
-    from.current = [...from.current.filter((f) => now - f.at < LATE_MS), { top: el.scrollTop, at: now }];
-    el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = el.scrollHeight;
   };
   useLayoutEffect(() => {
     following.current = true;
     setAway(false);
+    setLoose(false);
     toNewest();
   }, [sent]);
   useEffect(() => {
@@ -87,105 +95,141 @@ export function useFollow(sent: number) {
     const place = (): Place => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight });
     let last = place();
     let mark: Mark = [];
-    let pulling = false;
-    /** When the person last did something that can move the view; a button held on the scrollbar goes on. */
-    let acted = Number.NEGATIVE_INFINITY;
-    let held = false;
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    /** Where the finger on the glass came down. */
+    let finger: number | null = null;
+    /** Set while the view moves on its own. WebKit goes on from where it was then, and takes back what the page scrolls; under a finger it does too. */
+    let glide: ReturnType<typeof setTimeout> | null = null;
+    /** It was past its end, and springs back. */
+    let past = false;
+    const still = () => {
+      if (glide) clearTimeout(glide);
+      glide = null;
+      past = false;
+    };
+    /** By how much the content is moved up instead (`--tk-owed`, talk.css) until the page can scroll: what came in above is out of reach for that long. */
+    let owed = 0;
+    const owe = (by: number) => {
+      owed = by;
+      el.style.setProperty("--tk-owed", `${-by}px`);
+    };
+    const glides = () => {
+      if (glide) clearTimeout(glide);
+      glide = setTimeout(() => {
+        still();
+        if (owed) {
+          const by = owed;
+          owe(0);
+          el.scrollTop += by;
+        }
+        if (following.current) toNewest();
+        seen();
+      }, REST_MS);
+    };
     const seen = () => {
       last = place();
-      if (last.height - last.view - last.top <= SAME && !pulling) following.current = true;
       mark = following.current ? [] : markOf(el, inner);
       setAway(!following.current && last.height - last.view - last.top >= NEAR);
+      setLoose(!following.current);
     };
     const letGo = () => {
       if (!following.current || el.scrollHeight - el.clientHeight <= SAME) return;
       following.current = false;
-      pulling = true;
       seen();
-      pulling = false;
+    };
+    // The person goes on down where there is no more to scroll: they are at the end, and mean it.
+    const atEnd = () => {
+      if (!following.current && el.scrollHeight - el.clientHeight - el.scrollTop <= SAME) following.current = true;
+    };
+    /** Puts the marked line back where it was, but for what the person scrolled since. */
+    const keep = () => {
+      const kept = mark.findLast((m) => m.el.isConnected);
+      if (!kept) return;
+      const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
+      const moved = (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) + el.scrollTop - last.top;
+      if (Math.abs(moved) < SAME) return;
+      if (glide || finger !== null) owe(owed + moved);
+      else el.scrollTop += moved;
     };
     const onScroll = () => {
-      const now = performance.now();
-      const person = held || finger !== null || now - acted < LATE_MS;
-      const passed = person ? undefined : Math.min(...from.current.filter((f) => now - f.at < LATE_MS).map((f) => f.top));
-      following.current = follows(following.current, last, place(), passed);
+      const now = place();
+      following.current = follows(following.current, last, now, past);
+      if (now.height - now.view - now.top < -SAME) past = true;
+      if (finger === null && (glide || past)) glides();
+      // A scroll is told before the observer is: a picture that loaded under a moving finger is seen here.
+      if (!following.current && el.scrollHeight !== last.height) keep();
       seen();
-      clearTimeout(settle);
-      if (following.current && !person) settle = setTimeout(() => following.current && finger === null && last.height - last.view - last.top > SAME && toNewest(), SETTLE_MS);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (/^(Arrow|Page)(Up|Down)$|^(Home|End| )$/.test(e.key)) acted = performance.now();
-    };
-    const onDown = (e: PointerEvent) => void (held = e.pointerType === "mouse" && e.target === el);
-    const onUp = () => void (held = false);
+    /** Stop hearing the touch that goes on. */
+    let lifted = () => {};
     // A finger or a wheel that pulls back is heard before the scroll it causes, so no growth in between undoes it.
-    let finger: number | null = null;
-    const onTouchStart = (e: TouchEvent) => void (finger = e.touches[0]?.clientY ?? null);
+    const onTouchStart = (e: TouchEvent) => {
+      finger = e.touches[0]?.clientY ?? null;
+      still();
+      // A touch is told to what it began on to its end, also when that has left the page: a running answer is drawn again under the finger.
+      lifted();
+      const on = e.target;
+      if (!on) return;
+      on.addEventListener("touchmove", onTouchMove as EventListener, { passive: true });
+      for (const end of ["touchend", "touchcancel"]) on.addEventListener(end, onTouchEnd, { passive: true });
+      lifted = () => {
+        on.removeEventListener("touchmove", onTouchMove as EventListener);
+        for (const end of ["touchend", "touchcancel"]) on.removeEventListener(end, onTouchEnd);
+      };
+    };
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
-      if (finger !== null && y !== undefined && y - finger > 3) letGo();
+      if (finger === null || y === undefined) return;
+      if (y - finger > PULL) letGo();
+      else if (y - finger < -PULL) atEnd();
     };
-    // A tap that shook a little moved nothing.
     const onTouchEnd = () => {
+      lifted();
       finger = null;
-      acted = performance.now();
+      glides();
       seen();
     };
     const onWheel = (e: WheelEvent) => {
-      acted = performance.now();
       if (e.deltaY < 0) letGo();
+      else if (e.deltaY > 0) atEnd();
     };
     // What the person opens or closes stays where they pressed it.
     const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest("[aria-expanded]:not([aria-haspopup]), summary")) letGo();
+      const pressed = e.target instanceof Element ? e.target.closest("[aria-expanded]:not([aria-haspopup]), summary") : null;
+      if (!pressed) return;
+      letGo();
+      if (!following.current) mark = [{ el: pressed, top: pressed.getBoundingClientRect().top - el.getBoundingClientRect().top }];
     };
-    const changed = new ResizeObserver(() => {
-      if (following.current) toNewest();
-      else {
-        const kept = mark.findLast((m) => m.el.isConnected);
-        const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
-        const moved = kept ? (kept.el.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top) / (scale || 1) : 0;
-        if (Math.abs(moved) >= SAME) el.scrollTop += moved;
-      }
+    settle.current = () => {
+      if (!following.current) keep();
+      else if (!past) toNewest();
       seen();
-    });
+    };
+    const changed = new ResizeObserver(() => settle.current());
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: true });
-    el.addEventListener("touchend", onTouchEnd, { passive: true });
-    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     inner.addEventListener("click", onClick, true);
-    el.addEventListener("pointerdown", onDown);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("keydown", onKey, true);
     changed.observe(inner);
     changed.observe(el);
     return () => {
+      settle.current = () => {};
+      still();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      lifted();
       el.removeEventListener("wheel", onWheel);
       inner.removeEventListener("click", onClick, true);
-      el.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("keydown", onKey, true);
-      clearTimeout(settle);
       changed.disconnect();
     };
   }, []);
   const toEnd = () => {
     following.current = true;
     setAway(false);
+    setLoose(false);
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: scrollBehavior() });
   };
   /** The page itself takes the reader somewhere else. */
-  const leave = () => {
-    following.current = false;
-    from.current = [];
-  };
-  return { box, col, away, toEnd, leave };
+  const leave = () => void (following.current = false);
+  const hold = useCallback(() => settle.current(), []);
+  return { box, col, away, loose, toEnd, leave, hold };
 }

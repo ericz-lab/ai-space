@@ -186,7 +186,7 @@ The panel's Remote Desktop window (and the desktop client, which shows the same 
 
 - **What the host offers it**: the quality presets (`qualities` in the status, chosen when a session opens; the toolbar also lists the session's own when the host did not, such as `full` asked for on a Linux host before its first session), the sources (`sources`), pasting text as typing (`text`), locking the host's screen (`lock`), and the screen's lock state and whether this host unlocks (`locked`, `unlock` in the status), so the viewer can say before opening whether a locked screen will be unlocked or the session refused.
 
-The iPhone and Android apps each have their own viewer with native decoding (VideoToolbox, `MediaCodec`), touch and trackpad pointer modes and a key row ([mobile/ios/README.md](../mobile/ios/README.md), [mobile/android/README.md](../mobile/android/README.md)). Later: clipboard both ways.
+The iPhone and Android apps each have their own viewer with native decoding (VideoToolbox, `MediaCodec`), touch and trackpad pointer modes and a key row ([mobile/ios/README.md](../mobile/ios/README.md), [mobile/android/README.md](../mobile/android/README.md)). The iPhone's asks after 2 seconds of silence (`ping`), says after 4 that the picture is not live, gives the connection up after 8, and reopens the session for as long as it is on show; with its new ticket it ends the dropped one (`DELETE`), whose place the host would otherwise hold until it notices. Later: clipboard both ways.
 
 ## The socket
 

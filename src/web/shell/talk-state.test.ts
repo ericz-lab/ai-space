@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, askAside, childLevel, closeAside, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, askAside, begun, childLevel, closeAside, conversationId, deliver, drain, handQueue, holdQueue, knownOf, reachOf, readChoice, requeue, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -225,4 +225,99 @@ test("a choice stays with its conversation; without one the Space's level holds,
   expect(settingsOf(null, {}, "edit").permission).toBe("edit");
   expect(settingsOf(null, { permission: "plan" }, "edit").permission).toBe("plan");
   expect(settingsOf({ model: "claude/opus", permission: "full", effort: "high" }, { permission: "plan" }, "ask")).toEqual({ model: "claude/opus", permission: "full", effort: "high" });
+});
+
+describe("a message on its way", () => {
+  const quick = { waitsMs: [1] };
+  const cut = () => { throw new TypeError("Load failed"); };
+
+  test("is known from the press until the Space has it; after two lost answers the page says so, and the request stays the same", async () => {
+    let n = 0;
+    const seen: boolean[][] = [];
+    answer = () => {
+      seen.push(knownOf("w1").going.map((g) => g.asking));
+      return ++n < 4 ? cut() : runAnswer("r1");
+    };
+    const r = await deliver("w1", say("hi"), (send) => startOn(reachOf({ ...row, id: "w1" }), settings, say("hi"), {}, send), quick);
+    expect(r.run).toBe("r1");
+    expect(seen).toEqual([[false], [false], [true], [true]]);
+    expect(new Set(calls.map((c) => c.body.requestId)).size).toBe(1);
+    expect(knownOf("w1").going).toEqual([]);
+  });
+
+  test("taken back, the words are the person's again", async () => {
+    answer = cut;
+    const turn = say("hi");
+    const done = deliver("w2", turn, (send) => startOn(reachOf({ ...row, id: "w2" }), settings, turn, {}, send), quick).catch((e: Error) => e.name);
+    while (!knownOf("w2").going[0]?.asking) await Bun.sleep(1);
+    expect(knownOf("w2").going[0]!.turn).toBe(turn);
+    knownOf("w2").going[0]!.stop();
+    expect(await done).toBe("AnswerLost");
+    expect(knownOf("w2").going).toEqual([]);
+  });
+
+  test("holds the queue behind it, and moves with its conversation", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    const first = deliver("new:r1", say("first"), () => gate);
+    setQueue("new:r1", [say("second")]);
+    adopt("new:r1", "w3");
+    await drain(reachOf({ ...row, id: "w3" }), settings, null);
+    expect(calls).toEqual([]);
+    expect(knownOf("w3").queue).toHaveLength(1);
+    open();
+    await first;
+    expect(knownOf("w3").going).toEqual([]);
+    answer = () => runAnswer("r2");
+    await drain(reachOf({ ...row, id: "w3" }), settings, null);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a topic's first order carries an id too", async () => {
+    answer = () => Response.json({ ok: true });
+    await startOn(reachOf({ ...row, id: "t9", source: "topic", sid: null, ref: 9 }), settings, say("begin"));
+    expect(calls[0]).toMatchObject({ path: "/api/orders", body: { text: "begin", topic: 9, id: expect.stringMatching(/^[0-9a-f-]{36}$/) } });
+  });
+});
+
+test("what is written while a message is on its way goes after it, in its order", async () => {
+  const behind = (message: string) => ({ ...say(message), behind: true as const });
+  const c = reachOf({ ...row, id: "b1" });
+  let answered!: () => void;
+  const late = new Promise<void>((r) => (answered = r));
+  const real = answer;
+  const first = deliver("b1", say("first"), async (send) => (await late, begun(c, settings, say("first"), null, send)));
+  setQueue("b1", (q) => [...q, behind("second")]);
+  // Nothing overtakes it, and the run is known before it stops counting as on its way.
+  let ran: string | undefined | null = null;
+  await drain(c, settings, null);
+  expect(calls).toEqual([]);
+  answer = () => runAnswer("r1");
+  const gone = (async () => {
+    while (knownOf("b1").going.length) (ran = knownOf("b1").started?.runId), await Promise.resolve();
+  })();
+  answered();
+  await first;
+  await gone;
+  answer = real;
+  expect(ran!).toBe("r1");
+  expect(knownOf("b1").queue).toEqual([behind("second")]);
+
+  // One the running turn no longer took goes before those that were written after it, and after what waited already.
+  setQueue("b1", [say("/compact"), behind("third")]);
+  requeue("b1", say("second"));
+  expect(knownOf("b1").queue.map((x) => x.message)).toEqual(["/compact", "second", "third"]);
+
+  // It did not go at all: what follows it waits for the person.
+  holdQueue("b1", "busy");
+  expect(knownOf("b1")).toMatchObject({ refused: "busy", queue: [say("/compact"), say("second"), say("third")] });
+  await drain(c, settings, "r1");
+  expect(knownOf("b1").queue).toHaveLength(3);
+  holdQueue("b2", "busy");
+  expect(knownOf("b2").refused).toBeUndefined();
+
+  // The start's go with the conversation its message began.
+  setQueue("new", [behind("more")]);
+  handQueue("new", "b3");
+  expect([knownOf("new").queue, knownOf("b3").queue]).toEqual([[], [behind("more")]]);
 });

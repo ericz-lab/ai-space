@@ -6,15 +6,18 @@ import { type Facts, loadFacts } from "../develop/panels/api.ts";
 import ChangesPanel from "../develop/panels/Changes.tsx";
 import FilesPanel from "../develop/panels/Files.tsx";
 import PreviewPanel from "../develop/panels/Preview.tsx";
-import TerminalPanel from "../develop/panels/Terminal.tsx";
 import { useLang } from "../i18n.ts";
+import { later } from "../later.tsx";
+import { tellNarrow } from "../narrow.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
+import { refusal } from "./ModelPill.tsx";
 import type { PaneTab } from "./route.ts";
 import { fileAsked, onFileAsk, started } from "./talk-state.ts";
 
 type CodePane = Extract<PaneTab, { session: number }>;
+const TerminalPanel = later(() => import("../develop/panels/Terminal.tsx"));
 const BODY: Record<CodePane["kind"], ComponentType<PanelProps>> = { changes: ChangesPanel, files: FilesPanel, terminal: TerminalPanel, preview: PreviewPanel };
 const KIND = { changes: "changes", files: "files", terminal: "terminal", pr: "changes" } as const;
 /** As often as the Develop page reads git's facts (DevelopPanels.tsx). */
@@ -47,7 +50,10 @@ export default function CodeTab({ tab }: { tab: CodePane }) {
     if (!session) return null;
     try {
       const turn = { message: text, images: [] };
-      if (isRunning(session) && session.runId) await steerTurn(session.runId, turn);
+      if (isRunning(session) && session.runId) {
+        const refused = await steerTurn(session.runId, turn);
+        if (refused) return refused;
+      }
       else {
         const run = await startTurn(session, turn);
         if (row) started(row.id, run, row.runId);
@@ -55,13 +61,13 @@ export default function CodeTab({ tab }: { tab: CodePane }) {
       shell.reload();
       return null;
     } catch (e) {
-      return (e as Error).message;
+      return refusal((e as Error).message, t);
     }
   };
   if (!session) return <div className="tk-code">{error ? <EmptyState title={t("talk.noSession", { error })} small /> : <Loading />}</div>;
   const Body = BODY[tab.kind];
   return (
-    <div className="tk-code develop-tabbody">
+    <div className="tk-code develop-tabbody" ref={tellNarrow}>
       <Body key={`${id}-${tab.kind}`} session={session} facts={facts} request={newest} api={api} onSend={say} reloadFacts={reloadFacts} />
     </div>
   );

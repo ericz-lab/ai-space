@@ -1,4 +1,5 @@
 import { peerLabel, type Connection } from "../packages/connections.ts";
+import { markConnection } from "../auth/caller.ts";
 import { mapping } from "../decode.ts";
 import type { LinkHandler } from "../packages/links.ts";
 import { attachmentResponse } from "../packages/socket.ts";
@@ -25,12 +26,12 @@ import type { PeerRoutes } from "./serve.ts";
  * socket made of the stream's frames (packages/socket.ts `attachmentResponse`).
  */
 
-/** What a hub's request may carry into a route: its body's type, what it accepts, who calls, the terminal's and the desktop's passphrases, a page preview's address on the hub. */
-const PASS_HEADERS = ["accept", "content-type", "x-space-caller", "x-terminal-passphrase", "x-desktop-passphrase", "x-pages-base", "x-pages-tab", "last-event-id", "sec-websocket-protocol", "user-agent"];
+/** What a hub's request may carry into a route: its body's type, what it accepts and unpacks, who calls, the terminal's and the desktop's passphrases, a page preview's address on the hub. */
+const PASS_HEADERS = ["accept", "accept-encoding", "content-type", "x-space-caller", "x-terminal-passphrase", "x-desktop-passphrase", "x-pages-base", "x-pages-tab", "last-event-id", "sec-websocket-protocol", "user-agent"];
 /** The ledger reads whose `skip` names the hub (docs/model-machines.md#the-hubs-usage-page). */
 const LEDGER_ROUTES = ["/api/peer/model/usage", "/api/peer/model/calls"];
-/** What a route's answer carries back: its type and caching, a chat's run id and conversation, a call's record, an embed's sandbox, where a page preview redirects. */
-const ANSWER_HEADERS = ["content-type", "cache-control", "content-disposition", "content-security-policy", "location", "x-content-type-options", "x-run-id", "x-conversation-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
+/** What a route's answer carries back: its type, packing and caching, a chat's run id and conversation, a call's record, an embed's sandbox, where a page preview redirects. */
+const ANSWER_HEADERS = ["content-type", "content-encoding", "cache-control", "content-disposition", "content-security-policy", "location", "x-content-type-options", "x-run-id", "x-conversation-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
 
 export type ConnectionPeerServeOptions = {
   /** `createPeerServeHandlers(...)`: every route without its bearer check. */
@@ -74,6 +75,7 @@ export function createConnectionPeerServe(opts: ConnectionPeerServeOptions): Lin
     if (LEDGER_ROUTES.includes(route.path) && url.searchParams.has("skip")) url.searchParams.set("skip", peerLabel(connection));
     if (socket) { headers.set("upgrade", "websocket"); headers.set("connection", "Upgrade"); }
     const req = Object.assign(new Request(url, { method, headers, signal, ...(method === "GET" || method === "HEAD" || socket ? {} : { body }) }), { params: route.params });
+    markConnection(req, connection.id);
 
     // A route that upgrades hands its socket handler to this stand-in for the server; nothing else is upgraded.
     let attachment: WsAttachment | undefined;

@@ -1,18 +1,20 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { fieldsOrNull } from "../../../space/decode.ts";
+import type { Key } from "../../i18n.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "../../terminal-keys.ts";
+import { CLOSED_REASON, type LinkState, TerminalLink, keptSessions } from "../../terminal-link.ts";
 import { currentAppearance, luminance, onAppearance } from "../../theme.ts";
 
 /**
  * The live xterm the Develop page's Terminal tab and its CLI screen share: one xterm per Develop
  * session, kept outside React while the page is open, connected through the web terminal's own
- * routes (`POST /api/terminal/sessions` for a ticket, then the socket; docs/terminal.md). Each caller
- * makes its own set with `xtermLives`, so the two keep their own screens, passphrase and sticky keys.
+ * routes and taken up again by itself after a lost connection (terminal-link.ts; docs/terminal.md).
+ * Each caller makes its own set with `xtermLives`, so the two keep their own screens, passphrase and
+ * sticky keys, and its own name for the sessions the browser tab remembers.
  */
 
-export type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; ws?: WebSocket; state: "connecting" | "open" | "closed"; note: string; typed: string[]; seen: Set<() => void> };
+export type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; link?: TerminalLink; state: LinkState; note: string; typed: string[]; seen: Set<() => void>; unwire?: () => void; /** For the passphrase, or no session was opened: showing it connects again. */ waits?: boolean };
 
 const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 // The Develop terminals' colours: ground, text, cursor and selection from the panel's appearance, and
@@ -35,13 +37,19 @@ type Hooks = {
   body: Record<string, unknown>;
   /** The terminal asked for its passphrase (401); the live is left closed with no note. */
   onPassphrase: (why: string) => void;
+  /** The first time its shell is there on this page. */
   onOpen?: (l: Live) => void;
-  /** The note shown under a closed live, from the socket's close reason (default: the reason). */
-  closeNote?: (reason: string) => string;
+  /** Its session ended. */
   onClose?: (l: Live) => void;
 };
 
-export function xtermLives(hostClass: string) {
+const kept = keptSessions();
+
+/** A closed live's note: the Space's reasons in words, anything else as it came. */
+export const closedNote = (note: string, t: (key: Key) => string): string => (CLOSED_REASON[note] ? t(CLOSED_REASON[note]) : note);
+
+/** `name`: this set's own among what the browser tab remembers. */
+export function xtermLives(hostClass: string, name: string) {
   /** The lives by Develop session, for as long as the page is open. */
   const lives = new Map<number, Live>();
   every.add(lives);
@@ -81,56 +89,64 @@ export function xtermLives(hostClass: string) {
       return l;
     },
 
-    connect(l: Live, hooks: Hooks) {
-      bump(l, { state: "connecting", note: "" });
+    /** The sessions this browser tab had before its page was loaded anew, by their number here. */
+    remembered: (): number[] => kept.list(`${name}:`).map((k) => Number(k.name.slice(name.length + 1))).filter(Number.isSafeInteger),
+
+    /** Whether a live that shows has to be connected: it never was, or it waits for the person or for its shell. */
+    idle: (l: Live): boolean => l.state === "closed" && (!l.link || !!l.waits || l.link.resumes),
+
+    /** Start the live's session, or take up the one it had. */
+    connect(session: number, l: Live, hooks: Hooks) {
       const { term } = l;
-      void (async () => {
-        let ticket: string;
-        try {
-          const r = await fetch("/api/terminal/sessions", { method: "POST", headers: { "content-type": "application/json", ...(kit.passphrase ? { "x-terminal-passphrase": kit.passphrase } : {}) }, body: JSON.stringify({ cols: term.cols, rows: term.rows, ...hooks.body }) });
-          const j = fieldsOrNull(await r.json().catch(() => null)) ?? {};
-          const error = typeof j.error === "string" ? j.error : "";
-          if (!r.ok || j.ok !== true || typeof j.ticket !== "string") {
-            if (r.status === 401) {
-              kit.passphrase = "";
-              hooks.onPassphrase(error || "passphrase required");
-              bump(l, { state: "closed", note: "" });
-              return;
-            }
-            throw new Error(error || `HTTP ${r.status}`);
-          }
-          ticket = j.ticket;
-        } catch (e) {
-          bump(l, { state: "closed", note: (e as Error).message });
-          return;
-        }
-        const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws?ticket=${encodeURIComponent(ticket)}`);
-        ws.binaryType = "arraybuffer";
-        l.ws = ws;
-        const enc = new TextEncoder();
-        ws.onopen = () => {
-          bump(l, { state: "open" });
-          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      bump(l, { note: "", waits: false });
+      if (l.link) return l.link.start();
+      let opened = false;
+      const link = new TerminalLink({
+        base: "/api/terminal",
+        ask: hooks.body,
+        headers: (): Record<string, string> => (kit.passphrase ? { "x-terminal-passphrase": kit.passphrase } : {}),
+        size: () => ({ cols: term.cols, rows: term.rows }),
+        slot: kept.slot(`${name}:${session}`),
+        draw: (data, drawn) => term.write(data, drawn),
+        onState: (state) => {
+          bump(l, { state, ...(state === "closed" ? {} : { note: "" }) });
+          if (state !== "open" || opened) return;
+          opened = true;
           hooks.onOpen?.(l);
-        };
-        ws.onmessage = (e) => {
-          if (typeof e.data !== "string") term.write(new Uint8Array(e.data as ArrayBuffer));
-        };
-        ws.onclose = (e) => {
-          if (l.ws === ws) bump(l, { state: "closed", note: hooks.closeNote ? hooks.closeNote(e.reason) : e.reason || "" });
-          hooks.onClose?.(l);
-        };
-        const subs = [
-          term.onData((d) => {
-            const { data, spent } = typedSequence(d, mods.value);
-            if (spent) mods.set(NO_MODIFIERS);
-            if (ws.readyState === 1) ws.send(enc.encode(data));
-          }),
-          term.onBinary((d) => ws.readyState === 1 && ws.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0)))),
-          term.onResize(({ cols, rows }) => ws.readyState === 1 && ws.send(JSON.stringify({ type: "resize", cols, rows }))),
-        ];
-        ws.addEventListener("close", () => subs.forEach((s) => s.dispose()));
-      })();
+        },
+        onError: (error) => bump(l, { note: error }),
+        onEnded: (e) => {
+          if (e.kind === "passphrase") {
+            kit.passphrase = "";
+            hooks.onPassphrase(e.error);
+            return bump(l, { note: "", waits: true });
+          }
+          bump(l, { note: e.kind === "failed" ? e.error : e.kind === "closed" ? e.reason : e.kind === "gone" ? "gone" : "", waits: e.kind === "failed" });
+          if (e.kind !== "failed") hooks.onClose?.(l);
+        },
+      });
+      const enc = new TextEncoder();
+      const subs = [
+        term.onData((d) => {
+          const { data, spent } = typedSequence(d, mods.value);
+          if (spent) mods.set(NO_MODIFIERS);
+          link.send(enc.encode(data));
+        }),
+        term.onBinary((d) => link.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0)))),
+        term.onResize(({ cols, rows }) => link.resize(cols, rows)),
+      ];
+      l.link = link;
+      l.unwire = () => {
+        for (const x of subs) x.dispose();
+      };
+      link.start();
+    },
+
+    /** Forget a live's ended session, for a new one on the same screen. */
+    again(l: Live) {
+      l.unwire?.();
+      l.link = undefined;
+      l.term.reset();
     },
 
     /** A key of the phone's key row, into the live as typed. */
@@ -159,7 +175,7 @@ export function xtermLives(hostClass: string) {
       const l = lives.get(session);
       if (!l) return;
       lives.delete(session);
-      l.ws?.close();
+      l.link?.close();
       l.host.remove();
       l.term.dispose();
     },

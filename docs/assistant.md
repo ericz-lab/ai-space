@@ -38,12 +38,12 @@ GET  /_space/assistant/config              { ok, enabled, app, agent: { id, name
 GET  /_space/assistant/options             /api/assistant/options for the manifest's agent
 PUT  /_space/assistant/choice              { machine, model } → /api/assistant/choice for it
 GET  /_space/assistant/avatar              the agent's avatar file (config's `avatar` points here when it is a file)
-POST /_space/assistant/chat                { message, sessionId?, fork?, model?, effort?, interactive?, context?, attach?, images? } → the SSE of the run (x-run-id, x-space-machine)
+POST /_space/assistant/chat                { message, sessionId?, fork?, model?, effort?, interactive?, context?, attach?, images?, requestId? } → the SSE of the run (x-run-id, x-space-machine)
 GET  /_space/assistant/runs                the agent's runs (recent=, limit=)
 GET  /_space/assistant/runs/:id            one run
 GET  /_space/assistant/runs/:id/events     SSE: replay after `after` (or Last-Event-ID), then live
 POST /_space/assistant/runs/:id/stop       stop the turn
-POST /_space/assistant/runs/:id/steer      { message, images?, attach? }
+POST /_space/assistant/runs/:id/steer      { message, images?, attach?, requestId? }
 POST /_space/assistant/runs/:id/approvals/:rid   { decision, answers?, scope? }: an approval or a question's answers
 GET  /_space/assistant/watch               SSE: the agent's runs starting and ending
 GET  /_space/assistant/sessions            the agent's sessions

@@ -40,32 +40,62 @@ export function showLines(text: string): { shown: Shown[]; text: string } {
   return shown.length ? { shown, text: text.replace(SHOW_RE, "").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
 }
 
+const says = (s: DevStep, clean: (text: string) => string) => s.kind === "text" && !!clean(s.text).trim();
+/** Where somebody stopped following a turn: at its text `text`, counted from 0, which said `words` then and stands in part `part`. `before`: the parts that came in front of the turn since. */
+export type Kept = { text: number; words: string; part: number; before: number };
+/** The texts of a turn, and which part of it each stands in. */
+const textsOf = (turn: DevTurn, clean: (text: string) => string) => {
+  let part = 0;
+  return turn.steps.flatMap((s) => (s.kind === "steer" ? (part++, []) : s.kind === "text" && says(s, clean) ? [{ words: s.text, part }] : []));
+};
+/** Its newest text: what `layTurn` keeps from, for a reader who stops following here. */
+export function keptAt(turn: DevTurn, clean: (text: string) => string): Kept {
+  const texts = textsOf(turn, clean);
+  return { text: Math.max(0, texts.length - 1), words: "", part: 0, ...texts.at(-1), before: 0 };
+}
+/** The same place in the turn as it is now: its beginning may have come since (Show earlier steps, the transcript of a turn that was seen in part). */
+export function keptIn(turn: DevTurn, clean: (text: string) => string, kept: Kept): Kept {
+  const texts = textsOf(turn, clean);
+  if (texts[kept.text]?.words.includes(kept.words)) return kept;
+  const text = texts.findLastIndex((x) => x.words.includes(kept.words));
+  if (text < 0) return kept;
+  const { part } = texts[text]!;
+  return { ...kept, text, part, before: kept.before + part - kept.part };
+}
+
 /**
  * A turn's words and what stands on its own; everything else is work. A message added to the turn
  * ends one part of it and begins the next: each part has its own line for its work, over its own
  * words, so what stood above the message stays as it was and what is done after it stands below. A
  * part says its newest text, so what it said on the way folds as the next text begins; the last part
  * of an ended turn says its closing texts (or, when it ended on a call, the last thing it said).
+ * `kept`: from this text of the turn on all of them stand: somebody is reading there. Parts that came
+ * before it since are numbered down from 0, so what is on the page keeps its name.
  */
-export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x): LaidTurn {
+export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x, kept?: Kept): LaidTurn {
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
     for (const show of list) if (!blocks.some((b) => b.kind === "show" && showKey(b.show) === showKey(show))) blocks.push({ kind: "show", id: `show:${showKey(show)}`, show });
   };
+  let before = 0;
   // Named by their place in the turn: the stream and the transcript number their steps differently, and
   // a block keeps its element when the one takes the other's place.
   const part = (steps: DevStep[], n: number, last: boolean) => {
     let tail = steps.length;
     while (last && turn.end !== "running" && tail > 0 && steps[tail - 1]!.kind === "text") tail--;
-    const newest = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
+    // Which text of the turn each step is, and the first that stands: later ones are named by how far they are from it.
+    const nth = steps.map((s) => (says(s, clean) ? before++ : -1));
+    const newest = nth.findLastIndex((k) => k >= 0);
+    const first = kept ? nth.findIndex((k) => k >= kept.text) : -1;
+    const main = first < 0 ? newest : first;
     const line: Extract<Block, { kind: "work" }> = { kind: "work", id: `work:${n}`, steps: [], last, sent: 0 };
     const at = blocks.push(line) - 1;
     steps.forEach((s, i) => {
       if (s.kind === "text") {
         const { shown, text } = showLines(clean(s.text));
-        if (i === newest || i >= tail) {
-          if (text.trim()) blocks.push({ kind: "text", id: i === newest ? `say:${n}` : `say:${n}:${i - steps.length}`, text, live: s.live });
+        if (i >= main || i >= tail) {
+          if (text.trim()) blocks.push({ kind: "text", id: i === main ? `say:${n}` : `say:${n}:${nth[i]! - nth[main]!}`, text, live: s.live });
         } else if (text.trim()) line.steps.push(s);
         return shows(shown);
       }
@@ -83,7 +113,7 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
     work.push(...line.steps);
   };
   let from = 0;
-  let n = 0;
+  let n = kept ? -kept.before : 0;
   for (const [i, s] of turn.steps.entries()) {
     if (s.kind !== "steer") continue;
     part(turn.steps.slice(from, i), n, false);
@@ -94,9 +124,9 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
   return { turn, work, blocks };
 }
 
-/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. */
-export function layTurns(turns: DevTurn[], clean?: (text: string) => string): LaidTurn[] {
-  const laid = turns.map((t) => layTurn(t, clean));
+/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. `kept` by the turn's id. */
+export function layTurns(turns: DevTurn[], clean?: (text: string) => string, kept?: ReadonlyMap<string, Kept>): LaidTurn[] {
+  const laid = turns.map((t) => layTurn(t, clean, kept?.get(t.id)));
   const seen = new Set<string>();
   for (const l of laid.toReversed()) {
     l.blocks = l.blocks.filter((b) => b.kind !== "show" || !seen.has(showKey(b.show)));

@@ -2,7 +2,8 @@
  * The shell's lists, read from the Server and kept fresh: apps, agents and dashboards on load and
  * when the page comes back; conversations also as the Server says they changed
  * (`/api/conversations/watch`), and by asking now and then where that stream does not reach. The rest
- * is read again when that stream comes back (the Server restarted) and when a turn ends. A route that
+ * is read again when that stream comes back (the Server restarted) and when a turn ends, all of it once
+ * (reads-once.ts). A route that
  * does not answer leaves its list as it was, empty at first.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,10 +11,14 @@ import type { ConversationMachine, ConversationPatch, ConversationView } from ".
 import { type DashboardView, dashboardItem, dashboardLayout } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, fields, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
+import { connection } from "../connection.ts";
+import { tellDown } from "../live-stream.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { useBoardNews } from "./board-data.ts";
+import { ReadsOnce } from "./reads-once.ts";
 import { mergeRail } from "./shell-rules.ts";
+import { STAND_IN } from "./talk-state.ts";
 
 const conversation: Decoder<ConversationView> = object({
   id: string,
@@ -57,7 +62,15 @@ export const dashboardList = object({ dashboards: rows(dashboard), rail: rows(st
 const railSaved = object({ rail: rows(string) });
 export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fields(raw, path).dashboard, `${path}.dashboard`);
 
-const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path), d, path);
+/** How long the lists wait for an answer. They are asked for again anyway, and one that hangs keeps the later ones waiting. */
+const LIST_MS = 15_000;
+/** The page's connection hears of the conversations, which are read all the time: no other read is needed to know that the Space answers. */
+const list = connection.wants("/api/conversations");
+const readList = () => getJson<unknown>("/api/conversations", LIST_MS).then((raw) => (list.up(), raw), (e: unknown) => {
+  tellDown(list, e);
+  throw e;
+});
+const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path, LIST_MS), d, path);
 
 /** The archived conversations of every machine, which the shell's own list leaves out. */
 export const readArchived = async () => (await read("/api/conversations?archived=1", conversationList)).conversations.filter((c) => c.archived);
@@ -72,6 +85,9 @@ const PROBE_MS = 2_500;
 const RETRY_MS = 5_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The conversation stream's address, with what the page shows: that sends no notification meanwhile. */
+export const conversationsWatch = (open: readonly string[]) => `/api/conversations/watch${open.length ? `?${new URLSearchParams(open.map((id) => ["open", id]))}` : ""}`;
 
 export function useShellData() {
   const [apps, setApps] = useState<AppInfo[]>([]);
@@ -90,7 +106,7 @@ export function useShellData() {
   const [failed, setFailed] = useState<string | null>(null);
 
   const readApps = () =>
-    getJson<{ apps: AppInfo[] }>("/api/apps").then((d) => {
+    getJson<{ apps: AppInfo[] }>("/api/apps", LIST_MS).then((d) => {
       setApps(d.apps);
       return d.apps;
     });
@@ -98,10 +114,12 @@ export function useShellData() {
   const asked = useRef(0);
   const shown = useRef(0);
   const working = useRef(new Set<string>());
+  /** The last read of the conversations that the rest was read beside. */
+  const beside = useRef(0);
   const readConversations = useCallback(async () => {
     const n = ++asked.current;
     try {
-      const d = await read("/api/conversations", conversationList);
+      const d = decodeValue(await readList(), conversationList, "/api/conversations");
       if (n <= shown.current) return;
       shown.current = n;
       setConversations(d.conversations);
@@ -110,7 +128,7 @@ export function useShellData() {
       // A turn that ended may have made an app, a dashboard or an agent.
       const before = working.current;
       working.current = new Set(d.conversations.filter((c) => c.state === "working").map((c) => c.id));
-      if ([...before].some((id) => !working.current.has(id))) void readRest();
+      if (n !== beside.current && [...before].some((id) => !working.current.has(id))) void readRest();
     } catch {
       /* the list stays as it was */
     }
@@ -139,7 +157,7 @@ export function useShellData() {
       readApps().then((got) => {
         if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
       }),
-      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1").then((d) => setAgents(d.agents)),
+      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1", LIST_MS).then((d) => setAgents(d.agents)),
       readDashboards(),
     ]);
     const { again } = reading.current;
@@ -148,9 +166,12 @@ export function useShellData() {
     if (done.every((d) => d.status === "fulfilled")) setLoaded(true);
     else retry.current = setTimeout(() => document.visibilityState === "visible" && void readRest(), RETRY_MS);
   }, []);
+  const [once] = useState(() => new ReadsOnce((rest) => (rest ? reload() : void readConversations()), NEWS_MS));
   const reload = useCallback(() => {
-    void readRest();
+    once.drop();
+    beside.current = asked.current + 1;
     void readConversations();
+    void readRest();
   }, []);
 
   useEffect(() => {
@@ -160,24 +181,29 @@ export function useShellData() {
     };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", back);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const news = () => {
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        void readConversations();
-      }, NEWS_MS);
-    };
-    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: () => (setReturns((n) => n + 1), reload()) });
     const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
     return () => {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
-      clearTimeout(timer);
       clearTimeout(retry.current);
-      unwatch();
+      once.drop();
       unpoll();
     };
   }, []);
+
+  // The stream says what the page shows, so another conversation is another stream.
+  const [watching, setWatching] = useState<string | null>(null);
+  /** Say which conversations the page shows; the stream begins with the first word. */
+  const showing = useCallback((ids: readonly string[]) => setWatching(conversationsWatch(ids)), []);
+  const watched = useRef(false);
+  useEffect(() => {
+    if (watching === null) return;
+    const news = () => once.soon();
+    // Between two streams something may have changed.
+    if (watched.current) news();
+    watched.current = true;
+    return watchWhileVisible(watching, { news, resync: () => (setReturns((n) => n + 1), reload()) });
+  }, [watching]);
 
   // An agent, or another window, changed a dashboard or the rail.
   useBoardNews(() => void readDashboards());
@@ -216,12 +242,20 @@ export function useShellData() {
     const { read: seen, ...rest } = change;
     setConversations((all) => all.map((c) => (c.id === id ? { ...c, ...rest, ...(seen ? { unread: false, state: c.state === "done" ? "idle" : c.state } : {}) } : c)));
     try {
-      await sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+      const sent = sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+      once.after(sent);
+      await sent;
       shown.current = asked.current; // a read begun meanwhile may not have it yet
     } catch (e) {
       if (!quiet) setFailed(message(e));
       void readConversations();
     }
+  }, []);
+
+  /** A turn of a conversation the page shows has ended: marked read before the lists are, so that they come once. One begun here a moment ago has no id on the Server yet: it is marked when the list names it. */
+  const turnEnded = useCallback((id: string) => {
+    if (document.visibilityState === "visible" && !id.startsWith(STAND_IN)) void patch(id, { read: true }, true);
+    once.soon(true);
   }, []);
 
   const addDashboard = useCallback(async (title: string): Promise<DashboardView | null> => {
@@ -235,6 +269,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard };
+  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, turnEnded, patch, addDashboard, showing };
 }
 

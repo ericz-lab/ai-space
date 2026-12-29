@@ -695,6 +695,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .runrow:hover { background: var(--glass-strong); }
 .run-line { display: flex; align-items: center; gap: 10px; }
 .run-line .status { font-size: 11px; width: 64px; }
+.term-hist .run-line .status { width: auto; max-width: 60%; }
 .run-time { color: var(--muted); }
 .run-dur { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .run-err { margin-top: 4px; word-break: break-word; }
@@ -865,6 +866,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .term-pane.hidden { visibility: hidden; pointer-events: none; }
 .term-pane .xterm { height: 100%; }
 .term-state { position: absolute; right: 10px; top: 8px; font-size: 11px; color: var(--muted); }
+.term-state.lost { max-width: calc(100% - 20px); padding: 4px 10px; border-radius: 8px; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--hairline); }
 .term-note { flex: none; margin: 0; padding: 6px 14px calc(8px + var(--safe-bottom)); font-size: 11px; color: var(--muted); }
 /* The Remote Desktop window (Desktop.tsx, DesktopViews.tsx), modelled on RustDesk: a home of machine
    cards and recent sessions, then a session where the picture owns the window and a floating pill
@@ -2999,7 +3001,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    (with the three views: Topics, Board, Scheduled), the open conversation in the centre with its composer pinned
    at the bottom, facts about the topic in a rail of folding cards on the right; Board and Scheduled take the
    centre and the rail. Three columns on a wide window, the rail over the centre on a narrower one, one pane at a
-   time on a phone: container queries on the window (`orders`), the pane a phone shows set by Orders.tsx
+   time on a phone: by the window's width (`data-box`, narrow.ts), the pane a phone shows set by Orders.tsx
    (`pane-*`). Each column scrolls on its own. Colour is for state only: amber needs you, green done, red failed,
    the accent for the working spinner. Motion is short, eased out, and off under reduced motion. */
 /* The window's own palette, magpie's light and dark (its internal/gui/assets/app.css): neutral cool grey,
@@ -3040,18 +3042,17 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   --seg-track: rgba(255, 255, 255, 0.035); --seg-thumb: rgba(255, 255, 255, 0.15);
 }
 .tasks.orders ::selection { background: var(--selection); }
-.tasks.orders { container: orders / inline-size; }
 .page-mode .overlay > .tasks.orders > :not(.win-x) { width: 100%; }
 /* The window's close stands at its top right over the column heads, which leave it room. */
 .tasks.orders :is(.orders-main-head, .orders-rail-head) { padding-right: 52px; }
-@container orders (min-width: 1000px) { .orders-body.has-rail:not(.rail-hidden) .orders-main-head { padding-right: 12px; } }
+:where(.tasks.orders[data-box]:not([data-box~="999.98"])) { .orders-body.has-rail:not(.rail-hidden) .orders-main-head { padding-right: 12px; } }
 .orders-body { position: relative; flex: 1; min-height: 0; display: flex; }
 /* The window's sections (groups, rail sections, steps) are spaced by their columns, not by the page's `section + section`. */
 .tasks.orders section + section { margin-top: 0; }
 /* Chips and glass buttons on the window's light surfaces keep a visible edge. */
 .tasks.orders :is(.chip, .btn2):not(.on, .primary, .danger, .ghost, .armed, [aria-pressed="true"]) { border-color: color-mix(in srgb, var(--text) 14%, transparent); }
 .orders-side, .orders-main, .orders-rail { flex-direction: column; min-width: 0; min-height: 0; }
-.orders-side { container: orders-side / inline-size; display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
+.orders-side { display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
 .orders-main { display: flex; flex: 1; position: relative; background: var(--solid); }
 /* Narrower than three columns: the rail lies over the centre while it is open. */
 .orders-rail { display: none; background: var(--solid); }
@@ -3061,7 +3062,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 }
 .orders-back { display: none; }
 .orders-back.always { display: inline-flex; margin-left: -8px; }
-@container orders (min-width: 1000px) {
+:where(.tasks.orders[data-box]:not([data-box~="999.98"])) {
   .orders-body.has-rail .orders-rail, .orders-body.has-rail.rail-over .orders-rail { display: flex; position: static; flex: 0 0 300px; width: auto; box-shadow: none; animation: none; border-left: 1px solid var(--hairline); }
   .orders-body.has-rail.rail-hidden .orders-rail { display: none; }
   .orders-rail-back { display: none; }
@@ -3099,7 +3100,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-side-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 2px 2px 8px; }
 .orders-side-head b { flex: 1; font-size: 15px; font-weight: 650; }
 /* The views are the shared segmented control (`.seg`); too narrow for icon and word in each, the words stay. */
-@container orders-side (max-width: 330px) { .orders-seg svg { display: none; } }
+:where(.orders-side[data-box~="330"]) { .orders-seg svg { display: none; } }
 /* New order: the primary button across the column. */
 .orders-new { width: 100%; }
 .orders-new.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text); }
@@ -3211,7 +3212,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-goal-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 600; }
 .orders-goal-field > .field { width: 100%; min-width: 0; box-sizing: border-box; font-weight: 400; }
 .orders-goal-field.rounds > .field { width: auto; }
-@container orders (max-width: 639.98px) {
+:where(.tasks.orders[data-box~="639.98"]) {
   .orders-goal-form { grid-template-columns: minmax(0, 1fr) auto; }
   .orders-goal-form > .orders-goal-field:first-child { grid-column: 1 / -1; }
 }
@@ -3242,6 +3243,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-pr-note.err { color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+/* The conversation's (shell/talk-follow.ts): the page holds the reader's place itself, and what came in above waits for the view to rest. */
+.orders-scrollwrap > .orders-scroll { overflow-anchor: none; }
+.orders-scrollwrap > .orders-scroll > .orders-col { margin-top: var(--tk-owed, 0); }
 .orders-col { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; }
 .orders-jump {
   position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px;
@@ -3296,7 +3300,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 
 /* The composer: the picture on top, the words, a footer row inside the box (attach and quiet pills, Send). */
 .orders-compose { flex: none; position: relative; width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; padding: 0 24px max(14px, var(--safe-bottom)); }
-.orders-composer { padding: 10px 10px 8px 12px; container: orders-box / inline-size; }
+.orders-composer { padding: 10px 10px 8px 12px; }
 .orders-compose.hero .orders-composer textarea { min-height: calc(2 * 1.55em + 4px); }
 .orders-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .orders-composer :is(.chat-send, .chat-attach) { width: 32px; height: 32px; align-self: auto; }
@@ -3370,13 +3374,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-queued-now { flex: none; border: 0; background: none; padding: 2px 6px; font: inherit; font-size: 12px; font-weight: 600; color: var(--link); cursor: pointer; border-radius: 6px; }
 .orders-queued-now:hover { background: color-mix(in srgb, var(--link) 10%, transparent); }
 /* A narrow box: the pills keep their icons, the names go to their titles. */
-@container orders-box (max-width: 520px) {
+:where(.orders-composer[data-box~="520"]) {
   .orders-pill .orders-pill-text, .orders-pill-chev { display: none; }
   .orders-pill-to .orders-pill .orders-pill-text { display: inline; max-width: 84px; }
   .orders-queue-btn span { display: none; }
   /* The menus span the box instead of hanging off a pill. */
   .orders-pillwrap { position: static; }
-  .orders-composer .orders-menu, .orders-pill-perm .orders-menu, .orders-pill-effort .orders-menu { left: 6px; right: 6px; width: auto; }
+  &.orders-composer .orders-menu, .orders-pill-perm .orders-menu, .orders-pill-effort .orders-menu { left: 6px; right: 6px; width: auto; }
 }
 .orders-composer-line { flex-direction: row; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 999px; }
 .orders-composer-line input { flex: 1; }
@@ -3639,7 +3643,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .chg-racer { padding: 3px 10px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .chg-racer.on { border-color: var(--link); color: var(--link); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .orders-race-compare-toggle .chg-files-chev { transition: none; } }
-@container orders (max-width: 760px) {
+:where(.tasks.orders[data-box~="760"]) {
   .orders-sheet-scrim.chg-scrim { padding: 0; }
   .chg { border-radius: 0; border: 0; }
   .chg-head { flex-wrap: wrap; padding-left: 12px; }
@@ -3678,7 +3682,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   color: var(--tone-warning); border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent); background: color-mix(in srgb, var(--warning) 10%, transparent);
 }
 /* A phone: one pane at a time, with Back. */
-@container orders (max-width: 639.98px) {
+:where(.tasks.orders[data-box~="639.98"]) {
   .orders-body:not(.pane-list) .orders-side, .orders-body:not(.pane-main) .orders-main { display: none; }
   .orders-side { flex: 1; border-right: 0; }
   .orders-body.has-rail.rail-over.pane-rail .orders-rail { position: static; flex: 1; width: auto; border-left: 0; box-shadow: none; animation: none; }
@@ -3786,13 +3790,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    agent. Three regions in a row: the sessions on the left (`.develop-side`), the conversation
    with its message box in the centre (`.develop-main`), the session's panels on the right
    (`.develop-panels`). Narrower than 1100 px the panels lie over the centre; on a phone the
-   sidebar is a drawer and the panels a sheet from the bottom. Container queries on the window
-   (`develop`). Sections: layout, sidebar, picker and new session, conversation, composer, panels,
+   sidebar is a drawer and the panels a sheet from the bottom. The window says how narrow it is
+   (`data-narrow`, narrow.ts). Sections: layout, sidebar, picker and new session, conversation, composer, panels,
    phone. Colour is for state only, with the status glyphs Orders draws (`.orders-glyph`).
    ========================================================================================== */
 
 /* ---------- Develop: layout ---------- */
-.win.develop { display: flex; flex-direction: column; overflow: hidden; background: var(--panel); container: develop / inline-size; }
+.win.develop { display: flex; flex-direction: column; overflow: hidden; background: var(--panel); }
 .page-mode .overlay > .win.develop > :not(.win-x) { width: 100%; }
 .develop-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .develop-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--solid); }
@@ -4018,7 +4022,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @media (hover: none) { .develop-actions { opacity: 1; } }
 .develop-forked { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; color: var(--muted); background: color-mix(in srgb, var(--link) 8%, transparent); }
 .develop-live-text { min-width: 0; overflow-wrap: anywhere; }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-todobar, .develop-waiting { width: calc(100% - 20px); }
   .develop-tool-body { margin-left: 4px; }
   .develop-work { padding-left: 6px; }
@@ -4064,7 +4068,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-rw-point span { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 .develop-rw-point small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; }
 .develop-rw-picked { margin: 0 0 8px; font-size: 13px; }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-rw-strip, .develop-rw-done { width: calc(100% - 20px); }
 }
 /* ---------- Develop: composer ---------- */
@@ -4134,8 +4138,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-ring-compact { margin-top: 10px; width: 100%; }
 .develop-draft-lost { display: flex; align-items: center; gap: 6px; color: var(--tone-warning); }
 .develop-draft-lost button { display: inline-flex; padding: 2px; border: 0; background: none; color: inherit; cursor: pointer; }
-@container orders-box (max-width: 520px) { .develop-ring-num { display: none; } }
-@container develop (max-width: 700px) {
+:where(.orders-composer[data-box~="520"]) { .develop-ring-num { display: none; } }
+:where([data-narrow~="700"]) {
   /* On a phone the menus are sheets over the box, which sits above the keyboard. */
   .develop-picker { left: -4px; right: -4px; max-height: min(46vh / var(--sh-zoom), 340px); border-radius: 14px; }
   .develop-cmd code { min-width: 0; max-width: 45%; }
@@ -4276,7 +4280,7 @@ label.dp-check-name { cursor: pointer; }
 .dp-check-run:hover { text-decoration: underline; }
 .dp-pr .chg-note { padding: 8px 0; border: 0; }
 @media (prefers-reduced-motion: reduce) { .dp-icon.spinning svg { animation: none; } .dp-chev, .dp-files .chg-files-chev { transition: none; } }
-@container develop (max-width: 1100px) { .dp-resize { display: none; } }
+:where([data-narrow~="1100"]) { .dp-resize { display: none; } }
 /* ---------- Develop: preview (docs/develop.md#preview; develop/panels/Preview.tsx) ----------
    The bar, the tools, then the stage that holds the frame; a frame wider than the stage is scaled
    down from its top-left corner (the size switch's 375 and 768 in a narrow panel or a phone sheet). */
@@ -4312,7 +4316,7 @@ label.dp-check-name { cursor: pointer; }
 .develop-pick-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 4px 0 10px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); font-size: 12px; }
 .develop-pick-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .develop-pick-chips { margin-bottom: 6px; }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .dp-pv-app { display: none; }
   .dp-pv-stage { min-height: 200px; }
   .dp-pv-address { font-size: 16px; }
@@ -4359,7 +4363,7 @@ label.dp-check-name { cursor: pointer; }
 .dp-pv-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; user-select: none; pointer-events: none; }
 /* With the panels open the window's close stands over them, so the centre's head needs no room for it. */
 .develop-body.has-panels .develop-head { padding-right: 16px; }
-@container develop (max-width: 1100px) {
+:where([data-narrow~="1100"]) {
   .develop-body.has-panels .develop-panels { background: var(--solid); position: absolute; z-index: 4; top: 0; right: 0; bottom: 0; width: min(360px, 90%); box-shadow: var(--shadow); }
   .develop-body.has-panels .develop-head { padding-right: 52px; }
   .develop-panels-x { display: inline-flex; margin-left: auto; }
@@ -4367,7 +4371,7 @@ label.dp-check-name { cursor: pointer; }
 }
 
 /* ---------- Develop: phone ---------- */
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-drawer-btn { display: inline-flex; margin-left: -6px; }
   .develop-head { padding-left: 12px; }
   .develop-side { position: absolute; z-index: 5; top: 0; bottom: 0; left: 0; width: min(300px, 86%); background: var(--solid); transform: translateX(-100%); visibility: hidden; transition: transform 0.2s var(--ease-out), visibility 0s 0.2s; box-shadow: var(--shadow); }
@@ -4539,13 +4543,13 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .dp-split { margin-left: 6px; }
 /* The panels expanded over the conversation, on a wide page */
 .develop-panels-wide { display: none; }
-@container develop (min-width: 1101px) {
+:where([data-narrow]:not([data-narrow~="1100"])) {
   .develop-panels-wide { display: inline-flex; margin-left: auto; }
   .develop-body.panels-wide .develop-main { display: none; }
   .develop-body.panels-wide .develop-panels { flex: 1 1 auto; max-width: none; }
   .develop-body.panels-wide .dp-resize { display: none; }
 }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-head-title { flex-direction: column; align-items: flex-start; gap: 0; }
   .develop-head-tab { height: auto; padding: 0; background: none; }
   .develop-head-tab .orders-glyph { display: none; }
@@ -4587,11 +4591,11 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .develop-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .develop-pane > .dp-term, .develop-pane > .dp-preview { flex: 1; min-height: 0; height: auto; }
 .develop-pane > .dp-pad { overflow: auto; }
-@container develop (min-width: 701px) {
+:where([data-narrow]:not([data-narrow~="700"])) {
   /* The heading stays for a reader; the strip's first tab shows the title. */
   .develop-head-title .develop-head-tab { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-head { flex-wrap: wrap; row-gap: 4px; }
   .develop-ct { order: 10; flex: 1 0 100%; }
   .develop-ct-split, .develop-split-resize { display: none; }
@@ -4603,7 +4607,7 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
   .develop-panes.split.focus-right > .develop-pane[data-at="left"], .develop-panes.split.focus-left > .develop-pane[data-at="right"] { display: none; }
   .develop-panes.split > .develop-pane[data-at] { flex: 1 1 0; }
 }
-@container develop (min-width: 701px) {
+:where([data-narrow]:not([data-narrow~="700"])) {
   .develop-body { background: var(--panel); }
   .develop-side { position: relative; flex-basis: var(--develop-side-w, 280px); border-right: 0; }
   .develop-body.side-hidden .develop-side { display: none; }
@@ -4615,10 +4619,10 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
   .develop-panels { border-left: 0; }
   .develop-head.no-session { border-bottom-color: transparent; }
 }
-@container develop (max-width: 1100px) {
+:where([data-narrow~="1100"]) {
   .develop-body.has-panels .develop-panels { border-radius: 12px 0 0 12px; }
 }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-statusbar, .ds-resize, .develop-side-hide { display: none; }
   .develop-compose { padding-bottom: max(10px, var(--safe-bottom)); }
 }
@@ -4650,7 +4654,7 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .dcli-mark-line { flex: 1; height: 1px; background: var(--hairline); }
 .dcli-mark-text { flex: none; max-width: 80%; text-align: center; }
 .dcli-mark-usage { color: var(--muted); }
-@container develop (max-width: 700px) {
+:where([data-narrow~="700"]) {
   .develop-main.cli-mode .develop-scroll { display: block; }
   .dcli-pane { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: min(78%, 640px); border-radius: 14px 14px 0 0; overflow: hidden; box-shadow: var(--shadow); border-top: 1px solid var(--hairline); }
   .develop-main.cli-mode .dcli-bar { position: relative; z-index: 4; margin: 0; border-radius: 0; border-width: 1px 0 0; padding-bottom: max(10px, var(--safe-bottom)); }

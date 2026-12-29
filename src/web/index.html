@@ -13,6 +13,26 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="space">
+<!-- What the page shows first, asked for while its script is on the way: early.ts hands each answer to
+     what asks for it. Not for the old panel (front.ts says where that is), which asks for other things. -->
+<script id="early">
+(function () {
+  try {
+    if (location.pathname === "/classic" || (location.pathname !== "/next" && (document.documentElement.dataset.panelHost === "desktop" || /\bAISpaceMobile\//.test(navigator.userAgent)))) return;
+    var early = (window.__early = {});
+    var ask = function (path) {
+      var ctrl = new AbortController(), answer = fetch(path, { signal: ctrl.signal, cache: "no-store" });
+      answer.catch(function () {});
+      early[path] = { at: Date.now(), answer: answer, leave: function () { ctrl.abort(); } };
+    };
+    ask("/api/auth/session");
+    ask("/api/interface");
+    ask("/api/conversations");
+    var talk = /^#\/talk\/([^/?]+)/.exec(location.hash);
+    if (talk) ask("/api/conversations/" + encodeURIComponent(decodeURIComponent(talk[1])) + "/transcript?turns=20");
+  } catch (e) {}
+})();
+</script>
 <link rel="stylesheet" href="./styles.css">
 <!-- Paint the saved appearance before the bundle runs (no flash): theme.ts stores the resolved
      variables of both schemes under panel-appearance-boot; with nothing stored the script paints

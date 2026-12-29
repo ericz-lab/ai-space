@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
+import { fetchEarly } from "./early.ts";
+import { gate, gated } from "./gate.ts";
 import { LOCALE, useLang } from "./i18n.ts";
 import { Dialog } from "./Window.tsx";
 
@@ -11,34 +13,20 @@ import { Dialog } from "./Window.tsx";
 
 export type AuthState = { mode: "external" | "builtin"; initialized?: boolean; signedIn?: boolean };
 
-export const SIGNED_OUT = "space:signed-out";
-
 /** Fetches the session state; a failure counts as external, so the panel never locks itself out over a network error. */
 export async function loadAuth(): Promise<AuthState> {
   try {
-    const r = await fetch("/api/auth/session", { cache: "no-store" });
+    const r = await fetchEarly("/api/auth/session", { cache: "no-store" });
     return r.ok ? ((await r.json()) as AuthState) : { mode: "external" };
   } catch {
     return { mode: "external" };
   }
 }
 
-/**
- * Any same-origin API call answered with "sign-in required" announces it, so the sign-in
- * card can open over the page without losing what is on it.
- */
+/** From here on the page's requests tell when its sign-in is over, so the card can open over the page without losing what is on it. */
 export function watchSignOut(): void {
-  const original = window.fetch.bind(window);
-  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const r = await original(input, init);
-    if (r.status === 401 && r.headers.get("content-type")?.includes("application/json")) {
-      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
-      if (url.origin === location.origin && url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/auth/")) {
-        void r.clone().json().then((b: { auth?: string }) => b?.auth && window.dispatchEvent(new Event(SIGNED_OUT)), () => {});
-      }
-    }
-    return r;
-  }) as typeof fetch;
+  window.fetch = Object.assign(gated(window.fetch.bind(window)), { preconnect: window.fetch.preconnect });
+  document.addEventListener("visibilitychange", () => document.hidden || gate.shown());
 }
 
 /** `?next=` only when it is a path on this origin, never another site. */

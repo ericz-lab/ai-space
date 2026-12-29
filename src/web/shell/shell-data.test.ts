@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { decodeValue } from "../../space/decode.ts";
-import { conversationList, dashboardList, dashboardMade } from "./shell-data.ts";
+import { conversationList, conversationsWatch, dashboardList, dashboardMade } from "./shell-data.ts";
 import { talk } from "./test-lists.ts";
 
 test("one row this shell cannot read does not empty the rail", () => {
@@ -19,4 +19,10 @@ test("dashboards come with the rail's refs, and a new one from its answer", () =
   const today = { id: "today", title: "Today", items: [{ id: "i1", ref: "app:todo", w: 2, h: 1 }], createdAt: 1, updatedAt: 2 };
   expect(decodeValue({ ok: true, dashboards: [today, { id: "bad" }], rail: ["app:todo", 7] }, dashboardList, "test")).toEqual({ dashboards: [today], rail: ["app:todo"] });
   expect(decodeValue({ ok: true, dashboard: today }, dashboardMade, "test")).toEqual(today);
+});
+
+test("the stream names each conversation the page shows, a peer's too", () => {
+  expect(conversationsWatch([])).toBe("/api/conversations/watch");
+  const url = new URL(conversationsWatch(["a", "david/notes.helper&x"]), "http://x");
+  expect(url.searchParams.getAll("open")).toEqual(["a", "david/notes.helper&x"]);
 });

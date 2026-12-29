@@ -55,7 +55,7 @@ struct DesktopPage: View {
     static func leaveInBackground(_ store: DesktopStore) {
         let task = BackgroundTask()
         task.id = UIApplication.shared.beginBackgroundTask(withName: "desktop-leave") { task.end() }
-        store.leave()
+        store.leave(away: true)
         // The `bye`, then the route that ends the session half a second later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { task.end() }
     }
@@ -87,6 +87,15 @@ private struct DesktopHome: View {
         let machines = store.machines
         List {
             Group {
+                if let last = store.last {
+                    Section {
+                        Button { Task { await store.connect(last) } } label: {
+                            Label { Text("Reconnect to \(last)") } icon: { Image(systemName: "arrow.clockwise") }.font(.headline)
+                        }
+                    } footer: {
+                        Text("The session ended when you left the app.")
+                    }
+                }
                 if store.error != nil || !store.loaded {
                     Section { HubNotice(store: store) }
                 }
@@ -322,14 +331,17 @@ private struct DesktopSessionView: View {
             Color.black.ignoresSafeArea()
             DesktopStage(store: store, decoder: decoder, prefs: prefs, hostPlatform: view?.status?.platform)
                 .ignoresSafeArea(.container)
-                .opacity(store.info?.drawn == true || store.reconnecting ? 1 : 0)
+                // An old picture is not to pass for the screen as it is.
+                .opacity(store.reconnecting || store.info?.stale == true ? 0.45 : store.info?.drawn == true ? 1 : 0)
             overlay(view)
         }
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
                 DesktopToolbar(store: store, name: name, view: view, prefs: prefs)
                 if store.reconnecting {
-                    chip(Text("Reconnecting…"), symbol: "arrow.triangle.2.circlepath")
+                    chip(Text("Connection lost. Reconnecting…"), symbol: "arrow.triangle.2.circlepath")
+                } else if store.info?.stale == true {
+                    chip(Text("\(name) does not answer. This picture is not live."), symbol: "wifi.exclamationmark")
                 }
                 if let toast = store.toast {
                     chip(Text(verbatim: toast), symbol: "info.circle")
@@ -355,7 +367,8 @@ private struct DesktopSessionView: View {
             }
         }
         .sheet(isPresented: $store.showingWindows) { DesktopWindowsSheet(store: store, status: view?.status) }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        // Kept awake for a live screen, not for one that may never come back.
+        .onChange(of: store.info?.state == .open, initial: true) { _, open in UIApplication.shared.isIdleTimerDisabled = open }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 
@@ -453,7 +466,7 @@ private struct DesktopToolbar: View {
 
     private var dot: Color {
         switch store.info?.state {
-        case .open?: return store.info?.drawn == true ? Theme.success : Theme.warning
+        case .open?: return store.info?.drawn == true && store.info?.stale == false ? Theme.success : Theme.warning
         case .connecting?: return Theme.warning
         default: return .secondary
         }

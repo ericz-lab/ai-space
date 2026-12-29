@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { type Scripted, scripted } from "./testing-net.ts";
 import { openWhileVisible, watchWhileVisible } from "./watch-stream.ts";
 
 const page = (hidden = false) => Object.assign(new EventTarget(), { hidden });
@@ -59,53 +60,54 @@ test("a page that starts hidden opens nothing until shown; cleanup while hidden 
   expect([c.opened, c.closed]).toEqual([1, 1]);
 });
 
-class FakeSource {
-  static all: FakeSource[] = [];
-  closed = false;
-  onopen: ((e: Event) => unknown) | null = null;
-  onmessage: ((e: MessageEvent) => unknown) | null = null;
-  onerror: ((e: Event) => unknown) | null = null;
-  constructor(readonly url: string) {
-    FakeSource.all.push(this);
-  }
-  close() {
-    this.closed = true;
-  }
-  connect() {
-    this.onopen?.(new Event("open"));
-  }
-  send(data: string) {
-    this.onmessage?.(new MessageEvent("message", { data }));
-  }
-}
+describe("a watch stream", () => {
+  let net: Scripted;
+  beforeEach(() => void (net = scripted()));
+  afterEach(() => net.restore());
 
-test("news parsed; a reopen after hiding asks for a resync covering the gap, the first connect does not", async () => {
-  FakeSource.all = [];
-  const doc = page();
-  let t = 1_000_000;
-  const news: unknown[] = [];
-  const resyncs: number[] = [];
-  const stop = watchWhileVisible("/api/agents/watch", { news: (n) => news.push(n), resync: (s) => resyncs.push(s) }, { graceMs: 5, doc: doc as unknown as Document, source: (u) => new FakeSource(u), now: () => t });
-  const first = FakeSource.all[0]!;
-  first.connect();
-  first.send('{"type":"run"}');
-  first.send("not json");
-  expect(news).toEqual([{ type: "run" }]);
-  expect(resyncs).toEqual([]);
-  flip(doc, true);
-  await Bun.sleep(20);
-  expect(first.closed).toBe(true);
-  t += 42_300; // hidden for 42.3 s
-  flip(doc, false);
-  const second = FakeSource.all[1]!;
-  expect(second.url).toBe("/api/agents/watch");
-  second.connect();
-  expect(resyncs).toEqual([43]);
-  // The network drops and EventSource comes back by itself: a resync for that gap too.
-  second.onerror?.(new Event("error"));
-  t += 3_000;
-  second.connect();
-  expect(resyncs).toEqual([43, 3]);
-  stop();
-  expect(second.closed).toBe(true);
+  const watch = () => {
+    const w = { news: [] as unknown[], resyncs: [] as number[], stop: () => {} };
+    w.stop = watchWhileVisible("/api/agents/watch", { news: (n) => w.news.push(n), resync: (s) => w.resyncs.push(s) });
+    return w;
+  };
+
+  test("news parsed; a reopen after hiding asks for a resync covering the gap, the first connect does not", async () => {
+    const w = watch();
+    net.last().open(": watching\n\n").say('data: {"type":"run"}\n\ndata: not json\n\n');
+    await net.pass(0);
+    expect(w.news).toEqual([{ type: "run" }]);
+    expect(w.resyncs).toEqual([]);
+    await net.hide(true);
+    await net.pass(6_000);
+    expect(net.last().gone).toBe(true);
+    await net.sleep(36_300);
+    await net.hide(false);
+    expect(net.asked).toHaveLength(2);
+    expect(net.last().url).toBe("/api/agents/watch");
+    net.last().open();
+    await net.pass(0);
+    expect(w.resyncs).toEqual([43]);
+    // The Server restarts: the next one is had without the page being hidden, with a resync for that gap too.
+    net.last().end();
+    await net.pass(500);
+    net.last().open();
+    await net.pass(0);
+    expect(w.resyncs).toEqual([43, 1]);
+    w.stop();
+    await net.pass(0);
+    expect(net.last().gone).toBe(true);
+  });
+
+  test("one that fell silent is reopened, and the gap counts from its last beat", async () => {
+    const w = watch();
+    net.last().open();
+    await net.pass(20_000);
+    net.last().say(": keepalive\n\n");
+    await net.pass(45_000);
+    expect(net.asked).toHaveLength(2);
+    net.last().open();
+    await net.pass(0);
+    expect(w.resyncs).toEqual([45]);
+    w.stop();
+  });
 });

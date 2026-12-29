@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import { Glyph } from "../Glyph.tsx";
 import { FullMark, isEnded } from "../ChatWork.tsx";
@@ -19,6 +19,7 @@ import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupVie
 import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { IconButton, Window } from "../Window.tsx";
+import { tellBox } from "../narrow.ts";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "../run-follow.ts";
 import { stored } from "../storage.ts";
 
@@ -34,7 +35,7 @@ import { stored } from "../storage.ts";
 // - Right (OrdersRail.tsx): the open topic's agents, orders and facts, as folding cards.
 // - Settings (below) replace the centre and the rail: the sorting look-back, where "needs you" goes, the team.
 // Three columns on a wide window, the rail over the centre on a narrower one, one pane at a time on a
-// phone (container queries on the window). The list refreshes every 5 s while open; a deep link
+// phone (`data-box`, narrow.ts). The list refreshes every 5 s while open; a deep link
 // `#order=<id>` opens that order's topic (or its delegation that waits) on what waits for the person.
 // Keys: Ctrl/⌘+K search, Alt+N new order, Alt+A the next topic that needs you, Alt+↑/↓ the topic
 // before or after, Alt+1/2/3 the views, `/` the box, `?` the keys; none while an IME composes.
@@ -47,7 +48,7 @@ type TeamView = { members: Member[]; options: ModelChoice[]; permissions: Permis
 
 const PERM_KEY: Record<Permission, "orders.permAsk" | "orders.permEdit" | "orders.permFull"> = { ask: "orders.permAsk", edit: "orders.permEdit", full: "orders.permFull" };
 
-/** The window's widths, as the container queries in styles.css draw them: one pane, list and centre with the rail over it, three columns. */
+/** The window's widths, as styles.css draws them (`data-box`): one pane, list and centre with the rail over it, three columns. */
 type Size = "phone" | "mid" | "wide";
 const sizeOf = (width: number): Size => (width >= 1000 ? "wide" : width >= 640 ? "mid" : "phone");
 
@@ -56,14 +57,14 @@ export type Pane = "list" | "main" | "rail";
 
 /**
  * The window's frame: the left column, the centre and, for an open topic, the rail. Which of them
- * show at a width is the stylesheet's (container queries on the window); `pane` is the one a
+ * show at a width is the stylesheet's (`data-box`, narrow.ts); `pane` is the one a
  * phone-width window shows, `railHidden` and `railOver` the rail's switch as a column and as an overlay.
  */
 export function OrdersLayout({ pane, railHidden, railOver, side, main, rail, overlay }: { pane: Pane; railHidden: boolean; railOver: boolean; side: ReactNode; main: ReactNode; rail: ReactNode; overlay?: ReactNode }) {
   const { t } = useLang();
   return (
     <div className={`orders-body pane-${pane}${rail ? " has-rail" : ""}${railHidden ? " rail-hidden" : ""}${railOver ? " rail-over" : ""}`}>
-      <nav className="orders-side" aria-label={t("orders.title")}>{side}</nav>
+      <nav className="orders-side" ref={tellBox} aria-label={t("orders.title")}>{side}</nav>
       <section className="orders-main">{main}</section>
       {rail && <aside className="orders-rail" aria-label={t("orders.info")}>{rail}</aside>}
       {overlay}
@@ -278,6 +279,7 @@ export default function Orders({ open, onClose, focus, onKeep }: { open: boolean
   const models: ModelsView | null = team && list ? { options: team.options, director: list.director ?? { model: null, runtime: null } } : null;
   const members = team?.members ?? [];
 
+  useLayoutEffect(() => tellBox(win.current), [open]);
   // The window's width class, for what Escape, the rail's switch and the first choice do.
   useEffect(() => {
     const el = win.current;

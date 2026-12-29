@@ -3,7 +3,7 @@ import { NO_RUNTIME } from "../agents/turn.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
 import { SPACE_APP } from "../space-app.ts";
-import { pendingOf } from "../notify/reply.ts";
+import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
 import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
 import type { Usage } from "../runtimes/types.ts";
 import { type DevelopHooks, type RunsPort, type TurnDir, sessionState, titleFrom } from "./service.ts";
@@ -57,7 +57,7 @@ export type StatusSummary = { needsYou: number; working: number; failed: number;
 /** A limit window as the sidebar's meter shows it; `rest` is the model service's rest of the runtime. */
 export type LimitView = { runtime: string; window: string; status: LimitReport["status"]; utilization: number | null; resetsAt: string | null; at: string; kind?: string };
 
-export type DevelopNotification = { level: "warn" | "success"; title: string; text: string; url: string; key: string; session: number };
+export type DevelopNotification = TurnWords & { url: string; key: string; session: number };
 
 export type DevelopStatusOptions = {
   store: DevelopStore;
@@ -74,6 +74,8 @@ export type DevelopStatusOptions = {
   notify?: (n: DevelopNotification) => Promise<void>;
   /** A short title for a first message from a basic-tier model; undefined when it could not (refused, failed, timed out). */
   title?: (message: string) => Promise<string | undefined>;
+  /** Whether the session is open in the shell, as a conversation (conversations/open.ts). */
+  shown?: (session: number) => boolean;
   /** The panel's address for the notification's link (`https://panel.example`); "" for a relative link. */
   panelBase?: string;
   now?: () => number;
@@ -86,8 +88,6 @@ const LIMITS_KEY = "limits";
 const NOTIFY_KEY = "notify";
 /** A window heard of longer ago than this, with no reset time, is forgotten. */
 const LIMIT_KEPT_MS = 24 * 3600_000;
-
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** The cost of a turn: the runtime's own figure for it, else its tokens at the model's list price, else unknown. */
 export function turnCost(report: Pick<TurnReport, "usage"> & { costUsd?: number }, model: string | undefined, price: Price | undefined): number | undefined {
@@ -251,7 +251,7 @@ export class DevelopStatus implements DevelopHooks {
 
   private isOpen(id: number): boolean {
     for (const v of this.open.values()) if (v === id) return true;
-    return false;
+    return this.opts.shown?.(id) ?? false;
   }
 
   /** Follow a running run's events: an approval asked or answered changes the session's status. */
@@ -370,16 +370,12 @@ export class DevelopStatus implements DevelopHooks {
 
   private notifyNeeds(id: number, title: string, runId: string): void {
     if (this.notifySetting() === "off" || this.isOpen(id)) return;
-    const asked = this.opts.runs.openRequests(runId).map((l) => pendingOf(runId, l)).find(Boolean);
-    const what = asked ? (asked.questions?.length ? asked.title : `${asked.tool}: ${asked.title}`) : "";
-    this.send({ level: "warn", title: `Waiting for you: ${title || `Develop session #${id}`}`, text: clip(what.replace(/\s+/g, " ").trim() || "The Developer asks you something.", 300), url: this.url(id), key: `develop:${id}:needs`, session: id });
+    this.send({ ...needsWords(title || `Develop session #${id}`, this.opts.runs.openRequests(runId), "The Developer asks you something."), url: this.url(id), key: `develop:${id}:needs`, session: id });
   }
 
   private notifyEnded(id: number, title: string, run: RunInfo, limit: SessionNotice | null): void {
     if (this.notifySetting() !== "all" || this.isOpen(id)) return;
-    const name = title || `Develop session #${id}`;
-    if (run.status === "done") this.send({ level: "success", title: `Done: ${name}`, text: "The Developer's turn ended.", url: this.url(id), key: `develop:${id}:end`, session: id });
-    else this.send({ level: "warn", title: `${limit ? "Stopped by a limit" : "Failed"}: ${name}`, text: clip(run.error ?? run.status, 300), url: this.url(id), key: `develop:${id}:end`, session: id });
+    this.send({ ...endWords(title || `Develop session #${id}`, run, "The Developer's turn ended.", limit !== null), url: this.url(id), key: `develop:${id}:end`, session: id });
   }
 
   /** The first turn ended: a model's title, unless the person named the session meanwhile; the first line stays when it cannot. */

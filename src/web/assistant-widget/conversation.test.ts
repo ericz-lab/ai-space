@@ -41,7 +41,7 @@ test("a turn: POST chat on the machine's base, the stream to steps, the session 
   const c = new Conversation("/_space/assistant?machine=", () => "claude/basic", (k) => k);
   await c.send({ message: "hello", context: { summary: "S" } });
   expect(bodies[0]!.url).toBe("/_space/assistant/chat?machine=");
-  expect(bodies[0]!.body).toEqual({ message: "hello", context: { summary: "S" }, model: "claude/basic", interactive: true });
+  expect(bodies[0]!.body).toEqual({ requestId: expect.any(String), message: "hello", context: { summary: "S" }, model: "claude/basic", interactive: true });
   expect(c.state.sid).toBe("s1");
   expect(c.state.anchor).toEqual({ summary: "S" });
   const ai = c.state.msgs[1]!;
@@ -52,7 +52,7 @@ test("a turn: POST chat on the machine's base, the stream to steps, the session 
   }
   expect(c.state.msgs[0]).toMatchObject({ role: "user", carried: ["context"] });
   await c.send({ message: "again" });
-  expect(bodies[1]!.body).toEqual({ message: "again", sessionId: "s1", model: "claude/basic", interactive: true });
+  expect(bodies[1]!.body).toEqual({ requestId: expect.any(String), message: "again", sessionId: "s1", model: "claude/basic", interactive: true });
 });
 
 test("a failed turn keeps the turn to retry", async () => {
@@ -87,7 +87,7 @@ test("a message steered into the running turn shows in that reply only, not as a
   const first = c.send({ message: "wait" });
   while (!c.state.sid) await Bun.sleep(5);
   await c.send({ message: "keep going" });
-  expect(steered).toEqual([{ message: "keep going" }]);
+  expect(steered).toEqual([{ requestId: expect.any(String), message: "keep going" }]);
   expect(c.state.msgs.map((m) => m.role)).toEqual(["user", "ai"]);
   expect(c.state.msgs[1]).toMatchObject({ role: "ai", pending: ["keep going"] });
   release();
@@ -188,4 +188,20 @@ test("a transcript that comes after a new conversation was started is left out",
   answer();
   await restoring;
   expect(c.state).toMatchObject({ sid: null, msgs: [], started: false });
+});
+
+test("a message nobody can tell the fate of: the reply says it may have arrived, and Retry is the same message", async () => {
+  const ids: unknown[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    ids.push(JSON.parse(String(init?.body)).requestId);
+    if (ids.length === 1) return Response.json({ ok: false, error: "no answer", code: "unsure" }, { status: 502 });
+    return new Response('id: 1\ndata: {"type":"done"}\n\n', { headers: { "x-run-id": "r1" } });
+  }) as unknown as typeof fetch;
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.send({ message: "x" });
+  expect(c.state.msgs[1]).toMatchObject({ failed: true, note: "⚠️ chat.mayHave" });
+  await c.retry(1);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]);
+  expect(c.state.msgs[1]).toMatchObject({ live: false });
 });

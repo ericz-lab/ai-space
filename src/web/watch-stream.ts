@@ -1,3 +1,6 @@
+import { Refused, keepStream } from "./live-stream.ts";
+import { SseParser } from "./run-follow.ts";
+
 /**
  * The chat's watch streams (`GET …/agents/watch`, docs/runtimes.md#background-work) held only while
  * the page is visible. Each open stream holds one connection for as long as it stays open, and a
@@ -42,43 +45,42 @@ export function openWhileVisible(open: () => () => void, graceMs = HIDDEN_GRACE_
   };
 }
 
-type Source = Pick<EventSource, "close"> & { onopen: ((e: Event) => unknown) | null; onmessage: ((e: MessageEvent) => unknown) | null; onerror: ((e: Event) => unknown) | null };
-
 /**
  * One watch stream while the page is visible. Its news goes to `news`. Each time a stream opens
- * after a gap (the page was hidden, or the network dropped it and EventSource came back), `resync`
- * gets the gap's length in seconds: the server replays the runs going now and every conversation's
- * job list on connect, but a run that started and ended within the gap is in neither.
+ * after a gap (the page was hidden, or the network dropped it), `resync` gets the seconds since the
+ * last one was heard: the Server replays the runs going now and every conversation's job list on
+ * connect, but a run that started and ended within the gap is in neither. One the Space refuses is
+ * asked for again when the page is next shown.
  */
 export function watchWhileVisible(
   url: string,
   on: { news: (news: unknown) => void; resync: (gapS: number) => void },
-  opts: { graceMs?: number; doc?: Document; source?: (url: string) => Source; now?: () => number } = {},
+  opts: { graceMs?: number; doc?: Document } = {},
 ): () => void {
-  const now = opts.now ?? Date.now;
-  const make = opts.source ?? ((u: string) => new EventSource(u));
-  let gapSince: number | null = null; // null: no gap known (the first connect)
+  let heardAt: number | null = null; // null: no stream has opened yet
   return openWhileVisible(
     () => {
-      const es = make(url);
-      es.onopen = () => {
-        if (gapSince !== null) on.resync(Math.ceil((now() - gapSince) / 1000));
-        gapSince = null;
-      };
-      es.onerror = () => {
-        gapSince ??= now();
-      };
-      es.onmessage = (e) => {
-        try {
-          on.news(JSON.parse(String(e.data)));
-        } catch {
-          /* a frame we do not know */
-        }
-      };
-      return () => {
-        es.close();
-        gapSince ??= now();
-      };
+      const ctrl = new AbortController();
+      const parser = new SseParser();
+      keepStream({
+        path: url,
+        signal: ctrl.signal,
+        open: (signal) => fetch(url, { signal, headers: { accept: "text/event-stream" } }),
+        onOpen: (r) => {
+          // An older Space answers a path it does not know with its page.
+          if (!r.headers.get("content-type")?.startsWith("text/event-stream")) throw new Refused("not a stream", r.status);
+          parser.reset();
+          const gap = heardAt === null ? null : Date.now() - heardAt;
+          heardAt = Date.now();
+          if (gap !== null) on.resync(Math.ceil(gap / 1000));
+        },
+        onText: (text) => {
+          heardAt = Date.now();
+          for (const news of parser.push(text)) on.news(news);
+          return undefined;
+        },
+      }).catch(() => {}); // refused, or let go
+      return () => ctrl.abort();
     },
     opts.graceMs,
     opts.doc,

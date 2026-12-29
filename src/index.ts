@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
-import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
+import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer, handlerOf } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
 import { answerText, spaceCall } from "./space/model/space-call.ts";
@@ -82,6 +82,7 @@ import { buildBarScript } from "./web/app-bar/build.ts";
 import { BAR_PATH, barResponse } from "./space/app-bar.ts";
 import { buildAssistantScript } from "./web/assistant-widget/build.ts";
 import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space/services/index.ts";
+import { buildPages } from "./web/bundle.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
@@ -110,6 +111,8 @@ import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
 import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
+import { ConversationNotices } from "./space/conversations/notices.ts";
+import { OpenConversations } from "./space/conversations/open.ts";
 import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
@@ -119,10 +122,11 @@ import { TalkService } from "./space/talks/service.ts";
 import { TalkStore } from "./space/talks/store.ts";
 import { TALK_SCRIPT } from "./space/talks/types.ts";
 import { buildTalkScript } from "./web/talk/build.ts";
+import { packReads } from "./space/compress.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
-import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
+import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
@@ -394,6 +398,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
   const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)), sourceOf: (runtime, model) => runSource({ runtimes, signedIn: (name) => runtimeHealth.get("", name)?.signedIn }, runtime, model) });
+  const sentMessages = new SentMessages(store.db);
   /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
   const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
     // A refused sign-in: what the probe said an hour ago may not hold.
@@ -427,7 +432,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   }, packageConnections.list().map(peerLabel));
   // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record, and the peers' lists; the service is made below, once Orders and Develop exist.
   const conversationStore = new ConversationStore(store.db);
-  const conversationPeers = new PeerConversations(peers, conversationStore);
+  const openConversations = new OpenConversations();
+  const conversationPeers = new PeerConversations(peers, conversationStore, { open: () => openConversations.all() });
   let conversations: ConversationService | undefined;
   // A connection whose other Space grants this one its panel scope is a peer here, under the connection's label.
   const connectionPeers = new ConnectionPeers({ hub: peers, catalogue: packageCatalogue, connections: packageConnections, reserved: (name) => Boolean(registry.get(name)) });
@@ -880,7 +886,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, sent: sentMessages, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1078,6 +1084,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
       return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: spaceModel(DEVELOP_TITLE_TAG), mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
+    shown: (session) => conversations !== undefined && openConversations.has(conversations.ofSession(session)),
     panelBase,
     turns: developTurnLog,
   });
@@ -1168,6 +1175,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   conversations = new ConversationService({
     store: conversationStore,
+    open: openConversations,
     origins: () => talkStore.origins(),
     runs: agentRuns,
     sessions,
@@ -1193,6 +1201,18 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     notify: async (n) => void (await notify.sendSpace(n)),
   });
   talks.resume();
+  // A conversation that waits for the person, or ended (docs/notify.md#conversations), by the Develop page's setting.
+  new ConversationNotices({
+    runs: agentRuns,
+    conversations,
+    open: openConversations,
+    delegationOf: (run) => delegationStore.ofRun(run),
+    onDelegation: (fn) => delegations.onChange(fn),
+    isTalk: (id) => talkStore.origins().has(id),
+    setting: () => developStatus.notifySetting(),
+    notify: async (n) => void (await notify.sendSpace(n)),
+    panelBase,
+  });
   // Once the start is over: a call for each, one after the other.
   setTimeout(() => conversations?.nameOlder(), 20_000).unref();
   orders.start();
@@ -1242,7 +1262,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return route(new Request(req, { headers }));
   };
   // The hub's forwarding to its peers' agents and apps (docs/peers.md), here because the assistant reaches its agent on a peer through it.
-  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
+  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, sent: sentMessages, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
   // The assistant on every app's own origin (docs/assistant.md#routes): bound to the manifest's agent and permission, through the router or the package gateway.
   const assistantChoiceSources = { choices: new AssistantChoices(store.db), name: config.name, local: (app: string, agent: string) => agents.localChoices(app, agent), peers };
   // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
@@ -1269,6 +1289,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
+  // A shell kept for a hub to come back to ends with the grant it was opened under (docs/terminal.md#peers), as its open sockets do.
+  packageConnections.onChange((id, change) => { if (change.kind === "reset" || (change.kind === "grants" && change.revokedScopes.includes("terminal"))) terminal.endOf(connectionCaller(id)); });
   // A Develop session's terminal starts in the session's directory, resolved here from its id (docs/terminal.md#working-directory).
   const terminalRoutes = createTerminalRoutes({ service: terminal, name: config.name, hub: peers, developCwd: async (id) => { try { const s = develop!.session(id); return (await develop!.view(s)).missing ? null : s.cwd; } catch { return null; } },
     // Chat or CLI: the session's runtime CLI instead of a shell, made ready by the Develop side
@@ -1290,7 +1312,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
-  const developRoutes = createDevelopRoutes({ service: develop, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+  const developRoutes = createDevelopRoutes({ service: develop, sent: sentMessages, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
     // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
     search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind });
 
@@ -1329,6 +1351,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageRoutes = createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage });
   const studioRoutes = createStudioRoutes({ ...studioDeps, token: config.apiToken });
   const catalogRoutes = createAppCatalogRoutes(appCatalog, config.apiToken);
+  // The page, packed for a slow network (docs/panel.md#compressed-answers). One that does not build is left to Bun's own import, whose page says why.
+  const web = dev ? undefined : await buildPages().catch((e: unknown) => {
+    console.error(`[web] the page could not be built and packed: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  });
   const { routes, policies } = composeRoutes(
     [
       ["app", createRoutes({
@@ -1522,7 +1549,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createConversationRoutes({ service: conversations, callerApp })],
+      ["owner", createConversationRoutes({
+        service: conversations,
+        callerApp,
+        reads: {
+          chat: handlerOf(agentRoutes, "/api/agents/:app/:agent/sessions/:sid", "GET"),
+          peer: handlerOf(peerRoutes, "/api/peers/:peer/agents/:app/:agent/sessions/:sid", "GET"),
+          develop: handlerOf(developRoutes, "/api/develop/sessions/:id/transcript", "GET"),
+        },
+      })],
       ["owner", developRoutes],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
@@ -1543,7 +1578,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The built-in model gateway: its own token check (ai-space's issued tokens) and loopback only (docs/model-gateway.md).
       ["self", createGatewayRoutes(modelGateway)],
       ["self", createPeerServeRoutes({ token: config.hubToken, ...peerServe, adopt: createAdoptHandler({ connections: packageConnections, links: packageLinks, env, envFile: ws.envFile, isPeer: (id) => peers.names().some((n) => peers.get(n)?.config.spaceId === id || peers.get(n)?.snapshot?.id === id), log: (l) => console.log(l) }) })],
-      ["public", createWebRoutes()],
+      ["public", createWebRoutes(web)],
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
@@ -1630,7 +1665,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
   // Each module types its own table; the merged one is a plain record, hence the cast.
   // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
-  const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
+  const served = guardHosts(guardBrowserWrites(gateRoutes(packReads(routes), policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
     rules: knownHosts,
     hasCredential: async (req) => {
       const t = bearer(req);

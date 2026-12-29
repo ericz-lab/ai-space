@@ -331,3 +331,12 @@
 .in-client :is(.sh-top, .sh-rail-head, .sh-head, .sh-pane-head, .tk-head, .bd-bar, .sh-tool :is(.win-head, .orders-side-head, .orders-main-head, .orders-rail-head, .develop-side-head, .develop-head)) :is(button, a, input, textarea, select, label, summary, [role="tab"], [role="slider"], [contenteditable]),
 .in-client :is(.sh-pane-edge, .sh-rail-edge, [role="menu"], [role="dialog"], [role="listbox"]),
 .in-client ~ * { -webkit-app-region: no-drag; }
+
+/* The connection's line lies over the page under its top line: nothing moves as it comes and goes, and it takes no press. */
+.sh:not(.phone) .sh-sheet { position: relative; }
+.sh-net { position: absolute; z-index: 5; top: calc(env(safe-area-inset-top) + var(--sh-top) + 8px); left: 0; right: 0; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+.sh-net > span { display: flex; align-items: center; gap: 8px; box-sizing: border-box; max-width: 100%; min-height: 32px; padding: 6px 14px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--solid); box-shadow: var(--shadow); color: var(--text); font-size: 13px; line-height: 18px; animation: fadeIn var(--dur-1) ease; }
+.sh-net button { position: relative; flex: none; margin: -2px -8px -2px 0; padding: 2px 10px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; pointer-events: auto; cursor: pointer; }
+.sh-net button::after { content: ""; position: absolute; inset: -11px -8px; }
+.sh-net i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
+@media (prefers-reduced-motion: reduce) { .sh-net > span { animation: none; } }

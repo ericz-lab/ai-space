@@ -44,7 +44,9 @@ final class CatalogueLoader: ObservableObject {
         }
     }
 
-    func refresh(afterCurrent: Bool = false) async {
+    /// `askingFirst`: one of the six requests goes ahead of the others, so a sign-in that ran out, or a Space
+    /// that is away, is found with it and the rest are not sent.
+    func refresh(afterCurrent: Bool = false, askingFirst: Bool = false) async {
         guard !isRefreshing else {
             if afterCurrent { refreshPending = true }
             return
@@ -60,12 +62,18 @@ final class CatalogueLoader: ObservableObject {
         }
         let outcome: Status
         do {
+            var known: Data?
+            if askingFirst {
+                do { known = try await fetch(SpaceCheck.path) } catch SpaceAPIError.http(let code, _) where !SpaceCheck.isAway(code) {}
+                guard session == self.session else { return }
+            }
+            let first = known
             async let apps = fetch("/api/apps")
             async let agents = fetch("/api/agents")
             async let widgets = fetch("/api/widgets")
             // A Space without peers, screens or a router still has a catalogue.
             async let peers = try? fetch("/api/peers")
-            async let layout = try? fetch(SpaceCheck.path)
+            async let layout = askingFirst ? first : try? fetch(SpaceCheck.path)
             async let router = try? fetch("/api/router")
             let payload = CataloguePayload(apps: try await apps, agents: try await agents, widgets: try await widgets,
                                            peers: await peers, layout: await layout, router: await router, fetchedAt: Date())
@@ -80,6 +88,8 @@ final class CatalogueLoader: ObservableObject {
             outcome = .ok
         } catch SpaceAPIError.authenticationRequired {
             outcome = .signInNeeded
+        } catch SpaceAPIError.http(let code, let message) where SpaceCheck.isAway(code) {
+            outcome = .unreachable("HTTP \(code) \(message)")
         } catch SpaceAPIError.http(let code, let message) {
             outcome = .incompatible("HTTP \(code) \(message)")
         } catch SpaceAPIError.invalidResponse {

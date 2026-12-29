@@ -25,7 +25,8 @@ import { APPROVAL_DECISIONS, APPROVAL_SCOPES, CHAT_COMMANDS, CHAT_EFFORTS, MODEL
 import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
-import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
+import { MODEL_RE, SESSION_ID_RE, forgottenRun, runResponse, watchResponse } from "./runtime.ts";
+import { SentMessages, requestIdIn } from "./sent.ts";
 import { GATEWAY_RUNTIME, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
@@ -42,7 +43,7 @@ import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import { type RunTokens, levelOfMode } from "./run-tokens.ts";
 import { turnOptions, warmChat } from "./turn.ts";
-import { bodyFields } from "../decode.ts";
+import { type Fields, bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
@@ -50,8 +51,9 @@ import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELE
 import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
+import { messagesPart } from "./window.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
-import { error, json, type Handler } from "../http.ts";
+import { error, json, type Handler, type RouteRequest } from "../http.ts";
 import { pathOf, withPath } from "../host-tools.ts";
 import { SPACE_ROOT } from "../paths.ts";
 
@@ -73,7 +75,8 @@ import { SPACE_ROOT } from "../paths.ts";
  *                                                 no run (docs/runtimes.md#a-process-before-the-turn); `project` in place of `develop` for a
  *                                                 Develop session not made yet; → { ok, warm }, false where nothing was started
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
- *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query)
+ *                                                 `requestId` (also of steer): the message is taken once, a repeat answered with its run (sent.ts)
+ *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query); `sent=<requestId>`: also `sent`, the run that has that message, or null
  *   GET  /api/agents/:app/:agent/runs/:id          one run
  *   GET  /api/agents/:app/:agent/runs/:id/events?after=<seq>   SSE: replay after `seq`, then live
  *   POST /api/agents/:app/:agent/runs/:id/stop     stop a running turn
@@ -153,6 +156,8 @@ export type AgentsApiOptions = {
   localViewer?: (req: Request, server: unknown) => boolean;
   /** Chat turns as background runs; default: a registry over an in-memory database. */
   runs?: RunRegistry;
+  /** The messages taken, by the id their sender gave them (sent.ts); default: in an in-memory database. */
+  sent?: SentMessages;
   /** SSE keepalive interval (tests). */
   heartbeatMs?: number;
   /**
@@ -335,6 +340,7 @@ export type SessionMessage = TranscriptMessage & { cards?: Card[]; attached?: At
 export function createAgents(opts: AgentsApiOptions): Agents {
   const { registry, layout, sessions } = opts;
   const runs = opts.runs ?? new RunRegistry(new Database(":memory:"));
+  const sent = opts.sent ?? new SentMessages(new Database(":memory:"));
   /** The `recent` and `limit` query of a run listing. */
   const listQuery = (req: Request) => {
     const q = new URL(req.url).searchParams;
@@ -450,6 +456,34 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         return e instanceof NotFound ? error(404, e.message) : error(400, (e as Error).message ?? String(e));
       }
     };
+
+  /**
+   * A route that takes a person's message (a turn, words for a running one): with a `requestId` in the body it is
+   * taken once (sent.ts), and a repeat is answered with the run that has it.
+   */
+  const takenOnce = (h: (req: RouteRequest, body: Fields) => Promise<Response>): Handler =>
+    wrap(async (req) => {
+      const body = await chatBody(req);
+      const id = requestIdIn(body);
+      if (id === undefined) return h(req, body);
+      const { requestId: _, ...asks } = body;
+      const run = req.params.id;
+      return sent.once(
+        { agent: `${req.params.app}/${req.params.agent}`, id, asks: [run ?? null, asks] },
+        () => h(req, body),
+        (res) => {
+          if (!res.ok) return null;
+          const runId = run ?? res.headers.get("x-run-id");
+          return runId ? { runId, conversation: res.headers.get("x-conversation-id") } : null;
+        },
+        ({ runId, conversation }) => {
+          if (run) return json({ ok: true });
+          const res = runResponse(runs, runId, 0, { heartbeatMs: opts.heartbeatMs }) ?? forgottenRun(runId);
+          if (conversation) res.headers.set("x-conversation-id", conversation);
+          return res;
+        },
+      );
+    });
 
   const withCatalogue = (prompt: string | undefined, app: string): string | undefined => {
     const section = opts.capabilities ? capabilitiesPrompt(opts.capabilities(), { self: app, operator: app === SPACE_APP }) : undefined;
@@ -731,10 +765,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     },
 
     "/api/agents/:app/:agent/chat": {
-      POST: wrap(async (req) => {
+      POST: takenOnce(async (req, body) => {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
-        const body = await chatBody(req);
-        if (!body) return error(400, "body must be JSON");
         let message = typeof body.message === "string" ? body.message.trim() : "";
         const images = parseChatImages(body.images);
         // One more item or a short selection the person attached to this message (agents/anchor.ts).
@@ -906,6 +938,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const spaceCommands = minted && permissionMode !== "plan" ? SPACE_COMMANDS : [];
         const delegates = children || (!!minted && agent.id === DIRECTOR_AGENT);
         const trigger = inProcess.trigger;
+        // A client that answers approvals is a person's; an app does it for itself, and another Space's delegate is told of there.
+        const unattended = !interactive || body.delegated === true || ((await opts.callerApp?.(req)) ?? null) !== null;
         // The app's source beside the installed copy the agent runs in: that directory of app-src/ and no other.
         const sourceDir = agent.source ? await realDir(agent.source.dir) : undefined;
         const source = sourceDir !== agent.cwd ? sourceDir : undefined;
@@ -931,6 +965,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach || aside ? { message } : {}),
             ...(aside ? { aside } : {}),
+            unattended,
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
             turn: { message: command ? message : [aside ? ASIDE_NOTE : "", anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, ...(command ? { command } : {}), ...(aside ? { aside } : {}), ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), ...base },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
@@ -958,7 +993,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         } finally {
           if (!aside) conversations?.expect(null);
         }
-        const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs, acknowledge: true })!;
+        const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs })!;
         const inConversation = aside ? undefined : conversations?.ofRun(run);
         if (inConversation) res.headers.set("x-conversation-id", inConversation);
         return res;
@@ -1016,7 +1051,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     },
 
     "/api/agents/:app/:agent/runs": {
-      GET: wrap((req) => json({ ok: true, runs: runs.list({ ...listQuery(req), agent: `${req.params.app}/${req.params.agent}` }) })),
+      GET: wrap(async (req) => {
+        const agent = `${req.params.app}/${req.params.agent}`;
+        const id = new URL(req.url).searchParams.get("sent");
+        return json({ ok: true, runs: runs.list({ ...listQuery(req), agent }), ...(id ? { sent: await sent.of(agent, id) } : {}) });
+      }),
     },
 
     "/api/agents/:app/:agent/runs/:id": {
@@ -1034,9 +1073,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/runs/:id/events": {
       GET: wrap((req) => {
         const run = runOf(req);
+        const q = new URL(req.url).searchParams;
+        const count = (raw: string | null) => (Number(raw) > 0 && Number.isFinite(Number(raw)) ? Number(raw) : undefined);
         // `after` from the query, else the browser's own reconnect header.
-        const after = Number(new URL(req.url).searchParams.get("after") ?? req.headers.get("last-event-id") ?? 0);
-        return runResponse(runs, run.id, Number.isFinite(after) && after > 0 ? after : 0, { heartbeatMs: opts.heartbeatMs }) ?? error(404, "unknown run");
+        return runResponse(runs, run.id, count(q.get("after") ?? req.headers.get("last-event-id")) ?? 0, { heartbeatMs: opts.heartbeatMs, tail: count(q.get("tail")), to: count(q.get("to")) }) ?? error(404, "unknown run");
       }),
     },
 
@@ -1049,10 +1089,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     },
 
     "/api/agents/:app/:agent/runs/:id/steer": {
-      POST: wrap(async (req) => {
+      POST: takenOnce(async (req, body) => {
         const run = runOf(req);
-        const body = await chatBody(req);
-        if (!body) return error(400, "body must be JSON");
         const message = typeof body.message === "string" ? body.message.trim() : "";
         const images = parseChatImages(body.images);
         const attach = parseAttach(body.attach);
@@ -1119,7 +1157,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "").catch((e: unknown) => { if (e instanceof NotFound) return null; throw e; });
         const restored = agent ? await sessionTranscript(agent, sid, isLocal(req, server)) : storedText(id, sid);
         if (!restored) return error(404, agent ? "transcript not found" : `unknown agent: ${id}`);
-        return json({ ok: true, ...restored });
+        return json({ ok: true, ...restored, ...messagesPart(req, restored.messages) });
       }),
     },
 

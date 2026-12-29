@@ -22,14 +22,19 @@ test("growth and a shorter end do not let go of the newest words", () => {
   expect(follows(true, at(100), at(200))).toBe(true);
 });
 
-test("a place the view just came through, told late with nobody at it, does not let go", () => {
-  // As the iPhone tells it: taken from 2442 to the end at 2525, then told to be at 2477.
-  const end = { top: 2525, height: 3164, view: 639 };
-  const late = { ...end, top: 2477 };
-  expect(follows(true, end, late, 2442)).toBe(true);
-  expect(follows(true, end, late)).toBe(false);
-  // Farther up than it came from: somebody's search or key.
-  expect(follows(true, end, { ...end, top: 2300 }, 2442)).toBe(false);
-  // Reading further up, nothing takes the reader along.
-  expect(follows(false, end, late, 2442)).toBe(false);
+test("only coming down to the end follows again: an end that came up to the reader does not", () => {
+  // The words under the reader were folded away: the view is at the end, moved up by it or not moved at all.
+  expect(follows(false, at(500), at(300, 700))).toBe(false);
+  expect(follows(false, at(500), at(500, 900))).toBe(false);
+  // The place as the browser rounds it is not a way down.
+  expect(follows(false, at(599.7), at(600))).toBe(false);
+  // Followed all along, it still is, however much went.
+  expect(follows(true, at(600), at(300, 700))).toBe(true);
+  // Pulled past the end, a phone's view springs back up to it.
+  expect(follows(true, at(640), at(600))).toBe(true);
+  // And goes on doing so when the end moved on meanwhile and the page went there.
+  expect(follows(true, at(650, 1050), at(645, 1050), true)).toBe(true);
+  expect(follows(true, at(650, 1050), at(645, 1050))).toBe(false);
+  // That takes nobody along who had let go.
+  expect(follows(false, at(650, 1050), at(645, 1050), true)).toBe(false);
 });

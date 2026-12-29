@@ -285,6 +285,8 @@ describe("peer side", () => {
     expect(r.body.name).toBe("peer-box");
     // The stable id (`/api/space`): a hub follows the peer by it through a rename.
     expect(r.body.id).toBe("peer-space-id");
+    // It keeps the ids of messages itself, so the hub need not (sent.ts).
+    expect(r.body.requestIds).toBe(true);
     expect(r.body.apps.map((a: Body) => a.name)).toEqual(["media"]);
     expect(r.body.agents.map((a: Body) => a.id)).toEqual(["media/helper", "space/assistant", "space/director", "space/engineer", "space/operator", "space/page-editor", "space/platform-engineer", "space/ui-fixer"]);
     // The CLIs on the peer go with the snapshot, whatever it offers other spaces.
@@ -393,6 +395,12 @@ describe("hub", () => {
     expect((await get(hub, "/api/peers/david/agents/media/helper/runs")).body.runs[0]).toMatchObject({ id: runId });
     expect((await get(hub, `/api/peers/david/agents/media/helper/runs/${runId}`)).body.run).toMatchObject({ id: runId, status: "done" });
     expect((await events(await fetch(`${hub}/api/peers/david/agents/media/helper/runs/${runId}/events`))).map((e) => e.type)).toEqual(ev.map((e) => e.type));
+    // Only its newest events, and then what was left out (docs/panel.md#following-over-a-poor-network).
+    const part = async (q: string) => (await events(await fetch(`${hub}/api/peers/david/agents/media/helper/runs/${runId}/events?${q}`))) as { type: string; to?: number }[];
+    const tail = await part("after=0&tail=1");
+    expect(tail[0]).toMatchObject({ type: "earlier" });
+    expect(tail.length).toBeLessThan(ev.length + 1);
+    expect((await part(`after=0&to=${tail[0]!.to}`)).at(-1)).toEqual({ type: "done" });
     expect((await get(hub, `/api/peers/david/agents/media/helper/runs/${runId}/stop`, { method: "POST" })).body).toMatchObject({ ok: true, stopped: false });
     expect((await get(hub, "/api/peers/david/agents/media/helper/sessions")).body.sessions).toMatchObject([{ sid: "cafe0001-0000-4000-8000-000000000000", title: "hello" }]);
     expect((await get(hub, "/api/peers/david/agents/media/nobody/sessions")).status).toBe(404);

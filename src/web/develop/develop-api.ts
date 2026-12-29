@@ -10,9 +10,10 @@ import type { ProjectView, SessionState, SessionView } from "../../space/develop
 import type { LimitView, StatusSummary } from "../../space/develop/status.ts";
 import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
-import { type Decoder, array, boolean, decodeValue, number, object, string } from "../../space/decode.ts";
+import { type Decoder, array, bodyFields, boolean, fieldsOrNull, decodeValue, number, object, string } from "../../space/decode.ts";
 import { type PeerAnswer, getJson, loadPeer, peerApi, sendJson } from "../api.ts";
-import { agentPath } from "../run-follow.ts";
+import { agentPath, steerRun } from "../run-follow.ts";
+import { type Post, type Send, postOf, sendOnce, taken } from "../send-once.ts";
 import type { HistoryMessageLike } from "./develop-turns.ts";
 
 /**
@@ -66,18 +67,40 @@ export const makeProject = (parent: string, name: string, machine: string | null
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
 export const listDirs = (path?: string | null, machine: string | null = null) => getJson<DirListing>(peerApi(machine, `/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`));
-export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null }, machine: string | null = null) => sendJson<{ session: SessionView }>("POST", peerApi(machine, "/develop/sessions"), body);
+export type NewSessionBody = { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null };
+/** The request for a new session, made once however often it is sent. */
+export const sessionPost = (body: NewSessionBody, machine: string | null = null): Post => ({ ...postOf(peerApi(machine, "/develop/sessions"), body), before: true });
+/** The new session's id. Rejects with `AnswerLost` when nobody can say whether it was made: the same request asks again. */
+export async function createSession(post: Post, send: Send = sendOnce): Promise<number> {
+  const r = await send(post), d = await bodyFields(r);
+  const id = fieldsOrNull(d?.session)?.id;
+  if (!r.ok || typeof id !== "number") throw new Error(typeof d?.error === "string" ? d.error : `HTTP ${r.status}`);
+  return id;
+}
 /** A project's branches, the new-session dialog's start points (local first, most recent first). */
 export const loadBranches = (project: number) => getJson<{ branches: string[] }>(`/api/develop/projects/${project}/branches`);
 /** One session, for an open one the list leaves out (archived). */
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
-/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). */
-export const loadTranscript = (sid: string, base = developerBase) => getJson<{ messages: HistoryMessage[]; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}`);
+/** An answer that came with another (`Opening`), by its address. */
+type Here = (path: string) => unknown;
+const read = async <T>(path: string, here?: Here): Promise<T> => (here?.(path) as T | undefined) ?? getJson<T>(path);
+/** Which part of a transcript (docs/panel.md#a-transcript-in-parts); nothing: all of it. */
+export type PartQuery = { turns?: number; before?: number; since?: number };
+const partQuery = (part: PartQuery): string => {
+  const q = new URLSearchParams(Object.entries(part).map(([k, v]) => [k, String(v)]));
+  return q.size ? `?${q}` : "";
+};
+/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). `from`: the first message's place in the whole, where a part was asked for and the Space knows of parts. */
+export const loadTranscript = (sid: string, base = developerBase, part: PartQuery = {}, here?: Here) => read<{ messages: HistoryMessage[]; from?: number; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}${partQuery(part)}`, here);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
-export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`);
+export const loadDevelopTranscript = (id: number, part: PartQuery = {}, here?: Here) => read<{ events: unknown[] | null; from?: number; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript${partQuery(part)}`, here);
+/** What a conversation's page asks for next, by its id alone (`GET /api/conversations/:id/transcript`), as index.html asks for it before this script is here. `seen`: the conversation as the Space had it when it was read. */
+export type Opening = { seen: { runId: string | null; state: string; lastActiveAt: number }; reads: { path: string; answer: unknown }[] };
+export const openingPath = (id: string, turns: number) => `/api/conversations/${encodeURIComponent(id)}/transcript${partQuery({ turns })}`;
+export const loadOpening = (id: string, turns: number) => getJson<Opening>(openingPath(id, turns));
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 
@@ -87,13 +110,13 @@ export const loadRun = (runId: string, base = developerBase) => getJson<{ run: R
 export const permissionMode = (p: Permission): string | undefined => (p === "edit" ? "acceptEdits" : p === "plan" ? "plan" : p === "full" ? "bypassPermissions" : undefined);
 
 /** What a turn carries besides the session: the words, pictures, and the session's model, permission and effort. `attach`: what is open in the app beside it (docs/panel.md#page-context). */
-export type Turn = { message: string; images: ChatImage[]; attach?: Attach };
+export type Turn = { message: string; images: ChatImage[]; attach?: Attach; /** In a queue: written while the one before it was on its way, and goes right after it. */ behind?: true };
 
 /**
  * Start a turn on a Develop session: the run's id. The run belongs to the Space (docs/panel.md#background-runs),
  * so the response's own stream is let go at once and the page follows the run by its id.
  */
-export const startTurn = async (s: Pick<SessionView, "id" | "model" | "permission" | "effort">, turn: Turn): Promise<string> => (await startChat(developerBase, { develop: s.id }, s, turn)).runId;
+export const startTurn = async (s: Pick<SessionView, "id" | "model" | "permission" | "effort">, turn: Turn, send?: Send): Promise<string> => (await startChat(developerBase, { develop: s.id }, s, turn, send)).runId;
 
 /** What a turn starts with, whichever conversation it belongs to. */
 export type TurnSettings = { model: string | null; permission: Permission; effort: string | null };
@@ -109,23 +132,22 @@ function settingsBody(s: TurnSettings): Record<string, unknown> {
  * `where` as for `startChat`. Only a head start: a machine that cannot (an older one) starts it with the message.
  */
 export const warmChat = (base: string, where: Record<string, unknown>, s: TurnSettings): Promise<void> =>
-  fetch(`${base}/warm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...where, ...settingsBody(s) }) }).then(() => {}, () => {});
+  fetch(`${base}/warm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...where, ...settingsBody(s) }) })
+    // Read, though it says nothing: an answer left unread keeps its connection.
+    .then((r) => r.text())
+    .then(() => {}, () => {});
 
 /**
  * Start a turn through an agent's chat route: `where` names its conversation (`develop`, or `sessionId`
  * and `fork`; nothing for a new one). The answer names the run, and the conversation where the Space
- * keeps one (docs/unified-shell.md#conversations).
+ * keeps one (docs/unified-shell.md#conversations). Rejects with `AnswerLost` when nobody can say whether it started.
  */
-export async function startChat(base: string, where: Record<string, unknown>, s: TurnSettings, turn: Turn): Promise<{ runId: string; conversation: string | null }> {
+export async function startChat(base: string, where: Record<string, unknown>, s: TurnSettings, turn: Turn, send: Send = sendOnce): Promise<{ runId: string; conversation: string | null }> {
   // The words stay in the message: a peer too old to know the field hands them to its runtime, which may read them itself.
   const command = where.aside ? null : commandOf(turn.message);
-  const r = await fetch(`${base}/chat`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }),
-  });
+  const r = await send(postOf(`${base}/chat`, { ...where, message: turn.message, ...(command ? { command } : {}), ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...settingsBody(s) }));
   const runId = r.headers.get("x-run-id");
-  if (!r.ok || !runId) {
+  if (!runId || !taken(r)) {
     const j: unknown = await r.json().catch(() => null);
     const error = j && typeof j === "object" && "error" in j && typeof j.error === "string" ? j.error : "";
     throw new Error(error || `HTTP ${r.status}`);
@@ -134,10 +156,8 @@ export async function startChat(base: string, where: Record<string, unknown>, s:
   return { runId, conversation: r.headers.get("x-conversation-id") };
 }
 
-/** Add words to a running turn; rejects (409) when it cannot take them now, so the caller queues them. */
-export async function steerTurn(runId: string, turn: Turn, base = developerBase): Promise<void> {
-  await sendJson("POST", `${base}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
-}
+/** Add words to a running turn, as `steerRun`: why it cannot take them now, so the caller queues them. */
+export const steerTurn = (runId: string, turn: Turn): Promise<string | null> => steerRun(developerBase, runId, turn.message, turn.images.length ? turn.images : undefined);
 
 // Composer: `@` files and `/` commands (docs/develop.md#composer)
 

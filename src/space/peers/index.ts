@@ -3,7 +3,7 @@ export { peerRuntimes } from "./model.ts";
 export { loadPeers } from "./config.ts";
 export { PeerHub } from "./hub.ts";
 export { PeerLedgers } from "./ledgers.ts";
-export { createPeerServeHandlers, createPeerServeRoutes } from "./serve.ts";
+export { createPeerServeHandlers, createPeerServeRoutes, handlerOf } from "./serve.ts";
 export { createConnectionPeerServe } from "./connection-serve.ts";
 export { ConnectionPeers } from "./connection-peers.ts";
 export { PeerStore } from "./store.ts";

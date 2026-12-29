@@ -8,6 +8,7 @@ import type { OrdersStore } from "../orders/store.ts";
 import type { Topic } from "../orders/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { ConversationNames } from "./names.ts";
+import { OpenConversations } from "./open.ts";
 import type { PeerConversations } from "./peers.ts";
 import { type ConversationRow, type ConversationStore, endedState, titleOf } from "./store.ts";
 import type { ConversationList, ConversationPatch, ConversationState, ConversationView } from "./types.ts";
@@ -33,6 +34,8 @@ export type ConversationsOptions = {
   developService: Pick<DevelopService, "updateSession">;
   peers?: Pick<PeerConversations, "read" | "patch" | "onChange" | "attend" | "spaceOf">;
   spaceId?: string;
+  /** What someone looks at now. */
+  open?: OpenConversations;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
@@ -79,9 +82,12 @@ export class ConversationService {
   private railLinks: Map<string, string> | undefined;
   /** The conversation the run about to start goes on with (`expect`). */
   private expected: string | null = null;
+  /** What someone looks at now (`GET /api/conversations/watch?open=`). */
+  readonly open: OpenConversations;
 
   /** Made after the services that follow the runs for topics and Develop sessions: those are settled when this one hears of an end. */
   constructor(private readonly opts: ConversationsOptions) {
+    this.open = opts.open ?? new OpenConversations();
     const ask = opts.askTitle;
     if (ask)
       this.names = new ConversationNames({
@@ -334,6 +340,16 @@ export class ConversationService {
     if (!owner) return this.store.byRun(run.id)?.id;
     this.store.adoptRefs();
     return this.store.byRef(owner.source, owner.ref)?.id;
+  }
+
+  /** The record of a run's conversation; a topic's and a Develop session's too. */
+  rowOf(run: Pick<RunInfo, "id" | "agent" | "sessionId" | "sid">): ConversationRow | undefined {
+    return this.store.get(this.ofRun(run) ?? "");
+  }
+  /** The record of the conversation a chat session belongs to. */
+  rowAt(agent: string, session: string): ConversationRow | undefined {
+    this.store.adoptRefs();
+    return this.store.get(this.bySid(agent, session) ?? "");
   }
 
   // ------------------------------------------------------------------ following the runs

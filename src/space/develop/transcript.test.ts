@@ -123,6 +123,12 @@ describe("routes", () => {
     await writeFile(file, claudeHistory.map((l) => JSON.stringify(l)).join("\n"));
     const r = await call<{ events: { type: string }[] }>("GET", `/api/develop/sessions/${original.id}/transcript`);
     expect(r.body.events).toHaveLength(claudeHistory.length);
+    // A part of it is counted from the beginning, also past the lines a whole answer keeps.
+    const long = Array.from({ length: LINES_MAX + 50 }, (_, n) => (n % 2 ? { type: "assistant", uuid: `a${n}`, message: { content: [{ type: "text", text: "ok" }] } } : { type: "user", uuid: `u${n}`, message: { content: `q${n}` } }));
+    await writeFile(file, long.map((l) => JSON.stringify(l)).join("\n"));
+    const part = await call<{ events: { uuid: string }[]; from: number; total: number }>("GET", `/api/develop/sessions/${original.id}/transcript?turns=3`);
+    expect([part.body.events.map((e) => e.uuid), part.body.from, part.body.total]).toEqual([["u4044", "a4045", "u4046", "a4047", "u4048", "a4049"], 4044, 4050]);
+    await writeFile(file, claudeHistory.map((l) => JSON.stringify(l)).join("\n"));
     expect((await call("GET", "/api/develop/sessions/999/transcript")).status).toBe(404);
   });
 

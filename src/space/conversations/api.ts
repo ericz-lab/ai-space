@@ -1,5 +1,6 @@
 import { boolean, decodeValue, mapping, optional, string } from "../decode.ts";
 import { type Handler, error, json } from "../http.ts";
+import { type TranscriptReads, openingResponse } from "./opening.ts";
 import { ConversationError, type ConversationService, digestOf } from "./service.ts";
 import type { ConversationPatch } from "./types.ts";
 
@@ -8,15 +9,20 @@ import type { ConversationPatch } from "./types.ts";
  *
  *   GET   /api/conversations[?archived=1]   this machine's and its peers', newest activity first; the archived ones too when asked
  *   PATCH /api/conversations/:id            { title?, pinned?, archived?, read?: true }; a peer's id is one segment, encoded (`david%2F<uuid>`)
- *   GET   /api/conversations/watch          server-sent events: `{"type":"changed"}` whenever the list changed
+ *   GET   /api/conversations/watch[?open=]  server-sent events: `{"type":"changed"}` whenever the list changed; `open`, once for each: the conversations a visible page shows, which send no notification meanwhile
+ *   GET   /api/conversations/:id/transcript  { seen, reads: [{ path, answer }] }: what the page would ask for next to show it, in one answer (openingResponse)
  *
  * and for a hub (`createPeerConversationRoutes`, mirrored by peers/serve.ts):
  *
- *   GET   /api/peer/conversations[?known=<digest>]   { digest, conversations }: this machine's own, the archived ones too; `unchanged` instead when the digest is still `known`
+ *   GET   /api/peer/conversations[?known=<digest>&open=<id>]   { digest, conversations }: this machine's own, the archived ones too; `unchanged` instead when the digest is still `known`
  *   PATCH /api/peer/conversations/:id
  */
 
 const HEARTBEAT_MS = 20_000;
+/** A hub reads the list every 5 s while someone looks at it there (peers.ts). */
+const HUB_OPEN_MS = 15_000;
+/** A page shows one conversation, or a few beside each other. */
+const MAX_OPEN = 8;
 
 type Routes = Record<string, Partial<Record<"GET" | "PATCH", Handler>>>;
 
@@ -41,16 +47,19 @@ const guarded =
     }
   };
 
+const openIn = (req: Request) => new URL(req.url).searchParams.getAll("open").filter((id) => id && id.length <= 200).slice(0, MAX_OPEN);
+
 const bodyOf = (req: Request) => req.json().catch(() => null);
 
-export function createConversationRoutes(opts: { service: ConversationService; callerApp?: (req: Request) => Promise<string | null>; heartbeatMs?: number }): Routes {
+export function createConversationRoutes(opts: { service: ConversationService; reads?: TranscriptReads; callerApp?: (req: Request) => Promise<string | null>; heartbeatMs?: number }): Routes {
   const { service } = opts;
   const owner = (h: Handler): Handler =>
     guarded(async (req, server) => (opts.callerApp && (await opts.callerApp(req)) !== null ? error(403, "conversations are the owner's") : h(req, server)));
   return {
     "/api/conversations": { GET: owner((req) => json(service.list({ archived: new URL(req.url).searchParams.get("archived") === "1" }))) },
-    "/api/conversations/watch": { GET: owner(() => watchResponse(service, opts.heartbeatMs)) },
+    "/api/conversations/watch": { GET: owner((req) => watchResponse(service, openIn(req), opts.heartbeatMs)) },
     "/api/conversations/:id": { PATCH: owner(async (req) => json({ ok: true, conversation: await service.patch(req.params.id ?? "", patchOf(await bodyOf(req))) })) },
+    ...(opts.reads ? { "/api/conversations/:id/transcript": { GET: owner((req, server) => openingResponse(service, opts.reads!, req, server)) } } : {}),
   };
 }
 
@@ -60,6 +69,7 @@ export function createPeerConversationRoutes(service: ConversationService, allow
   return {
     "/api/peer/conversations": {
       GET: guarded((req) => {
+        service.open.hold(openIn(req), HUB_OPEN_MS);
         const conversations = shared().sort((a, b) => b.lastActiveAt - a.lastActiveAt);
         const digest = digestOf(conversations);
         return json(new URL(req.url).searchParams.get("known") === digest ? { ok: true, digest, unchanged: true } : { ok: true, digest, conversations });
@@ -75,7 +85,7 @@ export function createPeerConversationRoutes(service: ConversationService, allow
   };
 }
 
-function watchResponse(service: ConversationService, heartbeatMs = HEARTBEAT_MS): Response {
+function watchResponse(service: ConversationService, open: string[], heartbeatMs = HEARTBEAT_MS): Response {
   const enc = new TextEncoder();
   let stop = () => {};
   const stream = new ReadableStream<Uint8Array>({
@@ -88,10 +98,12 @@ function watchResponse(service: ConversationService, heartbeatMs = HEARTBEAT_MS)
         }
       };
       const beat = setInterval(() => write(": keepalive\n\n"), heartbeatMs);
+      const left = service.open.look(open);
       const unwatch = service.watch(() => write('data: {"type":"changed"}\n\n'));
       stop = () => {
         clearInterval(beat);
         unwatch();
+        left();
       };
       write(": watching\n\n"); // the headers go out with the first bytes
     },
