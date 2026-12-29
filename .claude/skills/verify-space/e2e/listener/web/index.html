@@ -10,6 +10,7 @@
   <button id="other" data-space-item>Next note</button>
   <button id="quote" data-space-item>Ask about this</button>
   <span id="answers" data-space-item>answers 0</span>
+  <button id="crowd" data-space-item>More controls</button>
 </header>
 <p>What is typed here stays while the microphone is asked for.</p>
 <textarea aria-label="Draft"></textarea>
@@ -22,6 +23,19 @@
   document.querySelector("#quote").onclick = () => spaceTalk.compose({ text: "What does it mean?", selection: "a line of it" });
   spaceTalk.onAnswer(() => (document.querySelector("#answers").textContent = `answers ${++answers}`));
   shows();
+  // As many controls as a busy app marks, of every kind; the last says that it was pressed.
+  document.querySelector("#crowd").onclick = (e) => {
+    e.target.insertAdjacentHTML("afterend", `
+      <span data-space-item>A long name of what is open here, longer than any head has room for</span>
+      <span data-space-item role="group" aria-label="View"><button aria-pressed="true">All</button><button>Open</button><button>Closed</button></span>
+      <input type="search" placeholder="Search notes" data-space-item>
+      <select aria-label="Folder" data-space-item><option>Every folder</option><option>Drafts</option></select>
+      <button data-space-item>Import</button><button data-space-item>Export</button><button data-space-item>Print</button>
+      <button id="last" data-space-item>Last control</button>
+      <button data-space-item="main">New note</button>`);
+    e.target.remove();
+    document.querySelector("#last").onclick = () => (document.querySelector("#answers").textContent = "last pressed");
+  };
 </script>
 <script>
   // Records about half a second of whatever the microphone gives and says how it went.

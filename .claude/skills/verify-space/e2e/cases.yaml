@@ -1433,3 +1433,47 @@ cases:
       - click: role=button[name="Next note"]
       - text: "In view: Note 3"
       - shot: moved
+
+  - id: shell-pane-head
+    title: The pane's own controls stay in sight at every width, however many the app in it brings, and those are all reached
+    tags: [shell, apps, phone]
+    apps: [crowd]
+    timeout: 6000
+    steps:
+      - goto: "/#/app/crowd"
+      - click: role=button[name="New conversation with Crowd"]
+      - click: role=button[name="Open another beside"]
+      - type: { into: '.sh-search input', text: crowd }
+      - press: Enter
+      - see: role=tab[name="Crowd"]
+      - see: .sh-pane .sh-bar-items
+      # The row scrolls to what it has no room for.
+      - js: (document.querySelector('.sh-pane .sh-bar-items').scrollLeft = 9999, true)
+      - click: '.sh-pane .sh-bar-items [title="More controls"]'
+      - see: '.sh-pane .sh-bar-items [title="New note"]'
+      # Every control of the pane is what a press at its centre meets; the slim pane gives the app's a second line.
+      - js: >-
+          (window.__held = (two) => {
+            const head = document.querySelector('.sh-pane-head'), own = [...head.querySelectorAll(':scope > .icon-btn, :scope > .sh-head-actions > .icon-btn, .sh-tab.on .sh-tab-x')];
+            return own.length === 5 && head.classList.contains('two') === two && own.every((x) => {
+              const r = x.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              return r.left >= 0 && r.right <= innerWidth && r.width >= 22 && x.contains(at);
+            });
+          }) && window.__held(true)
+      - shot: usual
+      - js: (document.querySelector('.sh-pane .sh-bar-items').scrollLeft = 9999, true)
+      - click: '.sh-pane .sh-bar-items [title="Last control"]'
+      - see: '.sh-pane .sh-bar-note[title="last pressed"]'
+      # As slim as its edge goes, then as wide.
+      - js: "(() => { const e = document.querySelector('.sh-pane-edge'); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return e.ariaValueNow === '25' && window.__held(true); })()"
+      - shot: slim
+      - js: "(() => { const e = document.querySelector('.sh-pane-edge'); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); return e.ariaValueNow === '70' && window.__held(false); })()"
+      - shot: wide
+      - viewport: 375
+      - js: window.__held(true)
+      - js: document.documentElement.scrollWidth <= innerWidth
+      - shot: phone
+      - js: (document.querySelector('.sh-pane .sh-bar-items').scrollLeft = 9999, true)
+      - click: '.sh-pane .sh-bar-items [title="Last control"]'
+      - click: '.sh-pane-head > .sh-head-actions > button[aria-label="Close"]'
+      - gone: .sh-pane

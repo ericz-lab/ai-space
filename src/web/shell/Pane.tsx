@@ -29,6 +29,25 @@ import { talkTitle } from "./talk-title.ts";
 export const PANE = { share: 0.5, app: 0.36, min: 0.25, max: 0.7, step: 0.04 };
 export const clampShare = (n: number) => Math.min(PANE.max, Math.max(PANE.min, Number.isFinite(n) ? n : PANE.share));
 
+/** Up to this width the app's controls get a line of their own when they do not fit in the head; a wider head scrolls them. */
+const SLIM = 480;
+
+/** Marks the head `two` while the app's controls stand on a second line. Measured in one line, before anything is painted. */
+function useSecondLine(head: HTMLElement | null) {
+  useEffect(() => {
+    if (!head) return;
+    const fit = () => {
+      head.classList.remove("two");
+      const items = head.clientWidth <= SLIM ? head.querySelector(".sh-bar-items") : null;
+      head.classList.toggle("two", !!items && items.scrollWidth > items.clientWidth);
+    };
+    const size = new ResizeObserver(fit), words = new MutationObserver(fit);
+    size.observe(head);
+    words.observe(head, { childList: true, characterData: true, subtree: true });
+    return () => (size.disconnect(), words.disconnect());
+  }, [head]);
+}
+
 const component = object({ component: object({ title: string }) });
 
 /** A tab's name: an app's, a conversation's, a component's title once it is read, or what a code tab shows. */
@@ -78,6 +97,8 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
   const [dragging, setDragging] = useState(false);
   /** Where the conversation in front puts its menu, the tab having its name already. */
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [head, setHead] = useState<HTMLElement | null>(null);
+  useSecondLine(head);
   const key = front ? tabKey(front) : "";
   useEffect(() => {
     if (key) setSeen((s) => (s.has(key) ? s : new Set(s).add(key)));
@@ -122,7 +143,7 @@ export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onA
           onShare(clampShare(share + (e.key === "ArrowLeft" ? PANE.step : -PANE.step)));
         }}
       />
-      <header className="sh-pane-head">
+      <header ref={setHead} className="sh-pane-head">
         <div className="sh-tabs" role="tablist" aria-label={t("shell.pane")} onKeyDown={(e) => onTabKeys(e, (at) => onPane({ ...pane, at }))}>
           {pane.tabs.map((tab, i) => (
             <Tab key={tabKey(tab)} tab={tab} on={tab === front} onPick={() => onPane({ ...pane, at: i })} onClose={() => onPane(withoutTab(pane, i))} />
