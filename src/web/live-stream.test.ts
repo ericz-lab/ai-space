@@ -228,6 +228,25 @@ test("one stream that is back brings the others back: a request lost with the ol
   ctrl.abort();
 });
 
+test("one stream that fell silent and is back has the others looked at: one overdue is opened again, not after its own 45 s", async () => {
+  const ctrl = new AbortController();
+  const at = (base: string) => net.asked.filter((a) => a.url.startsWith(base));
+  for (const base of ["/list", "/answer"]) void followRun(base, "r", () => {}, { signal: ctrl.signal }).catch(() => {});
+  at("/list")[0]!.open();
+  await net.pass(0);
+  await net.pass(17_000);
+  at("/answer")[0]!.open(event(1));
+  // Both die without a word.
+  await net.pass(28_500);
+  expect(at("/list")).toHaveLength(2);
+  expect(at("/answer")).toHaveLength(1);
+  at("/list")[1]!.open();
+  await net.pass(2_500);
+  expect(at("/answer")).toHaveLength(2);
+  expect(at("/answer")[1]!.url).toContain("after=1");
+  ctrl.abort();
+});
+
 test("leaving while it waits ends it, and nothing more is asked", async () => {
   const f = follow();
   await net.pass(0);

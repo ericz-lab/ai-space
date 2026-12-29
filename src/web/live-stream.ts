@@ -70,8 +70,9 @@ function watchSilence(dead: () => void, answerMs = ANSWER_MS): { heard: () => vo
   };
   const unwake = onWake((why) => {
     if (why === "network") probe(PROBE_MS);
-    else if (why === "shown") probe(Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now()));
-    else if (!answered) probe(LOST_MS);
+    else if (why === "back" && !answered) probe(LOST_MS);
+    // Shown again, or another stream had to be opened again: this one is alive if its beat comes when it is due.
+    else probe(Math.max(PROBE_MS, heardAt + BEAT_MS - Date.now()));
   });
   wait(answerMs);
   return {
