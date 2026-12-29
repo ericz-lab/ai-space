@@ -130,7 +130,7 @@ async function installListener(server: Instance, name: string): Promise<void> {
   const dir = join(server.runDir, "packages", name), output = join(server.runDir, `${name}.spaceapp`);
   cpSync(join(import.meta.dir, "listener"), dir, { recursive: true });
   const title = name[0]!.toUpperCase() + name.slice(1);
-  writeFileSync(join(dir, "space.yaml"), `spec: 2\nname: ${name}\nversion: 1.0.0\ntitle: ${title}\nrequires: { spaceApi: 1 }\noffline: { features: [Record], online: [] }\nlaunch: { kind: static, root: web }\n`);
+  writeFileSync(join(dir, "space.yaml"), `spec: 2\nname: ${name}\nversion: 1.0.0\ntitle: ${title}\nrequires: { spaceApi: 1 }\noffline: { features: [Record], online: [] }\nlaunch: { kind: static, root: web }\nwidgets:\n  - { name: notes, title: ${title} notes, source: /notes.json, link: /, size: 2x1 }\n`);
   await packApplication({ dir, include: ["web"], output, target: { os: "any", arch: "any" }, sourceIncluded: false });
   const r = await fetch(`${server.url}/api/packages`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-space-allow-unsigned": "true" }, body: new Uint8Array(await readPackageFile(output)).buffer });
   if (!r.ok) throw new Error(`${name} was not installed: ${r.status} ${await r.text()}`);

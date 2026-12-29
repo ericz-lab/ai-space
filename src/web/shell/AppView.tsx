@@ -17,7 +17,8 @@ import { IconButton } from "../Window.tsx";
 import { BarItems, useAppBar } from "./AppBar.tsx";
 import { type AppMic, useAppMic } from "./AppMic.tsx";
 import AppFrame, { type NoFrame } from "./AppFrame.tsx";
-import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf } from "./app-front.ts";
+import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf, tookPage, useAskedPage } from "./app-front.ts";
+import { hrefAt } from "./app-links.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
 import { useFraming } from "./client-frames.ts";
@@ -89,10 +90,22 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
   // An app whose machine does not answer is not loaded; one already open stays, it may still work.
   const ready = url && !app?.stale ? url : undefined;
-  const [shown, setShown] = useState<{ url: string; n: number } | null>(ready ? { url: ready, n: 0 } : null);
+  // A link on a card may ask for one page of the app, the first time or while it is open; Reload goes there again.
+  const wanted = useAskedPage(front ? id : undefined);
+  const [page, setPage] = useState(wanted?.page);
+  const [shown, setShown] = useState<{ url: string; n: number } | null>(ready ? { url: hrefAt(ready, page), n: 0 } : null);
   useEffect(() => {
-    if (ready && !shown) setShown({ url: ready, n: 0 });
+    if (ready && !shown) setShown({ url: hrefAt(ready, page), n: 0 });
   }, [ready]);
+  const opened = useRef(wanted);
+  useEffect(() => {
+    if (!wanted) return;
+    tookPage(id);
+    if (wanted === opened.current) return;
+    opened.current = wanted;
+    setPage(wanted.page);
+    if (ready) setShown((s) => ({ url: hrefAt(ready, wanted.page), n: (s?.n ?? 0) + 1 }));
+  }, [wanted]);
   const mic = useAppMic(app, shown && isPackage(shown.url) ? shown.url : undefined, bar.send, () => frame.current?.focus());
   lends.current = mic;
   // One this page has not heard of may have been installed since the list was read: read it again before saying it is gone.
@@ -124,7 +137,7 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
             {t("shell.app.reload")}
           </button>
         )}
-        <a className="btn2 primary" href={url} target="_blank" rel="noopener noreferrer">
+        <a className="btn2 primary" href={url && hrefAt(url, page)} target="_blank" rel="noopener noreferrer">
           {t(how === "signIn" ? "shell.app.signInGo" : "shell.app.open")}
         </a>
       </div>
@@ -156,7 +169,7 @@ export default function AppView({ id, bare, slot, shown: front = true, onTalk }:
               <span>{t("shell.app.talk")}</span>
             </button>
           )}
-          {framed && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => url && setShown((s) => ({ url, n: (s?.n ?? 0) + 1 }))} />}
+          {framed && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => url && setShown((s) => ({ url: hrefAt(url, page), n: (s?.n ?? 0) + 1 }))} />}
           {framed && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
         </span>
       </header>

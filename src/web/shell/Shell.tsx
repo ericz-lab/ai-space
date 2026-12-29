@@ -124,6 +124,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const go = useCallback((r: Route) => {
     const hash = routeHash(r);
     if (hash !== location.hash) history.pushState(null, "", hash);
+    // Asked for the page it is on: a phone's pane is over it.
+    else setOver(false);
     show(r);
   }, []);
   /** A new conversation with words for its box; `send` when the person already asked for them to go. */

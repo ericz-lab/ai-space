@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "items": [],
+  "blocks": [
+    { "type": "metric", "label": "Front page", "value": 3, "url": "/" },
+    { "type": "metric", "label": "Second note", "value": 2, "url": "/?note=2#part" },
+    { "type": "metric", "label": "Third note", "value": 3, "url": "/?note=3", "copy": "third" },
+    { "type": "metric", "label": "Elsewhere", "value": 0, "url": "https://example.com/news" }
+  ]
+}

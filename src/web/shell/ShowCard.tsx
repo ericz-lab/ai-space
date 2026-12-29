@@ -42,7 +42,7 @@ export default function ShowCard({ kind, id: named, machine }: {
   const board = kind === "dashboard" ? shell.dashboards.find((d) => d.id === id) : undefined;
   return (
     <section className="bd-show" data-kind={kind} aria-label={thing.title}>
-      {kind === "widget" ? <WidgetCard id={id} /> : <CardHead thing={thing} onOpen={open} />}
+      {kind === "widget" ? <WidgetCard id={id} beside /> : <CardHead thing={thing} onOpen={open} />}
       {kind === "component" && <TallComponent id={id} />}
       {board && <p className="bd-quiet bd-show-line">{board.items.map((i) => things.get(i.ref)?.title).filter(Boolean).slice(0, 6).join(" · ") || t("board.empty")}</p>}
       <div className="bd-show-acts">

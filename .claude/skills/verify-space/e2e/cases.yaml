@@ -1136,6 +1136,81 @@ cases:
       - text: "heard: go on"
       - gone: .sh-pane
 
+  - id: shell-widget-links
+    title: A click anywhere on a widget opens its app in the page at the link's own page, Back returns, and another site or a held key opens outside
+    tags: [shell, apps, dashboard]
+    apps: [jotter]
+    timeout: 12000
+    steps:
+      - goto: "/#/all"
+      - js: |-
+          (async () => {
+            const r = await fetch("/api/dashboards", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "E2E widget links", items: [{ ref: "widget:jotter/notes", w: 2, h: 4 }] }) });
+            location.hash = window.__board = "#/dashboard/" + (await r.json()).dashboard.id;
+            // What the page leaves to the browser would open a tab: noted here and held back.
+            addEventListener("click", (e) => { window.__left = !e.defaultPrevented; e.preventDefault(); });
+            return true;
+          })()
+      - see: text="Second note"
+      - shot: card
+      - click: text="Second note"
+      - js: location.hash === "#/app/jotter" && window.__left === false
+      - text: "at /?note=2#part"
+      - shot: opened
+      - js: (history.back(), true)
+      - js: location.hash === window.__board
+      # A block with a control of its own has its link laid over it; the app is open already and goes to the page.
+      - js: (document.querySelector('.wb-cover').click(), location.hash === "#/app/jotter")
+      - text: "at /?note=3"
+      - click: role=button[name="Next note"]
+      - js: (history.back(), true)
+      - js: location.hash === window.__board
+      # The title is the app as it was left.
+      - click: a.widget-title
+      - js: location.hash === "#/app/jotter"
+      - text: "at /?note=3"
+      - js: (history.back(), true)
+      - js: location.hash === window.__board
+      # A card's own button is no link.
+      - js: (document.querySelector('.wb-copy').click(), location.hash === window.__board)
+      - click: text="Elsewhere"
+      - js: window.__left === true && location.hash === window.__board
+      - js: "['metaKey', 'ctrlKey', 'shiftKey'].every((k) => { window.__left = null; document.querySelector('.wb-cover').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [k]: true })); return window.__left === true; })"
+      - js: location.hash === window.__board
+      # A phone's list of cards.
+      - viewport: 375
+      - reload: true
+      - click: text="Second note"
+      - js: location.hash === "#/app/jotter"
+      - text: "at /?note=2#part"
+      - shot: phone
+
+  - id: shell-widget-links-beside
+    title: A widget shown in a conversation opens its app beside it, by its title and by a link in its body
+    tags: [shell, apps, chat]
+    apps: [scribe]
+    timeout: 12000
+    steps:
+      - goto: "/#/?agent=space/director"
+      - type: { into: main textarea, text: "look\n[[show widget:scribe/notes]]\nthere" }
+      - press: Enter
+      - js: /^#\/talk\/.+/.test(location.hash) && !!(window.__talk = location.hash)
+      - see: .tk-show a.widget-title
+      - click: .tk-show a.widget-title
+      - see: role=tab[name="Scribe"]
+      - text: silent
+      - js: location.hash === window.__talk
+      - js: "([...document.querySelectorAll('.tk-show a')].find((a) => a.textContent.includes('Second note')).click(), true)"
+      - text: "at /?note=2#part"
+      - js: location.hash === window.__talk && document.querySelectorAll('.sh-pane [role=tab]').length === 1
+      - shot: beside
+      - viewport: 375
+      - js: (document.querySelector('.sh-pane-head > .sh-head-actions > button:last-child').click(), true)
+      - gone: .sh-pane
+      - click: .tk-show a.widget-title
+      - see: .sh-pane
+      - js: location.hash === window.__talk
+
   - id: shell-app-talk
     title: A new conversation opens beside the app, knows what it shows, and the app hears that its agent answered
     tags: [shell, apps, chat]
