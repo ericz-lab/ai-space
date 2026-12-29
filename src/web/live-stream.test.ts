@@ -18,9 +18,9 @@ const event = (seq: number, type = "a") => `id: ${seq}\ndata: ${JSON.stringify({
 const DONE = 'data: {"type":"done"}\n\n';
 const BEAT = ": keepalive\n\n";
 
-/** Lets time pass until there were `n` requests, 20 s at most: a try is answered as it is made. */
-async function untilAsked(asked: () => unknown[], n: number) {
-  for (let i = 0; i < 40 && asked().length < n; i++) await net.pass(500);
+/** Lets time pass until there were `n` requests, `within` at most: a try is answered as it is made. */
+async function untilAsked(asked: () => unknown[], n: number, within = 20_000) {
+  for (let t = 0; t < within && asked().length < n; t += 500) await net.pass(500);
   expect(asked()).toHaveLength(n);
 }
 
@@ -45,8 +45,7 @@ test("a stream that beats is left alone; one that says nothing for 45 s is reope
   expect(net.asked).toHaveLength(1);
   await net.pass(44_000);
   expect(net.asked).toHaveLength(1);
-  await net.pass(3_000);
-  expect(net.asked).toHaveLength(2);
+  await untilAsked(() => net.asked, 2, 3_000);
   expect(net.asked[0]!.gone).toBe(true);
   expect(net.last().url).toBe("/api/agents/a/b/runs/r1/events?after=2");
   net.last().open(event(3) + DONE);
@@ -97,8 +96,7 @@ test("time asleep is not silence: a stream that lives is kept, one that does not
   await net.hide(true);
   await net.sleep(600_000);
   await net.hide(false);
-  await net.pass(3_000);
-  expect(net.asked).toHaveLength(2);
+  await untilAsked(() => net.asked, 2, 3_000);
   expect(net.last().url).toEndWith("?after=1");
   expect(f.seen).toEqual([1]);
 });
@@ -112,8 +110,7 @@ test("shown again within a beat, the stream has until its next beat, not 45 s", 
   await net.hide(false);
   await net.pass(15_000);
   expect(net.asked).toHaveLength(1);
-  await net.pass(3_000);
-  expect(net.asked).toHaveLength(2);
+  await untilAsked(() => net.asked, 2, 3_000);
 });
 
 test("a network that changed is asked at once whether the stream came through it", async () => {
@@ -127,8 +124,7 @@ test("a network that changed is asked at once whether the stream came through it
   await net.pass(5_000);
   expect(net.asked).toHaveLength(1);
   await net.online(true);
-  await net.pass(3_000);
-  expect(net.asked).toHaveLength(2);
+  await untilAsked(() => net.asked, 2, 3_000);
 });
 
 test("leaving ends the request at once", async () => {
@@ -209,7 +205,7 @@ test("the network is back, the page is shown again or taken from the cache: aske
   }
 });
 
-test("opened again on a connection that died with the old network, a stream is given up after 4 s, then 8, 16 and 30", async () => {
+test("opened again on a connection that died with the old network, a stream is given up soon, then later each time", async () => {
   const f = follow();
   const at: number[] = [];
   const watch = async (ms: number) => {
@@ -223,12 +219,13 @@ test("opened again on a connection that died with the old network, a stream is g
   await watch(250);
   await net.online(true);
   await watch(95_000);
-  expect(at.slice(2).map((t, i) => (t - at[i + 1]!) / 1000)).toEqual([4, 8, 16, 30, 30]);
-  // Answered, it is as patient with the next quiet as ever, and quick again after it.
+  expect(at.slice(2).map((t, i) => (t - at[i + 1]!) / 1000)).toEqual([1, 2, 4, 8, 16, 30, 30]);
+  // Answered after 4 s on a slow line, it is as patient with the next quiet as ever, and with the try after it as that line needs.
+  await watch(1_000);
   const opened = Date.now();
   net.last().open(event(2));
   await watch(50_000);
-  expect(at.slice(7).map((t) => (t - opened) / 1000)).toEqual([45, 49]);
+  expect(at.slice(9).map((t) => (t - opened) / 1000)).toEqual([45, 49]);
   expect(net.last().url).toContain("after=2");
   f.ctrl.abort();
 });

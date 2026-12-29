@@ -18,9 +18,10 @@ const ANSWER_MS = 30_000;
 /**
  * How long the answer may take when a stream is opened again, twice as long each time none came: the
  * browser may put the request on a connection that died with the old network and does not know it, and
- * only giving the request up makes it take another.
+ * only giving the request up makes it take another, of which more may be dead. Four times what the last
+ * answer took (a new connection goes to and fro that often), within these.
  */
-const AGAIN_MS = 4_000;
+const AGAIN_MS = { least: 1_000, most: 4_000 };
 /** The longest time between two beats of a live stream, with the network's own delay. */
 const BEAT_MS = 27_000;
 /** After the page slept or the network changed: what a live connection held back is here within this. */
@@ -64,15 +65,17 @@ function watchSilence(dead: () => void, answerMs = ANSWER_MS): { heard: () => vo
   let answered = false;
   let probing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = 0;
   const wait = (ms: number) => {
     clearTimeout(timer);
-    const due = Date.now() + ms;
+    due = Date.now() + ms;
     timer = setTimeout(() => (!probing && Date.now() - due > LATE_MS ? probe(PROBE_MS) : dead()), ms);
   };
   const probe = (ms: number) => {
     if (probing) return;
     probing = true;
-    wait(ms);
+    // It does not get longer than it had. Late, it slept through that.
+    wait(due > Date.now() ? Math.min(ms, due - Date.now()) : ms);
   };
   const unwake = onWake((why) => {
     if (why === "network") probe(PROBE_MS);
@@ -251,9 +254,11 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
   const wanted = connection.wants(path);
   let done = false;
   let answerMs = ANSWER_MS;
+  let againMs = AGAIN_MS.most;
   let failed = false;
   try {
     while (!done) {
+      const askedAt = Date.now();
       let openedAt = 0;
       let ended: "ended" | "silent" = "ended";
       let why: unknown;
@@ -268,6 +273,7 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
             onOpen?.(r);
             wanted.up();
             openedAt = Date.now();
+            againMs = Math.min(AGAIN_MS.most, Math.max(AGAIN_MS.least, 4 * (openedAt - askedAt)));
           },
           onText: (text) => {
             wanted.up();
@@ -285,7 +291,7 @@ export async function keepStream({ path, signal, open, again = () => true, onOpe
       tellDown(wanted, why);
       onDown?.();
       if (openedAt && Date.now() - openedAt > STEADY_MS) retry.fine();
-      if (openedAt || !failed) answerMs = AGAIN_MS;
+      if (openedAt || !failed) answerMs = againMs;
       else if (ended === "silent") answerMs = Math.min(ANSWER_MS, answerMs * 2);
       failed = true;
       // A silent one was waited for already.
