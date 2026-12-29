@@ -547,6 +547,20 @@ cases:
       - text: "echo: first"
       - js: document.querySelector("main textarea").value === "second"
 
+  - id: shell-choices
+    title: The answers a reply ends with are buttons; a press sends the words and the buttons go
+    tags: [shell, chat]
+    timeout: 15000
+    steps:
+      - goto: /
+      - type: { into: main textarea, text: "pick:Commit and deploy | Only commit" }
+      - press: Enter
+      - see: role=button[name="Commit and deploy"]
+      - js: "document.querySelector('.tk-say').textContent.trim() === 'Which one?'"
+      - click: role=button[name="Only commit"]
+      - text: "echo: Only commit"
+      - js: document.querySelectorAll(".tk-choices").length === 0
+
   - id: shell-send-behind
     title: What is sent while a message has no answer yet is taken, and goes after it in its order, from the start on
     tags: [shell, phone, chat]

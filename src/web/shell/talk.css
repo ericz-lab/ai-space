@@ -164,6 +164,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-result summary svg { transform: rotate(-90deg); }
 .tk-result[open] summary svg { transform: none; }
 .tk-result > .md { margin-top: 8px; padding-left: 12px; border-left: 1px solid var(--hairline); font-size: 14px; }
+.tk-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.tk .tk-choices > .tk-pill { flex: 0 1 auto; max-width: 100%; height: auto; min-height: var(--ctl-m); padding-block: 6px; line-height: 1.4; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .tk .tk-offer { display: flex; align-items: center; gap: 12px; align-self: flex-start; max-width: 100%; min-height: 44px; padding: 8px 16px 8px 8px; border: 0; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--text); font-size: 14px; cursor: pointer; }
 .tk .tk-offer:hover { background: var(--fill-on); }
 .tk-offer strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -322,6 +324,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-ask-answers > .tk-pill, .tk-ask-answers > .tk-allow { flex: 1; }
   .tk-allow > .tk-pill { flex: 1; }
   &.tk .tk-pill { height: 40px; }
+  &.tk .tk-choices > .tk-pill { height: auto; min-height: 40px; }
 }
 @media (pointer: coarse) {
   /* Safari on a phone zooms into a field whose letters are under 16px, and the page stays shifted. */

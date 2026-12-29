@@ -1,3 +1,4 @@
+import { splitChoices } from "../agents/choices.ts";
 import { clientLabel } from "./client.ts";
 import type { FeedbackRow } from "./types.ts";
 
@@ -204,8 +205,10 @@ export function parseResult(text: string, ids: number[]): FixResult {
   };
 }
 
-/** The answer's text from a run's event lines: the `result` envelope, else the last assistant message. */
-export function finalText(lines: string[]): string {
+/** The answer's text from a run's event lines: the `result` envelope, else the last assistant message; without the answers it offers as buttons. */
+export const finalText = (lines: string[]): string => splitChoices(closingText(lines)).text;
+
+function closingText(lines: string[]): string {
   let last = "";
   for (let i = lines.length - 1; i >= 0; i--) {
     let ev: { type?: string; result?: unknown; message?: { content?: unknown } };

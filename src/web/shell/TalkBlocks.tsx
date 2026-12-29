@@ -156,6 +156,16 @@ export function Result({ text }: { text: string }) {
   );
 }
 
+/** The answers a reply ends with, the recommended one first; a press sends the words. Any other answer is written in the box. */
+export function Choices({ choices, onChoose }: { choices: string[]; onChoose: (answer: string) => void }) {
+  const { t } = useLang();
+  return (
+    <div className="tk-choices" role="group" aria-label={t("talk.choices")}>
+      {choices.map((c, i) => <button key={c} type="button" className={`tk-pill${i ? "" : " ink"}`} onClick={() => onChoose(c)}>{c}</button>)}
+    </div>
+  );
+}
+
 /** The app a turn made or changed, one click from being beside the conversation. */
 export function AppOffer({ app }: { app: AppInfo }) {
   const { t, lang } = useLang();

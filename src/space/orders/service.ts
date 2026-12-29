@@ -12,6 +12,7 @@ import { plainTurnMessage, turnMessage } from "./prompt.ts";
 import { ScheduledOrders } from "./scheduled-orders.ts";
 import { gatewayModelGone, gatewayModelOf } from "../runtimes/gateway-models.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
+import { splitChoices } from "../agents/choices.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
 import {
@@ -932,7 +933,8 @@ export class OrdersService {
     // A later turn of the topic took over: its own end decides the state.
     if (topic.runId && topic.runId !== run.id && this.runs.get(topic.runId)?.status === "running") return;
     const text = finalText(lines);
-    const reply = stripStatus(text).trim();
+    // The Director's answers to press stand above its status.
+    const reply = splitChoices(stripStatus(text)).text.trim();
     let state: TopicState;
     let summary: string;
     if (run.status === "error" || run.status === "timeout" || run.status === "interrupted") {

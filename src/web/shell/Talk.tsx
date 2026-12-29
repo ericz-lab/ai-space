@@ -239,6 +239,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     void begin({ message: t("talk.retryMessage"), images: [] }, { ...settings, permission }).then((e) => e && setNote(e));
   };
 
+  /** An answer the last reply offers, pressed: said as the person's own words. */
+  const choose = (words: string) => void send({ message: words, images: [] }).then((e) => e && setNote(refusal(e, t)));
+
   // A turn that failed: another model for the next one, or the same words again.
   const [modelAsked, setModelAsked] = useState(0);
   const openModel = () => setModelAsked((n) => n + 1);
@@ -303,7 +306,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   return (
     <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
