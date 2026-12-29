@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { type Ended, type Kept, type LinkState, TerminalLink, keptSessions } from "./terminal-link.ts";
+import { eventually } from "../space/testing.ts";
 
 // The page's side of a session, against a stand-in for the Space: what it asks for, when, and what it shows.
 
@@ -76,7 +77,7 @@ afterEach(() => {
   for (const l of links.splice(0)) l.close();
 });
 const until = async (ok: () => boolean) => {
-  for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(2);
+  await eventually(ok);
   expect(ok()).toBe(true);
 };
 const OPENED = { body: { ok: true, id: "s1", ticket: "t1", resume: "k1", keepMs: 1000 } };

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { FeedbackError, FeedbackService, type FixerPort, type RunEnd } from "./service.ts";
 import { FeedbackStore } from "./store.ts";
 import { type Caller, TodoSink } from "./todo.ts";
+import { eventually } from "../testing.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36";
@@ -37,7 +38,7 @@ function fakeFixer() {
     wait: (_m, runId) => new Promise((resolve) => ends.set(runId, resolve)),
   };
   const end = async (runId: string, e: Partial<RunEnd> & { text: string }) => {
-    for (let i = 0; i < 50 && !ends.has(runId); i++) await Bun.sleep(1);
+    await eventually(() => ends.has(runId));
     ends.get(runId)!({ status: "done", error: null, ...e });
   };
   return { port, starts, end, failWith: (m: string | null) => (fail = m) };
@@ -76,7 +77,7 @@ function setup(o: { todo?: ReturnType<typeof fakeTodo>; machines?: string[]; dep
 }
 
 const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(1);
+  await eventually(cond);
   expect(cond()).toBe(true);
 };
 
@@ -209,7 +210,7 @@ describe("fixing", () => {
     expect(fixer.starts).toHaveLength(1);
     expect(store.get(2)!.status).toBe("queued");
     await fixer.end("run-1", { text: RESULT("not-fixed") });
-    for (let i = 0; i < 50 && fixer.starts.length < 2; i++) await Bun.sleep(1);
+    await eventually(() => fixer.starts.length >= 2);
     expect(store.get(1)!.status).toBe("failed");
     expect(fixer.starts).toHaveLength(2);
     expect(fixer.starts[1]!.body.message).toContain("are 2 requests");
@@ -264,7 +265,7 @@ describe("fixing", () => {
     await service.idle();
     expect(service.fix({ ids: [1, 99] })).toEqual({ queued: 1 });
     expect(fixer.starts).toHaveLength(1);
-    for (let i = 0; i < 50 && fixer.starts.length < 2; i++) await Bun.sleep(1);
+    await eventually(() => fixer.starts.length >= 2);
     expect(fixer.starts[1]!.body.message).toContain("rejected: still broken");
     await fixer.end("run-2", { text: RESULT("fixed") });
     await service.idle();
@@ -306,7 +307,7 @@ describe("fixing", () => {
     expect(fixer.starts[0]!.body.message).toContain("are 2 requests");
     expect(store.get(2)!.status).toBe("queued");
     await fixer.end("run-1", { text: RESULT("not-fixed") });
-    for (let i = 0; i < 50 && fixer.starts.length < 2; i++) await Bun.sleep(1);
+    await eventually(() => fixer.starts.length >= 2);
     expect(fixer.starts[1]!.machine).toBe("");
     await fixer.end("run-2", { text: RESULT("not-fixed") });
     await service.idle();
@@ -523,7 +524,7 @@ describe("following the task", () => {
     service.saveSettings({ enabled: true, appsDefault: true, mode: "auto" });
     const { id } = await service.submit("notes", { text: "fix it on mac", machine: "mac" }, "");
     await fixer.end("run-1", { text: RESULT("fixed") });
-    for (let i = 0; i < 50 && store.get(id)!.status === "fixing"; i++) await Bun.sleep(1);
+    await eventually(() => store.get(id)!.status !== "fixing");
     expect(fixer.starts[0]!.machine).toBe("mac");
     expect(calls.length).toBeGreaterThan(3);
     expect(calls.filter((c) => !c.startsWith("mac:"))).toEqual([]);
