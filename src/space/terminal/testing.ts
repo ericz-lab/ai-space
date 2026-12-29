@@ -1,4 +1,5 @@
 // Test helpers of the terminal: a page's socket and the requests around it.
+import { WINDOWS } from "../testing.ts";
 
 /** A page's end of a terminal session, as text. */
 export type Client = {
@@ -12,6 +13,9 @@ export type Client = {
   cut: () => void;
   closed: Promise<{ code: number; reason: string }>;
 };
+
+/** How long a wait lasts: a Windows CI runner now and then stalls for seconds (.github/workflows/core.yml), and a shell starting then has said nothing for more than 5. */
+const WAIT_MS = WINDOWS ? 15_000 : 5000;
 
 export function connect(url: string): Client {
   const ws = new WebSocket(url);
@@ -38,8 +42,8 @@ export function connect(url: string): Client {
     out: () => out,
     controls,
     send: (text) => ws.send(new TextEncoder().encode(text)),
-    waitFor: (re, ms = 5000) => until(() => (re.test(out) ? out : undefined), ms, String(re)),
-    waitControl: (type, ms = 5000) => until(() => controls.find((c) => c.type === type), ms, `control ${type}`),
+    waitFor: (re, ms = WAIT_MS) => until(() => (re.test(out) ? out : undefined), ms, String(re)),
+    waitControl: (type, ms = WAIT_MS) => until(() => controls.find((c) => c.type === type), ms, `control ${type}`),
     cut: () => (ws as unknown as { terminate(): void }).terminate(),
     closed,
   };
