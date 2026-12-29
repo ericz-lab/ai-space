@@ -127,6 +127,14 @@ test("a conversation goes on after the app declared agents of its own, also one 
   expect(s.turns.at(-1)).toMatchObject({ cwd: src, sessionId: sid });
 });
 
+test("a conversation says when to write a list of steps, with its runtime's own tool; an unwatched turn does not", async () => {
+  const s = await space();
+  await s.say("board/analyst", { interactive: true });
+  await s.say("board/analyst");
+  const told = s.turns.map((t) => t.systemPrompt?.match(/write them down first with (\w+)/)?.[1]);
+  expect(told).toEqual(["TodoWrite", undefined]);
+});
+
 test("a declared agent may change its app's source and nothing else of app-src, and can install what it built", async () => {
   const s = await space();
   await s.source("other", "name: other\n");

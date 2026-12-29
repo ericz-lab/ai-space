@@ -6,7 +6,7 @@ import type { AppInfo } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
 import { commandOf } from "../develop/develop-composer-rules.ts";
-import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type TodoItem, type ToolStep } from "../develop/develop-turns.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
 import { errorSaid, repeatsError } from "./failure-words.ts";
@@ -28,6 +28,8 @@ export type Block =
   | { kind: "added"; id: string; text: string }
   /** The line for what was done from here to the next message: `steps` behind it, `last` when none follows. */
   | { kind: "work"; id: string; steps: DevStep[]; last: boolean; /** Children sent out in it. */ sent: number }
+  /** The steps the agent wrote down for itself, as they stand now. */
+  | { kind: "list"; id: string; items: TodoItem[] }
   | { kind: "compact"; id: string; step: Step<"compact"> };
 /** One turn as drawn: `work` is all that stands behind its lines, `blocks` in reading order. */
 export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[]; /** The answers its last words offer, once it ended well. */ choices: string[] };
@@ -72,8 +74,14 @@ export function keptIn(turn: DevTurn, clean: (text: string) => string, kept: Kep
  * of an ended turn says its closing texts (or, when it ended on a call, the last thing it said).
  * `kept`: from this text of the turn on all of them stand: somebody is reading there. Parts that came
  * before it since are numbered down from 0, so what is on the page keeps its name.
+ * `list`: the steps it wrote down (develop-turns.ts readTodos). They stand once, under the line of the
+ * part they were first written in, and the calls that wrote them are in no line: they would only say it again.
  */
-export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x, kept?: Kept): LaidTurn {
+export function layTurn(whole: DevTurn, clean: (text: string) => string = (x) => x, kept?: Kept, list?: TodoItem[]): LaidTurn {
+  const wrote = (s: DevStep) => s.kind === "tool" && toolKind(s.name) === "todo";
+  const turn = list ? { ...whole, steps: whole.steps.filter((s) => !wrote(s)) } : whole;
+  const first = list ? whole.steps.findIndex(wrote) : -1;
+  let listed = first < 0 ? -1 : whole.steps.slice(0, first).filter((s) => s.kind === "steer").length;
   const work: DevStep[] = [];
   const blocks: Block[] = [];
   const shows = (list: Shown[]) => {
@@ -92,6 +100,7 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
     const main = first < 0 ? newest : first;
     const line: Extract<Block, { kind: "work" }> = { kind: "work", id: `work:${n}`, steps: [], last, sent: 0 };
     const at = blocks.push(line) - 1;
+    if (list && listed-- === 0) blocks.push({ kind: "list", id: "list", items: list });
     steps.forEach((s, i) => {
       if (s.kind === "text") {
         const { shown, text } = showLines(splitChoices(clean(s.text), s.live).text);
@@ -123,12 +132,12 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
   }
   part(turn.steps.slice(from), n, true);
   const closing = turn.end === "done" ? turn.steps.findLast((s) => s.kind === "steer" || (s.kind === "text" && !!clean(s.text).trim())) : undefined;
-  return { turn, work, blocks, choices: closing?.kind === "text" ? splitChoices(clean(closing.text)).choices : [] };
+  return { turn: whole, work, blocks, choices: closing?.kind === "text" ? splitChoices(clean(closing.text)).choices : [] };
 }
 
-/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. `kept` by the turn's id. */
-export function layTurns(turns: DevTurn[], clean?: (text: string) => string, kept?: ReadonlyMap<string, Kept>): LaidTurn[] {
-  const laid = turns.map((t) => layTurn(t, clean, kept?.get(t.id)));
+/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. `kept` and `lists` by the turn's id. */
+export function layTurns(turns: DevTurn[], clean?: (text: string) => string, kept?: ReadonlyMap<string, Kept>, lists?: ReadonlyMap<string, TodoItem[]>): LaidTurn[] {
+  const laid = turns.map((t) => layTurn(t, clean, kept?.get(t.id), lists?.get(t.id)));
   const seen = new Set<string>();
   for (const l of laid.toReversed()) {
     l.blocks = l.blocks.filter((b) => b.kind !== "show" || !seen.has(showKey(b.show)));

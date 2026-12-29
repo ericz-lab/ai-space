@@ -68,8 +68,11 @@ const NO_TOKENS: TokenBreakdown = { inputTokens: 0, cachedInputTokens: 0, cacheW
 
 type Approval = { rpcId: number | string; kind: "command" | "file" | "permissions" | "question"; permissions?: unknown; questions?: AgentQuestion[] };
 
-/** The process's command after the binary: live web search, and the question tool outside plan mode. */
-export const CODEX_LIVE_ARGS = ["app-server", "-c", 'web_search="live"', "--enable", "default_mode_request_user_input"];
+/**
+ * The process's command after the binary: live web search, the plan tool (docs/runtimes.md#the-list-of-steps;
+ * Codex 0.175 leaves it out unless asked), and the question tool outside plan mode.
+ */
+export const CODEX_LIVE_ARGS = ["app-server", "-c", 'web_search="live"', "-c", "tools.update_plan.enabled=true", "--enable", "default_mode_request_user_input"];
 
 const TOOL_ITEMS = new Set(["commandExecution", "fileChange", "mcpToolCall", "webSearch"]);
 

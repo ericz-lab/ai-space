@@ -41,6 +41,8 @@ export type KindTraits = {
   completionFiles: boolean;
   /** Whether an agent's manifest tool list (Claude Code's syntax) is passed to its chat turns as allowed tools. */
   manifestTools: boolean;
+  /** The tool a conversation's turn writes its list of steps with, where ai-space turns one on and the prompt says when to use it (docs/runtimes.md#the-list-of-steps); null for a kind left as it is. */
+  stepTool: "TodoWrite" | "update_plan" | null;
   /** Whether a runtime of this kind may run on a `machines:` ssh login (docs/model-machines.md); its configuration may still rule it out. */
   overSsh: boolean;
   /** Whether its tiers are offered as the workspace's default model (Settings → model preference). */
@@ -60,6 +62,7 @@ export const KIND_TRAITS = {
     completionTools: "any",
     completionFiles: true,
     manifestTools: true,
+    stepTool: "TodoWrite",
     overSsh: true,
     defaultModelChoice: true,
   },
@@ -75,6 +78,7 @@ export const KIND_TRAITS = {
     completionTools: "web",
     completionFiles: true,
     manifestTools: false,
+    stepTool: "update_plan",
     overSsh: true,
     defaultModelChoice: true,
   },
@@ -91,6 +95,7 @@ export const KIND_TRAITS = {
     completionTools: "web",
     completionFiles: false,
     manifestTools: false,
+    stepTool: null,
     overSsh: true,
     defaultModelChoice: false,
   },
@@ -107,6 +112,7 @@ export const KIND_TRAITS = {
     completionTools: "any",
     completionFiles: true,
     manifestTools: false,
+    stepTool: null,
     overSsh: false,
     defaultModelChoice: false,
   },
@@ -123,6 +129,7 @@ export const KIND_TRAITS = {
     completionTools: "none",
     completionFiles: true,
     manifestTools: false,
+    stepTool: null,
     overSsh: false,
     defaultModelChoice: false,
   },

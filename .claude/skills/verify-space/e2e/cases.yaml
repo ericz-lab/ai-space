@@ -1009,6 +1009,55 @@ cases:
       - text: "Closing line 24"
       - js: '[...document.querySelectorAll(".tk-answer > *")].map((e) => ["person", "tk-work", "tk-say"].find((c) => e.classList.contains(c))).filter(Boolean).join(" ") === sessionStorage.kinds'
 
+  - id: shell-steps-list
+    title: The steps of a turn stand open once while it runs, above the box when scrolled away, then fold to one line, the same after a reload
+    tags: [shell, chat]
+    timeout: 20000
+    steps:
+      - goto: /
+      - type: { into: main textarea, text: "long:1:100" }
+      - press: Enter
+      - text: "Closing line 24"
+      - gone: .tk-work.running
+      - type: { into: main textarea, text: "tasks:steps-list.md" }
+      - press: Enter
+      - see: role=region[name="Steps"]
+      - see: role=image[name="In progress"]
+      - js: document.querySelectorAll(".tk-list").length === 1 && document.querySelectorAll(".tk-list li").length === 3 && !document.querySelector(".develop-todobar")
+      - js: '(window.card = document.querySelector(".tk-list")) && true'
+      # The box asks to allow the edit; the third step waits with it.
+      - see: role=button[name="Allow"]
+      - js: 'card.isConnected && [...card.querySelectorAll("li")].map((li) => li.className).join(" ") === "done done active"'
+      # Scrolled away from it, the bar above the box takes over; back at it, the bar goes.
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); b.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 })); b.scrollTop = 0; return true; })()'
+      - see: .develop-todobar
+      - js: document.querySelector(".tk-scroll").scrollTop === 0
+      - js: '(card.scrollIntoView({ block: "center" }), true)'
+      - gone: .develop-todobar
+      - click: role=button[name="Allow"]
+      - see: role=button[name="3 steps done"]
+      - gone: .tk-list
+      - click: role=button[name="3 steps done"]
+      - js: document.querySelectorAll(".tk-list li.done").length === 3
+      - reload: true
+      - see: role=button[name="3 steps done"]
+      - gone: .tk-list
+
+  - id: shell-steps-stopped
+    title: A stopped turn says how many of its steps were done, on a phone and with TodoWrite
+    tags: [shell, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "work:steps-stopped.md" }
+      - press: Enter
+      - js: '[...document.querySelectorAll(".tk-list li")].map((li) => li.className).join(" ") === "done active pending"'
+      - js: document.documentElement.scrollWidth <= innerWidth
+      - click: role=button[name="Stop"]
+      - see: role=button[name^="Stopped with"]
+      - gone: .tk-list
+
   - id: shell-reading-stays
     title: Scrolled up a little while a turn streams, what is read stays put to the end of the turn and after
     tags: [shell, phone, chat]
