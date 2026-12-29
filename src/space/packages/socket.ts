@@ -160,7 +160,9 @@ export function attachmentResponse(attachment: Attachment, input: ReadableStream
   void (async () => {
     try {
       for await (const frame of socketFrames(input)) {
-        if (state !== 1) break;
+        // Closed here: what was still on its way is read and dropped. Leaving the loop would cancel the request,
+        // and the other side then loses the close with its reason.
+        if (state !== 1) continue;
         if (frame.kind === "close") { finish(frame.code, frame.reason, true); break; }
         const bytes = Buffer.from(frame.data, "base64");
         attachment.message(ws as never, frame.binary ? bytes : new TextDecoder("utf-8", { fatal: true }).decode(bytes));

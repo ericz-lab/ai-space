@@ -75,7 +75,11 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/terminal/sessions/:id": { DELETE: echo("terminal kill") },
     "/api/terminal/ws": { GET: (req: Req, server: { upgrade: (r: Request, o: unknown) => boolean }) => {
       if (new URL(req.url).searchParams.get("ticket") !== "t1") return Response.json({ ok: false, error: "ticket is unknown" }, { status: 401 });
-      const attachment: WsAttachment = { open: (ws) => void ws.send("ready"), message: (ws, m) => void ws.send(`echo:${m}`), close: () => { state.terminalClosed = true; } };
+      const attachment: WsAttachment = { open: (ws) => void ws.send("ready"), message: (ws, m) => {
+        if (m !== "bye") return void ws.send(`echo:${m}`);
+        ws.send("x".repeat(900_000));
+        ws.close(4000, "opened somewhere else");
+      }, close: () => { state.terminalClosed = true; } };
       return server.upgrade(req, { data: { attachment } }) ? undefined : Response.json({ ok: false }, { status: 400 });
     } },
   };
@@ -385,6 +389,17 @@ test("a chat stream survives an unrelated grant change and is cut when the agent
   // New turns are refused at once.
   const again = await fetch(`${s.base}/api/peers/box/agents/media/helper/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(again.status).toBe(403);
+});
+
+test("the reason a peer closes a socket for arrives, behind a large message and with more on its way from the viewer", async () => {
+  const s = await setup({ scopes: ["panel", "terminal"] });
+  for (let i = 0; i < 5; i++) {
+    const ws = new WebSocket(`${s.base.replace("http", "ws")}/api/peers/box/terminal/ws?ticket=t1`);
+    const closed = new Promise<string>((r) => { ws.onclose = (e) => r(`${e.code} ${e.reason}`); });
+    await new Promise((r) => { ws.onmessage = r; });
+    for (const m of ["one", "bye", "two", "three"]) ws.send(m);
+    expect(await closed).toBe("4000 opened somewhere else");
+  }
 });
 
 test("a terminal socket is bridged over the channel, survives another scope's removal and closes with its own", async () => {
