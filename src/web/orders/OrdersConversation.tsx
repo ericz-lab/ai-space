@@ -10,7 +10,7 @@ import { Loading } from "../States.tsx";
 import { DelegationResult, DelegationStep, RunSteps, SayFate, isEnded, useScrollToWaiting } from "../ChatWork.tsx";
 import { type ModelChoice, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
-import { scrollBehavior } from "../motion.ts";
+import { useFollow } from "../shell/talk-follow.ts";
 import { Avatar, LeadChip, StatusGlyph, useDelegateName } from "../OrdersBits.tsx";
 import { SayBox } from "./OrdersComposer.tsx";
 import { type ImportedTranscript, type Message, type OrderView, type TopicState, type TopicView, DIRECTOR_AGENT, TOPIC_GLYPH, elapsed, leadOf, liveWords, missingSays, nameIn, parseBrief, personWords, stepLine, steeredOrders, isInterruptMark } from "../orders-rules.ts";
@@ -58,42 +58,11 @@ export function OrdersHead({ onBack, rail, backAlways, children }: HeadActions &
 /**
  * The centre's scrolling body, its content in a centred reading column. It starts at the newest
  * content and stays there as content arrives while the person was at the bottom; scrolled up, a
- * "Jump to latest" button floats over the box and nothing moves under the person.
+ * "Jump to latest" button floats over the box and nothing moves under the person (shell/talk-follow.ts).
  */
 export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string; colRef?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
   const { t } = useLang();
-  const box = useRef<HTMLDivElement>(null);
-  const own = useRef<HTMLDivElement>(null);
-  const col = colRef ?? own;
-  const atBottom = useRef(true);
-  const [away, setAway] = useState(false);
-  useEffect(() => {
-    atBottom.current = true;
-    setAway(false);
-    if (box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [resetKey]);
-  useEffect(() => {
-    const el = box.current;
-    const inner = col.current;
-    if (!el || !inner) return;
-    const onScroll = () => {
-      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      setAway(!atBottom.current);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const grown = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight; });
-    grown.observe(inner);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      grown.disconnect();
-    };
-  }, []);
-  const jump = () => {
-    const el = box.current;
-    if (!el) return;
-    atBottom.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
-  };
+  const { box, col, away, toEnd } = useFollow(resetKey, colRef);
   return (
     <div className="orders-scrollwrap">
       <div className="orders-scroll" ref={box}>
@@ -102,7 +71,7 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
         </div>
       </div>
       {away && (
-        <button type="button" className="orders-jump" onClick={jump}>
+        <button type="button" className="orders-jump" onClick={toEnd}>
           <Glyph name="down" size={12} weight={1.6} /> {t("orders.jump")}
         </button>
       )}

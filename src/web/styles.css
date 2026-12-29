@@ -3243,6 +3243,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-pr-note.err { color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+/* The conversation's (shell/talk-follow.ts): the page holds the reader's place itself, and what came in above waits for the view to rest. */
+.orders-scrollwrap > .orders-scroll { overflow-anchor: none; }
+.orders-scrollwrap > .orders-scroll > .orders-col { margin-top: var(--tk-owed, 0); }
 .orders-col { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; }
 .orders-jump {
   position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { scrollBehavior } from "../motion.ts";
 
 /**
@@ -68,10 +68,11 @@ function markOf(box: HTMLElement, col: HTMLElement): Mark {
   return mark;
 }
 
-/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. `hold`: do so now, for what was just put in and no scroll or size has told of yet. */
-export function useFollow(sent: number) {
+/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. `hold`: do so now, for what was just put in and no scroll or size has told of yet. `sent`: with another one the view is at the newest words again. `given`: the ref of the content, where the page has one. */
+export function useFollow(sent: number | string, given?: RefObject<HTMLDivElement | null>) {
   const box = useRef<HTMLDivElement>(null);
-  const col = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  const col = given ?? own;
   const following = useRef(true);
   const settle = useRef(() => {});
   const [away, setAway] = useState(false);
