@@ -57,7 +57,7 @@ Cards saved on the canvas are brought into the columns when the page is drawn (`
 
 **The cards.** A card is dragged to where it should be and pulled larger or smaller at its corner, at any time, and the cards it would cover move down. On the canvas it lands on a quarter of a cell and leaves room as it is. A widget larger than its own size is drawn larger, not only given more room.
 
-<a id="where-a-card-opens"></a>**Where a card opens.** A click on a widget's title, on More or on a link in its body opens the app it leads to in the same window, at the link's own page, as the app's icon does, and Back returns; in a conversation the app opens beside it, in the right pane. A link to another site, a click with ⌘, Ctrl or Shift, and an app this page cannot frame open a tab as any link does (`src/web/shell/app-links.ts`).
+<a id="where-a-card-opens"></a>**Where a card opens.** A click on a widget's title, on More or on a link in its body opens the app it leads to in the same window, at the link's own page, as the app's icon does, and Back returns; in a conversation the app opens beside it, in the right pane. A link to another site, a click with ⌘, Ctrl or Shift, and a link in the body to an app this page cannot frame open a tab as any link does; the title and More of such an app open its page here, which offers the tab (`src/web/shell/app-links.ts`).
 
 **Edit** adds, removes, renames and deletes, changes the layout, and there a finger can move a card too, after holding it for a moment, and the keyboard: the arrow keys move a card (on the page up and down past the next one, and an icon by half a column), with Shift they resize it. Every change saves by itself.
 
