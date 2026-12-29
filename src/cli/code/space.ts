@@ -1,7 +1,7 @@
 import { DEVELOPER_AGENT } from "../../space/agents/builtin.ts";
 import { type Decoded, array, boolean, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationState } from "../../space/conversations/types.ts";
-import { LEVELS, type Level } from "../../space/permissions/types.ts";
+import { LEVELS, type Level, narrower } from "../../space/permissions/types.ts";
 import { GATEWAY_RUNTIME } from "../../space/runtimes/gateway-models.ts";
 import type { Client } from "../client.ts";
 import { ApiError } from "../types.ts";
@@ -88,9 +88,10 @@ export function createCodeSpace(client: Client, deps: { timing?: Partial<Timing>
     );
 
   const conversations = () => read(line, "/api/conversations", conversationList);
+  /** The Developer's, but for those nothing was ever said in: made for a first message that was refused, or opened in the panel and left. */
   const developed = async (): Promise<(Resumable & { runId: string | null })[]> =>
     (await conversations()).conversations
-      .flatMap(({ id, machine, source, agent, sid, ref, title, state, runId, lastActiveAt }) => (source === "develop" && agent === DEVELOPER_AGENT && ref !== null ? [{ id, machine, session: ref, sid, title, state, runId, lastActiveAt }] : []))
+      .flatMap(({ id, machine, source, agent, sid, ref, title, state, runId, lastActiveAt }) => (source === "develop" && agent === DEVELOPER_AGENT && ref !== null && (sid !== null || runId !== null || title) ? [{ id, machine, session: ref, sid, title, state, runId, lastActiveAt }] : []))
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt);
 
   /** What a conversation is on its machine. A peer serves no Develop session: its settings and its directory stay there. */
@@ -171,8 +172,9 @@ export function createCodeSpace(client: Client, deps: { timing?: Partial<Timing>
         soFar(machine, c),
         offerOf(machine).catch(() => null),
         c.sid ? read(line, developerRoute(machine, "/sessions"), chatList).then((d) => d.sessions.find((s) => s.sid === c.sid), () => undefined) : undefined,
-        // The level the person gave it there is not told: it begins again with the machine's own.
-        options.permission ?? c.row?.permission ?? levelOf(machine, null),
+        // A peer does not tell the level the person gave the conversation there. The machine's own may be freer than that
+        // (a conversation kept at "ask" on a machine set to "full"), so nothing goes on freer than "ask first" unasked.
+        options.permission ?? c.row?.permission ?? levelOf(machine, null).then((l) => narrower("ask", l)),
       ]);
       const session = new Conversation({ client, timing }, {
         place: c.place,

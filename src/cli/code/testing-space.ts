@@ -55,15 +55,25 @@ export async function testSpace(machine: string | null = null) {
   const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   const db = new Database(":memory:");
-  const runs = new RunRegistry(db);
-  const sessions = new SessionStore(db);
-  const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
-  const develop = new DevelopService({ store: new DevelopStore(db), runs, worktrees: { add: () => Promise.reject(new Error("not here")), get: () => undefined } });
-  const routes = {
-    ...createAgentRoutes({ ws, registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes, runs, home, develop }),
-    ...createDevelopRoutes({ service: develop, sent: new SentMessages(db), callerApp: async () => null }),
+  /** The Space's process: what it holds in memory is gone with it, the database stays. */
+  const boot = () => {
+    const runs = new RunRegistry(db);
+    const runtimes = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeLiveBin("claude"), chatArgs: [] }] });
+    const develop = new DevelopService({ store: new DevelopStore(db), runs, worktrees: { add: () => Promise.reject(new Error("not here")), get: () => undefined } });
+    const routes = {
+      ...createAgentRoutes({ ws, registry: new AppRegistry(), layout: new LayoutStore(db), sessions: new SessionStore(db), runtimes, runs, home, develop }),
+      ...createDevelopRoutes({ service: develop, sent: new SentMessages(db), callerApp: async () => null }),
+    };
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, routes, fetch: () => Response.json({ ok: false, error: "no such path" }, { status: 404 }) });
+    const end = async () => {
+      await server.stop(true);
+      develop.close();
+      await runs.shutdown(0);
+      await runtimes.closeLive();
+    };
+    return { runs, develop, origin: server.url.origin, end };
   };
-  const inner = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, routes, fetch: () => Response.json({ ok: false, error: "no such path" }, { status: 404 }) });
+  let inner = boot();
 
   const asked: Asked[] = [];
   const strays: string[] = [];
@@ -72,7 +82,7 @@ export async function testSpace(machine: string | null = null) {
   const state = { level: "ask", online: true };
 
   const conversations = async (): Promise<ConversationView[]> =>
-    (await develop.views()).map((s: SessionView) => ({
+    (await inner.develop.views()).map((s: SessionView) => ({
       id: `${machine ? `${machine}/` : ""}00000000-0000-4000-8000-${String(s.id).padStart(12, "0")}`,
       machine, source: "develop", agent: DEVELOPER_AGENT, sid: s.sid, ref: s.id, app: null, title: s.title, state: s.state, runId: s.runId, unread: s.unread, pinned: s.pinned, archived: s.archived, parentId: null,
       createdAt: Date.parse(s.createdAt), lastActiveAt: Date.parse(s.lastActiveAt),
@@ -99,7 +109,7 @@ export async function testSpace(machine: string | null = null) {
     if (path === "/api/conversations") return Response.json({ ok: true, conversations: await conversations(), machines: machine ? [{ name: machine, online: state.online, heardAt: Date.now() }] : [] } satisfies ConversationList);
     if (path === "/api/permissions/resolve") return Response.json({ ok: true, resolved: { level: state.level } });
     const gone = new AbortController();
-    const res = await fetch(`${inner.url.origin}${path}${url.search}`, { method: req.method, headers: { "content-type": "application/json" }, ...(text ? { body: text } : {}), signal: gone.signal });
+    const res = await fetch(`${inner.origin}${path}${url.search}`, { method: req.method, headers: { "content-type": "application/json" }, ...(text ? { body: text } : {}), signal: gone.signal });
     if (spoiled === "lost") {
       gone.abort();
       return new Response("bad gateway", { status: 502 });
@@ -130,13 +140,32 @@ export async function testSpace(machine: string | null = null) {
       { headers: res.headers },
     );
   }
-  const front = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: answer });
+  const listen = (port: number) => Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, fetch: answer });
+  let front = listen(0);
+  const { port } = front;
   const client = new Client({ url: front.url.origin, token: "", appToken: "" }, fetch);
   const opened: CodeSession[] = [];
   const code = createCodeSpace(client, { timing: { firstWaitMs: 10, maxWaitMs: 40, sendForMs: 400, answerMs: 20_000 } });
 
   return {
-    machine, path, runs, develop, asked, strays, streams, state, client,
+    machine, path, asked, strays, streams, state, client,
+    get runs() {
+      return inner.runs;
+    },
+    get develop() {
+      return inner.develop;
+    },
+    /** The Space goes away in the middle of what it does, and comes back on the same port: stopped in order, killed (its newest run was never written down), or without the runs it had. */
+    async down() {
+      await front.stop(true);
+      await inner.end();
+    },
+    up(after: "stopped" | "killed" | "forgotten") {
+      if (after === "killed") db.exec("UPDATE agent_runs SET status = 'running', error = NULL, finished_at = NULL, events = '[]' WHERE id = (SELECT id FROM agent_runs ORDER BY started_at DESC, rowid DESC LIMIT 1)");
+      if (after === "forgotten") db.exec("DELETE FROM agent_runs");
+      inner = boot();
+      front = listen(port!);
+    },
     code: {
       ...code,
       start: async (...a: Parameters<typeof code.start>) => keep(await code.start(...a)),
@@ -147,15 +176,12 @@ export async function testSpace(machine: string | null = null) {
     spoil: (f: Fault) => void (fault = f),
     heal: () => void (fault = () => null),
     /** Ask the Space itself, as the panel would. */
-    panel: (method: string, path: string, body?: unknown) => fetch(`${inner.url.origin}/api${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }),
-    running: (): RunInfo[] => runs.list({ agent: DEVELOPER_AGENT }).filter((r) => r.status === "running"),
+    panel: (method: string, path: string, body?: unknown) => fetch(`${inner.origin}/api${path}`, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }),
+    running: (): RunInfo[] => inner.runs.list({ agent: DEVELOPER_AGENT }).filter((r) => r.status === "running"),
     async close() {
       for (const s of opened) s.close();
       await front.stop(true);
-      await inner.stop(true);
-      develop.close();
-      await runs.shutdown(0);
-      await runtimes.closeLive();
+      await inner.end();
       db.close();
       for (const [k, v] of Object.entries(before)) {
         if (v === undefined) delete process.env[k];

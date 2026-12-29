@@ -344,7 +344,7 @@ export class Conversation implements CodeSession {
     this.changed();
     const id = crypto.randomUUID();
     try {
-      const develop = await this.made(message);
+      const develop = await this.made();
       const { model, permission, effort } = this.settings;
       // "Ask first" is said too: a turn without a mode is left to what the machine takes for one.
       const headers = await this.ask("/chat", once({ message, develop, interactive: true, permissionMode: LEVEL_MODE[permission] ?? "default", ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(command ? { command } : {}) }, id));
@@ -352,6 +352,8 @@ export class Conversation implements CodeSession {
       if (!run) throw new Error("The Space started no turn.");
       live.runId = run;
       this.seen.add(run);
+      // As the Space names it, by the first message it took.
+      this.title ||= titleFrom(message);
       this.follow(live);
       return true;
     } catch (e) {
@@ -371,7 +373,7 @@ export class Conversation implements CodeSession {
   }
 
   /** The Develop session's number; the first message makes it. */
-  private async made(message: string): Promise<number> {
+  private async made(): Promise<number> {
     if (this.session !== null) return this.session;
     const { machine } = this.place;
     const now = JSON.stringify(this.settings);
@@ -392,7 +394,6 @@ export class Conversation implements CodeSession {
       throw await this.line.client.refusal(res);
     }
     this.session = object({ session: object({ id: number }) })(await bodyFields(res), "POST /api/develop/sessions").session.id;
-    this.title ||= titleFrom(message);
     this.watch();
     // Changed since it was asked for.
     if (settings !== JSON.stringify(this.settings)) await this.keep(this.settings);

@@ -266,6 +266,108 @@ for (const machine of [null, "box"]) {
       await expect(at.code.start({ machine, path: at.path })).rejects.toThrow("no such directory");
     });
 
+    test("two conversations at once hear nothing of each other: not a turn, not a job", async () => {
+      const at = await space(machine);
+      const a = await at.code.start({ machine, path: at.path });
+      const b = await at.code.start({ machine, path: at.path });
+      // The first turn of `a` is not heard from for a while, so `a` has no name to know its own turns by.
+      let first = "";
+      at.spoil(({ path }) => {
+        const run = /\/runs\/([^/]+)\/events$/.exec(path)?.[1];
+        if (run) first ||= run;
+        return run && run === first ? new Response("", { status: 503 }) : null;
+      });
+      await a.send("wait");
+      await until(a, (v) => v.connection === "retrying");
+      for (const m of ["b1", "b2"]) {
+        await b.send(m);
+        await b.settled();
+      }
+      at.heal();
+      await a.send("go");
+      await a.settled();
+      expect([people(a.view()), people(b.view())]).toEqual([["wait"], ["b1", "b2"]]);
+      // A job of `a` that goes on, under the name a job of `b` has that ends.
+      const recorded = join(at.path, "recorded.jsonl");
+      const lines = [
+        { type: "assistant", message: { content: [{ type: "tool_use", id: "bg-tool", name: "Bash", input: { command: "sleep 9", run_in_background: true } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bg-tool", content: "Command running in background with ID: job-9." }] } },
+        { type: "result", subtype: "success", is_error: false, result: "" },
+      ];
+      await Bun.write(recorded, lines.map((l) => `${JSON.stringify(l)}\n`).join(""));
+      await a.send(`fixture:${recorded}`);
+      await a.settled();
+      const job = (v: CodeView) => v.turns.flatMap((t) => t.steps).find((x) => x.id === "tool:bg-tool")?.state;
+      expect(job(a.view())).toBe("background");
+      await b.send("bg:1");
+      await until(b, (v) => idle(v) && v.turns.some((t) => words(t).includes("woke 1")) && job(v) === "completed");
+      const [own, others] = [people(a.view()), people(b.view())];
+      // A turn from the panel is the last each of them hears of: all before it was heard by then.
+      for (const s of [a, b]) {
+        await at.panel("POST", `/agents/${DEVELOPER_AGENT}/chat`, { message: "last", develop: s.view().session, interactive: true });
+        await until(s, (v) => idle(v) && v.turns.at(-1)!.person === "last");
+      }
+      await a.send("a again");
+      await a.settled();
+      expect([people(a.view()), people(b.view())]).toEqual([[...own, "last", "a again"], [...others, "last"]]);
+      expect(job(a.view())).toBe("background");
+      expect(own).toHaveLength(2);
+    });
+
+    for (const [how, over] of [["stopped", { end: "failed", error: "ai-space shut down during the turn" }], ["killed", { end: "failed", error: "ai-space restarted during the turn" }], ["forgotten", { end: "lost", error: expect.stringContaining("unknown run") }]] as const) {
+      test(`a Space that comes back in the middle of a turn (${how}): the turn is over, and the next message goes`, async () => {
+        const at = await space(machine);
+        const s = await at.code.start({ machine, path: at.path });
+        await s.send("hello");
+        await s.settled();
+        await s.send("long:9:300");
+        await until(s, (v) => words(v.turns.at(-1)).length > 0);
+        await s.send("added words");
+        await at.down();
+        await until(s, (v) => v.connection === "retrying");
+        expect(s.view().running).toBe(true);
+        at.up(how);
+        const last = await s.settled();
+        expect(last).toMatchObject(over);
+        expect(words(last!).length).toBeGreaterThan(0);
+        expect(await s.stop()).toEqual(["added words"]);
+        await until(s, (v) => v.connection === "ok");
+        await s.send("next");
+        expect(await s.settled()).toMatchObject({ person: "next", end: "done" });
+        expect(people(s.view())).toEqual(["hello", "long:9:300", "next"]);
+      });
+    }
+
+    test("a first message that is refused leaves nothing to go on with, and the next one goes with the settings chosen since", async () => {
+      const at = await space(machine);
+      const s = await at.code.start({ machine, path: at.path }, { model: "nope/nope" });
+      await expect(s.send("hello")).rejects.toThrow("runtime nope is not configured");
+      await expect(s.send("x".repeat(20_001))).rejects.toThrow("longer than 20000 characters");
+      expect(s.view()).toMatchObject({ title: "", turns: [], running: false });
+      expect(await at.develop.views()).toHaveLength(1);
+      expect(await at.code.resumable(machine ? { machine } : { machine, path: at.path })).toEqual([]);
+      const [model] = await s.models();
+      await s.set({ model: model!.value, permission: "plan" });
+      await s.send("hello again");
+      expect(await s.settled()).toMatchObject({ end: "done" });
+      expect(s.view().title).toBe("hello again");
+      expect(at.asked.filter((a) => a.path.endsWith("/chat")).at(-1)!.body).toMatchObject({ model: model!.value, permissionMode: "plan" });
+      if (!machine) expect((await at.develop.views())[0]).toMatchObject({ model: model!.value, permission: "plan" });
+      expect((await at.code.resumable()).map((r) => r.title)).toEqual(["hello again"]);
+    });
+
+    test("where the level cannot be read it is \"ask first\"", async () => {
+      const at = await space(machine);
+      at.state.level = "full";
+      expect((await at.code.start({ machine, path: at.path })).view().permission).toBe("full");
+      at.spoil((a) => (a.path === "/api/permissions/resolve" ? Response.json({ ok: false, error: "no" }, { status: 500 }) : null));
+      const s = await at.code.start({ machine, path: at.path });
+      expect(s.view().permission).toBe("ask");
+      await s.send("hello");
+      await s.settled();
+      expect(at.asked.find((a) => a.path.endsWith("/chat"))!.body.permissionMode).toBe("default");
+    });
+
     test("nothing goes on after it is left", async () => {
       const at = await space(machine);
       const s = await at.code.start({ machine, path: at.path });
@@ -320,6 +422,19 @@ describe("around a conversation", () => {
     expect(await at.code.machines()).toMatchObject([{ name: "box", online: true }]);
     await expect(at.code.resumable({ machine: "box", path: at.path })).rejects.toThrow("box does not say in which directory");
     expect(await at.code.resumable({ path: at.path }).catch(() => at.strays.splice(0) && [])).toEqual([]);
+  });
+
+  test("a peer's conversation never goes on freer than \"ask first\" unless the person says so", async () => {
+    const at = await space("box");
+    const s = await at.code.start({ machine: "box", path: at.path }, { permission: "plan" });
+    await s.send("hello");
+    await s.settled();
+    const [c] = await at.code.resumable();
+    const resumed = async (level: string, permission?: "full") => {
+      at.state.level = level;
+      return (await at.code.resume(c!, permission ? { permission } : {})).view().permission;
+    };
+    expect([await resumed("full"), await resumed("edit"), await resumed("ask"), await resumed("plan"), await resumed("ask", "full")]).toEqual(["ask", "ask", "ask", "plan", "full"]);
   });
 
   test("a directory is known by its real path, and one below a project is a place of its own", async () => {
