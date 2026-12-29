@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildLiveTurn, buildTurns, type DevStep, type ToolStep } from "../develop-turns.ts";
+import { buildLiveTurn, buildTurns, latestTodos, type DevStep, type ToolStep } from "../develop-turns.ts";
 import { LangContext } from "../../i18n.ts";
 import AgentTool from "./AgentTool.tsx";
 import ApprovalCard, { DevelopWaitingStrip } from "./ApprovalCard.tsx";
@@ -14,7 +14,7 @@ import { McpTool } from "./McpTool.tsx";
 import { CompactDivider, StepList, ToolView } from "./Steps.tsx";
 import ThinkingRow from "./ThinkingRow.tsx";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive, sessionCwd } from "./testing-streams.ts";
-import TodoTool, { DevelopTodoBar } from "./TodoTool.tsx";
+import TodoTool, { Checklist, DevelopTodoBar } from "./TodoTool.tsx";
 import { AgentTurn } from "./Turn.tsx";
 import WebTool from "./WebTool.tsx";
 
@@ -82,15 +82,22 @@ describe("Claude Code's tools", () => {
     expect(html).toContain("The release is scripts/release.ts.");
   });
 
-  test("the to-do list: a checklist in the turn, and the bar above the box", () => {
+  test("the to-do list: a closed row in the turn, each state in words, and the bar above the box", () => {
     const html = render(h(TodoTool, { step: tool(first.steps, "toolu_todo1") }));
     expect(text(html)).toContain("To-do · Add the --json flag 1 of 4");
-    expect(html).toContain('<li class="done">');
-    expect(html).toContain('<li class="active">');
-    const bar = text(render(h(DevelopTodoBar, { turns: history, running: false })));
+    expect(html).not.toContain("<li");
+    const items = [{ text: "a", status: "done" as const }, { text: "b", status: "active" as const }, { text: "c", status: "pending" as const }];
+    const states = (ended: boolean, lang?: "zh") => [...render(h(Checklist, { items, ended }), lang).matchAll(/role="img" aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(states(false)).toEqual(["Done", "In progress", "To do"]);
+    expect(states(true)).toEqual(["Done", "Not finished", "To do"]);
+    expect(states(true, "zh")).toEqual(["已完成", "没有做完", "待做"]);
+    const task = (name: string, input: Record<string, unknown>) => text(render(h(TodoTool, { step: { kind: "tool", id: "t", name, input, output: "ok", state: "completed", children: [] } })));
+    expect(task("TaskCreate", { subject: "Read the notes" })).toContain("To-do · Read the notes");
+    expect(task("TaskUpdate", { taskId: "2", status: "completed" })).toContain("To-do · #2");
+    const bar = text(render(h(DevelopTodoBar, { items: latestTodos(history), running: false })));
     expect(bar).toBe("4 of 5 Document the flag in docs/cli.md");
-    expect(text(render(h(DevelopTodoBar, { turns: history, running: false }), "zh"))).toContain("4/5");
-    expect(render(h(DevelopTodoBar, { turns: [], running: true }))).toBe("");
+    expect(text(render(h(DevelopTodoBar, { items: latestTodos(history), running: false }), "zh"))).toContain("4/5");
+    expect(render(h(DevelopTodoBar, { items: null, running: true }))).toBe("");
   });
 });
 

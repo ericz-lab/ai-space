@@ -780,8 +780,9 @@ the reader's place holds.
 the input, with the record's line numbers when it has a `structuredPatch`, +/− in the row, 24
 lines before "Show all", and "Open file"; Bash and Codex commands (command, the last 8 lines of
 output, exit status, time); Read, Grep, Glob and LS on one line with the count; WebFetch and
-WebSearch; TodoWrite and Codex's plan (`turn/plan/updated`, sent as an `update_plan` call) as a
-checklist; thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
+WebSearch; TodoWrite, Claude Code's Task tools and Codex's plan (`turn/plan/updated`, sent as an
+`update_plan` call) as one row each, a click from the list as it stood then
+([runtimes.md](runtimes.md#the-list-of-steps)); thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
 Codex's MCP calls) as server and tool. Replies are Markdown with code blocks split out, each with
 its language and Copy; no syntax colouring.
 
@@ -806,7 +807,7 @@ turn).
 **For the shell.** `DevelopConversation` takes `onOpenFile(path: string, line?: number)` and
 `onReview(turnId: string)` (both no-op by default) and `onFork()`; `Develop.tsx` opens the Files or
 Changes tab for them. Exported for the space above the composer: `DevelopWaitingStrip({ live })`
-("Waiting for you: <what>", a click scrolls to the card) and `DevelopTodoBar({ turns, running })`
+("Waiting for you: <what>", a click scrolls to the card) and `DevelopTodoBar({ items, running })`
 ("3 of 7" with the current item; a click lists them).
 
 **Taken from other projects** (read on GitHub, no code copied): Orca, folding only once a turn

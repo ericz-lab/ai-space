@@ -64,6 +64,22 @@ describe("a turn as the shell draws it", () => {
     expect(new Set(after.map((b) => b.id)).size).toBe(after.length);
   });
 
+  test("the list of steps stands once, under the line of the part it was first written in, and its calls are in no line", () => {
+    const todo = () => tool("TodoWrite", { todos: [] });
+    const ls = () => tool("Bash", { command: "ls" });
+    const items = [{ text: "Read", status: "active" as const }];
+    const shown = (t: DevTurn, list?: typeof items) => layTurn(t, undefined, undefined, list).blocks.map((b) => (b.kind === "text" ? b.text : b.kind === "work" ? `work ${b.steps.length}` : b.kind));
+    const steps = [todo(), ls(), text("Looking."), todo(), ls(), text("Done."), todo()];
+    expect(shown(turn("go", steps, { end: "running" }), items)).toEqual(["work 3", "list", "Done."]);
+    expect(shown(turn("go", steps), items)).toEqual(["work 3", "list", "Done."]);
+    // Written after a message was added: in that part, and it stays there.
+    expect(shown(turn("go", [ls(), steer("and B"), todo(), ls(), steer("and C"), todo(), text("Done.")]), items)).toEqual(["work 1", "added", "work 1", "list", "added", "Done."]);
+    // No list came of the calls: they are work like any other.
+    expect(shown(turn("go", [todo(), text("Done.")]))).toEqual(["work 1", "Done."]);
+    const whole = turn("go", steps);
+    expect(layTurns([whole], undefined, undefined, new Map([[whole.id, items]]))[0]!.blocks.map((b) => b.kind)).toContain("list");
+  });
+
   test("the transcript names its steps its own way; the blocks keep their names", () => {
     const steps = () => [tool("Bash", { command: "ls" }), text("Half."), steer("more"), tool("Bash", { command: "ls" }), text("One."), text("Two.")];
     const ids = (t: DevTurn) => layTurn(t).blocks.map((b) => b.id);

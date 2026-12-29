@@ -3969,12 +3969,12 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-nested { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 2px solid var(--hairline); }
 /* The to-do list: in a turn, and pinned above the message box. */
 .develop-todo { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
-.develop-todo li { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
-.develop-todo-box { flex: none; width: 12px; height: 12px; margin-top: 2px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; }
-.develop-todo li.active { font-weight: 600; }
-.develop-todo li.active .develop-todo-box { border-color: var(--link); background: radial-gradient(circle, var(--link) 0 2.5px, transparent 3px); }
-.develop-todo li.done { color: var(--muted); text-decoration: line-through; }
-.develop-todo li.done .develop-todo-box { border-color: var(--success); background: var(--success); }
+.develop-todo li { display: flex; align-items: flex-start; gap: 10px; line-height: 1.45; color: var(--text); }
+.develop-todo li > span { min-width: 0; overflow-wrap: anywhere; }
+.develop-todo li:is(.done, .pending), .develop-todo.ended li { color: var(--muted); }
+.develop-todo-mark { flex: none; height: 1.45em; }
+.develop-todo-check { stroke: var(--solid); }
+@media (prefers-reduced-motion: no-preference) { :is(.tk-list, .develop-todobar) .develop-todo:not(.ended) .active .develop-todo-mark { animation: spin 1s linear infinite; } }
 .develop-todobar, .develop-waiting { flex: none; box-sizing: border-box; width: calc(100% - 48px); max-width: 712px; margin: 0 auto 6px; }
 .develop-todobar { border: 1px solid var(--hairline); border-radius: 10px; background: var(--panel); }
 .develop-todobar-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: inherit; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }

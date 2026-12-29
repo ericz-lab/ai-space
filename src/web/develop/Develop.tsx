@@ -38,7 +38,7 @@ import { DevelopTodoBar } from "./transcript/TodoTool.tsx";
 import { postAnswer, stopRunAt } from "../run-follow.ts";
 import { EmptyState } from "../States.tsx";
 // Rewind (docs/develop.md#checkpoints-and-rewind)
-import type { DevTurn } from "./develop-turns.ts";
+import { type DevTurn, latestTodos } from "./develop-turns.ts";
 import { RestorePoints, RewindDialog, RewindStrip, useRewindState } from "./DevelopRewind.tsx";
 import { undoRewind, type RewindDone } from "./develop-rewind-api.ts";
 import { IconButton, Window, useConfirm } from "../Window.tsx";
@@ -521,7 +521,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 />
               )}
               {rwNote && <p className="develop-rw-done" role="status">{rwNote}</p>}
-              <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
+              <DevelopTodoBar items={latestTodos([...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])])} running={!!transcript.live} />
               {asides[session.id] && <SideQuestion key={asides[session.id]!.question} aside={asides[session.id]!} base={developerBase} onClose={() => setAsides((all) => ({ ...all, [session.id]: undefined }))} />}
               <DevelopComposer
                 session={session}
