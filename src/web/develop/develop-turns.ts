@@ -14,7 +14,7 @@ import { commandOf } from "./develop-composer-rules.ts";
 import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
-import { delegationStarted, toolVariant } from "../chat-steps.ts";
+import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
 import { taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values

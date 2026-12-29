@@ -1,12 +1,12 @@
 /**
  * One conversation of the assistant widget with the app's agent (docs/assistant.md#the-widget): the
  * panel's chat routes under `/_space/assistant` (and `?machine=` on another machine), followed with
- * the panel's own stream reader (run-follow.ts) and step model (chat-steps.ts), so a reply here is
+ * the panel's own stream reader (run-follow.ts) and step model (space/agents/steps.ts), so a reply here is
  * what the panel's chat would show. A message sent while a turn runs goes into it (steer); one the
  * runtime cannot take waits and is sent next. Without React: the drawer subscribes.
  */
 import type { Card } from "../../space/agents/cards.ts";
-import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity } from "../chat-steps.ts";
+import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity } from "../../space/agents/steps.ts";
 import type { ShownCard } from "../ChatCards.tsx";
 import { isFields } from "../../space/decode.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";

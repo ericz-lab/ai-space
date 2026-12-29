@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
 import type { AgentInfo } from "../api.ts";
-import type { ChatJob } from "../chat-steps.ts";
+import type { ChatJob } from "../../space/agents/steps.ts";
 import { copyText } from "../clipboard.ts";
 import { JobsBadge } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";

@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /*
  * What the agent chat needs beyond one turn's events (src/web/Chat.tsx, chat-request.ts,
- * chat-steps.ts): the runs a conversation is restored from and follows when they start elsewhere,
+ * src/space/agents/steps.ts): the runs a conversation is restored from and follows when they start elsewhere,
  * the `watch` stream's news, the background jobs (docs/runtimes.md#background-work), and the
  * model and permission a turn is sent with.
  */

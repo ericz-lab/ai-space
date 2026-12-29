@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
-import type { ChatStep } from "./chat-steps.ts";
+import type { ChatStep } from "../space/agents/steps.ts";
 import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberOff, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, pickableAt, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;

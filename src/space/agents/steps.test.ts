@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ChatSteps, ReplyActivity, allCommands, applyJobs, historySteps, submitsChat, toolSummary, toolVariant } from "./chat-steps.ts";
+import { ChatSteps, ReplyActivity, allCommands, applyJobs, historySteps, toolSummary, toolVariant } from "./steps.ts";
 
 const tool = (id: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "pwd" } }] } });
 test("Codex work preserves text order, repeated tools and separate results", () => {
@@ -35,13 +35,6 @@ test("results retain literal HTML and bound large output", () => {
   expect(turn.steps[0]!.output).toStartWith("<script>");
   expect(turn.steps[0]!.output).toHaveLength(12000);
 });
-test("Enter sends only outside composition, including Safari's confirmation event", () => {
-  expect(submitsChat("Enter", false, true, 13)).toBe(false);
-  expect(submitsChat("Enter", false, false, 229)).toBe(false);
-  expect(submitsChat("Enter", true, false, 13)).toBe(false);
-  expect(submitsChat("Enter", false, false, 13)).toBe(true);
-});
-
 test("a live turn's approvals and added messages are steps in order; an unanswered approval ends cancelled", () => {
   const steps = new ChatSteps();
   steps.apply({ type: "stream_event", event: { delta: { type: "text_delta", text: "Removing it." } } });
@@ -113,7 +106,7 @@ test("Monitor is an optional tool: drawn with its description, a rejection witho
 });
 
 // Claude Code 2.1.312's stdout for a Monitor and a background Bash (src/space/runtimes/fixtures).
-const recorded = async () => (await Bun.file(new URL("../space/runtimes/fixtures/claude-background.jsonl", import.meta.url)).text()).trim().split("\n").map((l) => JSON.parse(l));
+const recorded = async () => (await Bun.file(new URL("../runtimes/fixtures/claude-background.jsonl", import.meta.url)).text()).trim().split("\n").map((l) => JSON.parse(l));
 /** The recording cut into turns at each result: the person's, then the CLI's own. */
 const turnsOf = (events: { type: string }[]) => events.reduce<{ type: string }[][]>((turns, ev) => {
   turns[turns.length - 1]!.push(ev);

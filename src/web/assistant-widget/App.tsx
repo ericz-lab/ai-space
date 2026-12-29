@@ -5,7 +5,7 @@ import type { Dock } from "../dock/core.ts";
 import { readChatImages, imageURL } from "../chat-images.ts";
 import { ChatCards } from "../ChatCards.tsx";
 import { RunSteps } from "../ChatWork.tsx";
-import { submitsChat } from "../chat-steps.ts";
+import { submitsChat } from "../chat-keys.ts";
 import { relTime } from "../format.ts";
 import { LangContext, translate, type Key as PanelKey } from "../i18n.ts";
 import { routeAt } from "../run-follow.ts";

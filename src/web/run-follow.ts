@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { fieldsOrNull } from "../space/decode.ts";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
-import { ChatSteps, type ChatStep } from "./chat-steps.ts";
+import { ChatSteps, type ChatStep } from "../space/agents/steps.ts";
 import { failureOf, fetchWhole, keepAsking, keepStream } from "./live-stream.ts";
 import { type Send, postOf, sendOnce, taken } from "./send-once.ts";
 

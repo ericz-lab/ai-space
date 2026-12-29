@@ -213,6 +213,12 @@ Tests sit next to the code they test and are named `*.test.ts`.
 
 Every verb calls a route of the running ai-space; only the ones that must work with it down touch the disk.
 
+### src/cli/code/
+
+`space` in a terminal (docs/cli.md#space-in-a-terminal): a conversation with the Developer in a directory of this machine or of a peer.
+
+- `types.ts` (the shapes between the session, the screen and the command)
+
 ### src/cli/setup/
 
 The interactive `space setup` command:
@@ -260,6 +266,7 @@ Chat with agents:
 
 - `index.ts` (what the rest of ai-space imports)
 - `images.ts` (the pictures a chat message carries, shared by the native and web chat: their shape, types and limits, checked; never a path or URL from a client)
+- `steps.ts` (a turn's ordered work from Claude's and Codex's normalized events: tool calls, approvals and questions, added messages, background jobs; pure, shared by the web and the terminal chat)
 - `anchor.ts` (the page context a chat carries, docs/panel.md#page-context: the anchor a new conversation begins with and one message's attachment, cleaned (shape, limits, `redact`), the marked data blocks put before the message, and taken back off a restored transcript)
 - `reply-images.ts` (a picture an agent's reply names by its path on this machine, served through its conversation: picture types by absolute path only, the size cap; the route checks the agent's own output named it)
 - `runtime.ts` (a run's events as SSE)
@@ -794,7 +801,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
 - `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
-- `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/web/chat-steps.ts`; pure)
+- `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/space/agents/steps.ts`; pure)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)
 - `tar.ts` (a ustar archive built in memory: the prompt and images the claude-code adapter sends over ssh in one stdin stream)
 - `discover.ts` (the agent CLIs installed on this machine, found by their `--version`, and the `runtimes.yaml` `init` writes for them)
@@ -1085,7 +1092,7 @@ The web UI, bundled by Bun as the Server starts:
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
-- `chat-steps.ts` (a turn's ordered work from Claude's and Codex's normalized events: tool calls, approvals and questions, added messages, background jobs)
+- `chat-keys.ts` (whether a key press sends a message, IME-safe)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
 - `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page), `connection.ts` (whether what the page wants of its Space comes, which leg is down when not, and when that is worth a word)

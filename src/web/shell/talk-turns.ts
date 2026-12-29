@@ -3,7 +3,7 @@ import { splitChoices } from "../../space/agents/choices.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AppInfo } from "../api.ts";
-import type { ChatJob } from "../chat-steps.ts";
+import type { ChatJob } from "../../space/agents/steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
 import { commandOf } from "../develop/develop-composer-rules.ts";
 import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";

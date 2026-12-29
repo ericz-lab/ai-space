@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep } from "./chat-steps.ts";
+import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep } from "../space/agents/steps.ts";
 import { LOCALE, useLang } from "./i18n.ts";
 import { Glyph } from "./Glyph.tsx";
 
