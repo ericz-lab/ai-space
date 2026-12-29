@@ -108,7 +108,7 @@ function readTimes(): Record<string, number> {
 }
 
 /** What a file without a recorded time counts as, in ms. */
-const UNKNOWN_MS = 700;
+const UNKNOWN_MS = 400;
 
 /**
  * The files of one shard: the slowest first, each to the shard with the least time so far. Every
