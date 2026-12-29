@@ -116,6 +116,12 @@ async function space() {
   const serve = () => ({ ...agentRoutes, ...createTalkRoutes({ service: talks!, callerApp }), ...createTalkGrantRoutes({ service: talks!, callerApp }), ...createTalkPageRoutes({ service: talks!, script: async () => 'open("%SPACE_PANEL%")', base: "https://space.example", routerKey: KEY, trust: { directTrusted: false } }).routes });
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, routes: serve() as never });
   cleanups.push(() => server.stop(true));
+  /** The service of the next process, behind the routes too: the one before does not see what this one starts. */
+  const restart = () => {
+    const next = make();
+    server.reload({ routes: serve() as never });
+    return next;
+  };
   const call = async (path: string, init: { as?: string; method?: string; body?: unknown; headers?: Record<string, string> } = {}) => {
     const r = await fetch(`http://127.0.0.1:${server.port}${path}`, { method: init.method ?? (init.body ? "POST" : "GET"), headers: { ...(init.as ? { authorization: `Bearer ${init.as}` } : {}), ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers }, ...(init.body ? { body: JSON.stringify(init.body) } : {}) });
     const text = await r.text();
@@ -145,7 +151,7 @@ async function space() {
   const over = (id: string) => until("the turn's end", async () => { const t = await talk(id); return (t.state === "done" || t.state === "failed") && t; });
   const grant = (app: string, value: SwitchValue, projectId: number | null = null) => call("/api/permissions/talks", { method: "PUT", body: { app, project: projectId, value } });
   const level = (kind: "space" | "agent" | "app" | "project", ref: string, l: Level | null) => permissions.set({ kind, ref }, { level: l });
-  return { db, runs, conversations, develop, developStore, store, make, call, start, talk, answer, over, until, grant, level, turns, told, developTold, ledger, project, work, service, tick: (ms: number) => (clock += ms) };
+  return { db, runs, conversations, develop, developStore, store, restart, call, start, talk, answer, over, until, grant, level, turns, told, developTold, ledger, project, work, service, tick: (ms: number) => (clock += ms) };
 }
 
 test("nothing runs before the person's yes; the conversation is theirs, and says what it came from", async () => {
@@ -335,7 +341,7 @@ test("what waited through a restart is asked again in the same conversation", as
   // The registry of the next process.
   const runs = s.runs as unknown as { closing: boolean };
   runs.closing = false;
-  s.make().resume();
+  s.restart().resume();
   expect(s.conversations.local()).toEqual([expect.objectContaining({ id: talk.id, state: "needs-you" })]);
   expect(s.told).toHaveLength(1);
   await s.answer(talk.id, "allow");
