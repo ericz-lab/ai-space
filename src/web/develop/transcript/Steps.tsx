@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { ChatStep } from "../../chat-steps.ts";
 import { NoticeStep } from "../../ChatToolRow.tsx";
 import { DelegationResult, DelegationStep } from "../../ChatWork.tsx";
@@ -80,6 +81,13 @@ function StepView({ step, onAnswer }: { step: DevStep; onAnswer?: Answer }) {
 /** Steps in order; calls in a row stack as one tight list between paragraphs, as the chat's do. */
 export function StepList({ steps, onAnswer }: { steps: DevStep[]; onAnswer?: Answer }) {
   const groups: (DevStep | DevStep[])[] = [];
+  // A list of calls keeps its element when earlier ones are put before those it had.
+  const names = useRef(new Map<string, string>()).current;
+  const nameOf = (g: DevStep[]) => {
+    const name = g.map((s) => names.get(s.id)).find((x) => x !== undefined) ?? g[0]!.id;
+    for (const s of g) names.set(s.id, name);
+    return name;
+  };
   for (const s of steps) {
     const last = groups.at(-1);
     const row = s.kind === "tool" || s.kind === "thinking";
@@ -88,7 +96,7 @@ export function StepList({ steps, onAnswer }: { steps: DevStep[]; onAnswer?: Ans
   }
   return (
     <>
-      {groups.map((g) => (Array.isArray(g) ? <div key={g[0]!.id} className="chat-tools develop-tools">{g.map((s) => <StepView key={s.id} step={s} onAnswer={onAnswer} />)}</div> : <StepView key={g.id} step={g} onAnswer={onAnswer} />))}
+      {groups.map((g) => (Array.isArray(g) ? <div key={nameOf(g)} className="chat-tools develop-tools">{g.map((s) => <StepView key={s.id} step={s} onAnswer={onAnswer} />)}</div> : <StepView key={g.id} step={g} onAnswer={onAnswer} />))}
     </>
   );
 }

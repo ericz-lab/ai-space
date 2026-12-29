@@ -133,7 +133,7 @@ const INTERRUPTED = /^\[Request interrupted by user/;
 export class TurnBuilder {
   private list: DevTurn[] = [];
   private streaming: string | null = null;
-  private serial = 0;
+  serial = 0;
   /** What names the event being read, whatever part of the transcript is here; and how many turns it began. */
   private key: string | undefined;
   private began = 0;
@@ -531,9 +531,16 @@ export function buildTurns(events: unknown[], lastEnd?: "failed"): DevTurn[] {
 export class LiveTurn {
   private readonly b = new TurnBuilder();
 
-  constructor(message: string | null, startedAt?: number) {
+  /** `count`: the number of steps to count its own on from (a turn whose beginning is put in counts it below 1). */
+  constructor(message: string | null, startedAt?: number, count = 0) {
     // `/compact` is nothing the person said: the turn is its mark.
     this.b.start(message?.trim() && !commandOf(message) ? message : null, startedAt, "turn:live");
+    this.b.serial = count;
+  }
+
+  /** The number of the newest step that has no id of its own. */
+  get count(): number {
+    return this.b.serial;
   }
 
   apply(ev: unknown, at: number): void {

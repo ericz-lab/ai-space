@@ -61,7 +61,7 @@ function markOf(box: HTMLElement, col: HTMLElement): Mark {
       else lo = mid + 1;
     }
     // What says that something is still to come goes away with it, and would take the reader's place along.
-    while (kids[lo]?.matches(".loading")) lo++;
+    while (kids[lo]?.matches(".loading, .tk-earlier")) lo++;
     el = kids[lo];
     if (el) mark.push({ el, top: el.getBoundingClientRect().top - edge });
   }

@@ -135,7 +135,9 @@ test("a long turn opens with its newest part, and its beginning is put before it
   expect(words(copy.turn.turn())).toBe("part 1. part 89. part 90. part 91.");
   net.last().open(says(88) + DONE);
   await net.pass(0);
+  const ids = copy.turn.turn().steps.map((s) => s.id);
   await read;
+  expect(copy.turn.turn().steps.map((s) => s.id).slice(-ids.length)).toEqual(ids);
   expect(words(copy.turn.turn())).toBe("part 1. part 2. part 88. part 89. part 90. part 91.");
   expect(copy.earlier).toBeUndefined();
   live.say(says(92));

@@ -88,9 +88,13 @@ export async function readEarlier(base: string, runId: string, copy: RunCopy, si
   const older: Record<string, unknown>[] = [];
   await followRun(base, runId, (ev) => older.push(ev), { signal, query: () => `&to=${to}` });
   const since = copy.earlier?.since ?? [];
-  const turn = newCopy(copy.message, copy.startedAt).turn;
-  for (const ev of older) turn.apply(ev, since[0]?.at ?? Date.now());
-  for (const { ev, seq, at } of since) if (seq === null || seq > to) turn.apply(ev, at);
-  copy.turn = turn;
+  const play = (count: number): LiveTurn => {
+    const turn = new LiveTurn(copy.message, copy.startedAt ?? undefined, count);
+    for (const ev of older) turn.apply(ev, since[0]?.at ?? Date.now());
+    for (const { ev, seq, at } of since) if (seq === null || seq > to) turn.apply(ev, at);
+    return turn;
+  };
+  // Counted so that the newest step has the number it had: what is on the page keeps its ids, and its elements.
+  copy.turn = play(copy.turn.count - play(0).count);
   delete copy.earlier;
 }

@@ -402,7 +402,7 @@ A phone's network can leave a connection open that nothing will come through aga
 - **Silence.** A run's stream (`followRun`) or a watch stream (`watchWhileVisible`) that brought nothing for 45 s is dropped and opened again, a run's after its last seq.
 - **Sleep is not silence.** A phone suspends a hidden page. When it wakes, or its network changes (`online`, `offline`), a stream that is due a beat has 2 s to bring what was held back for it, and is opened again when nothing comes. A stream that lives is kept.
 - **It is had again for as long as it is wanted.** The waits between tries double from half a second to 15 s (a minute while the page is hidden), each up to half shorter by chance, so that the pages one fault cut off do not come back together. The network coming back or the page being shown again tries at once. Every 5xx, Cloudflare's 52x and 530 among them, and 408, 425 and 429 mean that the Space or the machine is away. A sign-in that has expired is waited for ([auth.md](auth.md#a-sign-in-that-expired)). Any other refusal (404 for an unknown run, 403) ends it with its reason; a watch stream that was refused is asked for again when the page is next shown.
-- **A turn the page has not followed opens with its newest part** (`run-copy.ts`): it asks for a tail of 64 000 characters, and "Show earlier steps" under the turn reads the rest. A Space from before `tail` sends all of it.
+- **A turn the page has not followed opens with its newest part** (`run-copy.ts`): it asks for a tail of 64 000 characters, and "Show earlier steps" over the turn's first step reads the rest, which goes in front of what is there without moving it. A Space from before `tail` sends all of it.
 - The page's ordinary reads (`getJson`, `loadPeer` in `src/web/api.ts`) end the same way: without an answer after 70 s (15 s for the shell's lists, which are asked for again anyway), or 45 s after the last byte of one, a read fails, so that what waits for it goes on.
 - The request that starts a turn (`POST …/chat`) is never given up or sent again by this; once it is answered, its stream is watched like any other.
 
@@ -551,7 +551,7 @@ The answer then says where its first entry stands (`from`) and how many there ar
 
 In the shell (`src/web/shell/talk-part.ts`, `talk-live.ts`, `TalkOlder.tsx`):
 
-- It asks for 20 turns, again for 20 older ones 1600 px before the person reaches the top, or by "Show earlier messages". What comes above is made up for in the scroll position before it is drawn, so what is being read stays where it is.
+- It asks for 20 turns, again for 20 older ones 1600 px before the person reaches the top, or by "Show earlier messages". What comes above is made up for before it is drawn ([unified-shell.md](unified-shell.md#the-shell), The reader's place), so what is being read stays where it is.
 - When a turn ends it asks only for what was said since the last entry it has. Both asks bring one entry that the page has already: when that one differs, the conversation was gone back in or compacted, and the newest part takes the place of all that was there.
 - A turn is named by the number (or a line's id) of what began it, so it is the same turn on the page when older ones come before it.
 - A search hit in an older turn is read up to, with the 20 turns before it. Fork, rewind and side questions are the Server's, by the session, and need nothing of it here. A child conversation that no turn on the page names stands under none while older turns are missing, unless it began since the oldest of them, works or waits.
