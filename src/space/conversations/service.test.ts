@@ -39,11 +39,12 @@ function space(db = new Database(":memory:")) {
   const orders = new OrdersStore(db, { dataDir: "/nonexistent" });
   const develop = new DevelopStore(db);
   const delegations = new DelegationStore(db);
-  const make = (askTitle?: (prompt: string) => Promise<string>, network?: Pick<ConversationsOptions, "spaceId" | "peers">) => {
+  const make = (askTitle?: (prompt: string) => Promise<string>, network?: Pick<ConversationsOptions, "spaceId" | "peers">, delegateWaits?: () => boolean) => {
     const service = new ConversationService({
       store: new ConversationStore(db),
       ...network,
       ...(askTitle ? { askTitle } : {}),
+      ...(delegateWaits ? { delegateWaits } : {}),
       runs,
       sessions,
       orders,
@@ -125,6 +126,33 @@ test("a topic's first turn, which it claims after the turn began, is not a chat 
   s.orders.patchTopic(topic.id, { state: "done" });
   await t.end();
   expect(all(service)).toEqual([expect.objectContaining({ id, state: "done", unread: true, sid: "sid" })]);
+});
+
+test("a topic whose lead ended its turn with a question waits here until that was read, and longer while something stands still for the answer", async () => {
+  const s = space();
+  let delegate = false;
+  const service = s.make(undefined, undefined, () => delegate);
+  const topic = s.orders.addTopic("Which colour?");
+  const state = () => all(service)[0]!.state;
+  const t = s.start(DIRECTOR_AGENT, "Paint it");
+  s.orders.patchTopic(topic.id, { runId: t.run.id, sessionId: "sid", state: "needs-you" });
+  const id = all(service)[0]!.id;
+  // An approval of the running turn: reading the topic does not answer it.
+  await service.patch(id, { read: true });
+  expect(state()).toBe("needs-you");
+  await t.end();
+  expect(state()).toBe("needs-you");
+  await service.patch(id, { read: true });
+  expect(state()).toBe("idle");
+  // Its delegate asks something.
+  delegate = true;
+  expect(state()).toBe("needs-you");
+  delegate = false;
+  // Its goal stands still, long after the last turn was read.
+  service.topicWaits(topic.id);
+  expect(state()).toBe("needs-you");
+  // Orders still lists it as waiting.
+  expect(s.orders.topic(topic.id)!.state).toBe("needs-you");
 });
 
 test("a change to a topic or a Develop session is made in its own store; a chat's title in its session", async () => {

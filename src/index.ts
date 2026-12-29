@@ -1032,6 +1032,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     panelBase,
     channels: () => notify.channelViews().map((c) => c.name),
+    onWaits: (topic) => conversations?.topicWaits(topic),
   });
   // Groups in Orders (docs/orders.md#groups): the person and several team members in one chat, turns through the same chat route.
   const orderGroups = new GroupService({
@@ -1185,6 +1186,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     developService: develop,
     peers: conversationPeers,
     spaceId: packageStore.spaceId,
+    delegateWaits: (session) => delegations.activity(session).waiting,
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });

@@ -114,6 +114,8 @@ export type OrdersServiceOptions = {
   /** A topic's goal check (`orders.goal`, docs/orders.md#goals); absent: a goal can be set, and its check says it could not run. */
   evaluateGoal?: Evaluate;
   goalTimeoutMs?: number;
+  /** A topic waits for the person though none of its turns is asking: its goal stands still, or a delegate's result was held. */
+  onWaits?: (topicId: number) => void;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -197,6 +199,7 @@ export class OrdersService {
         needsYou: (topicId, words) => {
           this.lastReportedNeedsYou.add(topicId);
           this.setState(topicId, "needs-you", undefined, words);
+          this.opts.onWaits?.(topicId);
         },
       },
     });
@@ -263,6 +266,7 @@ export class OrdersService {
         if (!topic) return;
         this.lastReportedNeedsYou.add(topic.id);
         this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
+        this.opts.onWaits?.(topic.id);
       }));
     }
     this.goals.start();
