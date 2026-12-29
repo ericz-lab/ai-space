@@ -91,6 +91,10 @@ withEgo("the person signs in and gives the page back; meanwhile the agent gets n
 
   expect((await service.wait(id, 5000)).control).toBe("agent");
   expect(String((await call(`/${id}/act`, { do: "snapshot" })).body.text)).toContain("Drafts");
+  // The open view draws the page again, which makes ego forget its numbers: the element is still found.
+  const redrawn = new Promise<number[]>((r) => { picture = r; });
+  say({ t: "size", width: 375, height: 600, scale: 2 });
+  await redrawn;
   expect(String((await call(`/${id}/act`, { do: "click", ref: "@1" })).body.text)).toContain("Saved");
   expect((await call(`/${id}/act`, { do: "click", ref: "@9" })).status).toBe(409);
   // Asked again with the view still open, the page is at the person's size again.

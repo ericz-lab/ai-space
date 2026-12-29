@@ -4,16 +4,20 @@
  * only a few fields, so the hand-over is tested without a browser (browser.test.ts). The page: a code
  * field at y < 50, a password below it, a sign-in button at y >= 100; the right code opens the drafts.
  */
-const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941 };
+const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941, fresh: false };
 
 const page = {
   label: "p1",
   goto: async (url: string) => { if (url.includes("refused")) throw new Error("net::ERR_CONNECTION_REFUSED"); state.url = url; },
-  snapshot: async () => (state.signedIn ? `h1 "${state.saved ? "Saved" : "Drafts"}"\n@1 button "Save"` : `textbox @1 [value=${state.code}]\ntextbox @2 [type=password, filled]\n@3 button "Sign in"`),
-  click: async (ref: string) => { if (state.signedIn && ref === "@1") state.saved = true; else if (ref !== "@3") throw new Error(`no ${ref} on this page`); },
+  snapshot: async () => ((state.fresh = true), state.signedIn ? `h1 "${state.saved ? "Saved" : "Drafts"}"\n@1 role:button[name="Save \\"it\\", now"] [focused]` : `textbox @1 [value=${state.code}]\ntextbox @2 [type=password, filled]\n@3 button "Sign in"`),
+  click: async (ref: string) => {
+    if (ref.startsWith("@") && !state.fresh) throw new Error(`Stale ref: ${ref}; take a new snapshot`);
+    if (state.signedIn && (ref === "@1" || ref === 'role:button[name="Save \\"it\\", now"]')) state.saved = true; else if (ref !== "@3") throw new Error(`no ${ref} on this page`);
+  },
   fill: async (_ref: string, text: string) => { state.code = text; },
   evaluate: async (js: string) => (js.includes("readyState") ? state.url : js.includes("document.title") ? { url: state.url, title: "Shop" } : js.includes("activeElement") ? state.field : null),
   cdp: async (method: string, params: Record<string, unknown> = {}) => {
+    state.fresh = false;
     if (method === "Page.startScreencast") Object.assign(state, { cast: true, frames: 1 });
     if (method === "Emulation.setDeviceMetricsOverride") Object.assign(state, { width: params.width, height: params.height });
     if (method === "Emulation.clearDeviceMetricsOverride") Object.assign(state, { width: 1728, height: 941 });

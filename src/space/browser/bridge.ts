@@ -25,6 +25,8 @@ async function bridge(config: BridgeConfig): Promise<void> {
   const task = await createTaskSpace(config.name, config.profile ? { profileId: config.profile } : undefined);
   let page = task.page("p1");
   let casting: Reply | undefined;
+  /** What ego wrote beside each number of the last snapshot: `role:button[name="Save"]`. */
+  let locators = new Map<string, string>();
   let open = true;
   const ws = new WebSocket(config.socket);
   const say = (m: Reply) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -40,9 +42,38 @@ async function bridge(config: BridgeConfig): Promise<void> {
     }
   };
   const where = async () => (await page.evaluate("({ url: location.href, title: document.title })")) as Reply;
+  /** The locator that starts at `from`: up to a space, a comma or a closing bracket outside its own brackets and quotes. */
+  const locatorAt = (text: string, from: number): string => {
+    let depth = 0, quoted = false, i = from;
+    for (; i < text.length && text[i] !== "\n"; i++) {
+      const c = text[i];
+      if (c === "\\") i++;
+      else if (c === '"') quoted = !quoted;
+      else if (quoted) continue;
+      else if (c === "[") depth++;
+      else if (depth === 0 && (c === " " || c === "]" || (c === "," && text[i + 1] === " "))) break;
+      else if (c === "]") depth--;
+    }
+    return text.slice(from, i);
+  };
+  /**
+   * Every raw CDP call makes ego forget its numbers, and a watched page that moves needs one per picture. The
+   * locator then finds the same element, or ego refuses it when it fits several. A new document has none left.
+   */
+  const onElement = async (ref: string, act: (target: string) => Promise<unknown>) => {
+    try {
+      await act(ref);
+    } catch (e) {
+      const locator = locators.get(ref);
+      if (!locator || !String((e as Error).message).startsWith("Stale ref")) throw e;
+      await act(locator);
+    }
+  };
   const look = async () => {
     await follow();
-    const text = await page.snapshot({ scope: "full_page" });
+    // ego 0.6.6.20 writes `[ref=3, …]` where later ones write `@3 […]`; both take @3.
+    const text = (await page.snapshot({ scope: "full_page" })).replace(/\[ref=(\d+)(?:, )?/g, "@$1 [");
+    locators = new Map([...text.matchAll(/(@\d+) (?:\[loc=)?(?=(?:css|role|href):)/g)].map((m) => [m[1]!, locatorAt(text, m.index + m[0].length)]));
     return { ...(await where()), text: text.length > 20_000 ? `${text.slice(0, 20_000)}\n(the page goes on)` : text };
   };
   /** The newest of the task's pages is the one worked in: a sign-in pop-up, then again what was behind it. */
@@ -58,8 +89,8 @@ async function bridge(config: BridgeConfig): Promise<void> {
   const ops: Record<string, (m: Reply) => Promise<unknown>> = {
     goto: async (m) => (await page.goto(String(m.url)), look()),
     snapshot: look,
-    click: async (m) => (await page.click(String(m.ref)), await settle(), look()),
-    fill: async (m) => (await page.fill(String(m.ref), String(m.text)), {}),
+    click: async (m) => (await onElement(String(m.ref), (to) => page.click(to)), await settle(), look()),
+    fill: async (m) => (await onElement(String(m.ref), (to) => page.fill(to, String(m.text))), {}),
     settle: async () => (await settle(), look()),
     where,
     evaluate: async (m) => ({ value: await page.evaluate(String(m.js)) }),
@@ -93,7 +124,10 @@ async function bridge(config: BridgeConfig): Promise<void> {
         } else if (e.method === "Page.javascriptDialogOpening") {
           // A native dialog stops the page. A notice is passed; a question is answered no.
           await page.cdp("Page.handleJavaScriptDialog", { accept: e.params.type === "alert" || e.params.type === "beforeunload" });
-        } else if (e.method === "Page.loadEventFired" || (e.method === "Page.frameNavigated" && !(e.params.frame as Reply).parentId)) say({ event: "moved" });
+        } else if (e.method === "Page.loadEventFired" || (e.method === "Page.frameNavigated" && !(e.params.frame as Reply).parentId)) {
+          if (e.method === "Page.frameNavigated") locators.clear();
+          say({ event: "moved" });
+        }
       }
     } catch {
       // The page is changing, or the person took the space in ego's own window: what is asked next says so.

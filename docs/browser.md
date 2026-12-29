@@ -27,7 +27,9 @@ An account is one of ego's profiles (`space browser accounts`); without `--accou
 
 ## Reading a page
 
-The text is ego's own snapshot: things that can be acted on are numbered (`@3`), and a password shows only as filled. It is cut at 20,000 characters.
+The text is ego's own snapshot: things that can be acted on are numbered (`@3`), and a password shows only as filled. It is cut at 20,000 characters. ego 0.6.6.20 writes `[ref=3, …]` instead; that is turned into `@3 […]`.
+
+Every raw DevTools call makes ego forget its numbers, and a page somebody watches needs one for each picture. So when ego calls a number stale, the locator it wrote beside that number is tried (`role:button[name="Save"]`); ego refuses one that fits several elements. After a new document none is kept.
 
 ## The picture
 
