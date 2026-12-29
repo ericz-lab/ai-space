@@ -261,7 +261,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
 }) {
   const { t } = useLang();
   const shell = useShell();
-  const { box, col, away, loose, toEnd, leave } = useFollow(sent);
+  const { box, col, away, loose, toEnd, leave, hold } = useFollow(sent);
   const { history, live } = talk;
   // A Develop session's files and changes open beside the conversation.
   const code = session && view.ref !== null ? view.ref : null;
@@ -349,7 +349,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     <TranscriptContext.Provider value={actions}>
       <div className="tk-scrollwrap">
         <div className="develop-scroll tk-scroll" ref={box}>
-          <TalkOlder older={talk.older} from={talk.from} box={box} col={col} />
+          <TalkOlder older={talk.older} from={talk.from} box={box} hold={hold} />
           <div className="tk-col" ref={col}>
             {history === null && <Loading />}
             {talk.error && !all.length && !talk.running && <p className="tk-note" role="alert">{t("talk.noHistory", { error: talk.error })}</p>}

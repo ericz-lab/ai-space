@@ -7,25 +7,17 @@ const AHEAD = 1600;
 
 /**
  * Over the oldest turn on the page while there are older ones (`older`): they are read as the person comes
- * near, and by its button. It stands in `box`, which scrolls, before `col`, the turns: talk-follow.ts holds
- * the reader by the turn at the top of the view, and this line goes as the turns come. `from`: where the
- * turns that are here begin.
+ * near, and by its button. It stands in `box`, which scrolls, before the turns: talk-follow.ts holds the
+ * reader by what they read there, and this line goes as the turns come. `from`: where the turns that are
+ * here begin. `hold`: talk-follow.ts's.
  */
-export default function TalkOlder({ older, from, box, col }: { older: Older | null; from: number; box: RefObject<HTMLElement | null>; col: RefObject<HTMLElement | null> }) {
+export default function TalkOlder({ older, from, box, hold }: { older: Older | null; from: number; box: RefObject<HTMLElement | null>; hold: () => void }) {
   const { t } = useLang();
   const line = useRef<HTMLDivElement>(null);
   const read = useRef(older?.read);
   read.current = older?.read;
-  const oldest = useRef<{ row: Element; top: number } | null>(null);
   // What comes above is made up for before anything is drawn or told: while a finger scrolls, the next scroll event is here before the change of size is, and would take what stands at the top then for what is read.
-  useLayoutEffect(() => {
-    const el = box.current, row = col.current?.firstElementChild;
-    if (!el || !row) return;
-    const topOf = (x: Element) => x.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
-    const was = oldest.current;
-    if (was && was.row !== row && was.row.isConnected) el.scrollTop += topOf(was.row) - was.top;
-    oldest.current = { row, top: topOf(row) };
-  }, [from]);
+  useLayoutEffect(hold, [from]);
   const state = older?.state;
   // A new look after each part: one that did not fill the view is followed by the next.
   useEffect(() => {

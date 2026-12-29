@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { scrollBehavior } from "../motion.ts";
 
 /**
@@ -68,11 +68,12 @@ function markOf(box: HTMLElement, col: HTMLElement): Mark {
   return mark;
 }
 
-/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. */
+/** Follow the newest content while the person is there; scrolled up, what they read stays put and a button leads back. `hold`: do so now, for what was just put in and no scroll or size has told of yet. */
 export function useFollow(sent: number) {
   const box = useRef<HTMLDivElement>(null);
   const col = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const settle = useRef(() => {});
   const [away, setAway] = useState(false);
   /** The person has let go, however near the end they are. */
   const [loose, setLoose] = useState(false);
@@ -166,11 +167,12 @@ export function useFollow(sent: number) {
       letGo();
       if (!following.current) mark = [{ el: pressed, top: pressed.getBoundingClientRect().top - el.getBoundingClientRect().top }];
     };
-    const changed = new ResizeObserver(() => {
+    settle.current = () => {
       if (!following.current) keep();
       else if (!spring) toNewest();
       seen();
-    });
+    };
+    const changed = new ResizeObserver(() => settle.current());
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -181,6 +183,7 @@ export function useFollow(sent: number) {
     changed.observe(inner);
     changed.observe(el);
     return () => {
+      settle.current = () => {};
       still();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("touchstart", onTouchStart);
@@ -200,5 +203,6 @@ export function useFollow(sent: number) {
   };
   /** The page itself takes the reader somewhere else. */
   const leave = () => void (following.current = false);
-  return { box, col, away, loose, toEnd, leave };
+  const hold = useCallback(() => settle.current(), []);
+  return { box, col, away, loose, toEnd, leave, hold };
 }
