@@ -98,7 +98,7 @@ export default function BoardCard({ item, cell, thing, ready, flow, live, onLive
     return ready ? (
       <div className="bd-sheet bd-away">
         <span className="bd-away-name">{ref?.id ?? item.ref}</span>
-        <Notice>{t("board.away")}</Notice>
+        <Notice>{t("board.away", { kind: ref ? t(`board.kind.${ref.kind}`) : "" })}</Notice>
       </div>
     ) : (
       <div className="bd-sheet">
