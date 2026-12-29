@@ -125,7 +125,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-way .develop-copy { display: none; }
 .tk-way small { flex-wrap: wrap; justify-content: flex-end; line-height: 1.5; text-align: right; }
 .tk-way-acts .tk-quiet { color: var(--text); }
-.tk-start-col > .tk-way { box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 12px; padding: 0 16px; }
+.tk-start-ask > .tk-way { box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 12px; padding: 0 16px; }
 .tk-way-acts { display: flex; flex: none; gap: 4px; margin-right: -8px; white-space: nowrap; }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 
@@ -224,22 +224,20 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* A drag gives a little and springs back, as everywhere on a phone: WebKit does so only where there is something to scroll. */
 .phone .tk-start:not(.going)::before { content: ""; position: absolute; top: 0; width: 1px; height: calc(100% + 1px); pointer-events: none; }
 .tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
-/* Written in over a phone's keyboard (over-keyboard.ts), the box stands right on it, as a conversation's does; the question has the room that is left, and what may be begun with waits. */
-.phone .tk-start.writing:not(.going) {
-  > .tk-start-col { flex: 1 0 auto; display: flex; flex-direction: column; margin: 0; padding: 8px 0 0; }
-  > .tk-start-col > h1 { margin: auto 0; }
-  > .tk-start-col > .tk-compose { order: 1; }
-  > .tk-start-col > .tk-place { margin-block: 0 4px; }
-  > .tk-start-col > :is(.tk-try, .tk-begin, .if-parts) { display: none; }
+/* On a phone the question, the box and what is under it end where a keyboard would begin (above-keyboard.ts): none of them moves when it opens. */
+.phone .tk-start.stands:not(.going) {
+  > .tk-start-col { margin: 0; padding: 0 0 24px; }
+  .tk-start-ask { display: flex; flex-direction: column; justify-content: flex-end; min-height: calc(var(--tk-above) / var(--sh-zoom)); }
+  .tk-place { margin-bottom: 4px; }
 }
 /* The first message on its way: the box is where the conversation will have it. */
 .tk-start.going { align-items: stretch; overflow: hidden; }
-.tk-start.going > .tk-start-top, .tk-start.going > .tk-start-col > :not(.tk-compose) { display: none; }
+.tk-start.going > .tk-start-top, .tk-start.going > .tk-start-col > :not(.tk-start-ask), .tk-start.going .tk-start-ask > :not(.tk-compose) { display: none; }
 .tk-start.going > .tk-start-col { flex: none; max-width: none; margin: 0; padding: 0; }
 .tk.tk-start.going .orders-composer textarea { min-height: 0; }
 .tk-start.going:has(> .tk-start-top) > .tk-scrollwrap { padding-top: var(--sh-top); }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
-.tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
+.tk-start-ask > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
 /* While nothing can answer: the ways to change it, over the box; Send is quiet, and says why when pressed. */
 .tk-setup { padding: 0 28px; }

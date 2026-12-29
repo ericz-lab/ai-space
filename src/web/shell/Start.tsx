@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ConversationView, ownWords } from "../../space/conversations/types.ts";
 import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
@@ -12,6 +12,7 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
 import type { Send } from "../send-once.ts";
 import { tellNarrow } from "../narrow.ts";
+import { useAboveKeyboard } from "./above-keyboard.ts";
 import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
@@ -21,7 +22,6 @@ import { StartSession } from "./start-session.ts";
 import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
-import { useOverKeyboard } from "./over-keyboard.ts";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -332,13 +332,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
   const page = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => tellNarrow(page.current), []);
-  const writing = useOverKeyboard(page);
+  const above = useAboveKeyboard(page);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}${writing ? " writing" : ""}`} ref={page}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}${above === null ? "" : " stands"}`} style={above === null ? undefined : ({ "--tk-above": `${above}px` } as CSSProperties)} ref={page}>
       {going && (
         <div className="tk-scrollwrap">
           <div className="tk-scroll">
@@ -355,46 +355,48 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       )}
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
-        {lacks ? (
-          <StartSetup key={lack} now={lacks} ready={ready} there={!!lacks.machine || !isLoopbackHost(location.hostname)} name={lacks.machine || ready.space} open={later !== lack} onOpen={(open) => putAway(!open)} refused={refused === lack} anyway={anyway === lack} onAnyway={() => setAnyway(lack)} heading={app ? null : heading} />
-        ) : (
-          !app && <h1>{heading}</h1>
-        )}
-        {connected && <p className="tk-setup-line" role="status">{t("talk.setup.done")}</p>}
-        {ready.now?.limited && <StartLimited limited={ready.now.limited} />}
-        {about && <p className="tk-from">{about}</p>}
-        {forkOf && (
-          <p className="tk-from">
-            {t("talk.copyOf", { title: talkTitle(forkOf) || t("talk.untitled") })}
-            <button type="button" className="tk-icon" aria-label={t("talk.drop")} title={t("talk.drop")} onClick={() => primeStart(null)}><Glyph name="close" size={10} weight={1.6} /></button>
-          </p>
-        )}
-        {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
-        {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
-        {onTheirWay.filter((g) => g.turn !== sending).map((g) => <OnItsWay key={g.id} {...shownAs} going={g} />)}
-        <TalkComposer
-          session={{ id: box, sid: forkOf?.sid ?? null, missing: false, runtime: null }}
-          develop={null}
-          settings={settings}
-          agent={info}
-          running={false}
-          // On its way, the box is the conversation's already: as high, with the same things in it.
-          placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
-          rows={going ? 1 : 2}
-          autoFocus={!matchMedia("(pointer: coarse)").matches}
-          prefill={prefill}
-          heldBy={anyway === lack ? "" : lack}
-          queue={queue}
-          queueTitle={t(sending ? "talk.behind" : "talk.notSent")}
-          onQueue={(turn) => setQueue(box, (q) => [...q, turn])}
-          onQueueChange={(q) => setQueue(box, q)}
-          onWriting={warm}
-          onSend={(turn) => send(turn)}
-          onSettings={change}
-          before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
-        />
-        {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
-        {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
+        <div className="tk-start-ask">
+          {lacks ? (
+            <StartSetup key={lack} now={lacks} ready={ready} there={!!lacks.machine || !isLoopbackHost(location.hostname)} name={lacks.machine || ready.space} open={later !== lack} onOpen={(open) => putAway(!open)} refused={refused === lack} anyway={anyway === lack} onAnyway={() => setAnyway(lack)} heading={app ? null : heading} />
+          ) : (
+            !app && <h1>{heading}</h1>
+          )}
+          {connected && <p className="tk-setup-line" role="status">{t("talk.setup.done")}</p>}
+          {ready.now?.limited && <StartLimited limited={ready.now.limited} />}
+          {about && <p className="tk-from">{about}</p>}
+          {forkOf && (
+            <p className="tk-from">
+              {t("talk.copyOf", { title: talkTitle(forkOf) || t("talk.untitled") })}
+              <button type="button" className="tk-icon" aria-label={t("talk.drop")} title={t("talk.drop")} onClick={() => primeStart(null)}><Glyph name="close" size={10} weight={1.6} /></button>
+            </p>
+          )}
+          {looking && <Looking what={looking.summary} onDrop={() => setDropped(looking.summary)} />}
+          {sending && !going && <p className="tk-setup-line" role="status"><span className="tk-workline"><StateMark state="working" />{t("talk.sending")}</span></p>}
+          {onTheirWay.filter((g) => g.turn !== sending).map((g) => <OnItsWay key={g.id} {...shownAs} going={g} />)}
+          <TalkComposer
+            session={{ id: box, sid: forkOf?.sid ?? null, missing: false, runtime: null }}
+            develop={null}
+            settings={settings}
+            agent={info}
+            running={false}
+            // On its way, the box is the conversation's already: as high, with the same things in it.
+            placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
+            rows={going ? 1 : 2}
+            autoFocus={!matchMedia("(pointer: coarse)").matches}
+            prefill={prefill}
+            heldBy={anyway === lack ? "" : lack}
+            queue={queue}
+            queueTitle={t(sending ? "talk.behind" : "talk.notSent")}
+            onQueue={(turn) => setQueue(box, (q) => [...q, turn])}
+            onQueueChange={(q) => setQueue(box, q)}
+            onWriting={warm}
+            onSend={(turn) => send(turn)}
+            onSettings={change}
+            before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          />
+          {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
+          {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
+        </div>
         {app && !machine && <EarlierChats app={app} />}
         {!app && under === "examples" && (
           <ul className="tk-try" aria-label={t("talk.try")}>
