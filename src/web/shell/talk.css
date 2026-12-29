@@ -227,6 +227,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* The start has no head, only its place above the line. */
 .tk-start-top { position: sticky; z-index: 1; top: 0; flex: none; width: 100%; height: var(--sh-top); background: var(--bg); }
 .phone .tk-start-top { display: none; }
+/* A drag gives a little and springs back, as everywhere on a phone: WebKit does so only where there is something to scroll. */
+.phone .tk-start:not(.going)::before { content: ""; position: absolute; top: 0; width: 1px; height: calc(100% + 1px); pointer-events: none; }
 .tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
 /* The first message on its way: the box is where the conversation will have it. */
 .tk-start.going { align-items: stretch; overflow: hidden; }
