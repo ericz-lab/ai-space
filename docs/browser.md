@@ -1,6 +1,6 @@
 # Browser: pages an agent works in and the person can take over
 
-Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It works on one machine: a task's page is taken over at that machine's own panel address. Not built: see [What is missing](#what-is-missing).
+Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It needs [ego lite](#ego) on the machine, and works on one machine: a task's page is taken over at that machine's own panel address. Not built: see [What is missing](#what-is-missing).
 
 ## Problem
 
@@ -8,26 +8,30 @@ An agent's work on a website stops where only the person can go on: a sign-in, a
 
 ## Decision
 
-Each task is a page in a headless Chrome on the machine that does the work. One side has the page at a time:
+Each task is a space of its own in ego lite, on the machine that does the work. One side has the page at a time:
 
 - **The agent** reads it as text and acts on numbered things (`space browser`, [cli.md](cli.md)).
 - **The person** has it after the agent's `ask`, or after pressing Take over at `/browser#<task>`. They see the page as pictures and answer with touches and text. While they have it, every act of the agent is refused, looking included, and an answer already on its way is dropped.
 
 Only a person's client opens the view (`personsClient`, [auth.md](auth.md)): the operator's token, which agents hold, gets a 403, so an agent cannot give a page back to itself through this API.
 
-This is not a wall against an agent with a shell on the same machine: it can read the profile's folder. It keeps codes and passwords out of what the model reads in ordinary work.
+This is not a wall against an agent with a shell on the same machine: it can drive ego itself. It keeps codes and passwords out of what the model reads in ordinary work.
 
-## Accounts
+## ego
 
-An account is a Chrome profile in `data/browser/accounts/<name>` (mode 0700). Sign-ins stay there between tasks and restarts, except cookies a site sets for the session only. Chrome's cookie store is not protected by the system keychain (a server has none), so the folder is as sensitive as the sign-ins in it. A profile stays on its machine and is never copied to another. Its Chrome runs while a task uses it.
+ego lite is a Chromium the person and agents share. A task is one `ego-browser nodejs` script that lives as long as the task (`bridge.ts`), connected to the Server over a loopback socket with a random path. When the socket closes, also because the Server died, the script ends its space, so nothing is left open. Spaces ai-space did not make are never touched.
+
+The first version started its own headless Chrome with fresh profiles. Sites met a new device that says it is automated: on 2026-12-28 X answered its sign-in page with an error, and Xiaohongshu stopped the sign-in ("IP at risk", 300012), while the same account in ego on the same network opened as usual. In ego the person is already signed in, in the browser they use anyway, so most tasks need no sign-in at all. The cost: ego has to be installed, on a machine with a desktop session.
+
+An account is one of ego's profiles (`space browser accounts`); without `--account` it is ego's default one. Sign-ins stay in ego.
 
 ## Reading a page
 
-`snapshot.ts` runs in an isolated world, out of the page's scripts' reach. A password's value is never in the text. Frames are named and not read.
+The text is ego's own snapshot: things that can be acted on are numbered (`@3`), and a password shows only as filled. It is cut at 20,000 characters.
 
 ## The picture
 
-Chrome's screencast sends a JPEG whenever the page changes and nothing while it is still. At most three pictures are on their way to the viewer; of the ones between, only the newest is kept. The screencast has one pixel per pixel of the view, so the page is drawn at twice its size for a phone's screen, and touches are scaled to match. (A screenshot of the still page is as sharp, but one that meets a navigation can hang the page's input for many seconds.) While the person has the page it is laid out at the size of their screen; afterwards it is 1280x800 again.
+Chrome's screencast sends a JPEG whenever the page changes and nothing while it is still. At most three pictures are on their way to the viewer; of the ones between, only the newest is kept. While the person has the page it is laid out at the size of their screen; afterwards it has the size of its window in ego again.
 
 Text is typed with the phone's own keyboard and sent whole, so an input method works as anywhere else.
 
@@ -39,13 +43,13 @@ Text is typed with the phone's own keyboard and sent whole, so an input method w
 
 ```bash
 # SPACE_BROWSER_ENABLED=1
-# SPACE_BROWSER_CHROME=/path/to/chrome   # unset = Google Chrome or Chromium where they usually are
+# SPACE_BROWSER_EGO=/path/to/ego-browser   # unset = on the search path, then ~/.local/bin
 ```
 
 ## What is missing
 
 - Other machines: taking over a peer's page from the hub's panel, as [desktop.md](desktop.md#across-machines) does for a screen.
 - Which agent may use which account, and how far (read, save a draft, publish).
-- Uploads, downloads (refused), frames, and saving a QR code shown on the page.
+- Uploads and downloads from the phone, and saving a QR code shown on the page.
 - Tasks surviving a restart of the Server.
 - A place in the panel; the link comes in a notification.

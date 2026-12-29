@@ -1,17 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import { TicketBook } from "../auth/passphrase.ts";
-import { decode, type Fields, fields, fieldsOrNull } from "../decode.ts";
+import { decode, type Fields, fields } from "../decode.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
-import type { CdpEvent } from "./cdp.ts";
-import { type Chrome, findChrome, launchChrome } from "./chrome.ts";
-import { FOCUS_JS, locateJs, SNAPSHOT_JS } from "./snapshot.ts";
+import { EgoDoor, EgoPage, egoProfiles, findEgo, type Profile } from "./ego.ts";
 
 /**
- * Agents' browser (docs/browser.md): each task is one page in the headless Chrome of an account's own
- * profile. Exactly one side has the page at a time. The agent acts through `act`; it hands the page to
+ * Agents' browser (docs/browser.md): each task is a space of its own in ego lite, with the sign-ins of
+ * one of ego's profiles. Exactly one side has the page at a time. The agent acts through `act`; it hands the page to
  * the person with `ask`, and from then until the person gives it back nothing of the page reaches it.
  * The person sees the page over a socket (`view`), as pictures, and answers with touches and text.
  */
@@ -24,33 +20,36 @@ export class BrowserError extends Error {
 
 export type TaskView = { id: string; name: string; account: string; control: "agent" | "person"; reason: string; url: string; title: string; createdAt: number };
 
-type Page = { target: string; session: string; world?: number };
-type Task = Omit<TaskView, "url" | "title"> & { chrome: Chrome; page: Page; pages: Page[]; viewer?: Viewer; waiters: Set<() => void> };
+type Task = Omit<TaskView, "url" | "title"> & { ego: EgoPage; viewer?: Viewer; waiters: Set<() => void> };
 
-const ACCOUNT = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 /** Pictures sent and not yet drawn: enough that a far phone is not held to one per round trip, few enough that none is old. */
 const IN_FLIGHT = 3;
-const LOAD_MS = 20_000;
 const MAX_TASKS = 8;
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, Backspace: { code: "Backspace", vk: 8 },
   ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
 };
 
+/** Whether the person's tap landed in something to type in, and what keyboard it wants. */
+const FOCUS_JS = `(() => {
+  let e = document.activeElement;
+  while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+  if (!e || !(e.isContentEditable || e.tagName === "TEXTAREA" || e.tagName === "INPUT" && !["button", "submit", "checkbox", "radio", "file", "range", "reset", "image"].includes(e.type))) return "";
+  return e.type === "password" ? "password" : ["tel", "email", "number"].includes(e.type) ? e.type : "text";
+})()`;
+
 const num = (v: unknown, min: number, max: number): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 export type BrowserOptions = {
   env: Record<string, string | undefined>;
-  dataDir: string;
   /** Tells the person that a page waits for them. */
   notify?: (task: TaskView) => Promise<unknown>;
 };
 
 export class BrowserService {
   readonly enabled: boolean;
-  private readonly chromes = new Map<string, Promise<Chrome>>();
+  private readonly door = new EgoDoor();
   private readonly tasks = new Map<string, Task>();
   private readonly tickets = new TicketBook<string>({ ttlMs: 30_000 });
 
@@ -58,12 +57,9 @@ export class BrowserService {
     this.enabled = ["1", "true", "yes", "on"].includes(opts.env.SPACE_BROWSER_ENABLED?.trim().toLowerCase() ?? "");
   }
 
-  accounts(): string[] {
-    try {
-      return readdirSync(this.profiles, { withFileTypes: true }).filter((d) => d.isDirectory() && ACCOUNT.test(d.name)).map((d) => d.name).sort();
-    } catch {
-      return [];
-    }
+  /** ego's profiles, each with its own sign-ins. */
+  accounts(): Promise<Profile[]> {
+    return egoProfiles(this.ego(), this.opts.env);
   }
 
   async list(): Promise<TaskView[]> {
@@ -73,19 +69,23 @@ export class BrowserService {
   async open(input: { name: string; account: string; url: string }): Promise<TaskView> {
     const name = input.name.trim().slice(0, 80);
     if (!name) throw new BrowserError(400, "a task needs a name");
-    if (!ACCOUNT.test(input.account)) throw new BrowserError(400, "an account is lower-case letters, digits and hyphens, at most 40");
     const url = webUrl(input.url);
     if (this.tasks.size >= MAX_TASKS) throw new BrowserError(429, `${MAX_TASKS} browser tasks are open; finish one first`);
-    const chrome = await this.chrome(input.account);
-    const { targetId } = await chrome.cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
-    const task: Task = { id: randomBytes(6).toString("hex"), name, account: input.account, control: "agent", reason: "", createdAt: Date.now(), chrome, page: { target: str(targetId), session: "" }, pages: [], waiters: new Set() };
-    this.tasks.set(task.id, task);
+    const binary = this.ego();
+    const profiles = input.account ? await this.accounts() : [];
+    const profile = profiles.find((p) => p.name === input.account || p.id === input.account);
+    if (input.account && !profile) throw new BrowserError(400, `ego has no profile "${input.account}"; it has ${profiles.map((p) => p.name).join(", ")}`);
+    const id = randomBytes(6).toString("hex");
+    const ego = await EgoPage.open({ binary, env: this.opts.env, door: this.door, name: `${name} (${id})`, profile: profile?.id ?? "", event: (e) => this.event(id, e), close: () => this.gone(id) }).catch((e: Error) => {
+      throw new BrowserError(503, e.message);
+    });
+    const task: Task = { id, name, account: profile?.name ?? "", control: "agent", reason: "", createdAt: Date.now(), ego, waiters: new Set() };
+    this.tasks.set(id, task);
     try {
-      await this.attach(task, str(targetId));
-      await this.goto(task, url);
+      await ego.call("goto", { url });
     } catch (e) {
-      await this.finish(task.id);
-      throw e;
+      await this.finish(id);
+      throw new BrowserError(502, (e as Error).message);
     }
     return this.view(task);
   }
@@ -97,44 +97,33 @@ export class BrowserService {
       if (t.control !== "agent") throw new BrowserError(409, "the person has this page now; wait until they give it back");
     };
     mine();
-    const answer = await this.perform(t, input, mine);
+    const answer = await this.perform(t, input);
     // The person may have taken the page while this ran: what was read then is not the agent's.
     mine();
     return answer;
   }
 
-  private async perform(t: Task, input: Fields, mine: () => void): Promise<Fields> {
-    const ref = typeof input.ref === "number" ? input.ref : 0;
-    const locate = async (select: boolean) => {
-      const at = fieldsOrNull(await this.inWorld(t, locateJs(ref, select), false));
-      if (!at) throw new BrowserError(409, `[${ref}] is not on the page any more; take a new snapshot`);
-      mine();
-      return { x: num(at.x, 0, 1e5), y: num(at.y, 0, 1e5) };
+  private async perform(t: Task, input: Fields): Promise<Fields> {
+    const ref = () => {
+      const n = /^@?(\d+)$/.exec(str(input.ref))?.[1];
+      if (!n) throw new BrowserError(400, "ref is the number a snapshot gives, as in @3");
+      return `@${n}`;
     };
+    const ask = (op: string, m: Fields = {}) => t.ego.call(op, m).catch((e: Error) => { throw new BrowserError(409, e.message); });
     switch (input.do) {
       case "goto":
-        await this.goto(t, webUrl(str(input.url)));
-        return this.look(t);
+        return ask("goto", { url: webUrl(str(input.url)) });
       case "snapshot":
-        return this.look(t);
-      case "click": {
-        const at = await locate(false);
-        await this.mouse(t, "mousePressed", at.x, at.y);
-        await this.mouse(t, "mouseReleased", at.x, at.y);
-        await this.settle(t);
-        return this.look(t);
-      }
+        return ask("snapshot");
+      case "click":
+        return ask("click", { ref: ref() });
       case "fill":
-        await locate(true);
-        await this.key(t, "Backspace");
-        await this.send(t, "Input.insertText", { text: str(input.text) });
-        return { ok: true };
+        return ask("fill", { ref: ref(), text: str(input.text) });
       case "press":
         await this.key(t, str(input.key));
-        await this.settle(t);
-        return this.look(t);
+        return ask("settle");
       case "screenshot":
-        return { png: (await this.send(t, "Page.captureScreenshot", { format: "png" })).data };
+        return { png: (await t.ego.cdp("Page.captureScreenshot", { format: "png" })).data };
       default:
         throw new BrowserError(400, "do is goto, snapshot, click, fill, press or screenshot");
     }
@@ -146,6 +135,8 @@ export class BrowserService {
     if (!reason.trim()) throw new BrowserError(400, "say what the person should do");
     t.control = "person";
     t.reason = reason.trim().slice(0, 300);
+    // A view left open from the last time shows the page at the agent's size until told otherwise.
+    await t.viewer?.restart().catch((e) => console.error(`[browser] viewer: ${(e as Error).message}`));
     this.tell(t);
     const view = await this.view(t);
     await this.opts.notify?.(view).catch((e) => console.error(`[browser] notification: ${(e as Error).message}`));
@@ -174,14 +165,15 @@ export class BrowserService {
     this.tasks.delete(id);
     for (const w of [...t.waiters]) w();
     t.viewer?.close("the task ended");
-    for (const p of t.pages) await t.chrome.cdp.send("Target.closeTarget", { targetId: p.target }).catch(() => undefined);
-    if (![...this.tasks.values()].some((o) => o.account === t.account)) await this.closeChrome(t.account);
+    await t.ego.close();
   }
 
   async stop(): Promise<void> {
     for (const t of this.tasks.values()) t.viewer?.close("ai-space stopped");
+    const open = [...this.tasks.values()];
     this.tasks.clear();
-    await Promise.all([...this.chromes.keys()].map((a) => this.closeChrome(a)));
+    await Promise.all(open.map((t) => t.ego.close()));
+    this.door.stop();
   }
 
   // The person's side.
@@ -196,16 +188,10 @@ export class BrowserService {
     return task ? new Viewer(this, task) : undefined;
   }
 
-  /**
-   * @internal The viewer's: the page at the size of the person's screen while they have it. `scale` draws it
-   * that much larger: the screencast has one pixel per pixel of the view, which would be soft on a phone.
-   * (A screenshot of the still page instead can hang the page's input when it meets a navigation.)
-   */
+  /** @internal The viewer's: the page at the size of the person's screen while they have it. */
   async show(t: Task, size: { width: number; height: number; scale: number }): Promise<void> {
-    if (t.control === "person") await this.layout(t, { width: size.width, height: size.height, deviceScaleFactor: size.scale, mobile: size.width < 700 }, size.scale);
-    // A running one keeps its size and refuses a second start.
-    await this.send(t, "Page.stopScreencast");
-    await this.send(t, "Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: size.width * size.scale, maxHeight: size.height * size.scale });
+    if (t.control === "person") await t.ego.cdp("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: size.scale, mobile: size.width < 700 });
+    await t.ego.call("cast", { params: { format: "jpeg", quality: 70, maxWidth: size.width * size.scale, maxHeight: size.height * size.scale } });
   }
 
   /** @internal */
@@ -216,16 +202,14 @@ export class BrowserService {
       return undefined;
     }
     if (t.control !== "person") return undefined;
-    // Chrome takes a touch where it is on the enlarged view.
-    const k = t.viewer?.scale ?? 1;
-    const x = num(m.x, 0, 4000) * k;
-    const y = num(m.y, 0, 4000) * k;
+    const x = num(m.x, 0, 4000);
+    const y = num(m.y, 0, 4000);
     switch (m.t) {
       case "tap":
         await this.mouse(t, "mousePressed", x, y);
         await this.mouse(t, "mouseReleased", x, y);
         // A tap that opened another page has no focus to tell.
-        return str(await this.inWorld(t, FOCUS_JS, true).catch(() => ""));
+        return str((await t.ego.call("evaluate", { js: FOCUS_JS }).catch(() => ({}) as Fields)).value);
       case "down":
         await this.mouse(t, "mousePressed", x, y);
         return undefined;
@@ -236,7 +220,7 @@ export class BrowserService {
         await this.mouse(t, "mouseReleased", x, y);
         return undefined;
       case "scroll":
-        await this.send(t, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: num(m.dy, -5000, 5000) * k });
+        await this.send(t, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: num(m.dy, -5000, 5000) });
         return undefined;
       case "text":
         await this.send(t, "Input.insertText", { text: str(m.text).slice(0, 5000) });
@@ -245,12 +229,13 @@ export class BrowserService {
         await this.key(t, str(m.key));
         return undefined;
       case "back":
-        await this.inWorld(t, "history.back()", true);
+        await t.ego.call("evaluate", { js: "history.back()" });
         return undefined;
       case "done": {
         t.control = "agent";
         t.reason = "";
-        await this.layout(t, DESKTOP);
+        await t.ego.cdp("Emulation.clearDeviceMetricsOverride");
+        await t.viewer?.restart();
         this.tell(t);
         for (const w of [...t.waiters]) w();
         return undefined;
@@ -264,13 +249,15 @@ export class BrowserService {
   detach(t: Task, v: Viewer): void {
     if (t.viewer !== v) return;
     t.viewer = undefined;
-    void this.send(t, "Page.stopScreencast").catch(() => undefined);
+    void t.ego.call("cast").catch(() => undefined);
   }
 
   // The browser's side.
 
-  private get profiles(): string {
-    return join(this.opts.dataDir, "browser", "accounts");
+  private ego(): string {
+    const binary = findEgo(this.opts.env);
+    if (!binary) throw new BrowserError(503, "ego lite is not on this machine (SPACE_BROWSER_EGO names its ego-browser command)");
+    return binary;
   }
 
   private task(id: string): Task {
@@ -280,134 +267,34 @@ export class BrowserService {
   }
 
   private async view(t: Task): Promise<TaskView> {
-    const info = fieldsOrNull((await t.chrome.cdp.send("Target.getTargetInfo", { targetId: t.page.target }).catch(() => ({}) as Fields)).targetInfo) ?? {};
-    return { id: t.id, name: t.name, account: t.account, control: t.control, reason: t.reason, url: str(info.url), title: str(info.title), createdAt: t.createdAt };
+    const at = await t.ego.call("where").catch(() => ({}) as Fields);
+    return { id: t.id, name: t.name, account: t.account, control: t.control, reason: t.reason, url: str(at.url), title: str(at.title), createdAt: t.createdAt };
   }
 
   private tell(t: Task): void {
     void this.view(t).then((task) => t.viewer?.say({ t: "task", task }));
   }
 
-  private chrome(account: string): Promise<Chrome> {
-    const running = this.chromes.get(account);
-    if (running) return running;
-    const binary = findChrome(this.opts.env);
-    if (!binary) return Promise.reject(new BrowserError(503, "no Chrome or Chromium on this machine (SPACE_BROWSER_CHROME names one)"));
-    const started = launchChrome(binary, join(this.profiles, account), this.opts.env, () => this.gone(account)).then(async (c) => {
-      c.cdp.on((e) => void this.event(c, e).catch((err) => console.error(`[browser] ${e.method}: ${(err as Error).message}`)));
-      await c.cdp.send("Target.setDiscoverTargets", { discover: true });
-      await c.cdp.send("Browser.setDownloadBehavior", { behavior: "deny" });
-      return c;
-    });
-    this.chromes.set(account, started);
-    started.catch(() => this.chromes.delete(account));
-    return started;
-  }
-
-  private async closeChrome(account: string): Promise<void> {
-    const c = this.chromes.get(account);
-    this.chromes.delete(account);
-    await (await c?.catch(() => undefined))?.close();
-  }
-
-  private gone(account: string): void {
-    this.chromes.delete(account);
-    for (const t of [...this.tasks.values()].filter((o) => o.account === account)) {
-      this.tasks.delete(t.id);
-      for (const w of [...t.waiters]) w();
-      t.viewer?.close("the browser closed");
-    }
-  }
-
-  private async event(chrome: Chrome, e: CdpEvent): Promise<void> {
-    if (e.method === "Target.targetCreated") {
-      // A window the task's page opened (a sign-in pop-up) becomes the task's page until it closes.
-      const info = fieldsOrNull(e.params.targetInfo) ?? {};
-      const t = [...this.tasks.values()].find((o) => o.chrome === chrome && o.pages.some((p) => p.target === info.openerId));
-      if (t && info.type === "page") await this.attach(t, str(info.targetId));
-      return;
-    }
-    if (e.method === "Target.targetDestroyed") {
-      const t = [...this.tasks.values()].find((o) => o.pages.some((p) => p.target === e.params.targetId));
-      if (!t) return;
-      t.pages = t.pages.filter((p) => p.target !== e.params.targetId);
-      const last = t.pages.at(-1);
-      if (!last) await this.finish(t.id);
-      else if (t.page.target === e.params.targetId) {
-        t.page = last;
-        await t.viewer?.restart();
-        this.tell(t);
-      }
-      return;
-    }
-    const t = [...this.tasks.values()].find((o) => o.page.session === e.sessionId && e.sessionId);
+  private gone(id: string): void {
+    const t = this.tasks.get(id);
     if (!t) return;
-    if (e.method === "Page.screencastFrame") {
-      void this.send(t, "Page.screencastFrameAck", { sessionId: e.params.sessionId }).catch(() => undefined);
-      t.viewer?.frame(Buffer.from(str(e.params.data), "base64"));
-    } else if (e.method === "Page.javascriptDialogOpening") {
-      // A native dialog stops the page. A notice is passed; a question is answered no.
-      await this.send(t, "Page.handleJavaScriptDialog", { accept: e.params.type === "alert" || e.params.type === "beforeunload" });
-    } else if (e.method === "Page.frameNavigated" && !fieldsOrNull(e.params.frame)?.parentId) {
-      t.page.world = undefined;
+    this.tasks.delete(id);
+    for (const w of [...t.waiters]) w();
+    t.viewer?.close("the browser closed");
+  }
+
+  private event(id: string, e: Fields): void {
+    const t = this.tasks.get(id);
+    if (!t) return;
+    if (e.event === "frame") t.viewer?.frame(Buffer.from(str(e.data), "base64"));
+    else {
+      if (e.event === "page") void t.viewer?.restart().catch(() => undefined);
       this.tell(t);
     }
   }
 
-  private async attach(t: Task, target: string): Promise<void> {
-    const { sessionId } = await t.chrome.cdp.send("Target.attachToTarget", { targetId: target, flatten: true });
-    t.page = { target, session: str(sessionId) };
-    t.pages.push(t.page);
-    await this.send(t, "Page.enable");
-    await this.send(t, "Runtime.enable");
-    if (t.viewer) await t.viewer.restart();
-    else await this.layout(t, DESKTOP);
-    this.tell(t);
-  }
-
-  private async layout(t: Task, page: typeof DESKTOP, scale = 1): Promise<void> {
-    await this.send(t, "Emulation.setDeviceMetricsOverride", { ...page, scale });
-    await this.send(t, "Emulation.setVisibleSize", { width: page.width * scale, height: page.height * scale });
-  }
-
-  private send(t: Task, method: string, params: Fields = {}): Promise<Fields> {
-    return t.chrome.cdp.send(method, params, t.page.session);
-  }
-
-  private async goto(t: Task, url: string): Promise<void> {
-    const r = await this.send(t, "Page.navigate", { url });
-    if (r.errorText) throw new BrowserError(502, `${url} did not open: ${String(r.errorText)}`);
-    await this.settle(t);
-  }
-
-  /** Until the document is loaded and has stopped changing for a moment. */
-  private async settle(t: Task): Promise<void> {
-    const deadline = Date.now() + LOAD_MS;
-    let last = "";
-    while (Date.now() < deadline) {
-      await Bun.sleep(300);
-      const now = str(await this.inWorld(t, `document.readyState === "complete" ? location.href + "|" + document.getElementsByTagName("*").length : ""`, true).catch(() => ""));
-      if (now && now === last) return;
-      last = now;
-    }
-  }
-
-  private async look(t: Task): Promise<Fields> {
-    const text = str(await this.inWorld(t, SNAPSHOT_JS, true));
-    const { url, title } = await this.view(t);
-    return { url, title, text };
-  }
-
-  /** `fresh`: a new world may be made; false keeps to the one the last snapshot numbered. */
-  private async inWorld(t: Task, expression: string, fresh: boolean): Promise<unknown> {
-    if (t.page.world === undefined) {
-      if (!fresh) return null;
-      const { frameTree } = await this.send(t, "Page.getFrameTree");
-      const frame = fieldsOrNull(fieldsOrNull(frameTree)?.frame);
-      t.page.world = num((await this.send(t, "Page.createIsolatedWorld", { frameId: frame?.id, worldName: "ai-space" })).executionContextId, 0, Number.MAX_SAFE_INTEGER);
-    }
-    const r = await this.send(t, "Runtime.evaluate", { expression, contextId: t.page.world, returnByValue: true });
-    return fieldsOrNull(r.result)?.value;
+  private send(t: Task, method: string, params: Fields): Promise<Fields> {
+    return t.ego.cdp(method, params);
   }
 
   private mouse(t: Task, type: string, x: number, y: number, buttons = 0): Promise<Fields> {
@@ -471,10 +358,6 @@ class Viewer implements WsAttachment {
     this.service.detach(this.task, this);
   }
 
-  get scale(): number {
-    return this.size?.scale ?? 1;
-  }
-
   async restart(): Promise<void> {
     if (this.size) await this.service.show(this.task, this.size);
   }
@@ -483,12 +366,9 @@ class Viewer implements WsAttachment {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
   }
 
-  /**
-   * The page's size in CSS pixels, which touches are sent in (two 16-bit numbers), then the JPEG. The size
-   * is the one set here: what Chrome says with a frame is sometimes in the screen's pixels instead.
-   */
+  /** The page's size in CSS pixels, which touches are sent in (two 16-bit numbers; 0 when it is not the person's), then the JPEG. */
   frame(jpeg: Buffer): void {
-    const { width, height } = (this.task.control === "person" && this.size) || DESKTOP;
+    const { width, height } = (this.task.control === "person" && this.size) || { width: 0, height: 0 };
     const b = new Uint8Array(4 + jpeg.length);
     new DataView(b.buffer).setUint16(0, width);
     new DataView(b.buffer).setUint16(2, height);

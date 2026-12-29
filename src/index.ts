@@ -1315,7 +1315,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Agents' browser, opt-in (docs/browser.md); only a person's client opens the view a page is taken over in.
   const browser = new BrowserService({
     env,
-    dataDir: ws.data,
     notify: (t) => notify.sendSpace({ level: "warn", title: t.name, text: t.reason, url: `${panelBase ?? `http://127.0.0.1:${config.port}`}/browser#${t.id}`, key: `browser:${t.id}` }),
   });
   const browserRoutes = createBrowserRoutes({ service: browser, person: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });

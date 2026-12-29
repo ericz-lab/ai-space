@@ -61,7 +61,7 @@ function show(t) {
   document.body.className = "";
   const mine = t.control === "person";
   $("reason").textContent = mine ? t.reason || T.you : T.busy;
-  $("where").textContent = `${t.account} · ${t.url}`;
+  $("where").textContent = t.account ? `${t.account} · ${t.url}` : t.url;
   $("main").textContent = mine ? T.give : T.take;
   $("main").hidden = false;
   $("tools").hidden = !mine;
@@ -96,7 +96,7 @@ async function connect() {
     const v = new DataView(e.data);
     try {
       const img = await createImageBitmap(new Blob([new Uint8Array(e.data, 4)], { type: "image/jpeg" }));
-      page = { w: v.getUint16(0), h: v.getUint16(2) };
+      page = { w: v.getUint16(0) || img.width, h: v.getUint16(2) || img.height };
       if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
       const box = $("stage").getBoundingClientRect(), k = Math.min(box.width / page.w, box.height / page.h);
       canvas.style.width = `${page.w * k}px`; canvas.style.height = `${page.h * k}px`;

@@ -8,8 +8,9 @@ import { BrowserError, type BrowserService } from "./service.ts";
 /**
  * Agents' browser over HTTP (docs/browser.md#routes).
  *
- *   GET    /api/browser                     { enabled, accounts, tasks }
- *   POST   /api/browser/tasks               { name, account, url } → the task
+ *   GET    /api/browser                     { enabled, tasks }
+ *   GET    /api/browser/accounts            { accounts }: ego's profiles
+ *   POST   /api/browser/tasks               { name, account?, url } → the task
  *   POST   /api/browser/tasks/:id/act       { do, … } → what the page shows after it
  *   POST   /api/browser/tasks/:id/ask       { reason } → the person has the page
  *   GET    /api/browser/tasks/:id/wait      answers when the agent has the page again, or after 25 s
@@ -39,7 +40,8 @@ export function createBrowserRoutes(opts: { service: BrowserService; person: (re
   const text = (v: unknown) => (typeof v === "string" ? v : "");
 
   return {
-    "/api/browser": { GET: async () => json({ ok: true, enabled: service.enabled, accounts: service.enabled ? service.accounts() : [], tasks: await service.list() }) },
+    "/api/browser": { GET: async () => json({ ok: true, enabled: service.enabled, tasks: await service.list() }) },
+    "/api/browser/accounts": { GET: guarded(async () => json({ ok: true, accounts: await service.accounts() })) },
     "/api/browser/tasks": {
       POST: guarded(async (req) => {
         const b = (await bodyFields(req)) ?? {};

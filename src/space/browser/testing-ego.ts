@@ -1,0 +1,32 @@
+#!/usr/bin/env bun
+/**
+ * A stand-in for `ego-browser nodejs`: it runs the script on stdin with ego's globals over a page that is
+ * only a few fields, so the hand-over is tested without a browser (browser.test.ts). The page: a code
+ * field at y < 50, a password below it, a sign-in button at y >= 100; the right code opens the drafts.
+ */
+const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0 };
+
+const page = {
+  label: "p1",
+  goto: async (url: string) => { if (url.includes("refused")) throw new Error("net::ERR_CONNECTION_REFUSED"); state.url = url; },
+  snapshot: async () => (state.signedIn ? `h1 "${state.saved ? "Saved" : "Drafts"}"\n@1 button "Save"` : `textbox @1 [value=${state.code}]\ntextbox @2 [type=password, filled]\n@3 button "Sign in"`),
+  click: async (ref: string) => { if (state.signedIn && ref === "@1") state.saved = true; else if (ref !== "@3") throw new Error(`no ${ref} on this page`); },
+  fill: async (_ref: string, text: string) => { state.code = text; },
+  evaluate: async (js: string) => (js.includes("readyState") ? state.url : js.includes("document.title") ? { url: state.url, title: "Shop" } : js.includes("activeElement") ? state.field : null),
+  cdp: async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "Page.startScreencast") Object.assign(state, { cast: true, frames: 1 });
+    if (method === "Input.insertText" && state.field === "text") state.code += String(params.text);
+    if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") {
+      const y = Number(params.y);
+      state.field = y < 50 ? "text" : y < 100 ? "password" : "";
+      if (y >= 100 && state.code === "2468") state.signedIn = true;
+    }
+    return {};
+  },
+  events: async () => (state.frames-- > 0 ? [{ method: "Page.screencastFrame", params: { sessionId: 1, data: Buffer.from("jpeg").toString("base64") } }] : []),
+};
+Object.assign(globalThis, {
+  profiles: async () => [{ id: "Profile 1", name: "shop", isDefault: true }],
+  createTaskSpace: async () => ({ page: () => page, pages: async () => [page], finish: async () => {} }),
+});
+await new Function(`return (async () => { ${await Bun.stdin.text()} })()`)();

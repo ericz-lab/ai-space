@@ -9,14 +9,21 @@ const path = (id: string, verb = "") => `/api/browser/tasks/${encodeURIComponent
 
 const list = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
-  const res = await (await ctx.client()).get<{ enabled: boolean; accounts: string[]; tasks: Task[] }>("/api/browser");
+  const res = await (await ctx.client()).get<{ enabled: boolean; tasks: Task[] }>("/api/browser");
   if (ctx.flags.json) return ctx.print.data(res), 0;
   if (!res.enabled) return ctx.print.line("browser: not enabled on this machine (SPACE_BROWSER_ENABLED=1)"), 1;
-  ctx.print.line(`accounts: ${res.accounts.join(", ") || "none yet"}`);
   ctx.print.table(res.tasks, [
-    { title: "id", get: (t) => t.id }, { title: "name", get: (t) => t.name }, { title: "account", get: (t) => t.account },
+    { title: "id", get: (t) => t.id }, { title: "name", get: (t) => t.name }, { title: "account", get: (t) => t.account || "default" },
     { title: "with", get: (t) => t.control }, { title: "page", get: (t) => t.url },
   ], "no browser tasks");
+  return 0;
+};
+
+const accounts = async (ctx: Ctx, argv: string[]) => {
+  noMore(parseArgs(argv, {}).positional, 0);
+  const res = await (await ctx.client()).get<{ accounts: { id: string; name: string; isDefault: boolean }[] }>("/api/browser/accounts", { timeoutMs: 60_000 });
+  if (ctx.flags.json) return ctx.print.data(res.accounts), 0;
+  ctx.print.table(res.accounts, [{ title: "account", get: (a) => a.name }, { title: "default", get: (a) => (a.isDefault ? "yes" : "") }], "ego has no profile");
   return 0;
 };
 
@@ -24,8 +31,7 @@ const open = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { account: { kind: "value" }, name: { kind: "value" } });
   const url = need(positional, 0, "URL");
   noMore(positional, 1);
-  if (!flags.account) throw new UsageError("--account is required: whose sign-ins the page has");
-  const { task } = await (await ctx.client()).post<{ task: Task }>("/api/browser/tasks", { url, account: flags.account, name: flags.name ?? url }, { timeoutMs: 60_000 });
+  const { task } = await (await ctx.client()).post<{ task: Task }>("/api/browser/tasks", { url, account: flags.account ?? "", name: flags.name ?? url }, { timeoutMs: 120_000 });
   if (ctx.flags.json) return ctx.print.data(task), 0;
   ctx.print.line(`task ${task.id}`);
   return look(ctx, task.id, { do: "snapshot" });
@@ -48,10 +54,9 @@ const act = (count: number, body: (args: string[]) => Record<string, unknown>) =
   return look(ctx, id, body(positional.slice(1)));
 };
 
-const ref = (raw: string | undefined): number => {
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) throw new UsageError("REF is the number a snapshot gives, as in [3]");
-  return n;
+const ref = (raw: string | undefined): string => {
+  if (!/^@?\d+$/.test(raw ?? "")) throw new UsageError("REF is the number a snapshot gives, as in @3");
+  return raw!;
 };
 
 const screenshot = async (ctx: Ctx, argv: string[]) => {
@@ -87,7 +92,7 @@ const done = async (ctx: Ctx, argv: string[]) => {
   const id = need(positional, 0, "ID");
   noMore(positional, 1);
   await (await ctx.client()).json("DELETE", path(id));
-  ctx.print.line("done; the account stays signed in");
+  ctx.print.line("done");
   return 0;
 };
 
@@ -95,8 +100,9 @@ export const browserNoun: Noun = {
   name: "browser",
   summary: "web pages an agent works in and the person can take over",
   verbs: {
-    ls: { usage: "", summary: "the accounts and the open tasks", run: list },
-    open: { usage: "URL --account NAME [--name TEXT]", summary: "open a page with an account's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
+    ls: { usage: "", summary: "the open tasks", run: list },
+    accounts: { usage: "", summary: "ego's profiles, each with its own sign-ins", run: accounts },
+    open: { usage: "URL [--account NAME] [--name TEXT]", summary: "open a page in ego, with an account's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
     snapshot: { usage: "ID", summary: "the page as text, what can be acted on numbered", run: act(0, () => ({ do: "snapshot" })) },
     goto: { usage: "ID URL", summary: "open another address", run: act(1, ([url]) => ({ do: "goto", url })) },
     click: { usage: "ID REF", summary: "click a numbered thing", run: act(1, ([r]) => ({ do: "click", ref: ref(r) })) },
