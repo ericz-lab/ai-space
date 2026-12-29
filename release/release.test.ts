@@ -400,7 +400,7 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
         await cp(join(import.meta.dir, "install.ps1"), join(src, "install.ps1"));
         await cp(process.execPath, join(src, "runtime", "bun.exe"));
         await Bun.write(join(src, "RELEASE.json"), JSON.stringify({ version: "9.9.9", commit, os: "windows" }));
-        await Bun.write(join(src, "src", "index.ts"), `const [a, b] = process.argv.slice(2);\nif (a === "service" && b === "workspace") console.log(process.env.SPACE_HOME);\nprocess.exit(a === "init" ? ${initExit} : 0);\n`);
+        await Bun.write(join(src, "src", "index.ts"), `const [a, b] = process.argv.slice(2);\nif (a === "service" && b === "workspace") console.log(process.env.SPACE_HOME);\nelse if (a === "init") process.exit(${initExit});\nelse { console.log(JSON.stringify(process.argv.slice(2))); process.exit(7); }\n`);
         const p = Bun.spawn([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(src, "install.ps1")], {
           env: { ...process.env, AI_SPACE_PREFIX: prefix, SPACE_HOME: join(dir, "ws"), AI_SPACE_SKIP_SERVICE: "1", AI_SPACE_NO_PATH: "1" },
           stdout: "pipe",
@@ -414,6 +414,16 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
       expect(broken).toMatchObject({ code: 1, builds: ["9.9.9"], runs: "first" });
       expect(broken.err).toContain("the earlier build of 9.9.9 runs again");
       expect(await install("fixed", 0)).toEqual({ err: "", code: 0, builds: ["9.9.9"], runs: "fixed" });
+
+      // The command it wrote: every word and the exit code as they are, and an empty word for none, since
+      // `src/index.ts` without one is `start` (src/cli/main.ts).
+      const space = async (...words: string[]) => {
+        const p = Bun.spawn([join(prefix, "bin", "space.cmd"), ...words], { stdout: "pipe", stderr: "pipe" });
+        const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited, new Response(p.stderr).text()]);
+        return { got: JSON.parse(out) as unknown, code };
+      };
+      expect(await space()).toEqual({ got: [""], code: 7 });
+      expect(await space("-p", "two words", "--json")).toEqual({ got: ["-p", "two words", "--json"], code: 7 });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -1800,6 +1800,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   return { supervisor, store, storage, scheduler, bus, busStore, notify, notifyStore, model, modelStore, chat, chatStore, registry, peers, server, backups, agentRuns };
 }
 if (import.meta.main) {
-  // The unit runs `bun src/index.ts` with no word: that is `start`. `bin/space` with no word is `help`.
+  // The unit runs `bun src/index.ts` with no word: that is `start`. `bin/space` with no word passes an empty
+  // one, which is the conversation in a terminal and `help` elsewhere (src/cli/main.ts).
   process.exit(await run(process.argv.length > 2 ? process.argv.slice(2) : ["start"], { boot }));
 }

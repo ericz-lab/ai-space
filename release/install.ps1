@@ -92,7 +92,9 @@ function Get-SpacePort([string]$Workspace) {
 function Install-Command {
   $bin = Join-Path $Prefix 'bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
-  $shim = "@echo off`r`nrem Written by the ai-space installer. Runs the release that `current` points at.`r`n`"%~dp0..\current\runtime\bun.exe`" `"%~dp0..\current\src\index.ts`" %*`r`n"
+  # `space` alone hands on an empty word, as bin/space does: without any word src/index.ts starts the Server.
+  $run = '"%~dp0..\current\runtime\bun.exe" "%~dp0..\current\src\index.ts"'
+  $shim = @('@echo off', 'rem Written by the ai-space installer. Runs the release that "current" points at.', 'if [%1]==[] goto alone', "$run %*", 'exit /b %errorlevel%', ':alone', "$run `"`"", '') -join "`r`n"
   [System.IO.File]::WriteAllText((Join-Path $bin 'space.cmd'), $shim, (New-Object System.Text.ASCIIEncoding))
   if ($env:AI_SPACE_NO_PATH) { return }
   # The user's own Path, read and written in the registry as it stands (its kind, its %VAR%
