@@ -9,6 +9,8 @@ import { Loading, Notice } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
 import { Icon, Widget } from "../Tiles.tsx";
 import AppFrame, { type NoFrame, SANDBOX } from "./AppFrame.tsx";
+import { askPage } from "./app-front.ts";
+import { placeOf } from "./app-links.ts";
 import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { drawnFor } from "./canvas-rules.ts";
@@ -150,10 +152,12 @@ const LEAST_FIT = 0.7;
 
 /**
  * A widget as the panel draws it, `scale` times as large and a little less when its content is taller than the card.
- * `size` undefined: as tall as its content. Its title opens the app here, not in a new tab.
+ * `size` undefined: as tall as its content. A link on it to an app of the Space opens that app here, at the link's page:
+ * as the page, or `beside` the conversation the card stands in, unless it is the page that conversation is beside.
  */
-export function WidgetCard({ id, size, scale = 1 }: { id: string; size?: string; scale?: number }) {
-  const { apps, go } = useShell();
+export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?: string; scale?: number; beside?: boolean }) {
+  const { route, apps, appUrl, go, openTab } = useShell();
+  const framing = useFraming();
   const { scheme } = useAppearance();
   const w = useWidgets().data?.find((x) => x.id === id);
   const box = useRef<HTMLDivElement>(null);
@@ -175,9 +179,19 @@ export function WidgetCard({ id, size, scale = 1 }: { id: string; size?: string;
   if (!w) return null;
   const app = w.peer ? `${w.peer}/${w.app}` : w.app;
   const intercept = (e: MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || !(e.target instanceof Element) || !e.target.closest("a.widget-title, a.widget-more") || !apps.some((a) => a.id === app)) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    if (!link) return;
+    // The title and More are the card's own app, wherever its manifest links them.
+    const head = link.matches(".widget-title, .widget-more");
+    const to = placeOf(link.getAttribute("href") ?? "", apps, app) ?? (head ? { id: app } : null);
+    const there = to && apps.find((a) => a.id === to.id);
+    // An app this page cannot frame would only offer the tab that the link opens by itself.
+    if (!there || (!head && framing(there, appUrl(there.id)) === "tab")) return;
     e.preventDefault();
-    go({ at: "app", id: app });
+    if (to.page) askPage(to.id, to.page);
+    if (beside && !(route.at === "app" && route.id === to.id)) openTab({ kind: "app", id: to.id });
+    else go({ at: "app", id: to.id });
   };
   return (
     <div ref={box} className={`bd-widget${size ? " sized" : ""}`} style={{ "--scale": scale } as CSSProperties} onClickCapture={intercept}>

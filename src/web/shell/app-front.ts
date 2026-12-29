@@ -40,6 +40,16 @@ export const useBrought = (app: string | undefined): { text: string } | null => 
 /** They are in the box. */
 export const tookWords = (app: string): void => void asks.delete(app);
 
+const pages = new Map<string, { page: string }>();
+/** The page an app is to open at, asked for by a link on a card (app-links.ts); each time is a new one. */
+export function askPage(app: string, page: string): void {
+  pages.set(app, { page });
+  changed();
+}
+export const useAskedPage = (app: string | undefined): { page: string } | null => useSyncExternalStore(listen, () => (app && pages.get(app)) || null, () => null);
+/** It is open there. */
+export const tookPage = (app: string): void => void pages.delete(app);
+
 /** The one thing that is open in the app, which a later message of the conversation carries; null in a list. */
 export const openItem = (a: Anchor | null): AnchorItem | null => a?.items?.find((i) => i.open === true) ?? null;
 export const itemKey = (i: AnchorItem): string => `${i.kind}:${i.id}`;

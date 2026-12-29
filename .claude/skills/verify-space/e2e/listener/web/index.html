@@ -16,6 +16,11 @@
 <textarea aria-label="Draft"></textarea>
 <script src="/_space/talk.js"></script>
 <script>
+  // Opened at another page than its first, it says at which, without the panel's hints.
+  const at = new URL(location.href);
+  for (const hint of ["lang", "accent"]) at.searchParams.delete(hint);
+  const page = at.pathname + at.search + at.hash;
+  if (page !== "/") document.querySelector("#said").textContent = `at ${page}`;
   // Says what it shows, as an app with one thing open does.
   let note = 1, answers = 0;
   const shows = () => spaceTalk.context({ summary: `Note ${note}`, items: [{ kind: "note", id: note, title: `Note ${note}`, open: true }] });

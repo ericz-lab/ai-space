@@ -115,6 +115,20 @@ test("local app has an isolated authenticated origin, proxies writes and preserv
   await expect(m.gateway.open({ app: "notes", spaceId: m.connections.spaceId }, "//evil.example")).rejects.toThrow(/local/);
 });
 
+test("an app opens at a place inside its page", async () => {
+  const m = await machine("place"), target = { app: "notes", spaceId: m.connections.spaceId };
+  const page = async (path: string) => {
+    const url = new URL((await m.gateway.open(target, path)).url), host = url.host;
+    url.hostname = "127.0.0.1";
+    return (await fetch(url, { headers: { host } })).text();
+  };
+  expect(await page("/#today")).toContain('content="0;url=/#today"');
+  expect(await page("/b?x=1#/notes/3")).toContain('content="0;url=/b?x=1#/notes/3"');
+  for (const bad of ["#today", "//evil.example/#today", "/a\\b#today", "/#to day"]) await expect(m.gateway.open(target, bad)).rejects.toThrow(/path/);
+  // A request has no such place.
+  expect(() => m.gateway.request("notes", "/api/echo#today")).toThrow(/local/);
+});
+
 test("a viewer at this machine opens a local app on the loopback origin, beside the public one", async () => {
   const m = await machine("both", { publicBase: "https://apps.test" });
   const target = { app: "notes", spaceId: m.connections.spaceId };

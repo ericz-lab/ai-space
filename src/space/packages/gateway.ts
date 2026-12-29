@@ -151,7 +151,7 @@ export class PackageGateway {
    * `frame`: the ticket opens the page inside that panel only, on the same origins.
    */
   async open(asked: Omit<Target, "spaceId"> & { spaceId: string }, path = "/", opts: OpenOptions = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
-    requestPath(path);
+    pagePath(path);
     if (!this.loopback) throw new Error("application gateway is disabled; configure SPACE_PACKAGE_PORT");
     const target: Target = { ...asked, spaceId: spaceId(asked.spaceId, "spaceId") };
     installationKey(target.spaceId, target.app);
@@ -193,7 +193,7 @@ export class PackageGateway {
     if (!this.runtime.get(app)?.manifest.launch) return Response.json({ error: "application has no page" }, { status: 404 });
     const frame = frameOrigin(opts.frame);
     if (opts.frame !== undefined && !frame) return Response.json({ error: "frame must be the origin of a panel" }, { status: 400 });
-    try { return Response.json({ url: this.ticket({ app, spaceId: this.spaceId }, requestPath(path), base, { via, frame }) }); }
+    try { return Response.json({ url: this.ticket({ app, spaceId: this.spaceId }, pagePath(path), base, { via, frame }) }); }
     catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }); }
   }
 
@@ -576,6 +576,13 @@ function appHeaders(raw: unknown): Headers {
 function requestPath(raw: unknown): string {
   const path = text(raw, "path", 8192);
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.includes("#") || /[\x00-\x20\x7f]/.test(path)) throw new Error("application path must be local");
+  return path;
+}
+/** The page a ticket opens: a request's path, and the place in the page (`/#today`), which only the browser reads. */
+function pagePath(raw: unknown): string {
+  const path = text(raw, "path", 8192), hash = path.indexOf("#");
+  requestPath(hash < 0 ? path : path.slice(0, hash));
+  if (hash >= 0 && /[\x00-\x20\x7f]/.test(path.slice(hash))) throw new Error("application path must be local");
   return path;
 }
 /**
