@@ -26,6 +26,8 @@ const PUBLIC: Record<string, string> = {
   "/apple-touch-icon.png": "apple-touch-icon.png",
   "/icon-512.png": "icon-512.png",
   "/pet-claude.webp": "pet-claude.webp",
+  // A person's screen on an agent's browser task (docs/browser.md): the page alone, everything on it comes from guarded routes.
+  "/browser": "browser.html",
   // The presets' backdrops (theme.ts `backdrop`), framed behind the page.
   "/backdrops/orbit.html": "backdrops/orbit.html",
   "/backdrops/northern.html": "backdrops/northern.html",
@@ -44,7 +46,7 @@ export function createWebRoutes(built?: Awaited<ReturnType<typeof buildPages>>):
   const routes: WebRoutes = { "/": panel, "/next": panel, "/classic": panel, "/pages/": built?.pages.page ?? pagesView, ...built?.panel.files, ...built?.pages.files };
   for (const [path, file] of Object.entries(PUBLIC)) {
     // Backdrop URLs stay stable across artwork edits, so revalidate on every load.
-    const cacheControl = path.startsWith("/backdrops/") ? "no-cache" : "public, max-age=86400";
+    const cacheControl = file.endsWith(".html") ? "no-cache" : "public, max-age=86400";
     routes[path] = () => new Response(Bun.file(join(import.meta.dir, "public", file)), { headers: { "cache-control": cacheControl } });
   }
   return routes;

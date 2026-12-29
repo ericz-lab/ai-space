@@ -1,6 +1,6 @@
 # AGENTS.md - AI Agent Coding Guide
 
-Read this before changing code in the ai-space repository. Human contributors follow the same rules. The detail lives in `docs/`.
+Read this before changing code in the ai-space repository. People do too. The detail lives in `docs/`.
 
 ## Project Snapshot
 
@@ -58,6 +58,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
 - `src/space/assistant/` - app pages' assistant; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
+- `src/space/browser/` - agents' browser; docs/browser.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - chats on apps' pages; docs/chat.md
 - `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
@@ -73,7 +74,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
-- `src/space/mesh/` - the private network (Tailscale); docs/mesh.md
+- `src/space/mesh/` - the Tailscale network; docs/mesh.md
 - `src/space/model/` - model calls and the usage ledger; docs/model.md
 - `src/space/notify/` - chat notifications; docs/notify.md
 - `src/space/ops/` - the Space's self-watch; docs/ops.md
@@ -81,11 +82,11 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/packages/` - packages, the catalog; docs/app-packages.md
 - `src/space/pages/` - W-Pages; docs/pages.md
 - `src/space/panel/` - the panel's server side; docs/panel.md
-- `src/space/peers/` - one panel over several machines; docs/peers.md
+- `src/space/peers/` - several machines; docs/peers.md
 - `src/space/permissions/` - agents' permissions; docs/permissions.md
 - `src/space/prices/` - every price ai-space uses; docs/prices.md
 - `src/space/router/` - a hostname for every app; docs/router.md
-- `src/space/runtimes/` - AI runtimes (agent CLIs); docs/runtimes.md
+- `src/space/runtimes/` - agent CLIs; docs/runtimes.md
 - `src/space/scheduler/` - scheduled and event tasks; docs/scheduler.md
 - `src/space/services/` - supervises services; docs/supervision.md
 - `src/space/shortcuts/` - command box actions; docs/shortcuts.md

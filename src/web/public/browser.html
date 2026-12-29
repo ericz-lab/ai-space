@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<link rel="icon" href="/favicon.svg">
+<title>Browser</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --fg: #1c1c1a; --dim: #6b6b66; --line: #dcdcd6; --field: #fff; --act: #1c1c1a; --on: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #191918; --fg: #ededea; --dim: #9b9b95; --line: #343431; --field: #242422; --act: #ededea; --on: #191918; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  body { position: fixed; inset: 0 0 auto; display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header, footer { display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
+  header { border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); flex-wrap: wrap; }
+  #what { flex: 1; min-width: 0; }
+  #reason { font-weight: 600; overflow-wrap: anywhere; }
+  #where { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--field); min-height: 40px; padding: 0 12px; }
+  #line { display: flex; gap: 8px; flex: 1 0 260px; }
+  input { flex: 1; min-width: 0; font-size: 16px; }
+  button[aria-pressed="true"], #main { background: var(--act); color: var(--on); border-color: var(--act); }
+  #stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+  /* With the keyboard up, one row of tools leaves the room to the page. */
+  .typing #back, .typing #drag, .typing #wide, .typing #where { display: none; }
+  .typing #line { flex-basis: 150px; }
+  .typing #reason { font-size: 13px; line-height: 1.3; max-height: 3.9em; overflow: auto; }
+  canvas { position: absolute; touch-action: none; background: #fff; }
+  #note { color: var(--dim); padding: 24px; text-align: center; }
+  /* Before the first answer the bars keep their place, so the page is laid out once, at its real size. */
+  .new #main, .new #tools { visibility: hidden; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body class="new">
+<header>
+  <div id="what"><div id="reason"></div><div id="where"></div></div>
+  <button id="main">&nbsp;</button>
+</header>
+<div id="stage"><canvas id="page" hidden></canvas><div id="note" role="status"></div></div>
+<footer id="tools">
+  <div id="line"><input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="type"></button></div>
+  <button id="back"></button>
+  <button id="drag" aria-pressed="false"></button>
+  <button id="wide" aria-pressed="false"></button>
+  <button id="erase" aria-label="Backspace">⌫</button>
+  <button id="enter" aria-label="Enter">⏎</button>
+</footer>
+<script type="module">
+const zh = (new URLSearchParams(location.search).get("lang") || navigator.language).startsWith("zh");
+const T = zh
+  ? { back: "后退", drag: "拖动", wide: "电脑版", type: "输入", ph: "先点页面里的输入框", pw: "密码（不会显示给 agent）", give: "交还给 agent", take: "我来操作", busy: "agent 正在操作", you: "页面在你手里", wait: "正在连接…", lost: "连接断了，正在重连…", over: "这个任务已经结束。", other: "已在别处打开。", signin: "请先登录 ai-space。" }
+  : { back: "Back", drag: "Drag", wide: "Desktop", type: "Type", ph: "Tap a field in the page first", pw: "Password (the agent never sees it)", give: "Give back to agent", take: "Take over", busy: "The agent is working", you: "You have the page", wait: "Connecting…", lost: "Connection lost, trying again…", over: "This task has ended.", other: "Opened somewhere else.", signin: "Sign in to ai-space first." };
+document.documentElement.lang = zh ? "zh" : "en";
+const $ = (id) => document.getElementById(id);
+// #<task>, or #<machine>/<task> for a page on a connected machine.
+const [id, peer] = location.hash.slice(1).split("/").reverse(), api = peer ? `/api/peers/${peer}/browser` : "/api/browser";
+const canvas = $("page"), draw = canvas.getContext("2d");
+let ws, task, page = { w: 1, h: 1 }, drag = false, ended = false;
+$("back").textContent = T.back; $("drag").textContent = T.drag; $("wide").textContent = T.wide; $("type").textContent = T.type; $("text").placeholder = $("text").ariaLabel = T.ph;
+const note = (s) => { $("note").textContent = s; $("note").hidden = !s; canvas.hidden = !!s; };
+const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+
+function show(t) {
+  task = t;
+  document.body.classList.remove("new");
+  const mine = t.control === "person";
+  $("reason").textContent = mine ? t.reason || T.you : T.busy;
+  $("where").textContent = t.account ? `${t.account} · ${t.url}` : t.url;
+  $("main").textContent = mine ? T.give : T.take;
+  $("main").hidden = false;
+  $("tools").hidden = !mine;
+  if (mine && t.wide && r0().width < 700 && !wide.has(host())) setWide(true);
+  $("wide").setAttribute("aria-pressed", String(!!wide.get(host())));
+}
+// Sites that only fit a computer's screen are laid out for one and looked at through this one: two fingers
+// zoom, one moves. What the person chose for a site stays.
+const wide = new Map(), WIDE = 1280;
+const r0 = () => $("stage").getBoundingClientRect();
+const host = () => { try { return new URL(task.url).host; } catch { return ""; } };
+const setWide = (on) => { wide.set(host(), on); view = { z: 1, x: 0, y: 0 }; size(); };
+const typing = () => document.body.classList.contains("typing");
+
+/** What part of the page is seen: `z` times its fitted size, its corner at x, y in the stage. */
+let view = { z: 1, x: 0, y: 0 };
+function place() {
+  const s = r0(), k = (typing() && wide.get(host()) ? s.width / page.w : Math.min(s.width / page.w, s.height / page.h)) * view.z;
+  const w = page.w * k, h = page.h * k, keep = (at, has, room) => has <= room ? (room - has) / 2 : Math.min(0, Math.max(room - has, at));
+  view.x = keep(view.x, w, s.width); view.y = keep(view.y, h, s.height);
+  Object.assign(canvas.style, { width: `${w}px`, height: `${h}px`, left: `${view.x}px`, top: `${view.y}px` });
+  return { k, roomy: w > s.width + 1 || h > s.height + 1 };
+}
+/** The page's point p comes to the stage's point q, at zoom z. */
+function look(z, p, q) {
+  view.z = Math.min(5, Math.max(1, z));
+  const { k } = place();
+  view.x = q.x - p.x * k; view.y = q.y - p.y * k;
+  place();
+}
+
+const size = () => {
+  const r = r0();
+  if (wide.get(host())) {
+    // The keyboard only covers part of a page this size; laying it out again would move the field away.
+    if (!typing()) send({ t: "size", width: WIDE, height: WIDE * r.height / r.width, scale: 1.5 });
+    return;
+  }
+  send({ t: "size", width: r.width, height: r.height, scale: Math.min(2, devicePixelRatio) });
+};
+
+async function connect() {
+  if (!canvas.width || canvas.hidden) note(T.wait);
+  const r = await fetch(`${api}/tasks/${encodeURIComponent(id)}/view`, { method: "POST" }).catch(() => null);
+  if (!r || r.status >= 502) return again();
+  if (r.status === 404) return end(T.over);
+  // Sign in, then come back here (web/Auth.tsx `safeNext`); once, so a refusal of another kind does not go round.
+  if (r.status === 401 && !sessionStorage.browserSignIn) {
+    sessionStorage.browserSignIn = "1";
+    return location.replace(`/?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
+  }
+  if (!r.ok) return end(r.status === 401 ? T.signin : (await r.json().catch(() => ({}))).error || String(r.status));
+  delete sessionStorage.browserSignIn;
+  const { ticket } = await r.json();
+  ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${api}/ws?ticket=${ticket}`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = size;
+  ws.onmessage = async (e) => {
+    if (typeof e.data === "string") {
+      const m = JSON.parse(e.data);
+      if (m.t === "task" && m.task) show(m.task);
+      if (m.t === "focus") {
+        $("text").type = m.kind === "password" ? "password" : "text";
+        $("text").inputMode = ["tel", "email", "numeric", "decimal", "url"].includes(m.kind) ? m.kind : "text";
+        $("text").placeholder = m.kind === "password" ? T.pw : m.kind ? T.type : T.ph;
+        if (m.kind) $("text").focus(); else $("text").blur();
+        if (m.kind && wide.get(host()) && tapped) setTimeout(() => { const s = r0(); look(Math.max(view.z, WIDE / 480), tapped, { x: s.width / 2, y: s.height / 2 }); }, 350);
+      }
+      return;
+    }
+    const v = new DataView(e.data);
+    try {
+      const img = await createImageBitmap(new Blob([new Uint8Array(e.data, 4)], { type: "image/jpeg" }));
+      page = { w: v.getUint16(0) || img.width, h: v.getUint16(2) || img.height };
+      if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; }
+      place();
+      draw.drawImage(img, 0, 0);
+      note("");
+    } finally { send({ t: "drawn" }); }
+  };
+  ws.onclose = (e) => { if (e.code === 4000) end(e.reason === "opened somewhere else" ? T.other : T.over); else again(); };
+}
+function end(s) { ended = true; $("tools").hidden = $("main").hidden = true; $("reason").textContent = ""; note(s); }
+function again() { if (ended) return; note(T.lost); setTimeout(connect, 1500); }
+
+const at = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * page.w, y: (e.clientY - r.top) / r.height * page.h }; };
+let down = null, tapped, pinch;
+const fingers = new Map();
+const pair = () => { const s = r0(), [a, b] = [...fingers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2 - s.left, y: (a.y + b.y) / 2 - s.top }; };
+const lift = (e) => { fingers.delete(e.pointerId); if (!fingers.size) pinch = null; };
+canvas.onpointerdown = (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size === 2) {
+    if (down?.drag) send({ t: "up", x: down.x, y: down.y });
+    down = null;
+    const p = pair(), { k } = place();
+    pinch = { d: p.d, z: view.z, at: { x: (p.x - view.x) / k, y: (p.y - view.y) / k } };
+  }
+  if (pinch || task?.control !== "person") return;
+  type(); // what was typed belongs to the field before this touch
+  down = { ...at(e), last: at(e).y, moved: false, drag, cx: e.clientX, cy: e.clientY };
+  if (drag) send({ t: "down", ...at(e) });
+};
+canvas.onpointermove = (e) => {
+  const was = fingers.get(e.pointerId);
+  if (!was) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) {
+    if (fingers.size === 2) { const q = pair(); look(pinch.z * q.d / pinch.d, pinch.at, q); }
+    return;
+  }
+  if (!down) return;
+  const { k, roomy } = place();
+  if (roomy && !down.drag) {
+    // The view moves first; what is left over at its top or bottom scrolls the page.
+    if (!down.moved && Math.hypot(e.clientX - down.cx, e.clientY - down.cy) < 8) return;
+    const dx = e.clientX - (down.moved ? was.x : down.cx), dy = e.clientY - (down.moved ? was.y : down.cy), y = view.y + dy;
+    down.moved = true;
+    view.x += dx; view.y = y;
+    place();
+    if (Math.abs(y - view.y) > 0.5) send({ t: "scroll", x: down.x, y: down.y, dy: (view.y - y) / k });
+    return;
+  }
+  const p = at(e);
+  if (!down.drag && !down.moved) {
+    if (Math.hypot(p.x - down.x, p.y - down.y) < 8) return;
+    // Sideways pulls what is under the finger, as a slider wants; up and down scrolls. The button drags in every direction.
+    if (Math.abs(p.x - down.x) > Math.abs(p.y - down.y)) { down.drag = true; send({ t: "down", x: down.x, y: down.y }); }
+  }
+  if (down.drag) return send({ t: "move", ...p });
+  down.moved = true;
+  send({ t: "scroll", x: down.x, y: down.y, dy: down.last - p.y });
+  down.last = p.y;
+};
+canvas.onpointerup = (e) => {
+  lift(e);
+  if (!down) return;
+  if (down.drag) send({ t: "up", ...at(e) });
+  else if (!down.moved) { tapped = { x: down.x, y: down.y }; send({ t: "tap", ...tapped }); }
+  down = null;
+};
+canvas.onpointercancel = (e) => { lift(e); if (down?.drag) send({ t: "up", x: down.x, y: down.y }); down = null; };
+// Safari's swipe back from the edge would take a drag that starts near it.
+canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+canvas.onwheel = (e) => { e.preventDefault(); send({ t: "scroll", ...at(e), dy: e.deltaY }); };
+
+let composing = false;
+$("text").addEventListener("compositionstart", () => { composing = true; });
+$("text").addEventListener("compositionend", () => { composing = false; });
+const type = () => {
+  // An input method still choosing words would put them back after the line is cleared; leaving the line ends that.
+  if (composing) $("text").blur();
+  const v = $("text").value;
+  if (v) send({ t: "text", text: v });
+  $("text").value = "";
+};
+$("type").onclick = () => { type(); $("text").focus(); };
+$("text").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { type(); send({ t: "key", key: "Enter" }); } };
+$("back").onclick = () => send({ t: "back" });
+$("erase").onclick = () => send({ t: "key", key: "Backspace" });
+$("enter").onclick = () => { type(); send({ t: "key", key: "Enter" }); };
+$("drag").onclick = () => { drag = !drag; $("drag").setAttribute("aria-pressed", String(drag)); };
+$("wide").onclick = () => { setWide(!wide.get(host())); $("wide").setAttribute("aria-pressed", String(!!wide.get(host()))); };
+$("main").onclick = () => { type(); send({ t: task.control === "person" ? "done" : "take" }); };
+// Another task's link opened in this tab changes only the hash.
+addEventListener("hashchange", () => location.reload());
+// The phone's keyboard covers the page instead of resizing it: keep to the part that is left to see.
+const fit = () => { const v = visualViewport; document.body.style.height = `${v.height}px`; document.body.style.top = `${v.offsetTop}px`; };
+visualViewport.onresize = visualViewport.onscroll = fit;
+const touch = matchMedia("(pointer: coarse)").matches;
+$("text").onfocus = () => document.body.classList.toggle("typing", touch);
+$("text").onblur = () => document.body.classList.remove("typing");
+// A tool pressed must not take the keyboard away.
+for (const b of ["type", "erase", "enter"]) $(b).onpointerdown = (e) => e.preventDefault();
+let resized;
+// Not under a finger: a page laid out again in the middle of a drag moves away from it.
+const later = () => { resized = setTimeout(() => (fingers.size ? later() : size()), 200); };
+new ResizeObserver(() => { if (canvas.width) place(); clearTimeout(resized); later(); }).observe($("stage"));
+connect();
+</script>
+</body>
+</html>

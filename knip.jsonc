@@ -28,6 +28,7 @@
         // Programs started by path: the Windows terminal helper, and the stand-ins tests spawn.
         "src/space/terminal/conpty_helper.ts",
         "src/space/desktop/fake_helper.ts",
+        "src/space/browser/testing-ego.ts",
         "src/space/runtimes/testing-codex-stream.ts",
         "scripts/fixtures/home-probe.ts",
         "release/*.ts",

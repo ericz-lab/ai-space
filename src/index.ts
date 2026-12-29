@@ -51,6 +51,8 @@ import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
+import { createBrowserRoutes, createPeerBrowserRoutes, waitingOn } from "./space/browser/api.ts";
+import { BrowserService } from "./space/browser/service.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
@@ -426,6 +428,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         } catch (err) {
           console.error(`[peers] ${peer}: event ${e.app}/${e.name} not mirrored: ${(err as Error).message}`);
         }
+        if (e.app === SPACE_APP && e.name === "browser.asked") void tellOfPeerPage(peer, String(e.data?.id));
       }
     },
     onTurn: (peer) => void conversationPeers.refresh(peer),
@@ -588,6 +591,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // The panel's public address, for the links in notices and fix reports; empty without SPACE_PANEL_HOST.
   const panelBase = panelOrigin(config.router);
+  const browserPage = (hash: string) => `${panelBase ?? `http://127.0.0.1:${config.port}`}/browser#${hash}`;
+  // A page on a peer waits for the person: the peer may have no address they can open and no channel they read; this hub's do.
+  const tellOfPeerPage = async (peer: string, id: string) => {
+    try {
+      const client = peers.get(peer);
+      const t = client && await waitingOn(client, id);
+      if (t) await notify.sendSpace({ level: "warn", title: `${t.name} · ${peer}`, text: t.reason, url: browserPage(`${encodeURIComponent(peer)}/${id}`), key: `browser:${peer}/${id}` });
+    } catch (e) {
+      console.error(`[browser] page ${id} on ${peer}: ${(e as Error).message}`);
+    }
+  };
   // The proxy's configuration follows the registry (docs/router.md); a failed write never stops a sync.
   // Caddy sends this with every app's `/_space/*`; ai-space trusts `X-Space-App` only with it (usage/api.ts routerApp).
   const routerKey = randomBytes(24).toString("hex");
@@ -1310,6 +1324,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
   // SPACE_LOCAL_OPEN hands out loopback addresses.
   const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
+  // Agents' browser, opt-in (docs/browser.md); only a person's client opens the view a page is taken over in.
+  const browser = new BrowserService({
+    env,
+    notify: async (t) => {
+      publishSpace("browser.asked", { id: t.id, name: t.name });
+      await notify.sendSpace({ level: "warn", title: t.name, text: t.reason, url: browserPage(t.id), key: `browser:${t.id}` });
+    },
+  });
+  const browserRoutes = createBrowserRoutes({ service: browser, hub: peers, person: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   // Live Desk (docs/livedesk.md): a realtime model that hears, sees and acts on this machine's screen; off by default,
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
@@ -1346,7 +1369,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(browser.enabled ? { browser: createPeerBrowserRoutes(browser) } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1574,6 +1597,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", peerRoutes],
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
+      ["owner", browserRoutes],
       ["owner", livedesk.routes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.
       ["owner", createMigrateRoutes({ token: config.apiToken, deps: { hub: peers, connections: packageConnections, links: packageLinks, connectionPeers, catalogue: packageCatalogue, envFile: ws.envFile, env, ...(panelBase ? { hubUrl: panelBase } : {}), ...(config.router.domain ? { domain: config.router.domain } : {}) } })],
@@ -1755,6 +1779,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await packageLifecycle.drain();
     await packageRuntime.close(config.drainMs);
     await bus.idle();
+    await browser.stop();
     await notify.idle();
     await shortcuts.idle();
     uptime.stop();

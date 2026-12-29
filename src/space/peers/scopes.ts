@@ -16,6 +16,8 @@
  *   tasks     scheduled tasks, their runs, the models a task can run on, a task's model
  *   terminal  the terminal's sessions and their sockets, when `SPACE_TERMINAL_ENABLED` is on here
  *   desktop   the desktop's sessions and their sockets (the screen and its input), when `SPACE_DESKTOP_ENABLED` is on here
+ *   browser   the pages agents work in: the list, and seeing and touching one as the person, when `SPACE_BROWSER_ENABLED` is on here;
+ *             not what an agent does with a page
  *   apps      the app API proxy: GET on any spec-1 app's `/api/` and its sockets (one app at a time is
  *             what a connection's app grant is for; this is the legacy peer's every-app proxy)
  *   memory    the workspace memory's facts: list them with their hashes, read, write and delete one (the
@@ -29,12 +31,12 @@
  * channel alone are listed apart, in `LEGACY_ONLY_ROUTES`.
  *
  * What applies on top of a scope applies over HTTPS too (serve.ts `createPeerServeHandlers`): a route the
- * peer does not serve is 404 (`terminal` without `SPACE_TERMINAL_ENABLED`, `desktop` without `SPACE_DESKTOP_ENABLED`, `model/run` and `model/image`
+ * peer does not serve is 404 (`terminal` without `SPACE_TERMINAL_ENABLED`, `desktop` without `SPACE_DESKTOP_ENABLED`, `browser` without `SPACE_BROWSER_ENABLED`, `model/run` and `model/image`
  * without `SPACE_PEER_MODEL`), installed packages stay out, and the hub's own rules (`SPACE_AGENT_CALLERS`,
  * its hidden apps) are the hub's.
  */
 
-export const PEER_SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "apps", "memory", "pages", "manage"] as const;
+export const PEER_SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "browser", "apps", "memory", "pages", "manage"] as const;
 export type PeerScope = (typeof PEER_SCOPES)[number];
 export type PeerMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -95,6 +97,10 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "POST", path: "/api/peer/desktop/sessions", scope: "desktop" },
   { method: "DELETE", path: "/api/peer/desktop/sessions/:id", scope: "desktop" },
   { method: "GET", path: "/api/peer/desktop/ws", scope: "desktop" },
+
+  { method: "GET", path: "/api/peer/browser", scope: "browser" },
+  { method: "POST", path: "/api/peer/browser/tasks/:id/view", scope: "browser" },
+  { method: "GET", path: "/api/peer/browser/ws", scope: "browser" },
 
   { method: "GET", path: "/api/peer/apps/:app/proxy/*", scope: "apps" },
 
