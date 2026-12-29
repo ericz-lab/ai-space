@@ -11,7 +11,7 @@ import { OrdersStore } from "../orders/store.ts";
 import type { ChatCallbacks, ChatTurn, RuntimeAdapter } from "../runtimes/types.ts";
 import { FIXER_AGENT } from "../agents/builtin.ts";
 import { TeamStore, delegable } from "../team/store.ts";
-import { removeTemp } from "../testing.ts";
+import { eventually, removeTemp } from "../testing.ts";
 import { localFixer } from "./fixer.ts";
 import { fixOrders } from "./orders.ts";
 import { FeedbackService } from "./service.ts";
@@ -107,7 +107,7 @@ function harness(o: { refuse?: () => string | null; machines?: string[] } = {}) 
 }
 
 const until = async (cond: () => boolean) => {
-  for (let i = 0; i < 200 && !cond(); i++) await Bun.sleep(1);
+  await eventually(cond);
   expect(cond()).toBe(true);
 };
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { terminalWebSocket } from "../terminal/api.ts";
-import { rejection } from "../testing.ts";
+import { eventually, rejection } from "../testing.ts";
 import { Connections } from "./connections.ts";
 import { CHANNEL_PROTOCOL } from "./channel.ts";
 import { PackageLinks, createConnectionRoutes } from "./links.ts";
@@ -104,7 +104,7 @@ test("one outbound peer connection carries both directions; reverse grants are e
   expect((await hub.request(incoming.connection.id, { operation: "fetch", app: "peer-app", path: "/" })).status).toBe(403);
   expect((await hub.request(incoming.connection.id, { operation: "fetch", app: "peer-other", path: "/" })).status).toBe(200);
   await other.cancel();
-  for (let i = 0; i < 100 && !otherAborted; i++) await Bun.sleep(5);
+  await eventually(() => otherAborted);
   otherAborted = false;
   // Disabling still closes the whole channel and every stream on it.
   const last = (await hub.request(incoming.connection.id, { operation: "fetch", app: "peer-other", path: "/stream" })).body!.getReader();

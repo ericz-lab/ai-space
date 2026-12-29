@@ -16,7 +16,7 @@
 
 `bun run test:serial` is the plain single-process `bun test`; `bun test ./path/file.test.ts` stays the quick way to run one file.
 
-A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does (the list is empty).
+A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. Where there is no event to wait for, `eventually` (`src/space/testing.ts`) looks until a condition holds, for up to 10 seconds. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does (the list is empty).
 
 ## The temporary home
 

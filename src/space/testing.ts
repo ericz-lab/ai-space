@@ -42,6 +42,20 @@ export async function removeTemp(path: string): Promise<void> {
 }
 
 /**
+ * Waits until `ok` holds, looking every few milliseconds; false when it still does not after `ms`. The
+ * limit is time, not a number of looks, and long: a CI runner now and then stalls for seconds, and a
+ * wait that is met costs nothing more for it (docs/testing.md#the-runner).
+ */
+export async function eventually(ok: () => boolean | Promise<boolean>, ms = 10_000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!(await ok())) {
+    if (Date.now() >= end) return false;
+    await Bun.sleep(2);
+  }
+  return true;
+}
+
+/**
  * `Bun.spawnSync` for test helpers that shell out (git). On Windows, Bun 1.3's spawnSync now and then
  * throws `ENOTCONN: socket is not connected, open` before the program starts: it could not open its
  * own pipes. That says nothing about the program or the code under test, so the call is tried again a

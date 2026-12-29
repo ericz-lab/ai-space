@@ -19,6 +19,7 @@ import { PEER_ROUTES, PEER_SCOPES, type PeerScope } from "./scopes.ts";
 import { createPeerServeHandlers, createPeerServeRoutes, type PeerServeOptions } from "./serve.ts";
 import { PeerStore, } from "./store.ts";
 import type { PeerSnapshot } from "./client.ts";
+import { eventually } from "../testing.ts";
 
 // A hub and a peer Space in one process, joined by a package connection the peer dials: the peer's
 // /api/peer/* answers over the channel under the scopes it grants, and the hub shows it as a peer.
@@ -383,7 +384,7 @@ test("a chat stream survives an unrelated grant change and is cut when the agent
   const drained = async () => { for (;;) { const r = await reader.read(); if (r.done) return "ended"; } };
   // The hub ends the browser's response (api.ts `relayed`), as it ends one a dropped link cuts.
   expect(await drained()).toBe("ended");
-  for (let i = 0; i < 100 && !s.state.chatAborted; i++) await Bun.sleep(5);
+  await eventually(() => s.state.chatAborted);
   expect(s.state.chatAborted).toBe(true);
   expect(s.hubLinks.status()[0]?.connected).toBe(true);
   // New turns are refused at once.
@@ -411,7 +412,7 @@ test("a terminal socket is bridged over the channel, survives another scope's re
   ws.onmessage = (e) => inbox.push(String(e.data));
   ws.onclose = (e) => { closed = { code: e.code, reason: e.reason }; };
   await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("socket failed")); });
-  const next = async (n: number) => { for (let i = 0; i < 200 && inbox.length < n; i++) await Bun.sleep(5); return inbox[n - 1]; };
+  const next = async (n: number) => { await eventually(() => inbox.length >= n); return inbox[n - 1]; };
   expect(await next(1)).toBe("ready");
   ws.send("ls");
   expect(await next(2)).toBe("echo:ls");
@@ -419,9 +420,9 @@ test("a terminal socket is bridged over the channel, survives another scope's re
   ws.send("pwd");
   expect(await next(3)).toBe("echo:pwd");
   s.peerConns.update(s.outgoing.id, { scopes: ["panel"] });
-  for (let i = 0; i < 200 && !closed; i++) await Bun.sleep(5);
+  await eventually(() => closed !== undefined);
   expect(closed).toBeDefined();
-  for (let i = 0; i < 100 && !s.state.terminalClosed; i++) await Bun.sleep(5);
+  await eventually(() => s.state.terminalClosed);
   expect(s.state.terminalClosed).toBe(true);
   // A wrong ticket is the peer's refusal, before any socket opens.
   const bad = new WebSocket(`${s.base.replace("http", "ws")}/api/peers/box/terminal/ws?ticket=nope`);
