@@ -80,8 +80,13 @@ describe("a turn", () => {
     expect(r.status).toBe(409);
     expect(await r.json()).toMatchObject({ ok: false, code: ID_USED });
     expect(r.headers.get("x-run-id")).toBe(first);
-    const [, other] = await Promise.all([s.post("/chat", turn("one", `${ID}x`)).then((x) => x.text()), s.post("/chat", turn("two", `${ID}x`))]);
-    expect(other!.status).toBe(409);
+    // Sent at the same time, either may arrive first: one is taken, the other refused.
+    const both = await Promise.all(["one", "two"].map(async (said) => {
+      const x = await s.post("/chat", turn(said, `${ID}x`));
+      await x.text();
+      return x.status;
+    }));
+    expect(both.toSorted()).toEqual([200, 409]);
     expect(s.runs.list()).toHaveLength(2);
     expect((await s.post("/chat", turn("hello", "short"))).status).toBe(400);
   });
