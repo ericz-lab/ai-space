@@ -210,6 +210,9 @@ createdAt, lastActiveAt, usage, notice }` (`usage` and `notice`: [Usage and stat
 `sessions new PROJECT [--worktree [--branch]] …`, `sessions show ID`, `sessions archive ID [--undo]`.
 Golden transcripts in `src/cli/__golden__/develop.txt`.
 
+`space` alone in a terminal is a conversation of this page: a session with the Developer in the
+current directory, which goes on here and on the phone ([cli.md](cli.md#space-in-a-terminal)).
+
 ## The page
 
 A built-in tile, **Develop** (开发), after Orders; `/?page=develop`, `#develop`, and `#develop=<id>`

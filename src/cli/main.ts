@@ -10,6 +10,7 @@ import { apiNoun } from "./api.ts";
 import { appNoun } from "./app.ts";
 import { backupNoun } from "./backup.ts";
 import { chatNoun } from "./chat.ts";
+import { CODE_FLAGS, type CodeDeps, codeNoun, isCodeFlag } from "./code.ts";
 import { completionNoun } from "./completion.ts";
 import { consumerNoun } from "./consumer.ts";
 import { delegateNoun } from "./delegate.ts";
@@ -45,12 +46,13 @@ import { interfaceNoun } from "./interface.ts";
  *
  *   space <noun> <verb> [args] [--json] [--url U] [--token T] [-q]
  *
+ * `space` alone in a terminal, and a first word that is a flag of `code.ts`, is the conversation there.
  * `bin/space` and `bun src/index.ts` both end up in `run`. The older
  * single-word spellings of the entry point are aliases (`ALIASES`), so what
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [codeNoun, statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
@@ -75,6 +77,7 @@ const GLOBAL = {
 export type RunOptions = {
   io?: Partial<Io>;
   boot?: (ws: Workspace, config: Config) => Promise<unknown>;
+  code?: Partial<CodeDeps>;
 };
 
 export async function run(argv: string[], options: RunOptions = {}): Promise<number> {
@@ -99,6 +102,7 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
     flags,
     print,
     boot: options.boot,
+    code: options.code,
     client: () =>
       (clientPromise ??= (async () => {
         const home = resolveHome(io.env);
@@ -115,7 +119,12 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
       })()),
   };
 
-  const words = expandAlias(rest);
+  let words = expandAlias(rest);
+  // `bin/space` hands on no word as an empty one: `src/index.ts` without any is `start`.
+  const alone = !words[0] && words.length < 2;
+  if (alone && io.isTTY && io.stdoutTTY && !flags.json) words = [codeNoun.name];
+  else if (words[0] && isCodeFlag(words[0])) words.unshift(codeNoun.name);
+  else if (words[0] === "help" && words[1] && isCodeFlag(words[1])) words = ["help", codeNoun.name];
   const first = words[0];
   if (!first || first === "help") {
     // `space help backups` (and `space backups --help`) is the help of the alias's noun.
@@ -130,7 +139,10 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
   }
   const noun = NOUNS.find((n) => n.name === first);
   if (!noun) {
-    io.err(`space: unknown command: ${first}${didYouMean(first, [...NOUNS.map((n) => n.name), ...Object.keys(ALIASES)], (w) => `space ${w}`) || " (space help lists them)"}`);
+    const known = first.startsWith("--") ? CODE_FLAGS.filter((f) => f.startsWith("--")) : [...NOUNS.map((n) => n.name), ...Object.keys(ALIASES)];
+    // A path is never taken for a missing command, nor the other way round: say how it is written.
+    const instead = /^[.~/]/.test(first) ? ` (to work in a directory: space code ${first})` : " (space help lists them)";
+    io.err(`space: unknown command: ${first}${didYouMean(first, known, (w) => `space ${w}`) || instead}`);
     return EXIT.usage;
   }
   let verbName = words[1];
@@ -141,7 +153,7 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
     for (const l of nounHelp(noun)) io.out(l);
     return EXIT.ok;
   }
-  if (verbName === undefined || (!noun.verbs[verbName] && noun.defaultVerb)) {
+  if (verbName === undefined || noun.self || (!noun.verbs[verbName] && noun.defaultVerb)) {
     args = verbName === undefined ? [] : words.slice(1);
     verbName = noun.defaultVerb!;
   }
@@ -150,24 +162,28 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
     io.err(`space: unknown verb: ${noun.name} ${verbName}${didYouMean(verbName, Object.keys(noun.verbs), (w) => `space ${noun.name} ${w}`) || ` (space ${noun.name} help lists them)`}`);
     return EXIT.usage;
   }
+  const called = noun.self ? noun.name : `${noun.name} ${verbName}`;
+  // A conversation's errors are the Space's own words, also when no `code` was typed.
+  const at = noun.self ? "" : `${called}: `;
   try {
     return await verb.run(ctx, args);
   } catch (e) {
     if (e instanceof UsageError) {
       io.err(`space: ${e.message}`);
-      io.err(`usage: space ${noun.name} ${verbName} ${verb.usage}`.trim());
+      io.err(`usage: space ${called} ${verb.usage}`.trim());
       return EXIT.usage;
     }
     if (e instanceof Unreachable) {
       io.err(`space: ${e.message}`);
       io.err(`space: ${unreachableHint(e.url)}`);
+      if (alone) io.err("space: `space help` lists the commands");
       return EXIT.unreachable;
     }
     if (e instanceof ApiError) {
-      io.err(`space: ${noun.name} ${verbName}: ${e.message}`);
+      io.err(`space: ${at}${e.message}`);
       return EXIT.failed;
     }
-    io.err(`space: ${noun.name} ${verbName}: ${(e as Error).message ?? String(e)}`);
+    io.err(`space: ${at}${(e as Error).message ?? String(e)}`);
     return EXIT.failed;
   }
 }
@@ -247,7 +263,7 @@ export function nounHelp(noun: Noun): string[] {
   const entries = Object.entries(noun.verbs);
   if (entries.length === 1 && noun.defaultVerb) {
     const [, v] = entries[0]!;
-    return [`usage: space ${noun.name} ${v.usage}`.trim(), "", `  ${v.summary}`];
+    return [`usage: space ${noun.name} ${v.usage}`.trim(), "", `  ${v.summary}`, ...(noun.notes ? ["", ...noun.notes] : [])];
   }
   // Long usages get their summary on the next line so the table stays readable.
   const MAX = 56;
@@ -295,6 +311,8 @@ function realIo(): Io {
     env: process.env,
     stdin: () => Bun.stdin.text(),
     isTTY: Boolean(process.stdin.isTTY),
+    stdoutTTY: Boolean(process.stdout.isTTY),
+    stderrTTY: Boolean(process.stderr.isTTY),
     prompt: async (question) => {
       process.stdout.write(question);
       for await (const line of console) return line;

@@ -6,8 +6,9 @@ import type { ApprovalScope, ChatEffort, QuestionAnswers } from "../../space/run
 /**
  * `space` in a terminal (docs/cli.md#space-in-a-terminal): the shapes between its three parts.
  *
- * - `session.ts`, `places.ts` (the session): what it asks the Space for. A conversation is a Develop session, on
- *   this machine or on a peer, so the same one goes on in the panel and on the phone.
+ * - `space.ts`, `session.ts` (the session): what it asks the Space for, over a line that may drop (`wire.ts`). A
+ *   conversation is a Develop session, on this machine or on a peer, so the same one goes on in the panel and on the
+ *   phone; `history.ts` and `context.ts` read what was said and how full the context is.
  * - `ui/` (the screen): draws a `CodeView` and calls a `CodeSession`; it knows no route.
  * - `../code.ts` (the command): flags, `-p`, and which session to open.
  */
@@ -45,8 +46,16 @@ export type CodeView = {
   modelLabel: string;
   permission: Level;
   effort: ChatEffort | null;
+  /** How full the context window is, as the runtime last reported it; absent when it did not say. */
+  context?: { used: number; window: number };
   /** Oldest first. The last one may be running. */
   turns: CodeTurn[];
+  /**
+   * Added to the running turn, not read by the agent yet; once read, a message is a `steer` step of the turn. What the
+   * turn ended without reading stays here and is not sent again by itself, as in the panel: `stop()` hands it back, also
+   * when no turn runs.
+   */
+  unread: string[];
   /** Messages written while a turn ran that could not be added to it: sent, in order, once it ends. */
   queued: string[];
   running: boolean;
@@ -70,7 +79,11 @@ export interface CodeSession {
   send(message: string): Promise<void>;
   /** Answer the approval or question of a step (`ChatStep.id`, `approval:<request>`). */
   answer(stepId: string, answer: Decision): Promise<void>;
-  /** Stop the running turn and drop nothing of what is queued: the queue is handed back, so the screen can offer it again. */
+  /**
+   * Stop the running turn, if there is one, and drop nothing that waits: what is `unread` and then what is `queued` is
+   * handed back in the order it was written, so the screen can offer it again. With words unread it resolves when the turn
+   * is over: only then is it known what the agent still read.
+   */
   stop(): Promise<string[]>;
   /** Summarise the conversation so far to free its context (`/compact`); `keep`: what to hold on to. */
   compact(keep?: string): Promise<void>;

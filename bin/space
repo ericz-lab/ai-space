@@ -5,5 +5,6 @@ HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${
 # A release carries its Bun in runtime/; a checkout uses the one on PATH.
 if [ -z "${BUN:-}" ] && [ -x "$HERE/runtime/bun" ]; then BUN="$HERE/runtime/bun"; fi
 BUN="${BUN:-$(command -v bun || echo "$HOME/.bun/bin/bun")}"
-[ $# -eq 0 ] && set -- help
+# No word goes on as an empty one: src/cli/main.ts decides what `space` alone is, src/index.ts without any is `start`.
+[ $# -eq 0 ] && set -- ""
 exec "$BUN" "$HERE/src/index.ts" "$@"
