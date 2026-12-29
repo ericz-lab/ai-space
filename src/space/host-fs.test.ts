@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executableAgrees, expandHome, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory, writeFileAtomic, writeFileAtomicSync } from "./host-fs.ts";
+import { executableAgrees, expandHome, renameDirectory, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory, writeFileAtomic, writeFileAtomicSync } from "./host-fs.ts";
 import { WINDOWS } from "./testing.ts";
 
 const dirs: string[] = [];
@@ -24,6 +24,29 @@ test("a staged directory moves to a destination that is absent, with its files",
   expect((await readdir(join(root, "apps-demo"))).sort()).toEqual(["dist", "space.yaml"]);
   expect((await readdir(root)).sort()).toEqual(["apps-demo"]);
   await syncDirectory(root); // durable where the host can say so; never an error
+});
+
+test("a directory in use on Windows is moved once it is free; any other error, and any elsewhere, is the caller's at once", async () => {
+  const failing = (code: string, times: number) => {
+    let calls = 0;
+    const rename = async () => {
+      if (++calls <= times) throw Object.assign(new Error(code), { code });
+    };
+    return { rename, calls: () => calls };
+  };
+  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+    const f = failing(code, 3);
+    await renameDirectory("a", "b", { platform: "win32", rename: f.rename });
+    expect(f.calls()).toBe(4);
+  }
+  const stuck = failing("EPERM", Infinity);
+  await expect(renameDirectory("a", "b", { platform: "win32", waitMs: 20, rename: stuck.rename })).rejects.toThrow("EPERM");
+  expect(stuck.calls()).toBeGreaterThan(1);
+  for (const [platform, code] of [["win32", "ENOENT"], ["linux", "EPERM"]] as const) {
+    const f = failing(code, 1);
+    await expect(renameDirectory("a", "b", { platform, rename: f.rename })).rejects.toThrow(code);
+    expect(f.calls()).toBe(1);
+  }
 });
 
 test("a destination that exists is never replaced, empty or not, and the stage is kept", async () => {
