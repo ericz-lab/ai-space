@@ -283,6 +283,7 @@ Chat with agents:
 - `turn.ts` (a chat turn started in process, the one way orders, groups, delegations, inbox replies and the Fix Engineer start one: the request to the chat route, the in-process options the route reads back (delegation, no run token, trigger), the run id or the refusal; an agent id's `app/name` parts)
 - `builtin-marks.ts` (the built-in agents' line drawings, pure, for the panel too), `builtin-avatars.ts` (the same as pictures, served as `/api/agents/space/<name>/avatar`), `builtin.ts` (the built-in agents, the one place they are defined: each one's name and full id `space/<name>`, their views, the tools the Director and the Engineer run without an approval, which of them keep memory), `builtin.test.ts` (pins the ids, a stored contract)
 - `implicit.ts` (docs/panel.md#an-app-without-an-agent: `<app>/assistant` for an app that declares no agent, `agentOf`, an app's source in `app-src/` and how a change to it is finished, the prompt parts)
+- `choices.ts` (the answers a reply ends with, `[[choices: …]]`: what agents are told, and the line taken out of a reply; shared with the web)
 - `assistant-prompt.ts` (Space Assistant's prompt: the workspace, and what it can do here)
 - `api.ts` (HTTP routes, a turn's agent resolved)
 - `memory.ts` (an agent's memory, docs/app-spec.md#memory: the directory of a scope, the prompt section with the capped index, the index generated from the files' frontmatter per machine, the guarded file reads and writes)

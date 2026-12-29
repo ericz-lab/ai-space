@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
-import { type Kept, askWords, bareCommand, deniedTools, isTurnOf, keptAt, keptIn, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { type Kept, askWords, bareCommand, cleanFor, deniedTools, isTurnOf, keptAt, keptIn, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -243,4 +243,17 @@ test("a failure belongs to the turn its run asked, and to no earlier one", () =>
   // One the agent began by itself.
   expect(isTurnOf(turn(null, [], { startedAt: 100_200 }), { ...run, message: "" })).toBe(true);
   expect(isTurnOf(undefined, run)).toBe(false);
+});
+
+test("the answers the last words of a turn offer are apart from them, once it ended well", () => {
+  const asks = "Commit it?\n\n[[choices: Commit and deploy | Only commit]]";
+  const done = layTurn(turn("go", [tool("Bash", { command: "ls" }), text(asks)]));
+  expect(done.choices).toEqual(["Commit and deploy", "Only commit"]);
+  expect(done.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []))).toEqual(["Commit it?"]);
+  expect(layTurn(turn("go", [text(asks, true)], { end: "running" })).choices).toEqual([]);
+  expect(layTurn(turn("go", [text(asks)], { end: "interrupted" })).choices).toEqual([]);
+  // The Director's status in a text of its own says nothing here.
+  expect(layTurn(turn("go", [text(asks), text("〔Status: needs-you〕")]), cleanFor("space/director")).choices).toHaveLength(2);
+  // Said before more was asked: those answers are to an older question.
+  expect(layTurn(turn("go", [text(asks), { kind: "steer", id: "s", text: "wait" }])).choices).toEqual([]);
 });

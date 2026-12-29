@@ -25,7 +25,7 @@ import { useShell } from "./context.ts";
 import ShowCard from "./ShowCard.tsx";
 import TurnFailure, { type FailureActs } from "./TurnFailure.tsx";
 import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
-import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
+import { AppOffer, Ask, Child, Choices, Result, StateMark } from "./TalkBlocks.tsx";
 import TalkOlder from "./TalkOlder.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
@@ -145,6 +145,8 @@ type TurnProps = {
   onChanges?: () => void;
   /** Allow what the turn was refused, and ask again. */
   onAllow?: (tools: string[]) => void;
+  /** Send one of the answers it offers. */
+  onChoose?: (answer: string) => void;
   /** How it failed, where it did. */
   error: string;
   /** On whose account it ran, as its run recorded it. */
@@ -153,7 +155,7 @@ type TurnProps = {
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onAllow, error: told, source, acts }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onAllow, onChoose, error: told, source, acts }: TurnProps) {
   const { t, lang } = useLang();
   const { turn } = laid;
   const running = turn.end === "running";
@@ -209,6 +211,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             <button type="button" className="tk-pill" onClick={() => onAllow!(denied)}>{t("talk.allowRetry")}</button>
           </p>
         )}
+        {onChoose && !error && laid.choices.length > 0 && <Choices choices={laid.choices} onChoose={onChoose} />}
       </div>
     </div>
   );
@@ -234,7 +237,7 @@ const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 const NOTHING_KEPT: ReadonlyMap<string, Kept> = new Map();
 
-export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
+export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onChoose, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
   reach: Reach;
   session: SessionView | null;
@@ -242,6 +245,8 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   agent: AgentInfo | undefined;
   onAnswer: Answer;
   onAllow: (tools: string[]) => void;
+  /** Send an answer the newest turn offers; absent while a message is on its way, or where none can be sent. */
+  onChoose?: (answer: string) => void;
   /** Open the model menu. */
   onModel: () => void;
   /** Send a turn's message again. */
@@ -318,11 +323,12 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   }
   const markers = useMemo(() => placeMarkers(history ?? [], rewinds), [history, rewinds]);
   const newest = live ?? history?.at(-1);
-  const handlers = useRef({ onAnswer, onAllow, onRewind, onModel, onAgain, newest });
-  handlers.current = { onAnswer, onAllow, onRewind, onModel, onAgain, newest };
+  const handlers = useRef({ onAnswer, onAllow, onChoose, onRewind, onModel, onAgain, newest });
+  handlers.current = { onAnswer, onAllow, onChoose, onRewind, onModel, onAgain, newest };
   const stable = useMemo(() => ({
     answer: ((...a) => handlers.current.onAnswer(...a)) satisfies Answer as Answer,
     allow: (tools: string[]) => handlers.current.onAllow(tools),
+    choose: (answer: string) => handlers.current.onChoose?.(answer),
     rewind: (turn: DevTurn) => handlers.current.onRewind?.(turn),
     acts: { onModel: () => handlers.current.onModel(), onRetry: () => handlers.current.newest && handlers.current.onAgain(handlers.current.newest) } satisfies FailureActs,
     changes: () => code !== null && openTab.current({ kind: "changes", session: code }),
@@ -346,7 +352,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const row = (l: LaidTurn, last: boolean) => (
     <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
       error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
-      {...(l === now ? { onAnswer: stable.answer, earlier: talk.earlier, onEarlier: talk.readEarlier } : { onAllow: stable.allow })}
+      {...(l === now ? { onAnswer: stable.answer, earlier: talk.earlier, onEarlier: talk.readEarlier } : { onAllow: stable.allow, ...(last && onChoose ? { onChoose: stable.choose } : {}) })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );
   return (

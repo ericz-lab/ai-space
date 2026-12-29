@@ -292,6 +292,9 @@ describe("another machine", () => {
     const here = await says("notes/assistant", { delegated: true });
     expect(here.token).toBeUndefined();
     expect(here.prompt).not.toContain("space delegate start");
+    // Nobody presses the answers a delegate offers; the person's own conversation has them.
+    expect(here.prompt).not.toContain("[[choices:");
+    expect(a.prompt).toContain("[[choices:");
   });
 
   test("the switch: off refuses, ask waits for the person", async () => {

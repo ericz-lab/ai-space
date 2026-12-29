@@ -1,3 +1,5 @@
+import { splitChoices } from "../space/agents/choices.ts";
+
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
 export const BARE_URL = /https?:\/\/[^\s<>　-〿一-鿿＀-￯]+/g;
@@ -92,7 +94,9 @@ const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 export const mdHtml = (source: string, opts: MdOptions = {}): string => mdBlocks(source, opts).join("");
 
 /** The same by its blocks, one element each (a list, a table, a paragraph): as a reply is written only the last of them change. */
-export function mdBlocks(source: string, opts: MdOptions = {}): string[] {
+export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
+  // The answers a reply offers are the shell's buttons (space/agents/choices.ts), never words.
+  const source = splitChoices(reply).text;
   const lines = source.split("\n");
   const drawn = new Set(Array.from(source.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g), (m) => filePath(m[1]!)));
   const blocks: string[] = [];

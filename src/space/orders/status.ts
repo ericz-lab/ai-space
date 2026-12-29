@@ -1,3 +1,5 @@
+import { splitChoices } from "../agents/choices.ts";
+
 /**
  * The Director's status line (docs/orders.md#state): the last line of every reply it gives, in
  * exactly this form, which the orders service reads and the Orders page hides:
@@ -39,7 +41,7 @@ export function stripStatus(text: string): string {
 
 /** One line of what the reply says last, for a notification: the last non-empty line before the status, trimmed. */
 export function lastWords(text: string, max = 200): string {
-  const line = lastLine(stripStatus(text))?.replace(/^[#>*\-\s]+/, "").replace(/\*\*/g, "").trim() ?? "";
+  const line = lastLine(splitChoices(stripStatus(text)).text)?.replace(/^[#>*\-\s]+/, "").replace(/\*\*/g, "").trim() ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
@@ -49,7 +51,7 @@ export function lastWords(text: string, max = 200): string {
  * wrote no status line (docs/orders.md#the-command-desk-as-built).
  */
 export function endsWithQuestion(text: string): boolean {
-  const last = lastLine(stripStatus(text));
+  const last = lastLine(splitChoices(stripStatus(text)).text);
   return last !== undefined && /[?？][\s*_"'”’」』）)\]]*$/.test(last);
 }
 

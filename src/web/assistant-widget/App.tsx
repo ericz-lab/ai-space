@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { splitChoices } from "../../space/agents/choices.ts";
 import { isFields } from "../../space/decode.ts";
 import type { Dock } from "../dock/core.ts";
 import { readChatImages, imageURL } from "../chat-images.ts";
@@ -318,7 +319,7 @@ export function Assistant(props: {
 
   const md = cs.sid ? { localImage: (path: string) => routeAt(conv.base, `/sessions/${encodeURIComponent(cs.sid!)}/image?path=${encodeURIComponent(path)}`) } : {};
   const actions = state.setup().actions ?? [];
-  const replyText = (m: AiMsg) => m.steps.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n");
+  const replyText = (m: AiMsg) => splitChoices(m.steps.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n")).text;
   const noteText = (n: string) => (n.startsWith("chat.") ? pt(n) : n);
   const placeholder = voice === "connecting" ? t("micConnecting") : voice === "recording" ? t("micListening") : voice === "transcribing" ? t("micTranscribing") : cs.busy ? t("placeholderBusy") : t("placeholder", { name: shown.title });
   const carriedText = (parts: string[]) => parts.map((p) => t(p === "items" ? "carried.items" : p === "selection" ? "carried.selection" : "carried.context", { n: 1 })).join(" · ");

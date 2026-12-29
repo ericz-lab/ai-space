@@ -26,6 +26,7 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  * Both read these from the message's last line, so a message under a header line (an order's, a delegation's) asks too.
  *
  * Claude only (docs/runtimes.md#background-work):
+ *   `pick:<a> | <b>`     the reply ends with a question and those answers to press (agents/choices.ts)
  *   `bg:<n>`             starts a background Bash job, takes in a Monitor report mid-turn and ends
  *                        the turn; then, by itself, an empty turn and `n` turns answering reports
  *                        (`woke <i>`), the last one after the job ended
@@ -391,6 +392,10 @@ async function claude(args: string[]): Promise<void> {
     } else if (asks === "huge") {
       turn = { waiting: null };
       process.stdout.write(HUGE_LINE);
+    } else if (asks.startsWith("pick:")) {
+      turn = { waiting: null };
+      text(`Which one?\n\n[[choices: ${asks.slice("pick:".length)}]]`);
+      result();
     } else if (asks.startsWith("bg:")) {
       const n = Number(asks.slice("bg:".length));
       const job = { task_id: "job-1", task_type: "local_bash", description: "sleep a while" };

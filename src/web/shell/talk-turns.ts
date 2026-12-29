@@ -1,4 +1,5 @@
 import { SHOW_RE } from "../../space/components/types.ts";
+import { splitChoices } from "../../space/agents/choices.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AppInfo } from "../api.ts";
@@ -29,7 +30,7 @@ export type Block =
   | { kind: "work"; id: string; steps: DevStep[]; last: boolean; /** Children sent out in it. */ sent: number }
   | { kind: "compact"; id: string; step: Step<"compact"> };
 /** One turn as drawn: `work` is all that stands behind its lines, `blocks` in reading order. */
-export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[] };
+export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[]; /** The answers its last words offer, once it ended well. */ choices: string[] };
 
 const showKey = (s: Shown) => `${s.kind}:${s.id}`;
 const isShown = (kind: string | undefined): kind is Shown["kind"] => kind === "widget" || kind === "component" || kind === "dashboard" || kind === "app";
@@ -40,7 +41,7 @@ export function showLines(text: string): { shown: Shown[]; text: string } {
   return shown.length ? { shown, text: text.replace(SHOW_RE, "").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
 }
 
-const says = (s: DevStep, clean: (text: string) => string) => s.kind === "text" && !!clean(s.text).trim();
+const says = (s: DevStep, clean: (text: string) => string) => s.kind === "text" && !!splitChoices(clean(s.text), s.live).text.trim();
 /** Where somebody stopped following a turn: at its text `text`, counted from 0, which said `words` then and stands in part `part`. `before`: the parts that came in front of the turn since. */
 export type Kept = { text: number; words: string; part: number; before: number };
 /** The texts of a turn, and which part of it each stands in. */
@@ -93,7 +94,7 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
     const at = blocks.push(line) - 1;
     steps.forEach((s, i) => {
       if (s.kind === "text") {
-        const { shown, text } = showLines(clean(s.text));
+        const { shown, text } = showLines(splitChoices(clean(s.text), s.live).text);
         if (i >= main || i >= tail) {
           if (text.trim()) blocks.push({ kind: "text", id: i === main ? `say:${n}` : `say:${n}:${nth[i]! - nth[main]!}`, text, live: s.live });
         } else if (text.trim()) line.steps.push(s);
@@ -121,7 +122,8 @@ export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => 
     from = i + 1;
   }
   part(turn.steps.slice(from), n, true);
-  return { turn, work, blocks };
+  const closing = turn.end === "done" ? turn.steps.findLast((s) => s.kind === "steer" || (s.kind === "text" && !!clean(s.text).trim())) : undefined;
+  return { turn, work, blocks, choices: closing?.kind === "text" ? splitChoices(clean(closing.text)).choices : [] };
 }
 
 /** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. `kept` by the turn's id. */
