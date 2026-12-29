@@ -1097,6 +1097,45 @@ cases:
       - click: role=button[name="Change"]
       - js: location.hash === '#/settings/permissions'
 
+  - id: shell-page-beside
+    title: A page the agent published opens beside the conversation when the turn ends, and stays closed once closed
+    tags: [shell, pages, chat]
+    timeout: 8000
+    steps:
+      - goto: "/#/?agent=space/page-editor"
+      - type: { into: main textarea, text: "wait" }
+      - press: Enter
+      - js: /^#\/talk\/.+/.test(location.hash)
+      # The stand-in runs no commands: the page is published as `space pages publish` does, in its name.
+      - js: >-
+          (async () => {
+            if (window.__sent) return true;
+            const { conversations } = await (await fetch('/api/conversations')).json();
+            const c = conversations.find((x) => x.id === decodeURIComponent(location.hash.slice(7)));
+            if (!c?.sid || window.__sent) return !!window.__sent;
+            window.__sent = true;
+            const f = new FormData();
+            f.append('file', new File(['<!doctype html><title>Beside plan</title><h1>The plan</h1>'], 'index.html'));
+            f.append('path', 'index.html');
+            f.append('name', 'beside-plan');
+            f.append('origin', JSON.stringify({ claudeSession: c.sid }));
+            return (await fetch('/api/pages/sites', { method: 'POST', body: f })).ok;
+          })()
+      - gone: .sh-pane
+      - type: { into: main textarea, text: "go on" }
+      - press: Enter
+      - text: "heard: go on"
+      - see: role=tab[name="beside-plan"]
+      - js: document.querySelector('.sh-pane iframe').contentDocument.querySelector('#viewer').hidden === false
+      - shot: beside
+      # Every control of the head is inside the window.
+      - js: "[...document.querySelectorAll('.sh-pane-head > .sh-head-actions > :is(a, button)')].every((x) => x.getBoundingClientRect().right <= innerWidth)"
+      - click: '.sh-pane-head .sh-head-actions > button:last-child'
+      - gone: .sh-pane
+      - reload: true
+      - text: "heard: go on"
+      - gone: .sh-pane
+
   - id: shell-app-talk
     title: A new conversation opens beside the app, knows what it shows, and the app hears that its agent answered
     tags: [shell, apps, chat]

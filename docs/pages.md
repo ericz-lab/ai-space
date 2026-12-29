@@ -155,6 +155,21 @@ to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
 
+## Beside a conversation
+
+In the shell a page opens in the right pane, beside the conversation (`src/web/shell/PageView.tsx`): the
+same view as in the W-Pages window, so a board is drawn on and a comment is written there.
+
+- **A link** to a page, pressed in a conversation, opens it there (`pageOfLink`, `src/web/shell/page-links.ts`).
+  With ⌘, Ctrl, Shift or the middle button it opens in a tab of its own, as a link to a file or a place
+  inside a page always does.
+- **A page the agent published** opens by itself when the turn ends, the newest in front, or when a
+  conversation whose last turn nobody saw is opened. `GET /api/pages/published?session=&since=` names
+  the pages by their versions' `origin`, so another conversation's page never comes, and a tab the
+  person closed comes back only with a new version. On a phone the pane would cover the conversation:
+  there the page waits for its link. A conversation that is itself in the pane opens nothing.
+- **Only this machine's pages.** In a conversation on another machine the links stay as they were.
+
 ## When an agent publishes
 
 Nothing matches words: the agent decides, from what it is told. Space Assistant and the Director are

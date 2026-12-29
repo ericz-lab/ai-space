@@ -9,7 +9,7 @@ import type { Database } from "bun:sqlite";
 import { kindOf, kindSql } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
 import { PageError } from "./errors.ts";
-import { cleanOrigin, type Origin } from "./origin.ts";
+import { cleanOrigin, sessionsOf, type Origin } from "./origin.ts";
 import { sha256, type ObjectStore } from "./objects.ts";
 import { DecodeError, decode, fields, number, object, oneOf, optional, record, string } from "../decode.ts";
 
@@ -355,6 +355,14 @@ export class Store {
 
   list(): Site[] {
     return (this.db.query(`${this.siteQuery()} ORDER BY s.updated_at DESC`).all() as Row[]).map(toSite);
+  }
+
+  /** The pages a conversation published since a time (ms), oldest first. */
+  publishedBy(session: string, since: number): string[] {
+    const rows = this.db.query<{ site: string; origin: string }, [number]>("SELECT site, origin FROM pages_versions WHERE created_at >= ? AND origin IS NOT NULL ORDER BY created_at, num").all(since);
+    const names = rows.filter((r) => sessionsOf(parseOrigin(r.origin)).includes(session)).map((r) => r.site);
+    // One published twice stands where it was published last.
+    return names.filter((n, i) => names.lastIndexOf(n) === i);
   }
 
   get(name: string): Site | null {

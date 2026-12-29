@@ -293,6 +293,8 @@
 .phone .win-head:has(> .sh-bar-items) > :not(.sh-bar-items) { min-height: 28px; align-items: center; margin-block: 12px 8px; }
 .phone .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
 .phone .sh-bar-items::after { display: none; }
+/* The pane's head is one row on a phone too: its controls stay in their place there. */
+.phone .sh-pane-slot .sh-bar-items { margin-left: 0; }
 .phone .sh-bar-items :is(button, .btn2, .icon-btn, select, .sh-bar-search) { height: 36px; }
 .phone .sh-bar-items .sh-bar-search { flex: 1 1 110px; width: auto; min-width: 110px; }
 .phone .sh-bar-search input { font-size: 16px; }

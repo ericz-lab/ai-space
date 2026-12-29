@@ -13,7 +13,7 @@ import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
-import { cleanOrigin } from "./origin.ts";
+import { cleanOrigin, SESSION_ID } from "./origin.ts";
 import { injectOverlay, OVERLAY_JS, OVERLAY_PATH } from "./overlay.ts";
 import { BASE_HEADERS, notFound, resolve, serveFile, serveKindPath } from "./sites.ts";
 import type { Site, Store, Upload, Visibility } from "./store.ts";
@@ -196,6 +196,11 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
       GET: wrap(() => json({ ok: true, sites: store.list().map((s) => view(s, config)) })),
       POST: wrap((req) => publish(req)),
     },
+    "/api/pages/published": wrap((req) => {
+      const q = new URL(req.url).searchParams, session = q.get("session") ?? "", since = Number(q.get("since") ?? NaN);
+      if (!SESSION_ID.test(session) || !Number.isFinite(since)) throw new PageError("bad_request", 400, "session: a conversation's id; since: a time in ms");
+      return json({ ok: true, names: store.publishedBy(session, since) });
+    }),
     "/api/pages/sites/:name": {
       GET: wrap((req) => json({ ok: true, site: view(must(req.params.name!), config) })),
       PUT: wrap((req) => publish(req, req.params.name!)),

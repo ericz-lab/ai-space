@@ -165,6 +165,23 @@ describe("store", () => {
     await expect(store.publish({ hint: "big", uploads: [{ path: "index.html", bytes: new Uint8Array(2_000_000) }] })).rejects.toThrow("too_large");
   });
 
+  test("what a conversation published since a time, the newest last", async () => {
+    let now = 1000;
+    const store = new Store(new Database(":memory:"), new MemoryObjects(), { ...opts, now: () => now });
+    const put = (name: string, at: number, origin: { claudeSession?: string; codexThread?: string } | null) => {
+      now = at;
+      return store.publish({ name, uploads: [{ path: "index.html", bytes: enc(`${name} ${at}`) }], origin });
+    };
+    await put("early", 1000, { claudeSession: "session-one" });
+    await put("board", 2000, { claudeSession: "session-one" });
+    await put("other", 2100, { claudeSession: "session-two" });
+    await put("plan", 2200, { codexThread: "session-one" });
+    await put("board", 2300, { claudeSession: "session-one" });
+    await put("mine", 2400, null);
+    expect(store.publishedBy("session-one", 2000)).toEqual(["plan", "board"]);
+    expect(store.publishedBy("session-one", 2301)).toEqual([]);
+  });
+
   test("one running message per page; versions keep their origin", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("x") }], origin: { codexThread: "thread-0001", source: "/tmp/demo" } });
