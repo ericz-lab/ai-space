@@ -13,7 +13,7 @@ import type { RunSource } from "../../space/agents/run-source.ts";
 import { commandOf } from "./develop-composer-rules.ts";
 import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
-import type { ChatImage } from "../chat-images.ts";
+import type { TurnImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../chat-steps.ts";
 import { taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
@@ -69,7 +69,7 @@ export type DevStep =
   | { kind: "thinking"; id: string; text: string; ms?: number }
   | ToolStep
   | { kind: "approval"; id: string; name: string; title: string; detail: string; state: ApprovalState; questions?: Question[]; answers?: Record<string, string[]>; scopes: string[]; zh?: { title: string; detail?: string } }
-  | { kind: "steer"; id: string; text: string }
+  | { kind: "steer"; id: string; text: string; images?: TurnImage[] }
   | { kind: "notice"; id: string; text: string; detail: string }
   /** Work given to another agent; `view` is what the newest event said of it, absent in a restored transcript. */
   | { kind: "delegation"; id: string; delegation: number; view?: DelegationView }
@@ -85,8 +85,8 @@ export type DevTurn = {
   id: string;
   /** The person's message; null for a turn the agent started by itself. */
   person: string | null;
-  /** The pictures sent with it, where the agent's transcript route gives them. */
-  images?: ChatImage[];
+  /** The pictures sent with it. */
+  images?: TurnImage[];
   /** What an app's tools did this turn (docs/chat-cards.md), with the token its actions need when it came live. */
   cards?: TurnCard[];
   steps: DevStep[];
@@ -121,7 +121,10 @@ const isDelegation = (v: unknown): v is DelegationView => {
   const d = rec(v);
   return !!d && typeof d.id === "number" && typeof d.state === "string" && !!rec(d.to) && Array.isArray(d.notes) && Array.isArray(d.asking);
 };
-const isImage = (v: unknown): v is ChatImage => typeof rec(v)?.data === "string" && typeof rec(v)?.mediaType === "string";
+const isImage = (v: unknown): v is TurnImage => (typeof rec(v)?.data === "string" || typeof rec(v)?.id === "string") && typeof rec(v)?.mediaType === "string";
+/** The pictures among a message's blocks, as the transcript route names them. */
+const imagesIn = (blocks: Rec[]): TurnImage[] => blocks.flatMap((b) => (b.type === "image" && typeof b.id === "string" && typeof b.mediaType === "string" ? [{ id: b.id, mediaType: b.mediaType }] : []));
+const withImages = (images: TurnImage[]) => (images.length ? { images } : {});
 
 const isPersonText = (text: string) => !!text.trim() && !text.trimStart().startsWith("<");
 const INTERRUPTED = /^\[Request interrupted by user/;
@@ -168,24 +171,24 @@ export class TurnBuilder {
    * is still open (an approval waiting), else a turn of its own. A message the transcript route marked
    * as the start of a logged run (`own`) is a turn of its own whatever comes before it.
    */
-  private person(text: string, at?: number, own = false): DevTurn | null {
+  private person(text: string, at?: number, own = false, images: TurnImage[] = []): DevTurn | null {
     const last = this.list.at(-1);
     if (!own && (this.betweenCalls || (last && hasRunning(last.steps))) && last && last.end === "running") {
       this.betweenCalls = false;
-      last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text });
+      last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text, ...withImages(images) });
       this.stamp(last, at);
       return null;
     }
     this.betweenCalls = false;
-    return this.start(text, at);
+    return Object.assign(this.start(text, at), withImages(images));
   }
 
   /** A message the record or the route says was added to a running turn: a step of the newest turn. */
-  private steer(text: string, at?: number): void {
+  private steer(text: string, at?: number, images: TurnImage[] = []): void {
     this.betweenCalls = false;
     const last = this.list.at(-1);
-    if (!last) return void this.start(text, at);
-    last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text });
+    if (!last) return void Object.assign(this.start(text, at), withImages(images));
+    last.steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text, ...withImages(images) });
     this.stamp(last, at);
   }
 
@@ -271,8 +274,9 @@ export class TurnBuilder {
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
         if (ownNote) return;
         if (isPersonText(content)) {
-          if (steered) return this.steer(content, at);
-          this.markStarted(this.person(content, at, own), ev);
+          const images = list(ev.images).filter(isImage);
+          if (steered) return this.steer(content, at, images);
+          this.markStarted(this.person(content, at, own, images), ev);
         }
         return;
       }
@@ -298,8 +302,8 @@ export class TurnBuilder {
       const pictures = blocks.filter((b) => b.type === "image").length;
       if (isPersonText(text) || pictures) {
         const said = text || `[${pictures} image${pictures > 1 ? "s" : ""}]`;
-        if (steered) return this.steer(said, at);
-        this.markStarted(this.person(said, at, own), ev);
+        if (steered) return this.steer(said, at, imagesIn(blocks));
+        this.markStarted(this.person(said, at, own, imagesIn(blocks)), ev);
       }
       return;
     }
@@ -321,7 +325,7 @@ export class TurnBuilder {
       }
       if (mode !== undefined && mode !== "prompt") return;
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (text.trim() || pictures) this.steer(text.trim() ? text : `[${pictures} image${pictures > 1 ? "s" : ""}]`, at);
+      if (text.trim() || pictures) this.steer(text.trim() ? text : `[${pictures} image${pictures > 1 ? "s" : ""}]`, at, imagesIn(blocks));
       return;
     }
 
@@ -455,7 +459,7 @@ export class TurnBuilder {
     }
     // The Space's own word that the run failed (the process died, a timeout): no result line comes then.
     if (type === "error" && typeof ev.error === "string" && ev.status !== "stopped") return void (this.current(at).error = ev.error);
-    if (type === "steer" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text: ev.text });
+    if (type === "steer" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "steer", id: `steer:${this.of}${++this.serial}`, text: ev.text, ...withImages(list(ev.images).filter(isImage)) });
     if (type === "notice" && typeof ev.text === "string") return void this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: ev.text, detail: str(ev.detail) ?? "" });
   }
 
@@ -468,8 +472,6 @@ export class TurnBuilder {
   private mark(turn: DevTurn, ev: Rec) {
     const uuid = str(ev.uuid);
     if (uuid) turn.uuid = uuid;
-    const images = list(ev.images).filter(isImage);
-    if (images.length) turn.images = images;
     const n = num(ev.snapshot);
     if (n !== undefined && Number.isSafeInteger(n) && n > 0) turn.snapshot = n;
     // What the Server logged of the run the message started (docs/develop.md#transcript): never estimated.
@@ -588,7 +590,7 @@ export function turnsBeforeRun(turns: DevTurn[], message: string | null | undefi
  * runtime keeps no Claude Code transcript: the steps keep their order, a tool's input is the one line
  * the route kept (a command, a path, a query), its output as recorded.
  */
-export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; added?: true; images?: ChatImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string } | { kind: "compact" })[] };
+export type HistoryMessageLike = { role: "user"; text: string; turnId?: string; added?: true; images?: TurnImage[] } | { role: "ai"; text: string; cards?: Card[]; steps?: ({ kind: "text"; text: string } | { kind: "tool"; name: string; input: string; output: string; failed: boolean } | { kind: "notice"; text: string; detail: string } | { kind: "compact" })[] };
 /**
  * Codex's messages name their turn (`turnId`): a turn's first message carries the id as the turn's
  * `uuid` (what a rewind names) with the marks the develop transcript route gave for it (`marks`, its
@@ -610,7 +612,7 @@ export function messagesToEvents(messages: HistoryMessageLike[], marks?: Record<
       if (cutAfter && passed && m.turnId !== cutAfter) break;
       if (cutAfter && m.turnId === cutAfter) passed = true;
       if (m.added || (m.turnId && m.turnId === turnId)) {
-        out.push({ ...seq, type: "steer", text: m.text });
+        out.push({ ...seq, type: "steer", text: m.text, ...withImages(m.images ?? []) });
         continue;
       }
       turnId = m.turnId;

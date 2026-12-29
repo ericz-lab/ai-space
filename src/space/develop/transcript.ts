@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { keptImages, namedImage } from "../runtimes/sent-images.ts";
 import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
 
 /**
@@ -34,7 +35,7 @@ function clipInput(input: unknown): unknown {
 function clipContent(content: unknown, max = TEXT_MAX): unknown {
   if (typeof content === "string") return clipText(content, max);
   if (!Array.isArray(content)) return content;
-  return content.flatMap((raw) => {
+  return content.flatMap((raw): Rec[] => {
     const b = rec(raw);
     if (!b) return [];
     if (b.type === "text") return [{ type: "text", text: clipText(b.text, max) }];
@@ -45,7 +46,8 @@ function clipContent(content: unknown, max = TEXT_MAX): unknown {
       const c = Array.isArray(b.content) ? b.content.flatMap((x) => (rec(x)?.type === "text" ? [{ type: "text", text: clipText(rec(x)!.text, TEXT_MAX) }] : [])) : clipText(b.content, TEXT_MAX);
       return [{ type: "tool_result", tool_use_id: b.tool_use_id, content: c, ...(b.is_error === true ? { is_error: true } : {}) }];
     }
-    if (b.type === "image") return [{ type: "image" }];
+    // By its id: the page has the bytes from the session's image route.
+    if (b.type === "image") return [{ type: "image", ...keptImages([b]).map(namedImage)[0] }];
     return [];
   });
 }

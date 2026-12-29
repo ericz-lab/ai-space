@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
+import { type KeptImage, keptImages } from "./sent-images.ts";
 import { clipOutput, monitorInput, taskNotice, toolErrorText } from "./tool-text.ts";
 
 /**
@@ -74,7 +75,7 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
         if (typeof prompt === "string") addNotices(msgs, prompt);
       } else if ((commandMode === undefined || commandMode === "prompt") && !isMeta) {
         const text = typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.filter((b) => b?.type === "text").map((b) => String(b.text ?? "")).join("") : "";
-        if (text.trim()) msgs.push({ role: "user", text, added: true });
+        if (text.trim()) msgs.push({ role: "user", text, added: true, ...withImages(keptImages(prompt)) });
       }
       continue;
     }
@@ -96,7 +97,7 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
                 .map((b) => String(b.text ?? ""))
                 .join("")
             : "";
-      if (text.trim() && !text.trimStart().startsWith("<")) msgs.push({ role: "user", text });
+      if (text.trim() && !text.trimStart().startsWith("<")) msgs.push({ role: "user", text, ...withImages(keptImages(content)) });
       if (Array.isArray(content)) {
         for (const b of content) {
           const step = b?.type === "tool_result" ? calls.get(String(b.tool_use_id)) : undefined;
@@ -205,6 +206,7 @@ export function parseDshTranscript(jsonl: string): TranscriptMessage[] {
 // ---------------------------------------------------------------- shared
 
 type ToolStep = Extract<TranscriptStep, { kind: "tool" }>;
+const withImages = (images: KeptImage[]) => (images.length ? { images } : {});
 const STEP_MAX = 12000;
 const clip = (text: string) => text.slice(0, STEP_MAX);
 
@@ -337,19 +339,22 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
   const calls = new Map<string, ToolStep>();
   let matches = false;
   const real = realOf(cwd);
-  let previousUser: { source: string; text: string } | undefined;
+  let previousUser: { source: string; text: string; message: Extract<TranscriptMessage, { role: "user" }> } | undefined;
   // The turn the lines belong to (`task_started` and `turn_context` name it): a message carries its id
   // (docs/develop.md#transcript), and a second message in one turn is one added to it while it ran.
   let turnId: string | undefined;
-  const user = (text: string, source: string) => {
+  const user = (text: string, source: string, images: KeptImage[] = []) => {
     if (!text.trim()) return;
     // Some CLI versions persist both forms for the same input, in either order.
     if (previousUser?.text === text && previousUser.source !== source) {
+      // Only one of the two has the pictures.
+      if (images.length) previousUser.message.images = images;
       previousUser = undefined;
       return;
     }
-    messages.push({ role: "user", text, ...(turnId ? { turnId } : {}) });
-    previousUser = { source, text };
+    const message: Extract<TranscriptMessage, { role: "user" }> = { role: "user", text, ...(turnId ? { turnId } : {}), ...withImages(images) };
+    messages.push(message);
+    previousUser = { source, text, message };
   };
   for (const event of events) {
     const data = event?.payload;
@@ -378,7 +383,7 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
           && !/^\s*<environment_context>[\s\S]*<\/environment_context>\s*$/.test(text)
           && !/^\s*<image\b[^>]*>\s*$/.test(text) && !/^\s*<\/image>\s*$/.test(text))
         .join("\n");
-      user(text, "response_item");
+      user(text, "response_item", keptImages(data.content));
     }
     if (data.type === "message" && data.role === "assistant") {
       previousUser = undefined;

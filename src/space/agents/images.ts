@@ -1,5 +1,9 @@
 /** Shared wire format for native and Web agent chat. No paths or URLs supplied by clients. */
 export type ChatImage = { name: string; mediaType: string; data: string };
+/** A picture sent earlier, as a transcript names it: its bytes come from the session's image route (runtimes/sent-images.ts). */
+export type SentImage = { id: string; mediaType: string };
+/** What a message of pictures alone says to the agent. */
+export const IMAGES_ALONE = "Please inspect the attached images.";
 export const MAX_CHAT_IMAGES = 4;
 export const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_CHAT_IMAGES_BYTES = 10 * 1024 * 1024;

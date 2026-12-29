@@ -277,6 +277,10 @@ describe("what an app agent's chat adds to a turn", () => {
     ]));
     expect(turns).toHaveLength(1);
     expect(turns[0]!.images).toEqual(images);
+    // One that is read while a call of the turn is open was added to it, and keeps its own.
+    const call = { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } };
+    const [added] = buildTurns([{ type: "user", message: { content: "go" } }, call, { type: "user", message: { content: "and this" }, images }]);
+    expect(added!.steps.at(-1)).toMatchObject({ kind: "steer", text: "and this", images });
     expect(turns[0]!.cards).toEqual([{ card, index: 0 }] as unknown as (typeof turns)[0]["cards"]);
     expect(turns[0]!.steps.map((s) => (s.kind === "delegation" ? s.delegation : s.kind === "notice" ? s.detail : s.kind))).toEqual([7, "Build done\nstatus: completed", "text"]);
   });

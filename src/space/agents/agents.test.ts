@@ -217,6 +217,24 @@ describe("agents api", () => {
     expect((await image("not-a-sid!", picture)).status).toBe(400);
   });
 
+  test("a picture the person sent is named in the transcript and served by its id, in its own conversation only", async () => {
+    const sid = "cafe0004-0000-4000-8000-000000000000";
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 7]);
+    const data = Buffer.from(bytes).toString("base64");
+    const file = claudeTranscriptPath(appDir, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data } }] } }));
+    const at = (s: string) => `${base}/api/agents/notes/librarian/sessions/${s}`;
+    const { messages } = (await (await fetch(at(sid))).json()) as { messages: { images: { id: string }[] }[] };
+    expect(messages).toEqual([{ role: "user", text: "look", images: [{ id: expect.stringMatching(/^[0-9a-f]{16}$/), mediaType: "image/png" }] }] as never);
+    const id = messages[0]!.images[0]!.id;
+    const got = await fetch(`${at(sid)}/image?sent=${id}`);
+    expect([got.status, got.headers.get("content-type"), got.headers.get("x-content-type-options")]).toEqual([200, "image/png", "nosniff"]);
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(bytes);
+    expect((await fetch(`${at("cafe0002-0000-4000-8000-000000000000")}/image?sent=${id}`)).status).toBe(404);
+    expect((await fetch(`${at(sid)}/image?sent=nope`)).status).toBe(400);
+  });
+
   test("in process, runtimeOf and sessionMessages answer what the list and transcript routes do", async () => {
     const listed = ((await (await fetch(`${base}/api/agents?icons=manifest`)).json()) as { agents: { id: string; runtime?: string }[] }).agents;
     for (const a of listed) expect(await agentsApi.runtimeOf(a.id)).toBe(a.runtime);

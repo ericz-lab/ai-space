@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
-import { type Kept, askWords, bareCommand, deniedTools, isTurnOf, keptAt, keptIn, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { type Kept, askWords, bareCommand, deniedTools, isTurnOf, keptAt, keptIn, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded, withPictures } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -243,4 +243,36 @@ test("a failure belongs to the turn its run asked, and to no earlier one", () =>
   // One the agent began by itself.
   expect(isTurnOf(turn(null, [], { startedAt: 100_200 }), { ...run, message: "" })).toBe(true);
   expect(isTurnOf(undefined, run)).toBe(false);
+});
+
+describe("the pictures of a turn", () => {
+  const mine = [{ name: "a.png", mediaType: "image/png", data: "AAAA" }];
+  const named = [{ id: "0123456789abcdef", mediaType: "image/png" }];
+
+  test("a run's stream does not say them: those sent from this page stand in the turn, its first message's and an added one's", () => {
+    const t = withPictures(turn("look", [steer("and this"), steer("plain")], { end: "running" }), "r1", [
+      { run: "r0", text: "look", images: named as never },
+      { run: "r1", text: "look", images: mine },
+      { run: "r1", text: "and this ", images: mine, added: true },
+    ]);
+    expect(t.images).toEqual(mine);
+    expect(t.steps.map((s) => (s.kind === "steer" ? s.images : null))).toEqual([mine, undefined]);
+  });
+
+  test("on a page that did not send them they are the transcript's", () => {
+    const told = turn("look", [{ ...steer("and this"), images: named } as DevStep], { images: named });
+    const t = withPictures(turn("look", [steer("and this")]), "r1", [], told);
+    expect(t.images).toEqual(named);
+    expect(t.steps[0]).toMatchObject({ images: named });
+  });
+
+  test("a turn without any stays the same object", () => {
+    const t = turn("look", [steer("x")]);
+    expect(withPictures(t, "r1", [])).toBe(t);
+  });
+
+  test("they stay as the transcript takes over an ended turn", () => {
+    const [t] = withEnded([turn("look", [text("ok")], { images: named })], [turn("look", [text("ok")], { images: mine })]);
+    expect(t!.images).toEqual(mine);
+  });
 });

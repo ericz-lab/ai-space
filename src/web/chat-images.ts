@@ -1,5 +1,7 @@
-import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, parseChatImages, type ChatImage } from "../space/agents/images.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGE_BYTES, parseChatImages, type ChatImage, type SentImage } from "../space/agents/images.ts";
 export type { ChatImage };
+/** A picture of a message: its bytes where this page sent it, else the name its transcript gives it. */
+export type TurnImage = ChatImage | SentImage;
 export const imageURL = (image: ChatImage) => `data:${image.mediaType};base64,${image.data}`;
 
 export async function readChatImages(files: File[], current: ChatImage[]): Promise<ChatImage[]> {
@@ -16,3 +18,16 @@ export async function readChatImages(files: File[], current: ChatImage[]): Promi
   }));
   return parseChatImages([...current, ...added]);
 }
+
+/** Where a picture the person sent earlier is served from: its session's image route. */
+export const sentImageURL = (base: string, sid: string, id: string) => `${base}/sessions/${encodeURIComponent(sid)}/image?sent=${encodeURIComponent(id)}`;
+
+/** Pictures to send again: those this page only knows by name are read first. */
+export const wholeImages = (images: TurnImage[], at: ((id: string) => string) | null): Promise<ChatImage[]> =>
+  Promise.all(images.map(async (image, i) => {
+    if ("data" in image) return image;
+    const r = at && (await fetch(at(image.id)));
+    if (!r?.ok) throw new Error(`picture ${i + 1}: ${r ? `HTTP ${r.status}` : "not here"}`);
+    const name = `image-${i + 1}.${image.mediaType.split("/")[1]}`;
+    return (await readChatImages([new File([await r.blob()], name, { type: image.mediaType })], []))[0]!;
+  }));

@@ -3,7 +3,8 @@ import { array, bodyFields, decodeValue, lenient, nullable, object, oneOf, optio
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
 import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
-import type { ChatImage } from "../chat-images.ts";
+import { type ChatImage, sentImageURL } from "../chat-images.ts";
+import type { SentPictures } from "./talk-turns.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
 import { nextOfQueue } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
@@ -64,6 +65,8 @@ type Known = {
   ended: SeenTurn[];
   /** Runs that ended here while the list may still call them working. */
   over: ReadonlySet<string>;
+  /** The newest messages with pictures sent from this page. */
+  sent?: SentPictures[];
   queue: Turn[];
   /** Why the queue did not go; it waits for the person then. */
   refused?: string;
@@ -125,6 +128,12 @@ const subscribe = (l: () => void) => {
 };
 export const useKnown = (key: string): Known => useSyncExternalStore(subscribe, () => knownOf(key), () => EMPTY);
 
+/** Where the pictures its transcript names are served from; null before it has one. */
+export function sentFrom(c: Pick<Reach, "base" | "sid" | "forkOf">): ((id: string) => string) | null {
+  const sid = c.sid ?? c.forkOf;
+  return sid ? (id) => sentImageURL(c.base, sid, id) : null;
+}
+
 /** The newest run of a conversation, and whether it still goes: the list's word, but for what this page saw first. */
 export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Known, "started" | "over">): { runId: string | null; running: boolean } {
   // A run begun or followed here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
@@ -134,8 +143,15 @@ export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Know
   return { runId, running: !!mine || v.state === "working" || v.state === "needs-you" };
 }
 
-export function started(key: string, runId: string, over: string | null): void {
+/** `turn`: the message it began with. */
+export function started(key: string, runId: string, over: string | null, turn?: Turn): void {
+  if (turn) sentPictures(key, runId, turn);
   put(key, { started: { runId, over }, refused: undefined });
+}
+const SENT_MAX = 8;
+/** The pictures of a message that arrived: its run's stream does not say them. */
+export function sentPictures(key: string, run: string, { message: text, images }: Turn, added?: true): void {
+  if (images.length) put(key, { sent: [...(knownOf(key).sent ?? []), { run, text, images, ...(added ? { added } : {}) }].slice(-SENT_MAX) });
 }
 /** A message is on its way; undefined once its turn says it, or when it was refused. */
 export function setSaying(key: string, turn: Turn | undefined): void {
@@ -309,7 +325,7 @@ export function warmUp(c: Reach, settings: TurnSettings, project: number | null 
 /** Start a turn and have it known while its message still counts as on its way: what waits behind it never finds neither. */
 export async function begun(c: Reach, settings: TurnSettings, turn: Turn, over: string | null, send: Send): Promise<{ run: string | null }> {
   const { run } = await startOn(c, settings, turn, {}, send);
-  if (run) started(c.key, run, over);
+  if (run) started(c.key, run, over, turn);
   return { run };
 }
 

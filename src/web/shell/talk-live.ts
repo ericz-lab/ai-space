@@ -17,7 +17,7 @@ import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, childLevel, delegated, followed, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
 import { type Part, TURNS, newerThan, olderThan, placeIn, turnsOf, withNewer, withOlder } from "./talk-part.ts";
 import { seenIn } from "./talk-seen.ts";
-import { splitAtRuns, startOfRun, withEnded, withJobs } from "./talk-turns.ts";
+import { splitAtRuns, startOfRun, withEnded, withJobs, withPictures } from "./talk-turns.ts";
 
 /** What a conversation on screen reads (docs/unified-shell.md#the-shell): its history, its running turn, its settings. */
 
@@ -209,7 +209,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const { at, first } = begins.current.run === id ? begins.current : {};
     // Its end was not seen, or not its beginning: what is on the page stays there until the transcript tells it.
     const seen: DevTurn | null = ended ?? (run.turn?.steps.length ? { ...run.turn, end: "done" } : null);
-    sawEnd(view.id, id, seen && { ...seen, id: turnId(id), ...(at !== undefined ? { at, ...(first ? { first } : {}) } : {}), ...(!ended || run.earlier ? { partial: true } : {}) });
+    sawEnd(view.id, id, seen && { ...withPictures(seen, id, k.sent ?? []), id: turnId(id), ...(at !== undefined ? { at, ...(first ? { first } : {}) } : {}), ...(!ended || run.earlier ? { partial: true } : {}) });
   };
   useEffect(() => {
     if (run.over) sawOver(run.over, run.ended);
@@ -238,7 +238,6 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [history, k.ended, run.message]);
   // A stream that was lost leaves its turn as far as it came; one that ended is on screen until it is among the ended ones.
   const goes = run.live || (running && (!!run.error || run.over === runId));
-  const live = useMemo(() => (goes && run.turn && runId ? { ...run.turn, id: turnId(runId) } : null), [goes, run.turn, runId]);
   const cut = useMemo(() => {
     if (!goes) return null;
     // Read before the turn began, the transcript has nothing of it. A list that heard late of a run may have had it read as if none went.
@@ -247,6 +246,9 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const at = startOfRun(own.turns, run.message, past ?? 0);
     return { at, sure: past !== null || at < own.turns.length };
   }, [goes, own, history, run.startedAt, run.message, runId]);
+  // The transcript's turn is known to be this one only when it was read while this one ran.
+  const told = cut && history?.during === runId ? own.turns[cut.at] : undefined;
+  const live = useMemo(() => (goes && run.turn && runId ? withPictures({ ...run.turn, id: turnId(runId) }, runId, k.sent ?? [], told) : null), [goes, run.turn, runId, k.sent, told]);
   // Begun on this page: before its first turn there is nothing, whether its transcript is read by now or not.
   const first = !sid || (!!k.whole && !k.ended.length);
   if (cut) begins.current = { run: runId, at: history ? (cut.sure ? cut.at : undefined) : first ? 0 : undefined, first: own.turns[0]?.id };

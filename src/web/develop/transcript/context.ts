@@ -14,6 +14,8 @@ export type TranscriptActions = {
   onReview: (turnId: string) => void;
   /** How a reply's Markdown reaches what it names on the agent's machine (its pictures). */
   md?: MdOptions;
+  /** Where a picture sent earlier is served from, by its id. */
+  sentImage?: (id: string) => string;
 };
 
 export const noop = () => {};

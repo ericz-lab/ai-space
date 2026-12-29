@@ -132,7 +132,7 @@ export class SessionIndex {
   }
 
   /** The session's messages as the index holds them, for one whose transcript the runtime no longer has; null when it holds none. */
-  stored(agent: string, sid: string): TranscriptMessage[] | null {
+  stored(agent: string, sid: string): TranscriptMessage<never>[] | null {
     const rows = this.db.query<{ role: string; body: string }, [string, string]>("SELECT role, body FROM session_messages WHERE agent = ? AND sid = ? ORDER BY seq").all(agent, sid);
     return rows.length ? rows.map((r) => (r.role === "user" ? { role: "user", text: r.body } : { role: "ai", text: r.body, tools: [] })) : null;
   }
