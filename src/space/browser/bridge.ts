@@ -25,6 +25,7 @@ async function bridge(config: BridgeConfig): Promise<void> {
   const task = await createTaskSpace(config.name, config.profile ? { profileId: config.profile } : undefined);
   let page = task.page("p1");
   let casting: Reply | undefined;
+  let lastCast = "", lastSent = "";
   /** What ego wrote beside each number of the last snapshot: `role:button[name="Save"]`. */
   let locators = new Map<string, string>();
   let open = true;
@@ -86,6 +87,24 @@ async function bridge(config: BridgeConfig): Promise<void> {
     say({ event: "page" });
   };
 
+  /** A JPEG's width and height, from its frame header. */
+  const measure = (jpeg: Buffer): [number, number] => {
+    for (let i = 2; i + 9 < jpeg.length; i += 2 + jpeg.readUInt16BE(i + 2)) {
+      if (jpeg[i] !== 0xff) break;
+      if (jpeg[i + 1]! >= 0xc0 && jpeg[i + 1]! <= 0xc2) return [jpeg.readUInt16BE(i + 7), jpeg.readUInt16BE(i + 5)];
+    }
+    return [Infinity, Infinity];
+  };
+  /**
+   * The screencast has the pixels of the computer's own screen, whatever scale the page was given: on one at
+   * 125 % a phone gets a blurred page. A picture that small only says that something changed; a screenshot is sent.
+   */
+  const sharp = async (data: string): Promise<string> => {
+    const [w, h] = measure(Buffer.from(data, "base64"));
+    if (!casting || w > Number(casting.maxWidth) * 0.9 || h > Number(casting.maxHeight) * 0.9) return data;
+    return String(((await page.cdp("Page.captureScreenshot", { format: "jpeg", quality: casting.quality })) as Reply).data);
+  };
+
   const ops: Record<string, (m: Reply) => Promise<unknown>> = {
     goto: async (m) => (await page.goto(String(m.url)), look()),
     snapshot: look,
@@ -98,6 +117,7 @@ async function bridge(config: BridgeConfig): Promise<void> {
     cast: async (m) => {
       await page.cdp("Page.stopScreencast").catch(() => undefined);
       casting = m.params as Reply | undefined;
+      lastCast = lastSent = "";
       if (casting) await page.cdp("Page.startScreencast", casting);
       return {};
     },
@@ -119,8 +139,14 @@ async function bridge(config: BridgeConfig): Promise<void> {
       for (const e of await page.events()) {
         if (e.method === "Page.screencastFrame") {
           const m = e.params.metadata as { deviceWidth: number; deviceHeight: number };
-          say({ event: "frame", data: e.params.data, width: m.deviceWidth, height: m.deviceHeight });
           await page.cdp("Page.screencastFrameAck", { sessionId: e.params.sessionId });
+          // A screenshot makes the screencast send the same picture again.
+          if (e.params.data === lastCast) continue;
+          lastCast = String(e.params.data);
+          const data = await sharp(lastCast);
+          if (data === lastSent) continue;
+          lastSent = data;
+          say({ event: "frame", data, width: m.deviceWidth, height: m.deviceHeight });
         } else if (e.method === "Page.javascriptDialogOpening") {
           // A native dialog stops the page. A notice is passed; a question is answered no.
           await page.cdp("Page.handleJavaScriptDialog", { accept: e.params.type === "alert" || e.params.type === "beforeunload" });
