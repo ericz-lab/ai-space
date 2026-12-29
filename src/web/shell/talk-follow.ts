@@ -158,10 +158,22 @@ export function useFollow(sent: number) {
       if (!following.current && el.scrollHeight !== last.height) keep();
       seen();
     };
+    /** Stop hearing the touch that goes on. */
+    let lifted = () => {};
     // A finger or a wheel that pulls back is heard before the scroll it causes, so no growth in between undoes it.
     const onTouchStart = (e: TouchEvent) => {
       finger = e.touches[0]?.clientY ?? null;
       still();
+      // A touch is told to what it began on to its end, also when that has left the page: a running answer is drawn again under the finger.
+      lifted();
+      const on = e.target;
+      if (!on) return;
+      on.addEventListener("touchmove", onTouchMove as EventListener, { passive: true });
+      for (const end of ["touchend", "touchcancel"]) on.addEventListener(end, onTouchEnd, { passive: true });
+      lifted = () => {
+        on.removeEventListener("touchmove", onTouchMove as EventListener);
+        for (const end of ["touchend", "touchcancel"]) on.removeEventListener(end, onTouchEnd);
+      };
     };
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
@@ -170,6 +182,7 @@ export function useFollow(sent: number) {
       else if (y - finger < -PULL) atEnd();
     };
     const onTouchEnd = () => {
+      lifted();
       finger = null;
       glides();
       seen();
@@ -193,9 +206,6 @@ export function useFollow(sent: number) {
     const changed = new ResizeObserver(() => settle.current());
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: true });
-    el.addEventListener("touchend", onTouchEnd, { passive: true });
-    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     inner.addEventListener("click", onClick, true);
     changed.observe(inner);
@@ -205,9 +215,7 @@ export function useFollow(sent: number) {
       still();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      lifted();
       el.removeEventListener("wheel", onWheel);
       inner.removeEventListener("click", onClick, true);
       changed.disconnect();
