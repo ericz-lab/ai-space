@@ -52,7 +52,8 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `skills/` - shared skills apps reference as `space:<name>`
 - `src/` - source; entry `src/index.ts`; tests sit beside code as `*.test.ts`
 - `src/cli/` - the `space` command; docs/cli.md
-- `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
+- `src/cli/__golden__/` - golden transcripts; docs/testing.md
+- `src/cli/code/` - chat in the terminal; docs/cli.md
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
@@ -103,15 +104,15 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop/` - the Develop page; docs/develop.md
 - `src/web/dock/` - app pages' floating button; docs/feedback.md
-- `src/web/feedback-widget/` - Fix this on app pages; docs/feedback.md
+- `src/web/feedback-widget/` - Fix this; docs/feedback.md
 - `src/web/orders/` - the Orders window; docs/orders.md
 - `src/web/pages/` - W-Pages' view and viewers; docs/pages.md
-- `src/web/pets/` - the desk pet's sprite build
+- `src/web/pets/` - desk pet sprites
 - `src/web/public/` - PWA shell, icons, backdrops
 - `src/web/remote-desktop/` - the Remote Desktop window; docs/desktop.md
 - `src/web/shell/` - the unified shell; docs/unified-shell.md
 - `src/web/talk/` - their page script; docs/talks.md
-- `src/web/ui-kit/` - Space Tiles stylesheet; docs/ui-kit.md
+- `src/web/ui-kit/` - Space Tiles CSS; docs/ui-kit.md
 - `src/web/widgets/` - widget cards, layout, preview; docs/panel.md
 
 ## Commit Format

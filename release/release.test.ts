@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
 import { ELECTRON_ARCHS, ELECTRON_KINDS, checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
 import { SERVER_ARCHIVE, releaseOs, signedByOne } from "../src/space/release-names.ts";
-import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
+import { OPTIONAL_NATIVES, archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
   test("takes the runtime tree and leaves tests and the clients out", () => {
@@ -110,10 +110,11 @@ describe("the archive for another system or CPU", () => {
     }
   });
 
-  test("the production dependencies of this checkout are pure JavaScript", async () => {
+  test("the production dependencies of this checkout are pure JavaScript, but for the folders a release leaves out", async () => {
     const root = join(import.meta.dir, "..");
     const deps = Object.keys(((await Bun.file(join(root, "package.json")).json()) as { dependencies: Record<string, string> }).dependencies);
-    for (const d of deps) expect({ d, native: await nativeFiles(join(root, "node_modules", d)) }).toEqual({ d, native: [] });
+    const leftOut = (p: string) => OPTIONAL_NATIVES.some((dir) => p.startsWith(join(root, "node_modules", dir)));
+    for (const d of deps) expect({ d, native: (await nativeFiles(join(root, "node_modules", d))).filter((p) => !leftOut(p)) }).toEqual({ d, native: [] });
   });
 });
 
