@@ -408,7 +408,7 @@ cases:
             26. History line
       - press: Enter
       - text: "echo: Reading position"
-      - see: .tk-after .develop-copy
+      - js: "!document.querySelector('.tk-foot .orders-stop')"
       - reload: true
       - see: .tk-answer strong
       - js: |-
@@ -619,6 +619,31 @@ cases:
       - press: Enter
       - text: "echo: hold still"
       - js: "new Promise((r) => setTimeout(() => r(window.heights.size === 1 && window.loaders === 0), 1000))"
+
+  - id: shell-keyboard-still
+    title: A phone's keyboard moves nothing of the start, and a conversation's box goes to its place with the touch
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - see: .tk-place button
+      - js: "(() => { window.tops = () => ['main h1', 'main .orders-composer', 'main .tk-place'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top)); window.before = tops(); return before[0] < before[1] && before[1] < before[2] && document.querySelector('main .tk-place').getBoundingClientRect().bottom <= 463; })()"
+      - click: main textarea
+      - js: "getComputedStyle(document.querySelector('main .orders-composer')).outlineStyle === 'none'"
+      - viewport: 375x463
+      - js: "innerHeight === 463 && !!localStorage.getItem('shell-keyboard') && String(tops()) === String(before)"
+      - viewport: 375
+      - js: "innerHeight === 812 && String(tops()) === String(before)"
+      - type: { into: main textarea, text: "stay there" }
+      - press: Enter
+      - text: "echo: stay there"
+      - js: "!document.querySelector('.tk-foot .orders-stop') && !document.querySelector('.tk-answer :is(.develop-copy, .develop-footer)')"
+      - js: "(() => { document.activeElement?.blur(); window.bottom = () => document.querySelector('.tk-foot .orders-composer').getBoundingClientRect().bottom; document.addEventListener('focusin', () => requestAnimationFrame(() => (window.risen = bottom())), { once: true }); return bottom() > 700; })()"
+      - click: .tk-foot textarea
+      - js: "window.risen <= 463 && window.risen > 440"
+      - viewport: 375x463
+      - js: "innerHeight === 463 && Math.abs(bottom() - window.risen) < 1"
 
   - id: shell-picture-again
     title: A picture in an answer that did not come is asked for again

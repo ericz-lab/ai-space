@@ -61,6 +61,7 @@ const ALLOWED: Record<string, [typeof RING, string] | [typeof REASON, string]> =
   "select option:hover, select option:focus-visible": [REASON, "a picker's option is marked by its background, in the same rule"],
   ".win": [REASON, "a window takes the focus by script (tabindex -1) so Escape and Tab start inside it"],
   ".win-dialog": [REASON, "a dialog takes the focus by script (tabindex -1)"],
+  ".tk .orders-composer:focus-within": [REASON, "a conversation's box has the focus from the start, and its caret says so; its buttons keep their own ring"],
   ".pager": [REASON, "the screens' scroller takes the focus by script (tabindex -1)"],
   ".orders-sheet": [REASON, "the keys' sheet takes the focus by script (tabindex -1)"],
   ".chg": [REASON, "the Changes sheet takes the focus by script (tabindex -1), so Escape reaches it"],

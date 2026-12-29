@@ -11,10 +11,10 @@ import { inSession, sessionPath } from "../develop/develop-rules.ts";
 import { RewindMarker, placeMarkers } from "../develop/DevelopRewind.tsx";
 import type { Answer } from "../develop/transcript/ApprovalCard.tsx";
 import { TranscriptContext, noop, type TranscriptActions, useKeepPlace } from "../develop/transcript/context.ts";
-import Markdown, { CopyButton } from "../develop/transcript/Markdown.tsx";
+import Markdown from "../develop/transcript/Markdown.tsx";
 import { PlusMinus } from "../develop/transcript/Row.tsx";
 import { CompactDivider, StepList } from "../develop/transcript/Steps.tsx";
-import { PersonMessage, TurnFooter, useNow } from "../develop/transcript/Turn.tsx";
+import { PersonMessage, useNow } from "../develop/transcript/Turn.tsx";
 import { fmtDuration } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, useLang } from "../i18n.ts";
@@ -161,7 +161,6 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
   // Claude Code writes its error as its answer too: it is told once, below.
   const blocks = running || !error ? laid.blocks : laid.blocks.filter((b) => b.kind !== "text" || !repeatsError(b.text, error));
   const said = personText(turn);
-  const reply = blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
   const files = running ? [] : turnChanges(turn);
   const waits = blocks.some((b) => b.kind === "ask");
   // The words the next ones will take the place of; those above a message are settled.
@@ -209,13 +208,6 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             {t("talk.notAllowed", { names: denied.join(", ") })}
             <button type="button" className="tk-pill" onClick={() => onAllow!(denied)}>{t("talk.allowRetry")}</button>
           </p>
-        )}
-        {/* Its place is kept while the turn runs: at the end the words stay where they are. */}
-        {(running || reply) && (
-          <div className="tk-after">
-            {!running && <CopyButton text={reply} label={t("develop.t.copy")} />}
-            {!running && <TurnFooter turn={turn} />}
-          </div>
         )}
       </div>
     </div>
