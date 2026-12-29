@@ -9,17 +9,19 @@
  * home, a workspace or a scratch path, and none reaches this user's own (scripts/test-home.ts).
  * The files on SERIAL then run one at a time with nothing else running.
  *
- *   bun scripts/test.ts [path filters...] [bun test flags...] [--jobs N] [--file-timeout seconds]
+ *   bun scripts/test.ts [path filters...] [bun test flags...] [--jobs N] [--file-timeout seconds] [--shard I/N]
  *
  * A path filter keeps the files whose path contains it, as `bun test <filter>` does. Flags go to
  * every `bun test` (`--timeout 20000`, `-t <pattern>`, ...). The output of a failing file is
  * printed whole; at the end comes a summary with the slowest files. Exit code 1 on any failure.
+ * `--shard I/N` runs one of N parts of the files, for N machines that together run them all.
  * For one file while iterating, plain `bun test <file>` is still the quicker way.
  */
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { hermeticEnv, MARK, runTmpBase } from "./test-env.ts";
+import SLOW_FILES from "./test-times.json";
 
 const ROOT = resolve(import.meta.dir, "..");
 const SYSTEM_TMP = process.env.AI_SPACE_TEST_SHARED_TMP || tmpdir();
@@ -54,7 +56,15 @@ export async function discover(root = ROOT): Promise<string[]> {
   return out.sort();
 }
 
-export type Args = { filters: string[]; flags: string[]; jobs: number; fileTimeoutMs: number };
+export type Shard = { index: number; of: number };
+export type Args = { filters: string[]; flags: string[]; jobs: number; fileTimeoutMs: number; shard: Shard | null };
+
+function parseShard(value: string | undefined): Shard {
+  const m = /^(\d+)\/(\d+)$/.exec(value ?? "");
+  const [index, of] = [Number(m?.[1]), Number(m?.[2])];
+  if (!m || of < 1 || index < 1 || index > of) throw new Error("--shard takes I/N, with I from 1 to N");
+  return { index, of };
+}
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = process.env, cores = availableParallelism()): Args {
   const filters: string[] = [];
@@ -62,10 +72,13 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   let jobs = Number(env.AI_SPACE_TEST_JOBS) || Math.max(1, Math.min(cores, 16));
   // A file still running after this is stopped and failed, so a hung one cannot hold the run (CI) forever.
   let fileTimeoutMs = Number(env.AI_SPACE_TEST_FILE_TIMEOUT_MS) || 120_000;
+  let shard: Shard | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "--jobs" || a === "-j") jobs = Number(argv[++i]);
     else if (a.startsWith("--jobs=")) jobs = Number(a.slice(7));
+    else if (a === "--shard") shard = parseShard(argv[++i]);
+    else if (a.startsWith("--shard=")) shard = parseShard(a.slice(8));
     else if (a === "--file-timeout") fileTimeoutMs = Number(argv[++i]) * 1000;
     else if (a.startsWith("-")) {
       flags.push(a);
@@ -73,7 +86,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     } else filters.push(a.replace(/^\.\//, "").replace(/\\/g, "/"));
   }
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error("--jobs takes a whole number of at least 1");
-  return { filters, flags, jobs, fileTimeoutMs };
+  return { filters, flags, jobs, fileTimeoutMs, shard };
 }
 
 /** Counts from the end of a `bun test` run's output. */
@@ -90,8 +103,28 @@ function readTimes(): Record<string, number> {
   try {
     return JSON.parse(readFileSync(TIMES, "utf8")) as Record<string, number>;
   } catch {
-    return {};
+    return SLOW_FILES;
   }
+}
+
+/** What a file without a recorded time counts as, in ms. */
+const UNKNOWN_MS = 700;
+
+/**
+ * The files of one shard: the slowest first, each to the shard with the least time so far. Every
+ * shard works this out by itself, so it depends on nothing but `files` and `times`, and `times` must
+ * be the same on each machine: the checked-in list, never one machine's last run, or a file could
+ * fall between two shards and run on neither.
+ */
+export function shardOf(files: string[], times: Record<string, number>, shard: Shard): string[] {
+  const ms = (f: string) => times[f] ?? UNKNOWN_MS;
+  const parts = Array.from({ length: shard.of }, () => ({ total: 0, files: [] as string[] }));
+  for (const f of [...files].sort((a, b) => ms(b) - ms(a) || (a < b ? -1 : 1))) {
+    const least = parts.reduce((x, y) => (y.total < x.total ? y : x));
+    least.total += ms(f);
+    least.files.push(f);
+  }
+  return parts[shard.index - 1]!.files;
 }
 
 /** The `bun test` processes running now, ended with the runner. */
@@ -152,7 +185,8 @@ async function runFile(file: string, flags: string[], base: string, timeoutMs: n
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const all = await discover();
-  const files = args.filters.length ? all.filter((f) => args.filters.some((x) => f.includes(x))) : all;
+  const matched = args.filters.length ? all.filter((f) => args.filters.some((x) => f.includes(x))) : all;
+  const files = args.shard ? shardOf(matched, SLOW_FILES, args.shard) : matched;
   if (!files.length) {
     console.error(`no test files match ${args.filters.join(" ")}`);
     return 1;
@@ -200,17 +234,17 @@ async function main(): Promise<number> {
   const sum = (k: "pass" | "fail" | "skip" | "todo") => results.reduce((n, r) => n + r[k], 0);
   const failed = results.filter((r) => r.code !== 0);
   const none = sum("pass") + sum("fail") + sum("skip") + sum("todo") === 0;
-  const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, 8);
+  const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, args.shard ? 40 : 8);
   const lines = [
     "",
     `slowest files: ${slowest.map((r) => `${r.file} ${(r.ms / 1000).toFixed(1)} s`).join(", ")}`,
-    `${sum("pass")} pass, ${sum("fail")} fail, ${sum("skip")} skip${sum("todo") ? `, ${sum("todo")} todo` : ""} in ${results.length} files (${Math.min(args.jobs, files.length)} at a time) [${wall.toFixed(1)} s]`,
+    `${sum("pass")} pass, ${sum("fail")} fail, ${sum("skip")} skip${sum("todo") ? `, ${sum("todo")} todo` : ""} in ${results.length} files${args.shard ? ` (shard ${args.shard.index} of ${args.shard.of}, ${matched.length} files in all)` : ""} (${Math.min(args.jobs, files.length)} at a time) [${wall.toFixed(1)} s]`,
   ];
   if (failed.length) lines.push(`failed: ${failed.map((r) => r.file).join(" ")}`);
   if (none) lines.push("no test ran");
   console.error(lines.join("\n"));
 
-  if (!args.filters.length && !args.flags.some((f) => f === "-t" || f.startsWith("--test-name-pattern"))) {
+  if (!args.filters.length && !args.shard && !args.flags.some((f) => f === "-t" || f.startsWith("--test-name-pattern"))) {
     const next: Record<string, number> = {};
     for (const r of results) next[r.file] = Math.round(r.ms);
     mkdirSync(join(TIMES, ".."), { recursive: true });
