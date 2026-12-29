@@ -35,9 +35,17 @@ object SpaceCheck {
     return [r.status, r.headers.get("content-type") || "", r.type === "opaqueredirect" ? "" : await r.text()];
     """
 
+    /**
+     * No answer to what was asked, whoever wrote it: the Space, or the tunnel or hub before it, is away,
+     * starts, or is too busy (Cloudflare's 52x and 530 among them). It says nothing about the address.
+     */
+    fun isAway(status: Int): Boolean = status >= 500 || status == 408 || status == 425 || status == 429
+
+    /** [SpaceState.Unreachable] when nobody answered the question, which is no verdict on the page that asked it. */
     fun classify(status: Int, contentType: String, body: String): SpaceState {
         // A redirect away from the API, typically to an access layer's login page.
         if (status == 0 || status in 300..399 || status == 401 || status == 403) return SpaceState.AuthenticationRequired
+        if (isAway(status)) return SpaceState.Unreachable("HTTP $status")
         if (status != 200) return SpaceState.Incompatible("HTTP $status")
         if (!contentType.lowercase().contains("json")) return SpaceState.Incompatible("not an ai-space response")
         val o = Json.obj(body) ?: return SpaceState.Incompatible("not an ai-space response")

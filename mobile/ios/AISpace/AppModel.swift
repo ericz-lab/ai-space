@@ -216,6 +216,9 @@ final class AppModel: ObservableObject {
         #endif
     }
 
+    /// The phone's network, started with the app's first view (AISpaceApp).
+    let network = NetworkWatch()
+
     private var watchers: Set<AnyCancellable> = []
     /// A screenshot taken in the app, offered to the Space's Spark.
     let screenshots = ScreenshotCapture()
@@ -236,6 +239,7 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
             DispatchQueue.main.async { self?.publishQuickActions() }
         }.store(in: &watchers)
+        network.onChange = { [weak self] in self?.networkChanged($0) }
         screenshots.openPage = { [weak self] url in
             guard let self, let connection = self.selected else { return }
             self.open(url, title: String(localized: "Spark"), in: connection)
@@ -375,7 +379,7 @@ final class AppModel: ObservableObject {
     /// The Space's shells open on this phone, kept while the app runs as the chats are.
     func terminal(for connection: Connection) -> TerminalStore {
         if let s = terminals[connection.id] { return s }
-        let s = TerminalStore(api: loader(for: connection).api)
+        let s = TerminalStore(api: loader(for: connection).api, shelf: AppPaths.terminals(connection.id))
         s.openLink = { [weak self] in self?.openInBrowser($0) }
         terminals[connection.id] = s
         return s
@@ -727,6 +731,7 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: AppPaths.icons(connection.id))
         discardTabs(for: connection.id)
         terminals[connection.id]?.closeAll()
+        TerminalStore.forget(AppPaths.terminals(connection.id))
         desktops[connection.id]?.closeAll()
         appStores[connection.id] = nil
         ordersStores[connection.id] = nil
@@ -811,6 +816,7 @@ final class AppModel: ObservableObject {
         omniboxes.removeValue(forKey: id)
         chats = chats.filter { !$0.key.hasPrefix("\(id)|") }
         terminals[id]?.closeAll()
+        TerminalStore.forget(AppPaths.terminals(id))
         terminals[id] = nil
         desktops[id]?.closeAll()
         desktops[id]?.forgetPrefs()
@@ -828,10 +834,20 @@ final class AppModel: ObservableObject {
         cookieSessions[id] = nil
     }
 
+    /// Everything open looks at its connection again; without a network there is nothing to try.
+    private func networkChanged(_ change: NetworkChange) {
+        guard change != .lost else { return }
+        for session in Array(shells.values) + Array(panels.values) + appTabs.map(\.session) { session.networkChanged() }
+        for store in terminals.values { store.wake() }
+        for store in desktops.values { store.wake() }
+        if let c = selected, let l = loaders[c.id], case .unreachable = l.status { Task { await l.refresh() } }
+    }
+
     /// The phone came back to the app: failed pages try again and the catalogue catches up.
     func becameActive() {
         Task { await prepareSharing() }
         screenshots.recheck()
+        for store in terminals.values { store.wake() }
         guard let c = selected else { return }
         panels[c.id]?.recoverIfFailed()
         page?.session.recoverIfFailed()
@@ -839,9 +855,12 @@ final class AppModel: ObservableObject {
         let shell = showsShell(c) ? shells[c.id] : nil
         shell?.recoverIfFailed()
         Task {
-            await l.refresh()
+            await l.refresh(askingFirst: true)
             // The session ended while the app was away; its page would only say that nothing answers.
-            if l.status == .signInNeeded, let shell, shell.state == .ready { shell.load() }
+            if l.status == .signInNeeded {
+                if let shell, shell.state == .ready { shell.load() }
+                return
+            }
             await askFront(c)
         }
     }

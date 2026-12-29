@@ -41,6 +41,11 @@ enum AppPaths {
         caches.appendingPathComponent("backdrops", isDirectory: true).appendingPathComponent(connection.uuidString, isDirectory: true)
     }
 
+    /// The keys of the shells open in a Space (TerminalStore).
+    static func terminals(_ connection: UUID) -> URL {
+        caches.appendingPathComponent("terminals", isDirectory: true).appendingPathComponent("\(connection.uuidString).json")
+    }
+
     static var connections: URL { support.appendingPathComponent("connections.json") }
     static var screens: URL { support.appendingPathComponent("screens.json") }
 }

@@ -46,7 +46,9 @@ struct TerminalModelsTests {
 
     @Test func theAnswerToOpeningASession() {
         func read(_ status: Int, _ body: String) -> TerminalTicket { TerminalTicket.read(status: status, data: Data(body.utf8)) }
-        #expect(read(200, #"{"ok":true,"id":"s","ticket":"abc","expiresIn":30}"#) == .ticket("abc"))
+        #expect(read(200, #"{"ok":true,"id":"s","ticket":"abc","expiresIn":30}"#) == .ticket("abc", nil))
+        // A Space that keeps the shell of a lost connection says how to take it up again.
+        #expect(read(200, #"{"ok":true,"id":"s","ticket":"abc","resume":"k","keepMs":1800000}"#) == .ticket("abc", TerminalKept(id: "s", key: "k")))
         // The terminal's own 401 is about the passphrase; the access layer's is a sign-in.
         #expect(read(401, #"{"ok":false,"error":"passphrase required"}"#) == .passphrase("passphrase required"))
         #expect(read(401, #"{"ok":false,"error":"passphrase wrong"}"#) == .passphrase("passphrase wrong"))
@@ -60,7 +62,23 @@ struct TerminalModelsTests {
         #expect(read(200, #"{"ok":true}"#) == .refused("no ticket"))
     }
 
+    @Test func theAnswerToTakingASessionUpAgain() {
+        func read(_ status: Int, _ body: String) -> TerminalResume { TerminalResume.read(status: status, data: Data(body.utf8)) }
+        #expect(read(200, #"{"ok":true,"id":"s","ticket":"abc"}"#) == .ticket("abc"))
+        #expect(read(401, #"{"ok":false,"error":"passphrase required"}"#) == .passphrase("passphrase required"))
+        #expect(read(401, #"{"ok":false,"error":"sign in"}"#) == .signIn)
+        #expect(read(403, "<html>") == .signIn)
+        #expect(read(403, #"{"ok":false,"error":"not yours"}"#) == .gone)
+        #expect(read(404, #"{"ok":false,"error":"no such session"}"#) == .gone)
+        // A hub that does not reach its peer, a tunnel that is down: the shell may well run on.
+        for status in [408, 429, 500, 502, 504, 530] { #expect(read(status, #"{"ok":false,"error":"peer unreachable"}"#) == .later) }
+        #expect(TerminalRoute.resume(TerminalMachine(name: "b", peer: "my box"), "s/1") == "/api/peers/my%20box/terminal/sessions/s%2F1/resume")
+    }
+
     @Test func controlMessages() {
+        #expect(TerminalControl.read(#"{"type":"ready","resumed":true}"#) == .ready)
+        #expect(TerminalControl.read(#"{"type":"sync","offset":12}"#) == .sync(offset: 12, screen: nil))
+        #expect(TerminalControl.read(#"{"type":"sync","offset":12,"screen":"x"}"#) == .sync(offset: 12, screen: "x"))
         #expect(TerminalControl.read(#"{"type":"ready","id":"s","backend":"python","shell":"/bin/zsh","idleMs":1800000}"#) == .ready)
         #expect(TerminalControl.read(#"{"type":"exit","code":0}"#) == .exit(code: 0, detail: nil))
         #expect(TerminalControl.read(#"{"type":"exit","code":null,"detail":"no such shell"}"#) == .exit(code: nil, detail: "no such shell"))

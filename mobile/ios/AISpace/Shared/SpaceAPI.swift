@@ -171,11 +171,12 @@ final class SpaceAPI {
         return (runID, stream)
     }
 
-    /// Maps a response to an error: a redirect, 401 or 403 means sign in; any other non-2xx
-    /// carries the server's `error` text.
+    /// Maps a response to an error: a redirect, a 401 and an access layer's 403 mean sign in; any other
+    /// non-2xx, a 403 in the Space's own words among them, carries the server's `error` text.
     nonisolated static func check(_ response: URLResponse, data: Data, expected: URL) throws {
         guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
         if let final = http.url, !ConnectionRules.sameOrigin(final, expected) { throw SpaceAPIError.authenticationRequired }
+        if let said = SpaceCheck.refusal(http.statusCode, data) { throw SpaceAPIError.http(403, said) }
         switch http.statusCode {
         case 200..<300: return
         case 300..<400, 401, 403: throw SpaceAPIError.authenticationRequired

@@ -390,9 +390,6 @@ enum DesktopReasons {
         return (.unknown, r)
     }
 
-    /// The waits before each attempt to reopen a dropped session, well inside the host's 30 s relock grace.
-    static let reconnectDelays: [Double] = [1, 2, 4, 8]
-
     private static let answers: Set<String> = ["screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed", "frames too large for the path"]
 
     /// Whether a session that closed by itself is tried again: not when the host said why, nor for
@@ -471,6 +468,8 @@ enum DesktopTicket: Equatable {
     case passphrase(String)
     case signIn
     case refused(String)
+    /// Nobody could say (the way to the machine is down), or there is no room now: worth another try.
+    case away(String)
 
     static func read(status: Int, data: Data) -> DesktopTicket {
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -482,6 +481,7 @@ enum DesktopTicket: Equatable {
         case 401 where message?.hasPrefix("passphrase") == true: return .passphrase(message ?? "")
         case 300..<400, 401: return .signIn
         case 403 where message == nil: return .signIn
+        case _ where SpaceCheck.isAway(status): return .away(message ?? "HTTP \(status)")
         default: return .refused(message ?? "HTTP \(status)")
         }
     }
@@ -571,6 +571,8 @@ struct DesktopInfo: Equatable {
     var unlocked = false
     /// The first picture is on the stage.
     var drawn = false
+    /// Nothing has come for a few seconds: the picture on the stage is an old one, and input goes nowhere.
+    var stale = false
     var frameWidth = 0
     var frameHeight = 0
     var codec: String?
@@ -589,7 +591,7 @@ struct DesktopInfo: Equatable {
         a.state == b.state && a.mode == b.mode && a.modes == b.modes && a.width == b.width && a.height == b.height
             && a.encoder == b.encoder && a.input == b.input && a.fps == b.fps && a.kbps == b.kbps && a.delayMs == b.delayMs
             && a.drawnFps == b.drawnFps && a.quality == b.quality && a.path == b.path && a.unlocked == b.unlocked
-            && a.drawn == b.drawn && a.frameWidth == b.frameWidth && a.frameHeight == b.frameHeight && a.note == b.note
+            && a.drawn == b.drawn && a.stale == b.stale && a.frameWidth == b.frameWidth && a.frameHeight == b.frameHeight && a.note == b.note
             && a.source == b.source && a.sources == b.sources && a.notice?.n == b.notice?.n && a.answered == b.answered
             && a.left == b.left && a.sourceWidth == b.sourceWidth && a.targetKbps == b.targetKbps && a.codec == b.codec
             && a.held == b.held && a.direct == b.direct

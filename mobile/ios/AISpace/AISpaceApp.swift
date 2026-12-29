@@ -23,6 +23,7 @@ struct AISpaceApp: App {
                     if now == .active { model.becameActive() }
                 }
                 .onAppear {
+                    model.network.start()
                     model.setUsageActive(phase == .active)
                     if let target = AppDelegate.launchAction {
                         AppDelegate.launchAction = nil

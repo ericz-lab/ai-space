@@ -11,6 +11,7 @@ final class FakeSpace {
         case catalogue
         case signIn
         case offline
+        case badGateway
     }
 
     var answer = Answer.catalogue
@@ -27,6 +28,7 @@ final class FakeSpace {
         switch answer {
         case .signIn: throw SpaceAPIError.authenticationRequired
         case .offline: throw URLError(.notConnectedToInternet)
+        case .badGateway: throw SpaceAPIError.http(502, "bad gateway")
         case .catalogue:
             switch path {
             case "/api/apps": return Data(Fixture.apps.utf8)
@@ -217,6 +219,27 @@ struct CatalogueLoaderTests {
         await l.refresh()
         #expect(l.status == .ok)
         #expect(!l.isLastKnown)
+    }
+
+    @Test func anExpiredSignInIsFoundWithOneRequest() async {
+        let l = loader()
+        space.answer = .signIn
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 1 && l.status == .signInNeeded)
+        space.answer = .offline
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 2)
+        // The answer is one of the six the catalogue is made of, so asking first costs none.
+        space.answer = .catalogue
+        await l.refresh(askingFirst: true)
+        #expect(space.requests == 8 && l.status == .ok)
+    }
+
+    @Test func aGatewaysErrorIsASpaceThatIsAwayNotAnotherSite() async {
+        let l = loader()
+        space.answer = .badGateway
+        await l.refresh()
+        #expect(l.status == .unreachable("HTTP 502 bad gateway"))
     }
 
     @Test func nothingIsLastKnownWithoutACatalogue() async {

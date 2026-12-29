@@ -37,7 +37,8 @@ struct TerminalRecent: Decodable, Identifiable, Equatable {
     var startedAt: Double
     var endedAt: Double?
     var exitCode: Int?
-    /// Why it ended: exit, closed (the client left), idle, killed, lost (ai-space restarted).
+    /// Why it ended: exit, closed (the client left), dropped (its connection broke and nobody came back),
+    /// idle, killed, lost (ai-space restarted).
     var reason: String?
     var bytesIn: Int
     var bytesOut: Int
@@ -96,6 +97,10 @@ enum TerminalRoute {
     }
 
     static func sessions(_ machine: TerminalMachine) -> String { base(machine) + "/sessions" }
+    static func session(_ machine: TerminalMachine, _ id: String) -> String {
+        sessions(machine) + "/" + (id.addingPercentEncoding(withAllowedCharacters: segment) ?? id)
+    }
+    static func resume(_ machine: TerminalMachine, _ id: String) -> String { session(machine, id) + "/resume" }
 
     /// The session's socket: the Space's own address with the scheme a socket takes, and the one-time ticket.
     static func socket(_ machine: TerminalMachine, ticket: String, space: URL) -> URL? {
@@ -113,13 +118,54 @@ enum TerminalRoute {
         "{\"type\":\"resize\",\"cols\":\(cols),\"rows\":\(rows)}"
     }
 
+    static let ping = #"{"type":"ping"}"#
+    /// The shell goes too; without it a socket that ends is a connection lost.
+    static let end = #"{"type":"end"}"#
+    static func ack(_ offset: Int) -> String { "{\"type\":\"ack\",\"offset\":\(offset)}" }
+
     /// As encodeURIComponent leaves a path segment.
     private static let segment = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
 }
 
+/// What takes a session up again after its connection broke (docs/terminal.md#taking-a-session-up-again).
+struct TerminalKept: Codable, Equatable {
+    var id: String
+    var key: String
+}
+
+/// A session as the phone remembers it for when iOS ends the app in the background; never the passphrase.
+struct TerminalKeptTab: Codable, Equatable {
+    var kept: TerminalKept
+    var machine: String
+    var peer: String?
+    var title: String
+}
+
+/// What the Space answered to the request that takes a session up again.
+enum TerminalResume: Equatable {
+    case ticket(String)
+    case passphrase(String)
+    case signIn
+    /// The Space, or the way to it, is away.
+    case later
+    /// The shell ended meanwhile, or is not this phone's; the Space does not say which.
+    case gone
+
+    static func read(status: Int, data: Data) -> TerminalResume {
+        if SpaceCheck.isAway(status) { return .later }
+        switch TerminalTicket.read(status: status, data: data) {
+        case .ticket(let t, _): return .ticket(t)
+        case .passphrase(let message): return .passphrase(message)
+        case .signIn: return .signIn
+        case .refused: return (200..<300).contains(status) ? .later : .gone
+        }
+    }
+}
+
 /// What the Space answered to the request that opens a session.
 enum TerminalTicket: Equatable {
-    case ticket(String)
+    /// With what takes the session up again, from a Space that keeps a shell whose connection broke.
+    case ticket(String, TerminalKept?)
     /// The machine wants its passphrase, or the one given was wrong; the Space's own words.
     case passphrase(String)
     /// The access layer wants a sign-in.
@@ -131,7 +177,10 @@ enum TerminalTicket: Equatable {
         let message = body?["error"] as? String
         switch status {
         case 200..<300:
-            if let ticket = body?["ticket"] as? String, !ticket.isEmpty { return .ticket(ticket) }
+            if let ticket = body?["ticket"] as? String, !ticket.isEmpty {
+                guard let id = body?["id"] as? String, let key = body?["resume"] as? String else { return .ticket(ticket, nil) }
+                return .ticket(ticket, TerminalKept(id: id, key: key))
+            }
             return .refused(message ?? "no ticket")
         // The terminal's own 401 names the passphrase; any other is the access layer's.
         case 401 where message?.hasPrefix("passphrase") == true: return .passphrase(message ?? "")
@@ -145,16 +194,19 @@ enum TerminalTicket: Equatable {
 /// A control message on the session's socket: a JSON text frame from the Space.
 enum TerminalControl: Equatable {
     case ready
+    /// The offset of the next byte; with `screen`, what clears the terminal for it.
+    case sync(offset: Int, screen: String?)
     /// The shell ended; no code when a signal ended it. `detail` is why it could not start.
     case exit(code: Int?, detail: String?)
     case error(String)
-    /// The Space is closing the session: idle, killed or shutdown.
+    /// The Space is closing the session: idle, killed, shutdown, dropped or replaced.
     case closed(reason: String)
 
     static func read(_ text: String) -> TerminalControl? {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
         switch o["type"] as? String {
         case "ready": return .ready
+        case "sync": return (o["offset"] as? Int).map { .sync(offset: $0, screen: (o["screen"] as? String).flatMap { $0.isEmpty ? nil : $0 }) }
         case "exit": return .exit(code: o["code"] as? Int, detail: (o["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         case "error": return (o["error"] as? String).map { .error($0) }
         case "closed": return .closed(reason: o["reason"] as? String ?? "")
@@ -170,7 +222,7 @@ enum TerminalNotice {
     static func red(_ text: String) -> String { "\r\n\u{1B}[31m\(text)\u{1B}[0m\r\n" }
 
     /// The reasons the Space names before it closes a socket; any other close reason is shown as it came.
-    static let knownReasons: Set<String> = ["idle", "killed", "shutdown", "exit"]
+    static let knownReasons: Set<String> = ["idle", "killed", "shutdown", "dropped", "replaced", "exit"]
 }
 
 /// What the tab strip does with its tabs: ending a tab whose shell may still run is asked first,
