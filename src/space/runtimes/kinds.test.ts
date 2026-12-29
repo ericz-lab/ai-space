@@ -4,18 +4,18 @@ import { renderRuntimesYaml, type Runtimes } from "./discover.ts";
 import { RUNTIME_KINDS } from "./types.ts";
 
 // One row per kind (cli, vendor, images, refusal, resumeAt, rewind, full, serviceTier, tools, files,
-// manifest tools, over ssh, default model): a change to what a kind can do is deliberate, so it changes this table too.
+// manifest tools, step tool, over ssh, default model): a change to what a kind can do is deliberate, so it changes this table too.
 test("each kind's traits", () => {
   const row = (k: keyof typeof KIND_TRAITS) => {
     const t = KIND_TRAITS[k];
-    return [t.cli ? `${t.cli.bin} ${t.cli.statusArgs?.join(" ") ?? "-"}` : "-", t.priceVendor ?? "-", t.chatImages, t.chatImagesRefusal ? "own" : "-", t.resumeAt, t.rewind ?? "-", t.fullCompletion, t.serviceTier, t.completionTools, t.completionFiles, t.manifestTools, t.overSsh, t.defaultModelChoice].join(" | ");
+    return [t.cli ? `${t.cli.bin} ${t.cli.statusArgs?.join(" ") ?? "-"}` : "-", t.priceVendor ?? "-", t.chatImages, t.chatImagesRefusal ? "own" : "-", t.resumeAt, t.rewind ?? "-", t.fullCompletion, t.serviceTier, t.completionTools, t.completionFiles, t.manifestTools, t.stepTool ?? "-", t.overSsh, t.defaultModelChoice].join(" | ");
   };
   expect(Object.fromEntries(RUNTIME_KINDS.map((k) => [k, row(k)]))).toEqual({
-    "claude-code": "claude auth status | anthropic | always | - | always | claude-lines | true | false | any | true | true | true | true",
-    "codex-cli": "codex login status | openai | always | - | interactive | codex-turns | true | true | web | true | false | true | true",
-    "deepseek-harness": "dsh - | deepseek | interactive | own | never | - | false | false | web | false | false | true | false",
-    "agy-cli": "agy models | - | interactive | - | never | - | false | false | any | true | false | false | false",
-    "anthropic-api": "- | - | never | - | never | - | false | false | none | true | false | false | false",
+    "claude-code": "claude auth status | anthropic | always | - | always | claude-lines | true | false | any | true | true | TodoWrite | true | true",
+    "codex-cli": "codex login status | openai | always | - | interactive | codex-turns | true | true | web | true | false | update_plan | true | true",
+    "deepseek-harness": "dsh - | deepseek | interactive | own | never | - | false | false | web | false | false | - | true | false",
+    "agy-cli": "agy models | - | interactive | - | never | - | false | false | any | true | false | - | false | false",
+    "anthropic-api": "- | - | never | - | never | - | false | false | none | true | false | - | false | false",
   });
 });
 

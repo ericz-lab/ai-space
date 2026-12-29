@@ -20,6 +20,10 @@ test("the entry passes on only a well-formed lang and accent, and never over the
   expect(hints("/", "lang=zh-Hant&accent=8B5CF6.a394ff")).toBe("/?lang=zh-Hant&accent=8B5CF6.a394ff");
   expect(hints("/b?x=1", "lang=en")).toBe("/b?x=1&lang=en");
   expect(hints("/b?lang=fr", "lang=en")).toBe("/b?lang=fr");
+  // A place inside the page stays the place, after the query.
+  expect(hints("/#today", "lang=zh&accent=8B5CF6.a394ff")).toBe("/?lang=zh&accent=8B5CF6.a394ff#today");
+  expect(hints("/b?x=1#/notes/3?y=2", "lang=en")).toBe("/b?x=1&lang=en#/notes/3?y=2");
+  expect(hints("/#today", "lang={lang}")).toBe("/#today");
   for (const bad of ["lang={lang}", "lang=%7Blang%7D", "lang=", "lang=zh%26x%3D1", "lang=x", "lang=zh-aaaaaaaaa", "lang=en-US-x-abc-def", "accent=red", "accent={accent}", "theme=dark", "path=/x"]) expect(hints("/", bad)).toBe("/");
 });
 

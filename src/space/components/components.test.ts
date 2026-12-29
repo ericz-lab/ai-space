@@ -114,6 +114,7 @@ describe("the bridge's shapes", () => {
   });
 
   test("a printed line is what the conversation looks for", () => {
-    expect([...`ok ${showLine("component", "a1b2")} ${showLine("widget", "mac/todo/today")}`.matchAll(SHOW_RE)].map((m) => [m[1], m[2]])).toEqual([["component", "a1b2"], ["widget", "mac/todo/today"]]);
+    expect([showLine("component", "a1b2"), showLine("widget", "mac/todo/today")].map((l) => SHOW_RE.exec(l)?.slice(1))).toEqual([["component", "a1b2"], ["widget", "mac/todo/today"]]);
+    expect(SHOW_RE.test(`ok ${showLine("component", "a1b2")}`)).toBe(false);
   });
 });

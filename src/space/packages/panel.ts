@@ -25,7 +25,9 @@ const ACCENT = /^[0-9a-f]{6}\.[0-9a-f]{6}$/i;
  * not set it already. Nothing else of the query reaches the app. They ride in the ticket's path, so the page the ticket
  * redirects to sees them, on every origin and over a connection (docs/i18n.md#apps).
  */
-export function withPanelHints(path: string, query: URLSearchParams): string {
+export function withPanelHints(asked: string, query: URLSearchParams): string {
+  // A place inside the page (`/#today`) comes after the query.
+  const hash = asked.indexOf("#"), path = hash < 0 ? asked : asked.slice(0, hash), place = hash < 0 ? "" : asked.slice(hash);
   const q = path.indexOf("?");
   const params = new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
   let added = false;
@@ -33,7 +35,7 @@ export function withPanelHints(path: string, query: URLSearchParams): string {
     const value = query.get(name);
     if (value && value.length <= 20 && re.test(value) && !params.has(name)) { params.set(name, value); added = true; }
   }
-  return added ? `${q < 0 ? path : path.slice(0, q)}?${params}` : path;
+  return added ? `${q < 0 ? path : path.slice(0, q)}?${params}${place}` : asked;
 }
 
 /** Same trust boundary as the existing operator panel; never served on app origins. */

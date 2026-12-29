@@ -659,11 +659,11 @@ export type ToolKind = "edit" | "write" | "bash" | "read" | "search" | "web" | "
 /** Which renderer draws a call, by its name (Claude Code's and Codex's names, and MCP's). */
 export function toolKind(name: string): ToolKind {
   if (/^mcp__/.test(name)) return "mcp";
-  if (/^(todowrite|todo_write|update_plan)$/i.test(name)) return "todo";
   if (/^(askuserquestion|request_user_input)$/i.test(name)) return "question";
   const v = toolVariant(name);
   if (v === "edit" || v === "write" || v === "bash" || v === "read" || v === "search" || v === "web" || v === "task") return v;
   if (v === "monitor") return "bash";
+  if (v === "plan") return "todo";
   return "other";
 }
 
@@ -933,32 +933,76 @@ export function foldTurn(turn: Pick<DevTurn, "steps" | "end">, tail = LIVE_TAIL)
 
 export type TodoItem = { text: string; status: "pending" | "active" | "done" };
 
-/** A TodoWrite's or a Codex plan's items; null for any other call. */
+const todoStatus = (v: unknown): TodoItem["status"] => (v === "completed" ? "done" : v === "in_progress" || v === "inProgress" ? "active" : "pending");
+
+/** The whole list a TodoWrite or a Codex plan carries; null for any other call, one of the Task tools' too. */
 export function todoItems(step: Pick<ToolStep, "name" | "input">): TodoItem[] | null {
   if (toolKind(step.name) !== "todo") return null;
-  const raw = list(step.input.todos).length ? list(step.input.todos) : list(step.input.plan);
-  return raw.map(rec).filter((t): t is Rec => !!t).map((t) => {
-    const status = str(t.status) ?? "";
-    const done = status === "completed";
-    const active = status === "in_progress" || status === "inProgress";
-    const text = (active && str(t.activeForm)) || str(t.content) || str(t.step) || "";
-    return { text, status: done ? "done" : active ? "active" : "pending" };
-  });
+  const raw = Array.isArray(step.input.todos) ? step.input.todos : Array.isArray(step.input.plan) ? step.input.plan : null;
+  return raw && raw.map(rec).filter((t): t is Rec => !!t).map((t) => ({ text: str(t.content) || str(t.step) || "", status: todoStatus(t.status) }));
 }
 
-/** The session's newest to-do list (the last update wins), from the newest turn back. */
-export function latestTodos(turns: DevTurn[]): TodoItem[] | null {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const steps = turns[i]!.steps;
-    for (let j = steps.length - 1; j >= 0; j--) {
-      const s = steps[j]!;
-      if (s.kind !== "tool") continue;
-      const items = todoItems(s);
-      if (items) return items;
-    }
+/** The tasks of Claude Code's Task tools by their ids, as the calls read so far left them. */
+type Tasks = ReadonlyMap<string, TodoItem>;
+
+/**
+ * The tasks after one more call of the Task tools (TaskCreate, TaskUpdate, TaskList), each of which
+ * tells one thing: its id stands in the result, structured in the stream and in Claude Code's own
+ * lines, as words in every other transcript. `wrote`: the call changed the list, not only read it.
+ */
+function withTaskCall(tasks: Tasks, step: ToolStep): { tasks: Tasks; wrote: boolean } | null {
+  const name = step.name.toLowerCase();
+  if (name === "taskcreate") {
+    const id = str(rec(step.result?.task)?.id) ?? /^Task #(\S+) created/.exec(step.output)?.[1];
+    return id ? { tasks: new Map([...tasks, [id, { text: str(step.input.subject) ?? "", status: "pending" }]]), wrote: true } : null;
+  }
+  if (name === "taskupdate") {
+    const id = String(step.input.taskId);
+    const known = tasks.get(id);
+    if (!known || !step.output || step.output.startsWith("Task not found")) return null;
+    const next = new Map(tasks);
+    if (step.input.status === "deleted") next.delete(id);
+    else next.set(id, { text: str(step.input.subject) ?? known.text, status: step.input.status === undefined ? known.status : todoStatus(step.input.status) });
+    return { tasks: next, wrote: true };
+  }
+  if (name === "tasklist") {
+    const read = [...step.output.matchAll(/^#(\S+) \[(\w+)\] (.*?)(?: \[blocked by [^\]]*\])?$/gm)];
+    return read.length ? { tasks: new Map(read.map((m) => [m[1]!, { text: m[3]!, status: todoStatus(m[2]) }])), wrote: false } : null;
   }
   return null;
 }
+
+export type TodoLists = {
+  /** Each turn that wrote its list, by the turn's id, with the list as that turn left it. */
+  lists: ReadonlyMap<string, TodoItem[]>;
+  tasks: Tasks;
+};
+
+/**
+ * The to-do list each turn wrote (docs/develop.md#transcript). Claude Code's tasks outlive a turn, so
+ * a later one may only change them: `before` is what the turns in front of these left. Once all of
+ * them are done, what the next turn creates is a new list.
+ */
+export function readTodos(turns: DevTurn[], before: Tasks = new Map()): TodoLists {
+  const lists = new Map<string, TodoItem[]>();
+  let tasks = before;
+  for (const turn of turns) {
+    if ([...tasks.values()].every((t) => t.status === "done")) tasks = new Map();
+    let own: TodoItem[] = [];
+    for (const s of turn.steps) {
+      if (s.kind !== "tool" || s.state === "failed") continue;
+      const whole = todoItems(s);
+      const next = whole ? null : withTaskCall(tasks, s);
+      if (next) tasks = next.tasks;
+      if (whole || next?.wrote) own = whole ?? [...tasks.values()];
+    }
+    if (own.length) lists.set(turn.id, own);
+  }
+  return { lists, tasks };
+}
+
+/** The session's newest to-do list. */
+export const latestTodos = (turns: DevTurn[]): TodoItem[] | null => [...readTodos(turns).lists.values()].at(-1) ?? null;
 
 /** What the pinned bar shows: done of all, and the item being worked on (else the next one). */
 export function todoProgress(items: TodoItem[]): { done: number; total: number; current: TodoItem | null } {

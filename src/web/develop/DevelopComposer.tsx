@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
@@ -8,12 +9,14 @@ import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Per
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands, whyNot } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
-import VoiceButton from "./composer/VoiceButton.tsx";
-import { type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import VoiceButton, { Spinner } from "./composer/VoiceButton.tsx";
+import { type Trouble, SEND_WAIT_MS, dictate, dictationAt, useDictation } from "./composer/dictation.ts";
+import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { onLeaving } from "../leaving.ts";
+import { LiveVoice, loadVoiceLanguage, voiceLanguage } from "../voice.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
@@ -85,8 +88,23 @@ export type PlainBar = {
 const prefilled = new WeakSet<object>();
 /** The boxes on the page, by what they are of: words that come back find the box of now, not the one they left. */
 const boxes = new Map<SessionKey, { take: (said: string, pictures: ChatImage[], why?: string) => void; empty: () => { text: string; images: ChatImage[] } }>();
-/** What is written in a box, taken out of it: the page it is on goes, and the words go on elsewhere. */
-export const emptyBox = (id: SessionKey) => boxes.get(id)?.empty();
+/** The kept draft of a conversation whose box is not on the page, changed. */
+function redraft(id: SessionKey, change: (d: Draft) => Draft) {
+  const next = encodeDraft(change(decodeDraft(stored.get(draftKey(id)))));
+  if (next === null) stored.remove(draftKey(id));
+  else stored.set(draftKey(id), next);
+}
+/** What is written in a box, taken out of it: the page it is on goes, and the words go on in the box of `to`. Null: they are there, still being said. */
+export function moveBox(id: SessionKey, to: SessionKey): { text: string; images: ChatImage[] } | null {
+  const said = boxes.get(id)?.empty() ?? null;
+  const spoken = dictationAt(id);
+  if (!spoken) return said;
+  redraft(to, (d) => ({ ...d, text: spoken.text, images: said?.images ?? [] }));
+  spoken.move(to);
+  return null;
+}
+/** Why a dictation came to nothing in a conversation that was not shown then: said when it is opened again. */
+const troubles = new Map<SessionKey, Trouble>();
 
 export default function DevelopComposer({
   session,
@@ -138,7 +156,7 @@ export default function DevelopComposer({
   tools?: ComposerTools;
   plain?: PlainBar;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [text, setText] = useState("");
   const [images, setImages] = useState<ChatImage[]>([]);
   const [lostImages, setLostImages] = useState(0);
@@ -165,8 +183,17 @@ export default function DevelopComposer({
   const written = useRef({ text, images });
   written.current = { text, images };
   const input = useRef<HTMLTextAreaElement>(null);
+  /** An input method is at work in the box. */
+  const composing = useRef(false);
+  const compose = (on: boolean) => {
+    composing.current = on;
+    dictationAt(session.id)?.compose(on);
+  };
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
+  // What is being said into this box; `waits`: Enter was pressed, and it goes with the last words.
+  const voice = useDictation(session.id);
+  const waits = !!voice?.sends;
   // A Develop session's own lists, by its number; another conversation brings what its agent has.
   const own = typeof session.id === "number" ? session.id : null;
   const findFiles = tools ? tools.files : own !== null ? (q: string) => searchFiles(own, q) : null;
@@ -187,6 +214,8 @@ export default function DevelopComposer({
     setWalk({ index: -1, draft: "" });
     setFiles(null);
     setLoadedFor(session.id);
+    // Words still being said come back to this box once the draft is in it.
+    dictationAt(session.id)?.detach();
   }, [session.id]);
   useEffect(() => {
     if (loadedFor !== session.id) return;
@@ -205,7 +234,13 @@ export default function DevelopComposer({
   useEffect(() => {
     if (loadedFor !== session.id) return;
     const take = (said: string, pictures: ChatImage[], why = "") => {
-      setText((now) => [said, now].filter((x) => x.trim()).join("\n\n"));
+      const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
+      const spoken = dictationAt(session.id);
+      if (spoken) {
+        const next = words(spoken.text);
+        spoken.edit(next, next.length - spoken.text.length);
+        setText(next);
+      } else setText(words);
       setImages((now) => [...pictures, ...now]);
       if (why) setErr(why);
     };
@@ -219,6 +254,22 @@ export default function DevelopComposer({
     boxes.set(session.id, box);
     return () => void (boxes.get(session.id) === box && boxes.delete(session.id));
   }, [loadedFor, session.id]);
+  // Left while something is being said into it: the draft has what is there so far, and the last words when they come.
+  const drafted = useRef(lostImages);
+  drafted.current = lostImages;
+  useEffect(
+    () => () => {
+      const spoken = dictationAt(session.id);
+      if (!spoken) return;
+      const { images } = written.current;
+      redraft(session.id, () => ({ text: spoken.text, images, lostImages: drafted.current }));
+      spoken.leave({
+        write: (said) => redraft(session.id, (d) => ({ ...d, text: said })),
+        tell: (trouble) => troubles.set(session.id, trouble),
+      });
+    },
+    [session.id],
+  );
   // The project's skills and what each runtime can do.
   useEffect(() => {
     setView(null);
@@ -274,14 +325,33 @@ export default function DevelopComposer({
     el.focus();
     return el;
   };
-  const put = (next: string, at: number) => {
+  const place = (next: string, at: number) => {
+    // The last words of a dictation, while another session is shown.
+    if (shown.current !== session.id) return;
     setText(next);
     setCaret(at);
     requestAnimationFrame(() => {
       const el = refocus();
-      if (!el) return;
-      el.setSelectionRange(at, at);
+      // Not when more was written or heard by now.
+      if (el?.value === next) el.setSelectionRange(at, at);
     });
+  };
+  /** The box's words as the person has them now: what is still being said into it joins them, and never goes over them. */
+  const put = (next: string, at: number) => {
+    if (shown.current === session.id) dictationAt(session.id)?.edit(next, at);
+    place(next, at);
+  };
+  /** Words heard: drawn at once, so that the next key is typed into them. The caret stays where the person put it, else it is at the end. */
+  const hear = (next: string) => {
+    const el = input.current;
+    if (shown.current !== session.id || !el) return;
+    const { selectionStart, selectionEnd, value } = el;
+    const [from, to] = el === document.activeElement && selectionStart < value.length ? [selectionStart, selectionEnd] : [next.length, next.length];
+    flushSync(() => {
+      setText(next);
+      setCaret(from);
+    });
+    refocus()?.setSelectionRange(from, to);
   };
   // Words put in from outside (a sentence start on the shell's start, a link's draft).
   const lastPrefill = useRef("");
@@ -291,12 +361,17 @@ export default function DevelopComposer({
     prefilled.add(p);
     // What the person typed stays: a sentence start goes before it, other words after it.
     const own = text.trim() && text !== lastPrefill.current ? text : "";
-    const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
+    const next = !own ? p.text : p.before ? `${p.text}${own}` : [own.trimEnd(), p.text].filter(Boolean).join("\n");
     lastPrefill.current = p.text;
     if (p.images?.length) setImages((now) => [...p.images!, ...now]);
     put(next, next.length);
   }, [plain?.prefill, loadedFor]);
   useEffect(() => setErr(""), [plain?.heldBy]);
+  useEffect(() => {
+    const trouble = troubles.get(session.id);
+    if (trouble) tell(trouble);
+    troubles.delete(session.id);
+  }, [session.id]);
   const pickFile = (hit: FileHit) => {
     if (!token) return;
     const r = replaceToken(text, token, mentionText(hit.path, hit.dir));
@@ -375,6 +450,7 @@ export default function DevelopComposer({
   /** The words went, and were no message: what else is in the box (pictures, picked elements) stays for the next one. */
   const took = (message: string) => {
     remember(message);
+    redraft(session.id, (d) => ({ ...d, text: "" }));
     put("", 0);
     setWalk({ index: -1, draft: "" });
   };
@@ -383,13 +459,19 @@ export default function DevelopComposer({
     const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
     const box = boxes.get(session.id);
     if (box) return box.take(said, pictures, why);
-    const d = decodeDraft(stored.get(draftKey(session.id)));
-    const draft = encodeDraft({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages });
-    if (draft !== null) stored.set(draftKey(session.id), draft);
+    redraft(session.id, (d) => ({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages }));
   };
-  const submit = async (alt: boolean) => {
-    const message = text.trim();
-    if (empty || (busy && !follows) || session.missing) return;
+  /** `said`: the box's words with the last ones of a dictation, which are not drawn yet. */
+  const submit = async (alt: boolean, said = text) => {
+    if ((busy && !follows) || session.missing) return;
+    // Still being heard: the person has finished speaking, and it goes once, with the last words (docs/develop.md#voice).
+    const spoken = dictationAt(session.id);
+    if (spoken) {
+      setErr("");
+      return spoken.send(alt);
+    }
+    const message = said.trim();
+    if (!message && !attached) return;
     // What the box does itself is never sent as a message.
     if (commandOf(message)) {
       took(message);
@@ -412,19 +494,40 @@ export default function DevelopComposer({
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
     stored.remove(draftKey(session.id));
-    setText("");
-    setImages([]);
-    setLostImages(0);
-    setCaret(0);
-    setWalk({ index: -1, draft: "" });
-    refocus();
+    // Spoken here and gone with the last words, while another session is shown: its box is not this one's.
+    if (shown.current === session.id) {
+      setText("");
+      setImages([]);
+      setLostImages(0);
+      setCaret(0);
+      setWalk({ index: -1, draft: "" });
+      refocus();
+    }
     if (sendWhen(running, canSteer, alt) === "queue") return onQueue(turn);
     if (follows) return onQueue({ ...turn, behind: true });
     const failed = await sendNow(turn);
     if (!failed) return;
     if (picks.length) setPicks(session.id, picks);
     if (consoleNote) setConsoleNote(session.id, consoleNote);
-    giveBack(text, images, failed);
+    giveBack(said, images, failed);
+  };
+  /** Why the words said are not on their way; they are in the box. */
+  const tell = (x: Trouble) => setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
+  // As it was last drawn for this session, so that the message goes there with what is attached, whichever is shown by then.
+  useEffect(() => {
+    if (loadedFor !== session.id) return;
+    // What was said until now is drawn with the effect; React draws nothing at once from inside one.
+    let attaching = true;
+    dictationAt(session.id)?.attach({ write: (said) => (attaching ? place(said, said.length) : hear(said)), send: (said, alt) => void submit(alt, said), tell });
+    attaching = false;
+  });
+  const press = () => {
+    const spoken = dictationAt(session.id);
+    if (spoken) return spoken.stop();
+    setErr("");
+    const begun = dictate(session.id, text, (onText, onState, onError) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang)));
+    if (composing.current) begun.compose(true);
+    begun.start();
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
@@ -443,6 +546,13 @@ export default function DevelopComposer({
   const history = promptHistory(prompts, sent);
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // The box waits for the last words: Escape keeps them here, and nothing else changes them.
+    if (waits && (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      return dictationAt(session.id)?.keep();
+    }
     if (menu && count > 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -492,16 +602,18 @@ export default function DevelopComposer({
   const permItems = permWords.map(({ value: p, label, hint }) => ({ key: p, label, hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : hint, disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
 
   const canCompact = whyNot(pageState, "compact") === undefined;
-  const empty = !text.trim() && !images.length && !picks.length && !consoleNote;
-  const sayLabel = t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
-  const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
+  const attached = images.length > 0 || picks.length > 0 || !!consoleNote;
+  // While something is being said, there will be words.
+  const empty = !text.trim() && !attached && !voice;
+  const sayLabel = t(waits ? "develop.voiceSends" : running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
+  const listOpen = !waits && menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
   const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
       {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
       <div
         ref={tellBox}
-        className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}`}
+        className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}${waits ? " waits" : ""}`}
         onDragOver={(e) => {
           if ([...e.dataTransfer.items].some((i) => i.kind === "file")) {
             e.preventDefault();
@@ -566,6 +678,8 @@ export default function DevelopComposer({
           autoFocus={plain?.autoFocus}
           value={text}
           disabled={session.missing}
+          readOnly={waits}
+          aria-busy={waits}
           placeholder={plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder")}
           aria-label={plain?.placeholder ?? t("develop.say")}
           aria-autocomplete="list"
@@ -574,10 +688,14 @@ export default function DevelopComposer({
           // The highlighted option of the `/` or `@` list is announced as ↑/↓ move it
           aria-activedescendant={listOpen && count > 0 ? `develop-opt-${session.id}-${active}` : undefined}
           onChange={(e) => {
+            const at = e.target.selectionStart ?? e.target.value.length;
+            dictationAt(session.id)?.edit(e.target.value, at);
             setText(e.target.value);
-            setCaret(e.target.selectionStart ?? e.target.value.length);
+            setCaret(at);
             if (walk.index >= 0) setWalk({ index: -1, draft: "" });
           }}
+          onCompositionStart={() => compose(true)}
+          onCompositionEnd={() => compose(false)}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onBlur={() => setDismissed(`${caret}:${text}`)}
           onFocus={() => setDismissed(null)}
@@ -593,6 +711,12 @@ export default function DevelopComposer({
         <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => (void take([...(e.target.files ?? [])]), (e.target.value = ""))} />
         <div className="orders-composer-bar">
           <div className="orders-composer-tools">
+            {waits && (
+              <span className="develop-voice-wait" role="status">
+                <span>{t("develop.voiceSends")}</span>
+                <button type="button" title={t("develop.voiceKeepHint")} onClick={() => dictationAt(session.id)?.keep()}>{t("develop.voiceKeep")}</button>
+              </span>
+            )}
             <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
               <Glyph name={plain ? "plus" : "attach"} size={16} />
             </button>
@@ -605,7 +729,7 @@ export default function DevelopComposer({
             {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
             {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? savedModel(session.model, t).label) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
-            <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
+            <VoiceButton state={voice?.state ?? "idle"} onPress={press} disabled={session.missing} />
             <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={canCompact ? () => void compact() : undefined} compactNote={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />
             {running && (!plain || empty) && (
               <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
@@ -613,8 +737,8 @@ export default function DevelopComposer({
               </button>
             )}
             {(!running || !plain || !empty) && (
-              <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} disabled={empty || (busy && !follows) || session.missing} onClick={() => void submit(false)}>
-                <Glyph name="send" size={16} weight={1.6} />
+              <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} aria-disabled={waits || undefined} disabled={empty || (busy && !follows) || session.missing} onClick={() => void submit(false)}>
+                {waits ? <Spinner /> : <Glyph name="send" size={16} weight={1.6} />}
               </button>
             )}
           </div>

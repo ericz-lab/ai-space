@@ -385,8 +385,10 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
       const text = (data.content ?? []).filter((b: { type: string }) => b.type === "output_text").map((b: { text: string }) => b.text).join("");
       if (text) addText(messages, text);
     }
+    // The plan has no item of its own: it is the call, or in code mode a line of the script.
+    if (data.type === "custom_tool_call") for (const plan of scriptPlans(String(data.input ?? ""))) addTool(messages, "update_plan", plan);
     const call = codexCall(data);
-    if (call && (!itemTools || call.name === "AskUserQuestion")) {
+    if (call && (!itemTools || call.name === "AskUserQuestion" || call.name === "update_plan")) {
       previousUser = undefined;
       const step = addTool(messages, call.name, call.input);
       if (typeof data.call_id === "string") calls.set(data.call_id, step);
@@ -427,6 +429,23 @@ function codexItemTool(item: any): CodexTool | null {
     return { name: String(item.tool ?? "mcp"), input: item.arguments ?? {}, output: typeof result === "string" ? result : JSON.stringify(result), failed };
   }
   return null;
+}
+
+/** The plans a code mode script sets, where each is written out in the call (`tools.update_plan({plan:[…]})`); one put together by the script is not read. */
+export function scriptPlans(script: string): Record<string, unknown>[] {
+  return [...script.matchAll(/\btools\.update_plan\(\s*(?=\{)/g)].flatMap((m) => {
+    const from = m.index + m[0].length;
+    // The literal ends at the first `}` it reads as a whole with.
+    for (let to = script.indexOf("}", from); to >= 0 && to - from < STEP_MAX; to = script.indexOf("}", to + 1)) {
+      try {
+        const plan: unknown = Bun.JSON5.parse(script.slice(from, to + 1));
+        return plan && typeof plan === "object" ? [{ ...plan }] : [];
+      } catch {
+        /* not its end yet */
+      }
+    }
+    return [];
+  });
 }
 
 /** A raw model call: a function call, a custom tool (`apply_patch`, code mode's `exec`) or a shell call. */

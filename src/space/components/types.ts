@@ -13,6 +13,9 @@ export type ComponentView = {
   updatedAt: number;
 };
 
-/** What a tool prints to show something in the conversation; the shell draws it there. */
-export const SHOW_RE = /\[\[show (widget|component|dashboard|app):([A-Za-z0-9._/@:-]+)\]\]/g;
+/**
+ * A line a tool prints to show something in the conversation; the shell draws it there. The marker is
+ * the whole line: inside a sentence or a quoted string it is only mentioned (a page of docs, source).
+ */
+export const SHOW_RE = /^\s*\[\[show (widget|component|dashboard|app):([A-Za-z0-9._/@:-]+)\]\]\s*$/;
 export const showLine = (kind: "widget" | "component" | "dashboard" | "app", id: string) => `[[show ${kind}:${id}]]`;

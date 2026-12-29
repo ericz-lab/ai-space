@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { array, bodyFields, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
-import { type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
+import { type SessionKey, type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
 import type { ChatImage } from "../chat-images.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
 import { nextOfQueue } from "../develop/develop-composer-rules.ts";
@@ -263,6 +263,9 @@ export async function askAside(c: Reach, settings: TurnSettings, question: strin
   }
 }
 export const closeAside = (key: string) => put(key, { aside: undefined });
+
+/** What the message box of a conversation is known by: a Develop session here has its number, and with it its files and commands. */
+export const boxOf = (v: Pick<ConversationView, "id" | "source" | "machine" | "ref">): SessionKey => (v.source === "develop" && v.ref !== null && !v.machine ? v.ref : v.id);
 
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}, send: Send = sendOnce): Promise<{ run: string | null; conversation: string | null }> {

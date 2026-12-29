@@ -5,13 +5,14 @@ import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type GatewayChoices, gatewayModelGone } from "../../space/runtimes/gateway-models.ts";
 import type { AgentInfo, ModelChoice } from "../api.ts";
-import type { DevStep } from "../develop/develop-turns.ts";
+import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
 import { TranscriptContext, noop } from "../develop/transcript/context.ts";
 import { LangContext } from "../i18n.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
 import { Who } from "./Start.tsx";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
+import TalkSteps from "./TalkSteps.tsx";
 import { modelItems, modelNow, refusal } from "./ModelPill.tsx";
 
 const agents: AgentInfo[] = [{ id: "space/engineer", app: "space", name: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, avatar: "", appIcon: "", runtime: "claude" }];
@@ -117,4 +118,18 @@ test("who answers is a name while there is nobody else to choose, and a menu onc
   expect(who([], { who: { agent: "space/director", machine: null }, info: all[1] })).toContain("<button");
   // A copy stays with who answered.
   expect(who(["agent:space/director"], { fixed: true })).not.toContain("<button");
+});
+
+test("the steps of a turn: open while it runs, then one line that says how far it got", () => {
+  const items = (done: number, of = 3) => Array.from({ length: of }, (_, i) => ({ text: `Step ${i + 1}`, status: i < done ? ("done" as const) : i === done ? ("active" as const) : ("pending" as const) }));
+  const html = (done: number, end: DevTurn["end"], lang?: "zh", of?: number) => render(h(TalkSteps, { items: items(done, of), end }), lang);
+  expect(words(html(1, "running"))).toBe("Step 1 Step 2 Step 3");
+  expect(html(1, "running")).not.toContain("<button");
+  expect(words(html(3, "done"))).toBe("3 steps done");
+  expect(html(3, "done")).toContain('aria-expanded="false"');
+  expect(words(html(1, "done", undefined, 1))).toBe("1 step done");
+  expect(words(html(2, "done"))).toBe("2 of 3 steps done");
+  expect(words(html(1, "interrupted"))).toBe("Stopped with 1 of 3 steps done");
+  expect(words(html(1, "failed"))).toBe("Did not finish: 1 of 3 steps done");
+  expect([html(3, "done", "zh"), html(1, "interrupted", "zh"), html(1, "failed", "zh")].map(words)).toEqual(["3 步已完成", "停下时完成了 1 步，共 3 步", "没有做完：完成了 1 步，共 3 步"]);
 });

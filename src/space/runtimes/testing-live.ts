@@ -44,6 +44,7 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *                        permission mode (with a rule to keep for the session), the to-dos done, a
  *                        rate limit warning and a result line with usage, cost and the context
  *                        window; a message sent meanwhile is heard (`heard: <text>`) and the work goes on
+ *   `tasks` / `tasks:<file>` the same turn, its list written with the Task tools (TaskCreate, TaskUpdate)
  *
  * For a manual look at a Server (docs/develop.md#integration-pass), opt-in through the environment:
  *   FAKE_LIVE_SESSION=unique  each new conversation gets an id of its own (a UUID); Codex's turns too
@@ -162,7 +163,7 @@ async function claude(args: string[]): Promise<void> {
     turn = null;
   };
   /** A developer's turn (`work`), a step at a time; it stops when the turn is interrupted. */
-  const work = async (mine: { waiting: "work" }, file: string) => {
+  const work = async (mine: { waiting: "work" }, file: string, tasks: boolean) => {
     const pace = Number(process.env.FAKE_LIVE_PACE ?? 1200);
     calls = 0;
     began = Date.now();
@@ -181,24 +182,38 @@ async function claude(args: string[]): Promise<void> {
         out({ type: "control_request", request_id: `perm-${id}`, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: id, description: `${tool} ${rule}`, permission_suggestions: [{ type: "addRules", rules: [{ toolName: tool, ruleContent: rule }], behavior: "allow", destination: "session" }] } });
       });
     const n = Date.now().toString(36);
-    const todos = (k: number) => ["Read the project", "Look at the files", `Change ${file}`].map((content, i) => ({ content, activeForm: content, status: i < k ? "completed" : i === k ? "in_progress" : "pending" }));
+    const plan = ["Read the project", "Look at the files", `Change ${file}`];
+    /** The list with `k` of its steps done and the next one begun. */
+    const list = (k: number) => {
+      const id = `todo${k}-${n}`;
+      if (!tasks) {
+        call(id, "TodoWrite", { todos: plan.map((content, i) => ({ content, activeForm: content, status: i < k ? "completed" : i === k ? "in_progress" : "pending" })) });
+        return done(id, "Todos have been modified successfully.");
+      }
+      if (k === 0) for (const [i, subject] of plan.entries()) {
+        call(`${id}-${i}`, "TaskCreate", { subject, description: subject });
+        done(`${id}-${i}`, `Task #${i + 1} created successfully: ${subject}`, { task: { id: String(i + 1), subject, description: subject } });
+      }
+      for (const [taskId, status] of [[k, "completed"], [k + 1, "in_progress"]] as const) {
+        if (!plan[taskId - 1]) continue;
+        call(`${id}-${status}`, "TaskUpdate", { taskId: String(taskId), status });
+        done(`${id}-${status}`, `Updated task #${taskId} status`, { success: true, taskId: String(taskId), updatedFields: ["status"] });
+      }
+    };
     out({ type: "assistant", message: { model: "claude-sonnet-5-5", content: [{ type: "thinking", thinking: "Plan the change, then make it." }], usage: usage() }, session_id: sid });
     if (!(await step())) return;
-    call(`todo-${n}`, "TodoWrite", { todos: todos(0) });
-    done(`todo-${n}`, "Todos have been modified successfully.");
+    list(0);
     if (!(await step())) return;
     const path = join(process.cwd(), file);
     const before = (await Bun.file(path).exists()) ? await Bun.file(path).text() : null;
     call(`read-${n}`, "Read", { file_path: path });
     done(`read-${n}`, before ?? "File does not exist.", before === null ? undefined : { type: "text", file: { numLines: before.split("\n").length, startLine: 1, totalLines: before.split("\n").length } }, before === null);
     if (!(await step())) return;
-    call(`todo2-${n}`, "TodoWrite", { todos: todos(1) });
-    done(`todo2-${n}`, "Todos have been modified successfully.");
+    list(1);
     call(`ls-${n}`, "Bash", { command: "ls", description: "List the files" });
     if (!(await step())) return;
     done(`ls-${n}`, (await Array.fromAsync(new Bun.Glob("*").scan({ cwd: process.cwd(), onlyFiles: false }))).sort().join("\n"));
-    call(`todo3-${n}`, "TodoWrite", { todos: todos(2) });
-    done(`todo3-${n}`, "Todos have been modified successfully.");
+    list(2);
     const stamp = `Changed by the stand-in, turn ${n}.`;
     const lines = (before ?? "").replace(/\n$/, "").split("\n");
     const last = lines.filter((l) => l.trim()).at(-1);
@@ -224,8 +239,7 @@ async function claude(args: string[]): Promise<void> {
       const at = edit ? lines.lastIndexOf(last!) + 1 : 1;
       const patch = edit ? [{ oldStart: at, oldLines: 1, newStart: at, newLines: 2, lines: [` ${last}`, `+${stamp}`] }] : [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [`+${stamp}`] }];
       done(`edit-${n}`, `The file ${path} has been updated.`, { type: edit ? "update" : "create", filePath: path, structuredPatch: patch });
-      call(`todo4-${n}`, "TodoWrite", { todos: todos(3) });
-      done(`todo4-${n}`, "Todos have been modified successfully.");
+      list(3);
       text(`Changed ${file}: added one line. Not verified: nothing was run.`);
     }
     finish();
@@ -378,10 +392,11 @@ async function claude(args: string[]): Promise<void> {
       out({ type: "system", subtype: "compact_boundary", session_id: sid, compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 9000 } });
       out({ type: "user", message: { role: "user", content: "This session is being continued from a previous conversation." }, session_id: sid, isSynthetic: true });
       result();
-    } else if (asks === "work" || asks.startsWith("work:")) {
+    } else if (/^(work|tasks)(:|$)/.test(asks)) {
       const mine = { waiting: "work" as const };
       turn = mine;
-      void work(mine, asks.startsWith("work:") ? asks.slice("work:".length) : "README.md");
+      const [how, ...file] = asks.split(":");
+      void work(mine, file.join(":") || "README.md", how === "tasks");
     } else if (isLong(asks)) {
       const mine = { waiting: "long" as const };
       turn = mine;
