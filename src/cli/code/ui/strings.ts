@@ -15,7 +15,7 @@ const n = (count: number, one: string, many: string) => (count === 1 ? one : man
 const en = {
   /** A label and what it is about. */
   pair: (label: string, text: string) => `${label}: ${text}`,
-  hints: "/help for commands · @ for files · Shift+Tab for permission",
+  hints: (windows: boolean) => `/help for commands · @ for files · ${windows ? "/permission" : "Shift+Tab"} for permission`,
   on: (machine: string) => `on ${machine}`,
   defaultModel: "default model",
   perm: { plan: "Plan", ask: "Ask", edit: "Edit", full: "Full" } satisfies Record<Level, string> as Record<Level, string>,
@@ -105,15 +105,15 @@ const en = {
     exit: "Leave; a running turn goes on in the Space",
   },
   keep: "[what to keep]",
-  keys: [
+  keys: (windows: boolean): [string, string][] => [
     ["Enter", "send; while a turn runs, add to it"],
-    ["Shift+Enter, Alt+Enter, Ctrl+J", "a new line"],
+    [windows ? "Ctrl+J, Alt+Enter" : "Shift+Enter, Alt+Enter, Ctrl+J", "a new line"],
     ["Esc", "stop the running turn"],
-    ["Shift+Tab", "next permission: Ask, Edit, Plan"],
+    ...(windows ? [] : [["Shift+Tab", "next permission: Ask, Edit, Plan"] satisfies [string, string]]),
     ["Ctrl+O", "a tool's full output"],
     ["↑ ↓", "earlier messages"],
     ["Ctrl+C", "clear the draft; twice to leave"],
-  ] as [string, string][],
+  ],
   modelTitle: "Model",
   unavailable: { "signed-out": "not signed in", offline: "offline" },
   current: "in use",
@@ -152,7 +152,7 @@ export type Strings = typeof en;
 
 const zh: Strings = {
   pair: (label, text) => `${label}：${text}`,
-  hints: "/help 看命令 · @ 选文件 · Shift+Tab 换权限",
+  hints: (windows) => `/help 看命令 · @ 选文件 · ${windows ? "/permission" : "Shift+Tab"} 换权限`,
   on: (machine) => `在 ${machine} 上`,
   defaultModel: "默认模型",
   perm: { plan: "只规划", ask: "先问", edit: "可改文件", full: "完全" },
@@ -236,11 +236,11 @@ const zh: Strings = {
     exit: "离开；进行中的这轮会在 Space 里继续",
   },
   keep: "[要保留什么]",
-  keys: [
+  keys: (windows) => [
     ["回车", "发送；进行中则加入这轮"],
-    ["Shift+回车、Alt+回车、Ctrl+J", "换行"],
+    [windows ? "Ctrl+J、Alt+回车" : "Shift+回车、Alt+回车、Ctrl+J", "换行"],
     ["Esc", "停止正在进行的这轮"],
-    ["Shift+Tab", "切换权限：先问、可改文件、只规划"],
+    ...(windows ? [] : [["Shift+Tab", "切换权限：先问、可改文件、只规划"] satisfies [string, string]]),
     ["Ctrl+O", "查看工具的完整输出"],
     ["↑ ↓", "以前发过的消息"],
     ["Ctrl+C", "清空草稿；连按两次离开"],
@@ -278,5 +278,11 @@ const zh: Strings = {
   comeBack: (command) => `接着这个对话：${command}`,
   unsent: "下面这些话可能没有发出：",
 };
+
+/**
+ * Whether the screen names the keys of Windows: a release there comes without the library's native files, and
+ * without them Shift+Tab arrives as Tab and Shift+Enter as Enter.
+ */
+export const onWindows = (): boolean => process.platform === "win32";
 
 export const stringsOf = (lang: "en" | "zh"): Strings => (lang === "zh" ? zh : en);

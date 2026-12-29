@@ -339,12 +339,14 @@ test("a signal and an error nobody caught both give the terminal back", async ()
   raise("SIGTERM");
   expect(await one.left).toEqual({ code: 143 });
   expect([one.terminal.started, one.terminal.cursor, one.session.closed]).toEqual([false, true, true]);
-  const two = await open();
-  const off = process.listenerCount("uncaughtException");
-  raise("uncaughtException", new Error("broken"));
-  await expect(two.left).rejects.toThrow("broken");
-  expect([two.terminal.started, two.terminal.cursor, two.session.closed]).toEqual([false, true, true]);
-  expect(process.listenerCount("uncaughtException")).toBe(off - 1);
+  for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+    const two = await open();
+    const off = process.listenerCount(event);
+    raise(event, new Error("broken"));
+    await expect(two.left).rejects.toThrow("broken");
+    expect([two.terminal.started, two.terminal.cursor, two.session.closed]).toEqual([false, true, true]);
+    expect(process.listenerCount(event)).toBe(off - 1);
+  }
 });
 
 test("a dropped line is said while it lasts, and a new size draws everything again", async () => {

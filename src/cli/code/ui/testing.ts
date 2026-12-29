@@ -171,7 +171,7 @@ export class ScriptedSession implements CodeSession {
 }
 
 /** Handlers of whoever else runs in this process: not ours to call. */
-const EVENTS = ["SIGINT", "SIGTERM", "uncaughtException"] as const;
+const EVENTS = ["SIGINT", "SIGTERM", "uncaughtException", "unhandledRejection"] as const;
 const others = new Set<unknown>(EVENTS.flatMap((event) => process.listeners(event as "SIGINT")));
 /** A signal or an uncaught error, as the open screens hear it. */
 export const raise = (event: (typeof EVENTS)[number], error?: Error): void => {

@@ -223,7 +223,7 @@ Every verb calls a route of the running ai-space; only the ones that must work w
 - `wire.ts` (following a stream over a line that drops; a message sent once)
 - `history.ts` (the transcript as turns), `context.ts` (how full the context is)
 - `print.ts` (`space -p`)
-- `ui/`: `index.ts` (what the command opens; loaded only then), `screen.ts` (the conversation: keys, draft, turns), `transcript.ts` and `steps.ts` (turns as lines), `approval.ts` (approvals and questions) with `keys.ts` (answering told from writing), `plan.ts` (the to-do list), `list.ts` (choices), `commands.ts` (`/help` and the others), `status.ts` (the lines around the editor), `output.ts` (Ctrl+O), `strings.ts` (English and Chinese), `theme.ts` (colours, and control characters taken out), `terminal.ts` (giving the terminal back), `testing.ts` (a terminal that is read)
+- `ui/`: `index.ts` (what the command opens; loaded only then), `screen.ts` (the conversation: keys, draft, turns), `transcript.ts` and `steps.ts` (turns as lines), `approval.ts` (approvals and questions) with `keys.ts` (answering told from writing), `plan.ts` (the to-do list), `list.ts` (choices), `commands.ts` (`/help` and the others), `status.ts` (the lines around the editor), `output.ts` (Ctrl+O), `strings.ts` (English and Chinese), `theme.ts` (colours, and control characters taken out), `main-screen.ts` (what reaches the terminal: input cleaned, lines cut to the width, the scrollback kept), `terminal.ts` (giving the terminal back), `testing.ts` (a terminal that is read)
 - `testing-space.ts` (a Space and a peer for the session's tests), `testing-command.ts` (a scripted Space and screen for the command's)
 
 ### src/cli/setup/

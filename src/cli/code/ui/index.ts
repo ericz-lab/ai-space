@@ -1,6 +1,7 @@
-import { ProcessTerminal, type Terminal, TuiMainScreen } from "@earendil-works/pi-tui";
+import type { Terminal } from "@earendil-works/pi-tui";
 import type { CodeSession } from "../types.ts";
 import { Picker, type Row } from "./list.ts";
+import { MainScreen } from "./main-screen.ts";
 import { CodeScreen, type ScreenOptions, type ScreenResult } from "./screen.ts";
 import { stringsOf } from "./strings.ts";
 import { holdTerminal } from "./terminal.ts";
@@ -21,7 +22,7 @@ export const runCodeScreen = (session: CodeSession, opts: ScreenOptions): Promis
 export function pickOne(items: Row[], opts: { title: string; lang: "en" | "zh"; terminal?: Terminal }): Promise<number | null> {
   return new Promise((resolve, reject) => {
     bindKeys();
-    const tui = new TuiMainScreen(opts.terminal ?? new ProcessTerminal());
+    const tui = new MainScreen(opts.terminal);
     const picker = new Picker(opts.title, items, stringsOf(opts.lang), () => tui.terminal.rows, (index) => {
       tui.removeChild(picker);
       tui.renderNow();

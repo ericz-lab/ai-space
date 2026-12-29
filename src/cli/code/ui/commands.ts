@@ -1,6 +1,6 @@
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import type { Strings } from "./strings.ts";
-import { oneLine } from "./theme.ts";
+import { clean } from "./theme.ts";
 
 /** The commands of the terminal chat, and what the editor completes: their names, their values, files after `@`. */
 
@@ -16,6 +16,12 @@ export function commandOf(text: string): { name: Command; arg: string } | null {
 
 /** The `@` word the cursor is at the end of: `@src/a`, or `@"a name with sp` once a quote opened. */
 const AT = /(?:^|[\s(（【「，。：；、])(@(?:"[^"]*|[^\s"]*))$/;
+
+/** What completes `prefix`; without the ones that cannot be written into the editor as they are, such as a file named with an escape sequence. */
+const offer = (items: AutocompleteItem[], prefix: string): AutocompleteSuggestions | null => {
+  const safe = items.filter(({ value }) => clean(value) === value && !value.includes("\n"));
+  return safe.length ? { items: safe, prefix } : null;
+};
 
 export class Completion implements AutocompleteProvider {
   /** The text the open list answers; the editor's may be newer, since a list comes a moment after its key. */
@@ -40,22 +46,19 @@ export class Completion implements AutocompleteProvider {
     const at = AT.exec(before)?.[1];
     if (at !== undefined) {
       const found = await this.files(at.replace(/^@"?/, "")).catch(() => []);
-      const items = found.map((path) => ({ value: /\s/.test(path) ? `@"${path}"` : `@${path}`, label: oneLine(path) }));
-      return items.length ? { items, prefix: at } : null;
+      return offer(found.map((path) => ({ value: /\s/.test(path) ? `@"${path}"` : `@${path}`, label: path })), at);
     }
     if (cursorLine) return null;
     const name = /^\/([a-z]*)$/.exec(before);
     if (name) {
-      const items: AutocompleteItem[] = this.named(name[1]!).map((c) => ({ value: c, label: `/${c}`, description: `${c === "compact" ? `${this.t.keep} ` : ""}${this.t.cmd[c]}` }));
-      return items.length ? { items, prefix: before } : null;
+      return offer(this.named(name[1]!).map((c) => ({ value: c, label: `/${c}`, description: `${c === "compact" ? `${this.t.keep} ` : ""}${this.t.cmd[c]}` })), before);
     }
     const value = /^\/([a-z]+) (\S*)$/.exec(before);
     const command = COMMANDS.find((c) => c === value?.[1]);
     if (!value || !command) return null;
     const all = this.values(command);
     // A value written out needs no list: Enter then sends it at once.
-    const items = all.includes(value[2]!) ? [] : all.filter((v) => v.startsWith(value[2]!)).map((v) => ({ value: v, label: v }));
-    return items.length ? { items, prefix: value[2]! } : null;
+    return offer(all.includes(value[2]!) ? [] : all.filter((v) => v.startsWith(value[2]!)).map((v) => ({ value: v, label: v })), value[2]!);
   }
 
   applyCompletion(lines: string[], cursorLine: number, cursorCol: number, item: AutocompleteItem, prefix: string) {

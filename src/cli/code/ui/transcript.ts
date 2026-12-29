@@ -4,7 +4,7 @@ import type { ChatStep } from "../../../space/agents/steps.ts";
 import type { CodeTurn, CodeView, Place } from "../types.ts";
 import { planLines, splitPlan } from "./plan.ts";
 import { isRead, personLines, type StepContext, StepLines } from "./steps.ts";
-import type { Strings } from "./strings.ts";
+import { onWindows, type Strings } from "./strings.ts";
 import { bad, bold, clean, dim, hang, oneLine, warn } from "./theme.ts";
 
 /** The conversation above the editor: a short head, then its turns. */
@@ -20,7 +20,7 @@ export const headLines = (view: CodeView, t: Strings, width: number): string[] =
   `${bold("AI Space")} ${dim("·")} ${bold(oneLine(view.place.project))}`,
   dim([dirOf(view.place), view.place.machine && t.on(oneLine(view.place.machine))].filter(Boolean).join(" ")),
   dim(`${oneLine(view.modelLabel) || t.defaultModel} · ${t.perm[view.permission]}`),
-  dim(t.hints),
+  dim(t.hints(onWindows())),
 ].filter(Boolean).flatMap((line) => wrapTextWithAnsi(line, width));
 
 /** Steps in the order they came, a run of finished or running reads as one. */

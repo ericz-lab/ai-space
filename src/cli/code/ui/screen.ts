@@ -1,4 +1,4 @@
-import { type Component, CURSOR_MARKER, Editor, type Focusable, isKeyRelease, isKeyRepeat, matchesKey, ProcessTerminal, type Terminal, TuiMainScreen, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { type Component, CURSOR_MARKER, type Editor, type Focusable, isKeyRelease, isKeyRepeat, matchesKey, type Terminal, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { splitChoices } from "../../../space/agents/choices.ts";
 import { type ChatStep, toolVariant } from "../../../space/agents/steps.ts";
 import type { TodoItem } from "../../../space/agents/todos.ts";
@@ -9,10 +9,11 @@ import { ApprovalPrompt, type Prompt, QuestionPrompt } from "./approval.ts";
 import { type Command, commandOf, COMMANDS, Completion } from "./commands.ts";
 import { PromptKeys } from "./keys.ts";
 import { Picker, type Row } from "./list.ts";
+import { Draft, MainScreen } from "./main-screen.ts";
 import { OutputView } from "./output.ts";
 import { planLines, splitPlan } from "./plan.ts";
 import { footerLines, FRAME_MS, statusLine, waitingLines } from "./status.ts";
-import { type Strings, stringsOf } from "./strings.ts";
+import { onWindows, type Strings, stringsOf } from "./strings.ts";
 import { dirsOf } from "./steps.ts";
 import { holdTerminal } from "./terminal.ts";
 import { accent, bad, bindKeys, bold, clean, dim, editorTheme, errorText, hang, oneLine } from "./theme.ts";
@@ -44,7 +45,7 @@ type Panel = Component & Focusable & { handleInput(data: string): void };
 /** One conversation on the screen. Everything it shows comes from `session.view()` or from what the person does here. */
 export class CodeScreen {
   private readonly t: Strings;
-  private readonly tui: TuiMainScreen;
+  private readonly tui: MainScreen;
   private readonly editor: Editor;
   private readonly completion: Completion;
   private readonly transcript: Transcript;
@@ -82,9 +83,9 @@ export class CodeScreen {
     this.t = stringsOf(opts.lang);
     this.view = session.view();
     bindKeys();
-    this.tui = new TuiMainScreen(opts.terminal ?? new ProcessTerminal());
+    this.tui = new MainScreen(opts.terminal);
     this.transcript = new Transcript(this.view, { t: this.t, lang: opts.lang, dirs: dirsOf(this.view.place) });
-    this.editor = new Editor(this.tui, editorTheme);
+    this.editor = new Draft(this.tui, editorTheme);
     this.completion = new Completion(this.t, (c) => c !== "resume" || !!opts.space, (c) => this.valuesOf(c), (query) => session.files(query));
     this.editor.setAutocompleteProvider(this.completion);
     this.keys = new PromptKeys(this.editor, () => {
@@ -100,7 +101,7 @@ export class CodeScreen {
       this.tui.requestRender();
       return { consume: true };
     });
-    if (opts.notice) this.note = { text: opts.notice, error: false };
+    if (opts.notice) this.note = { text: clean(opts.notice), error: false };
   }
 
   start(): void {
@@ -347,7 +348,7 @@ export class CodeScreen {
         return this.say([
           ...COMMANDS.filter((c) => c !== "resume" || this.opts.space).map((c) => `${accent(`/${c}`)}  ${t.cmd[c]}`),
           "",
-          ...t.keys.map(([key, does]) => `${accent(key)}  ${does}`),
+          ...t.keys(onWindows()).map(([key, does]) => `${accent(key)}  ${does}`),
         ].join("\n"));
       case "model":
         return this.pickModel(arg);
