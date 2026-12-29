@@ -374,8 +374,9 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           settings={settings}
           agent={info}
           running={false}
-          placeholder={waiting ? "" : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
-          rows={2}
+          // On its way, the box is the conversation's already: as high, with the same things in it.
+          placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
+          rows={going ? 1 : 2}
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
@@ -386,7 +387,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
