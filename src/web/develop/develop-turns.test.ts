@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive } from "./transcript/testing-streams.ts";
 import {
   LiveTurn, buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
-  resultCount, shortPath, todoItems, todoProgress, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type ToolStep,
+  resultCount, shortPath, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type ToolStep,
 } from "./develop-turns.ts";
+import { todoItems, todoProgress } from "../../space/agents/todos.ts";
 
 const live = (events: unknown[], ended?: "done" | "interrupted" | "failed") => buildLiveTurn("Push the release", 1000, events.map((ev, i) => ({ ev, at: 1000 + i * 1000 })), ended);
 const tool = (steps: DevStep[], id: string) => steps.find((s): s is ToolStep => s.kind === "tool" && s.id === id)!;

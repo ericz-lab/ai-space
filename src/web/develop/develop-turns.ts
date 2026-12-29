@@ -15,6 +15,7 @@ import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
+import { isTodoTool, type TodoItem, todoItems } from "../../space/agents/todos.ts";
 import { taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values
@@ -659,7 +660,7 @@ export type ToolKind = "edit" | "write" | "bash" | "read" | "search" | "web" | "
 /** Which renderer draws a call, by its name (Claude Code's and Codex's names, and MCP's). */
 export function toolKind(name: string): ToolKind {
   if (/^mcp__/.test(name)) return "mcp";
-  if (/^(todowrite|todo_write|update_plan)$/i.test(name)) return "todo";
+  if (isTodoTool(name)) return "todo";
   if (/^(askuserquestion|request_user_input)$/i.test(name)) return "question";
   const v = toolVariant(name);
   if (v === "edit" || v === "write" || v === "bash" || v === "read" || v === "search" || v === "web" || v === "task") return v;
@@ -931,21 +932,6 @@ export function foldTurn(turn: Pick<DevTurn, "steps" | "end">, tail = LIVE_TAIL)
 
 // ------------------------------------------------------------------ to-do lists
 
-export type TodoItem = { text: string; status: "pending" | "active" | "done" };
-
-/** A TodoWrite's or a Codex plan's items; null for any other call. */
-export function todoItems(step: Pick<ToolStep, "name" | "input">): TodoItem[] | null {
-  if (toolKind(step.name) !== "todo") return null;
-  const raw = list(step.input.todos).length ? list(step.input.todos) : list(step.input.plan);
-  return raw.map(rec).filter((t): t is Rec => !!t).map((t) => {
-    const status = str(t.status) ?? "";
-    const done = status === "completed";
-    const active = status === "in_progress" || status === "inProgress";
-    const text = (active && str(t.activeForm)) || str(t.content) || str(t.step) || "";
-    return { text, status: done ? "done" : active ? "active" : "pending" };
-  });
-}
-
 /** The session's newest to-do list (the last update wins), from the newest turn back. */
 export function latestTodos(turns: DevTurn[]): TodoItem[] | null {
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -958,11 +944,6 @@ export function latestTodos(turns: DevTurn[]): TodoItem[] | null {
     }
   }
   return null;
-}
-
-/** What the pinned bar shows: done of all, and the item being worked on (else the next one). */
-export function todoProgress(items: TodoItem[]): { done: number; total: number; current: TodoItem | null } {
-  return { done: items.filter((t) => t.status === "done").length, total: items.length, current: items.find((t) => t.status === "active") ?? items.find((t) => t.status === "pending") ?? null };
 }
 
 // ------------------------------------------------------------------ waiting, changes
