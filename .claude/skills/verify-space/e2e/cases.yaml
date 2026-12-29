@@ -607,6 +607,32 @@ cases:
       - text: "echo: only once"
       - js: "new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.msg.user')].filter((e) => e.textContent.includes('only once')).length === 1 && document.querySelector('.tk-col').textContent.split('echo: only once').length === 2), 1500))"
 
+  - id: shell-first-send-still
+    title: From the press on, the first message's box keeps its height, and nothing is loaded above the message
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "hold still" }
+      - js: "(() => { window.heights = new Set(); window.loaders = 0; const look = () => { if (!document.querySelector('.tk-start:not(.going)')) { const box = document.querySelector('main .orders-composer'); if (box) window.heights.add(Math.round(box.getBoundingClientRect().height)); if (document.querySelector('main .loading')) window.loaders++; } requestAnimationFrame(look); }; look(); return true; })()"
+      - press: Enter
+      - text: "echo: hold still"
+      - js: "new Promise((r) => setTimeout(() => r(window.heights.size === 1 && window.loaders === 0), 1000))"
+
+  - id: shell-picture-again
+    title: A picture in an answer that did not come is asked for again
+    tags: [shell, phone, chat]
+    allow: ["GET \\S+/image\\?path=%2Fno%2Fsuch%2Fmap\\.png(&again=\\d)? 404", "Failed to load resource.*404"]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "![a map](/no/such/map.png)" }
+      - press: Enter
+      - text: "echo:"
+      - js: "[...document.querySelectorAll('.tk-answer .md-img img')].some((i) => i.src.endsWith('again=1'))"
+
   - id: shell-refused-send
     title: A message the server refuses comes back into the box, at the start and in a conversation
     tags: [shell, phone, chat]

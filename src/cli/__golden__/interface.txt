@@ -62,7 +62,7 @@ stdout:
   hide        nothing
   open        start
   title       the shell's own question
-  shortcuts   app,dashboard,project
+  shortcuts   none
 
   Nothing is pinned.
 

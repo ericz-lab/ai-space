@@ -247,13 +247,15 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const at = startOfRun(own.turns, run.message, past ?? 0);
     return { at, sure: past !== null || at < own.turns.length };
   }, [goes, own, history, run.startedAt, run.message, runId]);
-  if (cut) begins.current = { run: runId, at: history ? (cut.sure ? cut.at : undefined) : sid ? undefined : 0, first: own.turns[0]?.id };
+  // Begun on this page: before its first turn there is nothing, whether its transcript is read by now or not.
+  const first = !sid || (!!k.whole && !k.ended.length);
+  if (cut) begins.current = { run: runId, at: history ? (cut.sure ? cut.at : undefined) : first ? 0 : undefined, first: own.turns[0]?.id };
   const before = useMemo(() => {
     // Known here before its transcript is: what was seen of it.
-    if (!history && sid && !error) return k.ended.length ? k.ended : null;
+    if (!history && !error && !first) return k.ended.length ? k.ended : null;
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
     return withEnded(turns, seenIn(turns, own.ended)).map((x) => withJobs(x, jobs));
-  }, [history, own, cut, k.ended, sid, error, jobs]);
+  }, [history, own, cut, k.ended, first, error, jobs]);
   return { history: before, messages: history && !history.part.lines ? history.part.items : [], from: history?.part.from ?? 0, older, live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.part.kept, error: history ? "" : error, failure, report };
 }
 

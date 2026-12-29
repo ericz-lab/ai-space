@@ -126,6 +126,36 @@ const EVENTS_PAGE = 200;
 const STALE_PERIODS = 2;
 /** Failed refreshes in a row before a bus call to the peer is refused without trying. */
 const KNOWN_DOWN_FAILURES = 2;
+
+/** Aborts `signal` once something waited for took longer than `ms`; the time nobody waits does not count. */
+class Silence {
+  private readonly ctrl = new AbortController();
+  readonly signal = this.ctrl.signal;
+  constructor(private readonly ms: number) {}
+
+  async during<T>(wait: Promise<T>): Promise<T> {
+    const timer = setTimeout(() => this.ctrl.abort(new DOMException("The operation timed out.", "TimeoutError")), this.ms);
+    try {
+      return await wait;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** `body`, each piece of it waited for so. */
+  over(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+    const reader = body.getReader();
+    return new ReadableStream<Uint8Array>({
+      pull: async (c) => {
+        const { done, value } = await this.during(reader.read());
+        if (done) c.close();
+        else c.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    });
+  }
+}
+
 /**
  * What the hub asks a peer for. Its `/api/peer/...` routes answer JSON anyway; the header is for Cloudflare in front of a
  * tunnel, which shapes its own 530 by `Accept`: JSON with the code for this one, an HTML page for Bun's default `*\/*`.
@@ -287,20 +317,23 @@ export class PeerClient {
    * Forward a browser request to the peer's `/api/peer/...` path and stream the
    * answer back. Bodies are small JSON, so they are read whole; the response
    * body (a file, a page, an SSE stream) is passed through as it arrives.
+   * `timeoutMs` is how long the peer may keep silent: before its answer, and between two pieces of it. A large
+   * answer on a slow link takes as long as it takes. `keepsCache`: the browser may keep it as long as the peer says.
    */
-  async forward(req: Request, path: string, opts: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<Response> {
+  async forward(req: Request, path: string, opts: { timeoutMs?: number; headers?: Record<string, string>; keepsCache?: boolean } = {}): Promise<Response> {
     const headers = { ...this.authHeaders(), ...(opts.headers ?? {}) };
     const ct = req.headers.get("content-type");
     if (ct) headers["content-type"] = ct;
-    const init: RequestInit = { method: req.method, headers, signal: opts.timeoutMs ? AbortSignal.any([req.signal, AbortSignal.timeout(opts.timeoutMs)]) : req.signal };
+    const quiet = opts.timeoutMs ? new Silence(opts.timeoutMs) : null;
+    const init: RequestInit = { method: req.method, headers, signal: quiet ? AbortSignal.any([req.signal, quiet.signal]) : req.signal };
     // Bytes, not text: a forwarded call may carry a recording or an image, and decoding one as UTF-8 destroys it.
     if (req.method !== "GET" && req.method !== "HEAD") init.body = await req.arrayBuffer();
-    const up = await this.send(path, init);
+    const up = await (quiet ? quiet.during(this.send(path, init)) : this.send(path, init));
     // A chat turn's run id rides along, so the browser can reattach to it or stop it on the peer; so does its conversation, as this hub names it.
     const runId = up.headers.get("x-run-id");
     const conversation = up.headers.get("x-conversation-id");
     if (runId && req.method === "POST") this.opts.onTurn?.(this.name);
-    return new Response(up.body, { status: up.status, headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": "no-store", ...(runId ? { "x-run-id": runId } : {}), ...(conversation ? { "x-conversation-id": `${this.name}/${conversation}` } : {}) } });
+    return new Response(quiet && up.body ? quiet.over(up.body) : up.body, { status: up.status, headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": (opts.keepsCache && up.ok && up.headers.get("cache-control")) || "no-store", ...(runId ? { "x-run-id": runId } : {}), ...(conversation ? { "x-conversation-id": `${this.name}/${conversation}` } : {}) } });
   }
 
   /** A request of this space's own to the peer's `/api/peer/...` path (forwarded model calls); JSON unless the caller asks for something else (a stream). */

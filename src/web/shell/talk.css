@@ -227,7 +227,17 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* The start has no head, only its place above the line. */
 .tk-start-top { position: sticky; z-index: 1; top: 0; flex: none; width: 100%; height: var(--sh-top); background: var(--bg); }
 .phone .tk-start-top { display: none; }
+/* A drag gives a little and springs back, as everywhere on a phone: WebKit does so only where there is something to scroll. */
+.phone .tk-start:not(.going)::before { content: ""; position: absolute; top: 0; width: 1px; height: calc(100% + 1px); pointer-events: none; }
 .tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
+/* Written in over a phone's keyboard (over-keyboard.ts), the box stands right on it, as a conversation's does; the question has the room that is left, and what may be begun with waits. */
+.phone .tk-start.writing:not(.going) {
+  > .tk-start-col { flex: 1 0 auto; display: flex; flex-direction: column; margin: 0; padding: 8px 0 0; }
+  > .tk-start-col > h1 { margin: auto 0; }
+  > .tk-start-col > .tk-compose { order: 1; }
+  > .tk-start-col > .tk-place { margin-block: 0 4px; }
+  > .tk-start-col > :is(.tk-try, .tk-begin, .if-parts) { display: none; }
+}
 /* The first message on its way: the box is where the conversation will have it. */
 .tk-start.going { align-items: stretch; overflow: hidden; }
 .tk-start.going > .tk-start-top, .tk-start.going > .tk-start-col > :not(.tk-compose) { display: none; }

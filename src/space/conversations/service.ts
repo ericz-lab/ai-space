@@ -38,6 +38,8 @@ export type ConversationsOptions = {
   open?: OpenConversations;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
+  /** Whether something a session delegated waits for the person. */
+  delegateWaits?: (session: string) => boolean;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
   askTitle?: (prompt: string) => Promise<string | undefined>;
   now?: () => number;
@@ -201,7 +203,7 @@ export class ConversationService {
     const untitled = store.untitledSessions();
     const out = [
       ...chats.map((r) => chatView(r, running.has(r.runId ?? ""), waiting.has(r.runId ?? ""))),
-      ...topics.map((t) => topicView(t, byRef.get(`topic:${t.id}`)!, t.kind === "group" ? (orders.groups.members(t.id).find((m) => m.role === t.groupLead)?.agent ?? DIRECTOR_AGENT) : undefined)),
+      ...topics.map((t) => topicView(t, byRef.get(`topic:${t.id}`)!, t.kind === "group" ? (orders.groups.members(t.id).find((m) => m.role === t.groupLead)?.agent ?? DIRECTOR_AGENT) : undefined, this.blocked(t, running))),
       ...sessions.map((s) => developView(s, byRef.get(`develop:${s.id}`)!, running.has(s.runId ?? ""), waiting.has(s.runId ?? ""), untitled.has(s.id))),
     ];
     this.link(out);
@@ -382,6 +384,19 @@ export class ConversationService {
     if (row && row.sid !== sid) this.setSid(row, sid);
   }
 
+  /** Whether work of a topic stands still until the person answers: its lead's turn, or a delegate's. A group's turns are its members', and its state says it. */
+  private blocked(t: Topic, running: ReadonlySet<string>): boolean {
+    return t.kind === "group" || running.has(t.runId ?? "") || (!!t.sessionId && !!this.opts.delegateWaits?.(t.sessionId));
+  }
+
+  /** A topic began to wait for the person with no turn of its own that ended just now: news, as an end is. */
+  topicWaits(id: number): void {
+    this.store.adoptRefs();
+    const row = this.store.byRef("topic", id);
+    if (row && !row.unread) this.store.patch(row.id, { unread: true });
+    this.nudge();
+  }
+
   private setSid(row: ConversationRow, sid: string): void {
     // A runtime that answers a new conversation on a session known already: one record, the older.
     const known = this.store.bySid(row.agent, sid);
@@ -479,10 +494,14 @@ function chatView(r: ConversationRow, running: boolean, waiting: boolean): Conve
   return { ...common(r), agent: r.agent, sid: r.sid, app: appOf(r.agent), title: r.title, ...(r.titled ? {} : { derived: true as const }), state, runId: r.runId, unread: r.unread, pinned: r.pinned, archived: r.archived, lastActiveAt: r.lastActiveAt };
 }
 
-/** A topic as Orders keeps it; `done` until the person read it, as everywhere. */
-function topicView(t: Topic, r: ConversationRow, groupAgent: string | undefined): ConversationView {
+/**
+ * A topic as Orders keeps it; `done` until the person read it, as everywhere. So is a question its lead ended
+ * a turn with, where nothing is `blocked` on the answer: asked weeks ago and read, it would else wait here for ever.
+ */
+function topicView(t: Topic, r: ConversationRow, groupAgent: string | undefined, blocked: boolean): ConversationView {
   const agent = groupAgent ?? t.agent ?? DIRECTOR_AGENT;
-  const state: ConversationState = t.state === "done" && !r.unread ? "idle" : t.state;
+  const over = t.state === "done" || (t.state === "needs-you" && !blocked);
+  const state: ConversationState = over && !r.unread ? "idle" : t.state;
   return { ...common(r), agent, sid: t.sessionId, app: appOf(agent), title: t.title, state, runId: t.runId, unread: r.unread, pinned: r.pinned, archived: t.archived, lastActiveAt: t.lastActiveAt, ...(groupAgent ? { group: true as const } : {}) };
 }
 

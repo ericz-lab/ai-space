@@ -118,9 +118,9 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     return c;
   };
 
-  /** Forward to the same path on the peer with `/api/peers/<peer>` replaced by `/api/peer`. */
+  /** Forward to the same path on the peer with `/api/peers/<peer>` replaced by `/api/peer`. With `timeoutMs`, how long it may keep silent, the answer has an end of its own; without, it is a stream. */
   const proxy =
-    (timeoutMs?: number): PeerHandler =>
+    (timeoutMs?: number, keepsCache = false): PeerHandler =>
     async (req) => {
       if (escaped(req)) return error(404, "not found");
       let client;
@@ -132,7 +132,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       const u = new URL(req.url);
       const path = u.pathname.replace(/^\/api\/peers\/[^/]+/, "/api/peer") + u.search;
       try {
-        return relayed(await client.forward(req, path, timeoutMs ? { timeoutMs } : {}));
+        return timeoutMs ? whole(await client.forward(req, path, { timeoutMs, keepsCache })) : relayed(await client.forward(req, path));
       } catch (e) {
         return error(502, `peer ${client.name} unreachable: ${String((e as Error).message ?? e).slice(0, 200)}`);
       }
@@ -364,7 +364,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     "/api/peers/:peer/permissions/resolve": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: inParts(agentProxy(FORWARD_TIMEOUT_MS)) },
-    "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS, proxy(FORWARD_TIMEOUT_MS, true)) },
     // An app on this hub reading a peer app's API; the peer bounds the call with its own timeout.
     // A legacy peer of that name wins; otherwise a connection whose Space has that label and shares the app.
     "/api/peers/:peer/apps/:app/proxy/*": {
@@ -421,12 +421,14 @@ function escaped(req: Request & { params: Record<string, string> }, under = ""):
   }
 }
 
+/** An answer with an end of its own: one the link cuts short breaks off here too, so that no reader takes the part for the whole (half a photo). Events only go on until they stop. */
+const whole = (res: Response): Response => (res.headers.get("content-type")?.startsWith("text/event-stream") ? relayed(res) : res);
+
 /**
- * A peer's answer as this route's own: a body the peer, the link or the channel cuts short (a revoked scope,
- * a dropped connection, a stopped run) ends the response here. Bun.serve ends it the same way when its body
- * stream errors, but prints the error as if it were uncaught; the browser sees no difference, the log a
- * stack trace for every revocation. The response then looks complete, which suits a stream (events, a
- * chat turn) but not a file: pictures go through `picture`, which reads the whole body first.
+ * A stream of a peer's as this route's own: a body the peer, the link or the channel cuts short (a revoked scope,
+ * a dropped connection, a stopped run) ends the response here. An error in it would end the connection and print
+ * a stack trace for every revocation. The response then looks complete, which suits a stream (events, a chat
+ * turn), whose reader asks again from where it is, but not a file: `whole`, and `picture`, which reads the body first.
  */
 function relayed(res: Response): Response {
   if (!res.body) return res;

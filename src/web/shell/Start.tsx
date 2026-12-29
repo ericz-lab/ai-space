@@ -21,6 +21,7 @@ import { StartSession } from "./start-session.ts";
 import { type Began, rowOf, startKey } from "./kept.ts";
 import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
+import { useOverKeyboard } from "./over-keyboard.ts";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -206,7 +207,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const begins = (row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, r: { run: string | null; conversation: string | null }, turn: Turn): string => {
     const id = r.conversation ?? `${STAND_IN}${r.run}`;
     const now = Date.now();
-    setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
+    setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now }, !forkOf);
     if (r.run) {
       started(id, r.run, null);
       setSaying(id, turn);
@@ -329,12 +330,15 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     return () => clearTimeout(timer);
   }, []);
   const under = underBox(begun === false && !ready.now && !late ? null : begun, !forkOf && !project && who.agent === ASSISTANT && !cardOpen(lack, later, anyway), shortcuts);
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => tellNarrow(page.current), []);
+  const writing = useOverKeyboard(page);
   const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}`} ref={tellNarrow}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}${going ? " going" : ""}${writing ? " writing" : ""}`} ref={page}>
       {going && (
         <div className="tk-scrollwrap">
           <div className="tk-scroll">
@@ -374,8 +378,9 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           settings={settings}
           agent={info}
           running={false}
-          placeholder={waiting ? "" : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
-          rows={2}
+          // On its way, the box is the conversation's already: as high, with the same things in it.
+          placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
+          rows={going ? 1 : 2}
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
@@ -386,7 +391,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
+          before={going ? undefined : <Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
@@ -398,7 +403,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             ))}
           </ul>
         )}
-        {!app && under === "shortcuts" && shortcuts.length > 0 && (
+        {!app && under === "shortcuts" && (
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
               // A person's own puts its words into the box, for them to go on with; it sends nothing.

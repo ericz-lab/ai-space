@@ -47,7 +47,7 @@ describe("space interface", () => {
     });
     expect(await sent(["set", "--theme", "default", "--light", "default", "--radius", "default", "--hide", "none", "--title", "default", "--shortcuts", "default"])).toEqual({
       look: { theme: null, light: null, radius: null },
-      layout: { hide: [], title: null, shortcuts: ["app", "dashboard", "project"] },
+      layout: { hide: [], title: null, shortcuts: [] },
       base: 4,
     });
   });

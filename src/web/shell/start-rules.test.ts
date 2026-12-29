@@ -38,26 +38,23 @@ test("the list offers the assistant, the chosen one, and who is in the sidebar o
 });
 
 describe("under the box", () => {
-  const own = ["app", "dashboard", "project"] as const;
-  test("examples until the first conversation; nothing while that is not known", () => {
-    expect(underBox(false, true, [...own])).toBe("examples");
-    expect(underBox(null, true, [...own])).toBeNull();
-    expect(underBox(true, true, [...own])).toBe("shortcuts");
+  const own = { label: "Mail", text: "Write a mail" };
+  test("examples until the first conversation, then nothing, as while that is not known", () => {
+    expect([false, null, true].map((begun) => underBox(begun, true, []))).toEqual(["examples", null, null]);
   });
-  test("not with a project, another agent or something missing, and never in place of a line the person chose", () => {
-    expect(underBox(false, false, [...own])).toBe("shortcuts");
-    expect(underBox(null, false, [...own])).toBe("shortcuts");
-    for (const line of [[], ["app"], ["project", "dashboard", "app"], [...own, { label: "Mail", text: "Write a mail" }]] as Parameters<typeof underBox>[2][]) expect(underBox(false, true, line)).toBe("shortcuts");
+  test("no examples with a project, another agent or something missing, and none in place of what the person put there", () => {
+    expect([false, null, true].map((begun) => underBox(begun, false, []))).toEqual([null, null, null]);
+    for (const line of [["app"], [own]] as Parameters<typeof underBox>[2][]) for (const begun of [false, null, true]) expect(underBox(begun, true, line)).toBe("shortcuts");
   });
   test("only an open card about something missing keeps them away", () => {
-    const line = (r: Parameters<typeof lackOf>[0], later = "", anyway = "") => underBox(false, !cardOpen(lackOf(r), later, anyway), [...own]);
+    const line = (r: Parameters<typeof lackOf>[0], later = "", anyway = "") => underBox(false, !cardOpen(lackOf(r), later, anyway), []);
     const out = { machine: "", state: "signed-out", canSend: false } as const;
-    expect(line(out)).toBe("shortcuts");
+    expect(line(out)).toBeNull();
     // Put away, or the person has messages sent all the same.
     expect(line(out, ":signed-out")).toBe("examples");
     expect(line(out, "", ":signed-out")).toBe("examples");
     // That was said of something else.
-    expect(line(out, ":none", "peer:signed-out")).toBe("shortcuts");
+    expect(line(out, ":none", "peer:signed-out")).toBeNull();
     // A CLI whose sign-in is not known holds nothing.
     expect(line({ machine: "", state: "unknown", canSend: true })).toBe("examples");
   });
