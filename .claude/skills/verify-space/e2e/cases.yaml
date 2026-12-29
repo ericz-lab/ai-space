@@ -408,7 +408,7 @@ cases:
             26. History line
       - press: Enter
       - text: "echo: Reading position"
-      - see: .tk-after .develop-copy
+      - js: "!document.querySelector('.tk-foot .orders-stop')"
       - reload: true
       - see: .tk-answer strong
       - js: |-

@@ -106,14 +106,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-steps { margin-top: 8px; padding-left: 12px; border-left: 1px solid var(--hairline); font-size: 13px; }
 .tk-show { min-width: 0; }
 .tk-show:empty { display: none; }
-/* In the space between two turns, which it must not widen: 4px under the words, and its height given back. */
-.tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
-.tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
-/* A finger: the newest answer's show, the others' come with a tap on the turn. Never quite 0: iOS takes a tap that shows what was hidden for a look, and does not press the button under it. */
-@media (hover: none) { .tk-turn:not(.last, :hover, :focus-within) .tk-after { opacity: 0.01; } .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0.01; } }
-.tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
-.tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tk .tk-after .develop-copy:hover { color: var(--text); }
+/* A finger: never quite 0, as iOS takes a tap that shows what was hidden for a look, and does not press the button under it. */
+@media (hover: none) { .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0.01; } }
 .tk .tk-changes { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; height: var(--ctl-s); padding: 0 8px; margin-left: -8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .tk .tk-changes:hover { background: var(--fill-hover); color: var(--text); }
 .tk-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--tone-negative); overflow-wrap: anywhere; }
@@ -339,5 +333,5 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk .tk-menu-find input { height: 44px; font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tk-workline > svg, .tk-after, .tk-turn, .tk-say { transition: none; }
+  .tk-workline > svg, .tk-turn, .tk-say { transition: none; }
 }
