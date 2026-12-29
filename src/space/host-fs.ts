@@ -27,8 +27,13 @@ export async function renameToAbsent(from: string, to: string, mode = 0o700): Pr
   }
 }
 
-/** How long a replace waits on Windows for another handle on either file to close. */
+/** How long a rename waits on Windows for another handle on what it moves or replaces to close. */
 const REPLACE_WAIT_MS = 2000;
+
+/** Whether Windows refused because something else has the file, or a file in the directory, open. */
+function inUse(e: unknown): boolean {
+  return ["EPERM", "EACCES", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "");
+}
 
 /**
  * Renames the file `from` over the file `to`, replacing it. POSIX does this whatever else has the
@@ -48,9 +53,31 @@ export function replaceFileSync(
     try {
       return rename(from, to);
     } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if ((code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") || Date.now() >= until) throw e;
+      if (!inUse(e) || Date.now() >= until) throw e;
       Bun.sleepSync(pause);
+    }
+  }
+}
+
+/**
+ * Moves a directory whose files may still be open for a moment. Windows refuses to rename a
+ * directory while anything inside it is open: a program that has just been stopped, or a scanner
+ * looking at files just written. There the rename is tried again as `replaceFileSync` does.
+ */
+export async function renameDirectory(
+  from: string,
+  to: string,
+  o: { waitMs?: number; platform?: string; rename?: (from: string, to: string) => Promise<void> } = {},
+): Promise<void> {
+  const move = o.rename ?? rename;
+  if ((o.platform ?? process.platform) !== "win32") return move(from, to);
+  const until = Date.now() + (o.waitMs ?? REPLACE_WAIT_MS);
+  for (let pause = 5; ; pause = Math.min(pause * 2, 100)) {
+    try {
+      return await move(from, to);
+    } catch (e) {
+      if (!inUse(e) || Date.now() >= until) throw e;
+      await Bun.sleep(pause);
     }
   }
 }

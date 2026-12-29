@@ -46,6 +46,21 @@ export function quiet(r: unknown): void {
   if (r instanceof Promise) r.catch(() => {});
 }
 
+/**
+ * Write a started process its whole input and close it. A process that is gone, or answers without
+ * reading, makes the write fail at once or later (EPIPE); neither says it did not start: what it
+ * printed and its exit code tell.
+ */
+export function sendInput(stdin: Pick<Bun.FileSink, "write" | "end">, input: string): void {
+  for (const step of [() => stdin.write(input), () => stdin.end()]) {
+    try {
+      quiet(step());
+    } catch {
+      /* the process is gone */
+    }
+  }
+}
+
 /** Throws only when the process cannot be started (no such binary). */
 export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Promise<SpawnResult> {
   // Through setsid a missing binary would only show as setsid's own failure, so look first.

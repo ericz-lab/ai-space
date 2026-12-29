@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../testing.ts";
-import { spawnCollect } from "./process.ts";
+import { sendInput, spawnCollect } from "./process.ts";
 
 const posixOnly = test.skipIf(WINDOWS);
 
@@ -62,4 +62,16 @@ posixOnly("a timeout still returns the output that came before it", async () => 
 posixOnly("output larger than a pipe's buffer arrives whole", async () => {
   const r = await spawnCollect(["sh", "-c", "head -c 5000000 /dev/zero | tr '\\0' x"]);
   expect(r.stdout.length).toBe(5_000_000);
+});
+
+test("input to a process that is gone is dropped, whether the write fails at once or later", async () => {
+  const gone = () => {
+    throw Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" });
+  };
+  expect(() => sendInput({ write: gone, end: gone }, "hi")).not.toThrow();
+  let ended = 0;
+  sendInput({ write: () => Promise.reject(new Error("EPIPE")) as never, end: () => ++ended }, "hi");
+  await Bun.sleep(0); // an unhandled rejection would fail the test here
+  sendInput({ write: gone, end: () => ++ended }, "hi");
+  expect(ended).toBe(2);
 });

@@ -1066,6 +1066,8 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
       expect(v.controls.filter((c) => c.type === "stats").every((c) => c.targetKbps === 2000)).toBe(true);
       v.send({ type: "visible", visible: true });
       await v.until(() => logLines(logFile).some((l) => l.type === "fps" && l.fps === 30) || undefined, "fps 30");
+      // The next line of the helper's log, which it may not have written yet.
+      await v.until(() => logLines(logFile).some((l) => l.type === "keyframe") || undefined, "a keyframe");
       const after = logLines(logFile);
       expect(after.findIndex((l) => l.type === "keyframe")).toBeGreaterThan(after.findIndex((l) => l.type === "fps" && l.fps === 30));
       v.ws.close();

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
-import { lstat, mkdir, rename } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { syncDirectory } from "../host-fs.ts";
+import { renameDirectory, syncDirectory } from "../host-fs.ts";
 import { workspacePaths } from "../workspace.ts";
 import { appId, uuidV4 } from "./contract.ts";
 import { PackageInstaller, type InstallOptions } from "./install.ts";
@@ -138,9 +138,9 @@ export class PackageLifecycle {
       await this.installer.readInstalled(old);
       if (change.newId && source) await this.installer.readInstalled(this.store.get(change.newId)!, source);
       const destination = join(this.installer.ws.apps, change.app);
-      await rename(destination, join(this.root(change.id), "previous"));
+      await renameDirectory(destination, join(this.root(change.id), "previous"));
       await syncDirectory(this.installer.ws.apps); await syncDirectory(this.root(change.id));
-      if (source) { await rename(source, destination); await syncDirectory(this.installer.ws.apps); }
+      if (source) { await renameDirectory(source, destination); await syncDirectory(this.installer.ws.apps); }
       await this.hooks.remove(change.app);
       this.store.switchInstalled(change.app, change.newId ?? undefined);
       if (change.newId) { await this.hooks.activate(change.app); await this.hooks.verify?.(change.app); }
@@ -164,9 +164,9 @@ export class PackageLifecycle {
       if (await exists(destination)) {
         if (!change.newId) throw new Error("unexpected app directory during uninstall recovery; manual inspection required");
         await this.installer.readInstalled(this.store.get(change.newId)!, destination);
-        await rename(destination, join(this.root(change.id), "rejected"));
+        await renameDirectory(destination, join(this.root(change.id), "rejected"));
       }
-      await rename(previous, destination);
+      await renameDirectory(previous, destination);
       await syncDirectory(this.installer.ws.apps); await syncDirectory(this.root(change.id));
     } else await this.installer.readInstalled(old, destination);
     this.store.switchInstalled(change.app, old.id);
