@@ -3001,7 +3001,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    (with the three views: Topics, Board, Scheduled), the open conversation in the centre with its composer pinned
    at the bottom, facts about the topic in a rail of folding cards on the right; Board and Scheduled take the
    centre and the rail. Three columns on a wide window, the rail over the centre on a narrower one, one pane at a
-   time on a phone: container queries on the window (`orders`), the pane a phone shows set by Orders.tsx
+   time on a phone: by the window's width (`data-box`, narrow.ts), the pane a phone shows set by Orders.tsx
    (`pane-*`). Each column scrolls on its own. Colour is for state only: amber needs you, green done, red failed,
    the accent for the working spinner. Motion is short, eased out, and off under reduced motion. */
 /* The window's own palette, magpie's light and dark (its internal/gui/assets/app.css): neutral cool grey,
@@ -3042,18 +3042,17 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   --seg-track: rgba(255, 255, 255, 0.035); --seg-thumb: rgba(255, 255, 255, 0.15);
 }
 .tasks.orders ::selection { background: var(--selection); }
-.tasks.orders { container: orders / inline-size; }
 .page-mode .overlay > .tasks.orders > :not(.win-x) { width: 100%; }
 /* The window's close stands at its top right over the column heads, which leave it room. */
 .tasks.orders :is(.orders-main-head, .orders-rail-head) { padding-right: 52px; }
-@container orders (min-width: 1000px) { .orders-body.has-rail:not(.rail-hidden) .orders-main-head { padding-right: 12px; } }
+:where(.tasks.orders[data-box]:not([data-box~="999.98"])) { .orders-body.has-rail:not(.rail-hidden) .orders-main-head { padding-right: 12px; } }
 .orders-body { position: relative; flex: 1; min-height: 0; display: flex; }
 /* The window's sections (groups, rail sections, steps) are spaced by their columns, not by the page's `section + section`. */
 .tasks.orders section + section { margin-top: 0; }
 /* Chips and glass buttons on the window's light surfaces keep a visible edge. */
 .tasks.orders :is(.chip, .btn2):not(.on, .primary, .danger, .ghost, .armed, [aria-pressed="true"]) { border-color: color-mix(in srgb, var(--text) 14%, transparent); }
 .orders-side, .orders-main, .orders-rail { flex-direction: column; min-width: 0; min-height: 0; }
-.orders-side { container: orders-side / inline-size; display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
+.orders-side { display: flex; flex: 0 0 272px; gap: 6px; padding: 10px; box-sizing: border-box; border-right: 1px solid var(--hairline); background: var(--panel); }
 .orders-main { display: flex; flex: 1; position: relative; background: var(--solid); }
 /* Narrower than three columns: the rail lies over the centre while it is open. */
 .orders-rail { display: none; background: var(--solid); }
@@ -3063,7 +3062,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 }
 .orders-back { display: none; }
 .orders-back.always { display: inline-flex; margin-left: -8px; }
-@container orders (min-width: 1000px) {
+:where(.tasks.orders[data-box]:not([data-box~="999.98"])) {
   .orders-body.has-rail .orders-rail, .orders-body.has-rail.rail-over .orders-rail { display: flex; position: static; flex: 0 0 300px; width: auto; box-shadow: none; animation: none; border-left: 1px solid var(--hairline); }
   .orders-body.has-rail.rail-hidden .orders-rail { display: none; }
   .orders-rail-back { display: none; }
@@ -3101,7 +3100,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-side-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 2px 2px 8px; }
 .orders-side-head b { flex: 1; font-size: 15px; font-weight: 650; }
 /* The views are the shared segmented control (`.seg`); too narrow for icon and word in each, the words stay. */
-@container orders-side (max-width: 330px) { .orders-seg svg { display: none; } }
+:where(.orders-side[data-box~="330"]) { .orders-seg svg { display: none; } }
 /* New order: the primary button across the column. */
 .orders-new { width: 100%; }
 .orders-new.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text); }
@@ -3213,7 +3212,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-goal-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--muted); font-size: 11px; font-weight: 600; }
 .orders-goal-field > .field { width: 100%; min-width: 0; box-sizing: border-box; font-weight: 400; }
 .orders-goal-field.rounds > .field { width: auto; }
-@container orders (max-width: 639.98px) {
+:where(.tasks.orders[data-box~="639.98"]) {
   .orders-goal-form { grid-template-columns: minmax(0, 1fr) auto; }
   .orders-goal-form > .orders-goal-field:first-child { grid-column: 1 / -1; }
 }
@@ -3244,6 +3243,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-pr-note.err { color: var(--tone-negative); }
 .orders-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orders-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+/* The conversation's (shell/talk-follow.ts): the page holds the reader's place itself, and what came in above waits for the view to rest. */
+.orders-scrollwrap > .orders-scroll { overflow-anchor: none; }
+.orders-scrollwrap > .orders-scroll > .orders-col { margin-top: var(--tk-owed, 0); }
 .orders-col { display: flex; flex-direction: column; gap: 14px; max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; box-sizing: border-box; }
 .orders-jump {
   position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px;
@@ -3298,7 +3300,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 
 /* The composer: the picture on top, the words, a footer row inside the box (attach and quiet pills, Send). */
 .orders-compose { flex: none; position: relative; width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; padding: 0 24px max(14px, var(--safe-bottom)); }
-.orders-composer { padding: 10px 10px 8px 12px; container: orders-box / inline-size; }
+.orders-composer { padding: 10px 10px 8px 12px; }
 .orders-compose.hero .orders-composer textarea { min-height: calc(2 * 1.55em + 4px); }
 .orders-composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .orders-composer :is(.chat-send, .chat-attach) { width: 32px; height: 32px; align-self: auto; }
@@ -3372,13 +3374,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-queued-now { flex: none; border: 0; background: none; padding: 2px 6px; font: inherit; font-size: 12px; font-weight: 600; color: var(--link); cursor: pointer; border-radius: 6px; }
 .orders-queued-now:hover { background: color-mix(in srgb, var(--link) 10%, transparent); }
 /* A narrow box: the pills keep their icons, the names go to their titles. */
-@container orders-box (max-width: 520px) {
+:where(.orders-composer[data-box~="520"]) {
   .orders-pill .orders-pill-text, .orders-pill-chev { display: none; }
   .orders-pill-to .orders-pill .orders-pill-text { display: inline; max-width: 84px; }
   .orders-queue-btn span { display: none; }
   /* The menus span the box instead of hanging off a pill. */
   .orders-pillwrap { position: static; }
-  .orders-composer .orders-menu, .orders-pill-perm .orders-menu, .orders-pill-effort .orders-menu { left: 6px; right: 6px; width: auto; }
+  &.orders-composer .orders-menu, .orders-pill-perm .orders-menu, .orders-pill-effort .orders-menu { left: 6px; right: 6px; width: auto; }
 }
 .orders-composer-line { flex-direction: row; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 999px; }
 .orders-composer-line input { flex: 1; }
@@ -3641,7 +3643,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .chg-racer { padding: 3px 10px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .chg-racer.on { border-color: var(--link); color: var(--link); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .orders-race-compare-toggle .chg-files-chev { transition: none; } }
-@container orders (max-width: 760px) {
+:where(.tasks.orders[data-box~="760"]) {
   .orders-sheet-scrim.chg-scrim { padding: 0; }
   .chg { border-radius: 0; border: 0; }
   .chg-head { flex-wrap: wrap; padding-left: 12px; }
@@ -3680,7 +3682,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   color: var(--tone-warning); border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent); background: color-mix(in srgb, var(--warning) 10%, transparent);
 }
 /* A phone: one pane at a time, with Back. */
-@container orders (max-width: 639.98px) {
+:where(.tasks.orders[data-box~="639.98"]) {
   .orders-body:not(.pane-list) .orders-side, .orders-body:not(.pane-main) .orders-main { display: none; }
   .orders-side { flex: 1; border-right: 0; }
   .orders-body.has-rail.rail-over.pane-rail .orders-rail { position: static; flex: 1; width: auto; border-left: 0; box-shadow: none; animation: none; }
@@ -4136,7 +4138,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-ring-compact { margin-top: 10px; width: 100%; }
 .develop-draft-lost { display: flex; align-items: center; gap: 6px; color: var(--tone-warning); }
 .develop-draft-lost button { display: inline-flex; padding: 2px; border: 0; background: none; color: inherit; cursor: pointer; }
-@container orders-box (max-width: 520px) { .develop-ring-num { display: none; } }
+:where(.orders-composer[data-box~="520"]) { .develop-ring-num { display: none; } }
 :where([data-narrow~="700"]) {
   /* On a phone the menus are sheets over the box, which sits above the keyboard. */
   .develop-picker { left: -4px; right: -4px; max-height: min(46vh / var(--sh-zoom), 340px); border-radius: 14px; }

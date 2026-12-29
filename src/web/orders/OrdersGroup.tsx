@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { mdHtml } from "../chat-markdown.ts";
 import { Glyph } from "../Glyph.tsx";
+import { tellBox } from "../narrow.ts";
 import { FullMark, RunSteps, useScrollToWaiting } from "../ChatWork.tsx";
 import { sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
@@ -241,7 +242,7 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
   const showStop = !!running && !text.trim();
   return (
     <div className="orders-compose">
-      <div className={`composer orders-composer${running ? " running" : ""}`}>
+      <div ref={tellBox} className={`composer orders-composer${running ? " running" : ""}`}>
         {listOpen && (
           <div className="orders-slash" role="listbox" aria-label={t("orders.group.members")}>
             {options.map((o, i) => (

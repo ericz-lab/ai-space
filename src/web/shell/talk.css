@@ -79,6 +79,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
 .tk-scroll { width: 100%; overflow-anchor: none; }
 .tk-scroll .md { overflow-wrap: anywhere; }
+/* What came in above while the view moves under a finger or on its own: talk-follow.ts turns it into scrolling when the view is at rest. */
+.tk-scroll > :first-child { margin-top: var(--tk-owed, 0); }
 .tk-older { display: flex; justify-content: center; padding-top: 16px; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
@@ -107,8 +109,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 /* In the space between two turns, which it must not widen: 4px under the words, and its height given back. */
 .tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
 .tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
-/* A finger: the newest answer's show, the others' come with a tap on the turn. */
-@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0; } }
+/* A finger: the newest answer's show, the others' come with a tap on the turn. Never quite 0: iOS takes a tap that shows what was hidden for a look, and does not press the button under it. */
+@media (hover: none) { .tk-turn:not(.last, :hover, :focus-within) .tk-after { opacity: 0.01; } .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0.01; } }
 .tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
 .tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk .tk-after .develop-copy:hover { color: var(--text); }
@@ -205,11 +207,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-model > .tk-quiet > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-model > .tk-quiet > small { flex: none; font-size: 12px; }
 .tk-model .tk-menu { min-width: 240px; }
-@container orders-box (max-width: 400px) {
-  /* A phone's start has four things in a row: their names before their marks. */
-  .tk.tk-start .orders-pill-perm .orders-pill svg { display: none; }
-  .tk.tk-start .orders-pill-perm .orders-pill, .tk.tk-start .tk-model > .tk-quiet { padding: 0 5px; }
-  .tk.tk-start .orders-composer-send { gap: 2px; }
+/* A phone's start has four things in a row: their names before their marks. */
+.tk.tk-start :where(.orders-composer[data-box~="400"]) {
+  .orders-pill-perm .orders-pill svg { display: none; }
+  .orders-pill-perm .orders-pill, .tk-model > .tk-quiet { padding: 0 5px; }
+  .orders-composer-send { gap: 2px; }
 }
 .tk-model .tk-menu-row small { flex: none; max-width: none; }
 /* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */

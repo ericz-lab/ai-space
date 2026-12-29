@@ -314,7 +314,6 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId), refresh())} />)}
         {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
-        {talk.earlier && live && <p className="tk-note">{t("talk.earlierLeft")}<button type="button" className="tk-pill" disabled={talk.earlier === "reading"} onClick={talk.readEarlier}>{t(talk.earlier === "reading" ? "talk.stepsReading" : "talk.steps")}</button></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost", { error: talk.reason })}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
         {/* It died before its message reached the transcript: told on its own, and there is no turn here to send again. */}
         {!running && view.state === "failed" && talk.failure && (talk.history || talk.error) && !isTurnOf(turns.at(-1), talk.failure) && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
