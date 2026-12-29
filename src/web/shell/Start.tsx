@@ -3,8 +3,8 @@ import { type ConversationView, ownWords } from "../../space/conversations/types
 import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
-import { DEVELOPER, type Permission, type ProjectView, type Turn } from "../develop/develop-api.ts";
-import { type PlainBar, emptyBox } from "../develop/DevelopComposer.tsx";
+import { DEVELOPER, type Permission, type ProjectView, type SessionKey, type Turn } from "../develop/develop-api.ts";
+import { type PlainBar, moveBox } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
@@ -31,7 +31,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, type Going, conversationId, deliver, handQueue, holdQueue, primeStart, putWords, reachOf, readChoice, setFresh, setQueue, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, type Going, boxOf, conversationId, deliver, handQueue, holdQueue, primeStart, putWords, reachOf, readChoice, setFresh, setQueue, setSaying, setTold, startOn, started, useKnown, usePrime, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -216,13 +216,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   };
   const here = useRef(true);
   useEffect(() => ((here.current = true), () => void (here.current = false)), []);
-  const open = (conversation: string | null, id: string) => {
+  const open = (conversation: string | null, id: string, at: SessionKey) => {
     shell.reload();
     handQueue(box, id);
     // The person went elsewhere meanwhile, and is left there: the list has it.
     if (!here.current) return;
     // What is being written is for the conversation by now.
-    const more = emptyBox(box);
+    const more = moveBox(box, at);
     if (more?.text.trim() || more?.images.length) putWords(id, more.text, more.images);
     if (conversation) onBegun(id);
     else onStandIn(id);
@@ -235,7 +235,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       const row = post && rowOf(post);
       if (!row) return shell.reload();
       const conversation = b.conversation && conversationId(row.machine, b.conversation);
-      open(conversation, begins(row, { run: b.run, conversation }, turn));
+      const id = begins(row, { run: b.run, conversation }, turn);
+      open(conversation, id, boxOf({ ...row, id }));
     },
   };
   // Among the unsent from the press: the look at who answers and the project's session take their time before it leaves.
@@ -259,7 +260,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       if (project) writeLast({ machine: who.machine, project });
       else if (left.current) writeLast({ machine: null, project: null });
       if (!app) primeStart(null);
-      open(r.conversation, id);
+      open(r.conversation, id, boxOf({ ...row, id }));
       if (!here.current && r.run) watchQueue(reachOf({ ...row, id }), settings, r.run);
       return null;
     } catch (e) {

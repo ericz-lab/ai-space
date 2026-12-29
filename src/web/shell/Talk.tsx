@@ -31,7 +31,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, begun as beginTurn, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -314,7 +314,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const heard = new Set(live?.steps.flatMap((s) => (s.kind === "steer" ? [s.text.trim()] : [])));
   const going = k.going.filter((g) => g.kept || ((g.asking || g.turn !== k.saying) && !heard.has(g.turn.message.trim())));
   const saying = going.some((g) => g.turn === begins) ? null : begins;
-  const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
+  const key = boxOf(view);
   return (
     <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow} onClick={onLink}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
@@ -365,7 +365,11 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           queueTitle={!k.held ? (k.queue.every((x) => x.behind) ? t("talk.behind") : undefined) : <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
           onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
-          onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
+          onQueue={(turn) => {
+            setQueue(view.id, (q) => [...q, withOpen(turn)]);
+            // Its last words came after the person had left.
+            if (away.current && runId) watchQueue(reach, settings, runId);
+          }}
           onStop={stop}
           stopping={stopping}
           onSettings={change}

@@ -25,6 +25,7 @@ import { isFields, string } from "../../../../src/space/decode.ts";
 import { packApplication, readPackageFile } from "../../../../src/space/packages/pack.ts";
 import { assertIsolated, chromeArgs, parseKey, parseTarget, parseViewport, serverEnv, type Target } from "../control-space.ts";
 import { type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
+import { SPEECH_TOKEN, startSpeech } from "./speech.ts";
 
 const ROOT = resolve(import.meta.dir, "../../../..");
 const ENTRY = join(ROOT, "src", "index.ts");
@@ -82,16 +83,17 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | und
 
 type Instance = { url: string; runDir: string; serverLog: string; stop(): Promise<void> };
 
-/** A Server on a fresh workspace whose only runtime is the stand-in Claude (runtimes.yaml). */
-async function startServer(runDir: string): Promise<Instance> {
+/** A Server on a fresh workspace whose only runtime is the stand-in Claude (runtimes.yaml); `speech`: the address of its speech server. */
+async function startServer(runDir: string, speech?: string): Promise<Instance> {
   const home = join(runDir, "home"), spaceHome = join(runDir, "space"), tmp = join(runDir, "tmp");
   for (const d of [home, spaceHome, tmp]) mkdirSync(d, { recursive: true });
   // The stand-in is a Bun script; the runtime's `bin` is its whole command line.
   writeFileSync(join(spaceHome, "runtimes.yaml"), `default: claude\nruntimes:\n  claude:\n    kind: claude-code\n    bin: [${JSON.stringify(process.execPath)}, ${JSON.stringify(FAKE_LIVE)}, claude]\n`);
+  if (speech) writeFileSync(join(spaceHome, "providers.yaml"), `speech:\n  default: { asr: e2e, tts: e2e }\n  providers:\n    e2e: { kind: speech-server, url: ${JSON.stringify(speech)}, apiKeyEnv: E2E_SPEECH_TOKEN }\n`);
   const port = freePort();
   let packagePort = freePort();
   while (packagePort === port) packagePort = freePort();
-  const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session: "e2e" }), FAKE_LIVE_SESSION: "unique", FAKE_LIVE_RECORD: "1" };
+  const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session: "e2e" }), FAKE_LIVE_SESSION: "unique", FAKE_LIVE_RECORD: "1", ...(speech ? { E2E_SPEECH_TOKEN: SPEECH_TOKEN } : {}) };
   assertIsolated(env, runDir);
   const serverLog = join(runDir, "server.log");
   const fd = openSync(serverLog, "a");
@@ -603,7 +605,7 @@ async function main(): Promise<number> {
   const opts = parseOpts(process.argv.slice(2));
   const suite = parseSuite(Bun.YAML.parse(await Bun.file(opts.file).text()));
   // The client's page is the old panel, so the shell's cases have nothing to drive there.
-  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !(c.tags.includes("shell") || c.apps));
+  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !(c.tags.includes("shell") || c.apps || c.speech));
   if (opts.list) {
     for (const c of suite.cases) console.log(`${c.id.padEnd(28)} ${c.tags.join(",").padEnd(22)} ${c.title}`);
     return 0;
@@ -616,12 +618,14 @@ async function main(): Promise<number> {
   const out = opts.out ?? join(tmpdir(), "ai-space-e2e", stamp);
   mkdirSync(out, { recursive: true });
   const runDir = mkdtempSync(join(tmpdir(), "ai-space-e2e-run-"));
-  let server: Instance | undefined, browser: Browser | undefined, withApps: Instance | undefined;
+  let server: Instance | undefined, browser: Browser | undefined, withApps: Instance | undefined, withSpeech: Instance | undefined, speech: ReturnType<typeof startSpeech> | undefined;
   const cleanup = async () => {
     await browser?.stop().catch(() => {});
-    await Promise.all([server?.stop().catch(() => {}), withApps?.stop().catch(() => {})]);
+    await Promise.all([server?.stop().catch(() => {}), withApps?.stop().catch(() => {}), withSpeech?.stop().catch(() => {})]);
+    speech?.stop();
     if (server && existsSync(server.serverLog)) writeFileSync(join(out, "server.log"), readFileSync(server.serverLog));
     if (withApps && existsSync(withApps.serverLog)) writeFileSync(join(out, "server-apps.log"), readFileSync(withApps.serverLog));
+    if (withSpeech && existsSync(withSpeech.serverLog)) writeFileSync(join(out, "server-speech.log"), readFileSync(withSpeech.serverLog));
     rmSync(runDir, { recursive: true, force: true });
   };
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void cleanup().then(() => process.exit(130)));
@@ -644,12 +648,16 @@ async function main(): Promise<number> {
       withApps = await startServer(join(runDir, "apps"));
       for (const name of apps) await installListener(withApps, name);
     }
+    if (cases.some((c) => c.speech)) {
+      speech = startSpeech();
+      withSpeech = await startServer(join(runDir, "speech"), speech.url);
+    }
     const bootMs = Date.now() - t0;
     console.error(`[e2e] Server ${server.url} and ${opts.electron ? "Electron" : "Chrome"} up in ${bootMs} ms`);
     const jobs = opts.electron ? 1 : (opts.jobs ?? Math.min(cases.length, 8));
     const allow = suite.allow.map((a) => new RegExp(a));
     const results = await pool(cases, jobs, async (c) => {
-      const r = await runCase(browser!, browser!.base ?? (c.apps ? withApps! : server!).url, c, allow, out);
+      const r = await runCase(browser!, browser!.base ?? (c.speech ? withSpeech! : c.apps ? withApps! : server!).url, c, allow, out);
       console.error(`${r.ok ? "  ok  " : "  FAIL"} ${c.id.padEnd(28)} ${String(r.ms).padStart(6)} ms${r.ok ? "" : `  ${r.failedStep ? `at ${r.failedStep}: ` : ""}${(r.error ?? "").split("\n")[0]}`}`);
       return r;
     });

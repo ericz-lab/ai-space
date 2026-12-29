@@ -4114,6 +4114,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-icon-btn:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
 .develop-icon-btn:disabled { opacity: var(--disabled); cursor: default; }
 .develop-mic.recording, .develop-mic.connecting { color: var(--tone-negative); }
+/* Enter was pressed and the last words are still coming: the bar says so, and only that can be changed. */
+.develop-voice-wait { display: flex; align-items: center; gap: 4px; min-width: 0; height: 32px; padding-left: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.develop-voice-wait > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.develop-voice-wait > button { flex: none; height: 100%; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.develop-voice-wait > button:hover { background: var(--fill-hover); }
+.develop-composer.waits :is(.orders-composer-tools > :not(.develop-voice-wait), .orders-composer-send > :not(.chat-send)) { display: none; }
+.develop-composer.waits textarea { color: var(--muted); }
 /* The ring's popover hangs over the box, from its right edge, as the menus do. */
 .develop-ring-wrap { display: inline-flex; }
 .develop-ring { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: var(--ctl-s); height: var(--ctl-s); padding: 0 5px; border: 0; border-radius: 999px; background: none; cursor: pointer; color: var(--muted); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; }
