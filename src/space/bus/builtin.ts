@@ -17,6 +17,7 @@ export const SPACE_PUBLISHES: EventPublication[] = [
   { name: "delegation.noted", description: "A message was added to a running delegation, or it was stopped: { id, kind: say | stop, taken? }." },
   { name: "delegation.ended", description: "A delegation ended: { id, state: done | error | stopped | timeout | interrupted, summary (at most 600 characters of the result) }." },
   { name: "inbox.action", description: "The person pressed an action an app declared on its notification, in the inbox: { app, action, thread, notification, key? }; the app that sent it consumes it with filter { app: <its name> }." },
+  { name: "browser.asked", description: "An agent handed its browser page to the person: { id, name }; a hub tells of it with a link the person can open." },
   { name: "worktree.created", description: "A worktree was made for a piece of work: { id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }." },
   { name: "worktree.removed", description: "A worktree was removed (its branch stays): { id, repo, path, branch, topic?, delegation?, forced }." },
   { name: "worktree.pr", description: "A worktree's pull request was found, changed state or its checks changed: { id, repo, branch, topic?, number, url, title, state: open | draft | merged | closed, checks: passing | failing | pending | none, passing, failing, pending, was: { state, checks } | null }." },

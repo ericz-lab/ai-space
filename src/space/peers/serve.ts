@@ -117,6 +117,8 @@ export type PeerServeOptions = {
   terminal?: Routes;
   /** The desktop routes, when the desktop is enabled on this machine; absent = no screen for the hub. */
   desktop?: Routes;
+  /** The routes a person takes over an agent's page with (browser/api.ts `createPeerBrowserRoutes`), when the browser is enabled here. */
+  browser?: Routes;
   /** The loopback port of an app's service, for the app API proxy; undefined = no service, 404. */
   servicePort?: (app: string) => number | undefined;
   /** Loopback fetch for the proxy (tests substitute one). */
@@ -527,6 +529,13 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           },
           "/api/peer/desktop/sessions/:id": { DELETE: guard(mirror(opts.desktop, "/api/desktop/sessions/:id", "DELETE")) },
           "/api/peer/desktop/ws": { GET: guard(mirror(opts.desktop, "/api/desktop/ws", "GET")) },
+        }
+      : {}),
+    ...(opts.browser
+      ? {
+          "/api/peer/browser": { GET: guard(mirror(opts.browser, "/api/browser", "GET")) },
+          "/api/peer/browser/tasks/:id/view": { POST: guard(mirror(opts.browser, "/api/browser/tasks/:id/view", "POST")) },
+          "/api/peer/browser/ws": { GET: guard(mirror(opts.browser, "/api/browser/ws", "GET")) },
         }
       : {}),
   };

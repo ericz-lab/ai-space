@@ -54,7 +54,8 @@ const T = zh
   : { back: "Back", drag: "Drag", wide: "Desktop", type: "Type", ph: "Tap a field in the page first", pw: "Password (the agent never sees it)", give: "Give back to agent", take: "Take over", busy: "The agent is working", you: "You have the page", wait: "Connecting…", lost: "Connection lost, trying again…", over: "This task has ended.", other: "Opened somewhere else.", signin: "Sign in to ai-space first." };
 document.documentElement.lang = zh ? "zh" : "en";
 const $ = (id) => document.getElementById(id);
-const id = location.hash.slice(1);
+// #<task>, or #<machine>/<task> for a page on a connected machine.
+const [id, peer] = location.hash.slice(1).split("/").reverse(), api = peer ? `/api/peers/${peer}/browser` : "/api/browser";
 const canvas = $("page"), draw = canvas.getContext("2d");
 let ws, task, page = { w: 1, h: 1 }, drag = false, ended = false;
 $("back").textContent = T.back; $("drag").textContent = T.drag; $("wide").textContent = T.wide; $("type").textContent = T.type; $("text").placeholder = $("text").ariaLabel = T.ph;
@@ -110,12 +111,12 @@ const size = () => {
 
 async function connect() {
   if (!canvas.width || canvas.hidden) note(T.wait);
-  const r = await fetch(`/api/browser/tasks/${encodeURIComponent(id)}/view`, { method: "POST" }).catch(() => null);
-  if (!r) return again();
+  const r = await fetch(`${api}/tasks/${encodeURIComponent(id)}/view`, { method: "POST" }).catch(() => null);
+  if (!r || r.status >= 502) return again();
   if (r.status === 404) return end(T.over);
   if (!r.ok) return end(r.status === 401 ? T.signin : (await r.json().catch(() => ({}))).error || String(r.status));
   const { ticket } = await r.json();
-  ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/browser/ws?ticket=${ticket}`);
+  ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${api}/ws?ticket=${ticket}`);
   ws.binaryType = "arraybuffer";
   ws.onopen = size;
   ws.onmessage = async (e) => {

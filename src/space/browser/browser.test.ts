@@ -2,9 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { Server } from "bun";
 import { type Fields, fieldsOrNull } from "../decode.ts";
+import { PeerHub } from "../peers/hub.ts";
+import { createPeerServeRoutes } from "../peers/serve.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
-import { createBrowserRoutes } from "./api.ts";
+import { createBrowserRoutes, createPeerBrowserRoutes, waitingOn } from "./api.ts";
 import { BrowserService, type TaskView } from "./service.ts";
 
 /** The hand-over, through the real script and sockets, with a stand-in for ego (testing-ego.ts). */
@@ -105,4 +107,52 @@ withEgo("the person signs in and gives the page back; meanwhile the agent gets n
   expect((await fetch(socket.replace("ws", "http"))).status).toBe(401);
   await service.finish(id);
   expect((await call(`/${id}/act`, { do: "snapshot" })).status).toBe(404);
+}, 20_000);
+
+withEgo("a person at the hub takes over a page on a peer; the hub's agents and the peer's act routes stay out", async () => {
+  const lists = new Proxy({}, { get: () => ({ GET: () => new Response("{}"), POST: () => new Response("{}"), PATCH: () => new Response("{}"), DELETE: () => new Response("{}") }) }) as never;
+  const peer = Bun.serve<WsData>({
+    port: 0, hostname: "127.0.0.1", websocket: terminalWebSocket, fetch: () => new Response(null, { status: 404 }),
+    routes: createPeerServeRoutes({ token: "s3cret", name: "box", panel: lists, agents: lists, browser: createPeerBrowserRoutes(service) }) as never,
+  });
+  const peers = new PeerHub([{ name: "box", url: peer.url.origin, token: "s3cret", headers: {}, refreshMs: 3_600_000 }]);
+  // The hub has no browser of its own.
+  const hub = Bun.serve<WsData>({
+    port: 0, hostname: "127.0.0.1", websocket: terminalWebSocket, fetch: () => new Response(null, { status: 404 }),
+    routes: createBrowserRoutes({ service: new BrowserService({ env: {} }), person: (r) => !r.headers.get("authorization"), hub: peers }) as never,
+  });
+  try {
+    const { id } = await service.open({ name: "Post", account: "", url: "https://shop.example/heavy" });
+    const client = peers.get("box")!;
+    expect(await waitingOn(client, id)).toBeUndefined();
+    await service.ask(id, "Type the code");
+    expect(await waitingOn(client, id)).toEqual({ name: "Post", reason: "Type the code" });
+
+    const view = (path: string, headers = {}) => fetch(`${hub.url}api/peers/${path}/view`, { method: "POST", headers });
+    expect((await view(`box/browser/tasks/${id}`, { authorization: "Bearer operator" })).status).toBe(403);
+    expect((await view("box/browser/tasks/none")).status).toBe(404);
+    expect((await view(`gone/browser/tasks/${id}`)).status).toBe(502);
+    expect((await fetch(`${peer.url}api/peer/browser/tasks/${id}/view`, { method: "POST" })).status).toBe(401);
+    expect((await fetch(`${peer.url}api/peer/browser/tasks/${id}/act`, { method: "POST", headers: { authorization: "Bearer s3cret" } })).status).toBe(404);
+
+    const ticket = String(fieldsOrNull(await (await view(`box/browser/tasks/${id}`)).json())?.ticket);
+    const ws = new WebSocket(`${hub.url.href.replace("http", "ws")}api/peers/box/browser/ws?ticket=${ticket}`);
+    ws.binaryType = "arraybuffer";
+    // The page's first picture is over what a connection carries in one message: it comes smaller instead.
+    const picture = new Promise<ArrayBuffer>((r) => { ws.onmessage = (e) => { if (typeof e.data !== "string") r(e.data); }; });
+    await new Promise((r) => { ws.onopen = r; });
+    ws.send(JSON.stringify({ t: "size", width: 375, height: 600, scale: 2 }));
+    const got = await Promise.race([picture, Bun.sleep(5000)]);
+    expect(got && new DataView(got).getUint16(0)).toBe(375);
+    expect(got!.byteLength).toBeLessThan(1_000_000);
+    ws.send(JSON.stringify({ t: "done" }));
+    expect((await service.wait(id, 5000)).control).toBe("agent");
+    const closed = new Promise<number>((r) => { ws.onclose = (e) => r(e.code); });
+    await service.finish(id);
+    expect(await closed).toBe(4000);
+  } finally {
+    peers.stop();
+    await hub.stop(true);
+    await peer.stop(true);
+  }
 }, 20_000);

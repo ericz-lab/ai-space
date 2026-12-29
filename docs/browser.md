@@ -1,6 +1,6 @@
 # Browser: pages an agent works in and the person can take over
 
-Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It needs [ego lite](#ego) on the machine, and works on one machine: a task's page is taken over at that machine's own panel address. Not built: see [What is missing](#what-is-missing).
+Status: a prototype, off unless `SPACE_BROWSER_ENABLED=1`. It needs [ego lite](#ego) on the machine, on the machine the work runs on. The person takes a page over at that machine's panel or at a hub's ([Across machines](#across-machines)). Not built: see [What is missing](#what-is-missing).
 
 ## Problem
 
@@ -41,9 +41,21 @@ Some sites only fit a computer's screen, whatever they say. When much of a page'
 
 The screencast has the pixels of the computer's own screen: on ThinkBook's, at 125 %, a phone got a blurred page. Where the pictures come out smaller than asked for, each only says that something changed, and a screenshot is sent in its place (about 70 ms there).
 
+No picture is over 1 MB, the most a connection between machines carries in one message: a larger one is not sent, and the page is drawn at a lower scale.
+
 A picture whose shape is not the one asked for is not shown, and the size is set again: on 2026-12-29 ego once put a page back to its window's size, cause unknown.
 
 A sideways swipe drags what is under the finger, as slider checks want; up and down scrolls. The Drag button drags in every direction.
+
+## Across machines
+
+The hub needs no browser of its own. `/browser#<peer>/<task>` at the hub's panel opens a page on a peer: the hub forwards the request for a ticket and bridges the socket over the [connection](app-packages.md#connected-space-api), as the desktop's ([desktop.md](desktop.md#across-machines)).
+
+- **Scope.** The peer serves three routes under the peer scope `browser`: the list, `view` and the socket. Opening a page, reading it and acting on it are not among them. Full trust includes the scope.
+- **A person.** The hub checks that a person's client asks, then forwards; the peer takes the hub's word. An agent at the hub gets the 403 it gets at home.
+- **The notification.** The peer publishes `space/browser.asked` `{ id, name }`. The hub mirrors it with the peer's other events, reads the task, and, if it still waits for the person, notifies through its own channels with its own address. That needs the scope `events` too, and takes up to the 30 seconds between two readings. The peer notifies as well, with its own address.
+
+Tried on 2026-12-29 from a Mac as the hub with ThinkBook as the peer, both temporary Servers, over an SSH tunnel: sign in on the phone's page, slider, give back, the agent goes on. A tap brought the keyboard after 0.4 to 1.8 s (0.06 s with the page on the Mac itself); a picture of 500 KB took 2 to 3 s.
 
 ## Routes
 
@@ -58,7 +70,7 @@ A sideways swipe drags what is under the finger, as slider checks want; up and d
 
 ## What is missing
 
-- Other machines: taking over a peer's page from the hub's panel, as [desktop.md](desktop.md#across-machines) does for a screen.
+- Telling the hub at once that a page waits, instead of within 30 seconds.
 - Which agent may use which account, and how far (read, save a draft, publish).
 - Uploads and downloads from the phone, and saving a QR code shown on the page.
 - Tasks surviving a restart of the Server.

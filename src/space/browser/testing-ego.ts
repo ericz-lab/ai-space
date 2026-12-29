@@ -4,7 +4,7 @@
  * only a few fields, so the hand-over is tested without a browser (browser.test.ts). The page: a code
  * field at y < 50, a password below it, a sign-in button at y >= 100; the right code opens the drafts.
  */
-const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941, fresh: false };
+const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941, scale: 1, fresh: false };
 
 const page = {
   label: "p1",
@@ -19,7 +19,7 @@ const page = {
   cdp: async (method: string, params: Record<string, unknown> = {}) => {
     state.fresh = false;
     if (method === "Page.startScreencast") Object.assign(state, { cast: true, frames: 1 });
-    if (method === "Emulation.setDeviceMetricsOverride") Object.assign(state, { width: params.width, height: params.height });
+    if (method === "Emulation.setDeviceMetricsOverride") Object.assign(state, { width: params.width, height: params.height, scale: params.deviceScaleFactor });
     if (method === "Emulation.clearDeviceMetricsOverride") Object.assign(state, { width: 1728, height: 941 });
     if (method === "Input.insertText" && state.field === "text") state.code += String(params.text);
     if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") {
@@ -31,7 +31,7 @@ const page = {
     }
     return {};
   },
-  events: async () => (state.frames-- > 0 ? [{ method: "Page.screencastFrame", params: { sessionId: 1, metadata: { deviceWidth: state.width, deviceHeight: state.height }, data: Buffer.from(`${state.width}`).toString("base64") } }] : []),
+  events: async () => (state.frames-- > 0 ? [{ method: "Page.screencastFrame", params: { sessionId: 1, metadata: { deviceWidth: state.width, deviceHeight: state.height }, data: Buffer.from(`${state.width}`.padEnd(state.url.includes("heavy") ? 600_000 * Number(state.scale) : 0)).toString("base64") } }] : []),
 };
 Object.assign(globalThis, {
   profiles: async () => [{ id: "Profile 1", name: "shop", isDefault: true }],

@@ -24,6 +24,9 @@ type Task = Omit<TaskView, "url" | "title" | "wide"> & { ego: EgoPage; viewer?: 
 
 /** Pictures sent and not yet drawn: enough that a far phone is not held to one per round trip, few enough that none is old. */
 const IN_FLIGHT = 3;
+/** A connection between machines carries at most 1 MiB in a message and 2 MiB, as base64, on the way (packages/socket.ts). */
+const MAX_PICTURE = 1_000_000;
+const MAX_FLYING = 1_400_000;
 const MAX_TASKS = 8;
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, Backspace: { code: "Backspace", vk: 8 },
@@ -337,8 +340,10 @@ export class BrowserService {
 class Viewer implements WsAttachment {
   private ws?: ServerWebSocket<WsData>;
   private size?: { width: number; height: number; scale: number };
-  private flying = 0;
+  /** The sizes of the pictures sent and not yet drawn. */
+  private flying: number[] = [];
   private misfits = 0;
+  private shrinking = false;
   private refit?: ReturnType<typeof setTimeout>;
   private latest?: Uint8Array;
   private queue: Promise<unknown> = Promise.resolve();
@@ -360,7 +365,7 @@ class Viewer implements WsAttachment {
       return;
     }
     if (m.t === "drawn") {
-      this.flying = Math.max(0, this.flying - 1);
+      this.flying.shift();
       this.flush();
       return;
     }
@@ -413,16 +418,25 @@ class Viewer implements WsAttachment {
     new DataView(b.buffer).setUint16(0, width);
     new DataView(b.buffer).setUint16(2, height);
     b.set(jpeg, 4);
+    if (b.length > MAX_PICTURE) {
+      if (this.size && !this.shrinking) {
+        this.size.scale *= 0.7;
+        this.shrinking = true;
+        void this.restart().catch(() => undefined).finally(() => { this.shrinking = false; });
+      }
+      return;
+    }
     this.latest = b;
     this.flush();
   }
 
   /** Only the newest picture waits: a slow path drops the ones between. */
   private flush(): void {
-    if (!this.latest || this.flying >= IN_FLIGHT || this.ws?.readyState !== 1) return;
+    if (!this.latest || this.ws?.readyState !== 1 || this.flying.length >= IN_FLIGHT) return;
+    if (this.flying.length && this.flying.reduce((a, b) => a + b, this.latest.length) > MAX_FLYING) return;
     this.ws.send(this.latest);
+    this.flying.push(this.latest.length);
     this.latest = undefined;
-    this.flying++;
   }
 }
 
