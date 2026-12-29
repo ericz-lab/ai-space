@@ -32,8 +32,11 @@ function space(config: Partial<TerminalConfig> = {}) {
 }
 type Space = ReturnType<typeof space>;
 
-const until = async (ok: () => boolean, what: string) => {
-  for (let i = 0; i < 250; i++) {
+/** What a program may draw of its own once it is told to: ConPTY sends the whole screen again, for each of the two sizes. */
+const REPAINT = WINDOWS ? 16 * 1024 : 1024;
+
+const until = async (ok: () => boolean, what: string, ms = 5_000) => {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; ) {
     if (ok()) return;
     await Bun.sleep(20);
   }
@@ -112,7 +115,7 @@ describe("a lost connection", () => {
     const sync = e.controls.find((x) => x.type === "sync")!;
     expect(String(sync.screen)).toStartWith("\x1bc"); // and the modes the shell had set by then
     expect(sync.offset).toBeGreaterThan(KEPT_OUTPUT);
-    expect(read(e)).toBeLessThanOrEqual(KEPT_OUTPUT + 1024);
+    expect(read(e)).toBeLessThanOrEqual(KEPT_OUTPUT + REPAINT);
   });
 
   test("the shell ended meanwhile: its last output and how it ended, once", async () => {
@@ -296,21 +299,22 @@ test("a viewer far behind gets the recent state once it can, not the whole flood
   const { c, id } = await open(s);
   c.send("echo go-$((6*7))\n");
   await c.waitFor(/go-42/);
-  const total = 6 * 1024 * 1024;
+  // ConPTY passes on some 150 KB a second; this much is still far more than what is kept and what may be on its way.
+  const total = (WINDOWS ? 1.5 : 6) * 1024 * 1024;
   c.ws.send(JSON.stringify({ type: "ack", offset: read(c) })); // it says what it drew, then stops: a slow link
   c.send(`head -c ${total} /dev/zero | tr '\\0' 'y' | fold -w 99; echo tail-$((6*7))\n`);
-  await until(() => (s.service.list()[0]?.bytesOut ?? 0) > total, "the flood");
+  await until(() => (s.service.list()[0]?.bytesOut ?? 0) > total * 0.95, "the flood", 30_000);
   await Bun.sleep(400);
   const got = read(c);
   expect(got).toBeLessThan(BEHIND_BYTES + 256 * 1024);
   expect(c.out()).not.toContain("tail-42");
   c.ws.send(JSON.stringify({ type: "ack", offset: got }));
-  await c.waitFor(/tail-42/);
+  await c.waitFor(/tail-42/, 15_000);
   const sync = c.controls.find((x) => x.type === "sync")!;
   expect(String(sync.screen)).toStartWith("\x1bc"); // and the modes the shell had set by then
-  expect(read(c)).toBeLessThan(got + KEPT_OUTPUT + 4096);
+  expect(read(c)).toBeLessThan(got + KEPT_OUTPUT + 4096 + REPAINT);
   expect(s.service.list()).toMatchObject([{ id, state: "open" }]);
-}, 20_000);
+}, 60_000);
 
 // ------------------------------------------------------------------ through a hub
 
