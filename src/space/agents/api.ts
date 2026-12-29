@@ -48,7 +48,7 @@ import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, OPERATOR_AGENT, OPERATOR_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, PLATFORM_ENGINEER_AGENT, PLATFORM_ENGINEER_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
-import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
+import { boardsPrompt, spaceAgentPrompt, stepsPrompt } from "./assistant-prompt.ts";
 import { choicesPrompt } from "./choices.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
@@ -938,7 +938,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const unattended = !interactive || body.delegated === true || ((await opts.callerApp?.(req)) ?? null) !== null;
         // A delegate's reply goes to the agent that asked; the Fix Engineer's and the page editor's are read by their own pages.
         const choices = !!minted && !unattended && delegation === undefined && ![FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id);
-        const systemPrompt = [agent.systemPrompt, boards ? boardsPrompt : "", children ? childrenPrompt(agent.id) : "", choices ? choicesPrompt : "", choices && agent.id === DIRECTOR_AGENT ? "Your status line stays the last one: write the answers on the line above it." : ""].filter(Boolean).join("\n\n");
+        const stepTool = interactive && !aside && ![FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id) ? traits?.stepTool : null;
+        const systemPrompt = [agent.systemPrompt, stepTool ? stepsPrompt(stepTool) : "", boards ? boardsPrompt : "", children ? childrenPrompt(agent.id) : "", choices ? choicesPrompt : "", choices && agent.id === DIRECTOR_AGENT ? "Your status line stays the last one: write the answers on the line above it." : ""].filter(Boolean).join("\n\n");
         const tools = children ? [...agent.tools, ...DELEGATE_TOOLS] : agent.tools;
         const spaceCommands = minted && permissionMode !== "plan" ? SPACE_COMMANDS : [];
         const delegates = children || (!!minted && agent.id === DIRECTOR_AGENT);

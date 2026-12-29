@@ -31,3 +31,9 @@ export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
     ...BOARD_LINES,
   ].join("\n");
 }
+
+/** Added to the prompt of a conversation whose runtime has a to-do tool (docs/runtimes.md#the-list-of-steps); the shell draws the list as it is worked through. */
+export const stepsPrompt = (tool: string) => [
+  "--- The list of steps ---",
+  `Work of about three or more separate steps: write them down first with ${tool}, which the person watches, and keep it current: exactly one step in progress, each marked done as soon as it is. A few words a step, in the person's language. Never for a question or a quick single action.`,
+].join("\n");

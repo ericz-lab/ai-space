@@ -180,7 +180,7 @@ The gateway's own models need no runtime in the file: a conversation picks one d
 A new kind is a name in `RUNTIME_KINDS` (`types.ts`), its spec and the keys `config.ts` accepts for it, an adapter and its case in `registry.ts`, and two per-kind tables that the compiler makes complete (each is a `Record<RuntimeKind, ...>`, so a kind missing from one is a type error):
 
 - `chatFeatures` in `types.ts`: what an interactive chat turn does with `plan`, `effort`, a steer and a fork. The panel imports this file, so it holds nothing server-only.
-- `KIND_TRAITS` in `kinds.ts`: the rest of what follows from the kind alone, which the modules that use runtimes ask instead of comparing kind names: the agent CLI's command and sign-in check (the model status table and the inventory), the vendor whose list prices price a chat turn (the Develop page's ledger), whether a chat turn takes images and may resume at an earlier message, how the Develop page's rewind names a turn, the answer options it takes (`full` mode, `serviceTier`, tools, files), whether an agent's manifest tool list applies, whether it can run on a `machines:` ssh login, and whether its tiers are offered as the workspace's default model. What also depends on a runtime's configuration (`gateway:`, `provider:`) stays with the code that reads it. `kinds.test.ts` pins one row per kind.
+- `KIND_TRAITS` in `kinds.ts`: the rest of what follows from the kind alone, which the modules that use runtimes ask instead of comparing kind names: the agent CLI's command and sign-in check (the model status table and the inventory), the vendor whose list prices price a chat turn (the Develop page's ledger), whether a chat turn takes images and may resume at an earlier message, how the Develop page's rewind names a turn, the answer options it takes (`full` mode, `serviceTier`, tools, files), whether an agent's manifest tool list applies, the tool that writes a [list of steps](#the-list-of-steps), whether it can run on a `machines:` ssh login, and whether its tiers are offered as the workspace's default model. What also depends on a runtime's configuration (`gateway:`, `provider:`) stays with the code that reads it. `kinds.test.ts` pins one row per kind.
 
 ## Follow-ups
 
@@ -356,6 +356,23 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`; approvals, steering where supported, stop and reuse were also checked against the real CLIs.
+
+### The list of steps
+
+Motivation: in a long piece of work the person sees what is done, what runs and what is left. The list is for the person; it is not there to make the model work better, so it is kept cheap. Both CLIs had the tool and neither offered it any more, so no conversation showed a list.
+
+| kind | the tool | what ai-space does |
+| --- | --- | --- |
+| Claude Code | `TodoWrite`, the whole list in each call | Claude Code offers its to-do tools only on Opus 4.7, Sonnet 4.6, Haiku 4.5 and older models. A conversation's process is started with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (every model, since 2.1.233) and `CLAUDE_CODE_ENABLE_TASKS=0` (`TodoWrite` in place of the four Task tools); a variable the person or the app's `.env` sets stands |
+| Codex | `update_plan`, the whole list in each call | Codex 0.175 leaves it out; the app server is started with `-c tools.update_plan.enabled=true` |
+| DeepSeek Harness | `todo_write`, on by default with its own guidance | nothing; a list it writes is drawn |
+| Antigravity | none over ACP | nothing |
+
+- **When.** A conversation's turn (`interactive`, no side question) gets one paragraph more in its system prompt, `stepsPrompt` in `src/space/agents/assistant-prompt.ts`: a list for about three or more separate steps, never for a question or a quick single action, one step in progress at a time, each checked off when done, in the person's language. It names the kind's own tool (`stepTool` in `KIND_TRAITS`); a kind without one gets no paragraph. The Fix Engineer and the page editor, whose pages show no list, get none. One-shot turns, completions (titles, classification) and agent runs get neither the tool nor the paragraph.
+- **What it costs.** Measured on the requests Claude Code 2.1.358 and Codex 0.175 send. Claude Code on Anthropic's API names the tool and loads its definition when it is wanted: 12 characters a request. Through a model gateway the definition is in every request: 930 characters with `TodoWrite`, about 230 tokens; the Task tools would be 8,537, about 2,100, which is why it is `TodoWrite`. Codex: 524 bytes, about 130 tokens (`gpt-6-sol`). The paragraph is 312 characters. A turn that writes a list also makes a call for each step it checks off.
+- **Reading it.** The page reads `TodoWrite`, `todo_write`, `update_plan` and Claude Code's Task tools (`TaskCreate`, `TaskUpdate`, `TaskList`), which a person's own setting or an older conversation may hold. A Task call tells one change, so the list is put together from the calls and their results, over the turns too (`readTodos` in `src/web/develop/develop-turns.ts`). Codex's plan is read back from its rollout, from the call or, in code mode, from the script that makes it (`scriptPlans` in `transcripts.ts`); a plan the script computes instead of writing out is not.
+
+How it is drawn: [unified-shell.md](unified-shell.md#the-list-of-steps).
 
 ### A process before the turn
 

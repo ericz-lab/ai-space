@@ -148,17 +148,19 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
         queueMicrotask(() => cb.onFinish(r.error));
         return { kill: () => {} };
       }
-      const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
-      const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
+      const routed: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
       // A side question asks nothing back: a one-shot process, whose copy of the conversation is not kept (`chatArgs`).
-      if (turn.interactive && !turn.aside) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, priced));
+      const talks = routed.interactive && !routed.aside;
+      const turn = talks ? withStepList(routed) : routed;
+      const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
+      if (talks) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, priced));
       return chatStream([...r.bin, ...chatArgs(turn, chatExtraArgs(spec))], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
     },
 
     warm(original) {
       const r = route(original.model);
       if ("error" in r) return;
-      const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
+      const turn = withStepList(spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original);
       live.warm(turn, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, r.run ? turnCosts(deps.gateway!, r.run) : undefined));
     },
 
@@ -190,6 +192,15 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
  * documentation). Only in that process's environment.
  */
 export const SPACE_GATEWAY_ENV: Record<string, string> = { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" };
+
+/**
+ * The to-do tool for a conversation's turns, on every model (docs/runtimes.md#the-list-of-steps): Claude
+ * Code leaves it out on models after Opus 4.7, Sonnet 4.6 and Haiku 4.5. `TodoWrite` rather than the four
+ * Task tools: one definition instead of four, and one call that carries the whole list. A Claude Code
+ * older than these switches ignores them. A person's own setting stands.
+ */
+export const STEP_LIST_ENV = { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1", CLAUDE_CODE_ENABLE_TASKS: "0" } as const;
+const withStepList = (t: ChatTurn): ChatTurn => ({ ...t, env: { ...STEP_LIST_ENV, ...(t.env ?? process.env) } });
 
 /**
  * What the built-in gateway says answered the run, as the outcome's `served`, and what it cost at

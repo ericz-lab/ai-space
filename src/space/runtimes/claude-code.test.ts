@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apiCost } from "./anthropic-api.ts";
-import { chatArgs, chatExtraArgs, cliArgs, cliEnv, createClaudeCode, filesNote, parseCliOutput, readStreamLine, remoteCommand, reportedError } from "./claude-code.ts";
+import { STEP_LIST_ENV, chatArgs, chatExtraArgs, cliArgs, cliEnv, createClaudeCode, filesNote, parseCliOutput, readStreamLine, remoteCommand, reportedError } from "./claude-code.ts";
 import { fakeModelBin } from "./testing.ts";
 import { parseRuntimesYaml } from "./config.ts";
-import type { ClaudeCodeSpec, CompleteInput } from "./types.ts";
+import type { ChatTurn, ClaudeCodeSpec, CompleteInput } from "./types.ts";
 import { WINDOWS } from "../testing.ts";
 
 /** The stand-in as an ssh host would name it: a Windows path in Git Bash's forward-slash spelling, which the ssh word check admits. */
@@ -388,6 +388,28 @@ describe("chatArgs", () => {
         expect(await started("    claudeAiPages: true\n", interactive)).not.toContain("--disallowedTools");
       }
       expect(() => parseRuntimesYaml("runtimes:\n  claude:\n    kind: claude-code\n    claudeAiPages: always\n", {})).toThrow("claudeAiPages must be boolean");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a conversation's turn gets the to-do tool on every model; a one-shot turn and a side question do not", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-claude-steps-"));
+    try {
+      const cli = join(dir, "cli.ts");
+      const out = join(dir, "env.json");
+      await Bun.write(cli, `await Bun.write(${JSON.stringify(out)}, JSON.stringify([process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "", process.env.CLAUDE_CODE_ENABLE_TASKS ?? ""]));`);
+      const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !(k in STEP_LIST_ENV)));
+      const given = async (turn: Partial<ChatTurn>): Promise<string[]> => {
+        const rt = createClaudeCode(spec({ bin: [process.execPath, cli] }));
+        await new Promise<void>((done) => void rt.chat({ message: "hi", cwd: dir, env: clean, ...turn }, { onEvent: () => {}, onFinish: () => done() }));
+        await rt.closeLive?.();
+        return await Bun.file(out).json();
+      };
+      expect(await given({ interactive: true })).toEqual(["1", "0"]);
+      expect(await given({})).toEqual(["", ""]);
+      expect(await given({ interactive: true, aside: true, sessionId: "abc12345" })).toEqual(["", ""]);
+      expect(await given({ interactive: true, env: { ...clean, CLAUDE_CODE_ENABLE_TASKS: "1" } })).toEqual(["1", "1"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
