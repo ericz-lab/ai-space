@@ -19,6 +19,7 @@ import { fmtDuration } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, useLang } from "../i18n.ts";
 import { scrollBehavior } from "../motion.ts";
+import { picturesAgain } from "../pictures-again.ts";
 import { Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
 import ShowCard from "./ShowCard.tsx";
@@ -334,6 +335,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     acts: { onModel: () => handlers.current.onModel(), onRetry: () => handlers.current.newest && handlers.current.onAgain(handlers.current.newest) } satisfies FailureActs,
     changes: () => code !== null && openTab.current({ kind: "changes", session: code }),
   }), [code]);
+  useEffect(() => (box.current ? picturesAgain(box.current) : undefined), []);
   useEffect(() => {
     if (!reveal || !history) return;
     const el = [...(col.current?.querySelectorAll<HTMLElement>("[data-turn]") ?? [])].find((x) => x.dataset.turn === reveal);
