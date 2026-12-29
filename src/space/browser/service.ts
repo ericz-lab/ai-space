@@ -30,12 +30,16 @@ const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
 };
 
+/** The keyboard takes most of a phone's screen: what is typed in stays in sight. */
+const SHOW_FIELD_JS = `(() => { const e = document.activeElement; if (e && e !== document.body && e.scrollIntoViewIfNeeded) e.scrollIntoViewIfNeeded(); })()`;
+
 /** Whether the person's tap landed in something to type in, and what keyboard it wants. */
 const FOCUS_JS = `(() => {
   let e = document.activeElement;
   while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
   if (!e || !(e.isContentEditable || e.tagName === "TEXTAREA" || e.tagName === "INPUT" && !["button", "submit", "checkbox", "radio", "file", "range", "reset", "image"].includes(e.type))) return "";
-  return e.type === "password" ? "password" : ["tel", "email", "number"].includes(e.type) ? e.type : "text";
+  if (e.type === "password") return "password";
+  return ["tel", "email", "url", "numeric", "decimal"].includes(e.inputMode) ? e.inputMode : ({ tel: "tel", email: "email", url: "url", number: "decimal" })[e.type] || "text";
 })()`;
 
 const num = (v: unknown, min: number, max: number): number => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min);
@@ -191,6 +195,7 @@ export class BrowserService {
   /** @internal The viewer's: the page at the size of the person's screen while they have it. */
   async show(t: Task, size: { width: number; height: number; scale: number }): Promise<void> {
     if (t.control === "person") await t.ego.cdp("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: size.scale, mobile: size.width < 700 });
+    if (t.control === "person") await t.ego.call("evaluate", { js: SHOW_FIELD_JS });
     await t.ego.call("cast", { params: { format: "jpeg", quality: 70, maxWidth: size.width * size.scale, maxHeight: size.height * size.scale } });
   }
 

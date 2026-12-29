@@ -10,7 +10,7 @@
   @media (prefers-color-scheme: dark) { :root { --bg: #191918; --fg: #ededea; --dim: #9b9b95; --line: #343431; --field: #242422; --act: #ededea; --on: #191918; } }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
-  body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  body { position: fixed; inset: 0 0 auto; display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   header, footer { display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
   header { border-bottom: 1px solid var(--line); }
   footer { border-top: 1px solid var(--line); flex-wrap: wrap; }
@@ -22,7 +22,11 @@
   input { flex: 1; min-width: 0; font-size: 16px; }
   button[aria-pressed="true"], #main { background: var(--act); color: var(--on); border-color: var(--act); }
   #stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
-  canvas { max-width: 100%; max-height: 100%; touch-action: none; background: #fff; }
+  /* With the keyboard up, one row of tools leaves the room to the page. */
+  .typing #back, .typing #drag, .typing #where { display: none; }
+  .typing #line { flex-basis: 150px; }
+  .typing #reason { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  canvas { object-fit: contain; max-width: 100%; max-height: 100%; touch-action: none; background: #fff; }
   #note { color: var(--dim); padding: 24px; text-align: center; }
   /* Before the first answer the bars keep their place, so the page is laid out once, at its real size. */
   .new #main, .new #tools { visibility: hidden; }
@@ -36,7 +40,7 @@
 </header>
 <div id="stage"><canvas id="page" hidden></canvas><div id="note" role="status"></div></div>
 <footer id="tools">
-  <div id="line"><input id="text" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="type"></button></div>
+  <div id="line"><input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button id="type"></button></div>
   <button id="back"></button>
   <button id="drag" aria-pressed="false"></button>
   <button id="erase" aria-label="Backspace">⌫</button>
@@ -58,7 +62,7 @@ const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 
 function show(t) {
   task = t;
-  document.body.className = "";
+  document.body.classList.remove("new");
   const mine = t.control === "person";
   $("reason").textContent = mine ? t.reason || T.you : T.busy;
   $("where").textContent = t.account ? `${t.account} · ${t.url}` : t.url;
@@ -87,7 +91,7 @@ async function connect() {
       if (m.t === "task" && m.task) show(m.task);
       if (m.t === "focus") {
         $("text").type = m.kind === "password" ? "password" : "text";
-        $("text").inputMode = { tel: "tel", number: "decimal", email: "email" }[m.kind] || "text";
+        $("text").inputMode = ["tel", "email", "numeric", "decimal", "url"].includes(m.kind) ? m.kind : "text";
         $("text").placeholder = m.kind === "password" ? T.pw : m.kind ? T.type : T.ph;
         if (m.kind) $("text").focus(); else $("text").blur();
       }
@@ -114,29 +118,43 @@ let down = null;
 canvas.onpointerdown = (e) => {
   if (task?.control !== "person") return;
   canvas.setPointerCapture(e.pointerId);
-  down = { ...at(e), last: at(e).y, moved: false };
+  type(); // what was typed belongs to the field before this touch
+  down = { ...at(e), last: at(e).y, moved: false, drag };
   if (drag) send({ t: "down", ...at(e) });
 };
 canvas.onpointermove = (e) => {
   if (!down) return;
   const p = at(e);
-  if (drag) return send({ t: "move", ...p });
-  if (!down.moved && Math.hypot(p.x - down.x, p.y - down.y) < 8) return;
+  if (!down.drag && !down.moved) {
+    if (Math.hypot(p.x - down.x, p.y - down.y) < 8) return;
+    // Sideways pulls what is under the finger, as a slider wants; up and down scrolls. The button drags in every direction.
+    if (Math.abs(p.x - down.x) > Math.abs(p.y - down.y)) { down.drag = true; send({ t: "down", x: down.x, y: down.y }); }
+  }
+  if (down.drag) return send({ t: "move", ...p });
   down.moved = true;
   send({ t: "scroll", x: down.x, y: down.y, dy: down.last - p.y });
   down.last = p.y;
 };
 canvas.onpointerup = (e) => {
   if (!down) return;
-  if (drag) send({ t: "up", ...at(e) });
+  if (down.drag) send({ t: "up", ...at(e) });
   else if (!down.moved) send({ t: "tap", x: down.x, y: down.y });
   down = null;
 };
-canvas.onpointercancel = () => { if (down && drag) send({ t: "up", x: down.x, y: down.y }); down = null; };
+canvas.onpointercancel = () => { if (down?.drag) send({ t: "up", x: down.x, y: down.y }); down = null; };
 canvas.onwheel = (e) => { e.preventDefault(); send({ t: "scroll", ...at(e), dy: e.deltaY }); };
 
-const type = () => { const v = $("text").value; if (v) send({ t: "text", text: v }); $("text").value = ""; };
-$("type").onclick = type;
+let composing = false;
+$("text").addEventListener("compositionstart", () => { composing = true; });
+$("text").addEventListener("compositionend", () => { composing = false; });
+const type = () => {
+  // An input method still choosing words would put them back after the line is cleared; leaving the line ends that.
+  if (composing) $("text").blur();
+  const v = $("text").value;
+  if (v) send({ t: "text", text: v });
+  $("text").value = "";
+};
+$("type").onclick = () => { type(); $("text").focus(); };
 $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { type(); send({ t: "key", key: "Enter" }); } };
 $("back").onclick = () => send({ t: "back" });
 $("erase").onclick = () => send({ t: "key", key: "Backspace" });
@@ -145,6 +163,14 @@ $("drag").onclick = () => { drag = !drag; $("drag").setAttribute("aria-pressed",
 $("main").onclick = () => { type(); send({ t: task.control === "person" ? "done" : "take" }); };
 // Another task's link opened in this tab changes only the hash.
 addEventListener("hashchange", () => location.reload());
+// The phone's keyboard covers the page instead of resizing it: keep to the part that is left to see.
+const fit = () => { const v = visualViewport; document.body.style.height = `${v.height}px`; document.body.style.top = `${v.offsetTop}px`; };
+visualViewport.onresize = visualViewport.onscroll = fit;
+const touch = matchMedia("(pointer: coarse)").matches;
+$("text").onfocus = () => document.body.classList.toggle("typing", touch);
+$("text").onblur = () => document.body.classList.remove("typing");
+// A tool pressed must not take the keyboard away.
+for (const b of ["type", "erase", "enter"]) $(b).onpointerdown = (e) => e.preventDefault();
 let resized;
 new ResizeObserver(() => { clearTimeout(resized); resized = setTimeout(size, 200); }).observe($("stage"));
 connect();

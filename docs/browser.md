@@ -33,7 +33,9 @@ The text is ego's own snapshot: things that can be acted on are numbered (`@3`),
 
 Chrome's screencast sends a JPEG whenever the page changes and nothing while it is still. At most three pictures are on their way to the viewer; of the ones between, only the newest is kept. While the person has the page it is laid out at the size of their screen; afterwards it has the size of its window in ego again.
 
-Text is typed with the phone's own keyboard and sent whole, so an input method works as anywhere else.
+Text is typed with the phone's own keyboard and sent whole, so an input method works as anywhere else. It is sent by its button, by return, and by the next touch on the page, so it always lands in the field it was typed for. While the keyboard is up, the page is laid out in the room above it, with the field in sight.
+
+A sideways swipe drags what is under the finger, as slider checks want; up and down scrolls. The Drag button drags in every direction.
 
 ## Routes
 
