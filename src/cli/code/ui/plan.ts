@@ -1,34 +1,32 @@
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { ChatStep } from "../../../space/agents/steps.ts";
-import { isTodoTool, type TodoItem, todoItems, todoProgress } from "../../../space/agents/todos.ts";
+import { type TodoCall, type TodoItem, isTodoTool, readTodos, todoProgress } from "../../../space/agents/todos.ts";
+import { isFields } from "../../../space/decode.ts";
+import type { CodeTurn } from "../types.ts";
 import type { Strings } from "./strings.ts";
 import { accent, bold, dim, good, oneLine } from "./theme.ts";
 
-/** An agent's plan (TodoWrite, `update_plan`): the turn's newest one as a checklist, in place of a row for each update. */
+/** An agent's plan (TodoWrite, the Task tools, `update_plan`): the turn's newest one as a checklist, in place of a row for each update. */
 
 /** Items drawn while the turn runs; the ones around the item being worked on. */
 const MOST = 8;
 
-function itemsOf(step: ChatStep): TodoItem[] | null {
-  if (step.kind !== "tool" || step.state === "failed" || !isTodoTool(step.name)) return null;
+/** The call as the list is read from it; null for one that writes none, or came too long to be whole. */
+function callOf(step: ChatStep): TodoCall | null {
+  if (step.kind !== "tool" || !isTodoTool(step.name)) return null;
   try {
-    return todoItems({ name: step.name, input: JSON.parse(step.text) });
+    const input: unknown = JSON.parse(step.text || "{}");
+    return isFields(input) ? { kind: "tool", name: step.name, input, output: step.output, state: step.state } : null;
   } catch {
-    // Too long to have come whole.
     return null;
   }
 }
 
-/** The newest plan among a turn's steps, and the steps without its updates. */
-export function splitPlan(steps: ChatStep[]): { plan: TodoItem[]; rest: ChatStep[] } {
-  let plan: TodoItem[] = [];
-  const rest = steps.filter((step) => {
-    const items = itemsOf(step);
-    if (items) plan = items;
-    return !items;
-  });
-  return { plan, rest };
-}
+/** The list each turn wrote, by the turn's id: a later turn may only tick off what an earlier one listed. */
+export const plansOf = (turns: CodeTurn[]): ReadonlyMap<string, TodoItem[]> => readTodos(turns.map(({ id, steps }) => ({ id, steps: steps.flatMap((step) => callOf(step) ?? []) }))).lists;
+
+/** A turn's steps without the calls its plan is drawn from. A failed one keeps its row. */
+export const withoutPlan = (steps: ChatStep[]): ChatStep[] => steps.filter((step) => step.state === "failed" || !callOf(step));
 
 export function planLines(items: TodoItem[], live: boolean, t: Strings, width: number): string[] {
   if (!items.length) return [];

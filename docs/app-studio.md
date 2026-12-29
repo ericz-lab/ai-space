@@ -26,7 +26,7 @@ GitHub and without a coding tool outside the product.
    eight width, language and theme combinations, not `partial`) is clean or each remaining finding is
    explained. Among what it reports are the template's icon and placeholder copy still in place.
    Asked for an app in a conversation, Space Assistant does both steps itself: it creates the app at
-   once, builds a small first version and shows it with a `[[show app:NAME]]` line.
+   once, builds a small first version and shows it with a `[[show app:<name>]]` line.
 3. **Change it later.** Press New conversation over the app, which is its own assistant
    ([panel.md](panel.md#an-app-without-an-agent)) or Space Assistant again, or edit the files any other way (the web terminal,
    an editor on the machine), then `space app build NAME`.

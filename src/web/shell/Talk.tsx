@@ -29,9 +29,10 @@ import { refusal } from "./ModelPill.tsx";
 import TurnFailure from "./TurnFailure.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
+import { useStepLists } from "./TalkSteps.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, begun as beginTurn, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, askAside, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -305,6 +306,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     hitDone();
   }, [hit, talk.history, talk.older?.state]);
 
+  // The running turn's list of steps stands in the conversation; above the box only while it is out of view there.
+  const lists = useStepLists(talk.history, live);
+  const [listSeen, setListSeen] = useState(true);
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
   usePublished({ sid: view.machine === null && !compact ? reach.sid : null, running, unread: view.unread, liveSince: live?.startedAt, lastSince: talk.history?.at(-1)?.startedAt }, (names) => shell.putBeside?.(view.id, names.map((name) => ({ kind: "page", id: name }))));
   // A transcript read meanwhile may tell it first.
@@ -314,11 +318,11 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const heard = new Set(live?.steps.flatMap((s) => (s.kind === "steer" ? [s.text.trim()] : [])));
   const going = k.going.filter((g) => g.kept || ((g.asking || g.turn !== k.saying) && !heard.has(g.turn.message.trim())));
   const saying = going.some((g) => g.turn === begins) ? null : begins;
-  const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
+  const key = boxOf(view);
   return (
     <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow} onClick={onLink}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} lists={lists} onListSeen={setListSeen} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
@@ -344,7 +348,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
             undoRewind(session.id).then(rewound, (e: Error) => setNote(e.message)).finally(() => setUndoing(false));
           }} />
         )}
-        <DevelopTodoBar turns={turns} running={!!live} />
+        {!listSeen && <DevelopTodoBar items={lists.now} running />}
         {session?.missing && <p className="tk-error" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
         {sessionError && <p className="tk-error" role="alert">{t("talk.noSession", { error: sessionError })}</p>}
         {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{k.refused === MAY_HAVE ? t("chat.mayHave") : t("talk.queueWaits", { error: refusal(k.refused, t) })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
@@ -365,7 +369,11 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           queueTitle={!k.held ? (k.queue.every((x) => x.behind) ? t("talk.behind") : undefined) : <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
           onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
-          onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
+          onQueue={(turn) => {
+            setQueue(view.id, (q) => [...q, withOpen(turn)]);
+            // Its last words came after the person had left.
+            if (away.current && runId) watchQueue(reach, settings, runId);
+          }}
           onStop={stop}
           stopping={stopping}
           onSettings={change}

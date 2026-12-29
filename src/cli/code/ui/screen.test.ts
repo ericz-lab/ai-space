@@ -131,6 +131,20 @@ test("a plan is one checklist, the newest: above the editor while the turn runs,
   expect(await terminal.until("✓ Plan 1 of 1 · All done")).not.toContain("✓ Look");
 });
 
+test("a plan written with the Task tools goes on in the next turn, and a failed call of theirs keeps its row", async () => {
+  const { terminal, session } = await open();
+  const task = (name: string, input: unknown, output: string, state: "completed" | "failed" = "completed") => step({ kind: "tool", name, text: JSON.stringify(input, null, 2), output, state });
+  const first = turn("t1", "plan it", [
+    task("TaskCreate", { subject: "Look", description: "Look around" }, "Task #1 created successfully: Look"),
+    task("TaskCreate", { subject: "Fix", description: "Fix it" }, "Task #2 created successfully: Fix"),
+    task("TaskUpdate", { taskId: "1", status: "completed" }, "Updated task #1 status"),
+  ]);
+  session.show({ turns: [first] });
+  expect(await terminal.until("Plan 1 of 2 · Fix\n    ✓ Look\n    - Fix")).not.toMatch(/Task|subject/);
+  session.show({ turns: [first, turn("t2", "go on", [task("TaskUpdate", { taskId: "2", status: "completed" }, "Updated task #2 status"), task("TaskGet", { taskId: "7" }, "Task not found", "failed")])] });
+  expect(await terminal.until("✓ Plan 2 of 2 · All done")).toContain("Task not found");
+});
+
 test("a call's row says the field that tells most of its input, never JSON; and paths leave the directory out by any of its names", async () => {
   const call = (name: string, input: unknown) => step({ id: name + JSON.stringify(input), kind: "tool", name, text: typeof input === "string" ? input : JSON.stringify(input, null, 2) });
   const { terminal } = await open(new ScriptedSession({ place: { machine: "david", path: "/tmp/shop", project: "shop" }, turns: [turn("1", "go", [

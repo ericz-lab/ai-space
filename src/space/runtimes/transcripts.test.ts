@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { buildTurns, messagesToEvents } from "../../web/develop/develop-turns.ts";
-import { parseClaudeTranscript } from "./transcripts.ts";
+import { readTodos } from "../agents/todos.ts";
+import { parseClaudeTranscript, parseCodexTranscript, scriptPlans } from "./transcripts.ts";
 
 const queued = (prompt: unknown, over: Record<string, unknown> = {}) => ({ type: "attachment", attachment: { type: "queued_command", prompt, commandMode: "prompt", ...over } });
 const says = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -22,4 +23,38 @@ test("a message added to a running turn is in Claude Code's transcript where the
 
 test("what the CLI queued for the model itself is not a message", () => {
   expect(parsed({ type: "user", message: { content: "go" } }, queued("a reminder", { isMeta: true }), says("ok")).map((m) => m.text)).toEqual(["go", "ok"]);
+});
+
+const listed = (messages: Parameters<typeof messagesToEvents>[0]) => [...readTodos(buildTurns(messagesToEvents(messages))).lists.values()].map((items) => items.map((i) => `${i.text} ${i.status}`));
+
+test("the steps written with the Task tools come together from a stored transcript, over two turns", () => {
+  let n = 0;
+  const call = (name: string, input: unknown, output: string) => {
+    const id = `t${++n}`;
+    return [{ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } }, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } }];
+  };
+  const ask = (content: string) => ({ type: "user", message: { content } });
+  const messages = parsed(
+    ask("tidy the notes"),
+    ...call("TaskCreate", { subject: "Read the notes", description: "all" }, "Task #1 created successfully: Read the notes"),
+    ...call("TaskCreate", { subject: "Sort them", description: "by day" }, "Task #2 created successfully: Sort them"),
+    ...call("TaskUpdate", { taskId: "1", status: "completed" }, "Updated task #1 status"),
+    ...call("TaskUpdate", { taskId: "2", status: "in_progress" }, "Updated task #2 status"),
+    says("Which order?"),
+    ask("newest first"),
+    ...call("TaskUpdate", { taskId: "2", status: "completed" }, "Updated task #2 status"),
+    says("Done."),
+  );
+  expect(listed(messages)).toEqual([["Read the notes done", "Sort them active"], ["Read the notes done", "Sort them done"]]);
+});
+
+test("Codex's plan is read back from its call, and from code mode's script, beside the items", () => {
+  const sid = "c0de0005-0000-4000-8000-000000000000";
+  const plan = (a: string, b: string) => ({ plan: [{ step: "Read", status: a }, { step: "Write", status: b }] });
+  const script = (p: unknown) => ({ type: "response_item", payload: { type: "custom_tool_call", name: "exec", call_id: "x", input: `await tools.update_plan(${p});\ntext("ok");` } });
+  const jsonl = (...rest: unknown[]) => [{ type: "session_meta", payload: { id: sid, cwd: "/w" } }, { type: "event_msg", payload: { type: "user_message", message: "go" } }, { type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", id: "c", command: "ls", aggregated_output: "", status: "completed", exit_code: 0 } } }, ...rest].map((l) => JSON.stringify(l)).join("\n");
+  const direct = { type: "response_item", payload: { type: "function_call", name: "update_plan", call_id: "p", arguments: JSON.stringify(plan("in_progress", "pending")) } };
+  expect(listed(parseCodexTranscript(jsonl(direct), "/w", sid)!)).toEqual([["Read active", "Write pending"]]);
+  expect(listed(parseCodexTranscript(jsonl(script(JSON.stringify(plan("completed", "in_progress")))), "/w", sid)!)).toEqual([["Read done", "Write active"]]);
+  expect(scriptPlans('await tools.update_plan({ explanation: "a } b", plan: [{ step: \'One\', status: "pending" },] }); tools.update_plan(made)')).toEqual([{ explanation: "a } b", plan: [{ step: "One", status: "pending" }] }]);
 });

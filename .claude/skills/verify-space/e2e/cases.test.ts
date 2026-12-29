@@ -32,6 +32,7 @@ describe("parseSuite", () => {
     expect(() => parseSuite(minimal([{ goto: "/" }, { text: "x" }], { allow: ["("] }))).toThrow();
     expect(() => parseSuite({ cases: [...minimal([{ goto: "/" }, { text: "x" }]).cases, ...minimal([{ goto: "/" }, { text: "y" }]).cases] })).toThrow(/duplicate id/);
     expect(() => parseSuite({ cases: [] })).toThrow(/non-empty/);
+    expect(() => parseSuite(minimal([{ goto: "/" }, { text: "x" }], { speech: true, apps: ["listener"] }))).toThrow(/speech/);
   });
 
   test("--only matches a tag, an id or a part of one", () => {

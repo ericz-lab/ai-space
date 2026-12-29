@@ -8,7 +8,7 @@ import { spawnCollect } from "./process.ts";
 import { parseCodexTranscript } from "./transcripts.ts";
 import { fakeCodexBin } from "./testing-codex.ts";
 import type { ChatTurn, CompleteInput, ImageInput } from "./types.ts";
-import { WINDOWS } from "../testing.ts";
+import { eventually, WINDOWS } from "../testing.ts";
 
 const input = (over: Partial<CompleteInput> = {}): CompleteInput => ({ model: "gpt-6-luna", system: "Translate into Chinese. Only JSON.", prompt: "hello", tools: [], tag: "test", maxTokens: 100, timeoutMs: 3000, ...over });
 /** Where a path of the "remote" shell is on this machine: Git Bash maps its POSIX paths (`/tmp`) onto Windows ones. */
@@ -206,7 +206,7 @@ describe("Codex chat", () => {
       expect(answer.images).toEqual([Array.from(bytes)]);
       expect(answer.args).toContain("read-only");
       const path = answer.args[answer.args.indexOf("--image") + 1];
-      for (let i = 0; i < 50 && await Bun.file(path).exists(); i++) await Bun.sleep(5);
+      await eventually(async () => !(await Bun.file(path).exists()));
       expect(await Bun.file(path).exists()).toBe(false);
     }
   });

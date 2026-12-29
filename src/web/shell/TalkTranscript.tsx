@@ -27,6 +27,7 @@ import TurnFailure, { type FailureActs } from "./TurnFailure.tsx";
 import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
 import { AppOffer, Ask, Child, Choices, Result, StateMark } from "./TalkBlocks.tsx";
 import TalkOlder from "./TalkOlder.tsx";
+import TalkSteps, { type useStepLists } from "./TalkSteps.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
@@ -143,6 +144,8 @@ type TurnProps = {
   onRewind?: (turn: DevTurn) => void;
   /** Open the turn's changes beside the conversation (a Develop session). */
   onChanges?: () => void;
+  /** The running turn's list of steps came into view, or left it. */
+  onListSeen?: (seen: boolean) => void;
   /** Allow what the turn was refused, and ask again. */
   onAllow?: (tools: string[]) => void;
   /** Send one of the answers it offers. */
@@ -155,7 +158,7 @@ type TurnProps = {
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onAllow, onChoose, error: told, source, acts }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, earlier, onEarlier, onAnswer, onRewind, onChanges, onListSeen, onAllow, onChoose, error: told, source, acts }: TurnProps) {
   const { t, lang } = useLang();
   const { turn } = laid;
   const running = turn.end === "running";
@@ -184,6 +187,8 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
         return onAnswer ? <div key={b.id} className="tk-alone"><Ask step={b.step} onAnswer={onAnswer} /></div> : null;
       case "added":
         return parseResultHeader(b.text) ? <Result key={b.id} text={b.text} /> : <PersonMessage key={b.id} text={b.text} />;
+      case "list":
+        return <TalkSteps key={b.id} items={b.items} end={turn.end} onSeen={onListSeen} />;
       case "compact":
         return <CompactDivider key={b.id} step={b.step} />;
     }
@@ -237,11 +242,14 @@ const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 const NOTHING_KEPT: ReadonlyMap<string, Kept> = new Map();
 
-export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onChoose, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
+export default function TalkTranscript({ view, reach, session, talk, lists, onListSeen, agent, onAnswer, onAllow, onChoose, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
   reach: Reach;
   session: SessionView | null;
   talk: Live;
+  lists: ReturnType<typeof useStepLists>;
+  /** Whether the running turn's list is in view; the same function every time. */
+  onListSeen: (seen: boolean) => void;
   agent: AgentInfo | undefined;
   onAnswer: Answer;
   onAllow: (tools: string[]) => void;
@@ -295,9 +303,9 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     if ([...now].some(([id, at]) => kept.get(id) !== at)) setKept(now);
   }
   const keptPast = history?.some((x) => kept.has(x.id)) ? kept : NOTHING_KEPT;
-  const historyRows = useMemo(() => layTurns(history ?? [], clean, keptPast), [history, clean, keptPast]);
+  const historyRows = useMemo(() => layTurns(history ?? [], clean, keptPast, lists.past), [history, clean, keptPast, lists.past]);
   // The running turn is laid apart, so a word that comes leaves the turns above as they are.
-  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean, kept)] : historyRows), [historyRows, live, clean, kept]);
+  const rows = useMemo(() => mergeChildren(live ? [...historyRows, ...layTurns([live], clean, kept, lists.now ? new Map([[live.id, lists.now]]) : undefined)] : historyRows), [historyRows, live, clean, kept, lists.now]);
   const past = live ? rows.slice(0, -1) : rows;
   const now = live ? rows.at(-1)! : null;
   const shownNow = new Set(now?.blocks.flatMap((b) => (b.kind === "show" ? [b.id] : [])));
@@ -352,7 +360,7 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const row = (l: LaidTurn, last: boolean) => (
     <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
       error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
-      {...(l === now ? { onAnswer: stable.answer, earlier: talk.earlier, onEarlier: talk.readEarlier } : { onAllow: stable.allow, ...(last && onChoose ? { onChoose: stable.choose } : {}) })}
+      {...(l === now ? { onAnswer: stable.answer, onListSeen, earlier: talk.earlier, onEarlier: talk.readEarlier } : { onAllow: stable.allow, ...(last && onChoose ? { onChoose: stable.choose } : {}) })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );
   return (

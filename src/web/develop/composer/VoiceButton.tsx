@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { boolean, decodeValue, object, optional, string } from "../../../space/decode.ts";
 import { useLang } from "../../i18n.ts";
-import { LiveVoice, type VoiceState, loadVoiceLanguage, voiceLanguage } from "../../voice.ts";
+import type { VoiceState } from "../../voice.ts";
 
 /**
  * The composer's microphone (docs/develop.md#composer): live dictation through the Space's speech
  * service (`WS /api/speech/live`, docs/speech.md#live-protocol), with the panel's recorder
  * (`voice.ts`, the command box's). Shown only when the Space has a live speech provider configured
- * (`GET /api/speech`) and the browser can record; the words land after what is already typed.
+ * (`GET /api/speech`) and the browser can record; the words land after what is already typed
+ * (`dictation.ts`, which outlives the box).
  */
 
 let liveConfigured: Promise<boolean> | null = null;
@@ -24,44 +25,29 @@ function canDictate(): Promise<boolean> {
   return liveConfigured;
 }
 
-export default function VoiceButton({ text, onText, onError, disabled }: { text: string; onText: (text: string) => void; onError: (message: string) => void; disabled?: boolean }) {
-  const { t, lang } = useLang();
-  const [state, setState] = useState<VoiceState | "off">("off");
-  const recorder = useRef<LiveVoice | null>(null);
+const Turning = () => <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="30 14" className="omni-spinner" />;
+/** On Send, while it waits for the last words. */
+export const Spinner = () => <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><Turning /></svg>;
+
+export default function VoiceButton({ state, onPress, disabled }: { state: VoiceState; /** Begins to listen, or stops. */ onPress: () => void; disabled?: boolean }) {
+  const { t } = useLang();
+  const [shown, setShown] = useState(false);
   useEffect(() => {
     if (typeof AudioWorkletNode === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
     let gone = false;
-    void canDictate().then((ok) => !gone && ok && setState("idle"));
+    void canDictate().then((ok) => !gone && ok && setShown(true));
     return () => {
       gone = true;
-      recorder.current?.dispose();
-      recorder.current = null;
     };
   }, []);
-  if (state === "off") return null;
+  if (!shown) return null;
   const live = state === "recording" || state === "connecting";
-  const toggle = () => {
-    if (recorder.current) return recorder.current.stop();
-    if (state !== "idle") return;
-    const session = new LiveVoice(
-      text,
-      onText,
-      (s) => {
-        setState(s);
-        if (s === "idle") recorder.current = null;
-      },
-      (error) => onError(t("develop.voiceFailed", { error })),
-      voiceLanguage(loadVoiceLanguage(), lang),
-    );
-    recorder.current = session;
-    void session.start();
-  };
   const label = t(live ? "develop.voiceStop" : "develop.voice");
   return (
-    <button type="button" className={`chat-attach develop-mic ${state}`} title={label} aria-label={label} aria-pressed={live} disabled={disabled || state === "transcribing"} onClick={toggle}>
+    <button type="button" className={`chat-attach develop-mic ${state}`} title={label} aria-label={label} aria-pressed={live} disabled={disabled || state === "transcribing"} onClick={onPress}>
       <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
         {state === "transcribing" ? (
-          <circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="30 14" className="omni-spinner" />
+          <Turning />
         ) : live ? (
           <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
         ) : (

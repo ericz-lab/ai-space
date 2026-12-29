@@ -20,6 +20,7 @@ import { INSTALL_STAGES } from "../core/first-launch.ts";
 import { Connections } from "./connections.ts";
 import { FirstLaunch, watchConnections } from "./first-launch.ts";
 import { LocalSpace, type LocalState } from "./local-space.ts";
+import { eventually } from "../../../../src/space/testing.ts";
 
 const posix = describe.skipIf(process.platform === "win32");
 
@@ -232,7 +233,7 @@ describe("when the client acts by itself", () => {
     const urls = () => c.all().map((x) => x.url);
     /** What a removal set going has settled. */
     const settle = async () => {
-      for (let i = 0; i < 200 && (fl.state.phase === "looking" || fl.state.phase === "connecting"); i++) await Bun.sleep(1);
+      await eventually(() => fl.state.phase !== "looking" && fl.state.phase !== "connecting");
     };
     const start = () => watchConnections(fl, c, { get: () => kept.removed, set: (v) => (kept.removed = v) });
     return { c, fl, states, urls, settle, start, kept };

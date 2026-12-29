@@ -267,7 +267,7 @@ const VARIANTS: [RegExp, ToolVariant][] = [
   [/^(webfetch|websearch|web_fetch|web_search|fetch|browse)$/i, "web"],
   [/^(run_code|code)$/i, "code"],
   [/^(task|agent|subagent|spawn_agent|send_message|wait_agent)$/i, "task"],
-  [/^(todowrite|todo_write|update_plan)$/i, "plan"],
+  [/^(todowrite|todo_write|update_plan|task(create|update|list|get))$/i, "plan"],
   [/^monitor$/i, "monitor"],
 ];
 export const toolVariant = (name: string): ToolVariant => {

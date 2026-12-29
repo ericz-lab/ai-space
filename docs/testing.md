@@ -16,7 +16,7 @@
 
 `bun run test:serial` is the plain single-process `bun test`; `bun test ./path/file.test.ts` stays the quick way to run one file.
 
-A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does (the list is empty).
+A test file therefore runs beside others. It takes a port with `port: 0` and `hostname: "127.0.0.1"` (a server on every address can share its port with another process's `127.0.0.1` listener, and fetches then reach the wrong one), keeps its files in its own `mkdtemp` directory, and waits for events rather than for fixed times that a loaded machine stretches. Where there is no event to wait for, `eventually` (`src/space/testing.ts`) looks until a condition holds, for up to 10 seconds. A file that cannot runs alone after the others: add it to `SERIAL` in `scripts/test.ts` with the reason, and the one system that needs it if only one does (the list is empty).
 
 ## The temporary home
 
@@ -117,6 +117,8 @@ Steps (one key each):
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |
 
 A case with `apps: [listener, murmur]` runs on a second Server where a package of each name is installed, all with the page of `.claude/skills/verify-space/e2e/listener/`, which records from the microphone. Chrome's microphone is made up and granted to every page, so such a case tests ai-space's own question, not the browser's.
+
+A case with `speech: true` runs on a Server of its own that can dictate, through the stand-in speech server `.claude/skills/verify-space/e2e/speech.ts`: while the made-up microphone records it hears a draft that stops halfway, and the case picks what comes 1.5 s after the stop with the voice language (`localStorage` `panel-voice-language`): `zh` the whole, corrected sentence, `ko` an error, `ja` nothing; `en` is `zh` with a longer draft 2.5 s after the first, which corrects it.
 
 A target is what `control-space` takes: `role=button[name="Send"]` (the accessibility tree's role and exact name; `name^=` for the start of one), `text=Inbox` (contains) or `text="Inbox"` (exact), or a CSS selector. Prefer roles and names: they are what a person sees, and `bun run control-space snapshot` prints them. A case starts with `goto` (or `viewport`), and must check something (`see`, `gone`, `text`, `noText`, `js` or `api`); `cases.ts` refuses a list that breaks these rules before anything starts. Write it against what a person does (tiles, links, keys, menus) and check the result where it lands (the DOM, then the Server through `api`). Run it alone with `--only <id>` and then the whole list, a few times, before committing it.
 

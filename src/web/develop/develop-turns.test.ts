@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive } from "./transcript/testing-streams.ts";
 import {
   LiveTurn, buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
-  resultCount, shortPath, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type ToolStep,
+  resultCount, shortPath, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type DevTurn, type ToolStep,
 } from "./develop-turns.ts";
-import { todoItems, todoProgress } from "../../space/agents/todos.ts";
+import { readTodos, todoItems, todoProgress } from "../../space/agents/todos.ts";
 
 const live = (events: unknown[], ended?: "done" | "interrupted" | "failed") => buildLiveTurn("Push the release", 1000, events.map((ev, i) => ({ ev, at: 1000 + i * 1000 })), ended);
 const tool = (steps: DevStep[], id: string) => steps.find((s): s is ToolStep => s.kind === "tool" && s.id === id)!;
@@ -208,10 +208,54 @@ describe("diffs built from an edit", () => {
   });
 });
 
+describe("the list of steps", () => {
+  let n = 0;
+  const call = (name: string, input: Record<string, unknown>, output = "ok", state: ToolStep["state"] = "completed", result?: Record<string, unknown>): ToolStep => ({ kind: "tool", id: `l${++n}`, name, input, output, state, children: [], ...(result ? { result } : {}) });
+  const turn = (id: string, ...steps: ToolStep[]): DevTurn => ({ id, person: "go", steps, end: "done" });
+  const create = (id: number, subject: string) => call("TaskCreate", { subject, description: "" }, `Task #${id} created successfully: ${subject}`);
+  const update = (taskId: string, change: Record<string, unknown>) => call("TaskUpdate", { taskId, ...change }, `Updated task #${taskId} status`);
+  const said = (items?: { text: string; status: string }[]) => items?.map((i) => `${i.text} ${i.status}`);
+
+  test("the Task tools' calls add up to one list: created, begun, renamed, done, deleted", () => {
+    const { lists } = readTodos([turn("a", create(1, "Read"), create(2, "Write"), create(3, "Send"), update("1", { status: "completed" }), update("2", { status: "in_progress", subject: "Write it" }), update("3", { status: "deleted" }))]);
+    expect(said(lists.get("a"))).toEqual(["Read done", "Write it active"]);
+  });
+
+  test("a create still running, a failed call and an update of an unknown task change nothing", () => {
+    const running = { ...create(2, "Write"), output: "", state: "running" as const };
+    const { lists } = readTodos([turn("a", create(1, "Read"), running, call("TaskUpdate", { taskId: "9", status: "completed" }, "Task not found"), { ...update("1", { status: "completed" }), state: "failed" })]);
+    expect(said(lists.get("a"))).toEqual(["Read pending"]);
+    // The id from the result, where the stream gives one.
+    expect(readTodos([turn("a", call("TaskCreate", { subject: "Read" }, "", "completed", { task: { id: "4" } }))]).tasks.has("4")).toBe(true);
+  });
+
+  test("a later turn goes on with the tasks left open; once all are done the next list is a new one", () => {
+    const first = turn("a", create(1, "Read"), create(2, "Write"), update("1", { status: "completed" }));
+    const second = turn("b", update("2", { status: "completed" }));
+    const third = turn("c", create(3, "Send"));
+    const { lists, tasks } = readTodos([first, second, third]);
+    expect([...lists].map(([id, items]) => [id, said(items)])).toEqual([["a", ["Read done", "Write pending"]], ["b", ["Read done", "Write done"]], ["c", ["Send pending"]]]);
+    // The running turn, read apart on top of the past.
+    expect(said(readTodos([turn("d", update("3", { status: "in_progress" }))], tasks).lists.get("d"))).toEqual(["Send active"]);
+  });
+
+  test("a list read tells what the page did not see, and is no list of the turn's own", () => {
+    const read = call("TaskList", {}, "#1 [completed] Read\n#2 [pending] Write [blocked by #1]");
+    expect(readTodos([turn("a", read)]).lists.size).toBe(0);
+    expect(said(readTodos([turn("a", read, update("2", { status: "in_progress" }))]).lists.get("a"))).toEqual(["Read done", "Write active"]);
+  });
+
+  test("a whole list replaces the one before; an empty one takes it away", () => {
+    const todo = (...status: string[]) => call("TodoWrite", { todos: status.map((s, i) => ({ content: `S${i}`, activeForm: "Doing", status: s })) });
+    expect(said(readTodos([turn("a", todo("in_progress", "pending"), todo("completed", "in_progress"))]).lists.get("a"))).toEqual(["S0 done", "S1 active"]);
+    expect(readTodos([turn("a", todo("pending"), todo())]).lists.size).toBe(0);
+  });
+});
+
 describe("small rules", () => {
   test("tool kinds by name, Claude Code's and Codex's", () => {
-    expect(["Edit", "MultiEdit", "Write", "Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite", "update_plan", "Task", "Agent", "mcp__github__x", "AskUserQuestion", "Weird"].map(toolKind)).toEqual(
-      ["edit", "edit", "write", "bash", "read", "search", "search", "web", "web", "todo", "todo", "task", "task", "mcp", "question", "other"],
+    expect(["Edit", "MultiEdit", "Write", "Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "TodoWrite", "update_plan", "TaskCreate", "TaskUpdate", "Task", "Agent", "mcp__github__x", "AskUserQuestion", "Weird"].map(toolKind)).toEqual(
+      ["edit", "edit", "write", "bash", "read", "search", "search", "web", "web", "todo", "todo", "todo", "todo", "task", "task", "mcp", "question", "other"],
     );
   });
 

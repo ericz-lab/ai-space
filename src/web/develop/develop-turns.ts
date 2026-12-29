@@ -15,7 +15,7 @@ import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
-import { isTodoTool, type TodoItem, todoItems } from "../../space/agents/todos.ts";
+import { type TodoItem, readTodos } from "../../space/agents/todos.ts";
 import { taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values
@@ -660,11 +660,11 @@ export type ToolKind = "edit" | "write" | "bash" | "read" | "search" | "web" | "
 /** Which renderer draws a call, by its name (Claude Code's and Codex's names, and MCP's). */
 export function toolKind(name: string): ToolKind {
   if (/^mcp__/.test(name)) return "mcp";
-  if (isTodoTool(name)) return "todo";
   if (/^(askuserquestion|request_user_input)$/i.test(name)) return "question";
   const v = toolVariant(name);
   if (v === "edit" || v === "write" || v === "bash" || v === "read" || v === "search" || v === "web" || v === "task") return v;
   if (v === "monitor") return "bash";
+  if (v === "plan") return "todo";
   return "other";
 }
 
@@ -932,19 +932,8 @@ export function foldTurn(turn: Pick<DevTurn, "steps" | "end">, tail = LIVE_TAIL)
 
 // ------------------------------------------------------------------ to-do lists
 
-/** The session's newest to-do list (the last update wins), from the newest turn back. */
-export function latestTodos(turns: DevTurn[]): TodoItem[] | null {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const steps = turns[i]!.steps;
-    for (let j = steps.length - 1; j >= 0; j--) {
-      const s = steps[j]!;
-      if (s.kind !== "tool") continue;
-      const items = todoItems(s);
-      if (items) return items;
-    }
-  }
-  return null;
-}
+/** The session's newest to-do list. */
+export const latestTodos = (turns: DevTurn[]): TodoItem[] | null => [...readTodos(turns).lists.values()].at(-1) ?? null;
 
 // ------------------------------------------------------------------ waiting, changes
 

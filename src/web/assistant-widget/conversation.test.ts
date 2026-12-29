@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Conversation, fromTranscript } from "./conversation.ts";
+import { eventually } from "../../space/testing.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -104,7 +105,7 @@ test("a restored conversation follows its running turn and keeps the marks of th
   }) as typeof fetch;
   const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
   await c.restore("s1");
-  for (let i = 0; i < 100 && (c.state.msgs.length < 2 || c.state.busy); i++) await Bun.sleep(5);
+  await eventually(() => c.state.msgs.length >= 2 && !c.state.busy);
   expect(c.state.msgs[0]).toMatchObject({ role: "user", text: "wait", carried: ["context"] });
   expect(c.state.msgs).toHaveLength(2);
 });
@@ -133,7 +134,7 @@ function runningSession() {
   }) as typeof fetch;
   return { end, sent };
 }
-const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(5); };
+const until = async (ok: () => boolean) => { await eventually(ok); };
 
 test("a message that waited for a followed turn is sent when that turn ends", async () => {
   const space = runningSession();

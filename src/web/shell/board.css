@@ -61,7 +61,7 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 .bd-app iframe { border-top: 1px solid var(--hairline); }
 .bd-still { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 14px 14px; text-align: center; }
 .bd-still .btn2 { text-decoration: none; }
-.bd-away { align-items: center; justify-content: center; gap: 4px; padding: 12px; background: none; border-style: dashed; }
+.bd-away { align-items: center; justify-content: center; text-align: center; gap: 4px; padding: 12px; background: none; border-style: dashed; }
 .bd-away-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .bd-away .notice { margin: 0; }
 

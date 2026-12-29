@@ -11,7 +11,7 @@ import { PromptKeys } from "./keys.ts";
 import { Picker, type Row } from "./list.ts";
 import { Draft, MainScreen } from "./main-screen.ts";
 import { OutputView } from "./output.ts";
-import { planLines, splitPlan } from "./plan.ts";
+import { planLines, plansOf } from "./plan.ts";
 import { footerLines, FRAME_MS, statusLine, waitingLines } from "./status.ts";
 import { onWindows, type Strings, stringsOf } from "./strings.ts";
 import { dirsOf } from "./steps.ts";
@@ -128,8 +128,9 @@ export class CodeScreen {
       this.stopping = false;
       if (this.note?.text === this.t.fromNext) this.note = null;
     }
-    this.plan = splitPlan(turn?.steps ?? []).plan;
-    this.transcript.show(view.turns);
+    const plans = plansOf(view.turns);
+    this.plan = (turn && plans.get(turn.id)) ?? [];
+    this.transcript.show(view.turns, plans);
     this.ask();
     // The turn ended without reading them, and nobody sends them again. With words queued the next turn begins at
     // once, and a stop would hit that one: they wait for its end.

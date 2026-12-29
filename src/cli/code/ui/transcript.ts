@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
 import { type Component, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ChatStep } from "../../../space/agents/steps.ts";
+import type { TodoItem } from "../../../space/agents/todos.ts";
 import type { CodeTurn, CodeView, Place } from "../types.ts";
-import { planLines, splitPlan } from "./plan.ts";
+import { planLines, withoutPlan } from "./plan.ts";
 import { isRead, personLines, type StepContext, StepLines } from "./steps.ts";
 import { onWindows, type Strings } from "./strings.ts";
 import { bad, bold, clean, dim, hang, oneLine, warn } from "./theme.ts";
@@ -40,6 +41,9 @@ class TurnLines implements Component {
   private lines: string[] = [];
   private readonly steps = new Map<string, StepLines>();
 
+  /** The list it wrote, as it left it. It follows from this turn and the ones before, so a new one comes with a new `turn`. */
+  plan: TodoItem[] = [];
+
   constructor(public turn: CodeTurn, private readonly c: StepContext) {}
 
   invalidate(): void {
@@ -52,8 +56,8 @@ class TurnLines implements Component {
     const live = turn.end === "running";
     const lines = ["", ...(turn.person === null ? [dim(truncateToWidth(`• ${c.t.backgroundTurn}`, width, "…"))] : personLines(turn.person, width))];
     let tight = false;
-    const { plan, rest } = splitPlan(turn.steps);
-    for (const row of rows(rest)) {
+    const { plan } = this;
+    for (const row of rows(withoutPlan(turn.steps))) {
       const id = row[0]!.id;
       const kept = this.steps.get(id) ?? new StepLines();
       this.steps.set(id, kept);
@@ -82,11 +86,12 @@ export class Transcript implements Component {
 
   constructor(private readonly head: CodeView, private readonly c: StepContext) {}
 
-  show(turns: CodeTurn[]): void {
+  show(turns: CodeTurn[], plans: ReadonlyMap<string, TodoItem[]>): void {
     const known = new Map(this.turns.map((x) => [x.turn.id, x]));
     this.turns = turns.map((turn) => {
       const kept = known.get(turn.id) ?? new TurnLines(turn, this.c);
       kept.turn = turn;
+      kept.plan = plans.get(turn.id) ?? [];
       return kept;
     });
   }

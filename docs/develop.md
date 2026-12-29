@@ -373,6 +373,30 @@ ASR) default and the browser can record: the panel's recorder (`voice.ts`, the c
 `WS /api/speech/live` with the tag `voice-input`, the words added after what is typed. Hidden
 otherwise.
 
+Drafts of what is said arrive while the person speaks; the corrected last words come after the recording
+stops, usually within a second, up to about 15 s when the recognizer has to load its model first. So a
+dictation is kept outside the box, one per conversation (`composer/dictation.ts`), and until it is over only
+it sends its words:
+
+- **Enter, or Send, means the person has finished speaking.** The recording ends, the box says "Sends when
+  transcribed" and cannot be written in, and the whole message goes once when the last words are in, with what
+  was typed before it and what is attached. Pressed again meanwhile it does nothing more.
+- **Don't send** (Esc) keeps the words in the box; those still to come join them.
+- **What is typed while something is being said stays** (`composer/spoken-text.ts`), also after the microphone
+  went off. The text up to the last change stands as the person left it, deletions included: the recognizer's
+  later corrections do not reach it, and only words that are new follow it. What was said behind the change is
+  still corrected. A result is lined up with the words the person wrote into; where the recognizer has changed
+  just the last of them, that word is shown again rather than left out. The recognizer is a moment behind the
+  voice, so a word said right before typing can land after what was typed.
+- **Words heard while the person types wait** until they have paused for a second, and while an input method
+  (Pinyin) composes until it is done, so none lands inside a word. Enter does not wait for the pause. The caret
+  stays where the person put it; at the end of the box it stays at the end.
+- **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
+  heard and says why. Words that come later still join it, unsent.
+- **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the
+  conversation it was spoken in; without Enter the words are in that conversation's draft. On the shell's start,
+  a second message being spoken while the first is on its way goes on in the conversation the first one made.
+
 ### The model during a session
 
 The model pill stays live. What a change means, from runtimes.md and the chat route:
@@ -718,8 +742,8 @@ Not verified:
 
 - A real model's turn, its real usage figures and a real `/compact` (no sign-in in the isolated
   Server); the commands of a real CLI reaching the page (the CLI's answer was checked on its own).
-- Voice input (no speech provider in the isolated Server: the microphone stays hidden, as meant);
-  pictures kept in a draft through a reload (covered by the unit tests only); Windows.
+- Voice input with a real microphone and recognizer (the `dictation` cases of `bun run e2e` play a
+  stand-in speech server, [testing.md](testing.md#adding-a-case)); pictures kept in a draft through a reload (covered by the unit tests only); Windows.
 - Codex's ring against the real app-server (the stand-in's notification shape, checked against
   0.167's schema, only).
 
@@ -783,8 +807,9 @@ the reader's place holds.
 the input, with the record's line numbers when it has a `structuredPatch`, +/− in the row, 24
 lines before "Show all", and "Open file"; Bash and Codex commands (command, the last 8 lines of
 output, exit status, time); Read, Grep, Glob and LS on one line with the count; WebFetch and
-WebSearch; TodoWrite and Codex's plan (`turn/plan/updated`, sent as an `update_plan` call) as a
-checklist; thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
+WebSearch; TodoWrite, Claude Code's Task tools and Codex's plan (`turn/plan/updated`, sent as an
+`update_plan` call) as one row each, a click from the list as it stood then
+([runtimes.md](runtimes.md#the-list-of-steps)); thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
 Codex's MCP calls) as server and tool. Replies are Markdown with code blocks split out, each with
 its language and Copy; no syntax colouring.
 
@@ -809,7 +834,7 @@ turn).
 **For the shell.** `DevelopConversation` takes `onOpenFile(path: string, line?: number)` and
 `onReview(turnId: string)` (both no-op by default) and `onFork()`; `Develop.tsx` opens the Files or
 Changes tab for them. Exported for the space above the composer: `DevelopWaitingStrip({ live })`
-("Waiting for you: <what>", a click scrolls to the card) and `DevelopTodoBar({ turns, running })`
+("Waiting for you: <what>", a click scrolls to the card) and `DevelopTodoBar({ items, running })`
 ("3 of 7" with the current item; a click lists them).
 
 **Taken from other projects** (read on GitHub, no code copied): Orca, folding only once a turn

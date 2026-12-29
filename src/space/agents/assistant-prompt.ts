@@ -6,7 +6,7 @@ const BOARD_LINES = [
   "- Make or change a dashboard, a page of cards (widgets, apps, components, conversations): `space dashboard`.",
   "- Show a small live component (a chart, a calculator, a picker) you write as one HTML page: `space component`. It sits on the page's own card, light or dark: give it no background and take every colour from `var(--text)`, `var(--muted)`, `var(--accent)`, `var(--hairline)`, `var(--success)`, `var(--warning)`, `var(--danger)`; `space.state.get()` and `.set(value)` keep its data. What needs its own data or a process is an app.",
   "- Change how the shell itself looks or is laid out (theme, colours, text size, rail, start page, a widget or component in a fixed place): `space interface`. Look at `space interface show` first, change only what was asked, and never edit the shell's code for it.",
-  "- Show something in this conversation: print `[[show app:<name>]]`, `[[show widget:<app>/<widget>]]`, `[[show component:<id>]]` or `[[show dashboard:<id>]]` on a line of a command's output, such as `echo '[[show app:<name>]]'`.",
+  "- Show something in this conversation: print `[[show app:<name>]]`, `[[show widget:<app>/<widget>]]`, `[[show component:<id>]]` or `[[show dashboard:<id>]]` alone on a line of a command's output, such as `echo '[[show app:<name>]]'`.",
 ];
 
 /** Added to the prompt of every other agent whose turn may use those commands (docs/dashboards.md#commands). */
@@ -31,3 +31,9 @@ export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
     ...BOARD_LINES,
   ].join("\n");
 }
+
+/** Added to the prompt of a conversation whose runtime has a to-do tool (docs/runtimes.md#the-list-of-steps); the shell draws the list as it is worked through. */
+export const stepsPrompt = (tool: string) => [
+  "--- The list of steps ---",
+  `Work of about three or more separate steps: write them down first with ${tool}, which the person watches, and keep it current: exactly one step in progress, each marked done as soon as it is. A few words a step, in the person's language. Never for a question or a quick single action.`,
+].join("\n");
