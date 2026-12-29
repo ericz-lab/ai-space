@@ -114,7 +114,13 @@ async function connect() {
   const r = await fetch(`${api}/tasks/${encodeURIComponent(id)}/view`, { method: "POST" }).catch(() => null);
   if (!r || r.status >= 502) return again();
   if (r.status === 404) return end(T.over);
+  // Sign in, then come back here (web/Auth.tsx `safeNext`); once, so a refusal of another kind does not go round.
+  if (r.status === 401 && !sessionStorage.browserSignIn) {
+    sessionStorage.browserSignIn = "1";
+    return location.replace(`/?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
+  }
   if (!r.ok) return end(r.status === 401 ? T.signin : (await r.json().catch(() => ({}))).error || String(r.status));
+  delete sessionStorage.browserSignIn;
   const { ticket } = await r.json();
   ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${api}/ws?ticket=${ticket}`);
   ws.binaryType = "arraybuffer";
