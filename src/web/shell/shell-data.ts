@@ -2,7 +2,8 @@
  * The shell's lists, read from the Server and kept fresh: apps, agents and dashboards on load and
  * when the page comes back; conversations also as the Server says they changed
  * (`/api/conversations/watch`), and by asking now and then where that stream does not reach. The rest
- * is read again when that stream comes back (the Server restarted) and when a turn ends. A route that
+ * is read again when that stream comes back (the Server restarted) and when a turn ends, all of it once
+ * (reads-once.ts). A route that
  * does not answer leaves its list as it was, empty at first.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,7 +16,9 @@ import { tellDown } from "../live-stream.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { useBoardNews } from "./board-data.ts";
+import { ReadsOnce } from "./reads-once.ts";
 import { mergeRail } from "./shell-rules.ts";
+import { STAND_IN } from "./talk-state.ts";
 
 const conversation: Decoder<ConversationView> = object({
   id: string,
@@ -111,6 +114,8 @@ export function useShellData() {
   const asked = useRef(0);
   const shown = useRef(0);
   const working = useRef(new Set<string>());
+  /** The last read of the conversations that the rest was read beside. */
+  const beside = useRef(0);
   const readConversations = useCallback(async () => {
     const n = ++asked.current;
     try {
@@ -123,7 +128,7 @@ export function useShellData() {
       // A turn that ended may have made an app, a dashboard or an agent.
       const before = working.current;
       working.current = new Set(d.conversations.filter((c) => c.state === "working").map((c) => c.id));
-      if ([...before].some((id) => !working.current.has(id))) void readRest();
+      if (n !== beside.current && [...before].some((id) => !working.current.has(id))) void readRest();
     } catch {
       /* the list stays as it was */
     }
@@ -161,9 +166,12 @@ export function useShellData() {
     if (done.every((d) => d.status === "fulfilled")) setLoaded(true);
     else retry.current = setTimeout(() => document.visibilityState === "visible" && void readRest(), RETRY_MS);
   }, []);
+  const [once] = useState(() => new ReadsOnce((rest) => (rest ? reload() : void readConversations()), NEWS_MS));
   const reload = useCallback(() => {
-    void readRest();
+    once.drop();
+    beside.current = asked.current + 1;
     void readConversations();
+    void readRest();
   }, []);
 
   useEffect(() => {
@@ -178,6 +186,7 @@ export function useShellData() {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
       clearTimeout(retry.current);
+      once.drop();
       unpoll();
     };
   }, []);
@@ -189,21 +198,11 @@ export function useShellData() {
   const watched = useRef(false);
   useEffect(() => {
     if (watching === null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const news = () => {
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        void readConversations();
-      }, NEWS_MS);
-    };
+    const news = () => once.soon();
     // Between two streams something may have changed.
     if (watched.current) news();
     watched.current = true;
-    const unwatch = watchWhileVisible(watching, { news, resync: () => (setReturns((n) => n + 1), reload()) });
-    return () => {
-      clearTimeout(timer);
-      unwatch();
-    };
+    return watchWhileVisible(watching, { news, resync: () => (setReturns((n) => n + 1), reload()) });
   }, [watching]);
 
   // An agent, or another window, changed a dashboard or the rail.
@@ -243,12 +242,20 @@ export function useShellData() {
     const { read: seen, ...rest } = change;
     setConversations((all) => all.map((c) => (c.id === id ? { ...c, ...rest, ...(seen ? { unread: false, state: c.state === "done" ? "idle" : c.state } : {}) } : c)));
     try {
-      await sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+      const sent = sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+      once.after(sent);
+      await sent;
       shown.current = asked.current; // a read begun meanwhile may not have it yet
     } catch (e) {
       if (!quiet) setFailed(message(e));
       void readConversations();
     }
+  }, []);
+
+  /** A turn of a conversation the page shows has ended: marked read before the lists are, so that they come once. One begun here a moment ago has no id on the Server yet: it is marked when the list names it. */
+  const turnEnded = useCallback((id: string) => {
+    if (document.visibilityState === "visible" && !id.startsWith(STAND_IN)) void patch(id, { read: true }, true);
+    once.soon(true);
   }, []);
 
   const addDashboard = useCallback(async (title: string): Promise<DashboardView | null> => {
@@ -262,6 +269,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard, showing };
+  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, turnEnded, patch, addDashboard, showing };
 }
 

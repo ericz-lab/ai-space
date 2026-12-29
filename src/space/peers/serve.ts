@@ -9,6 +9,7 @@ import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";
 import type { Readiness } from "../model/readiness.ts";
 import type { PeerModelInfo } from "./client.ts";
+import { gzipped } from "../compress.ts";
 import { json } from "../http.ts";
 import type { OpsView } from "../ops/types.ts";
 
@@ -190,6 +191,14 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       } catch (e) {
         return json({ ok: false, error: (e as Error).message ?? String(e) }, 400);
       }
+    };
+
+  /** What grows with the Space goes gzipped to a hub that takes it (Bun's fetch does and unpacks it, and so does a hub over a connection: client.ts). */
+  const packed =
+    (h: Handler): Handler =>
+    async (req, server) => {
+      const r = await h(req, server);
+      return r && gzipped(req, r);
     };
 
   /** A list answer without the apps legacy peers do not share (package apps). */
@@ -452,7 +461,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     ...(opts.permissions ? { "/api/peer/permissions/resolve": { GET: guard(mirror(opts.permissions, "/api/permissions/resolve", "GET")) } } : {}),
     ...(opts.conversations
       ? {
-          "/api/peer/conversations": { GET: guard(async (req, server) => gzipped(req, (await mirror(opts.conversations!, "/api/peer/conversations", "GET")(req, server))!)) },
+          "/api/peer/conversations": { GET: guard(packed(mirror(opts.conversations, "/api/peer/conversations", "GET"))) },
           "/api/peer/conversations/:id": { PATCH: guard(mirror(opts.conversations, "/api/peer/conversations/:id", "PATCH")) },
         }
       : {}),
@@ -476,10 +485,10 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     },
     // Looked up per request: a space whose agent routes have no cards (tests' stubs) still builds its peer routes.
     "/api/peer/agents/cards/action": { POST: guard((req, server) => mirror(opts.agents, "/api/agents/cards/action", "POST")(req, server)) },
-    "/api/peer/agents/:app/:agent/sessions": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET")) },
+    "/api/peer/agents/:app/:agent/sessions": { GET: guard(packed(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET"))) },
     "/api/peer/agents/:app/:agent/sessions/:sid": {
-      GET: guard((req, server) =>
-        opts.hasApp?.(req.params.app ?? "") === false ? json({ ok: false, error: `unknown agent: ${req.params.app}/${req.params.agent}` }, 404) : mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")(req, server)),
+      GET: guard(packed((req, server) =>
+        opts.hasApp?.(req.params.app ?? "") === false ? json({ ok: false, error: `unknown agent: ${req.params.app}/${req.params.agent}` }, 404) : mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")(req, server))),
     },
     "/api/peer/agents/:app/:agent/sessions/:sid/image": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/image", "GET")) },
     "/api/peer/agents/runs": { GET: guard(async (req, server) => {
@@ -488,7 +497,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       const data = await response.json() as { runs: { agent: string }[] };
       return json({ ...data, runs: data.runs.filter((r) => opts.allowApp!(r.agent.split("/")[0]!)) });
     }) },
-    "/api/peer/agents/:app/:agent/runs": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs", "GET")) },
+    "/api/peer/agents/:app/:agent/runs": { GET: guard(packed(mirror(opts.agents, "/api/agents/:app/:agent/runs", "GET"))) },
     "/api/peer/agents/:app/:agent/runs/:id": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id", "GET")) },
     "/api/peer/agents/:app/:agent/runs/:id/events": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/events", "GET")) },
     "/api/peer/agents/:app/:agent/runs/:id/stop": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/runs/:id/stop", "POST")) },
@@ -537,18 +546,10 @@ function withBody(req: Request & { params: Record<string, string> }, body: strin
   return Object.assign(new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal }), { params: req.params });
 }
 
-function handlerOf(routes: Routes, path: string, method: Method): Handler {
+/** One route's handler, called in process. */
+export function handlerOf(routes: Routes, path: string, method: Method): Handler {
   const entry = routes[path];
   const h = typeof entry === "function" ? entry : entry?.[method];
   if (!h) throw new Error(`no ${method} handler for ${path}`);
   return h;
-}
-
-/** The answer gzipped when the request accepts gzip (Bun's fetch does, and unpacks it). */
-async function gzipped(req: Request, res: Response): Promise<Response> {
-  if (!/\bgzip\b/i.test(req.headers.get("accept-encoding") ?? "")) return res;
-  const headers = new Headers(res.headers);
-  headers.set("content-encoding", "gzip");
-  headers.set("vary", "accept-encoding");
-  return new Response(Bun.gzipSync(new Uint8Array(await res.arrayBuffer())), { status: res.status, headers });
 }

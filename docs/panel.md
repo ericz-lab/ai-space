@@ -16,7 +16,7 @@ The panel started life as a separate process that read a registry of markdown fi
 - **Private overlays are a workaround for a missing workspace.** Public entries in one directory, private ones in another, tombstones to hide a public entry: all of it existed because the registry was a shared repository. In ai-space the workspace is the operator's own; there is one list.
 - **Chat, widgets and layout are Space services.** Spawning a runtime, caching widget payloads, remembering an order: none of it belongs to an app, and a second process next to ai-space would have to duplicate app discovery and the workspace layout.
 
-So the panel is a set of routes in ai-space's `Bun.serve`, a React page bundled from `src/web/` by Bun's HTML import, and three small tables in ai-space's database.
+So the panel is a set of routes in ai-space's `Bun.serve`, a React page bundled from `src/web/` by Bun, and three small tables in ai-space's database.
 
 ## What the panel shows
 
@@ -372,7 +372,7 @@ Each event of a run gets a sequence number, sent as the SSE `id:`. The events ar
 | `POST /api/agents/:app/:agent/runs/:id/stop` | stop a running turn: `{ ok, stopped, run }` |
 | `POST /api/agents/:app/:agent/runs/:id/steer` | `{ message, images?, attach?, requestId? }` into a running interactive turn ([Page context](#page-context)): `{ ok }`; `409` when the turn has ended or cannot take a message. A repeat of a [`requestId`](#a-message-is-taken-once) is `{ ok }`, also when the turn is over by then |
 | `POST /api/agents/:app/:agent/runs/:id/approvals/:rid` | `{ decision: "allow" \| "deny", answers?, scope? }` for the turn's `approval_request` `rid`: `{ ok }`; `scope: "session"` (with `allow` only, when the request lists it in `scopes`) allows the same for the rest of the session ([develop.md](develop.md#transcript)), and `scope: "always"`, offered only by a question of ai-space's own (`RunRegistry.askPerson`), also sets the agent's permission to allow ([permissions.md](permissions.md#asking)); `409` when it is no longer waiting. A question (`questions` on the request) is answered with `allow` and `answers: { <question id>: [labels or typed text] }`; without answers it is skipped |
-| `GET /api/conversations`, `PATCH /api/conversations/:id`, `GET /api/conversations/watch` | every conversation of this machine and its peers as one list ([unified-shell.md](unified-shell.md#as-built-the-record-beside-the-stores)) |
+| `GET /api/conversations`, `PATCH /api/conversations/:id`, `GET /api/conversations/:id/transcript`, `GET /api/conversations/watch` | every conversation of this machine and its peers as one list ([unified-shell.md](unified-shell.md#as-built-the-record-beside-the-stores)) |
 | `GET /api/agents/watch`, `GET /api/agents/:app/:agent/watch` | SSE about every agent's runs, or one agent's: first the runs going now and each conversation's background jobs, then `{"type":"run","run"}` when a run starts or ends and `{"type":"jobs","agent","sessionId","jobs"}` (the whole list) when a conversation's jobs change ([runtimes.md](runtimes.md#background-work)) |
 
 A conversation runs one turn at a time: a chat request that resumes a session with a turn still running is a 409. On load the panel asks for the runs of the last half hour (and each peer's), takes the newest per agent, and restores it as that agent's conversation: the session's earlier turns from its transcript, the run's message, then the run's events from the start, following it live while it goes. A stream that drops mid-turn reattaches after the last `id:` seen, for as long as the page follows the turn ([Following over a poor network](#following-over-a-poor-network)). Leaving a conversation in the panel (new conversation, a past session) stops its running turn, as the panel did before; messages queued behind a running turn are kept in the page only.
@@ -512,7 +512,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `POST /api/agents/:app/:agent/chat` | one chat turn as a background run, SSE |
 | `POST /api/agents/:app/:agent/warm` | start the process of a turn still being written; the owner's only ([runtimes.md](runtimes.md#a-process-before-the-turn)) |
 | `GET /api/agents/runs`, `GET /api/agents/:app/:agent/runs[/:id[/events]]`, `POST /api/agents/:app/:agent/runs/:id/stop`, `…/steer`, `…/approvals/:rid` | chat runs: list, one, replay and follow, stop, add a message, answer an approval ([Background runs](#background-runs)) |
-| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript |
+| `GET /api/agents/:app/:agent/sessions[/:sid]` | recent sessions (each with its fork `parent` and whether it is `forkable`), restored transcript, or [a part of it](#a-transcript-in-parts) |
 | `GET /api/sessions/search?q=` | messages of every agent's sessions holding the words, with where they are ([sessions.md](sessions.md#search)) |
 | `POST /api/agents/cards/state`, `POST /api/agents/cards/action` | a chat card's current items and its Undo ([chat-cards.md](chat-cards.md)) |
 | `GET /api/inbox`, `GET /api/inbox/watch`, `POST /api/inbox/mark`, `POST /api/inbox/read-all`, `POST /api/inbox/quiet` | the inbox: threads with read and done state, changing it, and apps set to alerts only ([notify.md](notify.md#inbox)) |
@@ -521,6 +521,53 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET /api/terminal`, `POST /api/terminal/sessions`, `DELETE /api/terminal/sessions/:id`, `GET /api/terminal/ws`, `/api/peers/:peer/terminal/…` | the web terminal: status and machines, open a session (one-time ticket), end one, the session socket; the same on a peer, forwarded and bridged ([terminal.md](terminal.md)) |
 | `GET /api/desktop`, `POST /api/desktop/sessions`, `DELETE /api/desktop/sessions/:id`, `GET /api/desktop/ws`, `/api/peers/:peer/desktop/…` | remote desktop: status and machines, open a session (one-time ticket), end one, the session socket; the same on a peer, forwarded and bridged ([desktop.md](desktop.md)) |
 | `/api/peer/…` | this space as a peer of a hub, bearer-guarded ([peers.md](peers.md)) |
+
+### Compressed answers
+
+The Server packs what a phone would otherwise wait for (`src/space/compress.ts`, `src/web/bundle.ts`):
+
+- **The page and its files** are built once as the Server starts, with the bundler Bun's HTML import uses, and kept in memory packed: gzip at once, brotli a few seconds later. Every form has the same weak `etag` and `vary: Accept-Encoding`; the page is `no-cache` and answered with a 304 while it is the same, its files are named by their content and kept for good. `SPACE_DEV=1` leaves the page to Bun's dev server.
+- **The panel's larger JSON reads** (`PACKED` in `compress.ts`: its lists, a conversation, on this Space and through a hub) go gzipped from 1 KB up. A peer packs the same reads for its hub, over HTTPS and over a connection's channel; the hub unpacks them and packs its own answer. Either side may be older: a hub that does not say it takes gzip gets the plain text.
+- **Left as they are:** event streams, pictures, app proxies and `Range` requests (which get the whole). A `HEAD` of a JSON read names no encoding.
+- **What the length may tell.** The length of a packed answer says whether two things in it are alike, so an attacker who can put words beside a secret and see the lengths can guess it (BREACH). The page and its files hold no secret. A JSON read is packed only for a request the browser says began on the panel's own page (`Sec-Fetch-Site`), the reads named repeat nothing of their request, and searches are not among them.
+
+### The first requests
+
+On a phone's network each request that waits for another costs a round trip, and the page's script is the longest wait. So `index.html` asks for what the shell shows first in its own script, beside the files it names: the session, the interface, the conversations and, where the address names a conversation, `GET /api/conversations/:id/transcript`. What asks for one of them later (`fetchEarly` in `src/web/early.ts`) is handed the answer that is on its way, once; a refusal, as before a sign-in, is asked for again, and an answer nobody took within a minute is let go of.
+
+`GET /api/conversations/:id/transcript` answers for a conversation by its id alone, which is all the address says: `{ ok, seen, reads: [{ path, answer }] }`, each read being the transcript route's own answer under its own address, on this Space or through its peer. `seen` is the conversation's run, state and time as the list had them before the transcript was read; where the list the page has says otherwise, the transcript is read again.
+
+### A transcript in parts
+
+A conversation opens with its newest turns; older ones come as the person goes up. A transcript's routes (`GET …/sessions/:sid` here and through a hub, `GET /api/develop/sessions/:id/transcript`, and `GET /api/conversations/:id/transcript`, which passes it on) take a part (`src/space/agents/window.ts`):
+
+| Query | Part |
+| --- | --- |
+| `turns=N` | the newest N turns, fewer once they come to 200,000 characters, never less than two |
+| `turns=N&before=SEQ` | the same of what stands before entry SEQ |
+| `since=SEQ` | from the turn that holds entry SEQ to the end (or to `before`); with `turns`, whichever is less |
+
+The answer then says where its first entry stands (`from`) and how many there are (`total`); an entry's number is its place in the whole, which is also what a search hit names. Without a query it is the whole transcript, as the old panel, an app and an older hub ask for it. A part is cut only where a turn begins whatever stood before it, so it draws the same turns as the whole. A peer from before parts sends everything; its hub cuts the part, so the phone waits for no more than that.
+
+In the shell (`src/web/shell/talk-part.ts`, `talk-live.ts`, `TalkOlder.tsx`):
+
+- It asks for 20 turns, again for 20 older ones 1600 px before the person reaches the top, or by "Show earlier messages". What comes above is made up for in the scroll position before it is drawn, so what is being read stays where it is.
+- When a turn ends it asks only for what was said since the last entry it has. Both asks bring one entry that the page has already: when that one differs, the conversation was gone back in or compacted, and the newest part takes the place of all that was there.
+- A turn is named by the number (or a line's id) of what began it, so it is the same turn on the page when older ones come before it.
+- A search hit in an older turn is read up to, with the 20 turns before it. Fork, rewind and side questions are the Server's, by the session, and need nothing of it here. A child conversation that no turn on the page names stands under none while older turns are missing, unless it began since the oldest of them, works or waits.
+- The todo list above the message box, and the messages that Up brings back into it, come from the turns that are here.
+
+### Lists after a turn
+
+When a turn ends the page sees its last words, the news stream says that the list changed, and marking the conversation read is a change again. The shell makes one read of that (`src/web/shell/reads-once.ts`): it marks the conversation read first, waits for that answer (3 s at most) and 300 ms for more news, then reads the conversations, apps, agents and dashboards once. A turn that ended in a conversation the page does not show is learned from the list, and the rest is read after it.
+
+### Parts that come later
+
+The terminal, Orders, Develop, Remote Desktop and the old panel (`/classic`) are files of their own (`later.tsx` over `import()`), asked for when one is first opened: a quarter of what a first visit would load. Every file is named by its content, including the names of the files it asks for, so one kept for good is never beside another build's. Their stylesheet is in the page's own, because the bundler gives a later part's a file that nothing asks for.
+
+After an update the Server no longer has the files an open page names. A part that cannot be had makes the page ask whether a newer one is served; if so it loads that, once for each build, at the same address and with the words in the message box. Else it says that the part did not load, with Reload. The desktop client's own copy of the old panel is built whole.
+
+Both languages' texts stay in the script: a second dictionary is about 40 kB packed, and asking for the right one is a round trip more before anything can be drawn.
 
 ## Trust boundary
 
@@ -551,7 +598,7 @@ src/space/agents/   runtime.ts (a run as SSE), runs.ts (background runs, agent_r
 src/web/            index.html, main.tsx (language root), App.tsx, Omnibox.tsx (command box), Settings.tsx (the Settings window), screens.ts (screen operations), panel-link.ts (links into the panel), Library.tsx, ScreenNav.tsx (edges, dock, phone row, hint), Pager.tsx and pager-rules.ts (the row in the desktop client), widgets/ (widget cards, stepless layout and blocks), Activity.tsx (App usage), Store.tsx (App Store), Shortcuts.tsx, Chat.tsx, Tasks.tsx, Inbox.tsx, orders/ (the Orders window), Terminal.tsx, remote-desktop/ (the Remote Desktop window), Pet.tsx, PetField.tsx (the pet picker),
                     theme.ts (appearance: presets, resolution, storage), ThemeSettings.tsx (its settings rows),
                     direct.ts (the direct origin's probe and link rewrite, router.md#the-direct-origin),
-                    messages.ts (dictionaries), i18n.ts (language choice), styles.css, api.ts, routes.ts (HTML import + public files),
+                    messages.ts (dictionaries), i18n.ts (language choice), styles.css, api.ts, bundle.ts (the page built and packed), routes.ts (page + public files),
                     Window.tsx (window and dialog shell), Controls.tsx (ConfirmButton, SearchField, Segmented, Toast),
                     States.tsx (EmptyState, Loading, Notice, Spinner),
                     public/ (PWA shell, pet sprites), pets/ (the Claude pet's Blender model and sheet builder)

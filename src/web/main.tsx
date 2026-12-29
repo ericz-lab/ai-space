@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { startDeviceUsage } from "./device-usage.ts";
-import App from "./App.tsx";
 import MicNotice from "./MicNotice.tsx";
 import { startInterface } from "./shell/interface-data.ts";
 import ShellPage from "./shell/ShellPage.tsx";
 import { type AuthState, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
 import { FRONT } from "./front.ts";
 import { backInPlace, gate } from "./gate.ts";
+import { later } from "./later.tsx";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
 import { markRelColorMath } from "./widgets/mono-accent.ts";
 import { initAppearance } from "./theme.ts";
+
+/** The old panel, which few open: the shell does not wait for it. */
+const App = later(() => import("./App.tsx"));
 
 // The saved appearance is applied before the first render; index.html's inline script has
 // already painted it from the boot record, so this confirms it and starts listening.

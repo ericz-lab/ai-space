@@ -152,6 +152,8 @@ A malformed peer line is reported at boot and skipped; the others load. A peer n
 
 ## Peer side: `/api/peer/*`
 
+The snapshot, the conversations, an agent's sessions and runs, and a transcript go gzipped to a hub that takes it ([panel.md](panel.md#compressed-answers)).
+
 Over HTTPS present only when `SPACE_HUB_TOKEN` is set; every route requires `Authorization: Bearer <token>`, and a wrong or missing token is a bare 401. Over a package connection the same handlers answer a [`peer` operation](app-packages.md#the-peer-operation), each route under the scope `PEER_ROUTES` (`scopes.ts`) gives it, with no token. The routes mirror the panel and agent routes the browser already uses, with the same handlers behind a token check, plus one snapshot:
 
 | Route | Mirrors | Notes |

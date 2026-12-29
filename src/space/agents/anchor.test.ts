@@ -193,6 +193,8 @@ describe("the page context on the chat route", () => {
     const ai = (text: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
     await writeFile(file, [user(`${dataBlock("context", anchor)}\n\nsummarise these`), ai("done"), user(`[ai-space card changes] Since your last reply the person undid these from the result cards: Plan.\n\n${dataBlock("attached", { selection: "the third line" })}\n\nwhat about this?`), ai("ok")].join("\n"));
     const body = (await (await fetch(`${base}/api/agents/notes/helper/sessions/${sid}`)).json()) as { messages: unknown[]; context: unknown };
+    // A part says where it stands, and the rest of the answer is the same.
+    expect(await (await fetch(`${base}/api/agents/notes/helper/sessions/${sid}?turns=20`)).json()).toEqual({ ...body, from: 0, total: body.messages.length });
     expect(body.context).toEqual(anchor);
     expect(body.messages).toEqual([
       { role: "user", text: "summarise these" },

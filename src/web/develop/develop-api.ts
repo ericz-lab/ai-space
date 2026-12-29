@@ -82,12 +82,25 @@ export const loadBranches = (project: number) => getJson<{ branches: string[] }>
 /** One session, for an open one the list leaves out (archived). */
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
-/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). */
-export const loadTranscript = (sid: string, base = developerBase) => getJson<{ messages: HistoryMessage[]; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}`);
+/** An answer that came with another (`Opening`), by its address. */
+type Here = (path: string) => unknown;
+const read = async <T>(path: string, here?: Here): Promise<T> => (here?.(path) as T | undefined) ?? getJson<T>(path);
+/** Which part of a transcript (docs/panel.md#a-transcript-in-parts); nothing: all of it. */
+export type PartQuery = { turns?: number; before?: number; since?: number };
+const partQuery = (part: PartQuery): string => {
+  const q = new URLSearchParams(Object.entries(part).map(([k, v]) => [k, String(v)]));
+  return q.size ? `?${q}` : "";
+};
+/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). `from`: the first message's place in the whole, where a part was asked for and the Space knows of parts. */
+export const loadTranscript = (sid: string, base = developerBase, part: PartQuery = {}, here?: Here) => read<{ messages: HistoryMessage[]; from?: number; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}${partQuery(part)}`, here);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
-export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`);
+export const loadDevelopTranscript = (id: number, part: PartQuery = {}, here?: Here) => read<{ events: unknown[] | null; from?: number; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript${partQuery(part)}`, here);
+/** What a conversation's page asks for next, by its id alone (`GET /api/conversations/:id/transcript`), as index.html asks for it before this script is here. `seen`: the conversation as the Space had it when it was read. */
+export type Opening = { seen: { runId: string | null; state: string; lastActiveAt: number }; reads: { path: string; answer: unknown }[] };
+export const openingPath = (id: string, turns: number) => `/api/conversations/${encodeURIComponent(id)}/transcript${partQuery({ turns })}`;
+export const loadOpening = (id: string, turns: number) => getJson<Opening>(openingPath(id, turns));
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 
@@ -119,7 +132,10 @@ function settingsBody(s: TurnSettings): Record<string, unknown> {
  * `where` as for `startChat`. Only a head start: a machine that cannot (an older one) starts it with the message.
  */
 export const warmChat = (base: string, where: Record<string, unknown>, s: TurnSettings): Promise<void> =>
-  fetch(`${base}/warm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...where, ...settingsBody(s) }) }).then(() => {}, () => {});
+  fetch(`${base}/warm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...where, ...settingsBody(s) }) })
+    // Read, though it says nothing: an answer left unread keeps its connection.
+    .then((r) => r.text())
+    .then(() => {}, () => {});
 
 /**
  * Start a turn through an agent's chat route: `where` names its conversation (`develop`, or `sessionId`

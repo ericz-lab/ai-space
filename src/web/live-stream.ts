@@ -8,6 +8,7 @@
  */
 import { fieldsOrNull } from "../space/decode.ts";
 import { type Wanted, connection } from "./connection.ts";
+import { fetchEarly } from "./early.ts";
 import { gate } from "./gate.ts";
 
 /** A stream that brought nothing for this long is dead: two beats did not come. */
@@ -311,7 +312,7 @@ export async function keepAsking<T>(path: string, ask: () => Promise<T>, { signa
 export async function fetchWhole(url: string, { signal, answerMs }: { signal?: AbortSignal; answerMs?: number } = {}): Promise<Response> {
   let head: Response | undefined;
   let body = "";
-  const ended = await readStream({ signal, answerMs, open: (s) => fetch(url, { signal: s }), onOpen: (r) => void (head = r), onText: (text) => void (body += text) });
+  const ended = await readStream({ signal, answerMs, open: (s) => fetchEarly(url, { signal: s }), onOpen: (r) => void (head = r), onText: (text) => void (body += text) });
   if (!head || ended === "silent") throw new Error("no answer in time");
   return new Response(body || null, { status: head.status, headers: head.headers });
 }

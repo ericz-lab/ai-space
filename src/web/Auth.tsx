@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
+import { fetchEarly } from "./early.ts";
 import { gate, gated } from "./gate.ts";
 import { LOCALE, useLang } from "./i18n.ts";
 import { Dialog } from "./Window.tsx";
@@ -15,7 +16,7 @@ export type AuthState = { mode: "external" | "builtin"; initialized?: boolean; s
 /** Fetches the session state; a failure counts as external, so the panel never locks itself out over a network error. */
 export async function loadAuth(): Promise<AuthState> {
   try {
-    const r = await fetch("/api/auth/session", { cache: "no-store" });
+    const r = await fetchEarly("/api/auth/session", { cache: "no-store" });
     return r.ok ? ((await r.json()) as AuthState) : { mode: "external" };
   } catch {
     return { mode: "external" };

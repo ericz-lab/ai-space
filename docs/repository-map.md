@@ -243,7 +243,7 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
-`http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why.
+`http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why. `compress.ts` packs the answers worth it: `gzipped(req, res)` for one JSON answer, `packReads(routes)` for the panel's larger reads by name ([panel.md](panel.md#compressed-answers)).
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
 
@@ -265,6 +265,7 @@ Chat with agents:
 - `run-source.ts` (on whose account a turn runs, kept with its run: what a failure is told by)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
 - `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
+- `window.ts` (a part of a transcript, cut where a turn begins) with `window.test.ts`, which holds it to the turns the page builds
 - `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
 - `skill-context.ts` (bounded app-owned skill loading)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
@@ -380,6 +381,7 @@ The person's conversations as one list: chat sessions, Orders topics and Develop
 - `open.ts` (what someone looks at now) and `notices.ts` (the notification of a conversation that waits or ended, docs/notify.md#conversations) with `notices.test.ts`
 - `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
 - `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
+- `opening.ts` (a conversation's transcript by its id alone, for a page that opens on it) with `opening.test.ts`
 
 Design notes in `docs/unified-shell.md`.
 
@@ -1033,7 +1035,7 @@ The one version of ai-space: `package.json`'s, the copies the phone clients' pro
 
 ### src/web/
 
-The web UI, bundled by Bun's HTML import:
+The web UI, bundled by Bun as the Server starts:
 
 - `index.html`, `main.tsx` (root: owns the page language)
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
@@ -1125,7 +1127,9 @@ The web UI, bundled by Bun's HTML import:
 - `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
 - `styles.css`, `api.ts` (client types and fetch helpers: `getJson`, `sendJson`, `peerApi` for a route on this Space or through a peer, `loadPeer` for one peer's answer where an older core may lack the route)
 - `shell/`, dashboards (docs/dashboards.md): `Dashboard.tsx` (the page and its Edit mode), `BoardCard.tsx` (one card of each kind), `BoardAdd.tsx` (the list to add from), `ShowCard.tsx` (a card in a conversation, with Pin), `ComponentFrame.tsx` (a component's frame and its messages), `board-data.ts` (the news stream, the lists and the component states every card shares), `board-rules.ts` (the order, framing, the draft that saves itself), `board.css`, `strings/board.ts`
-- `routes.ts` (page and public files)
+- `early.ts` (the requests `index.html` makes before the script is here, handed to what asks for them) with `early.test.ts`
+- `later.tsx` (a part of the page that comes when it is opened)
+- `bundle.ts` (the page and its files built and kept packed) with `bundle.test.ts`, `routes.ts` (page and public files)
 - `public/` (PWA shell, pet sprite, App Store, orders, W-Pages, settings, terminal, inbox and shortcuts icons, the Space Assistant agent avatar, `backdrops/` with the artwork of the presets that have one).
 
 `bun run dev` serves it with hot reload.
@@ -1157,11 +1161,13 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bundle with the old panel (`/classic`): a rail, one page, and a pane beside it. The older windows are drawn inside it through `PageContext`'s `embedded` (`src/web/page-context.ts`).
 
 - `Shell.tsx` (the frame: the route in the fragment, the old panel's links, what the lists give the regions, the keys, dialogs and notices), `ConnectionLine.tsx` (the one line that says the page is cut off), `context.ts` (`useShell`, what a region reads and asks for), `route.ts` (routes, their fragments, the pane's tabs)
+- `reads-once.ts` (what the lists are asked for around one moment, made one read) with `reads-once.test.ts`
 - `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `AppBar.tsx` (an app's own controls in the bar over it), `AppFrame.tsx` (an installed package's frame: opening, renewal, what it says when it cannot), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them), `ShellPet.tsx` (the desk pet where the page has free floor)
 - `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `app-front.ts` (what an app beside a conversation shows, the words it brought, and its answers told back), `TurnFailure.tsx` and `failure-words.ts` (how a turn that failed is told: the cause, the one thing that helps, the original folded), `EarlierChats.tsx` (what was asked in an app's own chat, to read, under the start beside the app), `WindowTop.tsx` (in the desktop client, the Space's name, Back and Forward level with the window's buttons) with `client-window.ts` (what the client says of its window) and `client-frames.ts` (the apps on another site whose frames it signs in), `ClientPlace.tsx` (the place of the desktop client's own settings in Settings) with `client-settings.ts` (their names, and where the client's view goes), `StartSetup.tsx` (the card on the start while nothing on its machine can answer) with `readiness.ts` (what the machine says of it, and the rows), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `StartPlace.tsx` with `start-rules.ts` (under its box: the project, a new one or another folder, and the machine), `ModelPill.tsx` (beside send: the model that answers by its name, and its effort), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus, a search and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
+- `talk-part.ts` (which part of a transcript the page has, and how older and newer ones join it: pure) with `talk-part.test.ts`, `TalkOlder.tsx` (the line above the oldest turn that brings the ones before it)
 - `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-seen.ts` (a turn seen only in part, on the page until the transcript tells it: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work), `talk-follow.ts` (where the reader is: follow the newest words, or stay on what is read)
 - `Dashboard.tsx` (a dashboard and its editing), `BoardCard.tsx` (one card), `BoardAdd.tsx` (the Add list), `ShowCard.tsx` (a `[[show …]]` card in a conversation), `ComponentFrame.tsx` (a component's sandboxed frame), `BoardPage.tsx` (the cards on a page of fixed width that scrolls down) with `page-rules.ts` (its columns, and a canvas brought into them: pure), `BoardCanvas.tsx` (the cards on a canvas: pan, zoom) with `canvas-rules.ts` (its geometry: pure), `BoardCards.tsx` (what both share: the cards where they stand, moved, resized and removed), `BoardList.tsx` (the cards in one column where there is no room for columns), `follow.ts` (one pointer until it is let go), `board-data.ts` (reads, saves, the news), `board-rules.ts` (the order and a draft: pure)
 - `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)

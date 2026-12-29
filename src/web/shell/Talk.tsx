@@ -30,6 +30,7 @@ import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
 import { type Choice, adopt, askAside, begun as beginTurn, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -72,15 +73,16 @@ export default function Talk({ id, agent, machine, about, onBegun, compact = fal
 
 /** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for, for as long as that takes: a read that failed does not say it is gone. */
 function useUnlisted(id: string | null): ConversationView | null | undefined {
-  const { conversations } = useShell();
+  const { conversations, listed } = useShell();
   const [held, setHeld] = useState<{ id: string; view: ConversationView | null } | null>(null);
   useEffect(() => {
-    if (!id) return;
+    // Before the list is here nothing says that it leaves this one out.
+    if (!id || listed === false) return;
     const ctrl = new AbortController();
     const path = "/api/conversations?archived=1";
     keepAsking(path, () => getJson<ConversationList>(path), { signal: ctrl.signal }).then((d) => !ctrl.signal.aborted && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => {});
     return () => ctrl.abort();
-  }, [id, conversations]);
+  }, [id, conversations, listed]);
   return held?.id === id ? held?.view : undefined;
 }
 
@@ -107,7 +109,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     shell.reload();
     reloadSession();
   };
-  const talk = useTalk(view, reach, jobs, refresh);
+  const talk = useTalk(view, reach, jobs, () => (shell.turnEnded?.(view.id), reloadSession()));
   const { running, runId, live } = talk;
 
   // What the next message goes with.
@@ -123,7 +125,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const [note, setNote] = useState("");
   const sessionModel = useSessionModel(reach);
 
-  // Shown and seen: no longer unread.
+  // Shown and seen: no longer unread. The one in the middle is marked by the shell.
   const [seen, setSeen] = useState(() => !document.hidden);
   useEffect(() => {
     const look = () => setSeen(!document.hidden);
@@ -131,7 +133,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     return () => document.removeEventListener("visibilitychange", look);
   }, []);
   useEffect(() => {
-    if (seen && view.unread) void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, { read: true } satisfies ConversationPatch).then(shell.reload, () => {});
+    if (compact && seen && view.unread) void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, { read: true } satisfies ConversationPatch).then(shell.reload, () => {});
   }, [seen, view.unread, view.id]);
 
   // Messages: into the running turn where it takes them, else after it; the queue goes when the turn ends.
@@ -281,9 +283,11 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const [reveal, setReveal] = useState<string | null>(null);
   useEffect(() => {
     if (hit?.key !== view.id || !talk.history) return;
-    setReveal(turnOfMessage(talk.messages, hit.seq, talk.history));
+    // In a turn that is not here yet: read as far as there first, and some before it, so that the way there does not bring the next part in.
+    if (hit.seq < talk.from && talk.messages.length && talk.older && talk.older.state !== "failed") return talk.older.read(Math.max(0, hit.seq - 2 * TURNS));
+    setReveal(turnOfMessage(talk.messages, hit.seq - talk.from, talk.history));
     hitDone();
-  }, [hit, talk.history]);
+  }, [hit, talk.history, talk.older?.state]);
 
   const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
   // A transcript read meanwhile may tell it first.
@@ -297,7 +301,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   return (
     <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">

@@ -3,12 +3,12 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, useLang } from "../i18n.ts";
 import { StatusGlyph } from "../OrdersBits.tsx";
 import { IconButton } from "../Window.tsx";
+import { later } from "../later.tsx";
 import { onTabKeys } from "../Controls.tsx";
 import type { SessionView } from "./develop-api.ts";
 import { STATE_GLYPH, STATE_KEYS } from "./develop-rules.ts";
 import { type Centre, type CentreTab, CENTRE_TABS, SPLIT, clampSplit, paneOf } from "./centre-rules.ts";
 import type { PanelProps } from "./DevelopPanels.tsx";
-import TerminalPanel from "./panels/Terminal.tsx";
 // Preview (docs/develop.md#preview)
 import PreviewPanel from "./panels/Preview.tsx";
 
@@ -21,6 +21,8 @@ import PreviewPanel from "./panels/Preview.tsx";
  * a tab moving between panes is not drawn again either (one parent, placed by CSS order). A phone
  * shows the focused pane only.
  */
+
+const TerminalPanel = later(() => import("./panels/Terminal.tsx"));
 
 const LABEL: Record<CentreTab, Key> = { chat: "develop.ct.session", terminal: "develop.tab.terminal", preview: "develop.tab.preview" };
 const ICON = { terminal: "bash", preview: "web" } as const;

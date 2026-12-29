@@ -19,6 +19,8 @@ export type ShellApi = {
   setRail: (refs: string[]) => Promise<void>;
   /** Read the lists again after a change made here. */
   reload: () => void;
+  /** The page saw a turn of this conversation end: it is read, and the lists are asked for once. */
+  turnEnded?: (id: string) => void;
   /** Show a tab in the right pane beside the conversation; a phone shows it over the page. */
   openTab: (t: PaneTab) => void;
   /** The lists have been read once: an app that is not among them is gone, not still coming. */

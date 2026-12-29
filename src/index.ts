@@ -7,7 +7,7 @@ import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
-import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer } from "./space/peers/index.ts";
+import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer, handlerOf } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
 import { answerText, spaceCall } from "./space/model/space-call.ts";
@@ -82,6 +82,7 @@ import { buildBarScript } from "./web/app-bar/build.ts";
 import { BAR_PATH, barResponse } from "./space/app-bar.ts";
 import { buildAssistantScript } from "./web/assistant-widget/build.ts";
 import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space/services/index.ts";
+import { buildPages } from "./web/bundle.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
 import { SPACE_APP } from "./space/space-app.ts";
@@ -121,6 +122,7 @@ import { TalkService } from "./space/talks/service.ts";
 import { TalkStore } from "./space/talks/store.ts";
 import { TALK_SCRIPT } from "./space/talks/types.ts";
 import { buildTalkScript } from "./web/talk/build.ts";
+import { packReads } from "./space/compress.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
@@ -1349,6 +1351,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageRoutes = createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage });
   const studioRoutes = createStudioRoutes({ ...studioDeps, token: config.apiToken });
   const catalogRoutes = createAppCatalogRoutes(appCatalog, config.apiToken);
+  // The page, packed for a slow network (docs/panel.md#compressed-answers). One that does not build is left to Bun's own import, whose page says why.
+  const web = dev ? undefined : await buildPages().catch((e: unknown) => {
+    console.error(`[web] the page could not be built and packed: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  });
   const { routes, policies } = composeRoutes(
     [
       ["app", createRoutes({
@@ -1542,7 +1549,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
-      ["owner", createConversationRoutes({ service: conversations, callerApp })],
+      ["owner", createConversationRoutes({
+        service: conversations,
+        callerApp,
+        reads: {
+          chat: handlerOf(agentRoutes, "/api/agents/:app/:agent/sessions/:sid", "GET"),
+          peer: handlerOf(peerRoutes, "/api/peers/:peer/agents/:app/:agent/sessions/:sid", "GET"),
+          develop: handlerOf(developRoutes, "/api/develop/sessions/:id/transcript", "GET"),
+        },
+      })],
       ["owner", developRoutes],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
@@ -1563,7 +1578,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The built-in model gateway: its own token check (ai-space's issued tokens) and loopback only (docs/model-gateway.md).
       ["self", createGatewayRoutes(modelGateway)],
       ["self", createPeerServeRoutes({ token: config.hubToken, ...peerServe, adopt: createAdoptHandler({ connections: packageConnections, links: packageLinks, env, envFile: ws.envFile, isPeer: (id) => peers.names().some((n) => peers.get(n)?.config.spaceId === id || peers.get(n)?.snapshot?.id === id), log: (l) => console.log(l) }) })],
-      ["public", createWebRoutes()],
+      ["public", createWebRoutes(web)],
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
@@ -1650,7 +1665,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Under SPACE_AUTH=builtin each route also needs the caller its policy names (src/space/auth/gate.ts).
   // Each module types its own table; the merged one is a plain record, hence the cast.
   // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
-  const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
+  const served = guardHosts(guardBrowserWrites(gateRoutes(packReads(routes), policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
     rules: knownHosts,
     hasCredential: async (req) => {
       const t = bearer(req);
