@@ -1173,7 +1173,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)
 - `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)
 - `start-session.ts` (the Develop session a first message in a project begins in, made once for a start)
-- `above-keyboard.ts` (the height of a phone's keyboard, known before it opens: the start stands above it)
+- `above-keyboard.ts` (the height of a phone's keyboard, known before it opens: the start stands above it, a conversation's box goes there with the touch)
 - `OnItsWay.tsx` (a message that has no answer yet, or one of a page that is gone, and what the person can do about it), `unsent.ts` (what the Space does not have yet, kept in this browser: a record per page, taken over when its page is gone), `kept.ts` (what a page that is gone left: whether it arrived, and sending it on a tap)
 - `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
 - `UpdatePill.tsx` (an update waits: restart the desktop client, or load a newer page) with `client-update.ts` (what the client says of its own) and `build-watch.ts` (whether the Server serves a newer page)

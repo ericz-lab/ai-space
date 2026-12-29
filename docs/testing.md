@@ -110,7 +110,7 @@ Steps (one key each):
 | `text: …` / `noText: …` | waits for the page's visible text to contain it / to no longer contain it |
 | `js: <expression>` | waits for the expression, evaluated in the page, to be truthy |
 | `api: { path, method?, body?, status?, has? }` | a request from the page (its origin and sign-in); a GET is asked again until its status (2xx by default) and `has` hold, any other method is sent once |
-| `viewport: 375` | a phone (375x812, touch, 2x); `1440` or `WxH` for a desktop |
+| `viewport: 375` | a phone (375x812, touch, 2x; `375xH` is one whose view gave way to its keyboard); `1440` or `WxH` for a desktop |
 | `safeArea: { top?, bottom? }` | what the page reads as `env(safe-area-inset-*)`, in pixels: an iPhone's status bar and home indicator are 59 and 34 |
 | `reload: true` | reloads and waits for the panel |
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |

@@ -17,6 +17,7 @@ import { useLang } from "../i18n.ts";
 import { MAY_HAVE } from "../send-once.ts";
 import { tellNarrow } from "../narrow.ts";
 import { EmptyState, Loading } from "../States.tsx";
+import { useRise } from "./above-keyboard.ts";
 import { appOfTalk, itemKey, openItem, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import OnItsWay from "./OnItsWay.tsx";
@@ -123,6 +124,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     writeChoice(view.id, next);
   };
   const [note, setNote] = useState("");
+  const foot = useRise();
   const sessionModel = useSessionModel(reach);
 
   // Shown and seen: no longer unread. The one in the middle is marked by the shell.
@@ -319,7 +321,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {!running && view.state === "failed" && talk.failure && (talk.history || talk.error) && !isTurnOf(turns.at(-1), talk.failure) && <TurnFailure error={talk.failure.error} source={talk.failure.source} machine={view.machine} acts={{ onModel: openModel }} />}
       </TalkTranscript>
       {!compact && <Parts place="talk" />}
-      <div className="tk-foot">
+      <div className="tk-foot" ref={foot}>
         {rewind.state?.open && !running && (
           <RewindStrip record={rewind.state.open} busy={undoing} onUndo={() => {
             if (!session) return;

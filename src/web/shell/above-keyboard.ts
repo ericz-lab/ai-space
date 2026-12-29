@@ -1,4 +1,5 @@
-import { type RefObject, useLayoutEffect, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { pageZoom } from "../zoom.ts";
 
 /**
  * A phone's view that gives way to the keyboard (the iPhone client's, ShellView.swift; Android's) is cut in one
@@ -13,6 +14,8 @@ const LEAST = 240;
 const USUAL = 0.43;
 /** A phone on its side has no room for both: its page scrolls instead. */
 const LOW = 560;
+/** A keyboard that did not come by then does not: a real one is connected. */
+const COMES_MS = 600;
 const KEPT = "shell-keyboard";
 
 /** What the keyboard takes of a view that is `full` high without one: nothing while there is none. */
@@ -80,4 +83,45 @@ export function useAboveKeyboard(page: RefObject<HTMLElement | null>): number | 
     };
   }, []);
   return height;
+}
+
+/** For a conversation's foot: with the touch the page takes the height that the keyboard will leave it, so its box goes there once and stays. */
+export function useRise(): RefObject<HTMLDivElement | null> {
+  const foot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = foot.current;
+    if (!el || !byFinger()) return;
+    look();
+    let waits: ReturnType<typeof setTimeout> | undefined;
+    const page = el.closest<HTMLElement>(".tk")!;
+    const settle = () => {
+      clearTimeout(waits);
+      page.style.maxHeight = "";
+      page.style.removeProperty("--sh-safe-bottom");
+    };
+    const rise = (e: FocusEvent) => {
+      const { last } = keyboards();
+      if (!(e.target instanceof HTMLTextAreaElement) || !last || look()) return;
+      // As high as it will be, the phone's safe area under it gone: laid out the same before the view is cut and
+      // after, whenever the page hears of it.
+      page.style.maxHeight = `${(whole!.full - last - page.getBoundingClientRect().top) / pageZoom()}px`;
+      page.style.setProperty("--sh-safe-bottom", "0px");
+      clearTimeout(waits);
+      waits = setTimeout(settle, COMES_MS);
+    };
+    const sized = () => {
+      look();
+      settle();
+    };
+    el.addEventListener("focusin", rise);
+    el.addEventListener("focusout", settle);
+    addEventListener("resize", sized);
+    return () => {
+      settle();
+      el.removeEventListener("focusin", rise);
+      el.removeEventListener("focusout", settle);
+      removeEventListener("resize", sized);
+    };
+  }, []);
+  return foot;
 }

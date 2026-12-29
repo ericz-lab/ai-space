@@ -295,7 +295,8 @@ class Page {
 
   async viewport(spec: string) {
     if (this.host) return;
-    const vp = parseViewport(spec, spec === "375");
+    // 375 wide is a phone at any height: `375x463` is one whose view gave way to its keyboard.
+    const vp = parseViewport(spec, /^375(x|$)/.test(spec));
     await this.send("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: vp.scale, mobile: vp.mobile });
     await this.send("Emulation.setTouchEmulationEnabled", { enabled: vp.mobile, ...(vp.mobile ? { maxTouchPoints: 5 } : {}) });
   }
