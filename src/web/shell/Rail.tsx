@@ -91,7 +91,8 @@ export function Rail(p: RailProps) {
   // Many pinned entries: a part of them in a list of its own that scrolls, or all when opened.
   const [allPins, setAllPins] = useState(() => stored.get(PINS_KEY) === "all");
   const long = !p.narrow && p.pins.length > PIN_ROWS + 2;
-  const folded = long && !allPins;
+  // Narrow, there is no room for "Show all": the part always scrolls, and All is right under it.
+  const folded = p.narrow || (long && !allPins);
   const list = useRef<HTMLUListElement>(null);
   const here = p.pins.find((e) => isCurrent(e, route))?.ref;
   useEffect(() => {

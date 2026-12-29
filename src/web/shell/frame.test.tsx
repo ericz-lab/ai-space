@@ -52,7 +52,7 @@ test("the rail starts with as many conversations as the interface says and offer
   expect(draw(rail({ layout: { ...DEFAULT_INTERFACE.layout, recent: 3 } }), shell({ conversations: many })).match(/class="sh-row"/g)).toHaveLength(3);
 });
 
-test("a long list of pinned entries shows a part that scrolls and offers all; a short one and the narrow rail are whole", () => {
+test("a long list of pinned entries shows a part that scrolls and offers all; a short one is whole, a narrow rail's only scrolls", () => {
   const names = Array.from({ length: 12 }, (_, i) => `app${i}`);
   const api = shell({ apps: names.map((n) => app(n)), rail: names.map((n) => `app:${n}`) });
   const pins = list(api).filter((e) => e.ref.startsWith("app:"));
@@ -62,10 +62,13 @@ test("a long list of pinned entries shows a part that scrolls and offers all; a 
   expect(long).toContain(all);
   // Every row is there: the part is scrolled, and the keyboard and a screen reader reach them all.
   expect(long).toContain("#/app/app11");
-  for (const html of [draw(rail({ pins: pins.slice(0, 8) }), api), draw(rail({ pins, narrow: true }), api)]) {
-    expect(html).not.toContain("folded");
-    expect(html).not.toContain(all);
-  }
+  const short = draw(rail({ pins: pins.slice(0, 8) }), api);
+  expect(short).not.toContain("folded");
+  expect(short).not.toContain(all);
+  const narrow = draw(rail({ pins, narrow: true }), api);
+  expect(narrow).toContain("sh-rows folded");
+  expect(narrow).toContain("#/app/app11");
+  expect(narrow).not.toContain(all);
 });
 
 test("a narrow rail keeps the pins, hides the conversations and shows that one waits", () => {
