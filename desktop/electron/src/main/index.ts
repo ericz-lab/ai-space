@@ -979,6 +979,8 @@ const ctx: Ctx = {
     async refresh(id) {
       await Promise.all((id ? [spaces.get(id)] : spaces.all()).map((sp) => sp?.monitor.look()));
     },
+    empty: (id) => spaces.signOut(id),
+    keepCredential: (id, url, c) => spaces.keepCredential(id, url, c),
     async signOut(id) {
       sockets.closeSpace(id);
       await spaces.signOut(id);

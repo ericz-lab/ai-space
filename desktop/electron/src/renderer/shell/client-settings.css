@@ -22,7 +22,6 @@
 .dk-conn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 60%; }
 .dk-conn-actions .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .dk-badge-soft { font-style: normal; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); white-space: nowrap; }
-.dk-check { margin-top: 14px; padding: 10px 0; }
 
 /* A Space's address (RemoteForm in Welcome.tsx) inside the settings: a card like the others. */
 .sethost .dk-form { background: color-mix(in srgb, var(--text) 2%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }

@@ -64,10 +64,12 @@ export const connectionsFeature: Feature = {
         return { ok: false, error: e instanceof ConnectionUrlError ? `url.${e.code}` : String(e) };
       }
     });
-    ctx.ipc.handle("connections.remove", async (_e, id, removeSignIn) => {
-      if (!isString(id, 64)) return { ok: false, error: "no such Space" };
-      if (removeSignIn === true) await ctx.spaces.signOut(id).catch(() => {});
-      await ctx.connections.remove(id);
+    ctx.ipc.handle("connections.remove", async (_e, id) => {
+      const c = isString(id, 64) ? ctx.connections.get(id) : undefined;
+      if (!c) return { ok: false, error: "no such Space" };
+      // Its pages go first, so that none of them writes into the session it leaves empty.
+      await ctx.connections.remove(c.id);
+      await ctx.spaces.empty(c.id);
       return { ok: true, data: true };
     });
     ctx.ipc.handle("connections.setDefault", async (_e, id) => {
