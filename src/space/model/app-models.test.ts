@@ -41,6 +41,7 @@ function setup(specs: Record<string, AppModelSpec | undefined>, fallback = "code
 test("the model section takes a name or default / tags, and rejects anything else", () => {
   expect(parseAppModelSpec("junior")).toEqual({ default: "junior", tags: {} });
   expect(parseAppModelSpec({ default: "codex/intermediate", tags: { translate: "basic" } })).toEqual({ default: "codex/intermediate", tags: { translate: "basic" } });
+  expect(parseAppModelSpec("or/anthropic/claude-sonnet-4.5").default).toBe("or/anthropic/claude-sonnet-4.5");
   expect(() => parseAppModelSpec({ tier: "basic" })).toThrow(/unknown key "tier"/);
   expect(() => parseAppModelSpec({ tags: { "Bad Tag": "basic" } })).toThrow(/invalid tag/);
   expect(() => parseAppModelSpec({ default: "rm -rf /" })).toThrow(/model.default/);

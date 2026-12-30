@@ -39,7 +39,7 @@ An app names one of two kinds of model in a call's `model`, per call, or names n
 | kind | written as | examples | goes to |
 | --- | --- | --- | --- |
 | a runtime's model | `runtime/<model or tier>`, `machine:runtime/<model or tier>`, a bare tier, or a bare model on the default runtime | `codex/intermediate`, `claude/haiku`, `david:codex/basic`, `basic`, `sonnet` | that runtime, an agent CLI (Codex CLI, Claude Code, DeepSeek Harness), with its fallback list ([runtimes.md](runtimes.md)) |
-| a model gateway model | `provider/model` with a provider of `gateway.yaml`, or a group of it by its bare name | `ds/deepseek-chat`, `oa/gpt-image-1`, `fast` | the built-in model gateway directly, with no runtime ([model-gateway.md](model-gateway.md)) |
+| a model gateway model | `provider/model` with a provider of `gateway.yaml`, or a group of it by its bare name | `ds/deepseek-chat`, `or/anthropic/claude-sonnet-4.5` (the name after the first `/` is the vendor's and may hold more), `oa/gpt-image-1`, `fast` | the built-in model gateway directly, with no runtime ([model-gateway.md](model-gateway.md)) |
 
 ```jsonc
 { "model": "ds/deepseek-chat", "tag": "summary", "prompt": "…" }          // POST /api/model/run: the gateway answers

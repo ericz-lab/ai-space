@@ -83,9 +83,10 @@ const FIELDS: Record<string, Case[]> = {
   model: [
     ["sonnet", ok({ model: "sonnet" })],
     ["openai/gpt-5.5", ok({ model: "openai/gpt-5.5" })],
-    ["", error("model must be a model alias or id (letters, digits, . _ : -)")],
-    ["two words", error("model must be a model alias or id (letters, digits, . _ : -)")],
-    [5, error("model must be a model alias or id (letters, digits, . _ : -)")],
+    ["or/anthropic/claude-sonnet-4.5", ok({ model: "or/anthropic/claude-sonnet-4.5" })],
+    ["", error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)")],
+    ["two words", error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)")],
+    [5, error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)")],
   ],
   tools: [
     [[], ok({ tools: [] })],

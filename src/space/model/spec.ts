@@ -20,7 +20,7 @@ export function parseRunInput(body: Record<string, unknown>, defaults: { model?:
   }
 
   const model = body.model === undefined ? (defaults.model ?? DEFAULT_MODEL) : body.model;
-  if (typeof model !== "string" || !MODEL_PATTERN.test(model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -)");
+  if (typeof model !== "string" || !MODEL_PATTERN.test(model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)");
 
   const tag = body.tag === undefined ? "other" : body.tag;
   if (typeof tag !== "string" || !TAG_PATTERN.test(tag)) throw new Error("tag must match [a-z0-9][a-z0-9._-]{0,63}");
@@ -75,7 +75,7 @@ export function parseImageInput(body: Record<string, unknown>, defaults: { model
     system = body.system;
   }
   const model = body.model === undefined ? (defaults.model ?? DEFAULT_MODEL) : body.model;
-  if (typeof model !== "string" || !MODEL_PATTERN.test(model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -)");
+  if (typeof model !== "string" || !MODEL_PATTERN.test(model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)");
   const tag = body.tag === undefined ? "image" : body.tag;
   if (typeof tag !== "string" || !TAG_PATTERN.test(tag)) throw new Error("tag must match [a-z0-9][a-z0-9._-]{0,63}");
   let timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS;

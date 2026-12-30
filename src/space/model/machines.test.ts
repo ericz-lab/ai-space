@@ -37,8 +37,8 @@ const anyRoutes = new Proxy({}, { get: () => ({ GET: stub, POST: stub, DELETE: s
 
 describe("model strings name a machine", () => {
   test("the pattern takes machine:runtime/model; a colon after the slash stays the runtime's", () => {
-    for (const ok of ["haiku", "codex/basic", "box:codex/basic", "box:dsh/deepseek-official:deepseek-flash", "gpu-box.2:claude/opus"]) expect(MODEL_PATTERN.test(ok)).toBe(true);
-    for (const bad of ["box:/basic", ":codex/basic", "box:codex/", "a b:codex/basic"]) expect(MODEL_PATTERN.test(bad)).toBe(false);
+    for (const ok of ["haiku", "codex/basic", "box:codex/basic", "box:dsh/deepseek-official:deepseek-flash", "gpu-box.2:claude/opus", "or/anthropic/claude-sonnet-4.5", "cf/a/vendor/m@2+x"]) expect(MODEL_PATTERN.test(ok)).toBe(true);
+    for (const bad of ["box:/basic", ":codex/basic", "box:codex/", "a b:codex/basic", "/basic", "a+b", "or//x", "or/a b", "or/a;b", "or/a$b", `or/${"a".repeat(201)}`]) expect(MODEL_PATTERN.test(bad)).toBe(false);
     expect(splitMachine("box:codex/basic")).toEqual({ machine: "box", runtime: "codex", model: "basic" });
     expect(splitMachine("dsh/deepseek-official:deepseek-flash")).toBeUndefined();
     expect(splitMachine("haiku")).toBeUndefined();

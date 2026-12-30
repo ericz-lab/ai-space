@@ -152,7 +152,7 @@ export class ChatService {
 
   /** A model string's shape only (the app's own model may name a runtime this space lacks; the turn reports that). */
   checkModelShape(raw: unknown): string {
-    if (typeof raw !== "string" || !MODEL_PATTERN.test(raw)) throw new Error("model must be a model alias, id or runtime/tier (letters, digits, . _ : -)");
+    if (typeof raw !== "string" || !MODEL_PATTERN.test(raw)) throw new Error("model must be a model alias, id or runtime/tier (letters, digits, . _ : -; after a / also / @ +)");
     return raw;
   }
 
