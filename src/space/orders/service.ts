@@ -275,7 +275,7 @@ export class OrdersService {
         const topic = session ? this.store.topicOfSession(session) : undefined;
         if (!topic) return;
         this.lastReportedNeedsYou.add(topic.id);
-        this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
+        this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back and the Director has not read it; it waits for you to look.`);
         this.opts.onWaits?.(topic.id);
       }));
     }

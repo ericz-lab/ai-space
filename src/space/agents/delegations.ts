@@ -1204,21 +1204,23 @@ export class DelegationService {
       }
       const running = this.runs.running().find((r) => r.agent === fromAgent && (r.sessionId === fromSession || r.sid === fromSession));
       if (running) {
+        const given = this.watchRead(running.id, message, () => done("steered", running.id));
+        let taken = true;
         try {
           await this.runs.steer(running.id, { message });
-          done("steered", running.id);
-          return;
         } catch (e) {
           if (!(e instanceof RunStateError)) throw e;
-          if (this.runs.get(running.id)?.status === "running") {
-            // The delegator's runtime cannot take it now: the result starts the next turn when this one ends.
-            await new Promise<void>((resolve) => {
-              const off = this.runs.subscribe(running.id, Number.MAX_SAFE_INTEGER, { onEvent() {}, onEnd: () => resolve() });
-              if (!off) resolve();
-            });
-          }
-          continue;
+          // The delegator's runtime cannot take it now: the result starts the next turn when this one ends.
+          taken = false;
         }
+        const status = await given;
+        if (status === "read") return;
+        // Given to a turn the person stopped before it read it: a Stop that starts a turn by itself would be none.
+        if (taken && status === "stopped" && current()) {
+          done("held");
+          return;
+        }
+        continue;
       }
       if (this.resultTurnsInRow(fromAgent, fromSession) >= MAX_RESULT_TURNS) {
         this.log(`${label}: ${MAX_RESULT_TURNS} result turns in a row on ${fromSession}; the result waits for the person`);
@@ -1247,6 +1249,36 @@ export class DelegationService {
     settle("held");
     const own = this.store.ofDelegate(child.fromAgent, child.fromSession);
     if (own) this.goOn(own.id, undefined);
+  }
+
+  /**
+   * Wait until a running turn reads a message given to it, or ends: a runtime that takes one only has it
+   * in its hands, and the run says with a `steer` event that the agent read it. `read` is called in the
+   * event's own step, before anything handles the turn's end. Answers `read`, or how the turn ended.
+   */
+  private watchRead(runId: string, message: string, read: () => void): Promise<string> {
+    // The first line names the delegation or race and how it ended: one such message per conversation.
+    const header = message.split("\n", 1)[0]!;
+    return new Promise((resolve, reject) => {
+      let over = false;
+      const off = this.runs.subscribe(runId, Number.MAX_SAFE_INTEGER, {
+        onEvent: ({ line }) => {
+          if (over || steerText(line)?.startsWith(header) !== true) return;
+          over = true;
+          queueMicrotask(() => off?.());
+          try {
+            read();
+            resolve("read");
+          } catch (e) {
+            reject(e as Error);
+          }
+        },
+        onEnd: (run) => {
+          if (!over) resolve(run.status);
+        },
+      });
+      if (!off) resolve("gone");
+    });
   }
 
   /** The mode a result's turn runs in: the Director's from its team row, any other's as the turn that delegated ran. */
@@ -1287,6 +1319,17 @@ export class DelegationService {
 
   private now(): number {
     return (this.opts.now ?? Date.now)();
+  }
+}
+
+/** The words of a run's `steer` event, a message its agent read; undefined for any other line. */
+function steerText(line: string): string | undefined {
+  if (!/^\s*\{\s*"type"\s*:\s*"steer"/.test(line)) return undefined;
+  try {
+    const { text } = decode(line, recordLine, "run event");
+    return typeof text === "string" ? text.trim() : undefined;
+  } catch {
+    return undefined;
   }
 }
 

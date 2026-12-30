@@ -32,6 +32,8 @@ import type { TurnBody } from "./turn.ts";
 /** One turn of an agent: how it was started, and the test's hands on it. */
 class Turn {
   steered: string[] = [];
+  /** False: a message added is taken by the runtime and not read by the agent. */
+  reads = true;
   ended = false;
   readonly token: string | undefined;
   readonly mode: string | undefined;
@@ -103,7 +105,10 @@ runtimes.get("claude")!.chat = (turn, cb) => {
   const t = new Turn(String(turn.env?.SPACE_AGENT_ID), turn.sessionId ?? crypto.randomUUID(), turn, cb);
   turns.push(t);
   queueMicrotask(() => t.begin());
-  return { kill: () => t.end("", null), steer: async ({ message }) => void t.steered.push(message) };
+  return { kill: () => t.end("", null), steer: async ({ message }) => {
+    t.steered.push(message);
+    if (t.reads) t.event({ type: "steer", text: message });
+  } };
 };
 
 function serve(withPermissions: boolean): void {
@@ -455,6 +460,44 @@ describe("a child's child", () => {
     await until(() => a.steered.length === 1);
     expect(a.steered[0]).toContain("b done");
     expect(turns).toHaveLength(3);
+  });
+
+  test("a result a running turn took and never read is not lost: a turn that failed gives it to the next, one the person stopped to the person", async () => {
+    const a = await says("space/assistant");
+    a.reads = false;
+    const b = await child(a, "engineer");
+    b.turn.end("b done");
+    await until(() => a.steered.length === 1);
+    expect(view(b.id).delivered).toBeNull();
+    a.end("", "the runtime broke");
+    await until(() => turns.length === 3);
+    const next = turns[2]!;
+    expect([next.agent, next.session]).toEqual(["space/assistant", a.session]);
+    expect(next.message).toContain("b done");
+    await until(() => view(b.id).delivered === "turn");
+
+    next.reads = false;
+    const c = await child(next, "notes/assistant");
+    c.turn.end("c done");
+    await until(() => next.steered.length === 1);
+    runs.stop(runs.running().find((r) => r.agent === next.agent)!.id);
+    await until(() => held.length === 1);
+    expect([held, view(c.id).delivered, turns.length]).toEqual([[c.id], "held", 4]);
+  });
+
+  test("a delegate whose turn ends before it read a result goes on with it", async () => {
+    const a = await says("space/assistant");
+    const b = await child(a, "engineer");
+    b.turn.reads = false;
+    const c = await child(b.turn, "notes/assistant");
+    c.turn.end("c done");
+    await until(() => b.turn.steered.length === 1);
+    b.turn.end("b so far");
+    await until(() => turns.length === 4);
+    expect([turns[3]!.agent, turns[3]!.message.includes("c done"), view(b.id).state]).toEqual(["space/engineer", true, "running"]);
+    turns[3]!.end("b with c");
+    await until(() => a.steered.length === 1);
+    expect(a.steered[0]).toContain("b with c");
   });
 
   test("a stopped delegate leaves what it started running and says how many; their end waits for the person", async () => {
