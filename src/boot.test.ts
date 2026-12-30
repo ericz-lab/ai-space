@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { packApplication } from "./space/packages/pack.ts";
 import { testCertificate } from "./space/remote/testing.ts";
 import { removeTemp, WINDOWS } from "./space/testing.ts";
 
@@ -99,6 +100,33 @@ describe("boot, external sign-in (the default)", () => {
       expect(b.output()).toMatch(/\[space\] drained in \d+ms/);
     }
   });
+});
+
+test("what a person let an app do outlives its new version and goes with its removal", async () => {
+  const b = await boot();
+  const send = (path: string, method: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${b.base}${path}`, { method, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const install = async (version: string, headers: Record<string, string> = {}) => {
+    const dir = join(b.home, "source"), output = join(b.home, `${version}.spaceapp`);
+    await Bun.write(join(dir, "space.yaml"), `spec: 2\nname: demo\nversion: ${version}\nrequires: {spaceApi: 1}\noffline: {features: [Read], online: []}\nlaunch: {kind: static, root: web}\n`);
+    await Bun.write(join(dir, "web/index.html"), version);
+    await packApplication({ dir, output, include: ["web"], sourceIncluded: false, target: { os: "any", arch: "any" } });
+    return (await fetch(`${b.base}/api/packages`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-space-allow-unsigned": "true", ...headers }, body: Bun.file(output) })).status;
+  };
+  const rights = async () => {
+    const get = async (path: string) => (await fetch(`${b.base}${path}`)).json();
+    const { resolved } = (await get("/api/permissions/resolve?agent=demo/assistant")) as { resolved: { level: string } };
+    const mic = (await get("/api/permissions/microphone")) as { apps: unknown[] }, talks = (await get("/api/permissions/talks")) as { apps: { grants: { value: string }[] }[] };
+    return [resolved.level, mic.apps.length, talks.apps[0]?.grants[0]?.value];
+  };
+  expect(await install("1.0.0")).toBe(200);
+  expect((await send("/api/permissions", "PUT", { scope: { kind: "app", ref: "demo" }, policy: { level: "full" } })).status).toBe(200);
+  expect((await send("/api/permissions/microphone", "PUT", { app: "demo", value: "allow" })).status).toBe(200);
+  expect((await send("/api/permissions/talks", "PUT", { app: "demo", value: "allow" })).status).toBe(200);
+  expect(await install("2.0.0", { "x-space-upgrade": "true" })).toBe(200);
+  expect(await rights()).toEqual(["full", 1, "allow"]);
+  expect((await fetch(`${b.base}/api/packages/apps/demo`, { method: "DELETE" })).status).toBe(200);
+  expect(await install("3.0.0")).toBe(200);
+  expect(await rights()).toEqual(["ask", 0, undefined]);
 });
 
 // openssl makes the certificate, and Windows cannot replace a process (src/space/extra-ca.ts).

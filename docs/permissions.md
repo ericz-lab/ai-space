@@ -69,6 +69,8 @@ A microphone can still be kept by the browser or the system. Every refusal in th
 
 A **team member's level is its team row's** (`team_members.permission`, [orders.md](orders.md#permission)), which delegations and orders read. The page writes it there, and a change made in the team shows on the page. Two things a team row cannot say are kept beside it, with the value written there (`member_level`), and count only while the team still has that value: *plan*, kept as Ask in the team, and *as the Space*, for which the team row is rewritten when the Space's level changes.
 
+Removing an app takes its row and its agents' with it, and a team member that was one of its agents keeps no more than the Space's level: an app installed later under the same name starts as any other. Another version of an installed package keeps them all, as it keeps the app's answers about the microphone and [conversations](talks.md#the-question). Model overrides and budgets are settings, not rights, and stay.
+
 A new table starts with two rows: the Director goes with the Space (unless its level had been changed), and the Fix Engineer may change apps without asking, since pressing "Fix this" already asked for it.
 
 ## Routes

@@ -71,6 +71,24 @@ describe("the lookup", () => {
     expect(service.resolve({ agent: "notes/david/x" }).level).toBe("edit");
   });
 
+  test("a removed app's permissions go with it: one of its name later starts as any app", () => {
+    const { service, store, team } = setup();
+    team.add({ role: "archivist", title: "Archivist", i18n: {}, agent: "notes/librarian", summary: "", model: null, permission: "full", enabled: true });
+    service.set(app("notes"), { level: "full", apps: "allow" });
+    service.set(agent("notes/assistant"), { level: "full", machines: "allow" });
+    service.set(agent("notes/librarian"), { apps: "allow" });
+    // Not the app's: another app's, and those of the machine of the same name.
+    service.set(app("notes-2"), { level: "edit" });
+    service.set(agent("notes/david/x"), { apps: "allow" });
+    const kept = store.all().filter((p) => p.scope.ref === "notes-2" || p.scope.ref === "notes/david/x" || p.scope.ref.startsWith("space/"));
+    service.forget("notes");
+    expect(store.all()).toEqual(kept);
+    for (const name of ["notes/librarian", "notes/assistant"]) expect(service.resolve({ agent: name })).toMatchObject({ level: "ask", apps: "ask", machines: "ask" });
+    expect(service.appLevel("notes")).toBeNull();
+    expect(team.get("archivist")!.permission).toBe("ask");
+    expect(team.byAgent(ENGINEER)!.permission).toBe("edit");
+  });
+
   test("nulls take an exception away", async () => {
     const { service, exception } = setup();
     service.set(app("notes"), { level: "full", apps: "allow" });

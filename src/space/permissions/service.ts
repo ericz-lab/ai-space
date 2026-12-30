@@ -127,6 +127,21 @@ export class PermissionService {
     });
   }
 
+  /**
+   * The app was removed: what the person set for it and its agents goes, so one installed later under its name starts
+   * as any app does. A member of the team that was one of its agents keeps no more than the Space's level.
+   */
+  forget(app: string): void {
+    const its = (scope: Scope) => (scope.kind === "app" && scope.ref === app) || this.appOf(scope).some((s) => s.ref === app);
+    this.deps.store.transaction(() => {
+      for (const { scope } of this.deps.store.all()) if (its(scope)) this.deps.store.put({ scope, policy: NOTHING, memberLevel: null, changed: null });
+      const { level } = this.over([]);
+      for (const m of this.deps.team.list()) {
+        if (its({ kind: "agent", ref: m.agent }) && narrower(m.permission, level) !== m.permission) this.deps.team.update(m.role, { permission: teamLevel(level) });
+      }
+    });
+  }
+
   async view(): Promise<PermissionsView> {
     const subjects = await this.deps.subjects();
     const rows = this.deps.store.all();
