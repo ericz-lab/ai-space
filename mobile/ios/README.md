@@ -172,7 +172,7 @@ xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/A
 xcrun simctl launch booted dev.ai-space.ios
 ```
 
-`bun run ios:test:sim` is the only command that runs the tests behind `#if canImport(UIKit)` (web sessions and the cookie store, the icon cache, app tabs, the share editor and its shared Keychain): `ios:test` builds on the Mac without UIKit and skips them. It takes the first available iPhone simulator (`IOS_SIMULATOR=<name or UDID>` picks another), fetches SwiftTerm like `ios:xcode`, and passes extra arguments to `xcodebuild`, such as `-only-testing:AISpaceTests/WebCookieSessionTests`. It needs Xcode and is not part of `bun run check` or CI.
+`bun run ios:test:sim` is the only command that runs the tests behind `#if canImport(UIKit)` (web sessions and the cookie store, the icon cache, app tabs, the share editor's shared Keychain): `ios:test` builds on the Mac without UIKit and skips them. It takes the first available iPhone simulator (`IOS_SIMULATOR=<name or UDID>` picks another), fetches SwiftTerm like `ios:xcode`, and passes extra arguments to `xcodebuild`, such as `-only-testing:AISpaceTests/WebCookieSessionTests`. It needs Xcode and is not part of `bun run check` or CI.
 
 The Simulator build and launch were checked with Xcode 27 and the iOS 27 runtime. On a Mac whose default developer directory is the Command Line Tools, prefix Xcode commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. A Space on the same Mac is reachable from the Simulator at `http://127.0.0.1:8700`.
 
