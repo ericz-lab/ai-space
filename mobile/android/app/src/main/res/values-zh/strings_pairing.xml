@@ -4,9 +4,9 @@
     <string name="pair_title">连接电脑</string>
     <string name="pair_my_computer">我的电脑</string>
     <string name="pair_scan">扫描二维码</string>
-    <string name="pair_intro">二维码在电脑的“设置 › 连接手机”里。连上之后，在任何网络下都能打开。</string>
+    <string name="pair_intro">二维码在电脑的“设置 › 连接设备”里。连上之后，在任何网络下都能打开。</string>
     <string name="pair_or_address">也可以输入你打开面板时用的地址。</string>
-    <string name="pair_open_settings">在电脑上打开“设置 › 连接手机”，显示二维码。</string>
+    <string name="pair_open_settings">在电脑上打开“设置 › 连接设备”，显示二维码。</string>
     <string name="pair_paste">粘贴链接</string>
     <string name="pair_paste_hint">也可以复制二维码旁边的链接，粘贴到这里。</string>
     <string name="pair_camera_view">扫描二维码的相机画面</string>
@@ -14,7 +14,7 @@
     <string name="pair_open_system_settings">打开系统设置</string>
     <string name="pair_camera_none">这台设备没有相机，请粘贴链接。</string>
     <string name="pair_camera_busy">相机现在不能用，可能正被别的应用占用。请粘贴链接。</string>
-    <string name="pair_refusal_other">这不是用来连接设备的二维码。它在电脑的“设置 › 连接手机”里。</string>
+    <string name="pair_refusal_other">这不是用来连接设备的二维码。它在电脑的“设置 › 连接设备”里。</string>
     <string name="pair_refusal_insecure">这个链接不安全，没有打开。它必须以 https:// 开头。</string>
     <string name="pair_refusal_incomplete">这个链接不完整。请重新复制，或扫描二维码。</string>
     <string name="pair_connecting_again">正在重新连接…</string>
@@ -41,7 +41,7 @@
     <string name="pair_scan_again_to_use">重新扫码才能使用“%1$s”</string>
     <string name="pair_not_connected_yet">这台设备还没有连接</string>
     <string name="pair_was_removed">这台设备已在电脑上被移除，或在这里退出了登录。</string>
-    <string name="pair_new_code_hint">在电脑上打开“设置 › 连接手机”，显示新的二维码再扫描。</string>
+    <string name="pair_new_code_hint">在电脑上打开“设置 › 连接设备”，显示新的二维码再扫描。</string>
     <string name="pair_no_answer">当前网络没有传回任何内容，正在换一个新连接重试。</string>
     <string name="pair_remove_paired_detail">这里会忘记它的地址和这台设备的访问权限。电脑的设备列表里仍会保留这台设备，直到你在那里移除它。</string>
     <string name="pair_sign_out_detail">这会清除这台设备的访问权限和保存的页面。要再次使用这个 Space，需要在电脑上重新扫码。</string>

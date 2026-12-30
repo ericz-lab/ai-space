@@ -21,7 +21,7 @@ enum class PairingRefusal {
 class PairingLinkException(val refusal: PairingRefusal) : Exception(refusal.name)
 
 /**
- * The link in the QR code of Settings › Connect a phone (docs/remote.md#pairing):
+ * The link in the QR code of Settings › Connect a device (docs/remote.md#pairing):
  * `https://<name>.<relay>/pair#<code>`. The code lets one phone ask to be let in, so neither it nor the
  * link is ever written to a log: what this prints as is the Space's host alone. The rules are those of the
  * iPhone client (`mobile/ios/AISpace/Core/Pairing.swift`).
