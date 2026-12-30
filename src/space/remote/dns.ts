@@ -1,4 +1,4 @@
-import { createServer, type Server as TcpServer } from "node:net";
+import { type AddressInfo, createServer, type Server as TcpServer } from "node:net";
 
 /**
  * The relay's own name server (docs/remote.md#names-and-certificates). The domain hands the relay's zone to it (one NS
@@ -66,14 +66,14 @@ const TCP_MS = 5000, TCP_QUESTIONS = 16;
 
 /** Answers on UDP and TCP at `host:port` until closed. */
 export async function serveDns(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
-  // Port 0 is one free for UDP, which another program may have for TCP: then the next one.
+  // Port 0 is one free for TCP, which another program may have for UDP: then the next one. Not the other way round:
+  // Windows keeps whole rows of TCP ports for itself, and the next ones would be of the same row.
   for (let left = at.port === 0 ? 5 : 0; ; left--) {
     try { return await listen(zone, at); } catch (e) { if (left === 0) throw e; }
   }
 }
 
 async function listen(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
-  const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { error() { /* a caller that was gone before its answer came */ }, data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (!a) return; try { socket.send(a, port, address); } catch { /* a sender that cannot be answered, such as port 0 */ } } } });
   const tcp: TcpServer = createServer((c) => {
     let held = Buffer.alloc(0), asked = 0;
     // A resolver asks once or twice and goes. One that keeps asking, or does not read, is ended.
@@ -92,7 +92,10 @@ async function listen(zone: DnsZone, at: { host: string; port: number }): Promis
     });
   });
   tcp.maxConnections = 50;
-  try { await new Promise<void>((done, fail) => { tcp.once("error", fail); tcp.listen(udp.port, at.host, done); }); }
-  catch (e) { udp.close(); throw e; }
-  return { port: udp.port, close: () => { udp.close(); tcp.close(); } };
+  await new Promise<void>((done, fail) => { tcp.once("error", fail); tcp.listen(at.port, at.host, done); });
+  const { port } = tcp.address() as AddressInfo;
+  try {
+    const udp = await Bun.udpSocket({ hostname: at.host, port, socket: { error() { /* a caller that was gone before its answer came */ }, data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (!a) return; try { socket.send(a, port, address); } catch { /* a sender that cannot be answered, such as port 0 */ } } } });
+    return { port, close: () => { udp.close(); tcp.close(); } };
+  } catch (e) { tcp.close(); throw e; }
 }
