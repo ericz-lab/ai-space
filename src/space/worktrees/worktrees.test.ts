@@ -191,6 +191,22 @@ describe("status, remove and the sweep", () => {
     expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
   });
 
+  test("remove refuses while an agent works in it, but not to that agent's own turn", async () => {
+    const at = binding({ topicId: 22, delegationId: 5, agent: "space/engineer" });
+    const { worktree: w } = await service.add({ repo: "notes", name: "occupied" }, at);
+    await Bun.write(join(w.path, "half.txt"), "h");
+    const asked: unknown[] = [];
+    const guarded = new WorktreeService({ store, home, worker: (x, by) => (asked.push([x.id, by]), by?.delegationId === 5 ? undefined : "delegation #5 (space/engineer)") });
+    const refusal = (opts: Parameters<WorktreeService["remove"]>[1]) => guarded.remove(w.id, opts).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    // Said before the changed file: committing it is not the person's to do now.
+    const no = await refusal({});
+    expect(no).toMatchObject({ status: 409, reason: "working" });
+    expect(no!.message).toBe(`delegation #5 (space/engineer) is working in worktree #${w.id}: wait for it to end or stop it, then remove the worktree`);
+    expect(await refusal({ by: at })).toMatchObject({ reason: "dirty" });
+    expect(asked).toEqual([[w.id, null], [w.id, at]]);
+    expect(await refusal({ force: true })).toBeNull();
+  });
+
   test("a clean tree with submodules is removed; work only a submodule holds is refused", async () => {
     const refusal = (id: number) => service.remove(id).then(() => null, (e: { status: number; reason: string; message: string }) => e);
     const allow = ["-c", "protocol.file.allow=always"];

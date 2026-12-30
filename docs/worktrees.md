@@ -75,8 +75,9 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 
 ## Removing one
 
-`rm` (`WorktreeService.remove`) checks that git lists the path as a worktree of that repository (409 `not-listed` otherwise, and nothing is deleted) and, unless `--force`, refuses a tree that would lose something:
+`rm` (`WorktreeService.remove`) checks that git lists the path as a worktree of that repository (409 `not-listed` otherwise, and nothing is deleted) and, unless `--force`, refuses a tree an agent works in or that would lose something:
 
+- **an agent at work in it**: 409 `working`, naming it. That is the conversation the worktree was made in, while its turn runs (the delegate's, also when it was continued as a later delegation; the topic lead's), or a Develop session in the directory with a turn running or its CLI open. The delegate's or lead's turn that asks does not count, so it removes its own worktree; a Develop session's turn is not told apart, so its session is ended first. An agent that was only told to work in another's worktree is not known here;
 - **changed or untracked files**: 409 `dirty`, naming up to five;
 - **commits nothing else holds**: 409 `unheld-commits`. What HEAD reaches and no branch, tag or remote-tracking ref of the repository does (`git rev-list HEAD --not --branches --tags --remotes`): commits made on a detached HEAD, or while a rebase waits. Git deletes the worktree's HEAD and its reflog with the directory, so nothing would lead to them any more. The refusal counts them, names up to three and says how to keep them (`git branch NEW-NAME` in the worktree, or finishing the rebase). A detached HEAD on a commit some ref holds is no obstacle;
 - **a rebase, merge, cherry-pick or revert not finished**: 409 `in-progress`; its state (what is left to do, an autostash) lives in the worktree's own git directory.
@@ -109,11 +110,11 @@ The Engineer may run `space worktree add`, `ls` and `show` without an approval (
 | `POST /api/worktrees` | owner, token | `{ repo, name?, base?, topic? }` (`topic` owner only) | 201 `{ ok, worktree, fetched, warning? }` |
 | `GET /api/worktrees/sweep` | owner | | `{ ok, worktrees }`, each with `sweep: [reason]` |
 | `GET /api/worktrees/:id` | owner, token | | `{ ok, worktree }` |
-| `DELETE /api/worktrees/:id` | owner, token | `force=1` | `{ ok, worktree }`; 409 `dirty`, `unheld-commits`, `in-progress`, `not-listed`, `removed`, `git` |
+| `DELETE /api/worktrees/:id` | owner, token | `force=1` | `{ ok, worktree }`; 409 `working`, `dirty`, `unheld-commits`, `in-progress`, `not-listed`, `removed`, `git` |
 | `POST /api/worktrees/:id/pr/refresh` | owner, token | | `{ ok, pr }`, looked up now ([Pull requests](#pull-requests)) |
 | `POST /api/worktrees/:id/pr/send` | owner | `{ what: "checks" \| "comments" }` | `{ ok, order, checks }` or `{ ok, order, comments }`; 409 `no-topic`, `none`, `no-failing-checks`, `no-comments`, or the lookup's state |
 
-A worktree as answered (`WorktreeView`, `src/space/worktrees/service.ts`): `id, repo, repoName, path, branch, baseRef, baseSha, topicId, delegationId, agent, createdAt, removedAt` (ISO strings), `status?: { exists, head, dirty, ahead, behind, merged }`, `sweep?`, `pr?` (once looked up: `{ lookup, error, number, url, title, state, checks: { passing, failing, pending } | null, checksState, checkedAt, following, held }`). Refusals are `{ ok: false, error, reason? }` with `reason` one of `bad-repo`, `no-repo`, `not-git`, `bare`, `layout`, `bad-base`, `no-base`, `bad-name`, `path-taken`, `branch-taken`, `dirty`, `unheld-commits`, `in-progress`, `not-listed`, `removed`, `git`.
+A worktree as answered (`WorktreeView`, `src/space/worktrees/service.ts`): `id, repo, repoName, path, branch, baseRef, baseSha, topicId, delegationId, agent, createdAt, removedAt` (ISO strings), `status?: { exists, head, dirty, ahead, behind, merged }`, `sweep?`, `pr?` (once looked up: `{ lookup, error, number, url, title, state, checks: { passing, failing, pending } | null, checksState, checkedAt, following, held }`). Refusals are `{ ok: false, error, reason? }` with `reason` one of `bad-repo`, `no-repo`, `not-git`, `bare`, `layout`, `bad-base`, `no-base`, `bad-name`, `path-taken`, `branch-taken`, `working`, `dirty`, `unheld-commits`, `in-progress`, `not-listed`, `removed`, `git`.
 
 For the later parts, in process: `WorktreeService.get(id)`, `list({ topicId?, delegationId?, removed? })`, `view(w)`, `status(w)`, `add(input, binding)`, `remove(id, { force })`, `sweep()`; the git runner `git(cwd, args, timeoutMs?)` in `git.ts`. A diff reads `repo`, `path`, `branch` and `base_sha` of the row.
 

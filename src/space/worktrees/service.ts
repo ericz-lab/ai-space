@@ -81,6 +81,8 @@ export type WorktreeServiceOptions = {
   home: string;
   /** Whether a topic is archived; undefined for a topic that is not there. */
   topicArchived?: (topicId: number) => boolean | undefined;
+  /** Who works in the worktree now, in words for a refusal ("delegation #5 (space/engineer)"), leaving out `by`, the turn that asks; undefined for nobody. */
+  worker?: (w: Worktree, by: WorktreeBinding | null) => string | undefined;
   publish?: (name: string, data: Record<string, unknown>) => void;
   /** The pull request of a worktree's branch as last looked up (pr-service.ts). */
   pr?: (id: number) => PrView | undefined;
@@ -175,11 +177,12 @@ export class WorktreeService {
 
   /**
    * Remove the worktree's directory and its registration; the branch stays (its commits, a pull
-   * request). Without `force` a tree is refused when removing it would lose something: changed or
+   * request). Without `force` a tree is refused while an agent works in it (other than the turn `by`
+   * that asks), and when removing it would lose something: changed or
    * untracked files, commits no branch, tag or remote ref holds, a rebase or merge not finished. A
    * directory that is already gone is pruned and recorded as removed.
    */
-  async remove(id: number, opts: { force?: boolean } = {}): Promise<Worktree> {
+  async remove(id: number, opts: { force?: boolean; by?: WorktreeBinding | null } = {}): Promise<Worktree> {
     const w = this.store.get(id);
     if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
     if (w.removedAt !== null) throw new WorktreeError(409, `worktree #${id} was already removed`, "removed");
@@ -189,6 +192,8 @@ export class WorktreeService {
         // Git removes a tree with checked-out submodules only by force; what force would lose in them is checked here.
         let force = opts.force === true;
         if (!force) {
+          const worker = this.opts.worker?.(w, opts.by ?? null);
+          if (worker) throw new WorktreeError(409, `${worker} is working in worktree #${id}: wait for it to end or stop it, then remove the worktree`, "working");
           const dirty = await this.dirtyFiles(w.path);
           if (!dirty) throw new WorktreeError(409, `worktree #${id}: its changed files could not be read; remove it with --force only if nothing in it is needed`, "git");
           if (dirty.length) throw new WorktreeError(409, `worktree #${id} has ${dirty.length} changed or untracked file${dirty.length === 1 ? "" : "s"} (${dirty.slice(0, DIRTY_SHOWN).join(", ")}${dirty.length > DIRTY_SHOWN ? ", …" : ""}): commit them, or remove it with --force to lose them`, "dirty");
