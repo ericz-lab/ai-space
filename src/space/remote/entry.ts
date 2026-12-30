@@ -188,7 +188,10 @@ export function remoteRoutes(routes: Record<string, unknown>, door: RemoteDoor, 
   return { routes: out, rest: guard(undefined, () => error(404, "not found")) };
 }
 
-/** The entry's listener, on a socket file of this machine: no port, and no address that could pass for this machine's own. */
+/**
+ * The entry's listener, on a socket file of this machine: no port, and no address that could pass for this machine's own.
+ * On Windows too: Bun listens on, and `node:net` dials, the AF_UNIX of the system (docs/remote.md#the-remote-entry).
+ */
 export function serveEntry(o: { path: string; tls: { key: string; cert: string }; door: RemoteDoor; routes: Record<string, unknown>; app: AnyHandler; websocket: WebSocketHandler<any> }): Server<any> {
   const { routes, rest } = remoteRoutes(o.routes, o.door, o.app);
   return Bun.serve({

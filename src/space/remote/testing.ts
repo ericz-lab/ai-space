@@ -1,24 +1,40 @@
-import { $ } from "bun";
 import { expect } from "bun:test";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const EC = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+
+/**
+ * Runs openssl and gives what it wrote. It gets a configuration of its own: a build for Windows looks for one at a place
+ * the machine need not have.
+ */
+async function openssl(dir: string, args: string[], both = false): Promise<string> {
+  const config = join(dir, "openssl.cnf");
+  await Bun.write(config, "[req]\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\n[v3]\nbasicConstraints=critical,CA:true\nsubjectKeyIdentifier=hash\n");
+  const program = Bun.which("openssl");
+  if (!program) throw new Error("these tests make certificates with openssl, and there is none on this machine's PATH");
+  const p = Bun.spawn([program, ...args], { env: { ...process.env, OPENSSL_CONF: config }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  if (code !== 0) throw new Error(`${program} ${args.join(" ")} answered ${code}: ${err}`);
+  return both ? out + err : out;
+}
 
 /** A self-signed certificate for `names`, its own authority. */
 export async function testCertificate(names: string[]): Promise<{ key: string; cert: string }> {
   const dir = await mkdtemp(join(tmpdir(), "cert-"));
   const san = `subjectAltName=${names.map((n) => `DNS:${n}`).join(",")}`;
-  await $`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${dir}/k -out ${dir}/c -days 30 -subj /CN=test -addext ${san}`.quiet();
+  await openssl(dir, ["req", "-x509", ...EC, "-keyout", `${dir}/k`, "-out", `${dir}/c`, "-days", "30", "-subj", "/CN=test", "-addext", san]);
   const out = { key: await Bun.file(`${dir}/k`).text(), cert: await Bun.file(`${dir}/c`).text() };
-  await $`rm -r ${dir}`.quiet();
+  await rm(dir, { recursive: true, force: true });
   return out;
 }
 
 /** A small authority that checks what a real one checks: the signature, the nonce, the DNS proof and the request's names. */
 export async function testAuthority(names: () => string[], proofs: () => string[], opts: { wrongProof?: boolean; staleNonce?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "acme-"));
-  await $`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${dir}/ca.key -out ${dir}/ca.pem -days 5 -subj /CN=ca`.quiet();
+  await openssl(dir, ["req", "-x509", ...EC, "-keyout", `${dir}/ca.key`, "-out", `${dir}/ca.pem`, "-days", "5", "-subj", "/CN=ca"]);
   const at = "https://ca.test";
   const nonces = new Set<string>();
   let n = 0, jwk: JsonWebKey | undefined, thumb = "", status = "pending", cert = "", stale = opts.staleNonce === true;
@@ -49,12 +65,12 @@ export async function testAuthority(names: () => string[], proofs: () => string[
     }
     if (path === "/finalize") {
       await Bun.write(`${dir}/csr`, Buffer.from(payload!.csr as string, "base64url"));
-      const text = await $`openssl req -inform DER -in ${dir}/csr -noout -text -verify 2>&1`.text();
+      const text = await openssl(dir, ["req", "-inform", "DER", "-in", `${dir}/csr`, "-noout", "-text", "-verify"], true);
       expect(text).toContain(names().map((v) => `DNS:${v}`).join(", "));
       expect(text.toLowerCase()).toContain("verify ok");
       const san = `subjectAltName=${names().map((v) => `DNS:${v}`).join(",")}`;
       await Bun.write(`${dir}/ext`, san);
-      cert = await $`openssl x509 -req -inform DER -in ${dir}/csr -CA ${dir}/ca.pem -CAkey ${dir}/ca.key -CAcreateserial -days 3 -extfile ${dir}/ext`.quiet().text();
+      cert = await openssl(dir, ["x509", "-req", "-inform", "DER", "-in", `${dir}/csr`, "-CA", `${dir}/ca.pem`, "-CAkey", `${dir}/ca.key`, "-CAcreateserial", "-days", "3", "-extfile", `${dir}/ext`]);
       return answer(order());
     }
     if (path === "/cert") return answer(cert);

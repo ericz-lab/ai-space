@@ -78,7 +78,6 @@ export default function PhoneSettings() {
   };
 
   if (!view) return unread ? <p className="setnote err" role="alert">{unread}</p> : <Loading />;
-  if (view.state === "unsupported") return <div className="setcard"><p className="setnote">{t("phone.unsupported")}</p></div>;
   const shown = pairing && pairingShown(pairing);
   const state = STATE[view.state];
 

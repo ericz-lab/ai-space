@@ -43,7 +43,13 @@ Removing a device ends its credential, its app sessions and every connection thr
 
 ## The remote entry
 
-`entry.ts`. A listener of its own, on a socket file in a directory only this user can open. It wraps every route of the Space the same way, so a new route is closed to strangers without anybody thinking of it:
+`entry.ts`. A listener of its own, on a socket file in a directory only this user can open. There is no port, so nothing on the network or in a browser on this machine can dial it, no firewall asks about it, and a request through it has no address: it cannot pass for one from this machine, which the Space's own port would take for the owner's.
+
+Windows has the same kind of socket (AF_UNIX, since Windows 10), and Bun serves and dials it there, so the entry is the same code on every system. What differs is who may connect. File modes mean nothing on Windows; the access list of the file decides, and to connect takes the right to write to it. `privateDirectory` (`host-fs.ts`) gives `<workspace>/remote/` a list of its own that names this user, SYSTEM and the administrators, and inherits nothing, and the socket and the keys made in it take that list. The workspace's place in the user's profile would do as much; one on another drive would not. If the folder cannot be closed to others, remote access does not turn on. A named pipe was no choice: `Bun.serve` does not listen on one. Neither was a loopback port, which every account and every web page on the machine can reach.
+
+The lock is the second line, on every system: a program that does get to the socket is a stranger to it, like one from the internet.
+
+The entry wraps every route of the Space the same way, so a new route is closed to strangers without anybody thinking of it:
 
 - **No paired device, no answer.** An unpaired visitor gets `/pair` and what it needs. Everything else is a 401, or a redirect to `/pair` for a page visit. An operator token, an app's token and the owner's session do not open this door.
 - **The route decides, not the look of the path.** A route is found by the path as it was sent, and a handler reads it with its `..` and `\` resolved. A request where the two do not agree is refused, so a path cannot pass for another one.
@@ -124,7 +130,8 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 ## Limits
 
 - The relay is trusted for the names. Whoever runs the relay and its name server could have a certificate made for a Space's name and stand in the middle. It would show in the public certificate logs. A person who does not want to trust one runs their own.
-- Not on Windows yet, where the socket file and its permissions are missing.
+- On Windows the workspace has to be on a local NTFS disk: a network drive, FAT and exFAT have no socket files or no access lists, and Settings says what failed. The other secrets of a workspace (`.env`, `run/`) have only the access list of the folder it is in, so keep it in the user's profile, where it is by default.
+- The computer has to be awake. One that slept notices within about 80 seconds that its connection to the relay is gone, and dials again by itself. On Windows the Space also needs its user to be logged on ([release.md](release.md#the-background-service)).
 - Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
 - Let's Encrypt gives a registered domain 50 new certificates a week, and every Space on a relay takes one. A relay for many people has to ask for more, or have its domain put on the Public Suffix List.
 - The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.

@@ -1,40 +1,41 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test as always } from "bun:test";
-import { mkdtemp, stat } from "node:fs/promises";
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { connect as connectSocket } from "node:net";
 import { connect as connectTls } from "node:tls";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOperator, isOwner } from "../auth/caller.ts";
 import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";
+import { fromLoopback } from "../auth/hosts.ts";
+import { WINDOWS, whoMayOpen } from "../testing.ts";
 import { DEVICE_COOKIE } from "./entry.ts";
 import { Relay, type RelayLimits } from "./relay.ts";
 import { RemoteAccess, type RemoteOptions } from "./service.ts";
 import { testAuthority, testCertificate } from "./testing.ts";
 import { isRemote } from "./through.ts";
 
-// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
-const test = always.skipIf(process.platform === "win32");
-
 const ZONE = "relay.test";
-const tls = process.platform === "win32" ? { key: "", cert: "" } : await testCertificate([`connect.${ZONE}`]);
+const tls = await testCertificate([`connect.${ZONE}`]);
 const ends: (() => unknown)[] = [];
 afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
-async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
-  for (const end = Date.now() + ms; !(await ok()); await Bun.sleep(10)) if (Date.now() > end) throw new Error("did not happen in time");
+/** `why` says in a failure how things stood. The Windows runner stalls for seconds now and then (.github/workflows/core.yml). */
+async function until(ok: () => boolean | Promise<boolean>, why: () => string = () => String(ok), ms = WINDOWS ? 15_000 : 4500): Promise<void> {
+  for (const end = Date.now() + ms; !(await ok()); await Bun.sleep(10)) if (Date.now() > end) throw new Error(`did not happen in time: ${why()}`);
 }
 
 /** A Space behind a relay, as a phone meets it; `reached` counts what got past the door. */
 /** What a phone makes up for itself. */
 const newClaim = () => Buffer.from(crypto.getRandomValues(new Uint8Array(33))).toString("base64url");
 
-async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}, allows: (label: string) => boolean = () => true) {
+async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}, allows: (label: string) => boolean = () => true, folder = "") {
   const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows, limits: { arrivals: [9999, 9999], visits: [9999, 9999], visitsPerSpace: [9999, 9999], ...limits } });
   await relay.start(); ends.push(() => relay.close());
-  const home = await mkdtemp(join(tmpdir(), "r-"));
+  const home = join(await mkdtemp(join(tmpdir(), "r-")), folder), log: string[] = [];
   const auth = new AuthService(new AuthStore(new Database(":memory:")));
   const reached: string[] = []; const origins: (string | undefined)[] = []; let ended = 0;
-  const seen = (req: Request) => { reached.push(`${req.method} ${new URL(req.url).pathname}`); return Response.json({ owner: isOwner(req), operator: isOperator(req, "secret"), remote: isRemote(req), cookie: req.headers.get("cookie"), app: req.headers.get("x-space-app"), user: req.headers.get("cf-access-authenticated-user-email"), forwarded: req.headers.get("x-forwarded-for") }); };
+  const seen = (req: Request, server: Bun.Server<unknown>) => { reached.push(`${req.method} ${new URL(req.url).pathname}`); return Response.json({ here: fromLoopback(req, server), owner: isOwner(req), operator: isOperator(req, "secret"), remote: isRemote(req), cookie: req.headers.get("cookie"), app: req.headers.get("x-space-app"), user: req.headers.get("cf-access-authenticated-user-email"), forwarded: req.headers.get("x-forwarded-for") }); };
   const routes: Record<string, unknown> = {
     "/": seen, "/healthz": seen, "/static": new Response("fixed"), "/api/space": { GET: seen, POST: seen, PUT: new Response("fixed") },
     "/api/apps/:app": { GET: seen }, "/api/peer/apps": { GET: seen }, "/api/connections/channel": { GET: seen }, "/api/model-gateway/*": seen, "/api/desktop/sessions": { POST: seen },
@@ -51,7 +52,7 @@ async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLim
   const ca = await testAuthority(() => [`${label}.${ZONE}`, `*.${label}.${ZONE}`], () => relay.proofs(`_acme-challenge.${label}.${ZONE}`));
   const options: RemoteOptions = {
     home, relay: { zone: ZONE, port: 443 }, auth, routes: () => routes, app: (req) => { reached.push(`app ${new URL(req.url).hostname}`); return Response.json({ app: true, remote: isRemote(req), spaceApp: req.headers.get("x-space-app") }); },
-    websocket: { message(ws, m) { ws.send(m); } }, onOrigin: (o) => origins.push(o), endApps: () => { ended++; },
+    websocket: { message(ws, m) { ws.send(m); } }, onOrigin: (o) => origins.push(o), endApps: () => { ended++; }, log: (l) => log.push(l),
     dial: { host: "127.0.0.1", port: relay.port(), ca: tls.cert }, retryMs: 20, watchMs: 20, acme: { directory: ca.directory, fetch: async (url, init) => { label = remote.view().label!; return ca.fetch(url, init); }, pollMs: 1, settleMs: 1 }, ...over,
   };
   const remote = new RemoteAccess(options);
@@ -77,9 +78,9 @@ async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLim
     const c = connectTls({ host: "127.0.0.1", port: relay.port(), servername: hostname, ca: ca.ca }, () => c.write(`${o.method ?? "GET"} ${target} HTTP/1.1\r\nHost: ${o.host ?? host}\r\nConnection: close\r\n${o.cookie ? `Cookie: ${o.cookie}\r\n` : ""}\r\n`));
     c.on("data", (d) => { got += d; }); c.on("error", () => {}); c.on("close", () => done(`${got.split(" ")[1] ?? "closed"} ${got.split("\r\n\r\n").slice(1).join("")}`));
   });
-  return { relay, remote, auth, home, reached, origins, ended: () => ended, call, post, pair, raw, options };
+  return { relay, remote, auth, home, log, ca: ca.ca, socket: () => (remote as unknown as { entry?: { path: string } }).entry!.path, reached, origins, ended: () => ended, call, post, pair, raw, options };
 }
-const on = async (s: Awaited<ReturnType<typeof setup>>) => { await s.remote.set({ enabled: true }); await until(() => s.remote.view().state === "ready"); };
+const on = async (s: Awaited<ReturnType<typeof setup>>) => { await s.remote.set({ enabled: true }); await until(() => s.remote.view().state === "ready", () => `not ready: ${JSON.stringify({ ...s.remote.view(), log: s.log })}`); };
 
 test("off until it is turned on; then it has a name, a certificate and an open door, and off again closes it", async () => {
   const s = await setup();
@@ -91,7 +92,12 @@ test("off until it is turned on; then it has a name, a certificate and an open d
   const { url, label } = s.remote.view();
   expect(url).toBe(`https://${label}.${ZONE}:${s.relay.port()}`);
   expect(s.origins).toEqual([url]);
-  for (const f of ["identity.pem", "account.pem", "certificate.json", "settings.json"]) expect((await stat(join(s.home, "remote", f))).mode & 0o777).toBe(0o600);
+  for (const path of [...["identity.pem", "account.pem", "certificate.json", "settings.json"].map((f) => join(s.home, "remote", f)), s.socket()]) {
+    if (!WINDOWS) { expect(`${path} ${((await stat(path)).mode & 0o777).toString(8)}`).toBe(`${path} 600`); continue; }
+    // Who may open the files, and connect to the socket: this user, beside SYSTEM and the administrators.
+    const { others, listed } = await whoMayOpen(path);
+    expect(others, listed).toHaveLength(1);
+  }
   await s.remote.set({ enabled: false });
   expect(s.origins.at(-1)).toBeUndefined();
   await until(() => s.relay.labels().length === 0);
@@ -141,7 +147,7 @@ test("a phone is let in by a code taken once and a click on the computer, and on
   expect((await s.post("/pair/wait", { claim })).headers.get("set-cookie")).toBe(cookie);
   expect(await (await s.post("/pair/wait", { claim: newClaim() })).json()).toEqual({ ok: true, state: "expired" });
   expect(await (await s.call("/api/space", { headers: { cookie: `a=1; ${cookie.split(";")[0]}`, "x-space-app": "notes", "x-forwarded-for": "127.0.0.1", "cf-access-authenticated-user-email": "me" } })).json())
-    .toEqual({ owner: true, operator: true, remote: true, cookie: "a=1", app: null, user: null, forwarded: null });
+    .toEqual({ here: false, owner: true, operator: true, remote: true, cookie: "a=1", app: null, user: null, forwarded: null });
   expect(await (await s.call("/api/auth/session", { headers: { cookie: cookie.split(";")[0]! } })).json()).toMatchObject({ mode: "external" });
 
   const second = s.remote.pair();
@@ -289,4 +295,66 @@ test("after a restart it keeps its name and certificate and the paired devices",
   expect(again.view().url).toBe(url!);
   s.remote.view = () => again.view();
   expect((await s.call("/api/space", { headers: { cookie } })).status).toBe(200);
+});
+
+test("a program of this machine that finds the socket gets no more than a stranger from outside", async () => {
+  const s = await setup();
+  await on(s);
+  const { host, hostname } = new URL(s.remote.view().url!);
+  const direct = (name: string, headers: Record<string, string> = {}, path = "/api/space") => new Promise<string>((done, fail) => {
+    const c = connectTls({ socket: connectSocket({ path: s.socket() }), servername: hostname, ca: s.ca }); let got = "";
+    c.write(`GET ${path} HTTP/1.1\r\nHost: ${name}\r\nConnection: close\r\n${Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n`);
+    c.on("data", (d) => { got += d; }); c.on("error", (e) => fail(new Error(`${s.socket()}: ${e.message}`))); c.on("close", () => done(got));
+  });
+  const status = async (...a: Parameters<typeof direct>) => (await direct(...a)).split(" ")[1];
+  expect([await status(host), await status(host, { authorization: "Bearer secret" }), await status(host, { "x-forwarded-for": "127.0.0.1" }), await status(host, {}, "/pair")]).toEqual(["401", "401", "401", "200"]);
+  expect([await status("127.0.0.1:8700"), await status("localhost")]).toEqual(["421", "421"]);
+  expect(s.reached).toEqual([]);
+  // With a device's credential it is that device, and still no request from this machine.
+  expect(await direct(host, { cookie: await s.pair() })).toContain('"here":false,"owner":true,"operator":true,"remote":true');
+});
+
+test("the socket file has a place in a folder of any name and any length", async () => {
+  for (const [folder, inside] of [["\u5de5\u4f5c\u533a caf\u00e9", true], [join("long-".repeat(12), "long-".repeat(12)), false]] as const) {
+    const s = await setup({}, {}, undefined, folder);
+    await on(s);
+    expect(Buffer.byteLength(s.socket())).toBeLessThanOrEqual(100);
+    // The machine's own temporary folder may be too deep for the first already.
+    if (inside && Buffer.byteLength(join(s.home, "remote", "entry-1.sock")) <= 100) expect(s.socket()).toStartWith(s.home);
+    if (!inside) expect(s.socket()).not.toStartWith(s.home);
+    if (WINDOWS) { const { others, listed } = await whoMayOpen(s.socket()); expect(others, listed).toHaveLength(1); }
+    expect((await s.call("/api/space", { headers: { cookie: await s.pair() } })).status).toBe(200);
+  }
+});
+
+test("a folder that cannot be made this user's alone leaves it off, and one found so at a start is said", async () => {
+  const s = await setup(), dir = join(s.home, "remote");
+  await Bun.write(dir, "a file in its place");
+  await expect(s.remote.set({ enabled: true })).rejects.toThrow();
+  expect([s.remote.view().state, s.relay.labels()]).toEqual(["off", []]);
+  await rm(dir);
+  await on(s);
+  await s.remote.stop();
+  await Bun.write(join(dir, "identity.pem"), "not a key");
+  const again = new RemoteAccess(s.options);
+  ends.push(() => again.stop());
+  await expect(again.start()).rejects.toThrow();
+  expect(again.view().problem).toBeTruthy();
+});
+
+test("a socket file a killed Space left is replaced, and one that cannot be is passed over", async () => {
+  const s = await setup({ watchMs: 60_000 }), dir = join(s.home, "remote"), left = join(dir, "entry-1.sock");
+  await mkdir(dir);
+  const killed = Bun.spawn([process.execPath, "-e", `Bun.serve({ unix: ${JSON.stringify(left)}, fetch: () => new Response("old") }); console.log("up"); setInterval(() => {}, 1000)`], { stdout: "pipe", stderr: "inherit" });
+  ends.push(() => killed.kill("SIGKILL"));
+  expect(new TextDecoder().decode((await killed.stdout.getReader().read()).value)).toContain("up");
+  killed.kill("SIGKILL");
+  await killed.exited;
+  await on(s);
+  expect((await s.call("/api/space", { headers: { cookie: await s.pair() } })).status).toBe(200);
+  expect(s.socket()).toBe(left);
+  await s.remote.set({ enabled: false });
+  await mkdir(join(dir, "entry-2.sock", "in the way"), { recursive: true });
+  await on(s);
+  expect(s.socket()).toBe(join(dir, "entry-3.sock"));
 });
