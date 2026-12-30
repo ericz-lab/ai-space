@@ -251,9 +251,9 @@ object Packages {
     /** A mode; the package's own one is sent as `default`, so the app's declaration rules again. */
     fun modeBody(mode: String, declared: String?): JSONObject = JSONObject().put("mode", if (mode == declared) "default" else mode)
 
-    /** The ticks after one scope changed, kept in the server's order. */
+    /** The ticks after one scope changed, kept in the server's order; one this app does not know stays granted. */
     fun scopes(now: List<String>, scope: String, on: Boolean): List<String> =
-        if (on) SCOPES.filter { it == scope || it in now } else now.filter { it != scope }
+        if (on) SCOPES.filter { it == scope || it in now } + now.filter { it !in SCOPES } else now.filter { it != scope }
 
     /** The apps a connection shares after one was ticked or unticked. */
     fun apps(now: List<String>, app: String, on: Boolean): List<String> = now.filter { it != app } + (if (on) listOf(app) else emptyList())
