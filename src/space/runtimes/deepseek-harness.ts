@@ -1,4 +1,4 @@
-import { activePrices, costOf, pricedAnswer } from "../prices/index.ts";
+import { activePrices, costOfSum, pricedAnswer } from "../prices/index.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +47,7 @@ export const DEEPSEEK_VENDOR = "deepseek";
 /** Cost at DeepSeek's list price, peak (docs/prices.md: tables/deepseek.json); undefined when the model has none. */
 export function dshCost(model: string, u: Usage): number | undefined {
   const found = activePrices().forVendor(DEEPSEEK_VENDOR, model);
-  return found ? costOf(found.price, pricedAnswer(`${DEEPSEEK_VENDOR}/${model}`, u)) : undefined;
+  return found ? costOfSum(found.price, pricedAnswer(`${DEEPSEEK_VENDOR}/${model}`, u)) : undefined;
 }
 
 /** Tool rows of the base bundle that a lean answer switches off. `tool-web` stays when web tools were asked for. */

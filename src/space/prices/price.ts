@@ -166,6 +166,7 @@ export function pricedAnswer(served: string, u: Usage | undefined, units: { imag
  * The cost of one answer at `price`, or undefined when the price does not cover it. A unit price for
  * what the answer made (pictures, minutes, characters) takes over from its tokens; otherwise tokens
  * at the token prices, a missing cache price being the input's, a long prompt priced whole at its tier.
+ * One answer is one request; what several used together goes to `costOfSum`.
  */
 export function costOf(price: Price, a: PricedAnswer): number | undefined {
   if (a.img && price.perImage !== undefined) return a.img * price.perImage;
@@ -182,6 +183,16 @@ export function costOf(price: Price, a: PricedAnswer): number | undefined {
   const read = p.cacheRead ?? price.cacheRead ?? p.input;
   const write = p.cacheWrite ?? price.cacheWrite ?? p.input;
   return (i * p.input + o * p.output + cr * read + cw * write) / 1e6;
+}
+
+/**
+ * The cost of several requests known only as their sum: at the base rate, for a long-context tier is
+ * one request's and a sum over its threshold says nothing about any of them. An estimate, too low
+ * when a request was over it.
+ */
+export function costOfSum(price: Price, a: PricedAnswer): number | undefined {
+  const { tiers: _, ...base } = price;
+  return costOf(base, a);
 }
 
 /**

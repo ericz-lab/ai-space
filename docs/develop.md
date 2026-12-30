@@ -967,12 +967,23 @@ What each runtime gives:
 | Runtime | Tokens | Cost | Context | Limits |
 | --- | --- | --- | --- | --- |
 | Claude Code | what `modelUsage` grew by with the turn, its subagents included; where that cannot be told, the result line's `usage`, which leaves them out | what `total_cost_usd` grew by with the turn ([below](#a-turns-share-of-claude-codes-totals)); where that cannot be told, the list price. Through the built-in model gateway the line says the turn's own cost instead (`turn_cost_usd`, [model-gateway.md](model-gateway.md#in-a-conversation)) | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
-| Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live) | none; the list price | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
+| Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live), with what each request used (`requests`, from `last`) | none; the list price, [request by request](#list-prices-and-long-context) | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
 | DeepSeek Harness, agy | none | none | none | a failed turn's error |
 
 The session row keeps running totals (`usage`): the four kinds, the cost and how many turns had
 none (`unpriced`) or one at list prices (`estimated`), the turns, the context after the last turn and its window, the model, and the
 last turn alone (tokens, cost, duration). `usage` is `null` before the first turn ends.
+
+#### List prices and long context
+
+A model's long-context price is for one request whose prompt is over the threshold, and a turn is many
+requests that each read the conversation again, so the turn's sum passes the threshold long before any
+request does. Codex reports each request (`tokenUsage.last`) next to the thread's totals. codex-live
+passes on those the totals grew by exactly, since a report may be sent twice, and `turnCost` prices each
+by itself. Tokens known only as a sum (a request Codex did not report by itself, a Claude Code turn
+whose own cost cannot be told) are at the base rate, which is too low if a request was over the
+threshold. Either way the cost is one at list prices, marked `≈`. Turns that ended before this was so
+keep the cost they were stored with, in the ledger, the footer and the session's total.
 
 #### A turn's share of Claude Code's totals
 
@@ -1030,7 +1041,11 @@ and `develop:<id>:end`):
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
-as a conversation). The setting is in the sidebar's view options and in Settings › Notifications:
+as a conversation). A session that waits and was not told of, because a page showed it, is told of
+once it is left: 20 seconds after the page went away (closed, hidden, the phone locked), if the
+request still waits, no other device shows the session and the setting is not off. The 20 seconds are
+those of every conversation, so that a reload or a page that connects again is no leaving. A turn that
+ended in front of the person is not told of afterwards: they saw it, and nothing waits for them. The setting is in the sidebar's view options and in Settings › Notifications:
 all, needs-you (default), off; it is the one of every conversation ([notify.md](notify.md#conversations)). The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
@@ -1087,11 +1102,14 @@ Read through the GitHub API only; no code copied.
 Verified:
 
 - `bun test src/space/develop/status.test.ts`: recorded Claude Code lines (tokens, model, context,
-  window; the per-process cost taken apart per turn), a rate limit line, a Codex result line;
+  window; the per-process cost taken apart per turn), a rate limit line, a Codex result line, a long-context
+  price request by request;
   through the chat route with the stand-in Claude Code: the ledger row, the session's totals and
   limit windows, the model title and the person's title kept, a limit notice with its reset, the
   states with an approval waiting, the watch stream's news, the needs-you notification once with
-  its reply target, an answer and a reply from the inbox port, no notification while open, the
+  its reply target, an answer and a reply from the inbox port, no notification while open, one once
+  the last page that showed the session is left without an answer (none when it was answered, looked at
+  again or set off meanwhile), the
   `all` setting, the budget's `429` and notice with the Space Assistant unchecked and unrecorded,
   title search, recreating a removed worktree, and the lists the Developer is left out of.
   `live.test.ts`: Codex's counts on its result line; `agents.test.ts`, `peers.test.ts`.

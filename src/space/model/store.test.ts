@@ -162,15 +162,18 @@ describe("GPT API-equivalent costs", () => {
     expect(store.totals(T0 + 1).costUsd).toBe(0);
   });
 
-  test("long context is priced per call, not from the grouped token sum", () => {
+  test("long context is priced per request: a slim call's own, never a grouped sum or a turn's", () => {
     const usage = { inputTokens: 270000, cacheWriteTokens: 1000, cacheReadTokens: 1000, outputTokens: 1000 };
-    const a = store.add(call({ model: "gpt-6-sol", costUsd: undefined, usage }));
-    const b = store.add(call({ model: "gpt-6-sol", costUsd: undefined, usage }));
+    const a = store.add(call({ model: "gpt-6-sol", mode: "slim", costUsd: undefined, usage }));
+    const b = store.add(call({ model: "gpt-6-sol", mode: "slim", costUsd: undefined, usage }));
     expect(a.costUsd).toBeCloseTo(0.5527, 10);
     expect(b.costUsd).toBeCloseTo(0.5527, 10);
     expect(store.totals(T0).costUsd).toBeCloseTo(1.1054, 10);
-    const long = store.add(call({ model: "gpt-6-sol", costUsd: undefined, usage: { ...usage, inputTokens: 270001 } }));
+    const long = store.add(call({ model: "gpt-6-sol", mode: "slim", costUsd: undefined, usage: { ...usage, inputTokens: 270001 } }));
     expect(long.costUsd).toBeCloseTo(1.100404, 10);
+    // A full call or an agent's run is a sum of requests: twenty of 60,000 tokens, none over the threshold.
+    const run = { inputTokens: 100_000, cacheWriteTokens: 0, cacheReadTokens: 1_100_000, outputTokens: 16_000 };
+    for (const mode of ["full", undefined] as const) expect(store.add(call({ model: "gpt-6-sol", ...(mode ? { mode } : {}), costUsd: undefined, usage: run })).costUsd).toBeCloseTo(0.58, 10);
   });
 
   test("reported costs win; unknown models and incomplete usage remain unpriced", () => {

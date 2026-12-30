@@ -600,6 +600,25 @@ async function codex(args: string[]): Promise<void> {
         note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 1050 * used, inputTokens: 1000 * used, cachedInputTokens: 600 * used, outputTokens: 50 * used, reasoningOutputTokens: 0 }, last, modelContextWindow: 258000 } });
         say("used");
         complete("completed");
+      } else if (said === "requests") {
+        // Three requests, each reported with the thread's grown total, the second report sent twice (as Codex does
+        // now and then), then what two more spent, of which only the last one was reported.
+        const sum = { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
+        const report = (input: number, cached: number, output: number, unseen = 0) => {
+          const last = { totalTokens: input + output, inputTokens: input, cachedInputTokens: cached, outputTokens: output, reasoningOutputTokens: 0 };
+          for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += last[k];
+          sum.inputTokens += unseen;
+          sum.totalTokens += unseen;
+          const tokenUsage = { total: { ...sum }, last, modelContextWindow: 400000 };
+          note("thread/tokenUsage/updated", { tokenUsage });
+          return () => note("thread/tokenUsage/updated", { tokenUsage });
+        };
+        report(200_000, 150_000, 100);
+        report(210_000, 200_000, 100)();
+        report(300_000, 210_000, 100);
+        report(1000, 0, 100, 5000);
+        say("used");
+        complete("completed");
       } else {
         say(`echo: ${whole} [pid ${process.pid}] [model ${p.model ?? "default"}] [approval ${p.approvalPolicy}] [sandbox ${(p.sandboxPolicy as Json | undefined)?.type}]`);
         complete("completed");

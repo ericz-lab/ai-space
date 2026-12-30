@@ -379,6 +379,13 @@ test("Codex's token counts reach the turn's result line: each turn's own, and ho
   const second = turn(rt, { message: "usage", sessionId: first.sid! });
   await second.done;
   expect(ofType(second, "result")[0]).toMatchObject({ usage: { input_tokens: 400, cache_read_input_tokens: 600, output_tokens: 50 } });
+  // Its requests one by one (input, cache read, cache write, output): a report sent again is none, and what no report covers stays in the sum alone.
+  const many = turn(make("codex"), { message: "requests" });
+  await many.done;
+  expect(ofType(many, "result")[0]).toMatchObject({
+    usage: { input_tokens: 156_000, cache_read_input_tokens: 560_000, cache_creation_input_tokens: 0, output_tokens: 400 },
+    requests: [[50_000, 150_000, 0, 100], [10_000, 200_000, 0, 100], [90_000, 210_000, 0, 100]],
+  });
   // A turn Codex reports nothing for has the result line it always had.
   const plain = turn(rt, { message: "hi", sessionId: first.sid! });
   await plain.done;
