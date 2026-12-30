@@ -90,14 +90,58 @@ export class ScreenModes {
     this.keypad = false;
   }
 
+  /** Whether the program is told when the terminal gets or loses the focus. */
+  get focus(): boolean {
+    return this.modes.get(FOCUS) === true;
+  }
+
   /** What puts a freshly reset terminal into these modes; the alternate screen first. */
-  sequence(): string {
-    const changed = [...this.modes].filter(([n, on]) => on !== ON_AT_START.has(n)).sort(([a], [b]) => Number(isScreen(b)) - Number(isScreen(a)) || a - b);
+  sequence(focus = this.focus): string {
+    const changed = [...this.modes].filter(([n, on]) => (n !== FOCUS || focus) && on !== ON_AT_START.has(n)).sort(([a], [b]) => Number(isScreen(b)) - Number(isScreen(a)) || a - b);
     return changed.map(([n, on]) => `\x1b[?${n}${on ? "h" : "l"}`).join("") + (this.keypad ? "\x1b=" : "");
   }
 }
 
 const isScreen = (mode: number) => mode === 47 || mode === 1047 || mode === 1049;
+
+/** Focus reports (1004). A terminal answers the switch itself, with the focus as it is. */
+const FOCUS = 1004;
+const BLANK = "\0";
+/**
+ * What a terminal answers, or does outside its screen, when it is written to it: device attributes, status
+ * and cursor position, mode and version queries, the size of the window, colours, settings (DECRQSS) and
+ * capabilities (XTGETTCAP) asked for, and OSC 52, which puts text on the clipboard.
+ */
+const ACTS = new RegExp(
+  [
+    String.raw`\x1b\[[?>=]?[\d;]*c`,
+    String.raw`\x1bZ`,
+    String.raw`\x1b\[\??[\d;]*n`,
+    String.raw`\x1b\[\??[\d;]*\$p`,
+    String.raw`\x1b\[>[\d;]*q`,
+    String.raw`\x1b\[\?u`,
+    String.raw`\x1b\[(?:1[134589]|2[01])(?:;\d*)*t`,
+    String.raw`\x1b\](?:4|5|1\d);(?:[^\x07\x1b]*;)?\?(?:;[^\x07\x1b]*)?(?:\x07|\x1b\\)`,
+    String.raw`\x1b\]52;[^\x07\x1b]*(?:\x07|\x1b\\)`,
+    String.raw`\x1bP[$+]q[^\x07\x1b]*\x1b\\`,
+  ].join("|"),
+  "g",
+);
+const FOCUS_SWITCH = /(\x1b\[\?(?:\d*;)*)1004(?=(?:;\d*)*([hl]))/g;
+
+/**
+ * Old output for a terminal that shows it anew. It was acted on when it was new: a second answer to a
+ * question would be typed into whatever has the shell now, and an old copy would replace what the
+ * clipboard holds. Those sequences become as many NULs, which a terminal ignores, so every offset stays
+ * right. Of the switches of focus reports only the last stays, when they are on at the end (`focus`).
+ */
+export function spent(bytes: Uint8Array, focus: boolean): Uint8Array {
+  let text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
+  const switches = focus ? [...text.matchAll(FOCUS_SWITCH)] : [];
+  const last = switches.at(-1)?.index;
+  text = text.replace(FOCUS_SWITCH, (all, before: string, _set: string, at: number) => (at === last ? all : `${before}0000`)).replace(ACTS, (all) => BLANK.repeat(all.length));
+  return Buffer.from(text, "latin1");
+}
 
 /** How far into the kept output a clean start looks for the beginning of a line. */
 const LINE_SEARCH = 4096;
@@ -147,7 +191,7 @@ export class RecentOutput {
     return this.all().subarray(offset - this.start);
   }
 
-  /** All that is kept, from a place a reset terminal can start at: `modes` first, then `bytes`, whose first is output byte `offset`. */
+  /** All that is kept, from a place a reset terminal can start at: `modes` first, then `bytes`, whose first is output byte `offset`, with nothing in them a terminal would act on again (`spent`). */
   recent(): { offset: number; modes: string; bytes: Uint8Array } {
     const all = this.all();
     const modes = this.before.copy();
@@ -164,7 +208,9 @@ export class RecentOutput {
         }
       }
     }
-    return { offset: this.start + at, modes: modes.sequence(), bytes: all.subarray(at) };
+    const atEnd = modes.copy();
+    atEnd.feed(all, at);
+    return { offset: this.start + at, modes: modes.sequence(modes.focus && atEnd.focus), bytes: spent(all.subarray(at), atEnd.focus) };
   }
 
   private all(): Uint8Array {

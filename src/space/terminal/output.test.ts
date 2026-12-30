@@ -71,6 +71,33 @@ describe("recent output", () => {
     expect(text(all.recent().bytes)).toBe("no newline yet");
   });
 
+  test("a clean start asks the terminal nothing again and copies nothing again; every other byte and every offset stays", () => {
+    const o = new RecentOutput(1000);
+    const acts = ["\x1b[c", "\x1b[>0c", "\x1b[=c", "\x1bZ", "\x1b[6n", "\x1b[?6n", "\x1b[5n", "\x1b[?2026$p", "\x1b[4$p", "\x1b[>q", "\x1b[>0q", "\x1b[?u", "\x1b[18t", "\x1b[14;2t", "\x1b]11;?\x07", "\x1b]10;?\x1b\\", "\x1b]4;1;?\x07", "\x1b]52;c;aGk=\x07", "\x1b]52;;aGk=\x1b\\", "\x1b]52;c;?\x07", "\x1bP$qm\x1b\\", "\x1bP+q544e\x1b\\"];
+    const stays = ["\x1b[1;31mred\x1b[0m", "\x1b[>4;2m", "\x1b[2;5H", "\x1b[2 q", "\x1b[22;0;0t", "\x1b[!p", "\x1b]0;what now?\x07", "\x1b]11;#ffffff\x07", "\x1b]8;;https://a.b/?c\x07link\x1b]8;;\x07", "中文 ✅", "\x1b[>4n"];
+    for (const [i, s] of acts.entries()) o.push(enc.encode(`${s}${stays[i % stays.length]}`));
+    const r = o.recent();
+    expect(r.bytes.length).toBe(o.end);
+    expect(text(r.bytes)!.replaceAll("\0", "")).toBe(acts.map((_, i) => stays[i % stays.length]).join(""));
+    // What a viewer missed was never answered: it gets that as it was.
+    expect(text(o.since(0))).toContain("\x1b[6n");
+  });
+
+  test("a clean start switches focus reports on only when a program still wants them", () => {
+    const recent = (...parts: string[]) => {
+      const o = new RecentOutput(40);
+      for (const p of parts) o.push(enc.encode(p));
+      const { modes, bytes } = o.recent();
+      return modes + text(bytes);
+    };
+    expect(recent("a\x1b[?1004hb\x1b[?1004lc")).toBe("a\x1b[?0000hb\x1b[?0000lc");
+    expect(recent("\x1b[?1004h\x1b[?1004l\x1b[?2004;1004;1006h")).toBe("\x1b[?0000h\x1b[?0000l\x1b[?2004;1004;1006h");
+    // Switched on before what is kept: with the modes, unless it went off since.
+    const line = `${"x".repeat(38)}\n`;
+    expect(recent("\x1b[?1004h", line, "on")).toBe("\x1b[?1004hon");
+    expect(recent("\x1b[?1004h", line, "\x1b[?1004l")).toBe("\x1b[?0000l");
+  });
+
   test("many small chunks stay cheap and whole", () => {
     const o = new RecentOutput(5000);
     let all = "";
