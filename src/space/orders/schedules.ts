@@ -50,7 +50,12 @@ export type OrderSchedule = {
   failing: boolean;
   /** The last of its orders whose work is over: what goes on in the topic after it is the person's. */
   overOrderId: number | null;
+  /** Tell the person when an order of it is done; null: by kind (`tellsDone`). */
+  tellDone: boolean | null;
 };
+
+/** Whether the person is told that a schedule's order is done: as they chose, else of a one-time one, not of a repeating one. */
+export const tellsDone = (s: Pick<OrderSchedule, "tellDone" | "schedule">): boolean => s.tellDone ?? s.schedule.kind === "at";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS order_schedules (
@@ -70,14 +75,15 @@ CREATE TABLE IF NOT EXISTS order_schedules (
   last_error    TEXT,
   error_at      INTEGER,
   failing       INTEGER,
-  over_order_id INTEGER
+  over_order_id INTEGER,
+  tell_done     INTEGER
 );
 `;
 
-type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null; last_error: string | null; error_at: number | null; failing: number | null; over_order_id: number | null };
+type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null; last_error: string | null; error_at: number | null; failing: number | null; over_order_id: number | null; tell_done: number | null };
 
-export type NewSchedule = Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "enabled" | "nextAt">;
-export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId" | "lastError" | "errorAt" | "failing" | "overOrderId">>;
+export type NewSchedule = Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "enabled" | "nextAt" | "tellDone">;
+export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId" | "lastError" | "errorAt" | "failing" | "overOrderId" | "tellDone">>;
 
 export class ScheduleStore {
   private readonly now: () => number;
@@ -88,7 +94,7 @@ export class ScheduleStore {
   ) {
     this.now = opts.now ?? Date.now;
     db.exec(SCHEMA);
-    const added = addMissingColumns(db, "order_schedules", { last_error: "TEXT", error_at: "INTEGER", failing: "INTEGER", over_order_id: "INTEGER" });
+    const added = addMissingColumns(db, "order_schedules", { last_error: "TEXT", error_at: "INTEGER", failing: "INTEGER", over_order_id: "INTEGER", tell_done: "INTEGER" });
     // What was given before the end of an order was kept: over, whatever its topic does next.
     if (added.includes("over_order_id")) db.exec("UPDATE order_schedules SET over_order_id = last_order_id");
   }
@@ -114,15 +120,15 @@ export class ScheduleStore {
 
   add(s: NewSchedule): OrderSchedule {
     const row = this.db
-      .query<Row, [string, string, string | null, string | null, string, string, number, number, number | null]>(
-        `INSERT INTO order_schedules (title, text, to_role, model, schedule, "into", enabled, created_at, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      .query<Row, [string, string, string | null, string | null, string, string, number, number, number | null, number | null]>(
+        `INSERT INTO order_schedules (title, text, to_role, model, schedule, "into", enabled, created_at, next_at, tell_done) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
-      .get(s.title, s.text, s.to, s.model, JSON.stringify(s.schedule), s.into, s.enabled ? 1 : 0, this.now(), s.nextAt)!;
+      .get(s.title, s.text, s.to, s.model, JSON.stringify(s.schedule), s.into, s.enabled ? 1 : 0, this.now(), s.nextAt, s.tellDone === null ? null : s.tellDone ? 1 : 0)!;
     return scheduleOf(row);
   }
 
   patch(id: number, p: SchedulePatch): OrderSchedule | undefined {
-    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id", lastError: "last_error", errorAt: "error_at", failing: "failing", overOrderId: "over_order_id" };
+    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id", lastError: "last_error", errorAt: "error_at", failing: "failing", overOrderId: "over_order_id", tellDone: "tell_done" };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
     for (const [k, v] of Object.entries(p)) {
@@ -162,6 +168,7 @@ function scheduleOf(r: Row): OrderSchedule {
     errorAt: r.error_at,
     failing: r.failing === 1,
     overOrderId: r.over_order_id,
+    tellDone: r.tell_done === null ? null : r.tell_done === 1,
   };
 }
 
@@ -184,6 +191,7 @@ export function scheduleView(s: OrderSchedule) {
     lastOrderId: s.lastOrderId,
     lastError: s.lastError,
     errorAt: iso(s.errorAt),
+    tellDone: s.tellDone,
   };
 }
 /** @public The `ScheduleView` docs/orders.md names in `GET /api/orders/schedules`. */

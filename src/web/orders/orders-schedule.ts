@@ -84,13 +84,19 @@ export function scheduleToPreset(s: Schedule, zone: string): Preset | undefined 
 }
 
 /** The form's fields. `zone`: the edited cron's own zone, which its times are in; absent: the browser's. */
-export type Draft = { id: number | null; title: string; text: string; to: string; model: string; preset: Preset; into: "new" | "same"; custom?: Schedule; zone?: string };
+export type Draft = { id: number | null; title: string; text: string; to: string; model: string; preset: Preset; into: "new" | "same"; custom?: Schedule; zone?: string; /** Told when an order of it is done; null: by kind (`tellsDone`). */ tellDone?: boolean | null };
+
+/** Whether the person is told that a schedule's order is done when they did not choose: of a one-time one (the Space's own rule, `tellsDone` in orders/schedules.ts). */
+const tellsByKind = (d: Pick<Draft, "preset" | "custom">) => (d.custom ? d.custom.kind === "at" : d.preset.kind === "once");
+/** Whether the form's "tell me when it is done" is on, and what a press on it saves: the choice, or null for what the kind does by itself. */
+export const tellsDone = (d: Pick<Draft, "preset" | "custom" | "tellDone">): boolean => d.tellDone ?? tellsByKind(d);
+export const chooseTellDone = (d: Pick<Draft, "preset" | "custom">, on: boolean): boolean | null => (on === tellsByKind(d) ? null : on);
 
 /** A schedule, or a proposal, opened in the form. */
-export function draftOf(s: { id: number | null; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same" }, zone: string): Draft {
+export function draftOf(s: { id: number | null; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; tellDone?: boolean | null }, zone: string): Draft {
   const own = s.schedule.kind === "cron" ? s.schedule.tz : undefined;
   const preset = scheduleToPreset(s.schedule, own ?? zone);
-  return { id: s.id, title: s.title, text: s.text, to: s.to ?? "director", model: s.model ?? "", preset: preset ?? DEFAULT_PRESET, into: s.into, ...(preset ? {} : { custom: s.schedule }), ...(own ? { zone: own } : {}) };
+  return { id: s.id, title: s.title, text: s.text, to: s.to ?? "director", model: s.model ?? "", preset: preset ?? DEFAULT_PRESET, into: s.into, tellDone: s.tellDone ?? null, ...(preset ? {} : { custom: s.schedule }), ...(own ? { zone: own } : {}) };
 }
 
 /** The schedule a draft says; throws on a time or number that is none. A single moment is the browser's local time. */
@@ -102,9 +108,12 @@ export const draftSchedule = (d: Draft, zone: string): Schedule => d.custom ?? p
  * now, and any field sent along would undo a change made elsewhere since.
  */
 export function draftBody(d: Draft, zone: string, was?: Draft): Record<string, unknown> {
-  const fields = (x: Draft): Record<string, unknown> => ({ title: x.title.trim(), text: x.text.trim(), schedule: draftSchedule(x, zone), into: x.into, to: x.to === "director" ? null : x.to, model: x.model || null });
+  const fields = (x: Draft): Record<string, unknown> => ({ title: x.title.trim(), text: x.text.trim(), schedule: draftSchedule(x, zone), into: x.into, to: x.to === "director" ? null : x.to, model: x.model || null, tellDone: x.tellDone ?? null });
   const now = fields(d);
-  if (!was || d.id === null) return now;
+  if (!was || d.id === null) {
+    if (now.tellDone === null) delete now.tellDone;
+    return now;
+  }
   const before = fields(was);
   return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k])));
 }

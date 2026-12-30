@@ -3537,6 +3537,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .orders-form label > span { font-size: 12px; color: var(--muted); }
 .orders-form .field { min-width: 0; }
+.orders-form .orders-form-check { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.orders-form .orders-form-check > span { font-size: 13px; color: inherit; }
 .orders-form input.setselect { cursor: text; }
 .orders-form-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .orders-form-row > label { flex: 1 1 150px; }

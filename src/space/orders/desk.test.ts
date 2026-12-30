@@ -65,7 +65,7 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
   const bodies: (Record<string, unknown> & { path: string })[] = [];
   const prompts: string[] = [];
   const proposals: string[] = [];
-  const notes: { title: string; text: string; url: string; topic?: number }[] = [];
+  const notes: { title: string; text: string; url: string; level?: string; topic?: number }[] = [];
   const logs: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const refused = opts.refuse?.();
@@ -475,7 +475,7 @@ describe("scheduled orders", () => {
     const r = await h.call("/api/orders/schedules", "POST", { title: "Morning brief", text: "Summarise my inbox", schedule: cron });
     expect(r.status).toBe(201);
     // 2026-12-07T00:00Z is 09:00 in Seoul: the next run is tomorrow's.
-    expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null, lastError: null, errorAt: null });
+    expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null, lastError: null, errorAt: null, tellDone: null });
     await h.service.scheduled.tickSchedules();
     expect(h.store.unsorted()).toEqual([]);
     expect(h.store.topics()).toEqual([]);
@@ -674,12 +674,51 @@ describe("scheduled orders", () => {
     expect(next.notes.map((n) => n.title)).toEqual(["Scheduled order failed: Brief"]);
   });
 
+  test("a scheduled order that is done is told of when its schedule says so: a one-time one by itself, a repeating one when chosen", async () => {
+    const h = harness();
+    const run = async (id: number, reply: string) => {
+      h.clock.now += 3_600_000;
+      await h.service.scheduled.tickSchedules();
+      await h.service.idle();
+      h.turns.at(-1)!.end(reply, `sid-${h.turns.length}`);
+      await h.service.idle();
+      return h.store.get(h.store.schedules.get(id)!.lastOrderId!)!.topicId!;
+    };
+    await h.call("/api/orders/schedules", "POST", { title: "Call", text: "Look up the number", schedule: { kind: "at", at: "2026-12-07T00:30:00Z" } });
+    const topic = await run(1, `It is 02-123-4567.\n\nOpen until six.\n${statusLine("done")}`);
+    expect(h.notes).toEqual([expect.objectContaining({ level: "info", title: "Scheduled order done: Call", text: "It is 02-123-4567. Open until six.", url: `/#order=${topic}`, topic })]);
+    // What the person goes on with there is not announced.
+    await h.service.submit({ text: "And on Sunday?", topicId: topic });
+    await h.service.idle();
+    h.turns.at(-1)!.end("Closed.", "sid-1");
+    expect(h.notes).toHaveLength(1);
+
+    await h.call("/api/orders/schedules", "POST", { title: "Check", text: "Check the builds", schedule: { kind: "every", everyMs: 3_600_000 } });
+    await run(2, "All green.");
+    expect(h.notes).toHaveLength(1);
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { tellDone: "yes" })).status).toBe(400);
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { tellDone: true })).body.schedule).toMatchObject({ tellDone: true });
+    await run(2, "All green.");
+    expect(h.notes.at(-1)).toMatchObject({ title: "Scheduled order done: Check" });
+    // One that asks is the topic's own notice; answered, its work ends and is told of once.
+    const asks = await run(2, `Which branch?\n${statusLine("needs-you")}`);
+    expect(h.notes.slice(2).map((n) => n.title)).toEqual([expect.stringContaining("Waiting for you")]);
+    await h.service.submit({ text: "main", topicId: asks });
+    await h.service.idle();
+    h.turns.at(-1)!.end("Green on main.", `sid-${h.turns.length - 1}`);
+    expect(h.notes.slice(3).map((n) => n.text)).toEqual(["Green on main."]);
+    h.service.setSettings({ notify: "off" });
+    await run(2, "All green.");
+    expect(h.notes).toHaveLength(4);
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { tellDone: null })).body.schedule).toMatchObject({ tellDone: null });
+  });
+
   test("an older table: the orders it gave are over, so what goes on in their topics is not told of", async () => {
     const db = new Database(":memory:");
     db.exec(`CREATE TABLE order_schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, to_role TEXT, model TEXT, schedule TEXT NOT NULL, "into" TEXT NOT NULL DEFAULT 'new', topic_id INTEGER, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, last_at INTEGER, next_at INTEGER, last_order_id INTEGER)`);
     db.exec(`INSERT INTO order_schedules (title, text, schedule, created_at, last_order_id) VALUES ('Brief', 'Brief me', '{"kind":"every","everyMs":3600000}', 1, 7)`);
     const h = harness({ db });
-    expect(h.store.schedules.get(1)).toMatchObject({ lastError: null, failing: false, overOrderId: 7 });
+    expect(h.store.schedules.get(1)).toMatchObject({ lastError: null, failing: false, overOrderId: 7, tellDone: null });
   });
 
   test("a one-time order that could not be given is run now, or switched on again and given at once", async () => {

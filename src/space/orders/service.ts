@@ -73,10 +73,10 @@ export type OrdersServiceOptions = {
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
   /**
-   * Send the `needs-you` notification, or that a scheduled order could not be given; `channel` undefined is the default channel. `topic` is the reply
+   * Send the `needs-you` notification, or what became of a scheduled order (`level` info: it is done; absent: something is asked or went wrong); `channel` undefined is the default channel. `topic` is the reply
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
-  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
+  notify?: (n: { title: string; text: string; url: string; key: string; level?: "info"; channel?: string; topic?: number }) => Promise<void>;
   /** The `needs-you` notice with this key was answered, or the topic went on: it asks for nothing any more. */
   settled?: (key: string) => void;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
@@ -227,6 +227,7 @@ export class OrdersService {
       propose: opts.propose,
       proposeTimeoutMs: opts.proposeTimeoutMs,
       notify: (s, reason, topic) => this.notifySchedule(s, reason, topic),
+      notifyDone: (s, answer, topic) => this.notifyScheduleDone(s, answer, topic),
       scheduleTicker: opts.scheduleTicker,
       log: this.log,
       now: this.now,
@@ -1058,7 +1059,7 @@ export class OrdersService {
     this.store.touch(topicId);
     this.setState(topicId, state, summary, state === "needs-you" ? lastWords(text) : undefined);
     if (state === "failed") this.scheduled.turnEnded(topicId, { as: "failed", reason: summary || "its turn failed", started: true });
-    else if (state === "done") this.scheduled.turnEnded(topicId, { as: run.status === "stopped" ? "closed" : "done" });
+    else if (state === "done") this.scheduled.turnEnded(topicId, run.status === "stopped" ? { as: "closed" } : { as: "done", answer: summary });
     // A goal is checked when the turn ended done with nothing else to do (docs/orders.md#goals).
     this.goals.turnEnded(this.store.topic(topicId) ?? topic, run, state, text);
     if (this.store.waiting(topicId).length) void this.dispatch(topicId);
@@ -1098,6 +1099,17 @@ export class OrdersService {
     const then = s.nextAt === null ? `It ${topic === undefined ? "is switched off now" : "has no next time"}; run it from Orders, Scheduled.` : "It tries again at its next time; you are not told again until it worked.";
     try {
       await this.opts.notify({ title: `Scheduled order ${topic === undefined ? "not given" : "failed"}: ${s.title}`, text: `${clip(reason.replace(/\s+/g, " ").trim(), 300)}\n${then}`, url: `${this.opts.panelBase ?? ""}${topic === undefined ? "/#orders" : this.store.topicUrl(topic)}`, key: `order-schedule:${s.id}`, ...(topic === undefined ? {} : { topic }), ...(setting !== "default" ? { channel: setting } : {}) });
+    } catch (e) {
+      this.log(`schedule ${s.id}: notification not sent: ${(e as Error).message}`);
+    }
+  }
+
+  /** A scheduled order is done, and its schedule says to tell: the start of the answer, where a `needs-you` goes. */
+  private async notifyScheduleDone(s: OrderSchedule, answer: string, topic: number): Promise<void> {
+    const setting = this.settings().notify;
+    if (setting === "off" || !this.opts.notify) return;
+    try {
+      await this.opts.notify({ level: "info", title: `Scheduled order done: ${s.title}`, text: clip(answer.replace(/\s+/g, " ").trim(), 300) || "Its turn ended without words.", url: `${this.opts.panelBase ?? ""}${this.store.topicUrl(topic)}`, key: `order-schedule:${s.id}`, topic, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`schedule ${s.id}: notification not sent: ${(e as Error).message}`);
     }

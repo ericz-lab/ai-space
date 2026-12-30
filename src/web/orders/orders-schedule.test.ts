@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftBody, draftOf, draftSchedule, instantToLocal, localToInstant, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine } from "./orders-schedule.ts";
+import { chooseTellDone, draftBody, draftOf, draftSchedule, instantToLocal, localToInstant, presetToSchedule, scheduleToPreset, scheduleWords, tellsDone, tomorrowAtNine } from "./orders-schedule.ts";
 
 // docs/time.md: a time the person says is local to their zone; the server keeps instants (UTC) and zoned crons.
 
@@ -46,6 +46,19 @@ test("an edit keeps the schedule's own zone and sends only what the person chang
   // A new one, a proposal in another zone included, sends every field.
   const made = draftOf({ ...saved, id: null, schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "America/New_York" } }, "Asia/Seoul");
   expect(draftBody(made, "Asia/Seoul", made)).toEqual({ title: "Digest", text: "Sum up", to: null, model: null, into: "new", schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "America/New_York" } });
+});
+
+test("told when it is done: of a one-time order unless the person chose, and only a choice is sent", () => {
+  const base = { id: 4, title: "Digest", text: "Sum up", to: null, model: null, into: "new" as const };
+  const daily = draftOf({ ...base, schedule: { kind: "cron", expr: "0 9 * * *", tz: "Asia/Seoul" } }, "Asia/Seoul");
+  expect(tellsDone(daily)).toBe(false);
+  expect(tellsDone({ ...daily, preset: { kind: "once", local: "2026-12-08T09:00" } })).toBe(true);
+  expect(draftBody(daily, "Asia/Seoul", daily)).toEqual({});
+  const on = { ...daily, tellDone: chooseTellDone(daily, true) };
+  expect([tellsDone(on), draftBody(on, "Asia/Seoul", daily)]).toEqual([true, { tellDone: true }]);
+  // Put back: what the kind does by itself again.
+  expect(draftBody({ ...on, tellDone: chooseTellDone(on, false) }, "Asia/Seoul", on)).toEqual({ tellDone: null });
+  expect(tellsDone(draftOf({ ...base, schedule: { kind: "at", at: "2026-12-08T00:00:00Z" }, tellDone: false }, "UTC"))).toBe(false);
 });
 
 test("a schedule in plain words, in both languages", () => {
