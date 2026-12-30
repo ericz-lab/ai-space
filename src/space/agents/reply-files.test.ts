@@ -43,11 +43,11 @@ test("an absolute, plain path only", () => {
 
 test("hidden files, secrets and the Space's own state are held back; a hidden folder worked in hides nothing", () => {
   const home = "/h/me/.ai-space";
-  const held = (path: string, ...bases: string[]) => heldBack(path, home, bases);
-  for (const p of ["/h/me/.ssh/config", "/h/me/work/.env", "/w/prod.env", "/w/id_ed25519", "/w/credentials.json", `${home}/.env`, `${home}/data/space.db`, `${home}/run/Caddyfile`, `${home}/remote/account.json`, `${home}/data/board/space.env`]) {
+  const held = (path: string, ...bases: string[]) => heldBack(path, { home, bases, db: "/srv/state/space.sqlite" });
+  for (const p of ["/h/me/.ssh/config", "/h/me/work/.env", "/w/prod.env", "/w/id_ed25519", "/w/credentials.json", `${home}/.env`, `${home}/data/space.db`, `${home}/space.db`, `${home}/space.db-wal`, `${home}/old.db-shm`, "/srv/state/space.sqlite", "/srv/state/space.sqlite-wal", `${home}/run/Caddyfile`, `${home}/remote/account.json`, `${home}/data/board/space.env`]) {
     expect([p, held(p, "/h/me", home)]).toEqual([p, true]);
   }
-  for (const p of ["/w/report.pdf", `${home}/work/map.pdf`, `${home}/data/pages/work/plan/index.html`]) expect([p, held(p)]).toEqual([p, false]);
+  for (const p of ["/w/report.pdf", "/w/shop.db", `${home}/data/board/export.db`, "/srv/state/report.pdf", `${home}/work/map.pdf`, `${home}/data/pages/work/plan/index.html`]) expect([p, held(p)]).toEqual([p, false]);
   expect(held("/w/repo/.claude/worktrees/x/out.pdf")).toBe(true);
   expect(held("/w/repo/.claude/worktrees/x/out.pdf", "/w/repo/.claude/worktrees/x")).toBe(false);
   expect(held("/w/repo/.claude/worktrees/x/.git/config", "/w/repo/.claude/worktrees/x")).toBe(true);
@@ -62,7 +62,7 @@ test("a file is sent to save, in parts where asked, and never as a page", async 
   await Bun.write(join(dir, ".env"), "A=1");
   await Bun.write(join(dir, "empty.txt"), "");
   await mkdir(join(dir, "folder"));
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => replyFile(req, new URL(req.url).searchParams.get("path")!, home, []) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => replyFile(req, new URL(req.url).searchParams.get("path")!, { home, bases: [], db: join(dir, "link.sqlite") }) });
   const get = (name: string, range?: string, more: Record<string, string> = {}) => fetch(`http://127.0.0.1:${server.port}/?path=${encodeURIComponent(join(dir, name))}`, { headers: { ...(range ? { range } : {}), ...more } });
   try {
     const page = await get("季度 'Q1'.html");
@@ -83,6 +83,10 @@ test("a file is sent to save, in parts where asked, and never as a page", async 
     if (CAN_SYMLINK) {
       await symlink(join(dir, ".env"), join(dir, "notes.txt"));
       expect((await get("notes.txt")).status).toBe(403);
+      // The configured path leads to the database, and the database itself is asked for.
+      await Bun.write(join(dir, "real.sqlite"), "db");
+      await symlink(join(dir, "real.sqlite"), join(dir, "link.sqlite"));
+      expect((await get("real.sqlite")).status).toBe(403);
     }
   } finally {
     server.stop(true);

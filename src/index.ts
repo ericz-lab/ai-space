@@ -946,7 +946,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   };
   const sessionIndex = new SessionIndex(store.db);
   sessions.onRename((agent, from, to) => sessionIndex.rename(agent, from, to));
-  const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
+  const agents = createAgents({ machine: config.name, dbPath: config.dbPath, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, sent: sentMessages, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
