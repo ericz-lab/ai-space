@@ -129,7 +129,7 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
 
     /* 2. core */
     io.say("[2/3] Core");
-    set("SPACE_HOST", await io.ask("Bind address (keep loopback; outside access goes through a tunnel)", { default: current("SPACE_HOST") || "127.0.0.1" }));
+    set("SPACE_HOST", await io.ask("Bind address (keep loopback; other devices come in through space remote or a tunnel)", { default: current("SPACE_HOST") || "127.0.0.1" }));
     set("SPACE_PORT", await askNumber(io, "Port", current("SPACE_PORT") || String(DEFAULT_PORT)));
     const token = current("SPACE_API_TOKEN");
     if (token) {
@@ -230,11 +230,14 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
 /** Without outside access: how to open the panel and the apps from another machine. */
 function sayLocalAccess(io: SetupIO, env: Record<string, string | undefined>): void {
   const port = portOf(env);
-  io.say(`The panel is on http://127.0.0.1:${port}, on this machine only. From another machine:`);
+  io.say(`The panel is on http://127.0.0.1:${port}, on this machine only.`);
+  io.say("To open it on a phone or another computer, from anywhere, with no account and no domain (docs/remote.md):");
+  io.say("  space remote pair");
+  io.say("Over SSH, from a computer that can reach this one:");
   io.say(`  ssh -L ${port}:127.0.0.1:${port} <this host>     then open http://127.0.0.1:${port}`);
   io.say("  An app with its own port needs that port forwarded the same way (-L <port>:127.0.0.1:<port>);");
   io.say("  a packaged app opens through the gateway port (SPACE_PACKAGE_PORT) when it is on.");
-  io.say("Outside access on a domain: space setup ingress");
+  io.say("On a domain of your own, through a tunnel: space setup ingress");
 }
 
 /* ------------------------------------------------------------------------ */

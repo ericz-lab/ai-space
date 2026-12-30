@@ -160,7 +160,10 @@ main() {
   fi
   if [ -n "${SSH_CONNECTION:-}" ]; then
     say ""
-    say "You are on SSH: the panel listens on this machine's loopback. From your own computer:"
+    say "You are on SSH, and the panel listens on this machine only. To open it on your phone or your"
+    say "own computer, from anywhere, with no account and no domain:"
+    say "  space remote pair"
+    say "Or forward the port. From your own computer:"
     say "  ssh -L ${port:-8700}:127.0.0.1:${port:-8700} ${USER:-$(id -un)}@<this machine>   then open $url"
   elif [ -z "${AI_SPACE_NO_OPEN:-}" ] && [ "$plat" = macos ]; then
     open "$url" >/dev/null 2>&1 || true
