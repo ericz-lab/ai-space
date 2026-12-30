@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { validGatewayUrl } from "./gateway-env.ts";
-import { FALLBACK_MODEL_PATTERN, MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_KINDS, RUNTIME_NAME_PATTERN, SSH_HOST_PATTERN, type MachineSpec, type ModelTier, type RuntimeKind, type RuntimeSpec, type RuntimesConfig, type TierModels } from "./types.ts";
+import { ACP_PRESETS } from "./acp-presets.ts";
+import { ACP_OWN_ASK, FALLBACK_MODEL_PATTERN, MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_KINDS, RUNTIME_NAME_PATTERN, SSH_HOST_PATTERN, type AcpModes, type AcpSpec, type MachineSpec, type ModelTier, type RuntimeKind, type RuntimeSpec, type RuntimesConfig, type TierModels } from "./types.ts";
 import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
 /**
@@ -35,6 +36,16 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *       profile: headless         # optional: answers and agent runs; default shown
  *       liveProfile: acp          # optional: live chat; default shown
  *       provider: deepseek-account   # optional: model route; default deepseek-official
+ *     gemini:
+ *       kind: acp                 # any agent that speaks the Agent Client Protocol
+ *       preset: gemini-cli        # optional: fills in what is left out below (acp-presets.ts)
+ *       bin: gemini               # the command, string or list
+ *       args: [--acp]             # optional: what makes it speak ACP
+ *       title: Gemini CLI         # optional: what messages call it; default the runtime's name
+ *       env: { NAME: value }      # optional: plain settings, never a key
+ *       modes: { ask: default, edit: autoEdit, plan: plan, full: yolo }   # the agent's mode for each
+ *                                 # permission level; ask: own when its own settings make it ask
+ *       models: { intermediate: provider/model }   # optional: the agent's own model ids
  *   machines:                     # optional: ssh logins that answer as `<machine>:<runtime>/<model>`
  *     bare:
  *       ssh: bare-alias           # an alias from the operator's ~/.ssh/config
@@ -95,7 +106,8 @@ export function parseRuntimesYaml(text: string, env: Record<string, string | und
           // An API runtime's model never meets a shell, nor does one through a gateway (it never runs over ssh):
           // a gateway's `provider/model` id is taken as is.
           const gateway = kind === "anthropic-api" || (spec.kind === "claude-code" && Boolean(spec.gatewayUrl || spec.gatewayProblem || spec.gateway));
-          const id = gateway ? /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+          // An ACP agent's ids are its own (`provider/model`, JSON even) and only go to it in a message.
+          const id = kind === "acp" ? /^[\x21-\x7e]{1,200}$/ : gateway ? /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
           if (typeof model !== "string" || !id.test(model) || (MODEL_TIERS as readonly string[]).includes(model)) throw new Error(`${RUNTIMES_FILE}: ${tier} must name a concrete model`);
           models[tier as ModelTier] = model;
         }
@@ -137,7 +149,7 @@ function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineS
     if (!machine || machines.some((x) => x.name === machine)) {
       if (!spec && skipped.has(runtime!)) return undefined;
       if (!spec) throw new Error(`${where}: runtime ${runtime} is not configured`);
-      if (spec.kind === "agy-cli") throw new Error(`${where}: runtime ${runtime} (agy-cli) does not support completions`);
+      if (spec.kind === "agy-cli" || spec.kind === "acp") throw new Error(`${where}: runtime ${runtime} (${spec.kind}) does not support completions`);
       if (machine && spec.kind === "anthropic-api") throw new Error(`${where}: runtime ${runtime} (anthropic-api) cannot run on another machine`);
       if (machine && spec.kind === "claude-code" && (spec.gatewayUrl || spec.gatewayProblem || spec.gateway)) throw new Error(`${where}: runtime ${runtime} answers through a model gateway on this machine and cannot run on another`);
     }
@@ -192,6 +204,7 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
     "deepseek-harness": ["kind", "ssh", "bin", "home", "profile", "liveProfile", "provider"],
     "codex-cli": ["kind", "ssh", "bin", "streamCompletions"],
     "agy-cli": ["kind", "bin"],
+    acp: ["kind", "preset", "bin", "args", "title", "env", "modes"],
   };
   for (const key of Object.keys(raw)) if (key !== "models" && !allowed[kind].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   switch (kind) {
@@ -248,7 +261,39 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
     }
     case "agy-cli":
       return { name, kind, bin: command(raw.bin, `${ctx}: bin`) };
+    case "acp":
+      return parseAcp(name, raw, ctx);
   }
+}
+
+/** An environment name that holds a secret by its look: those stay in the workspace's `.env`. */
+const SECRET_NAME = /(^|_)(KEY|TOKEN|SECRET|PASSWORD)$/i;
+
+function parseAcp(name: string, raw: Record<string, unknown>, ctx: string): AcpSpec {
+  const presetName = optionalString(raw.preset, `${ctx}: preset`);
+  const preset = presetName === undefined || !Object.hasOwn(ACP_PRESETS, presetName) ? undefined : ACP_PRESETS[presetName];
+  if (presetName !== undefined && !preset) throw new Error(`${ctx}: preset must be one of ${Object.keys(ACP_PRESETS).join(", ")}; for another agent give its bin and args`);
+  const bin = command(raw.bin, `${ctx}: bin`);
+  if (!bin.length && !preset) throw new Error(`${ctx}: bin must name the agent's command`);
+  const env: Record<string, string> = {};
+  if (raw.env !== undefined && !isFields(raw.env)) throw new Error(`${ctx}: env must be a mapping`);
+  for (const [key, value] of Object.entries(raw.env ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`${ctx}: env has an invalid name "${key}"`);
+    if (key.toUpperCase().startsWith("SPACE_")) throw new Error(`${ctx}: env cannot set ${key}; SPACE_ names are ai-space's own`);
+    if (SECRET_NAME.test(key)) throw new Error(`${ctx}: ${key} looks like a secret; put it in the workspace's .env, which the agent gets too`);
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") throw new Error(`${ctx}: env ${key} must be a text, a number or true/false`);
+    env[key] = String(value);
+  }
+  const modes: AcpModes = { ...preset?.modes };
+  if (raw.modes !== undefined && !isFields(raw.modes)) throw new Error(`${ctx}: modes must be a mapping`);
+  for (const [level, mode] of Object.entries(raw.modes ?? {})) {
+    if (level !== "ask" && level !== "edit" && level !== "plan" && level !== "full") throw new Error(`${ctx}: modes has unknown level "${level}" (ask, edit, plan or full)`);
+    if (typeof mode !== "string" || !mode.trim()) throw new Error(`${ctx}: modes ${level} must name a mode of the agent`);
+    modes[level] = mode.trim();
+  }
+  // Another level's mode would stay on for an ask-first turn that names none to go back to.
+  if (modes.ask === ACP_OWN_ASK && (modes.edit || modes.plan || modes.full)) throw new Error(`${ctx}: ask: ${ACP_OWN_ASK} goes with no other mode; name the agent's mode that asks`);
+  return { name, kind: "acp", bin: bin.length ? bin : [preset!.bin], args: raw.args === undefined && preset ? preset.args : command(raw.args, `${ctx}: args`), title: optionalString(raw.title, `${ctx}: title`) ?? preset?.title ?? name, env, modes };
 }
 
 /** Load the file when present, else the environment's single runtime. */

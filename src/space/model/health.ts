@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
 import { dshAppCandidates, isHarnessAppCli } from "../runtimes/discover.ts";
+import { probeAcp } from "../runtimes/acp.ts";
 import { gatewayModels } from "../runtimes/gateway-env.ts";
 import { hasOwnAccess, ownAccessScript } from "../runtimes/own-access.ts";
 import { spawnCollect } from "../runtimes/process.ts";
@@ -329,6 +330,12 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
   };
   return async ({ spec, ssh, discover }) => {
     if (spec.kind === "anthropic-api") return spec.gateway === "space" ? { installed: true, ...viaGateway() } : { installed: true, signedIn: Boolean(spec.apiKey) };
+    if (spec.kind === "acp") {
+      const local = onPath(spec.bin[0]!, env);
+      if (!local) return { installed: false, detail: `${spec.bin[0]} is not on the service's PATH` };
+      const [version, status] = await Promise.all([localVersion(spawn, spec.bin, env), probeAcp(spec, env, home, PROBE_TIMEOUT_MS)]);
+      return { installed: true, ...(version ? { version } : {}), ...status };
+    }
     let bin = spec.bin.length ? spec.bin : [defaultBin(spec.kind)];
     const host = ssh ?? ("sshHost" in spec ? spec.sshHost : undefined);
     if (host) return probeRemote(spawn, host, spec, bin);
@@ -342,7 +349,7 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
       local = path;
     } else {
       // Local: the adapters start the binary from the service's own PATH, so that is the one to search.
-      local = isAbsolute(bin[0]!) ? (existsSync(bin[0]!) ? bin[0]! : undefined) : (Bun.which(bin[0]!, { PATH: env.PATH ?? "" }) ?? undefined);
+      local = onPath(bin[0]!, env);
       if (!local) return { installed: false, detail: `${bin[0]} is not on the service's PATH` };
     }
     const version = await localVersion(spawn, bin, env);
@@ -378,6 +385,11 @@ function timedOut(what: string): ProbeResult {
 
 function defaultBin(kind: (typeof CLI_KINDS)[number]): string {
   return KIND_TRAITS[kind].cli.bin;
+}
+
+/** A command as the adapters start it: a path that is there, or a name on the service's PATH. */
+function onPath(name: string, env: Record<string, string | undefined>): string | undefined {
+  return isAbsolute(name) ? (existsSync(name) ? name : undefined) : (Bun.which(name, { PATH: env.PATH ?? "" }) ?? undefined);
 }
 
 /** A CLI by name on the service's PATH and the user's tool directories; the harness also in its desktop app. */
@@ -451,6 +463,7 @@ const OWN_ACCESS_MARK = "@@space-own-access";
 /** Over ssh, through the login shell as the adapters do; exit 127 means the CLI is missing. */
 async function probeRemote(spawn: Spawn, host: string, spec: RuntimeSpec, bin: string[]): Promise<ProbeResult> {
   if (spec.kind === "anthropic-api") return { installed: true, signedIn: true };
+  if (spec.kind === "acp") return { installed: false, detail: "an ACP agent runs on this machine only" };
   const cmd = bin.map(quote).join(" ");
   // One round trip: is it there, its version, then whether it is signed in.
   const check = `command -v ${quote(bin[0]!)} >/dev/null 2>&1 || exit 127; printf '%s%s\\n' ${quote(VERSION_MARK)} "$(${cmd} --version 2>/dev/null | head -n 1)"; `;

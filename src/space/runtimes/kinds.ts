@@ -133,6 +133,24 @@ export const KIND_TRAITS = {
     overSsh: false,
     defaultModelChoice: false,
   },
+  acp: {
+    // One CLI per runtime, named in runtimes.yaml: there is none to look for by the kind.
+    cli: null,
+    priceVendor: null,
+    chatImages: "interactive",
+    chatImagesRefusal: null,
+    resumeAt: "never",
+    rewind: null,
+    // It answers no requests (capabilities.complete is false), so the answer traits are never asked.
+    fullCompletion: false,
+    serviceTier: false,
+    completionTools: "none",
+    completionFiles: false,
+    manifestTools: false,
+    stepTool: null,
+    overSsh: false,
+    defaultModelChoice: false,
+  },
 } as const satisfies Record<RuntimeKind, KindTraits>;
 
 /** The agent CLIs in the order the inventory and the status table list them. */
