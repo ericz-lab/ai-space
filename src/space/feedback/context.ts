@@ -13,7 +13,9 @@ const SECRET_NAME = /token|key|secret|pass|auth|session|sig|code|credential|jwt|
 const SECRET_PATTERNS: [RegExp, string][] = [
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [redacted]"],
   [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[redacted-jwt]"],
-  [/\b(sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,})/g, "[redacted-key]"],
+  [/\b(sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|lin_(?:api|oauth|wh)_[A-Za-z0-9]{20,}|AT(?:ATT|CTT|STT|BB)[A-Za-z0-9_=-]{20,})/g, "[redacted-key]"],
+  // The password of an address, up to the last @ before its path.
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s\/?#@:"'<>]*:)[^\s\/?#"'<>]+@/gi, "$1[redacted]@"],
   [/\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret|token))(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&"'<>]+)/gi, "$1$2[redacted]"],
 ];
 

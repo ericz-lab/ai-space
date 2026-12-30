@@ -25,6 +25,12 @@ describe("redact", () => {
     expect(out).toContain("Bearer [redacted]");
     expect(out).toContain("the button is too small");
   });
+
+  test("hides Linear and Atlassian tokens and the password of an address", () => {
+    expect(redact("lin_api_a1B2c3D4e5F6g7H8i9J0k1L2 and ATATT3xFfGF0a1B2c3D4e5F6g7H8-x_y=AB12")).toBe("[redacted-key] and [redacted-key]");
+    expect(redact("GET https://user:p@ss!1@host/x failed; redis://:pw@cache:6379/0")).toBe("GET https://user:[redacted]@host/x failed; redis://:[redacted]@cache:6379/0");
+    for (const plain of ["http://localhost:8700/a@b", "ssh://git@host/repo", "see https://a.example:8443, mail me@example.com", "ATTENTION"]) expect(redact(plain)).toBe(plain);
+  });
 });
 
 describe("cleanUrl", () => {
