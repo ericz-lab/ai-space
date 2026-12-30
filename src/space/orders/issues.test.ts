@@ -254,9 +254,10 @@ describe.skipIf(WINDOWS)("a topic from an issue", () => {
     gh.view(12);
     const h = harness(gh);
     const first = await h.call("POST", "/api/orders/from-issue", { issue: "acme/widgets#12" });
+    h.orders.goals.set(h.store.topic(first.body.topic.id)!, { text: "Fix it", doneWhen: "", maxRounds: 3 });
     const again = await h.call("POST", "/api/orders/from-issue", { issue: "https://github.com/ACME/Widgets/issues/12" });
     expect(again.status).toBe(200);
-    expect(again.body).toMatchObject({ created: false, order: null, topic: { id: first.body.topic.id } });
+    expect(again.body).toMatchObject({ created: false, order: null, topic: { id: first.body.topic.id, goal: { text: "Fix it" } } });
     expect(gh.calls()).toHaveLength(1);
     // Twice at once: one topic.
     const gh2 = standInGh();

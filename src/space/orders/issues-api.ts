@@ -58,7 +58,7 @@ export function createIssueRoutes(opts: IssueRoutesOptions): Routes {
   // The topic as the orders routes name it beside something else: its lead and what it is.
   const plain = (id: number) => {
     const t = opts.store.topic(id)!;
-    return topicView(t, { lead: opts.orders.leadView(t), queued: opts.store.queuedCount(t.id), runtime: opts.orders.sessionRuntime(t) });
+    return topicView(t, { lead: opts.orders.leadView(t), queued: opts.store.queuedCount(t.id), notRead: opts.store.unreadCount(t.id), runtime: opts.orders.sessionRuntime(t), goal: opts.orders.goals.view(t.id) });
   };
 
   return {
