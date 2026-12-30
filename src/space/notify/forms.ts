@@ -27,7 +27,7 @@ export const CHANNEL_FORMS: Record<ChannelKind, { fields: Field[]; build: (a: Re
       { key: "token", prompt: "Webhook token (the part after /hook/)", secret: true },
       { key: "secret", prompt: "Signing secret", secret: true, optional: true },
     ],
-    build: (a) => `feishu://${a.host}/open-apis/bot/v2/hook/${a.token}${a.secret ? `?secret=${a.secret}` : ""}`,
+    build: (a) => `feishu://${a.host}/open-apis/bot/v2/hook/${a.token}${a.secret ? `?secret=${encodeURIComponent(a.secret)}` : ""}`,
   },
   discord: {
     hint: "channel → Integrations → Webhooks → copy the URL: https://discord.com/api/webhooks/<id>/<token>",
@@ -48,12 +48,12 @@ export const CHANNEL_FORMS: Record<ChannelKind, { fields: Field[]; build: (a: Re
       { key: "token", prompt: "access_token", secret: true },
       { key: "secret", prompt: "Signing secret", secret: true, optional: true },
     ],
-    build: (a) => `dingtalk://oapi.dingtalk.com/robot/send?access_token=${a.token}${a.secret ? `&secret=${a.secret}` : ""}`,
+    build: (a) => `dingtalk://oapi.dingtalk.com/robot/send?access_token=${encodeURIComponent(a.token ?? "")}${a.secret ? `&secret=${encodeURIComponent(a.secret)}` : ""}`,
   },
   wecom: {
     hint: "group → Add group robot; the webhook carries key=",
     fields: [{ key: "key", prompt: "Robot key", secret: true }],
-    build: (a) => `wecom://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${a.key}`,
+    build: (a) => `wecom://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=${encodeURIComponent(a.key ?? "")}`,
   },
   bark: {
     hint: "the Bark app shows https://<host>/<device_key>",
@@ -70,7 +70,7 @@ export const CHANNEL_FORMS: Record<ChannelKind, { fields: Field[]; build: (a: Re
       { key: "topic", prompt: "Topic" },
       { key: "token", prompt: "Access token", secret: true, optional: true },
     ],
-    build: (a) => `ntfy://${a.host}/${a.topic}${a.token ? `?token=${a.token}` : ""}`,
+    build: (a) => `ntfy://${a.host}/${a.topic}${a.token ? `?token=${encodeURIComponent(a.token)}` : ""}`,
   },
   webhook: {
     hint: "any endpoint that accepts a JSON POST",
@@ -79,7 +79,7 @@ export const CHANNEL_FORMS: Record<ChannelKind, { fields: Field[]; build: (a: Re
       { key: "path", prompt: "Path", default: "/" },
       { key: "token", prompt: "Bearer token", secret: true, optional: true },
     ],
-    build: (a) => `webhook://${a.host}${(a.path ?? "/").startsWith("/") ? a.path : `/${a.path}`}${a.token ? `?token=${a.token}` : ""}`,
+    build: (a) => `webhook://${a.host}${(a.path ?? "/").startsWith("/") ? a.path : `/${a.path}`}${a.token ? `?token=${encodeURIComponent(a.token)}` : ""}`,
   },
   stdout: { hint: "", fields: [], build: () => "stdout://" },
 };

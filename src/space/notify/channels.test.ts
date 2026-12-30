@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { loadChannels, parseChannelUrl } from "./channels.ts";
+import { CHANNEL_FORMS } from "./forms.ts";
+
+describe("the forms of space setup", () => {
+  test("a secret with characters a query gives a meaning comes back as typed", () => {
+    const secret = "a+b&c%/==";
+    expect(parseChannelUrl("f", CHANNEL_FORMS.feishu.build({ host: "open.feishu.cn", token: "t", secret })).feishu?.secret).toBe(secret);
+    expect(parseChannelUrl("d", CHANNEL_FORMS.dingtalk.build({ token: "t", secret })).dingtalk?.secret).toBe(secret);
+    expect(parseChannelUrl("n", CHANNEL_FORMS.ntfy.build({ host: "ntfy.sh", topic: "x", token: secret })).ntfy?.token).toBe(secret);
+    expect(parseChannelUrl("w", CHANNEL_FORMS.webhook.build({ host: "h.example", path: "/x", token: secret })).webhook?.token).toBe(secret);
+  });
+});
 
 describe("parseChannelUrl", () => {
   test("telegram: token, several chat ids, topic thread", () => {
