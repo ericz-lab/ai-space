@@ -129,6 +129,24 @@ describe("push", () => {
   });
 });
 
+test("the setting that shows signatures puts none into the words proposed or shown", async () => {
+  const { dir } = await cloned("signatures");
+  await sh(dir, "config", "log.showSignature", "true");
+  await writeFile(join(dir, "a.txt"), "two\n");
+  let prompt = "";
+  const s = service(dir, { ask: async (p) => ((prompt = p), { ok: false, error: "no" }) as never });
+  expect((await commit(s, "Add n")).commit?.subject).toBe("Add n");
+  // A signature git cannot check still makes it print about it.
+  const raw = (await sh(dir, "cat-file", "commit", "HEAD")).replace("\n\n", "\ngpgsig -----BEGIN SSH SIGNATURE-----\n bm90IG9uZQ==\n -----END SSH SIGNATURE-----\n\n");
+  await writeFile(join(dir, ".git", "signed"), `${raw}\n`);
+  await sh(dir, "update-ref", "HEAD", await sh(dir, "hash-object", "-t", "commit", "-w", ".git/signed"));
+  expect(await sh(dir, "log", "-1", "--format=%s").catch(() => "")).not.toBe("Add n");
+  expect((await look(s)).propose).toMatchObject({ commits: 1, title: "Add n", body: "" });
+  await writeFile(join(dir, "a.txt"), "three\n");
+  await s.draft(1, ["a.txt"]).catch(() => {});
+  expect(prompt).toContain("Recent subjects:\n- Add n\n- first\n");
+});
+
 describe("pull request", () => {
   const URL = "https://github.com/o/r/pull/7";
   /** A stand-in `gh`: `view` answers what the test says, `create` prints the new address. */

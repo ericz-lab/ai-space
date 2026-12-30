@@ -304,7 +304,7 @@ export class HandInService {
     if (!top) throw new ChangesError(409, `${t.cwd} is not in a git repository`, "not-git");
     const wanted = new Set(paths);
     const diff = await sessionDiff(t, "uncommitted", paths.length <= 200 ? { only: paths } : {});
-    const subjects = await git(top, ["log", "-10", "--format=%s"]);
+    const subjects = await git(top, ["log", "--no-show-signature", "-10", "--format=%s"]);
     const answer = await this.o.ask(draftPrompt(diff.files.filter((f) => wanted.has(f.path) || (f.oldPath !== undefined && wanted.has(f.oldPath))), subjects.code === 0 ? lines(subjects.out) : []), DRAFT_SYSTEM);
     const message = answer.ok ? answer.text.replace(/^```\w*\n?|\n?```$/g, "").trim().slice(0, MAX_MESSAGE) : "";
     if (!message) throw new ChangesError(502, answer.ok ? "the model answered nothing" : answer.error, "draft");
@@ -478,7 +478,7 @@ function notCommitted(r: SpawnResult, hook: boolean): Outcome {
 async function committed(top: string, paths: string[]): Promise<Outcome> {
   const [sha, subject, names] = await Promise.all([
     headOf(top),
-    git(top, ["log", "-1", "--format=%s"]),
+    git(top, ["log", "--no-show-signature", "-1", "--format=%s"]),
     git(top, ["-c", "core.quotePath=false", "diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]),
   ]);
   const all = names.out.split("\0").filter(Boolean);
@@ -595,7 +595,7 @@ async function proposal(top: string, branch: string | null, head: string | null,
   const base = own(t.worktree?.baseRef) ?? own(await defaultBranch(top));
   const bases = [...new Set([...(base ? [base] : []), ...(await recentBranches(top)).flatMap((b) => own(b) ?? [])])];
   if (!base || !head) return { ...none, base, bases };
-  const log = await git(top, ["log", "--reverse", "--max-count=200", "--format=%s%x1f%b%x1e", `refs/remotes/${remote}/${base}..${head}`, "--"]);
+  const log = await git(top, ["log", "--no-show-signature", "--reverse", "--max-count=200", "--format=%s%x1f%b%x1e", `refs/remotes/${remote}/${base}..${head}`, "--"]);
   const commits = (log.code === 0 ? log.out : "").split("\x1e").map((c) => c.trim()).filter(Boolean).map((c) => c.split("\x1f"));
   if (commits.length === 1) return { base, bases, commits: 1, title: (commits[0]![0] ?? "").slice(0, MAX_TITLE), body: (commits[0]![1] ?? "").trim().slice(0, MAX_BODY) };
   return { base, bases, commits: commits.length, title: commits.length ? (t.session.title || branch).slice(0, MAX_TITLE) : "", body: commits.map((c) => `- ${c[0]}`).join("\n").slice(0, MAX_BODY) };
