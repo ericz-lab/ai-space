@@ -165,16 +165,20 @@ export class BusStore {
     this.db.query(`UPDATE bus_deliveries SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
   }
 
-  /** http deliveries whose next attempt is due and that wait behind no retry to the same app, oldest first. */
-  dueHttp(now: number, limit = 100): Delivery[] {
+  /** The apps with an http delivery that is due. */
+  dueHttpApps(now: number): string[] {
     return this.db
-      .query<DeliveryRow, [number, number, number]>(
-        `SELECT * FROM bus_deliveries d WHERE status = 'pending' AND kind = 'http' AND next_at <= ?
-           AND NOT EXISTS (SELECT 1 FROM bus_deliveries p WHERE p.app = d.app AND p.kind = 'http' AND p.status = 'pending' AND p.id < d.id AND p.next_at > ?)
-         ORDER BY id LIMIT ?`,
-      )
-      .all(now, now, limit)
-      .map(rowToDelivery);
+      .query<{ app: string }, [number]>("SELECT DISTINCT app FROM bus_deliveries WHERE status = 'pending' AND kind = 'http' AND next_at <= ?")
+      .all(now)
+      .map((r) => r.app);
+  }
+
+  /** The app's oldest pending http delivery, due or waiting for its retry: the next one to go. */
+  oldestHttp(app: string): Delivery | undefined {
+    const row = this.db
+      .query<DeliveryRow, [string]>("SELECT * FROM bus_deliveries WHERE app = ? AND status = 'pending' AND kind = 'http' ORDER BY id LIMIT 1")
+      .get(app);
+    return row ? rowToDelivery(row) : undefined;
   }
 
   /** stream deliveries waiting for a consumer of the app, oldest first; `limit` is a page size. */
@@ -193,14 +197,17 @@ export class BusStore {
       .map(rowToDelivery);
   }
 
-  /** The earliest moment an app's oldest pending http delivery, or any sent stream delivery, needs attention. */
-  nextDueAt(): number | undefined {
+  /**
+   * The earliest moment an app's oldest pending http delivery, or any sent stream delivery, needs
+   * attention. `running` are the apps whose http queue looks after itself.
+   */
+  nextDueAt(running: string[] = []): number | undefined {
     const row = this.db
-      .query<{ next: number | null }, []>(
+      .query<{ next: number | null }, [string]>(
         `SELECT MIN(next_at) AS next FROM bus_deliveries d WHERE status = 'sent'
-           OR (status = 'pending' AND kind = 'http' AND NOT EXISTS (SELECT 1 FROM bus_deliveries p WHERE p.app = d.app AND p.kind = 'http' AND p.status = 'pending' AND p.id < d.id))`,
+           OR (status = 'pending' AND kind = 'http' AND app NOT IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM bus_deliveries p WHERE p.app = d.app AND p.kind = 'http' AND p.status = 'pending' AND p.id < d.id))`,
       )
-      .get();
+      .get(JSON.stringify(running));
     return row?.next ?? undefined;
   }
 
