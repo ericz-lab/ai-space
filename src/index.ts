@@ -518,7 +518,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const cliHere = (kind: string) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind);
   const cliLogins = new CliLogins({ pathOf: (kind) => cliHere(kind)?.path, signedIn: async (kind, path) => {
     const r = await prober({ machine: "", spec: { name: kind, kind, bin: [path] } as RuntimeSpec });
-    return r.probeTimedOut ? undefined : r.signedIn === true;
+    return r.probeTimedOut || r.probeOffline ? undefined : r.signedIn === true;
   }, onSignedIn: probeAll, env });
   // And installing one that is missing (docs/runtimes.md#installing).
   const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed, onInstalled: probeAll, env });

@@ -4,7 +4,7 @@ import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
 import { parseRuntimesYaml } from "../runtimes/config.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
-import { type ProbeResult, type ProbeTarget, RuntimeHealth, availabilityOf } from "./health.ts";
+import { type ProbeResult, type ProbeTarget, RuntimeHealth, availabilityOf, readStatus } from "./health.ts";
 import { type MachineInventory, machineRow } from "./inventory.ts";
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere, readinessOfPeer } from "./readiness.ts";
 
@@ -54,6 +54,7 @@ describe("this space", () => {
     await early.probe();
     expect(early.said().state).toBe("signed-out");
     expect((await space({ claude: { installed: true, probeTimedOut: true } })).said()).toEqual({ state: "unknown", canSend: true });
+    expect((await space({ claude: { installed: true, ...readStatus("claude-code", 1, "", "network error") } })).said()).toEqual({ state: "unknown", canSend: true });
   });
 
   test("one that answered while it is called signed out is not: until its sign-in is refused, or a probe has seen it signed in", async () => {

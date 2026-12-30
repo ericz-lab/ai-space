@@ -20,7 +20,7 @@ import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
 
 /**
  * - `ready`: something answers.
- * - `unknown`: not probed yet, a probe that ran out of time, or a peer that does not answer.
+ * - `unknown`: not probed yet, a probe that ran out of time or had no network, or a peer that does not answer.
  * - `limited`: what could answer rests after a credit, quota, rate or transport failure.
  * - `key-refused`: the gateway's only providers refused their keys.
  * - `needs-claude`: the gateway has models, but Claude Code, which runs them, is not there.
