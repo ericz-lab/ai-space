@@ -17,14 +17,14 @@ describe("commit", () => {
     await writeFile(join(dir, "a.txt"), "two\n");
     await writeFile(join(dir, "b.txt"), "staged\n");
     await sh(dir, "add", "b.txt");
-    await writeFile(join(dir, "new file *.txt"), "new\n");
+    await writeFile(join(dir, "new file [x].txt"), "new\n");
     await writeFile(join(dir, "new file x.txt"), "another\n");
     const s = service(dir);
-    expect((await look(s)).files.map((f) => [f.path, f.status, f.untracked])).toEqual([["a.txt", "modified", false], ["b.txt", "modified", false], ["new file *.txt", "added", true], ["new file x.txt", "added", true]]);
-    // A name with a `*` is that one file, not a pattern.
-    const op = await commit(s, "change a\n\n# not a comment\nwhy", ["a.txt", "new file *.txt"]);
+    expect((await look(s)).files.map((f) => [f.path, f.status, f.untracked])).toEqual([["a.txt", "modified", false], ["b.txt", "modified", false], ["new file [x].txt", "added", true], ["new file x.txt", "added", true]]);
+    // A name with a `[x]` is that one file, not a pattern.
+    const op = await commit(s, "change a\n\n# not a comment\nwhy", ["a.txt", "new file [x].txt"]);
     expect(op).toMatchObject({ kind: "commit", state: "done", reason: null, commit: { subject: "change a", files: 2, extra: [] } });
-    expect(await sh(dir, "show", "--name-only", "--format=%B|%an", "HEAD")).toBe("change a\n\n# not a comment\nwhy\n|Person\n\na.txt\nnew file *.txt");
+    expect(await sh(dir, "show", "--name-only", "--format=%B|%an", "HEAD")).toBe("change a\n\n# not a comment\nwhy\n|Person\n\na.txt\nnew file [x].txt");
     expect(await sh(dir, "status", "--porcelain")).toBe('M  b.txt\n?? "new file x.txt"');
   });
 
