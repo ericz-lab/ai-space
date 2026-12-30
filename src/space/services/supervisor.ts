@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Manifest } from "../manifest/manifest.ts";
 import { interpolate as interpolateEnv, loadAppEnv } from "../scheduler/targets.ts";
 import type { Scope, ServiceManager, UnitState } from "./manager.ts";
-import { serviceEnv } from "./unit.ts";
+import { isPendingEnv, pendingEnv, serviceEnv } from "./unit.ts";
 
 /**
  * Service supervision (docs/supervision.md). Under `SPACE_SUPERVISOR=space`
@@ -12,7 +12,7 @@ import { serviceEnv } from "./unit.ts";
  * keeps it in step with the manifest on every sync:
  *
  *   should run, no unit                   write, enable --now
- *   should run, unit or env changed       rewrite, daemon-reload, restart
+ *   should run, unit or env changed       rewrite, daemon-reload, restart; again until it succeeds
  *   should run, unchanged, not running    start
  *   should run, unchanged, running        nothing
  *   should not run, a unit of ours        disable --now, delete unit and env file
@@ -388,18 +388,23 @@ export class Supervisor {
     const conflict = await this.operatorConflict(app);
     if (conflict) return { app, action: "conflict", at, error: conflict };
     await mkdir(this.opts.envDir, { recursive: true, mode: 0o700 });
-    await Bun.write(envPath, env.text);
+    await Bun.write(envPath, pendingEnv(env.text)); // until the restart below succeeds
     await chmod(envPath, 0o600); // it holds the app's credentials; Bun.write follows the umask
     await mkdir(mgr.unitDir, { recursive: true });
     await Bun.write(unitPath, unitText);
     await mgr.prepare?.(app);
     await mgr.daemonReload();
-    if (onDisk === undefined) {
+    // An installation cut short left the files but may not have switched the unit on.
+    const cutShort = isPendingEnv(envOnDisk) ? await mgr.show(unit) : undefined;
+    if (onDisk === undefined || (cutShort && cutShort.unitFileState !== "enabled")) {
       await mgr.enableNow(unit);
+      if (cutShort && isRunning(cutShort.activeState)) await mgr.restart(unit);
+      await Bun.write(envPath, env.text);
       this.log(`${app}: installed and started ${unit}`);
       return this.afterStart(m, { app, action: "installed", at, ...skipped });
     }
     await mgr.restart(unit);
+    await Bun.write(envPath, env.text);
     this.log(`${app}: ${unit} changed, restarted`);
     return this.afterStart(m, { app, action: "restarted", at, ...skipped });
   }

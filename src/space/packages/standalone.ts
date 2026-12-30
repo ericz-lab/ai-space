@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { bypassLoopback } from "../proxy-env.ts";
 import type { ServiceManager } from "../services/manager.ts";
 import { renderPlist } from "../services/plist.ts";
-import { renderUnit } from "../services/unit.ts";
+import { pendingEnv, renderUnit } from "../services/unit.ts";
 import type { RuntimeApp, StandaloneHost } from "./runtime.ts";
 
 /**
@@ -80,7 +80,7 @@ export class StandaloneServices implements StandaloneHost {
       await mkdir(this.opts.envDir, { recursive: true, mode: 0o700 });
       await mkdir(mgr.unitDir, { recursive: true });
       await mkdir(join(this.opts.logDir, name), { recursive: true });
-      await Bun.write(this.envFile(name), text.env);
+      await Bun.write(this.envFile(name), pendingEnv(text.env)); // until the start below succeeds
       await chmod(this.envFile(name), 0o600); // it holds the app's credentials; Bun.write follows the umask
       await Bun.write(this.unitPath(name), text.unit);
       await mgr.daemonReload();
@@ -88,6 +88,7 @@ export class StandaloneServices implements StandaloneHost {
       if ((await mgr.show(unit)).activeState === "active") await mgr.stop(unit);
     }
     await mgr.enableNow(unit);
+    if (changed) await Bun.write(this.envFile(name), text.env);
   }
 
   async stop(app: string): Promise<void> {
