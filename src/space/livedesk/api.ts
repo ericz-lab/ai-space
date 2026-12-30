@@ -234,7 +234,7 @@ export function createLivedeskRoutes(opts: LivedeskApiOptions): Record<string, P
  */
 export function ledgerRow(model: Pick<ModelService, "recordExternal">, priceOf?: (served: string) => Price | undefined | null): (row: SessionRow) => void {
   return (row) => {
-    const usage = row.usage ? { inputTokens: row.usage.inputTokens, outputTokens: row.usage.outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 } : undefined;
+    const usage = row.usage ? { inputTokens: row.usage.inputTokens, outputTokens: row.usage.outputTokens, cacheReadTokens: row.usage.cacheReadTokens ?? 0, cacheWriteTokens: 0 } : undefined;
     const answer = pricedAnswer(row.model, usage, { audioSeconds: Math.round(row.audioSeconds) });
     const price = priceOf?.(row.model);
     const costUsd = price ? costOf(price, answer) : undefined;

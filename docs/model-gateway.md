@@ -232,7 +232,7 @@ Under `/api/model-gateway`, which is the base a child process gets. Claude Code 
 | `POST /api/model-gateway/v1/audio/transcriptions` | `{openai}/audio/transcriptions` | multipart as sent, only `model` rewritten |
 | `POST /api/model-gateway/v1/images/generations` | `{openai}/images/generations` | OpenAI Images |
 | `POST /api/model-gateway/v1/images/edits` | `{openai}/images/edits` | multipart (`image[]`) or JSON, as sent |
-| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
+| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`, with what came from the cache (`prompt_tokens_details.cached_tokens`, DeepSeek's `prompt_cache_hit_tokens`) taken off the input and counted as cache reads. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
 
 The gateway's own errors use the caller's protocol: `{ type: "error", error: { type, message } }` on the Messages routes, `{ error: { message, type } }` on the others. An unknown model is a 400. A provider that is off is a 503. A provider that lacks the needed base is a 400 naming it. The answer carries `x-space-gateway-served: provider/model`.
 

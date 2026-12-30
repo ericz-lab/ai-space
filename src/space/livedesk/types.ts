@@ -31,7 +31,7 @@ export type RealtimeEvent =
   /** The person spoke over the model: what it was saying is void, queued audio is dropped. */
   | { type: "interrupted" }
   | { type: "turnComplete" }
-  | { type: "usage"; inputTokens?: number; outputTokens?: number; audioSeconds?: number }
+  | { type: "usage"; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; audioSeconds?: number }
   | { type: "error"; message: string; retryable: boolean }
   | { type: "closed"; reason: string };
 
@@ -568,8 +568,11 @@ export type OperatorMessage =
   | { role: "assistant"; content: string | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
+/** `inputTokens` without what the model's vendor read from its cache. */
+export type TokenCounts = { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
+
 /** What one Operator model request answered: its tool calls (the loop runs the first), any words, what it cost. */
-export type OperatorReply = { calls: ToolCall[]; text?: string; usage?: { inputTokens: number; outputTokens: number }; ms: number };
+export type OperatorReply = { calls: ToolCall[]; text?: string; usage?: TokenCounts; ms: number };
 
 /** The Operator's model: plain request and response, vision and tools (operator.ts `gatewayOperatorModel`, fake_model.ts `FakeOperatorModel`). */
 export interface OperatorModel {

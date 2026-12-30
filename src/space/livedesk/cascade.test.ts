@@ -252,7 +252,7 @@ describe("sentences, audio and the stream", () => {
       'data: {"choices":[{"delta":{"content":"On it."}}]}\n\n',
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","extra_content":{"google":{"thought_signature":"sig"}},"function":{"name":"operate","arguments":"{\\"ta"}}]}}]}\n\n',
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"sk\\":\\"x\\"}"}}]}}]}\r\n\r\n',
-      'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":3}}}\n\ndata: [DONE]\n\n',
     ].join("");
     // Cut anywhere: the pieces of a line come together.
     for (let i = 0; i < body.length; i += 7) s.feed(body.slice(i, i + 7));
@@ -261,7 +261,7 @@ describe("sentences, audio and the stream", () => {
     expect(r.calls).toEqual([{ id: "c1", name: "operate", args: { task: "x" } }]);
     const raw: unknown = r.raw;
     expect(raw).toEqual({ role: "assistant", content: "On it.", tool_calls: [{ extra_content: { google: { thought_signature: "sig" } }, id: "c1", type: "function", function: { name: "operate", arguments: '{"task":"x"}' } }] });
-    expect(r.usage).toEqual({ inputTokens: 5, outputTokens: 2 });
+    expect(r.usage).toEqual({ inputTokens: 2, outputTokens: 2, cacheReadTokens: 3 });
     expect(s.done).toBe(true);
   });
 });

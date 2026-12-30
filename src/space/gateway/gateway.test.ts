@@ -6,6 +6,7 @@ import { GATEWAY_PREFIX, createGatewayRoutes, gatewayBase } from "./api.ts";
 import { IMAGE_TIER_IGNORED, parseGatewayYaml, setGatewayTiersText } from "./config.ts";
 import { PriceBook, PRICES_FILE } from "../prices/index.ts";
 import { classifyFailure } from "../model/failure.ts";
+import { readUsage } from "./forward.ts";
 import { ModelGateway } from "./service.ts";
 import { GatewayTokens } from "./tokens.ts";
 import { TraceStore } from "./trace.ts";
@@ -102,6 +103,25 @@ describe("tokens", () => {
     expect(new GatewayTokens().verify(token)).toBeUndefined();
     expect(tokens.verify("sk-ant-something")).toBeUndefined();
     expect(tokens.verify(`sgw-${"0".repeat(24)}`)).toBeUndefined();
+  });
+});
+
+describe("an answer's usage", () => {
+  const counts = (input: number, read: number, output = 0, write = 0) => ({ inputTokens: input, cacheReadTokens: read, outputTokens: output, cacheWriteTokens: write });
+
+  test("OpenAI's names count the cache within the input: it is taken off, and never below zero", () => {
+    expect(readUsage({ prompt_tokens: 1000, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 900 } })).toEqual(counts(100, 900, 5));
+    expect(readUsage({ prompt_tokens: 1000, completion_tokens: 5, prompt_cache_hit_tokens: 640, prompt_cache_miss_tokens: 360 })).toEqual(counts(360, 640, 5));
+    expect(readUsage({ input_tokens: 1000, output_tokens: 5, input_tokens_details: { cached_tokens: 900 } })).toEqual(counts(100, 900, 5));
+    // Both of DeepSeek's: the same tokens, once.
+    expect(readUsage({ prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 640 }, prompt_cache_hit_tokens: 640 })).toEqual(counts(360, 640));
+    expect(readUsage({ prompt_tokens: 10, prompt_tokens_details: { cached_tokens: 900 } })).toEqual(counts(0, 10));
+    expect(readUsage({ prompt_tokens: 10, prompt_tokens_details: null })).toEqual(counts(10, 0));
+  });
+
+  test("Anthropic's names count it beside the input: both stay as they are", () => {
+    expect(readUsage({ input_tokens: 11, output_tokens: 7, cache_read_input_tokens: 300, cache_creation_input_tokens: 20 })).toEqual(counts(11, 300, 7, 20));
+    expect(readUsage({ input_tokens: 11, cache_read_input_tokens: 300, prompt_tokens: 311, prompt_tokens_details: { cached_tokens: 300 } })).toEqual(counts(11, 300));
   });
 });
 
