@@ -74,6 +74,7 @@ describe("earlier prompts", () => {
     expect(promptHistory([], Array.from({ length: 5 }, (_, i) => `p${i}`), 3)).toEqual(["p2", "p3", "p4"]);
     // A prompt sent here that the transcript holds keeps the transcript's place: a review sent from
     // Changes after it is newer, though this page's sent list does not name it.
+    expect(promptHistory(["  a {\n    b\n  }\n"], ["  a {\n    b\n  }"])).toEqual(["  a {\n    b\n  }"]);
     expect(promptHistory(["work", "Review of this session's changes"], ["work"])).toEqual(["work", "Review of this session's changes"]);
   });
 

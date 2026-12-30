@@ -24,6 +24,7 @@ import { reasonKey, savedModel } from "../model-choices.tsx";
 // Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./panels/picks.ts";
 import { pickLabel, withPicks } from "../../space/develop/preview-rules.ts";
+import { sentWords } from "../../space/runtimes/tool-text.ts";
 import { withLogs } from "../../space/develop/preview-native.ts";
 import { imeKey } from "../ime-keys.ts";
 
@@ -471,7 +472,7 @@ export default function DevelopComposer({
       setErr("");
       return spoken.send(alt);
     }
-    const message = said.trim();
+    const message = sentWords(said);
     if (!message && !attached) return;
     // What the box does itself is never sent as a message.
     if (commandOf(message)) {

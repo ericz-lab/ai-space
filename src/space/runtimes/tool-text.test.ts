@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LEFT_OUT, clipOutput, monitorInput, personWords, plainOutput, taskNotice, toolErrorText } from "./tool-text.ts";
+import { LEFT_OUT, clipOutput, monitorInput, personWords, plainOutput, sentWords, taskNotice, toolErrorText } from "./tool-text.ts";
 import { parseClaudeTranscript } from "./transcripts.ts";
 
 /** What Claude Code answers when a model calls Monitor before loading its schema. */
@@ -81,6 +81,13 @@ describe("what the person wrote of a user message", () => {
   test("the words after an injected block are kept, the block is not", () => {
     expect(personWords("<system-reminder>\none\n</system-reminder>\n<system-reminder>two</system-reminder>\n\n<b>bold</b> is not bold")).toBe("<b>bold</b> is not bold");
   });
+});
+
+test("a message of several lines keeps its first line's indentation; a single line and a command do not", () => {
+  expect(sentWords("\n  \n    if (a) {\n      b();\n    }\n\n")).toBe("    if (a) {\n      b();\n    }");
+  expect(sentWords("  hello  ")).toBe("hello");
+  expect(sentWords("  /compact keep\nthe plan\n")).toBe("/compact keep\nthe plan");
+  expect(sentWords(" \n ")).toBe("");
 });
 
 test("an output reads as a terminal would leave it: no colour codes, a progress line once", () => {

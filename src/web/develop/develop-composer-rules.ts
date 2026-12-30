@@ -1,4 +1,5 @@
 import type { ChatCommand } from "../../space/runtimes/types.ts";
+import { sentWords } from "../../space/runtimes/tool-text.ts";
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
 import { MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "../../space/agents/images.ts";
 import type { ChatImage } from "../chat-images.ts";
@@ -68,14 +69,14 @@ export function replaceToken(text: string, token: Pick<Token, "start" | "end">, 
 export function promptHistory(transcript: string[], sent: string[], max = 100): string[] {
   const out: string[] = [];
   for (const raw of transcript) {
-    const p = raw.trim();
+    const p = sentWords(raw);
     if (!p) continue;
     const at = out.indexOf(p);
     if (at >= 0) out.splice(at, 1);
     out.push(p);
   }
   for (const raw of sent) {
-    const p = raw.trim();
+    const p = sentWords(raw);
     if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(-max);

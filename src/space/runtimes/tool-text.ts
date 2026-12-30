@@ -57,6 +57,12 @@ export function personWords(text: string): string {
   return rest.trim() ? rest : "";
 }
 
+/** A message as it is sent: without white space around it, but where it has several lines the first keeps its indentation (pasted code). A command stays its first word. */
+export function sentWords(text: string): string {
+  const bare = text.trim();
+  return !bare.includes("\n") || bare.startsWith("/") ? bare : text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+}
+
 /**
  * A background job's report as Claude Code hands it to the agent, a user message
  * `<task-notification><task-id>…</task-id><status>…</status><summary>…</summary><event>…</event></task-notification>`:
