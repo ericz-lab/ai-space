@@ -356,9 +356,10 @@ test("one taken off the list is let go; a list that cannot be read changes nothi
 });
 
 test("a Space that used its month up is slowed down, not cut off, and hears of it", async () => {
-  const r = await relay({ limits: { bytesPerMonth: 100_000, slowBytesPerSecond: 200_000, slowBurstBytes: 1, streamsWhenSlow: 1 } });
+  const r = await relay({ limits: { bytesPerMonth: 100_000, slowBytesPerSecond: 6_000_000, slowBurstBytes: 1, streamsWhenSlow: 1 } });
   const c = await control(r), a = await space(r);
-  const first = await hello(`${a.label}.${ZONE}`), sent = Buffer.concat([first, Buffer.alloc(60_000)]);
+  const first = await hello(`${a.label}.${ZONE}`), sent = Buffer.concat([first, Buffer.alloc(1_500_000)]);
+  // More than one read brings (512 KB at most, on Linux): the pace holds back those after the first.
   const pass = async () => { const from = performance.now(); expect((await visit(r.port(), [sent], sent.length)).length).toBe(sent.length); const took = performance.now() - from; await until(() => r.status().streams.now === 0); return took; };
   await pass();
   const slowed = await pass();

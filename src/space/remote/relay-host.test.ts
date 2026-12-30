@@ -23,8 +23,8 @@ test("a relay gets its own certificate by its own name server, keeps it, and ser
   expect(at).not.toMatch(/certificate/i);
   await first.close();
   const again = await hostRelay({ ...o, acme: { fetch: () => Promise.reject(new Error("asked again")) } });
-  // Its status is for whoever may open the socket: this user.
-  expect((await stat(join(dir, STATUS_SOCKET))).mode & 0o777).toBe(0o600);
+  // Its status is for whoever may open the socket: this user. Windows has none of it.
+  if (process.platform !== "win32") expect((await stat(join(dir, STATUS_SOCKET))).mode & 0o777).toBe(0o600);
   await again.close();
 });
 
