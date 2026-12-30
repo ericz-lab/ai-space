@@ -16,7 +16,7 @@ const SECRET_PATTERNS: [RegExp, string][] = [
   [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[redacted-jwt]"],
   [/\b(sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|lin_(?:api|oauth|wh)_[A-Za-z0-9]{20,}|AT(?:ATT|CTT|STT|BB)[A-Za-z0-9_=-]{20,})/g, "[redacted-key]"],
   // The password of an address, up to the last @ before its path.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s\/?#@:"'<>]*:)[^\s\/?#"'<>]+@/gi, "$1[redacted]@"],
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s\/?#@:"'<>]*:)[^\s\/?#"'<>]+@/gi, "$1[redacted]@"],
 ];
 
 export function redact(text: string): string {
