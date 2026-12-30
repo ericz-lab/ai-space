@@ -61,7 +61,7 @@ export type GatewayProvider = {
   kinds?: Record<string, GatewayKind>;
 };
 
-/** The tiers a gateway defines: the four ai-space tiers for text, and `image` for pictures (a text model cannot draw). */
+/** The tiers a gateway defines: the four ai-space tiers for text, and `image`, which older files name and is read with a warning and ignored. */
 export const GATEWAY_TIERS = ["basic", "junior", "intermediate", "advanced", "image"] as const;
 export type GatewayTier = (typeof GATEWAY_TIERS)[number];
 export type GatewayTiers = Partial<Record<GatewayTier, string>>;

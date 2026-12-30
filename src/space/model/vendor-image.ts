@@ -9,7 +9,7 @@ import { sniffImage } from "./images.ts";
  * never does, so only under these rules, each enforced here and tested in vendor-image.test.ts:
  *
  * - the URL comes from the vendor's answer to a picture request ai-space made through the
- *   built-in model gateway (`runImage` in runtimes/anthropic-api.ts), never from a caller's
+ *   built-in model gateway (`gatewayImage`), never from a caller's
  *   request: no route takes an image URL;
  * - https on port 443 only, no credentials in it;
  * - the host resolves only to public addresses: one loopback, private, link-local (the cloud

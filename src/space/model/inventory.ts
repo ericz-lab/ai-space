@@ -118,7 +118,6 @@ export type InventoryOptions = {
   onRuntimeAdded?: (spec: RuntimeSpec) => Promise<void>;
   /** The workspace, where runtimes.yaml lives. */
   home: string;
-  /** Operator token; with the owner's session it is who may change runtimes.yaml. */
   /** The Space's manager only (auth/manager.ts). */
   manager: ManagerGuard;
   env?: Record<string, string | undefined>;

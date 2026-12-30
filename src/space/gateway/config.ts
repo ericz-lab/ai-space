@@ -18,7 +18,6 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *   tiers:                                # optional: what answers each ai-space tier through it
  *     advanced: glm/glm-4.6               # mixed vendors are fine; a group works too
  *     intermediate: deepseek/deepseek-chat
- *     image: openai/gpt-image-1           # pictures: a provider with an openai base
  *
  *   A realtime socket (Live Desk) is a third kind of base: `realtime: wss://…`, or `preset: gemini`,
  *   with models of kind realtime (docs/model-gateway.md#realtime).

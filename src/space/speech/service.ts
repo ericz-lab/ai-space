@@ -115,7 +115,7 @@ export class SpeechService {
   /**
    * The config calls and status go by. Without a `speech:` section the built-in provider counts only
    * while it is somewhere (on this machine or a peer that lists it): a space that has none of it has
-   * no speech provider, and says so without naming an app it never had (docs/speech.md#built-in).
+   * no speech provider, and says so without naming an app it never had (docs/speech.md#kinds).
    */
   private active(): SpeechConfig | undefined {
     const c = this.opts.config;
