@@ -7,10 +7,13 @@
  * Every pattern starts at a fixed word and what it reads is consumed or bounded, so the time stays linear.
  */
 
-/** `token` in `DB_TOKEN`, `x-token` and `"token"`, not in `tokens` or `tokenizer`: the name has to end there. */
-const NAME = /(?<![A-Za-z0-9])(?:(?:api|access|private|secret)[_-]?key|(?:access|refresh|auth|id|session)[_-]?token|client[_-]?secret|password|passwd|passphrase|secret|token)/;
+/**
+ * `token` in `DB_TOKEN`, `x-token` and `"token"`, not in `tokens` or `tokenizer`: the name has to
+ * end there. The character before it is matched with it: a lookbehind stops the whole script in Safari before 16.4.
+ */
+const NAME = /(?:^|[^A-Za-z0-9])(?:(?:api|access|private|secret)[_-]?key|(?:access|refresh|auth|id|session)[_-]?token|client[_-]?secret|password|passwd|passphrase|secret|token)/;
 /** The same behind a lowercase letter, where only its capital shows where it begins: `dbPassword`, `botToken`. */
-const CAMEL = /(?<=[a-z0-9])(?:ApiKey|AccessKey|PrivateKey|SecretKey|Password|Passphrase|Secret|Token)/;
+const CAMEL = /[a-z0-9](?:ApiKey|AccessKey|PrivateKey|SecretKey|Password|Passphrase|Secret|Token)/;
 /** Up to the value, over the name's closing quote (escaped in JSON inside a string); a comparison is no assignment. */
 const IS = /\\?["'`]?\s*(?::=|[:=])(?!=)\s*/;
 /** In quotes up to the closing one, or to the end of the line when the text was cut; bare up to a separator. */
