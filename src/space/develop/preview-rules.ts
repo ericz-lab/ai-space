@@ -17,7 +17,7 @@ const ADDRESS_MAX = 2000;
 /** A host that names the machine the browser runs on: `localhost` (and `*.localhost`), 127.0.0.0/8, `::1`, `0.0.0.0`. */
 export function isLoopbackHost(host: string): boolean {
   const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "localhost" || h.endsWith(".localhost") || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) || h === "::1" || h === "0.0.0.0" || /^::ffff:127\./.test(h);
+  return h === "localhost" || h.endsWith(".localhost") || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h) || h === "::1" || h === "0.0.0.0" || /^::ffff:(127\.|7f[0-9a-f]{2}:)/.test(h);
 }
 
 /** The port a URL reaches, its scheme's default when it names none. */

@@ -38,7 +38,7 @@ describe("addresses", () => {
     expect(checkAddress("https://token@app.example.com/", ctx)).toEqual({ ok: false, reason: "credentials" });
   });
   test("the Space's own port on loopback is refused, in every spelling; elsewhere it is just a port", () => {
-    for (const s of ["http://127.0.0.1:8700/", "localhost:8700", "http://[::1]:8700/x", "http://127.0.0.2:8700", "http://0.0.0.0:8700", "http://app.localhost:8700/", "https://LOCALHOST:8700"]) expect(checkAddress(s, ctx)).toEqual({ ok: false, reason: "space-port" });
+    for (const s of ["http://127.0.0.1:8700/", "localhost:8700", "http://[::1]:8700/x", "http://[::ffff:127.0.0.1]:8700/", "http://127.0.0.2:8700", "http://0.0.0.0:8700", "http://app.localhost:8700/", "https://LOCALHOST:8700"]) expect(checkAddress(s, ctx)).toEqual({ ok: false, reason: "space-port" });
     expect(checkAddress("http://127.0.0.1:8701/", ctx).ok).toBe(true);
     expect(checkAddress("http://192.168.1.5:8700/", ctx).ok).toBe(true);
     // A default port counts: a Space on 80 refuses plain http://localhost.
@@ -229,6 +229,7 @@ describe("service", () => {
         if (p === "/deny") return new Response("no", { headers: { "x-frame-options": "DENY" } });
         if (p === "/ancestors") return new Response("ok", { headers: { "content-security-policy": `frame-ancestors ${PANEL}` } });
         if (p === "/moved") return new Response(null, { status: 302, headers: { location: "/deny" } });
+        if (p === "/nowhere") return new Response(null, { status: 302, headers: { location: "http://[" } });
         if (p === "/loop") return new Response(null, { status: 302, headers: { location: "/loop" } });
         return new Response("<p>hi</p>", { headers: { "content-type": "text/html" } });
       },
@@ -303,6 +304,7 @@ describe("service", () => {
     expect(await s.probe(1, `${base}/moved`, PANEL)).toMatchObject({ frame: "refused", url: `${base}/deny` });
     expect(await s.probe(1, `${base}/loop`, PANEL)).toMatchObject({ frame: "unknown", error: "too many redirects" });
     expect(await s.probe(1, `${base}/`, PANEL)).toMatchObject({ frame: "allowed" });
+    expect(await s.probe(1, `${base}/nowhere`, PANEL)).toMatchObject({ frame: "unknown", error: expect.stringContaining("cannot be read") });
     expect((await s.probe(1, "http://127.0.0.1:1/", PANEL)).frame).toBe("unknown");
     await expect(s.probe(1, "http://127.0.0.1:8700/", PANEL)).rejects.toThrow("space-port");
     await expect(s.probe(1, `${base}/`, "nope")).rejects.toThrow("origin");
