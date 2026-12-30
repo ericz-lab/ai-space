@@ -1,4 +1,5 @@
 import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { splitChoices } from "../../../space/agents/choices.ts";
 import { fencedAt, mdBlocks } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
@@ -108,7 +109,7 @@ const Markdown = memo(function Markdown({ text, live }: { text: string; live?: b
   };
   return (
     <div className={`md develop-md${live ? " live" : ""}`} onClick={openFile}>
-      {splitFences(text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <Prose key={i} text={p.text} />))}
+      {splitFences(splitChoices(text).text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <Prose key={i} text={p.text} />))}
     </div>
   );
 });

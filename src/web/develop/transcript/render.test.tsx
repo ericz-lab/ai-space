@@ -242,3 +242,8 @@ describe("a past turn's footer", () => {
     expect(foot).toContain("claude-sonnet-5-5");
   });
 });
+
+test("a line of answers is taken off a reply's end only, not off the words before a code block", () => {
+  expect(text(render(h(Markdown, { text: "Write:\n[[choices: a | b]]\n```\ncode\n```\nDone" })))).toContain("[[choices: a | b]]");
+  expect(text(render(h(Markdown, { text: "Which?\n[[choices: a | b]]" })))).toBe("Which?");
+});

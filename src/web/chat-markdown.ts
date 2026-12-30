@@ -4,8 +4,11 @@ import { hidePipes, mathBlockAt, showPipes, stashMath } from "./math-text.ts";
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
 // It ends where bold or struck text around it does (`**https://…**, next`).
-// Nor does it hold a dash or a quote of running text (`“https://…”`, `https://…——`), or Chinese, Japanese or Korean.
-export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>\u2013-\u2027«»\u3000-\u9fff\uac00-\ud7af\uff00-\uffef])+/g;
+// Nor does it hold a dash or a quote of running text (`“https://…”`, `https://…——`).
+const URL_CHAR = String.raw`(?!\*\*|~~)[^\s<>\u2013-\u2027«»\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]`;
+// Chinese, Japanese or Korean is a part of it where one begins below the first (`/wiki/数学`), not after a letter (`…/a查看`) or the host.
+const URL_WORD = String.raw`[\u3005\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]`;
+export const BARE_URL = new RegExp(String.raw`https?:\/\/(?:(?!\/)${URL_CHAR})+\/(?:${URL_CHAR})*[/=#_-]${URL_WORD}(?:${URL_CHAR}|${URL_WORD})*|https?:\/\/(?:${URL_CHAR})+`, "g");
 // Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
 // A closing parenthesis or bracket is trailing only when the address did not open it (`…/wiki/A_(b)`).
 export function trimUrl(u: string): string {
@@ -112,7 +115,7 @@ function between(text: string, mark: string, tag: string): string {
   return out;
 }
 
-/** `drawn` holds the pictures the reply shows; without it, as in a table, a linked picture stays a link. */
+/** `drawn` holds the pictures the reply shows; without it the words are a table's cell: a linked picture stays a link, and `<br>` breaks the line. */
 function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): string {
   const slots: string[] = [];
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
@@ -135,7 +138,8 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
   const coded = escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`));
-  const text = keepPaths(stashMath(coded, stash), BACKSLASH)
+  const lined = drawn ? coded : coded.replace(/&lt;br\s*\/?&gt;/gi, () => stash("<br>"));
+  const text = keepPaths(stashMath(lined, stash), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -216,6 +220,10 @@ export function fencedAt(lines: string[], at: number): { info: string; code: str
 }
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
 const HEADING = /^(#{1,6})\s+(.+)$/;
+/** What begins a quote, its space left out too; `>90%` and `>= 3` are words. */
+const QUOTE = /^>(?![=\d])/;
+/** Quotes in quotes go no deeper. */
+const MAX_QUOTES = 8;
 /** The cells of the line under a table's header, as many as it has; null when the two begin no table. One dash is enough, but alone it is a list's (`- `). */
 function separatorsOf(header: string, line = ""): string[] | null {
   if (!header.includes("|") || !(line.includes("|") || line.includes("---")) || listItem.test(line)) return null;
@@ -243,7 +251,7 @@ function boldByLine(lines: string[], from: number): void {
   if (!lines[from]!.includes("**") || !boldOf(lines[from]!, false).open) return;
   for (let k = from + 1; k < lines.length; k++) {
     const t = lines[k]!.trim();
-    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || separatorsOf(t, lines[k + 1])) return;
+    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || QUOTE.test(t) || listItem.test(lines[k]!) || separatorsOf(t, lines[k + 1])) return;
     if (!t.includes("**")) continue;
     if (!boldOf(t, true).closes) return;
     lines[from] = `${lines[from]!.trimEnd()}**`;
@@ -257,14 +265,18 @@ function boldByLine(lines: string[], from: number): void {
  * Small streaming-friendly renderer, shared by final replies and individual work messages. Each block takes its
  * direction from its first words (`dir="auto"`); code reads from the left and has no say in it.
  */
-export const mdHtml = (source: string, opts: MdOptions = {}): string => mdBlocks(source, opts).join("");
+export const mdHtml = (reply: string, opts: MdOptions = {}): string =>
+  // The answers a reply offers are the shell's buttons (space/agents/choices.ts), never words.
+  mdBlocks(splitChoices(reply).text, opts).join("");
 
 /** The same by its blocks, one element each (a list, a table, a paragraph): as a reply is written only the last of them change. */
-export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
-  // The answers a reply offers are the shell's buttons (space/agents/choices.ts), never words.
-  const source = splitChoices(reply).text;
-  const lines = source.split("\n");
+export function mdBlocks(source: string, opts: MdOptions = {}): string[] {
   const drawn = new Set(Array.from(source.matchAll(PICTURE_SOURCE), (m) => filePath((m[1] ?? m[2])!)));
+  return blocksOf(source.split("\n"), opts, drawn, 0);
+}
+
+/** `quotes`: how many these lines stand in. */
+function blocksOf(lines: string[], opts: MdOptions, drawn: Set<string>, quotes: number): string[] {
   const blocks: string[] = [];
   let out = "";
   const lists: { indent: number; tag: "ol" | "ul" }[] = [];
@@ -312,7 +324,17 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     }
     if (!t) continue;
     if (RULE.test(t)) { closeLists(); out += "<hr>"; continue; }
-    if (!HEADING.test(t) && !t.startsWith("> ")) {
+    if (QUOTE.test(t) && quotes < MAX_QUOTES) {
+      closeLists();
+      const said: string[] = [];
+      for (; i < lines.length && lines[i]!.trim().startsWith(">"); i++) said.push(lines[i]!.trim().replace(/^> ?/, ""));
+      i--;
+      const inner = blocksOf(said, opts, drawn, quotes + 1);
+      const only = inner.length === 1 ? /^<p dir="auto">([\s\S]*)<\/p>$/.exec(inner[0]!)?.[1] : undefined;
+      if (inner.length) out += `<blockquote dir="auto">${only ?? inner.join("")}</blockquote>`;
+      continue;
+    }
+    if (!HEADING.test(t)) {
       boldByLine(lines, i);
       line = lines[i]!;
       t = line.trim();
@@ -335,7 +357,6 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     closeLists();
     const heading = HEADING.exec(t);
     if (heading) out += `<h${heading[1]!.length} dir="auto">${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
-    else if (t.startsWith("> ")) out += `<blockquote dir="auto">${inline(t.slice(2), opts, drawn)}</blockquote>`;
     else out += `<p dir="auto">${inline(t, opts, drawn)}</p>`;
   }
   closeLists();
