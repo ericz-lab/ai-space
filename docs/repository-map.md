@@ -146,7 +146,8 @@ Engineering notes on work done: what was measured, what was changed and why.
 
 - `ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards)
 - `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel)
-- `mutation-testing.md` (how to run `bun run mutate` and read its output).
+- `mutation-testing.md` (how to run `bun run mutate` and read its output)
+- `open-relay.md` (opening the relay at relay.ai-space.me to everybody: what to decide, the steps, the checks, the way back).
 
 ### release/
 
@@ -178,6 +179,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 `package-pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence for application packages, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
 
 `livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
+
+`relay-load.ts` (`bun scripts/relay-load.ts`: what a relay costs in memory, per idle Space and per connection, with everything on this machine; docs/remote.md#what-one-machine-holds).
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
@@ -814,7 +817,7 @@ Remote access (docs/remote.md):
 - `pairing.ts` (`PairingBook`: codes, claims, the answer), `page.ts` (`/pair`, what the phone shows)
 - `link.ts` (the Space's connection to the relay), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
 - `acme.ts`, `csr.ts` (a certificate by DNS proofs)
-- `relay.ts` (the relay), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`)
+- `relay.ts` (the relay and its limits), `register.ts` (`Register`: the Spaces a relay knows, their places, the queue, the week's certificates, the month's amounts), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit and a limit on what stands still), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`: the lists, the status socket, the bounded log)
 - `testing.ts` (a certificate authority for tests).
 
 ### src/space/router/

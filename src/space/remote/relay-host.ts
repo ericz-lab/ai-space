@@ -1,13 +1,15 @@
 import { X509Certificate } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { chmod, mkdir, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { decode, object, string } from "../decode.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { type AcmeOptions, newKey, requestCertificate } from "./acme.ts";
 import { serveDns } from "./dns.ts";
 import { CONNECT_LABEL } from "./protocol.ts";
-import { Relay } from "./relay.ts";
+import { Relay, type RelayLimits } from "./relay.ts";
+import { Bucket } from "./splice.ts";
 
 /** Running a relay on a server (docs/remote.md#running-a-relay): its name server, its own certificate and the relay. */
 export type RelayHostOptions = {
@@ -21,6 +23,9 @@ export type RelayHostOptions = {
   dir: string;
   /** A file of the Spaces' names that may connect, one a line, read each time; undefined lets every Space in. */
   allowFile?: string;
+  /** A file of the Spaces that may not, written the same way; a change counts within seconds, also for those connected. */
+  blockFile?: string;
+  limits?: Partial<RelayLimits>;
   log: (line: string) => void;
   acme?: Pick<AcmeOptions, "directory" | "fetch" | "pollMs" | "settleMs">;
 };
@@ -29,14 +34,47 @@ const certificateFile = object({ zone: string, key: string, cert: string });
 const LOOK_MS = 6 * 3600_000;
 const RETRY_MS = 30 * 60_000;
 
-/** The names in an allow file: one a line, `#` begins a comment. A file that is not there allows nobody. */
-export function allowedIn(file: string): (label: string) => boolean {
+const RECHECK_MS = 5000;
+/** The socket `space relay status` reads, in the relay's own directory: whoever may open that may see it. */
+export const STATUS_SOCKET = "status.sock";
+
+/**
+ * Whether a name is in a list file: one a line, `#` begins a comment. The file is read again when it changed; undefined
+ * while it cannot be read, so an editor that is just writing it changes nothing.
+ */
+export function listedIn(file: string): (label: string) => boolean | undefined {
+  let read = "", names = new Set<string>();
   return (label) => {
-    try { return label !== "" && readFileSync(file, "utf8").split("\n").some((l) => l.replace(/#.*/, "").trim() === label); } catch { return false; }
+    try {
+      const { mtimeMs, size, ino } = statSync(file), now = `${mtimeMs} ${size} ${ino}`;
+      if (now !== read) { names = new Set(readFileSync(file, "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean)); read = now; }
+      return names.has(label);
+    } catch { return undefined; }
   };
 }
 
-export async function hostRelay(o: RelayHostOptions): Promise<{ relay: Relay; dnsPort: number; close: () => void }> {
+/** Writes 60 lines at once and one a minute after that, and says how many it left out: strangers make a relay talk, and its disk is small. */
+export function quietLog(log: (line: string) => void, now: () => number = Date.now): (line: string) => void {
+  const may = new Bucket(1 / 60, 60, now);
+  let left = 0;
+  return (line) => {
+    if (!may.take()) { left++; return; }
+    if (left) log(`[relay] ${left} lines left out`);
+    left = 0; log(line);
+  };
+}
+
+/** Tells who opens the socket how the relay stands, as one line of JSON. */
+async function serveStatus(path: string, relay: Relay): Promise<Server> {
+  await rm(path, { force: true });
+  const server = createServer((c) => { c.on("error", () => c.destroy()); c.end(`${JSON.stringify(relay.status())}\n`); });
+  await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(path, done); });
+  await chmod(path, 0o600);
+  return server;
+}
+
+export async function hostRelay(options: RelayHostOptions): Promise<{ relay: Relay; dnsPort: number; close: () => Promise<void> }> {
+  const o = { ...options, log: quietLog(options.log) };
   await mkdir(o.dir, { recursive: true, mode: 0o700 });
   const connectHost = `${CONNECT_LABEL}.${o.zone}`;
   let own: string[] = [], relay: Relay | undefined;
@@ -58,9 +96,20 @@ export async function hostRelay(o: RelayHostOptions): Promise<{ relay: Relay; dn
 
   let tls: { key: string; cert: string } | undefined = await saved();
   try { if (!tls || left(tls.cert) <= 0) tls = await request(); } catch (e) { dns.close(); throw e; }
-  relay = new Relay({ zone: o.zone, listen: o.listen, publicPort: o.publicPort, tls, allows: o.allowFile ? allowedIn(o.allowFile) : () => true, log: o.log });
-  await relay.start();
-  o.log(`[relay] listening on ${o.listen.host}:${relay.port()}, ${o.allowFile ? `for the spaces in ${o.allowFile}` : "for every space"}`);
+  const blocked = o.blockFile ? listedIn(o.blockFile) : undefined;
+  if (blocked && blocked("") === undefined) o.log(`[relay] ${o.blockFile} cannot be read: no space is blocked until it can`);
+  let status: Server | undefined;
+  try {
+    relay = new Relay({
+      zone: o.zone, listen: o.listen, publicPort: o.publicPort, tls, log: o.log, register: join(o.dir, "spaces.json"),
+      ...(o.limits ? { limits: o.limits } : {}), ...(o.allowFile ? { allows: listedIn(o.allowFile) } : {}), ...(blocked ? { blocks: (l: string) => blocked(l) === true } : {}),
+    });
+    await relay.start();
+    // A named pipe has no file permissions to keep it to this user, so there is no status on Windows.
+    if (process.platform !== "win32") status = await serveStatus(join(o.dir, STATUS_SOCKET), relay);
+  } catch (e) { dns.close(); await relay?.close(); throw e; }
+  o.log(`[relay] listening on ${o.listen.host}:${relay.port()}, ${o.allowFile ? `for the spaces in ${o.allowFile}` : "for every space"}${o.blockFile ? `, but those in ${o.blockFile}` : ""}`);
+  const look = setInterval(() => relay!.recheck(), RECHECK_MS);
   let timer: ReturnType<typeof setTimeout>;
   const renew = async () => {
     let next = LOOK_MS;
@@ -70,5 +119,5 @@ export async function hostRelay(o: RelayHostOptions): Promise<{ relay: Relay; dn
     timer = setTimeout(() => void renew(), next);
   };
   timer = setTimeout(() => void renew(), 1000);
-  return { relay, dnsPort: dns.port, close: () => { clearTimeout(timer); relay!.close(); dns.close(); } };
+  return { relay, dnsPort: dns.port, close: async () => { clearTimeout(timer); clearInterval(look); status?.close(); dns.close(); await relay!.close(); } };
 }
