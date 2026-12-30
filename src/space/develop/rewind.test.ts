@@ -16,7 +16,7 @@ import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createDevelopRoutes } from "./api.ts";
-import { KEEP, RewindError, dropAll, listPoints, plan, prune, recordUndo, restore, snapshotsOfLines } from "./rewind.ts";
+import { KEEP, RewindError, dropAll, isPersonLine, listPoints, plan, prune, recordUndo, restore, snapshotsOfLines } from "./rewind.ts";
 import { createDevelopRewindRoutes } from "./rewind-api.ts";
 import { RewindService, RewindStore } from "./rewind-service.ts";
 import { DevelopService } from "./service.ts";
@@ -333,6 +333,13 @@ describe("housekeeping", () => {
     // Another session's refs are not touched.
     expect((await listPoints(dir, 4)).length).toBe(1);
   });
+});
+
+test("a line is the person's by what they wrote, not by its first character", () => {
+  const line = (content: unknown) => ({ type: "user", message: { content } });
+  expect(isPersonLine(line("<div> does not centre"))).toBe(true);
+  expect(isPersonLine(line([{ type: "text", text: "<system-reminder>x</system-reminder>" }, { type: "text", text: "go on" }]))).toBe(true);
+  expect(isPersonLine(line("<system-reminder>x</system-reminder>"))).toBe(false);
 });
 
 describe("which snapshot belongs to which turn", () => {

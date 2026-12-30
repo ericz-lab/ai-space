@@ -62,8 +62,8 @@ async function readPart(c: Reach, sid: string, want: PartQuery, here?: (path: st
   const own = c.source === "develop" && c.ref !== null && !c.machine ? await loadDevelopTranscript(c.ref, want, here).catch(() => null) : null;
   if (own?.events) return { lines: true, from: own.from ?? 0, items: own.events, kept: false };
   // A conversation gone back in ends before its newest turns: which of them it has, the page finds in the whole.
-  const { messages, from, archivedText } = await loadTranscript(sid, c.base, own?.cutAfter ? {} : want, here);
-  return { lines: false, from: from ?? 0, items: messages, kept: !!archivedText, ...(own?.marks ? { marks: own.marks } : {}), ...(own?.cutAfter ? { cutAfter: own.cutAfter } : {}) };
+  const { messages, from, archivedText, archived } = await loadTranscript(sid, c.base, own?.cutAfter ? {} : want, here);
+  return { lines: false, from: from ?? 0, items: messages, kept: !!archivedText, archived: !!archived, ...(own?.marks ? { marks: own.marks } : {}), ...(own?.cutAfter ? { cutAfter: own.cutAfter } : {}) };
 }
 
 /** What was said since `have` was read, or how the conversation ends. */
@@ -172,6 +172,8 @@ export type Live = {
   readEarlier: () => void;
   /** Its runtime no longer has it: the words may be read, not gone on with. */
   kept: boolean;
+  /** Its runtime archived it: read, not gone on with, until it is taken out of the archive. */
+  archived: boolean;
   /** Why there is no transcript. */
   error: string;
   /** The newest run where it failed: a transcript may not tell it. */
@@ -256,7 +258,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
     const turns = cut ? own.turns.slice(0, cut.at) : own.turns;
     return withEnded(turns, seenIn(turns, own.ended)).map((x) => withJobs(x, jobs));
   }, [history, own, cut, k.ended, first, error, jobs]);
-  return { history: before, messages: history && !history.part.lines ? history.part.items : [], from: history?.part.from ?? 0, older, live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.part.kept, error: history ? "" : error, failure, report };
+  return { history: before, messages: history && !history.part.lines ? history.part.items : [], from: history?.part.from ?? 0, older, live, running, runId, link: run.error ? "lost" : run.catching ? "retrying" : "ok", reason: run.error, again: run.again, earlier: run.earlier, readEarlier: run.readEarlier, kept: !!history?.part.kept, archived: !!history?.part.archived, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */

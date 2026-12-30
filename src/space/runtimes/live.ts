@@ -18,6 +18,8 @@ import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTu
  *   {"type":"steer","text"}  the agent has read a message the person added to the turn
  *   {"type":"notice","kind":"limit","text"}  the agent's turns of its own after background reports
  *                                            are no longer shown (docs/runtimes.md#background-work)
+ *   {"type":"notice","kind":"restart","text"}  the process was started again for the turn's settings
+ *                                              while its background jobs ran, which ended with it
  */
 
 /** An idle process is closed this long after its last turn. */
@@ -28,6 +30,8 @@ export const LIVE_WARM_MS = 3 * 60_000;
 export const LIVE_MAX_IDLE = 6;
 /** A stop that the runtime has not answered by then kills the process. */
 export const LIVE_STOP_GRACE_MS = 4_000;
+/** A switch of model or permission a process has not answered by then counts as refused. */
+export const LIVE_SWITCH_MS = 15_000;
 /**
  * A process whose background jobs still run is kept past the idle time, up to this long after its
  * last turn (SPACE_CHAT_BACKGROUND_MINUTES; default 2 hours, Claude Code's own cap on a background
@@ -50,6 +54,12 @@ export interface LiveProcess {
   readonly background?: boolean;
   /** When the process last said anything (ms); the idle time counts from it when given. */
   readonly lastActive?: number;
+  /**
+   * Put the process on the turn's model and permission before `turn` is called: null when it is on them,
+   * else why the runtime refused, once it answered. A process that refused must not run the turn: it is
+   * still on the settings of before. Absent: the runtime takes them with the turn.
+   */
+  switchTo?(turn: ChatTurn): Promise<string | null> | null;
   /** Run one turn. Only called on an idle, live process. */
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
   close(): void;
@@ -151,7 +161,12 @@ export class LivePool {
       clearTimeout(entry.timer);
       delete entry.warm;
     }
-    const p = proc ?? this.add(open());
+    const switching = proc?.switchTo?.(turn);
+    if (proc && switching) return this.runSwitched(proc, switching, turn, cb, open);
+    return this.runOn(proc ?? this.add(open()), turn, cb);
+  }
+
+  private runOn(p: LiveProcess, turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
     return p.turn(turn, {
       ...cb,
       onFinish: (error) => {
@@ -159,6 +174,43 @@ export class LivePool {
         cb.onFinish(error);
       },
     });
+  }
+
+  /**
+   * A turn whose process is first put on another model or permission. When the runtime refuses, the
+   * turn runs on a new process, started with those on the same conversation: never on the old settings
+   * under the new ones' name. What the runtime refuses there too ends the turn with its reason.
+   */
+  private runSwitched(p: LiveProcess, switching: Promise<string | null>, turn: ChatTurn, cb: ChatCallbacks, open: () => LiveProcess): ChatHandle {
+    let handle: ChatHandle | null = null;
+    let stopped = false;
+    const started = switching.then((refused) => {
+      if (stopped) return this.settle(p);
+      // Closed meanwhile (a shutdown): nothing is started any more.
+      if (!this.procs.has(p)) return cb.onFinish("stopped");
+      try {
+        if (refused === null) return void (handle = this.runOn(p, turn, cb));
+        if (p.background) cb.onEvent(JSON.stringify({ type: "notice", kind: "restart", text: "The agent was started again to change its model or permission, which ended its background jobs." }));
+        this.drop(p, true);
+        handle = this.runOn(this.add(open()), turn, cb);
+      } catch (e) {
+        cb.onFinish((e as Error).message);
+      }
+    });
+    return {
+      kill: () => {
+        if (handle) return handle.kill();
+        if (stopped) return;
+        stopped = true;
+        queueMicrotask(() => cb.onFinish("stopped"));
+      },
+      steer: async (input) => {
+        await started;
+        if (stopped || !handle?.steer) throw new Error("the turn has ended; send the message as a new one");
+        return handle.steer(input);
+      },
+      respond: (id, decision, answers, scope) => handle?.respond?.(id, decision, answers, scope) ?? false,
+    };
   }
 
   private add(p: LiveProcess): LiveProcess {

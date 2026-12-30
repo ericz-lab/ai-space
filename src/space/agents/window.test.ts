@@ -16,6 +16,8 @@ const FORMS: ((n: number) => HistoryMessageLike)[] = [
   (n) => ({ role: "user", text: `codex ${n}`, turnId: `t${n >> 2}` }),
   () => ({ role: "user", text: "<system-reminder>not the person's</system-reminder>" }),
   () => ({ role: "user", text: "[Request interrupted by user]" }),
+  (n) => ({ role: "user", text: `<div>question ${n}` }),
+  (n) => ({ role: "user", text: `<system-reminder>not the person's</system-reminder> question ${n}` }),
   (n) => ({ role: "ai", text: `answer ${n}` }),
   (n) => ({ role: "ai", text: `answer ${n}`, steps: [{ kind: "text", text: "on it" }, { kind: "tool", name: "Bash", input: "ls", output: "a", failed: false }, { kind: "text", text: `answer ${n}` }] }),
   // Ends on a call: what the person says next may have been added to the turn.
@@ -51,7 +53,7 @@ test("the same of Claude Code's own lines", () => {
     const ai = (content: unknown) => ({ type: "assistant", uuid: `u${n}`, message: { content } });
     switch (k) {
       case 0: return user(`question ${n}`);
-      case 1: return user([{ type: "text", text: `question ${n}` }]);
+      case 1: return user([{ type: "text", text: "<system-reminder>the runtime's</system-reminder>" }, { type: "text", text: `<p>question ${n}` }]);
       case 2: return user(`the start of a run ${n}`, { turn: { runId: `r${n}` } });
       case 3: return user(`added ${n}`, { steer: true });
       case 4: return user("the runtime's own", { isMeta: true });

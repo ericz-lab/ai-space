@@ -17,6 +17,8 @@ export type Part = {
   from: number;
   /** Only the words are left of the conversation (`archivedText`). */
   kept: boolean;
+  /** Its runtime archived the conversation, and refuses to go on with it. */
+  archived?: boolean;
 } & ({ lines: true; items: unknown[] } | { lines: false; items: HistoryMessage[]; marks?: Record<string, unknown>; cutAfter?: string });
 
 const endOf = (p: Part) => p.from + p.items.length;

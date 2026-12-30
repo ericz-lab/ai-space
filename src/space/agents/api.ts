@@ -578,11 +578,16 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     };
   };
 
-  /** A session's transcript from the runtime that ran it; `home` (tests) reads Claude Code's from elsewhere. */
-  const transcriptOf = async (agent: AgentIdentity, sid: string): Promise<TranscriptMessage[] | null> => {
+  /** The runtime that ran a session, and so keeps its record. */
+  const runtimeOfSession = (agent: AgentIdentity, sid: string) => {
     const previous = sessions.get(agent.id, sid);
     const isBase = agent.id === ASSISTANT_AGENT;
-    const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
+    return opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
+  };
+
+  /** A session's transcript from the runtime that ran it; `home` (tests) reads Claude Code's from elsewhere. */
+  const transcriptOf = async (agent: AgentIdentity, sid: string): Promise<TranscriptMessage[] | null> => {
+    const runtime = runtimeOfSession(agent, sid);
     // A session with a directory of its own (a Develop session's) is filed under that directory.
     const cwd = sessions.cwdOf(agent.id, sid) ?? agent.cwd;
     return opts.home && runtime?.kind === "claude-code" ? await readClaudeTranscript(cwd, sid, opts.home) : runtime?.transcript ? await runtime.transcript(cwd, sid) : null;
@@ -652,13 +657,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
    * A session's restored transcript with its cards; null without a transcript. A person's message is shown
    * as they wrote it (`personMessage`), an attachment kept as `attached`. `context` is the session's page context: its row's, else
    * the one its first message carries (a session without a row). `archivedText`: the runtime deleted its record,
-   * and these are the words the search index kept.
+   * and these are the words the search index kept. `archived`: the runtime put the session away and refuses to go on with it.
    */
-  const sessionTranscript = async (agent: AgentIdentity, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null; archivedText?: true } | null> => {
+  const sessionTranscript = async (agent: AgentIdentity, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null; archivedText?: true; archived?: true } | null> => {
     // The runtime that ran the session keeps its record.
     const messages = await transcriptOf(agent, sid);
     const kept = messages?.length ? null : storedText(agent.id, sid);
     if (kept || !messages) return kept;
+    const archived = await runtimeOfSession(agent, sid)?.archived?.(sid);
     const cardsApp = cardApp(agent.id);
     let carried: Anchor | undefined;
     const shown = messages.map((m): SessionMessage => {
@@ -667,7 +673,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       carried ??= context;
       return { ...m, ...said };
     });
-    return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null };
+    return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null, ...(archived ? { archived } : {}) };
   };
   /** What the search index kept of a session, for one its runtime has no transcript of any more. */
   const storedText = (agent: string, sid: string) => {

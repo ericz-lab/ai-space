@@ -280,9 +280,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     const made = view.source === "develop" ? forkSession(view.ref).then((d) => d.session.id) : sendJson<{ topic: { id: number } }>("POST", `/api/orders/topics/${view.ref}/fork`).then((d) => d.topic.id);
     made.then((ref) => (setAwaited({ source: view.source, ref }), shell.reload()), (e: Error) => setNote(e.message));
   };
-  // What cannot be gone on with here: words kept of a lost session, a conversation whose agent is gone.
-  const closed = talk.kept ? t("talk.kept") : "";
-  const canFork = !talk.kept && !!reach.sid && !running && !(view.source === "develop" && !!view.machine);
+  // What cannot be gone on with here: words kept of a lost session, a conversation whose agent is gone, one its runtime archived.
+  const closed = talk.kept ? t("talk.kept") : talk.archived ? t("talk.away", { sid: reach.sid ?? reach.forkOf ?? "" }) : "";
+  const canFork = !closed && !!reach.sid && !running && !(view.source === "develop" && !!view.machine);
 
   // A Develop session goes back to an earlier message (docs/develop.md#checkpoints-and-rewind).
   const rewind = useRewindState(session);

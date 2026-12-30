@@ -16,7 +16,7 @@ import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
 import { type TodoItem, readTodos } from "../../space/agents/todos.ts";
-import { taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
+import { personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values
 
@@ -126,7 +126,6 @@ const isDelegation = (v: unknown): v is DelegationView => {
 };
 const isImage = (v: unknown): v is ChatImage => typeof rec(v)?.data === "string" && typeof rec(v)?.mediaType === "string";
 
-const isPersonText = (text: string) => !!text.trim() && !text.trimStart().startsWith("<");
 const INTERRUPTED = /^\[Request interrupted by user/;
 
 /**
@@ -273,9 +272,10 @@ export class TurnBuilder {
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${this.of}${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
         if (ownNote) return;
-        if (isPersonText(content)) {
-          if (steered) return this.steer(content, at);
-          this.markStarted(this.person(content, at, own), ev);
+        const words = personWords(content);
+        if (words) {
+          if (steered) return this.steer(words, at);
+          this.markStarted(this.person(words, at, own), ev);
         }
         return;
       }
@@ -299,8 +299,9 @@ export class TurnBuilder {
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
       if (ownNote) return;
       const pictures = blocks.filter((b) => b.type === "image").length;
-      if (isPersonText(text) || pictures) {
-        const said = text || `[${pictures} image${pictures > 1 ? "s" : ""}]`;
+      const words = personWords(text);
+      if (words || pictures) {
+        const said = words || `[${pictures} image${pictures > 1 ? "s" : ""}]`;
         if (steered) return this.steer(said, at);
         this.markStarted(this.person(said, at, own), ev);
       }
