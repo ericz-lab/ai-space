@@ -700,6 +700,7 @@ Application packages:
 - `install.ts` (staged file publication and recovery; the receipt keeps a verified signature's publisher key id)
 - `api.ts` (operator-only uploads and operation lookup)
 - `runtime.ts` (static serving, leased on-demand processes and background restarts, the owner's start/stop/restart and mode per app)
+- `host-env.ts` (what an app's process gets of the Space's own environment: home, language, proxy, certificates; never its secrets)
 - `standalone.ts` (an app the owner runs on its own: one systemd user unit or LaunchAgent per app, named after the app and the Space)
 - `connections.ts` (local directional grants: apps, peer scopes, full trust, the same-app switch, the alias; an outgoing one's access-layer headers by variable)
 - `channel.ts` (bounded duplex request streams: separate opened/accepted budgets, a per-consumer cap, per-stream refusals, the protocol version)
