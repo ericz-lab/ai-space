@@ -110,12 +110,19 @@ export function useAboveKeyboard(page: RefObject<HTMLElement | null>): number | 
       // One that the keyboard would cover is Safari's to scroll to.
       if (room !== null && box.getBoundingClientRect().bottom <= room) stay(box);
     };
+    /** Nothing brings the box typed into back into a page that was cut above it (the first-run card stands over it). */
+    const sized = () => {
+      measure();
+      const box = document.activeElement;
+      if (box instanceof HTMLTextAreaElement && page.current?.contains(box) && look() && !covers()) (box.closest(".tk-compose") ?? box).scrollIntoView({ block: "nearest" });
+    };
     measure();
     const off = onSize(measure);
     const el = page.current;
     el?.addEventListener("focusin", touched);
-    // The page's top is known once the phone's safe area is, after the first drawing.
-    const sizes = new ResizeObserver(measure);
+    // The page's top is known once the phone's safe area is, after the first drawing; and a cut one can be scrolled
+    // only once it is laid out lower, which the window tells too early.
+    const sizes = new ResizeObserver(sized);
     if (page.current) sizes.observe(page.current);
     return () => {
       off();
