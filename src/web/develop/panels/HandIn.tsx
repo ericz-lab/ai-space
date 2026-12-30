@@ -27,6 +27,8 @@ const RUNNING_MS = 1_500;
 /** What was written and not sent, per session, so a change of tab does not lose it. */
 const messages = new Map<number, string>();
 const prDrafts = new Map<number, PrDraft>();
+/** The operation asked for here and not seen to end, per session: it goes on while another tab is open. */
+const pending = new Map<number, number>();
 /** Outcomes the person put away. */
 const putAway = new Set<number>();
 
@@ -41,7 +43,9 @@ export default function HandIn({ session, facts, reloadFacts, only, onMoved }: P
   const [confirming, setConfirming] = useState(false);
   const [, redraw] = useState(0);
   const loads = useRef(0);
-  const waiting = useRef<number | null>(null);
+  // An operation can end minutes later, when the tab shows another scope: tell it as it is then.
+  const tell = useRef(onMoved);
+  tell.current = onMoved;
 
   const load = async () => {
     const n = ++loads.current;
@@ -57,9 +61,10 @@ export default function HandIn({ session, facts, reloadFacts, only, onMoved }: P
   };
   /** The operation this page started has ended: read again what it changed. */
   const settle = (op: HandInOp | null) => {
-    if (waiting.current === null || op?.state === "running") return;
-    const mine = op?.id === waiting.current;
-    waiting.current = null;
+    const asked = pending.get(session.id);
+    if (asked === undefined || op?.state === "running") return;
+    const mine = op?.id === asked;
+    pending.delete(session.id);
     // A Server started again in between knows nothing of it; the list just read says what is true.
     if (!mine) setRefusal({ text: t("develop.h.lost") });
     if (mine && op.state === "done") {
@@ -69,7 +74,7 @@ export default function HandIn({ session, facts, reloadFacts, only, onMoved }: P
       if (op.kind === "pr") prDrafts.delete(session.id);
     }
     reloadFacts();
-    onMoved();
+    tell.current();
   };
   const moved = facts?.git ? `${facts.head}|${facts.branch}|${facts.upstream}|${facts.ahead}|${facts.changedPaths.join("\0")}|${facts.pr?.number}` : "";
   useEffect(() => void load(), [session.id, moved]);
@@ -86,12 +91,12 @@ export default function HandIn({ session, facts, reloadFacts, only, onMoved }: P
     setAsking(kind);
     setRefusal(null);
     try {
-      waiting.current = (await act()).id;
+      pending.set(session.id, (await act()).id);
     } catch (e) {
       const { reason, message } = e as Refusal;
       const key = whyKey(reason);
       setRefusal(key ? { text: t(key), detail: message } : { text: message });
-      if (reason === "changed" || reason === "moved") (reloadFacts(), onMoved());
+      if (reason === "changed" || reason === "moved") (reloadFacts(), tell.current());
     }
     await load();
     setAsking(null);
