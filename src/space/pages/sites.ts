@@ -108,6 +108,23 @@ export type Serve = {
   rewrite?: (text: string, kind: "html" | "css") => string;
 };
 
+/**
+ * The part of a file a request asks for (`Range`), its end not included: how a player reads a video, and
+ * Safari plays none from a server that does not answer it. Null: the whole file (no range, several at
+ * once, not one in bytes, or for another version of the file, `If-Range`); "none": past its end.
+ */
+function rangeOf(req: Request, size: number, etag: string): { start: number; end: number } | "none" | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range")?.trim() ?? "");
+  if (!m || req.method !== "GET" || (!m[1] && !m[2])) return null;
+  const only = req.headers.get("if-range");
+  if (only !== null && only !== etag) return null;
+  if (!m[1]) return Number(m[2]) && size ? { start: Math.max(0, size - Number(m[2])), end: size } : "none";
+  const start = Number(m[1]);
+  const last = m[2] ? Number(m[2]) : size - 1;
+  if (m[2] && last < start) return null;
+  return start < size ? { start, end: Math.min(last + 1, size) } : "none";
+}
+
 export async function serveFile(s: Serve): Promise<Response> {
   const method = s.req.method;
   const entry = s.files[s.file] as FileEntry;
@@ -123,14 +140,20 @@ export async function serveFile(s: Serve): Promise<Response> {
   };
   if (s.site.visibility === "unlisted") headers["x-robots-tag"] = "noindex, nofollow";
   if (s.status === 200 && s.req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
-  let bytes = await s.store.objects.get(entry.sha);
+  // Text the preview rewrites has another length than the stored file.
+  const parts = s.status === 200 && !(kind && s.rewrite);
+  if (parts) headers["accept-ranges"] = "bytes";
+  const range = parts ? rangeOf(s.req, entry.size, etag) : null;
+  if (range === "none") return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${entry.size}` } });
+  let bytes = range ? await s.store.objects.part(entry.sha, range.start, range.end) : await s.store.objects.get(entry.sha);
   if (!bytes) {
     console.error(`[pages] missing object ${entry.sha} for ${s.site.name}/${s.file}`);
     return plain(502, "This file is not available right now", "这个文件暂时不可用", method);
   }
   if (kind && s.rewrite) bytes = new TextEncoder().encode(s.rewrite(new TextDecoder().decode(bytes), kind));
   headers["content-length"] = String(bytes.byteLength);
-  return new Response(method === "HEAD" ? null : (bytes as Uint8Array<ArrayBuffer>), { status: s.status, headers });
+  if (range) headers["content-range"] = `bytes ${range.start}-${range.end - 1}/${entry.size}`;
+  return new Response(method === "HEAD" ? null : (bytes as Uint8Array<ArrayBuffer>), { status: range ? 206 : s.status, headers });
 }
 
 /** Paths under a page that belong to its kind (`/_k/...`); uploads may not use them (store.ts). */

@@ -8,7 +8,7 @@ import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } 
 import { cleanChips, Conversations } from "./chat.ts";
 import { loadConfig, siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
-import { MemoryObjects } from "./objects.ts";
+import { DiskObjects, MemoryObjects } from "./objects.ts";
 import { cleanOrigin, originFromEnv, sessionsOf } from "./origin.ts";
 import { injectOverlay } from "./overlay.ts";
 import { continueMessage, describeChips, editorMessage, parseEvent } from "./prompt.ts";
@@ -255,6 +255,40 @@ describe("public side", () => {
     expect((await get("/p/demo/", {})).headers.get("content-security-policy")).toBeNull();
     // the public side never carries the overlay
     expect(await (await get("/p/demo/")).text()).not.toContain("overlay");
+  });
+
+  test("a part of a file is answered as one (Range), as players ask for video", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pages-range-"));
+    const bytes = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
+    for (const objects of [new MemoryObjects(), new DiskObjects(dir)]) {
+      const store = new Store(new Database(":memory:"), objects, opts);
+      await store.publish({ name: "clip", uploads: [{ path: "index.html", bytes: enc("<video src=a.mp4></video>") }, { path: "a.mp4", bytes }] });
+      const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: siteHandler(store, { domain: "" }) });
+      try {
+        const get = async (range: string, more: Record<string, string> = {}, method = "GET") => {
+          const r = await fetch(new URL("/p/clip/a.mp4", server.url), { method, headers: { range, ...more } });
+          return { status: r.status, range: r.headers.get("content-range"), body: await r.bytes(), etag: r.headers.get("etag")!, accept: r.headers.get("accept-ranges") };
+        };
+        const first = await get("bytes=0-1");
+        expect(first).toMatchObject({ status: 206, range: "bytes 0-1/1000", body: bytes.slice(0, 2), accept: "bytes" });
+        expect(await get("bytes=990-")).toMatchObject({ status: 206, range: "bytes 990-999/1000", body: bytes.slice(990) });
+        expect(await get("bytes=990-5000")).toMatchObject({ status: 206, range: "bytes 990-999/1000", body: bytes.slice(990) });
+        expect(await get("bytes=-3")).toMatchObject({ status: 206, range: "bytes 997-999/1000", body: bytes.slice(997) });
+        expect(await get("bytes=1000-")).toMatchObject({ status: 416, range: "bytes */1000" });
+        expect(await get("bytes=0-1", { "if-range": first.etag })).toMatchObject({ status: 206 });
+        // Several parts, a unit nobody knows, another version of the file, or only its headers: the whole file.
+        for (const whole of [await get("bytes=0-1,5-6"), await get("lines=1-2"), await get("bytes=5-1"), await get("bytes=0-1", { "if-range": '"old"' })]) expect(whole).toMatchObject({ status: 200, range: null, body: bytes });
+        expect(await get("bytes=0-1", {}, "HEAD")).toMatchObject({ status: 200, range: null });
+      } finally {
+        await server.stop(true);
+      }
+      // The preview: a file as it is in parts, one whose links are rewritten whole.
+      const preview = previewHandler(store);
+      const see = (path: string) => preview(new Request(`http://127.0.0.1/pages/preview/clip@1/${path}`, { headers: { range: "bytes=0-1" } }));
+      expect((await see("a.mp4")).status).toBe(206);
+      expect((await see("")).status).toBe(200);
+    }
+    rmSync(dir, { recursive: true });
   });
 
   test("a path named like an Object member is a miss, not a file", async () => {

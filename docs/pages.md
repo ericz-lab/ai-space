@@ -78,7 +78,8 @@ conversation a comment goes to is not pruned under it. The app lost them after t
 - **The pages listener** (`Pages.start`) binds 127.0.0.1 only and answers GET and HEAD under
   `/p/<name>/` (and `<name>.<domain>` in subdomain mode), with the files as published and nothing
   injected. HTML is sent with `cache-control: no-cache` and an ETag, other files with
-  `max-age=300`. Secret links add a random tail and `X-Robots-Tag: noindex`. A page that asks for
+  `max-age=300`. A single `Range` is answered with that part (206), so a video plays and jumps without
+  coming whole, in the preview and from another machine too. Secret links add a random tail and `X-Robots-Tag: noindex`. A page that asks for
   `/style.css` is sent to its own `/p/<name>/style.css` by its Referer. When the default port is
   taken the listener takes any free port and logs it (pages' addresses follow it, unless
   `SPACE_PAGES_PUBLIC_URL` is set); `SPACE_PAGES_PORT=off` turns it off.

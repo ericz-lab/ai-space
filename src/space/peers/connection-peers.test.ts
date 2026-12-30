@@ -88,6 +88,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/pages/sites": { GET: () => Response.json({ ok: true, sites: [{ name: "plan" }] }) },
     "/api/peer/pages/preview/*": { GET: (req: Req) => {
       seen.push({ route: "page preview", authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), caller: req.headers.get("x-pages-base") });
+      if (req.headers.get("range")) return new Response("la", { status: 206, headers: { "content-type": "video/mp4", "accept-ranges": "bytes", "content-range": "bytes 1-2/4" } });
       return new Response("<h1>plan</h1>", { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "none" } });
     } },
   };
@@ -339,6 +340,9 @@ test("the peer's pages travel under the pages scope: lists, and a preview the hu
   expect(await r.text()).toBe("<h1>plan</h1>");
   expect(r.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
   expect(seen.at(-1)).toEqual({ route: "page preview", authorization: null, cookie: null, caller: base });
+  // A player asks for a part of a video, and is told which part it gets.
+  const part = await preview(new Request(`http://hub${base}/a.mp4`, { headers: { range: "bytes=1-2" } }), { peer: "box", name: "plan", num: 1, rest: "/a.mp4" }, { base });
+  expect([part.status, part.headers.get("content-range"), part.headers.get("accept-ranges"), await part.text()]).toEqual([206, "bytes 1-2/4", "bytes", "la"]);
 
   s.peerConns.update(s.outgoing.id, { scopes: ["panel"] });
   expect((await fetch(`${s.base}/api/peers/box/pages/sites`)).status).toBe(403);

@@ -12,6 +12,7 @@ async function demo(): Promise<Store> {
   await store.publish({ name: "demo", uploads: [
     { path: "index.html", bytes: enc('<link href="/a.css"><body><h1>one</h1></body>') },
     { path: "a.css", bytes: enc("h1{background:url('/b.png')}") },
+    { path: "a.mp4", bytes: enc("abcdef") },
     { path: "docs/index.html", bytes: enc("<body>docs</body>") },
   ] });
   return store;
@@ -76,6 +77,9 @@ test("a page on another machine: its links stay on the hub, its redirects inside
   expect(await (await call(open, `${base}/a.css`)).text()).toBe(`h1{background:url('${base}/b.png')}`);
   expect((await call(open, `${base}/docs`)).headers.get("location")).toBe(`${base}/docs/`);
   expect((await call(open, `${base}/nothing.html`)).status).toBe(404);
+  // A video there is read in parts too.
+  const part = await call(open, `${base}/a.mp4`, { range: "bytes=2-3" });
+  expect([part.status, part.headers.get("content-range"), part.headers.get("content-length"), await part.text()]).toEqual([206, "bytes 2-3/6", "2", "cd"]);
 });
 
 test("what a peer answers is sandboxed here, and it cannot send the browser elsewhere", async () => {
