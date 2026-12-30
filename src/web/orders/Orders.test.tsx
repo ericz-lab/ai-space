@@ -187,7 +187,7 @@ test("without a transcript the delegation is never blank: the brief, added messa
   expect(html).toMatch(/orders-msg person from"><small>Brief from Director<\/small>Goal: fix the header\.<\/div>/);
   expect(html).toContain("also the label");
   expect(html).toContain("not taken: the delegate&#x27;s turn had ended");
-  expect(html).toContain("<h2>Half done</h2>");
+  expect(html).toContain('<h2 dir="auto">Half done</h2>');
   expect(html).toContain("Stopped by you");
   expect(html).toContain("The result is held");
   expect(html).toContain(`orders-state ">Stopped<`);

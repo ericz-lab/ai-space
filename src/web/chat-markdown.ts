@@ -100,7 +100,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
   const text = escape(source)
-    .replace(CODE, (_, _ticks, code: string) => stash(`<code>${code}</code>`))
+    .replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`))
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -172,7 +172,10 @@ function boldByLine(lines: string[], from: number): void {
   }
 }
 
-/** Small streaming-friendly renderer, shared by final replies and individual work messages. */
+/**
+ * Small streaming-friendly renderer, shared by final replies and individual work messages. Each block takes its
+ * direction from its first words (`dir="auto"`); code reads from the left and has no say in it.
+ */
 export const mdHtml = (source: string, opts: MdOptions = {}): string => mdBlocks(source, opts).join("");
 
 /** The same by its blocks, one element each (a list, a table, a paragraph): as a reply is written only the last of them change. */
@@ -213,10 +216,10 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       if (headers.length === separators.length) {
         const cell = (value: string, index: number, tag: string) => {
           const sep = separators[index]!;
-          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : "left";
-          return `<${tag} style="text-align:${align}">${inline(value, opts)}</${tag}>`;
+          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
+          return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
         };
-        out += `<div class="tblwrap"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
+        out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
         i++;
         while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
           const row = cells(lines[++i]!);
@@ -242,7 +245,7 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       if (lists.at(-1)?.indent === indent) out += "</li><li>";
       else {
         if (!lists.length) closeLists();
-        out += `<${tag}${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
+        out += `<${tag} dir="auto"${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
         lists.push({ indent, tag });
       }
       out += inline(item[3]!, opts, drawn);
@@ -250,9 +253,9 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     }
     closeLists();
     const heading = HEADING.exec(t);
-    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
-    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2), opts, drawn)}</blockquote>`;
-    else out += `<p>${inline(t, opts, drawn)}</p>`;
+    if (heading) out += `<h${heading[1]!.length} dir="auto">${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
+    else if (t.startsWith("> ")) out += `<blockquote dir="auto">${inline(t.slice(2), opts, drawn)}</blockquote>`;
+    else out += `<p dir="auto">${inline(t, opts, drawn)}</p>`;
   }
   closeLists();
   return blocks;

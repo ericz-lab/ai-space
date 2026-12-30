@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { fileTarget, mdBlocks, mdHtml } from "./chat-markdown.ts";
+import { fileTarget, mdBlocks, mdHtml as directed, type MdOptions } from "./chat-markdown.ts";
+
+/** The HTML without the direction each block and piece of code carries, which has a test of its own. */
+const mdHtml = (source: string, opts?: MdOptions) => directed(source, opts).replace(/ dir="(?:auto|ltr)"/g, "");
 
 test("Markdown preserves numbered and nested lists, headings and quotes", () => {
   const html = mdHtml("# Title\n\n3. First\n   - Nested\n4. Second\n\n> Quote\n\n---");
@@ -11,7 +14,7 @@ test("a reply's blocks are one element each, and as it is written only the last 
   const whole = "# Title\nOne **line**\n- a\n  - b\n- c\n1. d\n\n![p](https://x.test/p.png)\n\n> Quote\n\na | b\n--- | ---\n1 | 2\n\n---\n```\ncode\n```\nEnd";
   const blocks = mdBlocks(whole);
   expect(blocks.map((b) => /^<(\w+)/.exec(b)?.[1])).toEqual(["h1", "p", "ul", "ol", "p", "blockquote", "div", "hr", "pre", "p"]);
-  expect(blocks.join("")).toBe(mdHtml(whole));
+  expect(blocks.join("")).toBe(directed(whole));
   let was: string[] = [];
   for (let n = 1; n <= whole.length; n++) {
     const now = mdBlocks(whole.slice(0, n));
@@ -138,4 +141,12 @@ test("the wider targets and marks stay inert and quick", () => {
   mdHtml(`https://e.com/${")".repeat(20_000)}`);
   mdHtml(`[x](${"(a)".repeat(10_000)}`);
   expect(performance.now() - began).toBeLessThan(3000);
+});
+
+test("each block takes its direction from its words; code reads from the left and decides nothing", () => {
+  expect(directed("# عنوان\n\n`code` سلام\n\n> نقل")).toBe('<h1 dir="auto">عنوان</h1><p dir="auto"><code dir="ltr">code</code> سلام</p><blockquote dir="auto">نقل</blockquote>');
+  // A `dir` on an item or a cell would take its words from what the browser reads for the whole.
+  expect(directed("- یک\n  - دو\n\n1. سه")).toBe('<ul dir="auto"><li>یک<ul dir="auto"><li>دو</li></ul></li></ul><ol dir="auto" start="1"><li>سه</li></ol>');
+  expect(directed("| ستون | b | c |\n| --- | :--- | ---: |\n| x | y | z |")).toBe('<div class="tblwrap" dir="auto"><table><thead><tr><th>ستون</th><th style="text-align:left">b</th><th style="text-align:right">c</th></tr></thead><tbody><tr><td>x</td><td style="text-align:left">y</td><td style="text-align:right">z</td></tr></tbody></table></div>');
+  expect(directed("```\nسلام\n```")).toBe("<pre>سلام</pre>");
 });

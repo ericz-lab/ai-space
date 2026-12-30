@@ -61,7 +61,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
   const menu = { label: t("talk.menu", { title }), items };
   const from = `${who} · ${view.machine ?? t("talk.thisMachine")}`;
   const field = name !== null && (
-    <input className="tk-rename" aria-label={t("talk.name")} value={name} maxLength={200} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => {
+    <input className="tk-rename" dir="auto" aria-label={t("talk.name")} value={name} maxLength={200} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => {
       if (e.nativeEvent.isComposing) return;
       if (e.key === "Enter") save();
       if (e.key === "Escape") (e.stopPropagation(), setName(null));
@@ -101,7 +101,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
   return (
     <header className="tk-head">
       <AgentMark icon={agent?.avatar} name={who} size={24} />
-      {field || <TalkMenu {...menu} className="tk-titlewrap" buttonClass="tk-title" button={<><h1 title={view.title}>{title}</h1><Glyph name="chevron" size={12} weight={1.4} /></>} foot={from} />}
+      {field || <TalkMenu {...menu} className="tk-titlewrap" buttonClass="tk-title" button={<><h1 dir="auto" title={view.title}>{title}</h1><Glyph name="chevron" size={12} weight={1.4} /></>} foot={from} />}
       {about && (origin ? <button type="button" className="tk-origin" title={t("talk.openApp", { name: originName ?? "" })} onClick={back}>{t("talk.from", { from: about })}</button> : <span className="tk-origin">{t("talk.from", { from: about })}</span>)}
       {rest}
     </header>

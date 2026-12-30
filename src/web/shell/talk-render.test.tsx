@@ -7,6 +7,7 @@ import { type GatewayChoices, gatewayModelGone } from "../../space/runtimes/gate
 import type { AgentInfo, ModelChoice } from "../api.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
 import { TranscriptContext, noop } from "../develop/transcript/context.ts";
+import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { LangContext } from "../i18n.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
 import { Who } from "./Start.tsx";
@@ -59,6 +60,11 @@ test("the box: one permission, one model, and one round button that is stop whil
   expect(words(box(false))).toBe("Ask first Model");
   expect(box(false).match(/class="chat-send[^"]*"/g)).toEqual(['class="chat-send"']);
   expect(box(true).match(/class="chat-send[^"]*"/g)).toEqual(['class="chat-send orders-stop"']);
+});
+
+test("what the person writes takes its direction from its words", () => {
+  expect(box(false)).toMatch(/<textarea[^>]*dir="auto"/);
+  expect(render(h(PersonMessage, { text: "سلام!" }))).toContain('<div class="msg user develop-person" dir="auto">سلام!</div>');
 });
 
 const models: ModelChoice[] = [{ value: "claude/opus", runtime: "claude", model: "opus", tier: "advanced" }, { value: "codex/sol", runtime: "codex", model: "sol", tier: "intermediate" }];

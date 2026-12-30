@@ -70,7 +70,7 @@ export function PersonMessage({ text, images = [], extra }: { text: string; /** 
   const picked = useMemo(() => parsePicked(text), [text]);
   return (
     <div className="develop-msg-wrap person">
-      <div className="msg user develop-person">
+      <div className="msg user develop-person" dir="auto">
         {images.length > 0 && <span className="develop-person-images">{images.map((im, i) => <img key={i} src={imageURL(im)} alt={im.name} />)}</span>}
         {picked ? (
           <>

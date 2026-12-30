@@ -186,7 +186,7 @@ function Tab({ tab, on, onPick, onClose }: { tab: PaneTab; on: boolean; onPick: 
       <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={talk?.title || name} onClick={onPick}>
         {app && <EntryIcon entry={appEntry(app, lang)} />}
         {talk && <AgentMark icon={agentOf(agents, talk)?.avatar} name={talk.agent} size={18} />}
-        <span>{name}</span>
+        <span dir="auto">{name}</span>
       </button>
       <IconButton icon="close" className="sh-tab-x" label={t("shell.pane.closeTab", { name })} onClick={onClose} />
     </span>

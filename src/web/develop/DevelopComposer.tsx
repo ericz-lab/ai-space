@@ -673,6 +673,7 @@ export default function DevelopComposer({
           </div>
         )}
         <textarea
+          dir="auto"
           ref={input}
           rows={plain?.rows ?? 1}
           autoFocus={plain?.autoFocus}

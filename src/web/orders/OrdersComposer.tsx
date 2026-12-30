@@ -384,6 +384,7 @@ export function Composer(p: ComposerProps) {
           </div>
         )}
         <textarea
+          dir="auto"
           ref={(el) => {
             (own as { current: HTMLTextAreaElement | null }).current = el;
             if (p.inputRef) (p.inputRef as { current: HTMLTextAreaElement | null }).current = el;
