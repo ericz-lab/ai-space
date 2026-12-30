@@ -123,7 +123,7 @@ function parseInputs(raw: unknown, ctx: string): ActionInput[] {
       if (typeof d !== "string" && typeof d !== "number") throw new Error(`${where}.default must be a value`);
       const problem = checkDefault(input, d);
       if (problem) throw new Error(`${where}.default: ${problem}`);
-      input.default = d;
+      input.default = type === "choice" ? String(d) : d;
     }
     return input;
   });
