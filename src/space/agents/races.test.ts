@@ -414,6 +414,31 @@ describe("racers that fail, stop and restart", () => {
     again.delegations.stop();
     third.delegations.stop();
   });
+
+  test("stopped by the person while its racers start: the one being started is stopped too, and no other starts", async () => {
+    const d = await director();
+    const real = delegations.begin.bind(delegations);
+    let begun = 0;
+    const gate = Promise.withResolvers<void>();
+    delegations.begin = async (...a) => {
+      if (++begun === 2) await gate.promise;
+      return real(...a);
+    };
+    try {
+      const starting = startRace(d.token, { to: "engineer", models: ["claude/advanced", "codex/advanced"], brief: "wait" });
+      await until(() => begun === 2);
+      const id = rstore.recent().reduce((n, r) => Math.max(n, r.id), 0);
+      expect((await call(null, "POST", `/api/delegations/races/${id}/stop`)).status).toBe(200);
+      gate.resolve();
+      await starting;
+      await until(() => dstore.ofRace(id).every((x) => x.state !== "running" && x.state !== "waiting"));
+      expect(rstore.get(id)).toMatchObject({ state: "stopped", stoppedBy: "person" });
+      expect(dstore.ofRace(id)).toHaveLength(2);
+    } finally {
+      delegations.begin = real;
+      runs.stop(d.runId);
+    }
+  });
 });
 
 describe("the message", () => {
