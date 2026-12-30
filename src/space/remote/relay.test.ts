@@ -1,4 +1,4 @@
-import { afterEach, expect, test as always } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { connect as connectSocket, createServer as createSocketServer } from "node:net";
 import { connect as connectTls } from "node:tls";
@@ -8,17 +8,15 @@ import { parseRelay, spaceLabel } from "./protocol.ts";
 import { Relay, type RelayOptions } from "./relay.ts";
 import { serverName } from "./sni.ts";
 import { Bucket, Meter, splice } from "./splice.ts";
+import { WINDOWS } from "../testing.ts";
 import { testCertificate } from "./testing.ts";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { duplexPair } from "node:stream";
 import { join } from "node:path";
 
-// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
-const test = always.skipIf(process.platform === "win32");
-
 const ZONE = "relay.test";
-const tls = process.platform === "win32" ? { key: "", cert: "" } : await testCertificate([`connect.${ZONE}`]);
+const tls = await testCertificate([`connect.${ZONE}`]);
 const ends: (() => void)[] = [];
 afterEach(() => { for (const end of ends.splice(0).reverse()) end(); });
 
@@ -32,7 +30,7 @@ async function relay(over: Partial<RelayOptions> = {}): Promise<Relay> {
 async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, mute = false) {
   const path = join(await mkdtemp(join(tmpdir(), "e-")), "s");
   const entry = createSocketServer({ allowHalfOpen: !mute }, (c) => { c.on("error", () => c.destroy()); if (mute) c.resume(); else c.pipe(c); });
-  await new Promise<void>((done) => entry.listen(path, done));
+  await new Promise<void>((done, fail) => entry.once("error", (e) => fail(new Error(`no socket file at ${path}: ${e.message}`))).listen(path, done));
   const states: LinkState[] = [];
   const publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
   const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key, publicDer, entry: () => path, onState: (s) => states.push(s), dial: { host: "127.0.0.1", port: r.port(), ca: tls.cert }, retryMs: 20 });
@@ -40,8 +38,9 @@ async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, 
   await until(() => states.at(-1)?.state !== "connecting");
   return { link, states, label: spaceLabel(publicDer), key };
 }
-async function until(ok: () => boolean, ms = 4000): Promise<void> {
-  for (const end = Date.now() + ms; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("did not happen in time");
+// The Windows runner stalls for seconds now and then (.github/workflows/core.yml).
+async function until(ok: () => boolean, ms = WINDOWS ? 15_000 : 4000): Promise<void> {
+  for (const end = Date.now() + ms; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error(`did not happen in time: ${ok}`);
 }
 /** What a visitor's TLS begins with, as a client really sends it. */
 async function hello(name: string): Promise<Buffer> {
@@ -249,5 +248,5 @@ test("a side that ended may still read, until nothing comes any more", async () 
   far.end();
   for (let i = 0; i < 5; i++) { await Bun.sleep(30); near.write("x"); }
   expect([over, got]).toEqual([false, "xxxx".padEnd(got.length, "x")]);
-  await until(() => over, 1000);
+  await until(() => over);
 });

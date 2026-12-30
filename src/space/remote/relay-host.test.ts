@@ -1,13 +1,10 @@
-import { expect, test as always } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { Resolver } from "node:dns/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowedIn, hostRelay } from "./relay-host.ts";
 import { testAuthority } from "./testing.ts";
-
-// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
-const test = always.skipIf(process.platform === "win32");
 
 test("a relay gets its own certificate by its own name server, keeps it, and serves", async () => {
   const dir = await mkdtemp(join(tmpdir(), "h-")), zone = "relay.test";
