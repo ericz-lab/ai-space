@@ -22,7 +22,7 @@ type Code = { id: string; url: string; svg: string; expiresAt: string };
 const STATE: Partial<Record<RemoteState, Key>> = { connecting: "devices.state.connecting", certificate: "devices.state.certificate", ready: "devices.state.ready" };
 const TROUBLE: Record<RemoteTrouble, Key> = {
   offline: "devices.trouble.offline", blocked: "devices.trouble.blocked", "not-allowed": "devices.trouble.notAllowed", barred: "devices.trouble.barred", full: "devices.trouble.full", address: "devices.trouble.address", wait: "devices.trouble.wait", refused: "devices.trouble.refused",
-  "rate-limit": "devices.trouble.rateLimit", authority: "devices.trouble.authority", certificate: "devices.trouble.certificate",
+  "rate-limit": "devices.trouble.rateLimit", "none-left": "devices.trouble.noneLeft", authority: "devices.trouble.authority", certificate: "devices.trouble.certificate",
 };
 /** The command that does the same in a terminal, where this page may not. */
 const COMMAND = "space remote pair";
@@ -42,7 +42,7 @@ export function Standing({ view, busy, onAgain }: { view: View; busy: boolean; o
   // A turn and a day's count are only waited for.
   const askable = relayRefused && trouble !== "wait" && trouble !== "address";
   // The authority's own words tell more than ours; the relay's are in ours already where they are not known.
-  const said = view.state === "certificate" ? view.problem : undefined;
+  const said = view.state === "certificate" && trouble !== "none-left" ? view.problem : undefined;
   const again = trouble === "offline" || trouble === "blocked" ? t("devices.again.soon") : trouble === "wait" && view.refusalAt ? t("devices.again.turn", { when: untilTime(view.refusalAt, lang) }) : relayRefused ? t("devices.again.relay") : view.retryAt ? t("devices.again.at", { when: untilTime(view.retryAt, lang) }) : t("devices.again");
   return <div role="status">
     <p className="setnote err">{t(TROUBLE[trouble], { relay: view.relay, reason: view.refusal ?? "" })}</p>

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { whyApart } from "./apart.ts";
-import { troubleOf } from "./trouble.ts";
+import { NO_CERTIFICATE, troubleOf } from "./trouble.ts";
 
 test("what a relay or an authority said becomes one word; one that is not known stays a refusal", () => {
   const refused = (refusal?: string) => troubleOf({ state: "refused", refusal });
@@ -13,6 +13,7 @@ test("what a relay or an authority said becomes one word; one that is not known 
   expect(certificate("the certificate authority refused (403): not yet")).toBe("certificate");
   expect(certificate("Unable to connect. Is the computer able to access the url?")).toBe("authority");
   expect(certificate("the certificate authority answered 503")).toBe("authority");
+  expect(certificate(NO_CERTIFICATE)).toBe("none-left");
 });
 
 test("a relay that does not answer yet is no trouble, and nothing is when it is ready or off", () => {

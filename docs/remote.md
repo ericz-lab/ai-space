@@ -167,6 +167,7 @@ The page and `space remote` say what is wrong and what to do (`trouble.ts`, one 
 | The relay blocked this Space (`blocked`) | its refusal | ask whoever runs the relay |
 | Any other refusal | a word this version does not know, which is shown | update, then ask whoever runs the relay |
 | Let's Encrypt's limit is reached | its answer | wait: hours, up to a few days |
+| The relay has given out the week's certificates | its answer to the proof | wait: one comes free within days |
 | Let's Encrypt cannot be reached | the request failed | check the network, a firewall or a proxy for `acme-v02.api.letsencrypt.org` |
 | Let's Encrypt refused | its answer, which is shown | read it |
 

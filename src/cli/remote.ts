@@ -26,6 +26,7 @@ const TROUBLE: Record<RemoteTrouble, (v: RemoteView) => string> = {
   full: () => "The relay has no free place right now. There is nothing to repair here.",
   refused: (v) => `The relay ${v.relay} refused this Space (${v.refusal}), a reason this version doesn't know. Run \`space upgrade\`, and if it stays, ask whoever runs the relay.`,
   "rate-limit": (v) => `Let's Encrypt gives out no more certificates for now. There is nothing to repair here; it can take from hours to a few days. The answer was: ${v.problem}`,
+  "none-left": (v) => `The relay ${v.relay} has given out all the certificates it may this week. There is nothing to repair here; one comes free within days.`,
   authority: (v) => `Let's Encrypt can't be reached, so there is no certificate yet. Check whether a firewall or proxy blocks acme-v02.api.letsencrypt.org. The answer was: ${v.problem}`,
   certificate: (v) => `Let's Encrypt gave no certificate. The answer was: ${v.problem}`,
 };

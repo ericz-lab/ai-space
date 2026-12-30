@@ -2,6 +2,7 @@ import { type KeyObject, sign } from "node:crypto";
 import { connect as connectSocket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { CONNECT_LABEL, challengeText, type RelayAddress, readLines, sendLine, SILENT_MS, spaceLabel } from "./protocol.ts";
+import { NO_CERTIFICATE } from "./trouble.ts";
 import { splice } from "./splice.ts";
 
 /**
@@ -112,7 +113,7 @@ export class RelayLink {
       } else if (typeof m.error === "string") { refused = m.error.slice(0, 80); this.o.onState({ state: "refused", reason: refused, ...(typeof m.at === "string" && Number.isFinite(Date.parse(m.at)) ? { at: new Date(m.at).toISOString() } : {}) }); }
       else if (m.ping) sendLine(c, { pong: 1 });
       else if (m.txt === "ok") { for (const done of this.proofWaiters.splice(0)) done(); }
-      else if (m.txt === "wait") { for (const done of this.proofWaiters.splice(0)) done(new Error("the relay has no certificate to give this week; this Space asks again by itself")); }
+      else if (m.txt === "wait") { for (const done of this.proofWaiters.splice(0)) done(new Error(NO_CERTIFICATE)); }
       else if (typeof m.open === "string") this.visitor(m.open);
     });
     c.once("close", () => {
