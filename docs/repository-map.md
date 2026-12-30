@@ -1080,6 +1080,10 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 `SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
 
+### src/space/proxy-env.ts
+
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy).
+
 ### src/space/release-names.ts
 
 Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.

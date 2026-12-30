@@ -5,6 +5,7 @@ import { localMachine, syncGuide } from "./guide.ts";
 import { ENV_FILE, parseEnvText } from "./env-file.ts";
 import { expandHome } from "./host-fs.ts";
 import { DEFAULT_PORT } from "./port.ts";
+import { bypassLoopback, LOOPBACK_ONLY, NO_PROXY_KEYS } from "./proxy-env.ts";
 import { MANIFEST_FILE } from "./manifest/manifest.ts";
 
 /**
@@ -131,10 +132,13 @@ export async function readWorkspaceEnv(ws: Pick<Workspace, "envFile">): Promise<
 export async function loadWorkspaceEnv(ws: Workspace, env: Record<string, string | undefined> = process.env): Promise<number> {
   let loaded = 0;
   for (const [key, value] of Object.entries(await readWorkspaceEnv(ws))) {
-    if (env[key] !== undefined) continue;
+    // The loopback-only list `bypassLoopback` made before this file was read is not the person's.
+    const made = (NO_PROXY_KEYS as readonly string[]).includes(key) && env[key] === LOOPBACK_ONLY;
+    if (env[key] !== undefined && !made) continue;
     env[key] = value;
     loaded++;
   }
+  bypassLoopback(env);
   return loaded;
 }
 
