@@ -267,8 +267,11 @@ The running hub does it in one step, without a restart: it checks the new name (
 | `bus_calls` | calls forwarded to the peer's apps and the ones it made here (`old/<app>`) |
 | `shortcut_patterns`, `shortcut_runs` | rows keyed by the peer |
 | `feedback` | the to-do's peer, the run and fix machines, and the fix machine in the settings |
-| `assistant_choices` | the machine picked for an app's assistant |
+| `dashboards`, `dashboard_rail` | the peer's entries among a dashboard's cards and in the rail (`app:old/<id>`) |
+| `ops_marks`, `ops_relayed` | what is ignored of the peer and its checks, that it may sleep, and the problems of it already passed on |
+| `assistant_choices`, `assistant_models` | the machine picked for an app's assistant, and the model picked on each machine |
 | `team_members` | a team member that is the peer's agent (`old/<app>/<agent>`) |
+| `permission_policies` | what the peer's agent may do (`old/<app>/<agent>`) |
 | `delegations` | the machine a delegate runs on; one that is running is followed there under the new name |
 | `speech_calls` | the machine a speech call ran on |
 | `usage_*` | opens and time of the peer's entries (`old/<id>`) |

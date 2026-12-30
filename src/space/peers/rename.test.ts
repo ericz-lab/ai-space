@@ -8,6 +8,8 @@ import { PermissionStore } from "../permissions/store.ts";
 import { AssistantChoices } from "../assistant/store.ts";
 import { BusStore } from "../bus/store.ts";
 import { ChatStore } from "../chat/store.ts";
+import { DashboardStore } from "../dashboards/store.ts";
+import { OpsStore } from "../ops/store.ts";
 import { FeedbackStore } from "../feedback/store.ts";
 import { ModelStore } from "../model/store.ts";
 import { LayoutStore } from "../panel/layout.ts";
@@ -132,9 +134,23 @@ describe("peer rename: data", () => {
     delegation("");
     new SpeechStore(db).add({ app: "notes", tag: "", capability: "transcribe", provider: "gpu", kind: "voice-studio", machine: "box", status: "ok", startedAt: 0, durationMs: 0 });
 
+    new DashboardStore(db);
+    db.query("INSERT INTO dashboards (id, title, items, created_at, updated_at) VALUES ('d', 'D', ?, 0, 0)").run(JSON.stringify([{ ref: "widget:box/media/clips" }, { ref: "widget:boxer/media/clips" }]));
+    db.query("INSERT INTO dashboard_rail (ref) VALUES ('app:box/media'), ('app:work-box/media'), ('app:notes')").run();
+    db.query("INSERT INTO assistant_models (app, agent, machine, model, updated_at) VALUES ('notes', 'other', 'box', 'codex/basic', 0), ('notes', 'other', 'work-box', 'old', 0)").run();
+    new OpsStore(db);
+    db.query("INSERT INTO ops_marks (check_id, mark, at) VALUES ('peer:box', 'sleeps', 0), ('box/task:1', 'ignored', 0), ('peer:boxer', 'sleeps', 0)").run();
+    db.query("INSERT INTO ops_relayed (peer, problem, title, at) VALUES ('box', 1, 't', 0)").run();
+
     const moved = renamePeerData(db, "box", "work-box");
 
-    expect(moved).toMatchObject({ assistant: 1, team: 1, delegations: 1, speech: 1 });
+    expect(moved).toMatchObject({ dashboards: 2, ops: 3 });
+    expect(JSON.parse(db.query<{ items: string }, []>("SELECT items FROM dashboards WHERE id = 'd'").get()!.items)).toEqual([{ ref: "widget:work-box/media/clips" }, { ref: "widget:boxer/media/clips" }]);
+    expect(db.query("SELECT ref FROM dashboard_rail WHERE ref LIKE 'app:%' ORDER BY ref").all()).toEqual([{ ref: "app:notes" }, { ref: "app:work-box/media" }]);
+    expect(db.query("SELECT machine, model FROM assistant_models WHERE agent = 'other'").all()).toEqual([{ machine: "work-box", model: "codex/basic" }]);
+    expect(db.query("SELECT check_id FROM ops_marks ORDER BY check_id").all()).toEqual([{ check_id: "peer:boxer" }, { check_id: "peer:work-box" }, { check_id: "work-box/task:1" }]);
+    expect(db.query("SELECT peer FROM ops_relayed").all()).toEqual([{ peer: "work-box" }]);
+    expect(moved).toMatchObject({ team: 1, delegations: 1, speech: 1 });
     expect(new AssistantChoices(db).get("notes", "helper")).toMatchObject({ machine: "work-box", model: "codex/basic" });
     expect(db.query("SELECT agent FROM team_members WHERE role = 'engineer'").get()).toEqual({ agent: "work-box/media/helper" });
     expect(new PermissionStore(db).get({ kind: "agent", ref: "work-box/media/helper" })?.policy.apps).toBe("off");

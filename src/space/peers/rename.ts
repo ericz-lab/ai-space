@@ -22,7 +22,9 @@ import type { PeerHub } from "./hub.ts";
  *   bus_calls          calls forwarded to the peer (`old/<app>`) and the ones it made here
  *   shortcut_*         patterns and runs keyed by peer
  *   feedback           where a fix ran, its to-do's peer, and the fix machine in the settings
- *   assistant_choices  the machine picked for an app's assistant
+ *   dashboards, dashboard_rail  the peer's entries among a dashboard's cards and in the rail (`<kind>:old/<id>`)
+ *   ops_*              what is ignored of the peer or its checks, that it may sleep, and its problems passed on
+ *   assistant_choices, assistant_models  the machine picked for an app's assistant, and the model picked on it
  *   team_members       a team member that is the peer's agent (`old/<app>/<agent>`)
  *   permission_policies  what the peer's agent may do (`old/<app>/<agent>`)
  *   delegations        the machine a delegate runs on; one that is running is followed there under the new name
@@ -144,7 +146,30 @@ export function renamePeerData(db: Database, from: string, to: string, also?: ()
       }
     }
 
+    if (has("dashboards")) {
+      for (const d of db.query<{ id: string; items: string }, []>("SELECT id, items FROM dashboards").all()) {
+        let n = 0;
+        const next = JSON.stringify(renameIds(JSON.parse(d.items), from, to, () => n++));
+        if (n) run("UPDATE dashboards SET items = ? WHERE id = ?", next, d.id);
+        add("dashboards", n);
+      }
+    }
+    if (has("dashboard_rail")) {
+      for (const { ref } of db.query<{ ref: string }, []>("SELECT ref FROM dashboard_rail").all()) {
+        const next = renameIds(ref, from, to, () => {}) as string;
+        if (next !== ref) add("dashboards", run("UPDATE OR REPLACE dashboard_rail SET ref = ? WHERE ref = ?", next, ref));
+      }
+    }
+
+    // OR REPLACE: a row left from an earlier peer of the new name gives way.
+    if (has("ops_marks")) {
+      add("ops", run("UPDATE OR REPLACE ops_marks SET check_id = ? WHERE check_id = ?", `peer:${to}`, `peer:${from}`));
+      add("ops", run("UPDATE OR REPLACE ops_marks SET check_id = ? || substr(check_id, ?) WHERE substr(check_id, 1, ?) = ?", `${to}/`, len, prefix.length, prefix));
+    }
+    if (has("ops_relayed")) add("ops", run("UPDATE OR REPLACE ops_relayed SET peer = ? WHERE peer = ?", to, from));
+
     moveValue("assistant", "assistant_choices", "machine");
+    if (has("assistant_models")) add("assistant", run("UPDATE OR REPLACE assistant_models SET machine = ? WHERE machine = ?", to, from));
     movePrefix("team", "team_members", "agent");
     // As above: a policy left from an earlier peer of the new name would hold up the rename.
     if (has("permission_policies")) run("DELETE FROM permission_policies WHERE kind = 'agent' AND substr(ref, 1, ?) = ?", to.length + 1, `${to}/`);
