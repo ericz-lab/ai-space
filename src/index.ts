@@ -1306,6 +1306,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     open: openConversations,
     delegationOf: (run) => delegationStore.ofRun(run),
     onDelegation: (fn) => delegations.onChange(fn),
+    onHeld: (fn) => delegations.onHeld(fn),
     isTalk: (id) => talkStore.origins().has(id),
     setting: () => developStatus.notifySetting(),
     notify: async (n) => void (await notify.sendSpace(n)),
