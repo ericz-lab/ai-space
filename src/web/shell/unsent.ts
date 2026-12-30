@@ -4,6 +4,7 @@ import type { Turn } from "../develop/develop-api.ts";
 import { DRAFT_IMAGE_CHARS } from "../develop/develop-composer-rules.ts";
 import { requestId } from "../request-id.ts";
 import type { Post } from "../send-once.ts";
+import type { Added } from "./talk-state.ts";
 
 /**
  * What a person wrote and the Space does not have yet, kept in this browser (docs/unified-shell.md#a-message-on-a-bad-line):
@@ -16,7 +17,7 @@ import type { Post } from "../send-once.ts";
 
 /** A message as it is kept: the request once there was one, else only what was written. */
 export type UnsentMessage = { turn: Turn; post?: Post; lostImages?: number };
-export type Unsent = { queue: Turn[]; going: UnsentMessage[]; lostImages?: number };
+export type Unsent = { queue: Turn[]; /** Given to a running turn, which may end without reading them. */ added?: Added[] | undefined; going: UnsentMessage[]; lostImages?: number };
 
 const image = object({ name: string, mediaType: string, data: string });
 const turn = object({ message: string, images: array(image), attach: (raw) => parseAttach(raw) });
@@ -24,6 +25,7 @@ const saved = object({
   at: number,
   talks: record(object({
     queue: array(turn),
+    added: optional(array(object({ text: string, run: string, since: optional(number) }))),
     // A request says itself what was written, and pictures are kept once.
     going: array(object({ turn: optional(turn), post: optional(object({ id: string, url: string, body: string })), lostImages: optional(number) })),
     lostImages: optional(number),
@@ -47,6 +49,7 @@ function wordsOnly(talks: Record<string, Unsent>): Record<string, Unsent> {
   };
   return Object.fromEntries(Object.entries(talks).map(([key, u]) => [key, {
     queue: u.queue.map(plain),
+    ...(u.added ? { added: u.added } : {}),
     lostImages: (u.lostImages ?? 0) + count(u.queue),
     going: u.going.map((g) => ({ turn: plain(g.turn), ...(g.post ? { post: g.turn.images.length ? strip(g.post) : g.post } : {}), lostImages: (g.lostImages ?? 0) + g.turn.images.length })),
   }]));

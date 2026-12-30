@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { DevTurn } from "../develop/develop-turns.ts";
 import { restore, rowOf, sendKept, startKey } from "./kept.ts";
-import { deliver, drain, keepIn, knownOf, put, reachOf, releaseQueue, setQueue, startOn } from "./talk-state.ts";
+import { deliver, drain, keepIn, knownOf, put, reachOf, releaseQueue, setAdded, setQueue, startOn, unreadIn } from "./talk-state.ts";
 import { type Locks, type Shelf, type Unsent, UnsentBook } from "./unsent.ts";
 
 // What a person wrote outlives the page, and never goes by itself (docs/unified-shell.md#a-message-on-a-bad-line).
@@ -178,6 +179,31 @@ describe("a page that is gone", () => {
     restore({ "new:r7": { queue: [say("second")], going: [] }, [startKey()]: { queue: [], going: [{ turn: say("first") }] } }, () => {});
     expect(knownOf(startKey()).going.map((g) => [g.turn.message, g.kept?.arrived, g.post])).toEqual([["second", "no", undefined], ["first", "no", undefined]]);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("words added to a running turn", () => {
+  test("they are the conversation's, not the open page's: a reload has them, and sends nothing", async () => {
+    const shelf = storage();
+    keepIn(new UnsentBook(() => shelf, null));
+    setAdded("k7", (now) => [...now, { text: "one more thing", run: "r1", since: 100 }]);
+    expect(knownOf("k7").added).toHaveLength(1);
+    keepIn(null);
+    put("k7", { added: [] });
+    await new UnsentBook(() => shelf, null).takeOver((talks) => restore(talks, () => {}));
+    expect(knownOf("k7")).toMatchObject({ added: [{ text: "one more thing", run: "r1", since: 100 }], going: [], queue: [] });
+    expect(posts()).toEqual([]);
+  });
+
+  test("they go once a turn tells them, also one that is no longer among the last", () => {
+    const turn = (id: number, over: Partial<DevTurn> = {}): DevTurn => ({ id: `turn:${id}`, person: `ask ${id}`, steps: [], end: "done", startedAt: id * 100, endedAt: id * 100 + 50, ...over });
+    const a = { text: "one more thing", run: "r1", since: 200 };
+    const later = [turn(3), turn(4), turn(5), turn(6)];
+    expect(unreadIn([a], [turn(1), turn(2), ...later])).toEqual([a]);
+    expect(unreadIn([a], [turn(1), turn(2, { steps: [{ kind: "steer", id: "s", text: "one more thing " }] }), ...later])).toEqual([]);
+    expect(unreadIn([a], [turn(2), turn(3, { person: "one more thing" }), ...later])).toEqual([]);
+    // The same words in a turn that was over before.
+    expect(unreadIn([a], [turn(1, { person: "one more thing" }), turn(2), ...later])).toEqual([a]);
   });
 });
 

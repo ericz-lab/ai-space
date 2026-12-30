@@ -32,7 +32,7 @@ import TalkHead from "./TalkHead.tsx";
 import { useStepLists } from "./TalkSteps.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, askAside, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setQueue, setSaying, settingsOf, setTold, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Added, type Choice, adopt, askAside, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setAdded, setQueue, setSaying, settingsOf, setTold, started, unreadIn, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -96,9 +96,6 @@ function Group({ view }: { view: ConversationView }) {
   return <div className="tk"><EmptyState title={view.title || t("talk.untitled")} hint={t("talk.group")} action={{ label: t("talk.openOrders"), onClick: () => shell.go({ at: "tool", name: "orders", ...(view.ref !== null ? { ref: String(view.ref) } : {}) }) }} /></div>;
 }
 
-/** Words added to a running turn, until the agent has read them. */
-type Added = { text: string; run: string };
-
 function Conversation({ view, compact, slot }: { view: ConversationView; compact: boolean; slot: HTMLElement | null }) {
   const { t } = useLang();
   const shell = useShell();
@@ -141,7 +138,6 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   }, [seen, view.unread, view.id]);
 
   // Messages: into the running turn where it takes them, else after it; the queue goes when the turn ends.
-  const [added, setAdded] = useState<Added[]>([]);
   const [sent, setSent] = useState(0);
   const [stopping, setStopping] = useState(false);
   useEffect(() => setStopping(false), [runId, running]);
@@ -211,7 +207,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       return (e as Error).message;
     }
     // The turn is over: it is in the queue already, for the next one.
-    if (!refused) setAdded((a) => [...a, { text: turn.message, run: runId }]);
+    if (!refused) setAdded(view.id, (a) => [...a, { text: turn.message, run: runId, since: live?.startedAt }]);
     return null;
   };
   useEffect(() => {
@@ -227,12 +223,17 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       if (now.running && now.runId && knownOf(view.id).queue.length) watchQueue(now.reach, now.settings, now.runId);
     };
   }, [view.id]);
-  const read = new Set([...(talk.history ?? []).slice(-3), ...(live ? [live] : [])].flatMap((x) => [...x.steps.flatMap((s) => (s.kind === "steer" ? [s.text.trim()] : [])), x.person?.trim() ?? ""]));
-  const waiting = added.filter((a) => !read.has(a.text.trim()));
+  const waiting = unreadIn(k.added, [...(talk.history ?? []), ...(live ? [live] : [])]);
   // Read once is read: a transcript may not name what was added to its turn.
   useEffect(() => {
-    if (waiting.length < added.length) setAdded(waiting);
-  }, [waiting.length, added.length]);
+    if (waiting.length < k.added.length) setAdded(view.id, () => waiting);
+  }, [waiting.length, k.added.length]);
+  /** Its turn ended without it: the person has it back, to say again or to change. */
+  const takeAdded = (a: Added) => setAdded(view.id, (all) => all.filter((x) => x !== a));
+  const sayAgain = (a: Added) => {
+    takeAdded(a);
+    void send({ message: a.text, images: [] }).then((e) => e && (setNote(e), setAdded(view.id, (all) => [...all, a])));
+  };
   const stop = () => {
     if (!runId) return;
     setStopping(true);
@@ -324,14 +325,20 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} lists={lists} onListSeen={setListSeen} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
-        {waiting.map((a, i) => (
-          <div key={i} className="tk-waiting">
+        {/* Of a turn that is over, the transcript says whether it was read. */}
+        {waiting.map((a, i) => (running && a.run === runId ? (
+          <div key={i} className="tk-waiting"><PersonMessage text={a.text} extra={<small>{t("talk.added")}</small>} /></div>
+        ) : (talk.history || talk.error) && (
+          <div key={i} className="tk-waiting tk-way">
             <PersonMessage text={a.text} extra={<small>
-              {t(running && a.run === runId ? "talk.added" : "talk.unread")}
-              {!(running && a.run === runId) && <button type="button" className="tk-quiet" onClick={() => (setAdded((all) => all.filter((x) => x !== a)), void send({ message: a.text, images: [] }).then((e) => e && setNote(e)))}>{t("talk.sendAgain")}</button>}
+              <span>{t("talk.unread")}</span>
+              <span className="tk-way-acts">
+                <button type="button" className="tk-quiet" onClick={() => sayAgain(a)}>{t("talk.sendAgain")}</button>
+                <button type="button" className="tk-quiet" onClick={() => (takeAdded(a), putWords(view.id, a.text))}>{t("talk.stopAsking")}</button>
+              </span>
             </small>} />
           </div>
-        ))}
+        )))}
         {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId), refresh())} />)}
         {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
