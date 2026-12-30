@@ -155,3 +155,11 @@ test("a command between three backticks on one line is code, and what follows it
   expect(mdHtml("Run:\n```npm install```\nThen open **the page**.")).toBe("<p>Run:</p><p><code>npm install</code></p><p>Then open <strong>the page</strong>.</p>");
   expect(mdHtml("```sh\nls\n```\nafter")).toBe("<pre>ls</pre><p>after</p>");
 });
+
+test("a code block in a list loses the list's indent, also one that opens on the item's line", () => {
+  expect(mdHtml("1. a\n   ```sh\n   if x\n     y\n   ```\n2. b")).toBe('<ol start="1"><li>a</li></ol><pre>if x\n  y</pre><ol start="2"><li>b</li></ol>');
+  expect(mdHtml("- a\n\t```\n\tx\n y\n\t```")).toBe("<ul><li>a</li></ul><pre>x\ny</pre>");
+  expect(mdHtml("1. ```sh\n   ls\n   ```\n2. b")).toBe('<ol start="1"><li></li></ol><pre>ls</pre><ol start="2"><li>b</li></ol>');
+  // A block within the code, further in, does not end it.
+  expect(mdHtml("```md\n1. a\n    ```\n    x\n    ```\n```\nb")).toBe("<pre>1. a\n    ```\n    x\n    ```</pre><p>b</p>");
+});

@@ -140,6 +140,38 @@ function cells(line: string): string[] {
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 /** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */
 const FENCE = /^(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+const columns = (space: string) => space.replace(/\t/g, "    ").length;
+
+/**
+ * The code block that begins at `lines[at]`, or null: its code without the indent of its fence (a list's), and its last line (`end`).
+ * One that opens on a list item's own line (`1. ```sh`) is moved to the next, so the item is read first and the block after it.
+ */
+export function fencedAt(lines: string[], at: number): { info: string; code: string; end: number; closed: boolean } | null {
+  const line = lines[at]!;
+  const indent = columns(/^\s*/.exec(line)![0]);
+  const fence = FENCE.exec(line.trim());
+  if (!fence) {
+    const item = listItem.exec(line);
+    if (item && FENCE.test(item[3]!.trim())) {
+      const before = line.slice(0, line.length - item[3]!.length);
+      lines.splice(at, 1, before, `${" ".repeat(columns(before))}${item[3]!}`);
+    }
+    return null;
+  }
+  const marker = fence[1]!;
+  const close = new RegExp(`^(\\s*)${marker[0]}{${marker.length},}\\s*$`);
+  const code: string[] = [];
+  let end = at + 1;
+  for (; end < lines.length; end++) {
+    const closing = close.exec(lines[end]!);
+    // One further in belongs to the code: a list with a block of its own, shown as Markdown.
+    if (closing && columns(closing[1]!) <= indent + 3) break;
+    let cut = 0;
+    for (let width = 0; width < indent && /[ \t]/.test(lines[end]![cut] ?? ""); cut++) width += lines[end]![cut] === "\t" ? 4 : 1;
+    code.push(lines[end]!.slice(cut));
+  }
+  return { info: fence[2]!.trim(), code: code.join("\n"), end, closed: end < lines.length };
+}
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
 const HEADING = /^(#{1,6})\s+(.+)$/;
 const isSeparators = (row: string[]) => row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c));
@@ -196,20 +228,15 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     out = "";
   };
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]!;
-    let t = line.trim();
-    const fence = FENCE.exec(t);
+    const fence = fencedAt(lines, i);
     if (fence) {
       closeLists();
-      const code: string[] = [];
-      const marker = fence[1]!;
-      while (++i < lines.length) {
-        if (new RegExp(`^${marker[0]}{${marker.length},}\\s*$`).test(lines[i]!.trim())) break;
-        code.push(lines[i]!);
-      }
-      out += `<pre>${escape(code.join("\n"))}</pre>`;
+      out += `<pre>${escape(fence.code)}</pre>`;
+      i = fence.end;
       continue;
     }
+    let line = lines[i]!;
+    let t = line.trim();
     const separators = cells(lines[i + 1] ?? "");
     if (line.includes("|") && isSeparators(separators)) {
       closeLists();
@@ -239,7 +266,7 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     }
     const item = listItem.exec(line);
     if (item) {
-      const indent = item[1]!.replace(/\t/g, "    ").length;
+      const indent = columns(item[1]!);
       const tag = /^\d/.test(item[2]!) ? "ol" : "ul";
       while (lists.length && lists.at(-1)!.indent > indent) closeList();
       if (lists.length && lists.at(-1)!.indent === indent && lists.at(-1)!.tag !== tag) closeList();
