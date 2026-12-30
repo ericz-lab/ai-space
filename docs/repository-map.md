@@ -1145,7 +1145,7 @@ The web UI, bundled by Bun as the Server starts:
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
-- `chat-keys.ts` (whether a key press sends a message, IME-safe)
+- `ime-keys.ts` (which key presses are an input method's, and whether one sends a message; every Enter and Escape of a text field asks it)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
 - `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page), `connection.ts` (whether what the page wants of its Space comes, which leg is down when not, and when that is worth a word)

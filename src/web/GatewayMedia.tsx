@@ -4,6 +4,7 @@ import Fold from "./Fold.tsx";
 import { Loading } from "./States.tsx";
 import type { T } from "./MachineClis.tsx";
 import { VendorMark } from "./VendorMark.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 /**
  * Settings → Model gateway's speech and picture lines (docs/model-gateway.md#speech-group, #image-group).
@@ -307,7 +308,7 @@ function AddImageModel({ offered, taken, busy, onAdd, t }: { offered: string[]; 
       {offered.map((m) => (
         <button key={m} type="button" className="btn2 sm" disabled={busy} onClick={() => onAdd(m)}>{t("imageg.addOffered", { model: m })}</button>
       ))}
-      <input className="field sm" value={id} placeholder={t("imageg.addPlaceholder")} aria-label={t("imageg.addPlaceholder")} disabled={busy} onChange={(e) => setId(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && typed && !taken.includes(typed)) { onAdd(typed); setId(""); } }} />
+      <input className="field sm" value={id} placeholder={t("imageg.addPlaceholder")} aria-label={t("imageg.addPlaceholder")} disabled={busy} onChange={(e) => setId(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && typed && !taken.includes(typed)) { onAdd(typed); setId(""); } }} />
       <button type="button" className="btn2 sm" disabled={busy || !typed || taken.includes(typed)} onClick={() => { onAdd(typed); setId(""); }}>{t("imageg.add")}</button>
     </div>
   );

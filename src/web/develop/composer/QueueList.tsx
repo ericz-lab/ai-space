@@ -3,6 +3,7 @@ import { Glyph } from "../../Glyph.tsx";
 import type { Turn } from "../develop-api.ts";
 import { commandOf, editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
 import { useLang } from "../../i18n.ts";
+import { imeKey } from "../../ime-keys.ts";
 
 /**
  * The queued messages above the composer (docs/develop.md#composer): each on one line, with Send
@@ -37,7 +38,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
                 onChange={(e) => setEditing({ i, text: e.target.value })}
                 onBlur={save}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
+                  if (imeKey(e)) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     save();

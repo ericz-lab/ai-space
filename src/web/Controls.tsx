@@ -14,6 +14,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { Spinner } from "./States.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 // ------------------------------------------------------------------ confirm on the second click
 
@@ -59,7 +60,7 @@ export function ConfirmButton({ label, ask, onConfirm, className = "btn2 sm", di
       }}
       onKeyDown={(e) => {
         // Escape takes the question back; the window under it does not close.
-        if (e.key === "Escape" && armed && !e.nativeEvent.isComposing) {
+        if (e.key === "Escape" && armed && !imeKey(e)) {
           e.preventDefault();
           e.stopPropagation();
           setArmed(false);
@@ -107,7 +108,7 @@ export function SearchField({ value, onChange, label, placeholder, inputRef, cla
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           onKeyDown?.(e);
-          if (e.defaultPrevented || e.key !== "Escape" || e.nativeEvent.isComposing) return;
+          if (e.defaultPrevented || e.key !== "Escape" || imeKey(e)) return;
           if (searchEscape(value) === "clear") {
             e.preventDefault();
             onChange("");

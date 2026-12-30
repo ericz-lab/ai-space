@@ -1,6 +1,7 @@
 // The comment layer of the viewer: comment mode, pins beside elements, the card (a thread or a new
 // comment), the dock and the list. It is the same for every page kind: it knows the shown version
 // only through the kind's Surface (web/kinds/types.ts), by part (a design's boards; "" for a page).
+import { submitsChat } from "../ime-keys.ts";
 import { isKey, type Key } from "./i18n.ts";
 import type { Surface, SurfaceEvents, Tracked } from "./kinds/types.ts";
 import { siteApi } from "./sites.ts";
@@ -494,7 +495,7 @@ export function renderPop() {
       paintPopSend();
     });
     ta.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      if (submitsChat(e)) {
         e.preventDefault();
         void sendPop();
       }

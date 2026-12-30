@@ -35,6 +35,7 @@ import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, mesh
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./widgets/WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
+import { imeKey } from "./ime-keys.ts";
 import { type Align, type LayoutWrite, applyWrite } from "./widgets/widget-layout.ts";
 import { stored } from "./storage.ts";
 import { useLauncherBadges } from "./launcher-badges.ts";
@@ -688,6 +689,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         if (!k.floating) k.focusOmnibox();
         return;
       }
+      if (imeKey(e)) return;
       // Escape in the library's empty search field leaves the library too.
       const emptySearch = e.target instanceof HTMLInputElement && !!e.target.closest(".lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.

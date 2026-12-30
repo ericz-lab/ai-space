@@ -15,6 +15,7 @@ import { dateTime, relTime } from "../format.ts";
 import { chatHref } from "../panel-link.ts";
 import { requestId } from "../request-id.ts";
 import { IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { type LiveRun, agentPath, postAnswer } from "../run-follow.ts";
 
 /**
@@ -209,7 +210,7 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
     }
   };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (imeKey(e)) return;
     if (listOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -378,7 +379,7 @@ export function GroupRail({ group, team, act, err, onHide, renameAt }: { group: 
             {renaming === null ? (
               <button type="button" className="btn2 sm" onClick={() => setRenaming(group.title)}>{t("orders.rename")}</button>
             ) : (
-              <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+              <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (imeKey(e)) return; if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
             )}
             <button type="button" className="btn2 sm" onClick={() => patch({ archived: !group.archived })}>{t(group.archived ? "orders.unarchive" : "orders.archive")}</button>
           </div>
@@ -427,7 +428,7 @@ export function NewGroupCentre({ head, team, onCreated, initialPicked = [] }: { 
           <div className="orders-settings orders-newgroup">
             <label>
               <span>{t("orders.group.name")}</span>
-              <input className="field sm" value={title} placeholder={t("orders.group.nameHint")} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void create()} />
+              <input className="field sm" value={title} placeholder={t("orders.group.nameHint")} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !imeKey(e) && void create()} />
             </label>
             <div className="orders-newgroup-members" role="group" aria-label={t("orders.group.members")}>
               <span>{t("orders.group.members")}</span>

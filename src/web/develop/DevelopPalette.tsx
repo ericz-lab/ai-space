@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { StatusGlyph } from "../OrdersBits.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { type ProjectView, type SearchHit, type SessionView, searchSessions } from "./develop-api.ts";
 import { type PaletteRow, STATE_GLYPH, STATE_KEYS, paletteRows, whereOf } from "./develop-rules.ts";
 
@@ -79,7 +80,7 @@ export default function DevelopPalette({ sessions, projects, start, onOpen, onNe
             spellCheck={false}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (imeKey(e)) return;
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
                 if (rows.length) setActive((at + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);

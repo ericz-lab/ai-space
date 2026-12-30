@@ -9,6 +9,7 @@ import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { useAppearance } from "../theme.ts";
 import { IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 
 export type AppBar = { items: BarItem[]; send: (m: ShellMessage) => void };
 
@@ -151,7 +152,7 @@ function Field({ item, send }: { item: BarItem; send: AppBar["send"] }) {
           say(e.currentTarget.value);
         }}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          if (e.key !== "Enter" || imeKey(e)) return;
           entered.current = performance.now();
           send({ type: "enter", id: item.id });
         }} />

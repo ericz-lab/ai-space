@@ -9,6 +9,7 @@ import { TierPickers, type T } from "./MachineClis.tsx";
 import { Loading } from "./States.tsx";
 import type { Lang } from "./messages.ts";
 import { VendorMark } from "./VendorMark.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 /**
  * Settings → Model gateway (docs/model-gateway.md#settings): the vendors whose models apps call by
@@ -328,7 +329,7 @@ function KeyForm({ busy, onSave, t }: { busy: boolean; onSave: (key: string) => 
     <div className="gw-form">
       <label className="gw-field">
         <span>{t("gateway.newKey")}</span>
-        <input className="field sm" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && key.trim()) { e.preventDefault(); onSave(key.trim()); } }} />
+        <input className="field sm" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && !busy && key.trim()) { e.preventDefault(); onSave(key.trim()); } }} />
       </label>
       <div className="setbtns"><span className="setbtns-gap" /><button className="btn2" disabled={busy || !key.trim()} onClick={() => onSave(key.trim())}>{t("gateway.save")}</button></div>
     </div>
@@ -410,7 +411,7 @@ export function ModelChooser({ selected, onChange, fetchList, asks, kinds, onKin
         </div>
       )}
       <div className="gw-typed">
-        <input className="field sm" placeholder={t("gateway.typeModels")} aria-label={t("gateway.typeModels")} value={typed} spellCheck={false} autoCapitalize="off" onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTyped()} disabled={busy} />
+        <input className="field sm" placeholder={t("gateway.typeModels")} aria-label={t("gateway.typeModels")} value={typed} spellCheck={false} autoCapitalize="off" onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !imeKey(e) && addTyped()} disabled={busy} />
         <button className="btn2" disabled={busy || !typed.trim()} onClick={addTyped}>{t("gateway.addModel")}</button>
       </div>
     </div>
@@ -517,7 +518,7 @@ function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { pr
       {custom && bases}
       <label className="gw-field">
         <span>{t("gateway.key")}</span>
-        <input className="field sm" type="password" autoFocus={!custom} autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && ready) { e.preventDefault(); add(); } }} />
+        <input className="field sm" type="password" autoFocus={!custom} autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && !busy && ready) { e.preventDefault(); add(); } }} />
       </label>
       {custom && (
         <label className="gw-field">

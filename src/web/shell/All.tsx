@@ -6,6 +6,7 @@ import { SearchField } from "../Controls.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { EmptyState } from "../States.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
 import { type Entry, type EntryKind, EntryIcon } from "./entries.tsx";
 import { plainClick } from "./Rail.tsx";
@@ -52,7 +53,7 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
       <header className="sh-head">
         <h1 className="sr-only">{t("shell.all")}</h1>
         <SearchField className="sh-all-search" value={q} onChange={setQ} label={t("shell.all.search")} autoFocus={matchMediaFine()} onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing && q.trim() && first) onOpen(first);
+          if (e.key === "Enter" && !imeKey(e) && q.trim() && first) onOpen(first);
         }} />
       </header>
       <div className="sh-all-body">

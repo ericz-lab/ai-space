@@ -8,6 +8,7 @@ import { BUILTIN_PAGES, BUILTINS, WIDGET_SIZES, type EntryKind, type Screen, ent
 import { Icon, Tile, Widget } from "./Tiles.tsx";
 import { SearchField, Toast } from "./Controls.tsx";
 import { EmptyState } from "./States.tsx";
+import { imeKey } from "./ime-keys.ts";
 import { stored } from "./storage.ts";
 import { useAccentParam } from "./theme.ts";
 
@@ -189,7 +190,7 @@ export default function Library({
   };
   // Enter in the search acts on the only match left: opens it, or in add mode adds it.
   const onSearchKey = (ev: React.KeyboardEvent) => {
-    if (ev.key !== "Enter" || ev.nativeEvent.isComposing || ev.keyCode === 229 || shown.length !== 1) return;
+    if (ev.key !== "Enter" || imeKey(ev) || shown.length !== 1) return;
     const only = shown[0] as Entry;
     if (addMode) {
       if (!targetScreen?.items.includes(only.key)) add(only);

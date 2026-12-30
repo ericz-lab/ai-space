@@ -6,6 +6,7 @@ import { type Key, useLang } from "../i18n.ts";
 import { Avatar } from "../OrdersBits.tsx";
 import { ConfirmButton } from "../Controls.tsx";
 import { EmptyState, Loading } from "../States.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
 import { type Member, machineOf, nameIn } from "../orders-rules.ts";
 import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
@@ -125,7 +126,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
           <div className="orders-sched-say">
             <div className="composer orders-composer orders-composer-line">
               <Glyph name="calendar" size={15} />
-              <input value={words} placeholder={t("orders.sched.say")} aria-label={t("orders.sched.sayLabel")} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void propose(); } }} />
+              <input value={words} placeholder={t("orders.sched.say")} aria-label={t("orders.sched.sayLabel")} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e)) { e.preventDefault(); void propose(); } }} />
               <button type="button" className="chat-send" title={t("orders.sched.read")} aria-label={t("orders.sched.read")} disabled={!words.trim() || busy} onClick={() => void propose()}>
                 <Glyph name="send" size={16} weight={1.6} />
               </button>

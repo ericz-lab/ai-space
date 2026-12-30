@@ -21,9 +21,11 @@ import { BUILTIN, DEFAULT_PET } from "../Pet.tsx";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection, inDesktopClient } from "../SettingsNav.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { hostItem } from "../settings-host.ts";
 import { stored } from "../storage.ts";
 import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
+import { acceptsEscape } from "../window-rules.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import ClientPlace from "./ClientPlace.tsx";
@@ -402,7 +404,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    if (imeKey(e) || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
     const k = e.key.toLowerCase();
     if (k !== "k" && k !== "b") return;
     // A shell and a remote screen take their own keys.
@@ -568,7 +570,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
           </div>
           {phone && drawer && (
             <div className="sh-drawer" onClick={(e) => e.target === e.currentTarget && setDrawer(false)} onKeyDown={(e) => {
-              if (e.key !== "Escape" || e.defaultPrevented) return;
+              if (!acceptsEscape(e)) return;
               e.preventDefault();
               setDrawer(false);
             }}>

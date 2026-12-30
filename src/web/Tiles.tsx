@@ -9,6 +9,7 @@ import { onTabKeys } from "./Controls.tsx";
 import { loadView, postWidget, saveView } from "./widgets/widget-interact.ts";
 import { blockChanges } from "./widgets/widget-rules.ts";
 import { Spinner } from "./States.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
 
@@ -424,7 +425,7 @@ export function Widget({
               role="group"
               aria-label={asking.text}
               onKeyDown={(e) => {
-                if (e.key === "Escape") {
+                if (e.key === "Escape" && !imeKey(e)) {
                   e.stopPropagation();
                   answer(false);
                 }

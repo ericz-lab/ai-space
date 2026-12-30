@@ -4,6 +4,7 @@ import { Glyph } from "../Glyph.tsx";
 import { FullMark, isEnded } from "../ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
+import { imeKey } from "../ime-keys.ts";
 import { TeamContext } from "../OrdersBits.tsx";
 import { ConfirmButton } from "../Controls.tsx";
 import { Loading } from "../States.tsx";
@@ -430,7 +431,7 @@ export default function Orders({ open, onClose, focus, onKeep }: { open: boolean
   // The window's keys. None fires while an IME composes, or (the bare ones) while typing in a field.
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (e.isComposing || e.keyCode === 229 || keyIsElsewhere(page, win.current, e.target)) return;
+    if (imeKey(e) || keyIsElsewhere(page, win.current, e.target)) return;
     const stopIt = () => {
       e.preventDefault();
       e.stopPropagation();
@@ -747,7 +748,7 @@ function MemberRow({ member: m, team, put }: { member: Member; team: TeamView; p
   return (
     <div className={`orders-member${m.enabled ? "" : " off"}${m.permission === "full" ? " full" : ""}`}>
       <div className="orders-member-head">
-        <input className="field sm orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <input className="field sm orders-member-title" value={title} aria-label={t("orders.team.title")} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && !imeKey(e) && (e.target as HTMLInputElement).blur()} />
         <span className="task-badge" title={m.agent}>{m.role}</span>
         {m.builtin && <span className="task-badge">{t("orders.team.builtin")}</span>}
         {m.permission === "full" && <FullMark />}

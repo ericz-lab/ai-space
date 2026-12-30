@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLang } from "../i18n.ts";
 import { Loading } from "../States.tsx";
 import { Dialog } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { type DirListing, type ProjectView, addProject, listDirs, makeProject } from "./develop-api.ts";
 import { crumbs } from "./develop-rules.ts";
 
@@ -41,7 +42,7 @@ function Folders({ f, label }: { f: ReturnType<typeof useFolders>; label: string
       <div className="field">
         <label htmlFor="develop-path">{label}</label>
         <input id="develop-path" value={f.typed} spellCheck={false} onChange={(e) => f.setTyped(e.target.value)} onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          if (e.key === "Enter" && !imeKey(e)) {
             e.preventDefault();
             go(f.typed.trim());
           }
@@ -128,7 +129,7 @@ export function NewProject({ machine = null, start, onMade, onCancel }: { machin
       <div className="field">
         <label htmlFor="develop-project-name">{t("develop.projectName")}</label>
         <input id="develop-project-name" value={name} maxLength={80} spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          if (e.key !== "Enter" || imeKey(e)) return;
           e.preventDefault();
           void make();
         }} />

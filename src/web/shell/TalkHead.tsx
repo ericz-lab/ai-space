@@ -7,6 +7,7 @@ import { copyText } from "../clipboard.ts";
 import { JobsBadge } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { localized, useLang } from "../i18n.ts";
+import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
 import { routeHash } from "./route.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -62,7 +63,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
   const from = `${who} · ${view.machine ?? t("talk.thisMachine")}`;
   const field = name !== null && (
     <input className="tk-rename" aria-label={t("talk.name")} value={name} maxLength={200} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={save} onKeyDown={(e) => {
-      if (e.nativeEvent.isComposing) return;
+      if (imeKey(e)) return;
       if (e.key === "Enter") save();
       if (e.key === "Escape") (e.stopPropagation(), setName(null));
     }} />

@@ -6,6 +6,7 @@ import { Avatar, StatusGlyph, TeamContext } from "../OrdersBits.tsx";
 import { SearchField, Segmented } from "../Controls.tsx";
 import { usePage } from "../page-context.ts";
 import { EmptyState, Loading, Notice } from "../States.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type GroupView, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, groupLine, groupMemberName, isUnread, leadOf, nameIn, runningDelegations, searchGroups, searchTopics, topicGroups, topicLine } from "../orders-rules.ts";
 
 /**
@@ -139,7 +140,7 @@ export default function OrdersList({ topics, groups = [], err, selection, onSele
         <Glyph name="plus" size={14} weight={1.6} />
         <span>{t("orders.newOrder")}</span>
       </button>
-      <SearchField className="orders-search" inputRef={searchRef} value={query} label={t("orders.search")} onChange={onQuery} onKeyDown={(e) => e.key === "Escape" && query && e.stopPropagation()} />
+      <SearchField className="orders-search" inputRef={searchRef} value={query} label={t("orders.search")} onChange={onQuery} onKeyDown={(e) => e.key === "Escape" && !imeKey(e) && query && e.stopPropagation()} />
       <div className="orders-side-list">
         {err && <Notice tone="danger" action={onRetry && { label: t("common.retry"), onClick: onRetry }}>{t("common.loadFailed", { error: err })}</Notice>}
         {topics === null && !err && <Loading small />}

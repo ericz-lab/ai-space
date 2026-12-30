@@ -25,6 +25,7 @@ import { reasonKey, savedModel } from "../model-choices.tsx";
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./panels/picks.ts";
 import { pickLabel, withPicks } from "../../space/develop/preview-rules.ts";
 import { withLogs } from "../../space/develop/preview-native.ts";
+import { imeKey } from "../ime-keys.ts";
 
 /**
  * The Develop page's message box (docs/develop.md#composer): words, pasted or attached pictures,
@@ -545,7 +546,7 @@ export default function DevelopComposer({
 
   const history = promptHistory(prompts, sent);
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (imeKey(e)) return;
     // The box waits for the last words: Escape keeps them here, and nothing else changes them.
     if (waits && (e.key === "Escape" || e.key === "Enter" || e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
