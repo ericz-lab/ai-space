@@ -126,7 +126,7 @@ Without the file, the space has the one Claude Code runtime the `SPACE_MODEL_*` 
 
 ## Naming a runtime
 
-- A model request's `model` may carry the runtime as a prefix: `api/claude-haiku-4-5`, `claude/sonnet`. A bare name (`haiku`) goes to the default runtime. The ledger stores the bare model and the runtime name in separate columns.
+- A model request's `model` may carry the runtime as a prefix: `api/claude-haiku-5-5`, `claude/sonnet`. A bare name (`haiku`) goes to the default runtime. The ledger stores the bare model and the runtime name in separate columns.
 - An agent in `space.yaml` (`agents[].runtime`) and an agent task (`run.agent.runtime`) name a runtime: `run.agent.runtime` defaults to `claude` when omitted, while an omitted `agents[].runtime` follows the app/space model selection order ([Agent runtime and model selection](#agent-runtime-and-model-selection)). The manifest accepts any well-formed name; whether the space has it is checked when the agent is used, so a manifest written for one machine parses on another.
 
 `GET /api/model/status` lists the configured runtimes with their kind, backend and capabilities. The boot log line names them: `runtimes claude (claude-code, ssh:box)*, api (anthropic-api, api) (file)`, the asterisk marking the default and the parenthesis whether the file or the environment described them.
