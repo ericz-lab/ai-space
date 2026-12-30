@@ -66,7 +66,6 @@
     <string name="packages_via_mesh_direct">over the mesh, direct</string>
     <string name="packages_via_mesh_relay">over the mesh, relayed</string>
     <string name="packages_via_fallback">on the fallback, %1$s</string>
-    <string name="packages_direction">Connection type</string>
     <string name="packages_connect_hub">Connect to a Hub</string>
     <string name="packages_accept_peer">Accept a peer</string>
     <string name="packages_remote_id">Remote Space ID</string>

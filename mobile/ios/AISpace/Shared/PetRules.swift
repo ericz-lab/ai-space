@@ -85,13 +85,6 @@ struct PetSprite {
         moodOnce: ["done": "jump"])
 }
 
-/// Where the pet walks: along the bottom of the main window, or along the bottom of the screen
-/// over every app (a desktop client's choice; the iPhone has the window only).
-enum PetPlace: String, CaseIterable, Identifiable {
-    case window, desktop
-    var id: String { rawValue }
-}
-
 /// How big the pet is drawn.
 enum PetSize: String, CaseIterable, Identifiable {
     case small, medium, large

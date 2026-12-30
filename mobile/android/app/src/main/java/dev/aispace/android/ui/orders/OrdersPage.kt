@@ -413,6 +413,3 @@ internal fun ListNote(text: String, color: androidx.compose.ui.graphics.Color = 
     Text(text, fontSize = 13.sp, color = color, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp))
 }
 
-/** A small space between rows. */
-@Composable
-internal fun Gap(h: Int = 8) = Spacer(Modifier.height(h.dp).width(1.dp))

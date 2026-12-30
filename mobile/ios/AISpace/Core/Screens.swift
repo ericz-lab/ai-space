@@ -34,7 +34,6 @@ enum Screens {
     /// The built-ins the phone has a native page for, and so draws as tiles; in the panel's order.
     /// A built-in whose page comes later is added here and in `AppModel.openBuiltin`.
     static let drawnBuiltins = ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"]
-    static let settingsKey = "builtin:settings"
 
     static func builtinKey(_ id: String) -> String { "builtin:\(id)" }
 

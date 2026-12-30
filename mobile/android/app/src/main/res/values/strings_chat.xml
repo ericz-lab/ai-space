@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The agent chat's model and permission, background work and delegations; the web panel's words (src/web/messages.ts chat.*). -->
 <resources>
-    <string name="chat_model">Model</string>
     <string name="chat_model_default">default model</string>
     <string name="chat_model_haiku">haiku · fast</string>
     <string name="chat_model_sonnet">sonnet</string>

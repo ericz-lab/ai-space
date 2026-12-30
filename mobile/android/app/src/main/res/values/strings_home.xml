@@ -49,7 +49,6 @@
     <string name="home_widget_embed">Drawn by the app. Open it to see.</string>
     <string name="home_widget_last_known">Last known; its machine is offline.</string>
     <string name="home_widget_nothing">Nothing to show.</string>
-    <string name="home_widget_updated">Updated %1$s</string>
     <string name="home_no_data">No data</string>
     <string name="home_no_history">No history yet</string>
     <string name="library_filter">Show</string>

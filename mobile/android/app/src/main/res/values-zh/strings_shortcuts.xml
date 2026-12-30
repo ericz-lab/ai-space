@@ -39,7 +39,6 @@
     <string name="sc_period_next_week">下周</string>
     <string name="sc_period_this_month">本月</string>
     <string name="sc_period_last_7_days">最近 7 天</string>
-    <string name="sc_attempts">尝试 %1$d 次</string>
     <string name="omni_guessing">正在用模型识别…</string>
     <string name="omni_guess_action">模型识别 · 填好表单</string>
     <string name="omni_guess_agent">模型识别 · 交给智能体</string>
