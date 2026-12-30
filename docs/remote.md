@@ -50,7 +50,7 @@ Removing a device ends its credential, its app sessions and every connection thr
 - **Claims are dropped.** Headers by which a proxy, an app or another Space says who is asking are removed before a route sees them.
 - **Only its own pages.** Every Space on a relay is the same site to a browser, so `SameSite` does not keep them apart. The entry checks `Origin` and `Sec-Fetch-*` itself and refuses what another page sent, reads included.
 - **Closed whatever the device:** the remote desktop, the machine links (`/api/peer`, `/api/connections`), service tokens, the model gateway, sign-in routes, and changing remote access itself.
-- **To be read, not changed:** the machines this Space is joined to, the models' providers and keys, whose packages are trusted.
+- **To be read, not changed:** the machines this Space is joined to, the models' providers and keys, whose packages are trusted. A device also makes no task and installs no package file: a task can be a command, which is a terminal by another name. Tasks that are there can be run, changed and stopped.
 - **The terminal** is closed until the person turns it on in Settings.
 
 A paired device otherwise acts as the owner. It can talk to the agents, and an agent can run commands within its permission mode, so a phone is let in with the same care as a second keyboard.
@@ -106,4 +106,5 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 - Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
 - The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.
 - `--open` lets one address fill the relay's places for Spaces. A relay for everybody needs a limit there first.
+- Somebody with several addresses can fill the places of one Space at the relay and keep its phones out while they go on. The Space at home and the others are not touched.
 - One relay, one machine: while it is down, nobody gets in from outside. The Space at home is not affected.
