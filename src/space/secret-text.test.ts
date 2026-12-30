@@ -18,6 +18,7 @@ test("a value behind a secret's name is found and hidden, however the name is wr
     [`dbPassword: ${V}, botToken = ${V}`, "dbPassword: [redacted], botToken = [redacted]"],
     [`x-api-key: ${V}`, "x-api-key: [redacted]"],
     [`token := "${V}"`, "token := [redacted]"],
+    [`token=${V}\ntoken=${V}`, "token=[redacted]\ntoken=[redacted]"],
     [`/cb?token=${V}&secret=${V}`, "/cb?token=[redacted]&secret=[redacted]"],
     [`Authorization: Token ${V}`, "Authorization: Token [redacted]"],
     [`{"authorization":"Basic ${V}"}`, '{"authorization":"Basic [redacted]"}'],
