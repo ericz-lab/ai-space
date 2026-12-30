@@ -59,7 +59,7 @@ For the Space's manager only, and read-only over remote access, as for [hooks](h
 | Command | Does | Route |
 |---|---|---|
 | `space messenger ls` | connection, people, ignored messages | `GET /api/messengers` |
-| `space messenger connect feishu` | asks for the app's id and secret and connects | `PUT /api/messengers/feishu` |
+| `space messenger connect feishu` | asks for the app's id and secret and connects | `POST /api/messengers/feishu` |
 | `space messenger disconnect feishu` | ends the connection and removes both | `DELETE /api/messengers/feishu` |
 | `space messenger bind NAME [--id ID] [--agent A]` | a code to send to the bot, or binds an id | `POST /api/messengers/feishu/people` |
 | `space messenger set NAME [--agent A] [--approve on\|off]` | changes a person | `PATCH /api/messengers/feishu/people/:name` |

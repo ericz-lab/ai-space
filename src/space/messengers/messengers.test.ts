@@ -402,8 +402,8 @@ test("an answer loses the app's secret, and a long one its end", async () => {
 test("the page's routes: for the manager, without the secret, and only what can be", async () => {
   const s = await space({ connected: false });
   expect(await s.view()).toMatchObject({ connection: { state: "off" }, appId: null, fixed: false });
-  for (const body of [{}, { appId: "x", appSecret: SECRET }, { appId: APP, appSecret: "a b" }, { appId: APP, appSecret: "x\nSPACE_API_TOKEN=y" }]) expect((await s.call("PUT", "/api/messengers/feishu", body)).status).toBe(400);
-  const put = await s.call("PUT", "/api/messengers/feishu", { appId: APP, appSecret: SECRET });
+  for (const body of [{}, { appId: "x", appSecret: SECRET }, { appId: APP, appSecret: "a b" }, { appId: APP, appSecret: "x\nSPACE_API_TOKEN=y" }]) expect((await s.call("POST", "/api/messengers/feishu", body)).status).toBe(400);
+  const put = await s.call("POST", "/api/messengers/feishu", { appId: APP, appSecret: SECRET });
   expect([put.status, put.text.includes(SECRET)]).toEqual([200, false]);
   expect(await s.connected()).toBe(true);
   expect(await Bun.file(s.envFile).text()).toContain(`SPACE_FEISHU_APP_SECRET=${SECRET}`);
@@ -415,16 +415,16 @@ test("the page's routes: for the manager, without the secret, and only what can 
   expect((await s.call("PATCH", `${people}/Bo`, { approve: true })).status).toBe(404);
   expect((await s.call("PATCH", `${people}/Ann`, { agent: DEVELOPER_AGENT })).status).toBe(400);
   // Another app knows its people by other ids.
-  await s.call("PUT", "/api/messengers/feishu", { appId: "cli_ffffffffffffffff", appSecret: SECRET });
+  await s.call("POST", "/api/messengers/feishu", { appId: "cli_ffffffffffffffff", appSecret: SECRET });
   expect((await s.view()).people).toEqual([]);
   await s.call("DELETE", "/api/messengers/feishu");
   expect(await s.view()).toMatchObject({ connection: { state: "off" }, appId: null });
   expect(await Bun.file(s.envFile).text()).toBe("SPACE_NAME=x\n");
   // Set by the service manager: not this page's to change.
   Object.assign(s.env, { SPACE_FEISHU_APP_ID: APP, SPACE_FEISHU_APP_SECRET: SECRET });
-  expect([(await s.view()).fixed, (await s.call("DELETE", "/api/messengers/feishu")).status, (await s.call("PUT", "/api/messengers/feishu", { appId: APP, appSecret: SECRET })).status]).toEqual([true, 409, 409]);
+  expect([(await s.view()).fixed, (await s.call("DELETE", "/api/messengers/feishu")).status, (await s.call("POST", "/api/messengers/feishu", { appId: APP, appSecret: SECRET })).status]).toEqual([true, 409, 409]);
   s.refuse(true);
-  for (const [m, p] of [["GET", "/api/messengers"], ["PUT", "/api/messengers/feishu"], ["DELETE", "/api/messengers/feishu"], ["POST", people], ["PATCH", `${people}/Ann`], ["DELETE", `${people}/Ann`]]) expect((await s.call(m!, p!, m === "GET" || m === "DELETE" ? undefined : {})).status).toBe(403);
+  for (const [m, p] of [["GET", "/api/messengers"], ["POST", "/api/messengers/feishu"], ["DELETE", "/api/messengers/feishu"], ["POST", people], ["PATCH", `${people}/Ann`], ["DELETE", `${people}/Ann`]]) expect((await s.call(m!, p!, m === "GET" || m === "DELETE" ? undefined : {})).status).toBe(403);
 });
 
 /** A turn the owner starts in the panel; its run's id. */

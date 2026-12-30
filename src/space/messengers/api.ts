@@ -11,7 +11,7 @@ import type { MessengersView } from "./types.ts";
  * (remote/entry.ts).
  *
  *   GET    /api/messengers                      connection, people, ignored messages; the agents a person may have
- *   PUT    /api/messengers/feishu {appId, appSecret}
+ *   POST   /api/messengers/feishu {appId, appSecret}
  *   DELETE /api/messengers/feishu
  *   POST   /api/messengers/feishu/people {name, agent?, approve?, id?}   a code for them to send, or with `id` bound at once
  *   PATCH  /api/messengers/feishu/people/:name {agent?, approve?}
@@ -34,7 +34,7 @@ export function createMessengerRoutes(o: { feishu: MessengerService; settings: F
   return {
     "/api/messengers": { GET: managed(async (req) => json({ ok: true, ...(await view(req)) })) },
     "/api/messengers/feishu": {
-      PUT: managed(async (req) => {
+      POST: managed(async (req) => {
         const b = await fields(req);
         await o.settings.connect(b.appId, b.appSecret);
         return json({ ok: true, ...(await view(req)) });

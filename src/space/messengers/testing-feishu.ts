@@ -9,7 +9,7 @@ import { CONTROL, DATA, type Frame, decodeFrame, encodeFrame, headerOf } from ".
 export type Sent = { user: string; type: string; text: string; uuid: string; token: string };
 type Socket = Bun.ServerWebSocket<{ n: number }>;
 
-export function fakeFeishu(o: { appId: string; appSecret: string }) {
+export function fakeFeishu(o: { appId: string; appSecret: string; port?: number }) {
   const sockets = new Set<Socket>();
   const acks: { id: string; code: unknown; headers: Frame["headers"] }[] = [];
   const sent: Sent[] = [];
@@ -25,7 +25,7 @@ export function fakeFeishu(o: { appId: string; appSecret: string }) {
   };
   let seq = 0;
   const server: Bun.Server<{ n: number }> = Bun.serve<{ n: number }>({
-    port: 0, hostname: "127.0.0.1",
+    port: o.port ?? 0, hostname: "127.0.0.1",
     routes: {
       "/callback/ws/endpoint": {
         POST: async (req: Request) => {
