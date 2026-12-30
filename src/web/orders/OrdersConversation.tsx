@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject }
 import { parseResultHeader, type DelegationView } from "../../space/agents/delegation-view.ts";
 import { stripStatus } from "../../space/orders/status.ts";
 import { mdHtml } from "../chat-markdown.ts";
+import { LongWords } from "../LongWords.tsx";
 import { historySteps, stepGroups } from "../../space/agents/steps.ts";
 import { NoticeStep, ToolGroup, WorkStep } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";
@@ -86,7 +87,7 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
 const PersonBubble = ({ text, note, added, from, fate }: { text: string; note?: string; added?: boolean; from?: string; fate?: ReactNode }) => (
   <div dir="auto" className={`orders-msg person${from ? " from" : note ? (added ? " added" : " waiting") : ""}`}>
     {from && <small>{from}</small>}
-    {text}
+    <LongWords text={text} />
     {note && <small>{note}{fate}</small>}
   </div>
 );
