@@ -1735,12 +1735,18 @@ export function computerTool(
               }
               if (!part && !(k === 0 && tl.clear)) continue;
               const t = await typeLine(ctx.host, app.pid, { ...tl, text: part, ...(k === 0 && tl.clear ? { clear: true as const } : {}) } as Extract<Line, { op: "type" }>, road, win?.w.id);
-              if (t === undefined) break;
+              if (t === undefined) {
+                // No field the ladder can read here (a Tab went to one): what is left goes as events, and nothing is said to be read back.
+                if (k > 0) l = { op: "type", line: tl.line, text: parts.slice(k).join("") };
+                typed = undefined;
+                done = false;
+                break;
+              }
               if ("error" in t) {
                 ctx.show({ phase: "failed", kind: "type", label: label(tl) });
                 return { ok: false, error: `line ${tl.line}: ${t.error}`, line: tl.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
               }
-              typed = parts.length > 1 && typed && k > 0 ? { ...t, wanted: t.wanted, got: t.got } : t;
+              typed = t;
               ctx.typed?.({
                 how: t.how,
                 match: t.match,
