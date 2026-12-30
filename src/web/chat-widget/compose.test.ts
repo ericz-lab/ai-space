@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Drafts, giveBack, isSendKey, type DraftStorage } from "./compose.ts";
+import { Drafts, giveBack, type DraftStorage } from "./compose.ts";
 
 function memory(): DraftStorage & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -50,20 +50,5 @@ describe("giveBack", () => {
   test("a retry took nothing from the box, so a retry that never starts leaves the box exactly as it is", () => {
     expect(giveBack("", "important new draft")).toBe("important new draft");
     expect(giveBack("", "")).toBe("");
-  });
-});
-
-describe("isSendKey", () => {
-  const key = (over: Partial<Parameters<typeof isSendKey>[0]>) => ({ key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, ...over });
-
-  test("Enter sends; Shift+Enter and other keys do not", () => {
-    expect(isSendKey(key({}))).toBe(true);
-    expect(isSendKey(key({ shiftKey: true }))).toBe(false);
-    expect(isSendKey(key({ key: "a", keyCode: 65 }))).toBe(false);
-  });
-
-  test("Enter that confirms an input method's candidate does not send, in Chrome (isComposing) or Safari (key code 229)", () => {
-    expect(isSendKey(key({ isComposing: true }))).toBe(false);
-    expect(isSendKey(key({ keyCode: 229 }))).toBe(false);
   });
 });

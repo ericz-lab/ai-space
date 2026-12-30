@@ -262,7 +262,7 @@ export function Window(p: WindowProps) {
         style={shown ? undefined : { display: "none" }}
         onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
           // A dialog drawn over the page bubbles through React only: its Escape is its own.
-          if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && p.onEscape?.()) e.preventDefault();
+          if (acceptsEscape(e) && e.currentTarget.contains(e.target as Node) && p.onEscape?.()) e.preventDefault();
         }}
       >
         {p.head === "none" ? null : (

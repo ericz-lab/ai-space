@@ -89,6 +89,8 @@ One HTML document of at most 1 MiB per version; the last twenty versions stay. O
 
 The theme's colours are there as custom properties: `--text`, `--muted`, `--accent`, `--on-accent`, `--link`, `--success`, `--warning`, `--danger`, `--hairline`, `--solid`, `--code-bg`. A change of theme or language draws the frame again. The body has the card's padding and a transparent ground; the document's own styles win.
 
+⌘K and ⌘B (Ctrl on Windows and Linux) pressed in a component are the shell's search and rail, unless the component calls `preventDefault()` on them. No other key leaves the frame, and the shell takes the two only while the person is in it.
+
 The page takes a message only from the component's own window and only in the shapes of `src/space/components/bridge.ts`.
 
 ## A card in a conversation

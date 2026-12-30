@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
+import { imeKey } from "./ime-keys.ts";
 import { type Glyphish, type LeadView, type Member, delegateLabel, monogram, nameIn } from "./orders-rules.ts";
 
 /**
@@ -105,7 +106,7 @@ export function PillMenu({ name, icon, value, items, onPick, foot = [], open: he
     onPick(key);
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return;
+    if (imeKey(e)) return;
     if (e.key === "Escape" && open) {
       e.preventDefault();
       e.stopPropagation();

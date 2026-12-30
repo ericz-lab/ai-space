@@ -1,3 +1,5 @@
+import { letterOf } from "../letter-key.ts";
+import { passShellKeys } from "../shell-keys.ts";
 import type { FrameLook } from "./bridge.ts";
 
 /**
@@ -18,10 +20,13 @@ const attribute = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&qu
 /** JSON inside a `<script>`: no `</script>` and no comment can end it early. */
 const inScript = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
 
+/** Tells the page above of the shell's shortcuts, pressed here. */
+const KEYS = `(${passShellKeys.toString()})((key)=>(window.parent.parent.postMessage({space:1,type:"key",key},"*"),true),${letterOf.toString()})`;
+
 /** `state` is JSON text. The component's own document follows the bridge, so its styles win over the base ones. */
 export function frameDocument(c: { html: string; state: string; rev: number }, look: FrameLook): string {
   const vars = Object.entries(look.vars).map(([k, v]) => `${k}:${v}`).join(";");
-  const inner = `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:${look.scheme};${vars}}html{background:transparent}body{margin:0;padding:0 14px 14px;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}</style><script>(${bridge.toString()})(${inScript(JSON.parse(c.state))},${c.rev},${inScript(look)})</script>\n${c.html}`;
+  const inner = `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:${look.scheme};${vars}}html{background:transparent}body{margin:0;padding:0 14px 14px;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}</style><script>(${bridge.toString()})(${inScript(JSON.parse(c.state))},${c.rev},${inScript(look)});${KEYS}</script>\n${c.html}`;
   return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts allow-forms" srcdoc="${attribute(inner)}"></iframe>`;
 }
 

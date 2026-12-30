@@ -1,7 +1,7 @@
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
 import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
-import { submitsChat } from "./chat-keys.ts";
+import { submitsChat } from "./ime-keys.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
@@ -220,7 +220,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   }, [convs]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const composingRef = useRef(false);
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input || !open) return;
@@ -1133,10 +1132,8 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               const files = Array.from(e.clipboardData.items).filter((item) => item.type.startsWith("image/")).flatMap((item) => { const file = item.getAsFile(); return file ? [file] : []; });
               if (files.length) { e.preventDefault(); void addImages(files); }
             }}
-            onCompositionStart={() => { composingRef.current = true; }}
-            onCompositionEnd={() => { composingRef.current = false; }}
             onKeyDown={(e) => {
-              if (submitsChat(e.key, e.shiftKey, composingRef.current || e.nativeEvent.isComposing, e.nativeEvent.keyCode)) {
+              if (submitsChat(e)) {
                 e.preventDefault();
                 submit();
               }

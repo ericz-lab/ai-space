@@ -4,6 +4,7 @@ import type { DiffFile } from "../space/worktrees/diff.ts";
 import { ConfirmButton } from "./Controls.tsx";
 import { type Selection, STATUS_LETTER, placeComments, rangeOf, selected, splitRows } from "./changes-rules.ts";
 import type { useLang } from "./i18n.ts";
+import { imeKey } from "./ime-keys.ts";
 
 /**
  * The parts of a Changes view that a worktree's Changes (OrdersChanges.tsx) and the Develop page's
@@ -150,6 +151,7 @@ export function Composer({ t, idPrefix, file, sel, text, busy, onText, onAdd, on
         placeholder={t("changes.placeholder")}
         onChange={(e) => onText(e.target.value)}
         onKeyDown={(e) => {
+          if (imeKey(e)) return;
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             onAdd();

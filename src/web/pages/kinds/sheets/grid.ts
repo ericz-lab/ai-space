@@ -10,6 +10,7 @@ import { showTab } from "../../shared/strip.ts";
 import { type Box, boxName, colName } from "../../../../space/pages/kinds/sheets/a1.ts";
 import type { Workbook } from "../../../../space/pages/kinds/sheets/format.ts";
 import { displayValue, general } from "../../../../space/pages/kinds/sheets/numfmt.ts";
+import { imeKey } from "../../../ime-keys.ts";
 import { type CellLook, SheetModel } from "./model.ts";
 import "./sheets.css";
 
@@ -927,7 +928,7 @@ export class Grid {
     else menu.append(foot);
     draw();
     menu.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !imeKey(e)) {
         e.stopPropagation();
         this.closeMenu();
         this.scroller.focus({ preventScroll: true });

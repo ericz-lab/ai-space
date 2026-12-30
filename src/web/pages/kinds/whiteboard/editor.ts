@@ -12,6 +12,7 @@ import {
 import { parseBoard, type ShapeKind } from "../../../../space/pages/kinds/whiteboard/format.ts";
 import { type Box, boundsOf, LINE, NOTE, type PConnector, type PImage, type PItem, place, type Placed, type Pt, rewrap } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { turn } from "../../../../space/pages/kinds/whiteboard/outline.ts";
+import { imeKey } from "../../../ime-keys.ts";
 import { pressesControl } from "../../shared/keys.ts";
 import { type Grab, node } from "../../shared/panzoom.ts";
 import type { MountContext } from "../types.ts";
@@ -731,7 +732,7 @@ export class Editor {
     ta.addEventListener("keydown", (e) => {
       e.stopPropagation();
       const line = it.type === "frame" || it.type === "connector";
-      if (e.key === "Escape" || (e.key === "Enter" && !e.isComposing && (line || e.metaKey || e.ctrlKey))) {
+      if (!imeKey(e) && (e.key === "Escape" || (e.key === "Enter" && (line || e.metaKey || e.ctrlKey)))) {
         e.preventDefault();
         this.finish();
       }
@@ -1045,7 +1046,7 @@ export class Editor {
   };
 
   private onKey = (e: KeyboardEvent) => {
-    if (!this.active || typing(e.target) || e.isComposing || pressesControl(e)) return;
+    if (!this.active || typing(e.target) || imeKey(e) || pressesControl(e)) return;
     const cmd = e.metaKey || e.ctrlKey;
     const { shiftKey: shift, altKey: alt, code } = e;
     const letter = /^Key([A-Z])$/.exec(code)?.[1] ?? "";

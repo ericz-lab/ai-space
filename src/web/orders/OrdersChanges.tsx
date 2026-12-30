@@ -8,6 +8,7 @@ import { IconButton } from "../Window.tsx";
 import { getJson, sendJson } from "../api.ts";
 import { type Selection, STATUS_LETTER, fileAnchor, rangeOf, splitPath, tap } from "../changes-rules.ts";
 import { useLang } from "../i18n.ts";
+import { imeKey } from "../ime-keys.ts";
 
 /**
  * A worktree's Changes (docs/worktrees.md#in-the-panel-1), a sheet over the Orders window opened
@@ -44,7 +45,7 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
   selRef.current = sel;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || imeKey(e)) return;
       e.stopPropagation();
       e.preventDefault();
       if (selRef.current) setSel(null);

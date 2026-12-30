@@ -17,13 +17,17 @@ import { SHELL_PATH } from "../front.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Lang, localized, useLang } from "../i18n.ts";
 import { useLauncherBadges } from "../launcher-badges.ts";
+import type { ShellKey } from "../../space/shell-keys.ts";
 import { BUILTIN, DEFAULT_PET } from "../Pet.tsx";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection, inDesktopClient } from "../SettingsNav.tsx";
+import { imeKey } from "../ime-keys.ts";
+import { letterKey } from "../letter-key.ts";
 import { hostItem } from "../settings-host.ts";
 import { stored } from "../storage.ts";
 import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
+import { acceptsEscape } from "../window-rules.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import ClientPlace from "./ClientPlace.tsx";
@@ -400,21 +404,26 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- keys
 
+  /** What a shortcut of the shell's does, pressed here or in a page of a frame; false: a dialog has the keys. */
+  const pressKey = (k: ShellKey): boolean => {
+    if (!searching && document.querySelector(".overlay:not(.off)")) return false;
+    if (k === "k") setSearching((s) => (s ? null : "all"));
+    else if (searching) return true;
+    else if (phone) setDrawer(!drawer);
+    else setNarrow(!narrow);
+    return true;
+  };
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-    const k = e.key.toLowerCase();
+    if (imeKey(e) || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+    const k = letterKey(e);
     if (k !== "k" && k !== "b") return;
     // A shell and a remote screen take their own keys.
     const at = e.target instanceof Element ? e.target : null;
     if (at?.closest(".desk.in-session") || (e.ctrlKey && at?.closest(".xterm"))) return;
-    if (!searching && document.querySelector(".overlay:not(.off)")) return;
+    if (!pressKey(k)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (k === "k") setSearching((s) => (s ? null : "all"));
-    else if (searching) return;
-    else if (phone) setDrawer(!drawer);
-    else setNarrow(!narrow);
   };
   useEffect(() => {
     // On the window, so it comes before the old windows' own (Orders and Develop listen on the document).
@@ -464,7 +473,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go({ at: "talk", id: to });
     putWords(to, text);
   };
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, appUrl };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
   const waits = somethingWaits(conversations);
   const given = useClientWindow();
   // The drawer's page keeps the client's bar: its head has no room for both.
@@ -568,7 +577,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
           </div>
           {phone && drawer && (
             <div className="sh-drawer" onClick={(e) => e.target === e.currentTarget && setDrawer(false)} onKeyDown={(e) => {
-              if (e.key !== "Escape" || e.defaultPrevented) return;
+              if (!acceptsEscape(e)) return;
               e.preventDefault();
               setDrawer(false);
             }}>

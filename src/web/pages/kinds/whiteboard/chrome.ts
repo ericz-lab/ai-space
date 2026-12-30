@@ -6,6 +6,7 @@
 import { INKS, type ShapeKind, SHAPES } from "../../../../space/pages/kinds/whiteboard/format.ts";
 import { boundsOf } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { marks, outline } from "../../../../space/pages/kinds/whiteboard/outline.ts";
+import { imeKey } from "../../../ime-keys.ts";
 import { node, svgIcon } from "../../shared/panzoom.ts";
 import type { Action, Editor, Tool } from "./editor.ts";
 import type { SaveState } from "./saver.ts";
@@ -92,8 +93,9 @@ export class Chrome {
     this.name.addEventListener("change", () => e.rename(this.name.value));
     this.name.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
+      if (imeKey(ev)) return;
       if (ev.key === "Escape") this.name.value = e.title;
-      if ((ev.key === "Enter" && !ev.isComposing) || ev.key === "Escape") this.name.blur();
+      if (ev.key === "Enter" || ev.key === "Escape") this.name.blur();
     });
     this.undo = this.button(ICONS.undo, `${t("undo")} ${key("⌘Z")}`, () => e.act("undo"));
     this.redo = this.button(ICONS.redo, `${t("redo")} ${key("⇧⌘Z")}`, () => e.act("redo"));

@@ -57,3 +57,11 @@ test("what a tap on a turn shows was not quite hidden: iOS would take the tap fo
   expect(finger).toContain(".develop-actions { opacity: 0.01; }");
   expect(finger).not.toMatch(/opacity: 0;/);
 });
+
+test("the pane comes over a phone's page as the drawer does, and stands still for a person who wants less motion", async () => {
+  const all = await rules();
+  const motion = (selector: string) => all.find((r) => r.selector === selector)?.body.match(/animation: ([^;]+);/)?.[1];
+  expect(motion(".phone .sh-drawer")).toBe("fadeIn var(--dur-1) ease");
+  expect(motion(".phone .sh-pane")).toBe(motion(".phone .sh-drawer"));
+  expect(motion(".phone :is(.sh-pane, .sh-drawer)")).toBe("none");
+});

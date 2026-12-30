@@ -11,6 +11,7 @@ import { ConfirmButton } from "../Controls.tsx";
 import { Loading } from "../States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "../orders-rules.ts";
 import { dateTime, relTime } from "../format.ts";
+import { imeKey } from "../ime-keys.ts";
 import { chatHref } from "../panel-link.ts";
 import { type LiveRun, agentPath, useLiveRun } from "../run-follow.ts";
 import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
@@ -174,7 +175,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, pickedR
                 {t("orders.rename")}
               </button>
             ) : (
-              <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
+              <input className="field sm orders-rename" autoFocus value={renaming} aria-label={t("orders.rename")} onChange={(e) => setRenaming(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (imeKey(e)) return; if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setRenaming(null); } }} />
             )}
             {topic.sessionId && (
               <button type="button" className="btn2 sm" title={t("orders.forkHint")} onClick={() => act(sendJson<{ topic: { id: number } }>("POST", `/api/orders/topics/${topic.id}/fork`).then((r) => onForked?.(r.topic.id)))}>

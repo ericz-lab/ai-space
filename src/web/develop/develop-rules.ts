@@ -1,4 +1,6 @@
 import { gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
+import { imeKey } from "../ime-keys.ts";
+import { letterKey } from "../letter-key.ts";
 import type { Glyphish } from "../orders-rules.ts";
 import type { Permission, ProjectView, SessionState, SessionView } from "./develop-api.ts";
 
@@ -174,20 +176,21 @@ export type DevelopKey =
 type KeyLike = Pick<KeyboardEvent, "key" | "code" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "isComposing">;
 
 /**
- * Which page key an event is, or null. Alt with a letter, a digit or an arrow (by `code`, so a
- * layout's Alt characters do not matter), ⌘/Ctrl K, and `?` outside a field. None while an IME
+ * Which page key an event is, or null. Alt with a letter (letter-key.ts), or with a digit or
+ * an arrow (by `code`: a layout's Alt characters do not matter), ⌘/Ctrl K, and `?` outside a field. None while an IME
  * composes. Browsers keep ⌘/Ctrl N, T, W, L and the digits for themselves; Alt is left alone by
  * Chrome, Safari and Firefox on a Mac and by Chrome on Windows and Linux.
  */
 export function developKey(e: KeyLike, typing: boolean): DevelopKey | null {
-  if (e.isComposing) return null;
-  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") return { kind: "search" };
+  if (imeKey(e)) return null;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && letterKey(e) === "k") return { kind: "search" };
   if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-    if (e.code === "KeyN") return { kind: "new" };
-    if (e.code === "KeyA") return { kind: "needs" };
+    const letter = letterKey(e);
+    if (letter === "n") return { kind: "new" };
+    if (letter === "a") return { kind: "needs" };
     if (e.code === "ArrowUp" || e.code === "ArrowDown") return { kind: "move", by: e.code === "ArrowDown" ? 1 : -1 };
-    if (e.code === "KeyB") return { kind: "side" };
-    if (e.code === "KeyP") return { kind: "panels" };
+    if (letter === "b") return { kind: "side" };
+    if (letter === "p") return { kind: "panels" };
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (digit) return { kind: "jump", index: Number(digit[1]) - 1 };
     return null;

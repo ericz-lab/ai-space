@@ -3,12 +3,14 @@
  * app, the shell's, in the shell's look. What the page says comes from another origin: it is drawn as
  * text and masks, and a press is sent back to the page.
  */
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { type BarItem, PRESS_MS, type MicLending, type BarOption, type PageMessage, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { useAppearance } from "../theme.ts";
 import { IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
+import { ShellContext } from "./context.ts";
 
 export type AppBar = { items: BarItem[]; send: (m: ShellMessage) => void };
 
@@ -19,6 +21,7 @@ type Mic = { lending: MicLending; hear: (m: Extract<PageMessage, { type: "mic" |
 export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolean, mic?: RefObject<Mic | null>): AppBar {
   const { lang } = useLang();
   const { scheme } = useAppearance();
+  const shell = useContext(ShellContext);
   const [items, setItems] = useState<BarItem[]>([]);
   const page = useRef<{ window: MessageEventSource; origin: string } | null>(null);
   const pressedAt = useRef(Number.NEGATIVE_INFINITY);
@@ -36,6 +39,8 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
     if (!m) return;
     if (m.type === "items") return setItems(m.items);
     if (m.type === "mic" || m.type === "refused") return void (page.current?.origin === e.origin && mic?.current?.hear(m, e.origin));
+    // Only from the page the person is in: one that is kept behind presses nothing.
+    if (m.type === "key") return void (page.current?.origin === e.origin && document.activeElement === frame.current && shell?.pressKey?.(m.key));
     // Only for a control the person pressed in this bar just now.
     const pressed = page.current?.origin === e.origin && performance.now() - pressedAt.current < PRESS_MS;
     if (m.type === "focus") {
@@ -151,7 +156,7 @@ function Field({ item, send }: { item: BarItem; send: AppBar["send"] }) {
           say(e.currentTarget.value);
         }}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          if (e.key !== "Enter" || imeKey(e)) return;
           entered.current = performance.now();
           send({ type: "enter", id: item.id });
         }} />

@@ -5,7 +5,7 @@ import type { Dock } from "../dock/core.ts";
 import { readChatImages, imageURL } from "../chat-images.ts";
 import { ChatCards } from "../ChatCards.tsx";
 import { RunSteps } from "../ChatWork.tsx";
-import { submitsChat } from "../chat-keys.ts";
+import { imeKey, submitsChat } from "../ime-keys.ts";
 import { relTime } from "../format.ts";
 import { LangContext, translate, type Key as PanelKey } from "../i18n.ts";
 import { routeAt } from "../run-follow.ts";
@@ -148,7 +148,6 @@ export function Assistant(props: {
   useEffect(() => { setInputRaw(readDraft(dk)); }, [dk]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const composing = useRef(false);
   const [images, setImages] = useState<Img[]>([]);
   const [imageError, setImageError] = useState("");
   const [sending, setSending] = useState(false);
@@ -306,7 +305,7 @@ export function Assistant(props: {
   useEffect(() => { if (stick) bodyRef.current?.scrollTo(0, 1e9); }, [cs.msgs, stick]);
   useEffect(() => { if (open) requestAnimationFrame(() => inputRef.current?.focus()); }, [open]);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+    if (e.key !== "Escape" || imeKey(e)) return;
     if (menu) { e.stopPropagation(); setMenu(false); return; }
     if (history) { e.stopPropagation(); setHistory(null); return; }
     if (mode === "drawer") { e.stopPropagation(); props.onClose(); }
@@ -452,10 +451,8 @@ export function Assistant(props: {
                 const files = Array.from(e.clipboardData.items).filter((it) => it.type.startsWith("image/")).flatMap((it) => { const f = it.getAsFile(); return f ? [f] : []; });
                 if (files.length) { e.preventDefault(); void addImages(files); }
               }}
-              onCompositionStart={() => { composing.current = true; }}
-              onCompositionEnd={() => { composing.current = false; }}
               onKeyDown={(e) => {
-                if (submitsChat(e.key, e.shiftKey, composing.current || e.nativeEvent.isComposing, e.nativeEvent.keyCode)) { e.preventDefault(); void submit(); }
+                if (submitsChat(e)) { e.preventDefault(); void submit(); }
               }}
             />
             <div className="controls">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep } from "../space/agents/steps.ts";
 import { LOCALE, useLang } from "./i18n.ts";
 import { Glyph } from "./Glyph.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 /**
  * One tool call as a quiet single line: glyph, title, the call's first line. A running call
@@ -61,7 +62,7 @@ export function JobsBadge({ jobs }: { jobs: ChatJob[] }) {
     if (!open) return;
     const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      if (e.key !== "Escape" || e.defaultPrevented || imeKey(e)) return;
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);

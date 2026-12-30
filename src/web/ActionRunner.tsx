@@ -5,6 +5,7 @@ import { PERIODS } from "../space/shortcuts/types.ts";
 import { getJson, sendJson } from "./api.ts";
 import { useCopied } from "./clipboard.ts";
 import { type Key, LOCALE, type Lang, useLang } from "./i18n.ts";
+import { imeKey } from "./ime-keys.ts";
 import { type Action, type ActionInput, type RunResult, type RunView, actionText, browserZone } from "./shortcuts.ts";
 import { requestId } from "./request-id.ts";
 
@@ -114,7 +115,7 @@ export default function ActionRunner({ action, args, autoRun, submitSignal, onOp
         <form
           className="sc-form"
           // Enter that ends an IME composition picks the candidate; it does not submit.
-          onKeyDown={(e) => e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229) && e.preventDefault()}
+          onKeyDown={(e) => e.key === "Enter" && imeKey(e) && e.preventDefault()}
           onSubmit={(e) => {
             e.preventDefault();
             go();

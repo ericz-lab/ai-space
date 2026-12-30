@@ -57,12 +57,3 @@ export function giveBack(taken: string, now: string): string {
   if (!taken) return now;
   return now.trim() ? `${taken}\n${now}` : taken;
 }
-
-/**
- * Whether a key press in the box sends the message: Enter alone. Enter that
- * confirms an input method's candidate does not: browsers mark it with
- * `isComposing`, and Safari, which ends the composition first, with key code 229.
- */
-export function isSendKey(e: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number }): boolean {
-  return e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
-}

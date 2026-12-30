@@ -10,6 +10,7 @@ import { markWords, searchWords } from "../chat-search.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { Window } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, talkEntry } from "./entries.tsx";
 import { StateMark } from "./Rail.tsx";
@@ -101,7 +102,7 @@ export default function Search({ entries, pins, badges = {}, beside, onPick, onC
             setAt(0);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (imeKey(e)) return;
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               if (rows.length) setAt((front + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);

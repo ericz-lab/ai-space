@@ -10,6 +10,7 @@ import { IN_PHONE_APP } from "../front.ts";
 import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
 import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
@@ -443,7 +444,7 @@ function RenameBox({ title, onDone }: { title: string; onDone: (title: string | 
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => finish(value.trim())}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (imeKey(e)) return;
         if (e.key === "Enter") finish(value.trim());
         else if (e.key === "Escape") {
           e.stopPropagation();

@@ -1,5 +1,6 @@
 import type { DockAction } from "../dock/core.ts";
 import { spaceDock } from "../dock/dock.ts";
+import { imeKey } from "../ime-keys.ts";
 import { base64Of, describe, pageTheme, type Picked } from "./capture.ts";
 import { startFramed } from "./frame.ts";
 import { type Key, type Lang, pageLang, tr } from "./i18n.ts";
@@ -482,18 +483,18 @@ function mount(cfg: Config, errors: string[]): void {
     }
   };
   textarea.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void submit(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !imeKey(e)) { e.preventDefault(); void submit(); }
   });
 
   // ---- keys: Alt+Shift+F anywhere (by the physical key, so a Mac's Option layer does not matter); Esc closes.
   window.addEventListener("keydown", (e) => {
-    if (e.code === "KeyF" && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+    if (e.code === "KeyF" && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !imeKey(e)) {
       e.preventDefault();
       e.stopPropagation();
       toggle();
       return;
     }
-    if (e.key === "Escape" && (open || picker.active) && !e.isComposing) {
+    if (e.key === "Escape" && (open || picker.active) && !imeKey(e)) {
       e.preventDefault();
       if (picker.active) picker.stop();
       else dock.close("fix");

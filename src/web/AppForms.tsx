@@ -3,6 +3,7 @@ import { peerApi, sendJson, type AppInfo } from "./api.ts";
 import { localized, useLang } from "./i18n.ts";
 import { Segmented } from "./Controls.tsx";
 import { Dialog } from "./Window.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 // The panel's two dialogs in edit mode: add an app (make a new one inside the Space, or from a link;
 // the app catalog is the App Store, which the dialog opens), and confirm an uninstall.
@@ -110,7 +111,7 @@ export function AddForm({ onClose, onSaved, onCreated, onOpenStore }: { onClose:
           <>
             <div className="field">
               <label>{t("add.link")}</label>
-              <input value={link} onChange={(e) => setLink(e.target.value)} disabled={busy} placeholder={t("add.placeholder")} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && !busy && save()} />
+              <input value={link} onChange={(e) => setLink(e.target.value)} disabled={busy} placeholder={t("add.placeholder")} onKeyDown={(e) => e.key === "Enter" && !imeKey(e) && !busy && save()} />
             </div>
             <div className="form-hint">{t("add.hint")}</div>
           </>

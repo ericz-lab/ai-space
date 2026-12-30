@@ -1765,9 +1765,11 @@ letters where the two share an action):
 | ? | the keys sheet (outside a text field) |
 
 Orca's own (⌘N, ⌘T, ⌘W, ⌘L, ⌘1–9) are the browser's in a web page, so the page keeps off ⌘ except
-for ⌘K, which the panel already gives to search. Alt is read by its physical key (`code`), so a
-layout's Option characters do not matter; on a Mac, Option with a letter types a character, which
-the page takes instead while a key of its own is pressed. None fires while an IME composes.
+for ⌘K, which the panel already gives to search. A letter is the one printed on the
+key (`src/web/letter-key.ts`), so on AZERTY Alt A is the key that says A, and where the layout prints no
+Latin letter (Russian) it is the key at that place of a US keyboard. On a Mac, Option with a letter types a character,
+which the page takes instead while a key of its own is pressed; Chrome says what the layout prints there, and
+in Safari and Firefox the place decides. Digits and arrows go by their place. None fires while an IME composes.
 
 ## Integration pass
 
