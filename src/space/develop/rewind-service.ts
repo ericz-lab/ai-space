@@ -5,7 +5,7 @@ import { decode, lenient, nullable, number, object, string } from "../decode.ts"
 import { kindTraits } from "../runtimes/kinds.ts";
 import { isArchivedRollout } from "../runtimes/codex-rollouts.ts";
 import { personWords } from "../runtimes/tool-text.ts";
-import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
+import { abandonedLines, claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
 import { topOf } from "./snapshots.ts";
@@ -281,15 +281,21 @@ export class RewindService {
     }
     const f = Bun.file(path);
     if (!(await f.exists())) return null;
-    const out: Line[] = [];
+    const events: unknown[] = [];
     for (const raw of (await f.text()).split("\n")) {
       if (!raw.trim()) continue;
       try {
-        const l = lineRec(JSON.parse(raw));
-        if (l) out.push(l);
+        events.push(JSON.parse(raw));
       } catch {
         // a torn last line while the CLI writes
       }
+    }
+    // As the page reads them (transcript.ts `pageLines`): a branch left in the CLI is nothing to resume at.
+    const abandoned = abandonedLines(events);
+    const out: Line[] = [];
+    for (const ev of events) {
+      const l = abandoned.has(ev) ? null : lineRec(ev);
+      if (l) out.push(l);
     }
     return this.cut(s, out);
   }
