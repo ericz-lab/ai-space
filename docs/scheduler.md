@@ -206,7 +206,7 @@ GET    /api/tasks                 effective view of every task, with state
 POST   /api/tasks                 { app, name, schedule?, triggers?, target, description?, timeoutMs?, enabled? }
 GET    /api/tasks/:id
 PATCH  /api/tasks/:id             { enabled?, schedule?, model? }   null clears a manifest override
-DELETE /api/tasks/:id             API tasks and orphaned manifest tasks only
+DELETE /api/tasks/:id             API tasks and orphaned manifest tasks only; a run in flight is stopped
 POST   /api/tasks/:id/run         force a run now (202, or 409 when already running)
 GET    /api/tasks/:id/runs?limit  history, newest first, each with trigger and eventIds
 POST   /api/events                publish { name, data? }; app token, or operator token plus app (202)

@@ -599,6 +599,7 @@ export class Scheduler {
     return task;
   }
 
+  /** Delete a task with its history; a run in flight is stopped, as nothing would tell of it any more. */
   removeTask(id: string): boolean {
     const task = this.store.getTask(id);
     if (!task) return false;
@@ -606,6 +607,11 @@ export class Scheduler {
       throw new Error("manifest tasks are removed by deleting them from space.yaml and re-syncing");
     }
     const removed = this.store.deleteTask(id);
+    const run = this.inflight.get(id);
+    if (run) {
+      run.controller.abort();
+      this.log(`task ${task.app}/${task.name}: deleted, its run is stopped`);
+    }
     this.armTimer();
     return removed;
   }

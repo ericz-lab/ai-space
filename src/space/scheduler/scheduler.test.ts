@@ -333,6 +333,19 @@ describe("tick and run", () => {
     expect(h.s.removeTask(m.id)).toBe(true);
   });
 
+  test("deleting a task stops its run and frees the slot", async () => {
+    let stopped = 0;
+    const h = harness({ maxConcurrency: 1, runner: (_task, ctx) => new Promise((resolve) => ctx.signal.addEventListener("abort", () => { stopped++; resolve({ status: "error", error: "timed out" }); })) });
+    const task = h.s.addTask({ app: "demo", name: "long", schedule: every(60_000), target: cmd("true") });
+    h.s.runNow(task.id);
+    await Bun.sleep(0);
+    expect(h.s.removeTask(task.id)).toBe(true);
+    await h.s.idle();
+    expect(stopped).toBe(1);
+    expect(h.s.running()).toEqual([]);
+    expect(h.store.listRuns(task.id)).toEqual([]);
+  });
+
   test("runner exceptions become error runs", async () => {
     const h = harness({
       runner: async () => {
