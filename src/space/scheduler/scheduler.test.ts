@@ -247,6 +247,83 @@ describe("tick and run", () => {
     expect(h.s.removeTask(task.id)).toBe(true);
   });
 
+  test("a failed one-shot is tried again after the backoff, five times in all; a success or a run by hand ends it", async () => {
+    let fail = true;
+    const h = harness({ runner: async () => (fail ? { status: "error", error: "refused" } : { status: "ok" }) });
+    const add = (name: string) => h.s.addTask({ app: "demo", name, schedule: { kind: "at", at: new Date(h.at() + 1000).toISOString() }, target: cmd("true") }).id;
+    const state = (id: string) => h.store.getTask(id)!.state;
+    const step = async (ms: number) => { h.advance(ms); await h.s.tick(); await h.s.idle(); };
+
+    const lost = add("lost");
+    await step(1000);
+    for (const wait of [30_000, 60_000, 5 * 60_000, 15 * 60_000]) {
+      expect(state(lost).nextRunAt).toBe(h.at() + wait);
+      await step(wait);
+    }
+    expect(state(lost)).toMatchObject({ consecutiveErrors: 5, lastStatus: "error" });
+    expect(state(lost).nextRunAt).toBeUndefined();
+    // Given up: a run by hand is one run.
+    h.s.runNow(lost);
+    await h.s.idle();
+    expect(state(lost).nextRunAt).toBeUndefined();
+
+    const late = add("late");
+    const byHand = add("by-hand");
+    await step(1000);
+    fail = false;
+    h.s.runNow(byHand);
+    await h.s.idle();
+    expect(state(byHand).nextRunAt).toBeUndefined();
+    await step(30_000);
+    expect(state(late)).toMatchObject({ consecutiveErrors: 0, lastStatus: "ok" });
+    expect(state(late).nextRunAt).toBeUndefined();
+    expect(h.store.listRuns(byHand)).toHaveLength(2);
+  });
+
+  test("a one-shot whose time is past is refused, but for a manifest's", () => {
+    const h = harness();
+    const past = { kind: "at", at: new Date(h.at() - 1000).toISOString() } as const;
+    expect(() => h.s.addTask({ app: "demo", name: "past", schedule: past, target: cmd("true") })).toThrow(/time is past/);
+    expect(h.s.syncManifest(h.manifest([mt("old", { schedule: past })])).created).toEqual(["old"]);
+    const soon = h.s.addTask({ app: "demo", name: "soon", schedule: { kind: "at", at: new Date(h.at() + 1000).toISOString() }, target: cmd("true") });
+    expect(() => h.s.patchTask(soon.id, { schedule: past })).toThrow(/time is past/);
+    // The same time sent along with another change is not a new one.
+    h.advance(2000);
+    expect(h.s.patchTask(soon.id, { schedule: soon.schedule, enabled: false }).enabled).toBe(false);
+  });
+
+  test("a slot that comes due during a run started by hand or by an event still runs, once", async () => {
+    let end: () => void = () => {};
+    const triggers: string[] = [];
+    const h = harness({ runner: (task, ctx) => { triggers.push(`${task.name} ${ctx.trigger}`); return new Promise((resolve) => { end = () => resolve({ status: "ok" }); }); } });
+    const nine = h.at() + 9 * 3_600_000;
+    const daily = h.s.addTask({ app: "demo", name: "daily", schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" }, target: cmd("true"), triggers: [{ event: "feed/item" }] });
+    const once = h.s.addTask({ app: "demo", name: "once", schedule: { kind: "at", at: new Date(nine).toISOString() }, target: cmd("true") });
+    const spans = async (start: () => void, id: string) => {
+      start();
+      await Bun.sleep(0);
+      h.advance(6 * 60_000);
+      end();
+      await Bun.sleep(0);
+      expect(h.store.getTask(id)!.state.runningTrigger).toBe("schedule");
+      end();
+      await h.s.idle();
+    };
+    h.advance(9 * 3_600_000 - 5 * 60_000);
+    h.s.patchTask(once.id, { enabled: false });
+    await spans(() => h.s.runNow(daily.id), daily.id);
+    expect(h.store.getTask(daily.id)!.state.nextRunAt).toBe(nine + 86_400_000);
+
+    h.advance(86_400_000 - 6 * 60_000);
+    await spans(() => h.s.publish({ app: "feed", name: "item" }), daily.id);
+    expect(h.store.getTask(daily.id)!.state.nextRunAt).toBe(nine + 2 * 86_400_000);
+
+    h.s.patchTask(once.id, { enabled: true, schedule: { kind: "at", at: new Date(h.at() + 5 * 60_000).toISOString() } });
+    await spans(() => h.s.runNow(once.id), once.id);
+    expect(h.store.getTask(once.id)!.state.nextRunAt).toBeUndefined();
+    expect(triggers).toEqual(["daily manual", "daily schedule", "daily event", "daily schedule", "once manual", "once schedule"]);
+  });
+
   test("manifest tasks cannot be removed through the API unless orphaned", () => {
     const h = harness();
     h.s.syncManifest(h.manifest([mt("m")]));
@@ -254,6 +331,19 @@ describe("tick and run", () => {
     expect(() => h.s.removeTask(m.id)).toThrow(/space.yaml/);
     h.s.syncManifest(h.manifest([]));
     expect(h.s.removeTask(m.id)).toBe(true);
+  });
+
+  test("deleting a task stops its run and frees the slot", async () => {
+    let stopped = 0;
+    const h = harness({ maxConcurrency: 1, runner: (_task, ctx) => new Promise((resolve) => ctx.signal.addEventListener("abort", () => { stopped++; resolve({ status: "error", error: "timed out" }); })) });
+    const task = h.s.addTask({ app: "demo", name: "long", schedule: every(60_000), target: cmd("true") });
+    h.s.runNow(task.id);
+    await Bun.sleep(0);
+    expect(h.s.removeTask(task.id)).toBe(true);
+    await h.s.idle();
+    expect(stopped).toBe(1);
+    expect(h.s.running()).toEqual([]);
+    expect(h.store.listRuns(task.id)).toEqual([]);
   });
 
   test("runner exceptions become error runs", async () => {

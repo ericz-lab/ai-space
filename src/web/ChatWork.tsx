@@ -119,12 +119,12 @@ export function FullMark() {
 export const delegateName = (d: DelegationView) => d.to.title || d.to.role || d.to.agent;
 export const isEnded = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
 
-/** How an added message fared: read, taken but not read yet, or not taken and why. */
+/** How an added message fared: read, taken but not read yet, not confirmed by its machine, or not taken and why. */
 export function SayFate({ note }: { note: DelegationNoteView }) {
   const { lang, t } = useLang();
   if (note.taken === false) return <small className="chat-dlg-fate refused">{t(note.reason === "ended" ? "dlg.notTaken.ended" : note.reason === "unsupported" ? "dlg.notTaken.unsupported" : note.reason === "unreachable" ? "dlg.notTaken.unreachable" : "dlg.notTaken")}</small>;
   if (note.readAt) return <small className="chat-dlg-fate read" title={dateTime(note.readAt, lang)}>{t("dlg.read", { time: relTime(note.readAt, lang) })}</small>;
-  return <small className="chat-dlg-fate">{t("dlg.taken")}</small>;
+  return <small className="chat-dlg-fate">{t(note.reason === "unconfirmed" ? "dlg.unconfirmed" : "dlg.taken")}</small>;
 }
 
 /** A long text one click away: its first line as the summary. */

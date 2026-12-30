@@ -85,7 +85,7 @@ export type OrdersServiceOptions = {
    * of its delegations runs and `needs-you` while a delegate waits for the person.
    */
   delegations?: {
-    activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; full: boolean };
+    activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; /** `asking` with each request's id. */ requests?: { id: string; words: string }[]; full: boolean };
     onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; root?: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
     onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; root?: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
     /** The runs on this Space of the session's delegations that wait for the person (`waitingOn`). */
@@ -116,6 +116,8 @@ export type OrdersServiceOptions = {
   /** A topic's goal check (`orders.goal`, docs/orders.md#goals); absent: a goal can be set, and its check says it could not run. */
   evaluateGoal?: Evaluate;
   goalTimeoutMs?: number;
+  /** How long after an answer another request that still waits is announced; default ANOTHER_WAITS_MS. */
+  anotherWaitsMs?: number;
   /** A topic waits for the person though none of its turns is asking: its goal stands still, or a delegate's result was held. */
   onWaits?: (topicId: number) => void;
   log?: (line: string) => void;
@@ -166,6 +168,8 @@ const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 type Given = { text: string; orders: number[]; read: boolean };
 /** The chat route's longest message (agents/api.ts MAX_MESSAGE). */
 const MAX_TURN_MESSAGE = 20_000;
+/** Time to answer the other requests of a topic one after another before the next one is announced. */
+const ANOTHER_WAITS_MS = 15_000;
 
 export class OrdersService {
   private readonly store: OrdersStore;
@@ -271,7 +275,7 @@ export class OrdersService {
         const topic = session ? this.store.topicOfSession(session) : undefined;
         if (!topic) return;
         this.lastReportedNeedsYou.add(topic.id);
-        this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
+        this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back and the Director has not read it; it waits for you to look.`);
         this.opts.onWaits?.(topic.id);
       }));
     }
@@ -290,6 +294,8 @@ export class OrdersService {
     this.unwatch?.();
     this.unwatch = null;
     for (const off of this.offs.splice(0)) off();
+    for (const timer of this.reminders.values()) clearTimeout(timer);
+    this.reminders.clear();
     this.scheduled.stop();
   }
 
@@ -337,7 +343,7 @@ export class OrdersService {
   }
 
   /** A topic's delegations now: running, waiting for the person, and under full permission. */
-  delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
+  delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; requests?: { id: string; words: string }[]; full: boolean } {
     return topic.sessionId && this.opts.delegations ? this.opts.delegations.activity(topic.sessionId) : { running: false, waiting: false, asking: [], full: false };
   }
 
@@ -355,6 +361,44 @@ export class OrdersService {
     else if (director || act.running) this.setState(topicId, "working");
     else if (topic.state === "working") this.setState(topicId, "done");
     else if (topic.state === "needs-you" && !this.lastReportedNeedsYou.has(topicId)) this.setState(topicId, "done");
+    this.anotherWaits(topicId);
+  }
+
+  /** What a topic's runs wait on now, each request with an id: its lead's, then its delegates'. */
+  private requests(topic: Topic): { id: string; words: string }[] {
+    const own = [...this.followed].filter(([, f]) => f.topicId === topic.id).flatMap(([run, f]) => [...f.asking].map(([id, words]) => ({ id: `${run}/${id}`, words })));
+    return [...own, ...(this.delegationActivity(topic).requests ?? [])];
+  }
+
+  /** The requests the person was told of since the topic began to wait, and the topics' pending looks at what else waits. */
+  private readonly told = new Map<number, Set<string>>();
+  private readonly reminders = new Map<number, ReturnType<typeof setTimeout>>();
+
+  /** The request to announce next: one still waits, and every one the person was told of has its answer. */
+  private untold(topicId: number): { id: string; words: string } | undefined {
+    const told = this.told.get(topicId);
+    const topic = told?.size ? this.store.topic(topicId) : undefined;
+    if (!told || topic?.state !== "needs-you") return undefined;
+    const open = this.requests(topic);
+    return open.some((r) => told.has(r.id)) ? undefined : open[0];
+  }
+
+  /**
+   * A request that came while another waited was not announced. Once that one is answered the topic
+   * looks settled to the person, while it stands still: after a moment, in which they may answer the
+   * rest too, they are told of the next one.
+   */
+  private anotherWaits(topicId: number): void {
+    if (this.reminders.has(topicId) || !this.untold(topicId)) return;
+    const timer = setTimeout(() => {
+      this.reminders.delete(topicId);
+      const next = this.untold(topicId);
+      if (!next) return;
+      this.told.get(topicId)!.add(next.id);
+      void this.notifyWaiting(this.store.topic(topicId)!, next.words);
+    }, this.opts.anotherWaitsMs ?? ANOTHER_WAITS_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.reminders.set(topicId, timer);
   }
 
   /** Topics whose `needs-you` comes from the Director's own status line (not from an approval that is answered now). */
@@ -657,9 +701,11 @@ export class OrdersService {
 
   private async sortAll(): Promise<void> {
     for (const order of this.store.unsorted()) {
-      const { topic, created, by } = await this.decide(order);
-      // Moved by the person while the model was deciding: theirs stands.
+      const { into, by } = await this.decide(order);
+      // Moved or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
       if (this.store.get(order.id)?.topicId !== null) continue;
+      const created = typeof into === "string";
+      const topic = created ? this.store.addTopic(into) : this.store.topic(into)!;
       this.file(order, topic, created, by);
       // A new topic starts working at once: say so, as for any later change.
       if (created) this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state: "working", order: order.id });
@@ -688,8 +734,8 @@ export class OrdersService {
     this.publish("order.sorted", { id: order.id, topic: { id: topic.id, title: topic.title, new: created }, by });
   }
 
-  /** The topic for an order: the model's choice among the recent topics, else a new one. */
-  private async decide(order: Order): Promise<{ topic: Topic; created: boolean; by: RoutedBy }> {
+  /** Where an order goes: the id of the topic the model chose among the recent ones, else the title of a new one. */
+  private async decide(order: Order): Promise<{ into: number | string; by: RoutedBy }> {
     const since = this.now() - this.settings().topicDays * 86_400_000;
     // Only the Director's topics: a member's topic is the person's own line to that member.
     const topics = this.store.topics({ since, limit: MAX_CANDIDATES, director: true });
@@ -716,10 +762,10 @@ export class OrdersService {
       clearTimeout(timer);
     }
     const decision = answer === undefined ? undefined : parseDecision(answer, candidates.map((c) => c.id));
-    if (decision?.kind === "continue") return { topic: this.store.topic(decision.topicId)!, created: false, by: "model" };
-    if (decision?.kind === "new") return { topic: this.store.addTopic(decision.title), created: true, by: "model" };
+    if (decision?.kind === "continue") return { into: decision.topicId, by: "model" };
+    if (decision?.kind === "new") return { into: decision.title, by: "model" };
     this.log(`order #${order.id}: no usable topic decision (${answer === undefined ? "no answer" : JSON.stringify(clip(answer, 120))}); a new topic`);
-    return { topic: this.store.addTopic(fallbackTitle(order.text)), created: true, by: "fallback" };
+    return { into: fallbackTitle(order.text), by: "fallback" };
   }
 
   private async recentMessages(t: Topic): Promise<string[]> {
@@ -942,6 +988,7 @@ export class OrdersService {
         } else {
           entry.asking.delete(parsed.id);
           if (!entry.asking.size && this.runs.get(runId)?.status === "running") this.refresh(entry.topicId);
+          else this.anotherWaits(entry.topicId);
         }
       },
       onEnd: (run) => {
@@ -1009,13 +1056,15 @@ export class OrdersService {
     if (this.store.waiting(topicId).length) void this.dispatch(topicId);
   }
 
-  /** Record a topic's state; a change is published, and a new `needs-you` is notified once. */
+  /** Record a topic's state; a change is published, and a new `needs-you` is notified once (what else waits: `anotherWaits`). */
   private setState(topicId: number, state: TopicState, summary?: string, asked?: string): void {
     const before = this.store.topic(topicId);
     if (!before) return;
     const changed = before.state !== state;
     const topic = this.store.patchTopic(topicId, { state, ...(summary !== undefined ? { summary } : {}) })!;
     if (!changed) return;
+    if (state === "needs-you") this.told.set(topicId, new Set(this.requests(topic).map((r) => r.id)));
+    else this.told.delete(topicId);
     const last = this.store.ofTopic(topicId).pop();
     this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state, ...(last ? { order: last.id } : {}), ...(topic.summary && state !== "working" ? { summary: clip(topic.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary);

@@ -55,6 +55,8 @@ describe("space delegate", () => {
     const ended = await runCli(["delegate", "say", "3", "late"], (t) => t.scripted.reply({ status: 200, body: { ok: false, reason: "ended", error: "Delegation #3 has ended" } }), { env });
     expect(ended.code).toBe(EXIT.failed);
     expect(ended.err[0]).toBe("Delegation #3: not taken (ended): Delegation #3 has ended");
+    const lost = await runCli(["delegate", "say", "3", "x"], (t) => t.scripted.reply({ status: 200, body: { ok: false, reason: "unconfirmed", error: "david may have the message" } }), { env });
+    expect([lost.code, lost.err[0]]).toEqual([EXIT.failed, "Delegation #3: not confirmed: david may have the message"]);
   });
 
   test("stop prints what the delegate had said; show prints the record and the last steps", async () => {

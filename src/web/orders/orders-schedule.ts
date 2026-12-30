@@ -1,7 +1,8 @@
 /**
  * Scheduled orders on the page (docs/orders.md#scheduled-orders), without React: the form's cadence
- * presets to the server's schedule JSON and back, and a schedule in plain words in the panel's
- * language. Follows docs/time.md: a cron carries its IANA zone (the browser's), an `at` is a UTC
+ * presets to the server's schedule JSON and back, what an edit changed, and a schedule in plain words
+ * in the panel's language. Follows docs/time.md: a cron carries its IANA zone (the browser's for a
+ * new one; an edited one keeps its own), an `at` is a UTC
  * instant resolved from a local date and time in that zone, an `every` is milliseconds.
  */
 import { browserZone } from "../format.ts";
@@ -80,6 +81,32 @@ export function scheduleToPreset(s: Schedule, zone: string): Preset | undefined 
   const time = `${pad(Number(m[2]))}:${pad(Number(m[1]))}`;
   if (!TIME_RE.test(time)) return undefined;
   return m[3] === "*" ? { kind: "daily", time } : m[3] === "1-5" ? { kind: "weekdays", time } : { kind: "weekly", day: Number(m[3]), time };
+}
+
+/** The form's fields. `zone`: the edited cron's own zone, which its times are in; absent: the browser's. */
+export type Draft = { id: number | null; title: string; text: string; to: string; model: string; preset: Preset; into: "new" | "same"; custom?: Schedule; zone?: string };
+
+/** A schedule, or a proposal, opened in the form. */
+export function draftOf(s: { id: number | null; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same" }, zone: string): Draft {
+  const own = s.schedule.kind === "cron" ? s.schedule.tz : undefined;
+  const preset = scheduleToPreset(s.schedule, own ?? zone);
+  return { id: s.id, title: s.title, text: s.text, to: s.to ?? "director", model: s.model ?? "", preset: preset ?? DEFAULT_PRESET, into: s.into, ...(preset ? {} : { custom: s.schedule }), ...(own ? { zone: own } : {}) };
+}
+
+/** The schedule a draft says; throws on a time or number that is none. A single moment is the browser's local time. */
+export const draftSchedule = (d: Draft, zone: string): Schedule => d.custom ?? presetToSchedule(d.preset, d.preset.kind === "once" ? zone : (d.zone ?? zone));
+
+/**
+ * What saving sends: every field of a new schedule; of an edited one (`was`: the draft as it was
+ * opened) only what the person changed. A schedule sent along unchanged would count its next run from
+ * now, and any field sent along would undo a change made elsewhere since.
+ */
+export function draftBody(d: Draft, zone: string, was?: Draft): Record<string, unknown> {
+  const fields = (x: Draft): Record<string, unknown> => ({ title: x.title.trim(), text: x.text.trim(), schedule: draftSchedule(x, zone), into: x.into, to: x.to === "director" ? null : x.to, model: x.model || null });
+  const now = fields(d);
+  if (!was || d.id === null) return now;
+  const before = fields(was);
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k])));
 }
 
 const DAY_KEYS = ["orders.sched.day0", "orders.sched.day1", "orders.sched.day2", "orders.sched.day3", "orders.sched.day4", "orders.sched.day5", "orders.sched.day6"] as const;

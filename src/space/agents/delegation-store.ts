@@ -279,13 +279,16 @@ export class DelegationStore {
     return this.db.query<NoteRow, [number]>("SELECT * FROM delegation_notes WHERE delegation_id = ? ORDER BY seq").all(id).map(noteOf);
   }
 
-  /** The oldest message taken and not yet read whose text is `text` (else the oldest one): it is read now. */
+  /**
+   * The oldest message taken and not yet read whose text is `text` (else the oldest one): it is read now.
+   * One whose taking was never confirmed (`taken` null) counts only by its own text, and was taken then.
+   */
   markRead(id: number, text: string): DelegationNote | undefined {
-    const open = this.notes(id).filter((n) => n.kind === "say" && n.taken && n.readAt === null);
-    const hit = open.find((n) => n.text.trim() === text.trim()) ?? open[0];
+    const open = this.notes(id).filter((n) => n.kind === "say" && n.taken !== false && n.readAt === null);
+    const hit = open.find((n) => n.text.trim() === text.trim()) ?? open.find((n) => n.taken);
     if (!hit) return undefined;
-    this.db.query("UPDATE delegation_notes SET read_at = ? WHERE delegation_id = ? AND seq = ?").run(this.now(), id, hit.seq);
-    return { ...hit, readAt: this.now() };
+    this.db.query("UPDATE delegation_notes SET read_at = ?, taken = 1, reason = NULL WHERE delegation_id = ? AND seq = ?").run(this.now(), id, hit.seq);
+    return { ...hit, taken: true, reason: null, readAt: this.now() };
   }
 }
 

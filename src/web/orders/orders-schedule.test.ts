@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { instantToLocal, localToInstant, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine } from "./orders-schedule.ts";
+import { draftBody, draftOf, draftSchedule, instantToLocal, localToInstant, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine } from "./orders-schedule.ts";
 
 // docs/time.md: a time the person says is local to their zone; the server keeps instants (UTC) and zoned crons.
 
@@ -27,6 +27,25 @@ test("the presets become the schedules the server takes, and back", () => {
   // What the presets cannot say stays as it is.
   expect(scheduleToPreset({ kind: "cron", expr: "*/15 * * * *", tz: z }, z)).toBeUndefined();
   expect(scheduleToPreset({ kind: "every", everyMs: 900_000 }, z)).toBeUndefined();
+});
+
+test("an edit keeps the schedule's own zone and sends only what the person changed", () => {
+  const saved = { id: 1, title: "Digest", text: "Sum up", to: null, model: null, into: "new" as const };
+  const daily = draftOf({ ...saved, schedule: { kind: "cron", expr: "0 9 * * *", tz: "Asia/Shanghai" } }, "Asia/Seoul");
+  expect(draftBody(daily, "Asia/Seoul", daily)).toEqual({});
+  expect(draftBody({ ...daily, title: "Digest 2 " }, "Asia/Seoul", daily)).toEqual({ title: "Digest 2" });
+  // Another time is one of the same zone, as the line under the form says.
+  expect(draftBody({ ...daily, preset: { kind: "daily", time: "10:00" } }, "Asia/Seoul", daily)).toEqual({ schedule: { kind: "cron", expr: "0 10 * * *", tz: "Asia/Shanghai" } });
+  // A single moment is picked, and shown, in the browser's zone.
+  expect(draftSchedule({ ...daily, preset: { kind: "once", local: "2026-12-08T09:00" } }, "Asia/Seoul")).toEqual({ kind: "at", at: "2026-12-08T00:00:00.000Z" });
+  // An interval keeps its anchor by not being sent; so do an instant's seconds and a cron the presets cannot say.
+  for (const schedule of [{ kind: "every", everyMs: 21_600_000, anchorMs: 5 }, { kind: "at", at: "2026-12-08T00:00:30Z" }, { kind: "cron", expr: "*/15 * * * *", tz: "UTC" }] as const) {
+    const d = draftOf({ ...saved, schedule }, "Asia/Seoul");
+    expect(draftBody({ ...d, to: "engineer" }, "Asia/Seoul", d)).toEqual({ to: "engineer" });
+  }
+  // A new one, a proposal in another zone included, sends every field.
+  const made = draftOf({ ...saved, id: null, schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "America/New_York" } }, "Asia/Seoul");
+  expect(draftBody(made, "Asia/Seoul", made)).toEqual({ title: "Digest", text: "Sum up", to: null, model: null, into: "new", schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "America/New_York" } });
 });
 
 test("a schedule in plain words, in both languages", () => {

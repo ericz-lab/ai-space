@@ -138,7 +138,8 @@ export type Places = { root: string; left: number };
 /** A start that was checked: whom it goes to, and what it asks the person first (none: nothing). */
 type Ready = { target: ChildTarget; session: string; brief: string; images: ChatImage[]; orderId: number | null; earlier: Delegation | undefined; ask: { title: string; detail?: string } | undefined };
 
-export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable"; error: string };
+/** `unconfirmed`: the other machine may have the message, its answer was lost; every other reason means that it was not taken. */
+export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable" | "unconfirmed"; error: string };
 
 /** The agent a delegation went to, with its machine: `<peer>/<app>/<agent>` or `<app>/<agent>`. */
 export const delegateOf = (d: Pick<Delegation, "toAgent" | "toMachine">) => (d.toMachine ? `${d.toMachine}/${d.toAgent}` : d.toAgent);
@@ -318,10 +319,10 @@ export class DelegationService {
   }
 
   /** Whether anything a session started runs now, at any depth, and whether some of it waits for the person. */
-  activity(session: string): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
+  activity(session: string): { running: boolean; waiting: boolean; asking: string[]; requests: { id: string; words: string }[]; full: boolean } {
     const ds = this.store.under(session).filter((d) => d.state === "running" || d.state === "waiting");
-    const asking = ds.flatMap((d) => this.askingOf(d.id).map((a) => `${d.toTitle || d.toRole}: ${a}`));
-    return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking, full: ds.some((d) => d.permission === "full") };
+    const requests = ds.flatMap((d) => [...(this.followed.get(d.id)?.asking ?? [])].map(([id, a]) => ({ id: `${d.id}/${id}`, words: `${d.toTitle || d.toRole}: ${a}` })));
+    return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking: requests.map((r) => r.words), requests, full: ds.some((d) => d.permission === "full") };
   }
 
   /**
@@ -708,15 +709,17 @@ export class DelegationService {
             : { ok: false, reason: "ended", error: `${delegationLabel(id)} ended just now; start again with --continue ${id} to go on in its session` };
         }
       }
-      this.store.note(id, "say", text, { taken: outcome.ok, ...(outcome.ok ? {} : { reason: outcome.reason }) });
-      // Read already, before the runtime's answer to the steer came back.
+      // Read already, before the runtime's answer to the steer came back, or while that answer was lost.
       const unread = followed?.unread;
-      const early = outcome.ok && unread ? unread.findIndex((u) => u.trim() === text) : -1;
+      const early = unread && (outcome.ok || outcome.reason === "unconfirmed") ? unread.findIndex((u) => u.trim() === text) : -1;
+      if (early >= 0) outcome = { ok: true };
+      const taken = outcome.ok ? true : outcome.reason === "unconfirmed" ? undefined : false;
+      this.store.note(id, "say", text, { ...(taken === undefined ? {} : { taken }), ...(outcome.ok ? {} : { reason: outcome.reason }) });
       if (early >= 0) {
         unread!.splice(early, 1);
         this.store.markRead(id, text);
       }
-      this.publish("delegation.noted", { id, kind: "say", taken: outcome.ok });
+      this.publish("delegation.noted", { id, kind: "say", ...(taken === undefined ? {} : { taken }) });
       this.changed(id);
     } finally {
       // The last message on its way recorded: a run that ended meanwhile is finished now, after it.
@@ -728,22 +731,29 @@ export class DelegationService {
     return outcome;
   }
 
-  /** A message for a delegate on another machine: its run's steer route there. */
+  /**
+   * A message for a delegate on another machine: its run's steer route there. An answer lost on the way
+   * back is `unconfirmed`, never "not sent": told that, the delegator says it again and the delegate
+   * hears it twice. The run's own `steer` event, on the stream followed here, settles it.
+   */
   private async sayRemote(d: Delegation, text: string): Promise<SayOutcome> {
     const m = this.opts.machines!;
     const path = peerAgentPath(d.toAgent, `/runs/${encodeURIComponent(d.runId!)}`);
     const unreachable = (e: unknown): SayOutcome => ({ ok: false, reason: "unreachable", error: `${d.toMachine} did not answer (${clip(String((e as Error).message ?? e), 200)}); the message was not sent` });
+    const unconfirmed = (why: string): SayOutcome => ({ ok: false, reason: "unconfirmed", error: `${d.toMachine} may have the message, its answer was lost (${clip(why, 200)}); do not send it again before \`space delegate show ${d.id}\` says whether it was read` });
     let res: Response;
     try {
       res = await m.request(d.toMachine, `${path}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text }), signal: AbortSignal.timeout(15_000) });
     } catch (e) {
-      return unreachable(e);
+      return mayHaveArrived(e) ? unconfirmed(String((e as Error).message ?? e)) : unreachable(e);
     }
     if (res.ok) {
       await res.body?.cancel().catch(() => {});
       return { ok: true };
     }
-    const why = await errorText(res);
+    const answer = await res.text().catch(() => "");
+    if (answerLost(res.status, answer)) return unconfirmed(`HTTP ${res.status}`);
+    const why = refusalText(res.status, answer);
     if (res.status !== 409) return res.status === 404 ? { ok: false, reason: "ended", error: `${delegationLabel(d.id)}'s run is no longer on ${d.toMachine}` } : unreachable(new Error(`HTTP ${res.status}: ${why}`));
     // Refused: still running there (the runtime takes no message now), or it ended just now.
     let status: string | undefined;
@@ -1204,21 +1214,23 @@ export class DelegationService {
       }
       const running = this.runs.running().find((r) => r.agent === fromAgent && (r.sessionId === fromSession || r.sid === fromSession));
       if (running) {
+        const given = this.watchRead(running.id, message, () => done("steered", running.id));
+        let taken = true;
         try {
           await this.runs.steer(running.id, { message });
-          done("steered", running.id);
-          return;
         } catch (e) {
           if (!(e instanceof RunStateError)) throw e;
-          if (this.runs.get(running.id)?.status === "running") {
-            // The delegator's runtime cannot take it now: the result starts the next turn when this one ends.
-            await new Promise<void>((resolve) => {
-              const off = this.runs.subscribe(running.id, Number.MAX_SAFE_INTEGER, { onEvent() {}, onEnd: () => resolve() });
-              if (!off) resolve();
-            });
-          }
-          continue;
+          // The delegator's runtime cannot take it now: the result starts the next turn when this one ends.
+          taken = false;
         }
+        const status = await given;
+        if (status === "read") return;
+        // Given to a turn the person stopped before it read it: a Stop that starts a turn by itself would be none.
+        if (taken && status === "stopped" && current()) {
+          done("held");
+          return;
+        }
+        continue;
       }
       if (this.resultTurnsInRow(fromAgent, fromSession) >= MAX_RESULT_TURNS) {
         this.log(`${label}: ${MAX_RESULT_TURNS} result turns in a row on ${fromSession}; the result waits for the person`);
@@ -1247,6 +1259,36 @@ export class DelegationService {
     settle("held");
     const own = this.store.ofDelegate(child.fromAgent, child.fromSession);
     if (own) this.goOn(own.id, undefined);
+  }
+
+  /**
+   * Wait until a running turn reads a message given to it, or ends: a runtime that takes one only has it
+   * in its hands, and the run says with a `steer` event that the agent read it. `read` is called in the
+   * event's own step, before anything handles the turn's end. Answers `read`, or how the turn ended.
+   */
+  private watchRead(runId: string, message: string, read: () => void): Promise<string> {
+    // The first line names the delegation or race and how it ended: one such message per conversation.
+    const header = message.split("\n", 1)[0]!;
+    return new Promise((resolve, reject) => {
+      let over = false;
+      const off = this.runs.subscribe(runId, Number.MAX_SAFE_INTEGER, {
+        onEvent: ({ line }) => {
+          if (over || steerText(line)?.startsWith(header) !== true) return;
+          over = true;
+          queueMicrotask(() => off?.());
+          try {
+            read();
+            resolve("read");
+          } catch (e) {
+            reject(e as Error);
+          }
+        },
+        onEnd: (run) => {
+          if (!over) resolve(run.status);
+        },
+      });
+      if (!off) resolve("gone");
+    });
   }
 
   /** The mode a result's turn runs in: the Director's from its team row, any other's as the turn that delegated ran. */
@@ -1290,19 +1332,31 @@ export class DelegationService {
   }
 }
 
+/** The words of a run's `steer` event, a message its agent read; undefined for any other line. */
+function steerText(line: string): string | undefined {
+  if (!/^\s*\{\s*"type"\s*:\s*"steer"/.test(line)) return undefined;
+  try {
+    const { text } = decode(line, recordLine, "run event");
+    return typeof text === "string" ? text.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A followed delegate run: its lines so far, what it waits on, messages read before `say` recorded them, and (another machine's) the stream's abort. */
 type Followed = { lines: string[]; asking: Map<string, string>; unread: string[]; abort?: AbortController };
 
 const tooMany = (what: string) => new DelegationError(409, `${what}: ${MAX_RUNNING} conversations may run at once under the one the person opened. Wait for a result, or stop one`, "too-many");
 
 /** A refusal's `error`, else its status. */
-async function errorText(res: Response): Promise<string> {
-  const text = await res.text().catch(() => "");
+const errorText = async (res: Response) => refusalText(res.status, await res.text().catch(() => ""));
+
+function refusalText(status: number, text: string): string {
   try {
     const e = decode(text, errorAnswer, "refusal").error;
     if (e !== undefined) return clip(e, 300);
   } catch { /* text */ }
-  return clip(text || `HTTP ${res.status}`, 300);
+  return clip(text || `HTTP ${status}`, 300);
 }
 
 function noteView(n: DelegationNote): DelegationNoteView {
@@ -1311,7 +1365,7 @@ function noteView(n: DelegationNote): DelegationNoteView {
     at: new Date(n.at).toISOString(),
     kind: n.kind,
     text: n.text,
-    ...(n.kind === "say" ? { taken: n.taken === true, readAt: n.readAt === null ? null : new Date(n.readAt).toISOString() } : {}),
+    ...(n.kind === "say" ? { ...(n.taken === null ? {} : { taken: n.taken }), readAt: n.readAt === null ? null : new Date(n.readAt).toISOString() } : {}),
     ...(n.reason ? { reason: n.reason } : {}),
   };
 }

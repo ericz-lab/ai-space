@@ -531,6 +531,42 @@ describe("scheduled orders", () => {
     expect((await h.call("/api/orders/schedules/1", "PATCH", { to: null })).body.schedule).toMatchObject({ to: null, topicId: null });
   });
 
+  test("into same: a slot is skipped, and says so, while the topic waits for the person or has not read the last order", async () => {
+    const h = harness();
+    await h.call("/api/orders/schedules", "POST", { title: "Clean", text: "Clean the disk", schedule: { kind: "every", everyMs: 3_600_000 }, into: "same" });
+    const slot = async () => {
+      h.clock.now += 3_600_000;
+      await h.service.scheduled.tickSchedules();
+      await h.service.idle();
+      return h.store.schedules.get(1)!;
+    };
+    const id = (await slot()).topicId!;
+    const given = () => h.store.ofTopic(id).length;
+    h.turns[0]!.end(`Which one should I delete?\n${statusLine("needs-you")}`);
+    await h.service.idle();
+    expect(await slot()).toMatchObject({ lastError: expect.stringContaining("waits for your answer"), nextAt: h.clock.now + 3_600_000, enabled: true });
+    expect(h.store.topic(id)).toMatchObject({ state: "needs-you" });
+    expect([given(), h.turns.length]).toEqual([1, 1]);
+    // The question, and once that the schedule stands still because of it.
+    await slot();
+    expect(h.notes.map((n) => n.title)).toEqual([expect.stringContaining("Waiting for you"), "Scheduled order not given: Clean"]);
+
+    // Run now is the person's own word; after it the schedule goes on.
+    expect((await h.call("/api/orders/schedules/1/run", "POST")).status).toBe(200);
+    await h.service.idle();
+    h.turns[1]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a", tool: "Bash", title: "rm x" }));
+    for (let i = 0; i < 3; i++) await slot();
+    expect([given(), h.turns[1]!.steered.length]).toEqual([2, 0]);
+    h.turns[1]!.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a", decision: "allow" }));
+    // Working: one order goes into the turn, no second one until it was read.
+    expect((await slot()).lastError).toBeNull();
+    expect((await slot()).lastError).toContain("has not read the last order");
+    expect([given(), h.turns[1]!.steered.length]).toEqual([3, 1]);
+    h.turns[1]!.cb.onEvent(JSON.stringify({ type: "steer", text: h.turns[1]!.steered[0]!.message }));
+    expect((await slot()).lastError).toBeNull();
+    expect(given()).toBe(4);
+  });
+
   test("a schedule whose order is refused is not recorded as run: a recurring one moves on, an at one is disabled", async () => {
     const h = harness();
     await h.call("/api/orders/schedules", "POST", { title: "Check builds", text: "Check the builds", to: "engineer", schedule: { kind: "every", everyMs: 3_600_000 } });
