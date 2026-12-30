@@ -8,7 +8,7 @@ import type { ChatCallbacks, ChatTurn, RuntimeAdapter } from "../runtimes/types.
 import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { createOrdersRoutes } from "./api.ts";
-import { GroupService, MAX_AGENT_TURNS, addressed, groupTurnMessage, handovers, mentionAt, mentioned } from "./groups.ts";
+import { GroupService, MAX_AGENT_TURNS, addressed, groupTurnMessage, handovers, mentioned } from "./groups.ts";
 import { OrdersService } from "./service.ts";
 import { OrdersStore } from "./store.ts";
 
@@ -111,10 +111,16 @@ const names = [
 
 describe("mentions", () => {
   test("a whole name after @, any case; not a longer word, not an address", () => {
-    expect(mentionAt("hi @Engineer, look", "engineer")).toBe(3);
-    expect(mentionAt("@engineering team", "engineer")).toBe(-1);
-    expect(mentionAt("mail me at eric@engineer.dev", "engineer")).toBe(-1);
-    expect(mentionAt("请@工程师看看", "工程师")).toBe(1);
+    const roles = (text: string, members = names) => mentioned(text, members).roles;
+    expect(roles("hi @Engineer, look")).toEqual(["engineer"]);
+    expect(roles("@engineering team")).toEqual([]);
+    expect(roles("mail me at eric@engineer.dev")).toEqual([]);
+    expect(roles("请@工程师看看")).toEqual(["engineer"]);
+    // One name inside another: the longest that stands there, and each by itself.
+    const alike = [{ role: "code", names: ["code", "Code", "设计师"] }, { role: "code-review", names: ["code-review", "Code Review", "设计师助理"] }];
+    expect(roles("@Code Review look at this", alike)).toEqual(["code-review"]);
+    expect(roles("@设计师助理 帮我改一下", alike)).toEqual(["code-review"]);
+    expect(roles("@Code Review, then @code", alike)).toEqual(["code-review", "code"]);
   });
 
   test("the person's message goes to the members it names in that order, else to the lead; @all to everyone, the lead first", () => {
