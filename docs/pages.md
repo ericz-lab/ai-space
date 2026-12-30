@@ -92,6 +92,8 @@ conversation a comment goes to is not pruned under it. The app lost them after t
   carries as well, so a page's own download buttons work in the view), and injects the overlay
   (`/pages/overlay.js`, public policy: a sandboxed frame sends no cookie) that highlights and
   reports elements. Pins and cards are drawn by the view over the frame, never on the page.
+  A PDF a page embeds does not show in a sandboxed frame; the overlay tells the view, which offers
+  the published address in a new tab (for the current version of an HTML page).
 - **The API** (`/api/pages/*`) is owner policy and refuses a cross-origin browser write, as every
   owner route.
 - **No login on the listener.** As the app: the published pages are for the person at this

@@ -9,6 +9,7 @@
  * carries the element and the clicked point inside it (x, y as fractions of its box); rects are in
  * the frame's viewport coordinates, and `rects` maps each tracked key to its box or null when no
  * element matches; `changed` lists the keys whose element has other words than when it was picked.
+ * { type: "pdf", path } says, once, that the page embeds a PDF: no browser shows one in a sandboxed frame.
  * From the parent: { wpages: 1, type: "mode", on, accent }, { type: "track", anchors: [{ key, selector, tag?, text?, quote? }] },
  * { type: "reveal", selector, tag?, text?, quote? }. A selector counts positions, so in a new version it
  * may match nothing or another element: the one with the anchor's tag and words is looked for then.
@@ -113,6 +114,7 @@ export const OVERLAY_JS = String.raw`(function () {
   window.addEventListener("load", again);
   if (window.MutationObserver) new MutationObserver(function (list) {
     if (list.some(function (m) { return m.type !== "attributes" || m.attributeName === "id"; })) content++;
+    pdf();
     soon();
   }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   if (window.ResizeObserver) new ResizeObserver(soon).observe(document.documentElement);
@@ -181,7 +183,16 @@ export const OVERLAY_JS = String.raw`(function () {
       soon();
     }
   });
-  function ready() { post({ type: "ready", path: location.pathname, title: document.title, vw: window.innerWidth, vh: window.innerHeight }); }
+  var told = false, isReady = false;
+  function isPdf(el) {
+    var url = el.getAttribute("data") || el.getAttribute("src") || "";
+    return /^application\/pdf\b/i.test(el.getAttribute("type") || "") || /^data:application\/pdf\b/i.test(url) || /\.pdf$/i.test(url.split(/[?#]/)[0]);
+  }
+  function pdf() {
+    if (told || !isReady || !Array.prototype.some.call(document.querySelectorAll("embed,object,iframe"), isPdf)) return;
+    told = true; post({ type: "pdf", path: location.pathname });
+  }
+  function ready() { post({ type: "ready", path: location.pathname, title: document.title, vw: window.innerWidth, vh: window.innerHeight }); isReady = true; pdf(); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready); else ready();
 })();
 `;
