@@ -106,6 +106,7 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 - The relay is trusted for the names. Whoever runs the relay and its name server could have a certificate made for a Space's name and stand in the middle. It would show in the public certificate logs. A person who does not want to trust one runs their own.
 - Not on Windows yet, where the socket file and its permissions are missing.
 - Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
+- Let's Encrypt gives a registered domain 50 new certificates a week, and every Space on a relay takes one. A relay for many people has to ask for more, or have its domain put on the Public Suffix List.
 - The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.
 - `--open` lets one address fill the relay's places for Spaces. A relay for everybody needs a limit there first.
 - Somebody with several addresses can fill the places of one Space at the relay and keep its phones out while they go on. The Space at home and the others are not touched.

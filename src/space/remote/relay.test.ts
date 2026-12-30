@@ -199,6 +199,15 @@ test("knocking and running does not make the Space dial without end", async () =
   expect((r as unknown as { waiting: Map<string, unknown> }).waiting.size).toBe(0);
 });
 
+test("a caller gone before its answer does not disturb the name server", async () => {
+  const s = await serveDns({ zone: ZONE, address: "192.0.2.1", nameServer: "ns.test", proofs: () => [] }, { host: "127.0.0.1", port: 0 }); ends.push(s.close);
+  const q = Buffer.concat([Buffer.from([0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]), ...ZONE.split(".").flatMap((l) => [Buffer.from([l.length]), Buffer.from(l)]), Buffer.from([0, 0, 1, 0, 1])]);
+  for (let i = 0; i < 20; i++) { const c = await Bun.udpSocket({}); c.send(q, s.port, "127.0.0.1"); c.close(); }
+  await Bun.sleep(30);
+  const answered = await new Promise<number>((done) => { void Bun.udpSocket({ socket: { data: (c, d) => { done(d.length); c.close(); } } }).then((c) => c.send(q, s.port, "127.0.0.1")); });
+  expect(answered).toBeGreaterThan(q.length);
+});
+
 test("a bucket lets a burst through and then its rate", () => {
   let now = 0;
   const b = new Bucket(2, 3, () => now);
