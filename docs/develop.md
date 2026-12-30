@@ -481,7 +481,9 @@ Part B3. The tabs beside the conversation (Changes, Files, Pull request), and th
 preview, which open in the centre as its tabs ([The centre](#the-centre)), each about the open
 session's directory and nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
 `changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop/panels/`.
-Nothing here commits, pushes, stages, stashes or switches a branch.
+Committing, pushing and creating a pull request are the one part that writes to the repository, and
+only when the person presses the button ([Hand in](#hand-in-commit-push-pull-request)); nothing here
+stashes, switches a branch, merges or edits a file.
 
 ### Routes
 
@@ -575,6 +577,51 @@ sent only after that.
   reader unchanged) and hands back the checks; the timer's lookups stay counts only. The list is
   kept per session in memory; `gh` missing, signed out or rate limited is shown as before, with the
   last list kept; "no pull request" clears it.
+
+### Hand in: commit, push, pull request
+
+A session's work leaves the machine without a terminal. Server: `handin.ts` (the service) and
+`handin-api.ts` (the routes); page: `panels/HandIn.tsx`, under the head of Changes, and in Pull
+request while the branch has no open one. The next step is the filled button.
+
+- **Commit** lists the changed files, all ticked when the form opens; a file that appears later comes
+  in unticked. The page sends each ticked file with the stamp it was listed with (mode, size and
+  times), and the Server refuses the whole commit when one changed since (409 `changed`), so what is
+  committed is what the person had in front of them. `git commit --only` takes the ticked paths
+  from the working tree and leaves anything else staged as it was; a file staged in part goes in
+  whole. A repository's own hook may still add files: git allows it, and the outcome names them.
+  "Draft it for me" asks a small model for a message from the ticked files' diff (tag
+  `develop.commit`, [model.md](model.md)); it only fills the box, and never over what was typed.
+- **Push** sends the branch to the branch of the same name, never forced, without tags, and sets the
+  upstream when there is none. The remote is the branch's own, else `origin`, else the first. The remote is asked first
+  which branch is its default; that one, and `main` and `master`, need a confirmation that names the
+  branch and the address (`toDefault`).
+- **Create pull request**: title, description, base and draft, filled in from the branch's commits,
+  through `gh pr create`; the tab then shows it. It waits for the push, so what is proposed is what
+  the page showed. An open one is found first and linked instead (`exists`).
+- **Hooks run**, with the environment of a session (the Space's own secrets taken out), and can take
+  minutes: a request waits 10 s, then answers `state: "running"` and the page asks again. An
+  operation goes on when the page is left, is stopped after 20 minutes, and runs one at a time per
+  working tree; a rewind and an operation exclude each other. The last outcome is kept in memory per
+  session, so a restarted Server knows none, and the page says so.
+- **Who may**: the person only. The routes refuse an app's token, an agent's run token and any other
+  bearer but a paired device's (403). Through the [remote entry](remote.md) a paired phone passes as
+  the owner, as it does for a turn; anyone else is stopped at the door. On loopback a caller
+  without a token counts as the owner, an agent's shell included ([permissions.md](permissions.md#limits)).
+
+| Route | |
+| --- | --- |
+| `GET …/handin` | `{ git: false, op }` or `{ git: true, branch, head, files: [{ path, status, untracked, stamp }], more, blocked, remote, propose, pr, canDraft, op }` |
+| `POST …/commit` | `{ files: [{ path, stamp }], message, branch, head }` → `{ op }` |
+| `POST …/commit/draft` | `{ paths }` → `{ message }` |
+| `POST …/push` | `{ branch, head, toDefault? }` → `{ op }` |
+| `POST …/pr/create` | `{ branch, head, base, title, body, draft }` → `{ op }` |
+
+`op` is `{ id, kind, branch, state, startedAt, endedAt, reason, error, output, commit?, push?, pr? }`.
+What could not start is a 4xx with its `reason` (`changed`, `moved`, `detached`, `busy`, `no-remote`,
+`default-branch`, `not-pushed`, …); what started and failed is an `op` with `state: "failed"`, a
+`reason` (`hook`, `rejected`, `auth`, `unreachable`, `gh-missing`, `signed-out`, `exists`, …) and the
+end of what git, the hook or `gh` printed, credentials in addresses removed.
 
 The tabs carry the changed-file count and a red dot when a check fails. The panels' width is
 dragged (or set with the arrow keys, double-click resets) and kept in `space.develop.panelsWidth`;
@@ -696,9 +743,23 @@ Verified:
   running `pwd` and `git status` and kept across tabs, the width dragged and kept, a pull request
   with a failing check (stand-in `gh`) and its checks sent to the session; at 1440 and 375 px,
   English and Chinese, light and dark.
+- Hand in: `handin.test.ts` and `handin-remote.test.ts` with real temporary repositories, a bare one as
+  the remote and a stand-in `gh`: chosen files only, deleted, untracked and oddly named ones, other
+  staged work left alone, a file changed since it was listed, hooks that fail and that add files,
+  unfinished merges; the upstream set, a rejected push, a hook of the remote's, the default branch
+  refused until confirmed; the pull request's arguments, one that exists, `gh` missing and signed out;
+  the routes refused to an app and a run token, and through the remote entry to all but a paired device.
+- Hand in on an isolated Server, the same kind of repository and a stand-in `gh`: two of three files
+  committed, a hook that failed after 12 s with its output, a file changed under the form, a push that set
+  the upstream, a rejected one, `main` pushed after the confirmation, a pull request refused while
+  signed out and then created and shown in its tab, no remote, a detached HEAD; the Changes tab of the
+  new shell; at 1440 and 375 px, English and Chinese, light and dark.
 
 Not verified:
 
+- Hand in: a push to GitHub and a real pull request (both would be public), a fork with its own
+  `upstream`, a credential helper that asks, a drafted message from a real model (the isolated Server
+  has no sign-in: its refusal was seen), a real paired phone, Windows.
 - Panels: the terminal-off notice and the passphrase form in a browser; `openChanges`, `openFile`
   and `runInTerminal` called from another part (no caller yet; `openFile` from Changes' "Open" was
   used); a real GitHub pull request and its review comments.
