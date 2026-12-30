@@ -156,7 +156,7 @@ export class WorktreeService {
       if (await exists(path)) throw new WorktreeError(409, `${path} already exists: choose another --name`, "path-taken");
       if (await this.branchExists(repo, name)) throw new WorktreeError(409, `the branch ${name} already exists in ${repo}: choose another --name`, "branch-taken");
       // A registration whose directory is gone would block the path: let git forget it first.
-      await git(repo, ["worktree", "prune"]);
+      await this.forget(repo, path);
       const r = await git(repo, ["worktree", "add", "--no-track", "-b", name, "--end-of-options", path, base.sha], CHECKOUT_TIMEOUT_MS);
       if (r.code !== 0) {
         const why = await this.addError(repo, path, r);
@@ -193,8 +193,7 @@ export class WorktreeService {
         }
         const r = await git(w.repo, ["worktree", "remove", ...(opts.force ? ["--force"] : []), "--end-of-options", w.path], CHECKOUT_TIMEOUT_MS);
         if (r.code !== 0) throw new WorktreeError(409, `git worktree remove failed: ${gitError(r)}${r.timedOut ? "; some of its files may be gone already: remove it again with --force" : ""}`, "git");
-      }
-      await git(w.repo, ["worktree", "prune"]);
+      } else await this.forget(w.repo, w.path);
       const removed = this.store.markRemoved(id)!;
       this.opts.publish?.("worktree.removed", { id, repo: w.repo, path: w.path, branch: w.branch, ...(w.topicId !== null ? { topic: w.topicId } : {}), ...(w.delegationId !== null ? { delegation: w.delegationId } : {}), forced: opts.force === true });
       return removed;
@@ -240,7 +239,7 @@ export class WorktreeService {
     return this.serial(w.repo, async () => {
       if (await exists(w.path)) throw new WorktreeError(409, `${w.path} is there already`, "path-taken");
       if (!(await this.branchExists(w.repo, w.branch))) throw new WorktreeError(409, `the branch ${w.branch} is gone from ${w.repo}`, "no-branch");
-      await git(w.repo, ["worktree", "prune"]);
+      await this.forget(w.repo, w.path);
       const r = await git(w.repo, ["worktree", "add", "--end-of-options", w.path, w.branch], CHECKOUT_TIMEOUT_MS);
       if (r.code !== 0) throw new WorktreeError(500, await this.addError(w.repo, w.path, r), "git");
       return this.store.markRestored(id)!;
@@ -394,10 +393,19 @@ export class WorktreeService {
     return `git worktree add failed: the repository's post-checkout hook ended with ${r.code}${said ? `: ${said.slice(0, 300)}` : ""}`;
   }
 
+  /**
+   * Drop the registration of the worktree at `path`, with its directory if there is one; nothing when
+   * git has none. Not `git worktree prune`: that forgets every worktree of the repository whose
+   * directory cannot be seen now, also one on a disk that is away, with its index and HEAD.
+   */
+  private async forget(repo: string, path: string): Promise<void> {
+    await git(repo, ["worktree", "remove", "--force", "--end-of-options", path], CHECKOUT_TIMEOUT_MS);
+  }
+
   /** Undo a half-made worktree: the directory and the branch this call made. */
   private async rollback(repo: string, path: string, branch: string): Promise<void> {
-    if (await exists(path)) await git(repo, ["worktree", "remove", "--force", "--end-of-options", path], CHECKOUT_TIMEOUT_MS);
-    await git(repo, ["worktree", "prune"]);
+    // Twice: git keeps a worktree it was still making locked, when it was killed at the time limit.
+    await git(repo, ["worktree", "remove", "--force", "--force", "--end-of-options", path], CHECKOUT_TIMEOUT_MS);
     await git(repo, ["branch", "-D", "--", branch]);
   }
 

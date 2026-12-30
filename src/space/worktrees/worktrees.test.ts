@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -189,6 +189,24 @@ describe("status, remove and the sweep", () => {
     await rm(m.worktree.path, { recursive: true, force: true });
     await service.remove(m.worktree.id);
     expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
+  });
+
+  test("a worktree on a disk that is away stays registered while others are made and removed", async () => {
+    const away = join(root, "disk", "elsewhere");
+    await git(app, "worktree", "add", "-q", "-b", "elsewhere", away);
+    await rename(join(root, "disk"), join(root, "unmounted"));
+    const a = await service.add({ repo: "notes", name: "meanwhile" }, binding());
+    await service.remove(a.worktree.id);
+    const b = await service.add({ repo: "notes", name: "meanwhile-gone" }, binding());
+    await rm(b.worktree.path, { recursive: true, force: true });
+    await service.restore(b.worktree.id);
+    await rm(b.worktree.path, { recursive: true, force: true });
+    await service.remove(b.worktree.id);
+    const listed = await git(app, "worktree", "list", "--porcelain");
+    expect(listed).toContain("elsewhere");
+    expect(listed).not.toContain("meanwhile");
+    await rename(join(root, "unmounted"), join(root, "disk"));
+    expect(await git(away, "status", "--porcelain")).toBe("");
   });
 
   test("remove refuses commits no branch, tag or remote holds, names them, and lets them go with force or once kept", async () => {
