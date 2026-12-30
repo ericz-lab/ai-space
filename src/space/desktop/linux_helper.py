@@ -14,7 +14,8 @@ PipeWire by node id, and input goes through Mutter's session.
 One pipeline, two branches after scaling: video (H.264) and pictures (JPEG); the viewer's mode opens
 one valve and closes the other, so changing mode needs no new grant. A `hold` valve before the
 branches drops capture frames while the viewer's acknowledgements are behind: nothing is encoded that
-cannot be sent, and the H.264 reference chain stays whole.
+cannot be sent, and the H.264 reference chain stays whole. The newest frame is sent again when it was
+dropped and the screen then rested (`Resender`).
 
 stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
   kind 1, frame: 1 byte branch (1 video, 2 pictures), 1 byte flags (bit 0 keyframe), 8 bytes capture
@@ -55,10 +56,11 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gio, GLib, Gst  # noqa: E402
 
-# linux_ax.py lies beside this file; the system Python puts this file's directory first on its path
+# linux_ax.py and linux_rules.py lie beside this file; the system Python puts this file's directory first on its path
 # unless told not to (PYTHONSAFEPATH), so say it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_ax  # noqa: E402
+from linux_rules import Pace  # noqa: E402
 
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -436,30 +438,62 @@ def pipeline_text(source, width, height, encoder, fps, bitrate_kbps, pictures=No
     return " ".join(parts)
 
 
-def limit_rate(element, fps):
-    """Drop buffers that come sooner than 1/fps after the last one let through, before the encoder.
-    Returns a function that changes the rate while the pipeline runs (the `fps` command).
+def limit_rate(element, pace, dropped):
+    """Drop the buffers `pace` refuses, before the encoder, and tell `dropped` of each.
 
     Not `videorate`: PipeWire's buffers carry no duration (the stream's rate is variable, damage-driven),
     which `videorate` asserts on. A probe that drops buffers changes no caps, so a new rate needs no
     renegotiation and the encoder never notices: a dropped buffer was never encoded.
     """
-    gap = [1.0 / max(fps, 1)]
-    last = [0.0]
 
-    def probe(_pad, _info):
-        now = time.monotonic()
-        if now - last[0] < gap[0] * 0.9:
-            return Gst.PadProbeReturn.DROP
-        last[0] = now
-        return Gst.PadProbeReturn.OK
+    def probe(_pad, info):
+        if pace.take(info.get_buffer().pts):
+            return Gst.PadProbeReturn.OK
+        dropped()
+        return Gst.PadProbeReturn.DROP
 
     element.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, probe)
 
-    def set_fps(n):
-        gap[0] = 1.0 / max(n, 1)
 
-    return set_fps
+class Resender:
+    """Sends the newest captured frame again when the encoder in use still lacks it (`Pace.wait`): the
+    capture itself sends nothing more until the screen changes. It goes in where the capture's own frames
+    do, before the `hold` valve, with the time it is sent at."""
+
+    def __init__(self, pipe, snapper):
+        self.pipe, self.snapper = pipe, snapper
+        self.hold = pipe.get_by_name("hold")
+        self.pace = None  # the encoder in use's
+        self.due = float("inf")
+
+    def look(self):
+        """From any thread: sees to it that the newest frame goes when it is due."""
+        wait = self._wait()
+        if wait is not None and time.monotonic() + wait < self.due:
+            self.due = time.monotonic() + wait
+            GLib.timeout_add(int(wait * 1000) + 1, self._due)
+
+    def _wait(self):
+        latest = self.snapper.latest
+        # Held, nothing may go; `go` looks again.
+        if not latest or self.pace is None or self.hold.get_property("drop"):
+            return None
+        return self.pace.wait(latest[0].pts)
+
+    def _due(self):
+        self.due = float("inf")
+        if self._wait() != 0:
+            self.look()
+            return False
+        clock = self.pipe.get_clock()
+        if clock:
+            newest, all_but_times = self.snapper.latest[0], Gst.BufferCopyFlags.FLAGS | Gst.BufferCopyFlags.META | Gst.BufferCopyFlags.MEMORY
+            # Not copy(): newer GStreamer bindings hold what that returns for read-only.
+            again = newest.copy_region(all_but_times, 0, newest.get_size())
+            again.pts = clock.get_time() - self.pipe.get_base_time()
+            # No look after it: it is on its way to the encoder, whose probe tells when it was dropped.
+            self.hold.get_static_pad("sink").get_peer().push(again)
+        return False
 
 
 def force_keyframe(pipe):
@@ -650,14 +684,26 @@ def main():
         return Gst.FlowReturn.OK
 
     vsink, psink = pipe.get_by_name("vsink"), pipe.get_by_name("psink")
-    video_fps = limit_rate(pipe.get_by_name("vrate"), a.fps) if vsink else None
-    pictures_fps = limit_rate(pipe.get_by_name("prate"), min(5, a.fps))
+    # Before the pipeline plays, so the first frame is already there for a snap.
+    snapper = Snapper(pipe.get_by_name("hold").get_static_pad("sink"))
+    resender = Resender(pipe, snapper)
+    video_pace, pictures_pace = Pace(a.fps), Pace(min(5, a.fps))
+    if vsink:
+        limit_rate(pipe.get_by_name("vrate"), video_pace, resender.look)
+    limit_rate(pipe.get_by_name("prate"), pictures_pace, resender.look)
 
     def set_fps(n):
         n = max(1, min(int(n), 120))
-        if video_fps:
-            video_fps(n)
-        pictures_fps(min(5, n))
+        video_pace.set_fps(n)
+        pictures_pace.set_fps(min(5, n))
+        resender.look()
+
+    def keyframe():
+        # The encoder makes one of the next frame it gets, which on a screen at rest is the newest one again.
+        force_keyframe(pipe)
+        video_pace.want = True
+        resender.look()
+
     if vsink:
         vsink.connect("new-sample", on_sample, 1)
     psink.connect("new-sample", on_sample, 2)
@@ -667,8 +713,12 @@ def main():
         if vsink:
             pipe.get_by_name("vvalve").set_property("drop", not video)
         pipe.get_by_name("pvalve").set_property("drop", video)
+        resender.pace = video_pace if video else pictures_pace
         if video:
-            force_keyframe(pipe)
+            keyframe()
+        else:
+            pictures_pace.want = True
+            resender.look()
         return "video" if video else "pictures"
 
     def on_bus(_bus, msg):
@@ -682,9 +732,6 @@ def main():
     bus = pipe.get_bus()
     bus.add_signal_watch()
     bus.connect("message", on_bus)
-
-    # Before the pipeline plays, so the first frame is already there for a snap.
-    snapper = Snapper(pipe.get_by_name("hold").get_static_pad("sink"))
 
     mode = set_mode(a.mode)
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -729,8 +776,9 @@ def main():
                 hold.set_property("drop", True)
             elif t == "go":
                 hold.set_property("drop", False)
+                resender.look()
             elif t == "keyframe":
-                force_keyframe(pipe)
+                keyframe()
             elif t == "fps":
                 try:
                     set_fps(m.get("fps", 0))
