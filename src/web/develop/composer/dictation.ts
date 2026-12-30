@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { VoiceState } from "../../voice.ts";
+import type { VoiceNote, VoiceState } from "../../voice.ts";
 import type { SessionKey } from "../develop-api.ts";
 import { SpokenText } from "./spoken-text.ts";
 
@@ -23,10 +23,10 @@ export const TYPING_MS = 1000;
 
 /** What is heard and what came of it; `LiveVoice` with all the words so far, the state and the errors it reports. */
 export type Recorder = { start(): Promise<void>; stop(): void; dispose(): void };
-export type MakeRecorder = (onText: (text: string) => void, onState: (state: VoiceState) => void, onError: (error: string) => void) => Recorder;
+export type MakeRecorder = (onText: (text: string) => void, onState: (state: VoiceState) => void, onError: (error: string) => void, onNote: (note: VoiceNote | null) => void) => Recorder;
 
-/** Why a dictation did not end in its words, or in their being sent: the recognizer's error, or `late`: Enter waited long enough. */
-export type Trouble = { error: string; unsent: boolean } | { late: true };
+/** Why a dictation did not end in its words, or in their being sent: the recognizer's error, or `late`: Enter waited long enough. `note`: all the words are in, and it was not the person who ended it. */
+export type Trouble = { error: string; unsent: boolean } | { late: true } | { note: VoiceNote };
 
 /** The box a dictation belongs to, or what stands in for it while another conversation is shown. */
 export type DictationBox = {
@@ -39,7 +39,7 @@ export type DictationBox = {
 };
 
 /** What the box shows of it. */
-export type Dictating = { state: Exclude<VoiceState, "idle">; /** Enter was pressed: it goes with the last words. */ sends: boolean };
+export type Dictating = { state: Exclude<VoiceState, "idle">; /** Enter was pressed: it goes with the last words. */ sends: boolean; /** What the person should know while it goes on. */ note?: VoiceNote | null };
 
 const going = new Map<SessionKey, Dictation>();
 const listeners = new Set<() => void>();
@@ -67,7 +67,7 @@ export class Dictation {
 
   constructor(public at: SessionKey, before: string, record: MakeRecorder, private waitMs = SEND_WAIT_MS, private typingMs = TYPING_MS) {
     this.words = new SpokenText(before);
-    this.recorder = record((now) => this.heard(now), (state) => this.turned(state), (error) => (this.error = error));
+    this.recorder = record((now) => this.heard(now), (state) => this.turned(state), (error) => (this.error = error), (note) => this.show({ ...this.view, note }));
   }
 
   get text() {
@@ -117,7 +117,7 @@ export class Dictation {
   private turned(state: VoiceState) {
     if (this.over) return;
     if (state !== "idle") return this.show({ ...this.view, state });
-    const { box, error } = this, { sends } = this.view;
+    const { box, error } = this, { sends, note } = this.view;
     if (!box || this.typing || this.composing) {
       this.held = true;
       return this.show({ ...this.view, state: "transcribing" });
@@ -125,6 +125,7 @@ export class Dictation {
     this.end();
     if (error !== null) box.tell({ error, unsent: sends });
     else if (sends) box.send(this.text, this.alt);
+    else if (note && note.kind !== "link") box.tell({ note });
   }
   private show(view: Dictating) {
     this.view = view;

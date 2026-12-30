@@ -34,7 +34,7 @@ export function clampWidth(w: number, page: number, share = 0.6): number {
 /** A byte count in words: 812 B, 14.2 KB, 3.1 MB. */
 export function sizeWords(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  if (n < 1023.5 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`; // above it rounds to 1024 KB
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 

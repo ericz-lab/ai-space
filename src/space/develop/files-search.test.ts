@@ -54,6 +54,13 @@ describe("ranking", () => {
     expect(tier("src/web/App.tsx", "eb/ap")).toBe(3);
   });
 
+  test("a name stored decomposed is found as it is typed, and answered as it is stored", () => {
+    const all = entries("docs/Café.md".normalize("NFD"), "한글/a.ts".normalize("NFD"));
+    expect(names(rankPaths(all, "café"))).toEqual(["docs/Café.md".normalize("NFD")]);
+    expect(names(rankPaths(all, "한글"))[0]).toBe("한글".normalize("NFD"));
+    expect(names(rankPaths(entries("Café.md"), "café".normalize("NFD")))).toEqual(["Café.md"]);
+  });
+
   test("the best first; ties go to the shallower and shorter path", () => {
     const all = entries("src/web/develop-api.ts", "src/api.ts", "api.ts", "docs/rapid.md", "src/api/index.ts", "lib/deep/api.ts");
     expect(names(rankPaths(all, "api"))).toEqual(["src/api", "api.ts", "src/api.ts", "lib/deep/api.ts", "src/web/develop-api.ts", "docs/rapid.md", "src/api/index.ts"]);

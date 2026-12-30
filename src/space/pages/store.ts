@@ -10,6 +10,7 @@ import { kindOf, kindSql } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
 import { PageError } from "./errors.ts";
 import { cleanOrigin, sessionsOf, type Origin } from "./origin.ts";
+import { JUNK, LEFT_OUT, leaveOut, leftOutText } from "./left-out.ts";
 import { sha256, type ObjectStore } from "./objects.ts";
 import { DecodeError, decode, fields, number, object, oneOf, optional, record, string } from "../decode.ts";
 
@@ -170,7 +171,7 @@ export function cleanPath(p: string): string {
 /** A version's kind from its file map (the registry builds the SQL). */
 const KIND_SQL = kindSql("v.files");
 
-const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|__MACOSX(\/.*)?|\.git(\/.*)?)$/;
+const isJunk = (path: string) => JUNK.test(path) || path.startsWith("__MACOSX/");
 
 /**
  * Clean paths, drop junk, strip one shared top folder, and make a lone HTML file the index. The
@@ -182,7 +183,7 @@ export function normalize(uploads: Upload[]): Upload[] {
 
 /** normalize, with the kind's warnings (problems that still publish). */
 export function checkUpload(uploads: Upload[]): { files: Upload[]; warnings: Warning[] } {
-  let files = uploads.map((u) => ({ path: cleanPath(u.path), bytes: u.bytes })).filter((f) => !JUNK.test(f.path) && !f.path.startsWith("__MACOSX/"));
+  let files = uploads.map((u) => ({ path: cleanPath(u.path), bytes: u.bytes })).filter((f) => !isJunk(f.path));
   if (!files.length) throw new PageError("no_files");
   const rooted = () => kindOf((p) => files.some((f) => f.path === p)) !== null;
   const first = files[0]!.path.split("/")[0]!;
@@ -417,10 +418,13 @@ export class Store {
    * `name` set: update that page, or create it with exactly that name.
    * `name` unset: a new page named after `hint` (a file or folder name).
    */
-  /** `warnings` receives the kind's warnings (the page publishes anyway). */
+  /** `warnings` receives what was left out (left-out.ts) and the kind's warnings (the page publishes anyway). */
   async publish(input: { name?: string; hint?: string; uploads: Upload[]; visibility?: Visibility; spa?: boolean; note?: string; origin?: Origin | null; warnings?: (w: Warning[]) => void }): Promise<Site> {
-    const { files, warnings } = checkUpload(input.uploads);
-    input.warnings?.(warnings);
+    // One file alone was named by the person and is the page itself; of several, the hidden ones came along.
+    const sent = input.uploads.map((u) => ({ path: cleanPath(u.path), bytes: u.bytes })).filter((f) => !isJunk(f.path));
+    const { files: uploads, left } = sent.length > 1 ? leaveOut(sent) : { files: sent, left: [] };
+    const { files, warnings } = checkUpload(uploads);
+    input.warnings?.(left.length ? [{ code: LEFT_OUT, text: leftOutText(left), paths: left }, ...warnings] : warnings);
     if (files.length > this.opts.maxFiles) throw new PageError("too_many_files", 400, `${files.length} > ${this.opts.maxFiles}`);
     const bytes = files.reduce((s, f) => s + f.bytes.byteLength, 0);
     if (bytes > this.opts.maxSiteBytes) throw new PageError("too_large", 413, `${Math.round(this.opts.maxSiteBytes / 1048576)} MB`);
@@ -614,6 +618,11 @@ export class Store {
   thread(id: number): Thread | null {
     const r = this.db.query("SELECT * FROM pages_threads WHERE id = ?").get(id) as Row | null;
     return r ? toThread(r) : null;
+  }
+
+  /** The version a thread was opened on: where its anchor was picked. */
+  threadBase(id: number): number | null {
+    return this.db.query<{ base: number }, [number]>("SELECT base FROM pages_messages WHERE thread = ? ORDER BY id LIMIT 1").get(id)?.base ?? null;
   }
 
   threads(site: string): Thread[] {

@@ -119,6 +119,17 @@ export function renderEnvFile(vars: Record<string, string>): { text: string; ski
 }
 
 /**
+ * Ends an environment file that was written but whose restart has not succeeded yet. The file then
+ * differs from what the next sync renders, so a restart that failed, or a Server that stopped before
+ * it, is done again instead of taken for "unchanged". A comment to systemd and to the shell launchd starts.
+ */
+const PENDING = "# Not in use yet: the restart that takes it is under way or failed.\n";
+
+export const pendingEnv = (text: string): string => text + PENDING;
+
+export const isPendingEnv = (text: string | undefined): boolean => text?.endsWith(PENDING) === true;
+
+/**
  * The command as one double-quoted `ExecStart=` word: systemd unquotes it,
  * so `\` and `"` are escaped for that, and `%` and `$` are doubled so
  * systemd neither expands specifiers nor environment variables in it;

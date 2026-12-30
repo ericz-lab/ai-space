@@ -10,6 +10,8 @@ export interface ObjectStore {
   put(sha: string, bytes: Uint8Array): Promise<void>;
   /** `null` when the object is missing. */
   get(sha: string): Promise<Uint8Array | null>;
+  /** The bytes from `start` up to `end` (not included), without reading the rest; `null` when the object is missing. */
+  part(sha: string, start: number, end: number): Promise<Uint8Array | null>;
   delete(sha: string): Promise<void>;
 }
 
@@ -37,6 +39,10 @@ export class DiskObjects implements ObjectStore {
     const f = Bun.file(this.path(sha));
     return (await f.exists()) ? new Uint8Array(await f.arrayBuffer()) : null;
   }
+  async part(sha: string, start: number, end: number) {
+    const f = Bun.file(this.path(sha));
+    return (await f.exists()) ? await f.slice(start, end).bytes() : null;
+  }
   async delete(sha: string) {
     try {
       unlinkSync(this.path(sha));
@@ -54,6 +60,9 @@ export class MemoryObjects implements ObjectStore {
   }
   async get(sha: string) {
     return this.map.get(sha) ?? null;
+  }
+  async part(sha: string, start: number, end: number) {
+    return this.map.get(sha)?.slice(start, end) ?? null;
   }
   async delete(sha: string) {
     this.map.delete(sha);

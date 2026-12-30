@@ -8,7 +8,7 @@ import { type Key, type Lang, t } from "./i18n.ts";
 import { accelerator, type Platform } from "./platform.ts";
 
 export type MenuItemSpec =
-  | { type: "command"; id: string; label: string; accelerator?: string; enabled: boolean; checked?: boolean }
+  | { type: "command"; id: string; label: string; accelerator?: string; enabled: boolean; checked?: boolean; /** A second key for a command, not shown. */ hidden?: true }
   | { type: "role"; role: string; label?: string; accelerator?: string }
   | { type: "separator" };
 
@@ -120,7 +120,15 @@ export function buildMenu(s: MenuState): MenuSpec[] {
   menus.push({
     id: "view",
     label: w("viewMenu"),
-    items: [{ type: "role", role: "togglefullscreen", label: w("toggleFullScreen") }, ...(s.devtools ? [cmd("devtools", w("developerTools"), mac ? "Mod+Alt+I" : "Ctrl+Shift+I")] : []), ...extra("view")],
+    items: [
+      cmd("actual-size", w("actualSize"), "Mod+0"),
+      cmd("zoom-in", w("zoomIn"), "Mod+Plus"),
+      cmd("zoom-out", w("zoomOut"), "Mod+-"),
+      // `Plus` is the key with Shift where + needs it (US, Japanese); the same key without it, and the number pad, do it too.
+      ...([["zoom-in", "Mod+="], ["zoom-in", "Mod+numadd"], ["zoom-out", "Mod+numsub"], ["actual-size", "Mod+num0"]] as const).map(([id, key]): MenuItemSpec => ({ type: "command", id, label: id, accelerator: acc(key)!, enabled: true, hidden: true })),
+      { type: "separator" },
+      { type: "role", role: "togglefullscreen", label: w("toggleFullScreen") }, ...(s.devtools ? [cmd("devtools", w("developerTools"), mac ? "Mod+Alt+I" : "Ctrl+Shift+I")] : []), ...extra("view"),
+    ],
   });
 
   menus.push({
@@ -128,7 +136,7 @@ export function buildMenu(s: MenuState): MenuSpec[] {
     label: w("windowMenu"),
     ...(mac ? { role: "windowMenu" } : {}),
     // macOS has no File menu: Close (Cmd+W, which hides the window) lives here.
-    items: [cmd("main-window", w("mainWindow"), "Mod+0"), ...(mac ? [cmd("close-window", w("closeTab"), "Mod+W")] : []), { type: "separator" }, { type: "role", role: "minimize", label: w("minimize") }, { type: "role", role: "zoom", label: w("zoom") }, ...extra("window")],
+    items: [cmd("main-window", w("mainWindow")), ...(mac ? [cmd("close-window", w("closeTab"), "Mod+W")] : []), { type: "separator" }, { type: "role", role: "minimize", label: w("minimize") }, { type: "role", role: "zoom", label: w("zoom") }, ...extra("window")],
   });
 
   menus.push({ id: "help", label: w("helpMenu"), ...(mac ? { role: "help" } : {}), items: [cmd("documentation", w("documentation")), ...extra("help")] });

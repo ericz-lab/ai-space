@@ -172,11 +172,14 @@ export function Composer({ t, idPrefix, file, sel, text, busy, onText, onAdd, on
 
 /**
  * A comment's card: its state (`stateLabel`, each view words it), its lines, Edit and Delete. `onSave` and
- * `onDelete` reject on failure: the edit then stays open and `onError` says why.
+ * `onDelete` reject on failure: the edit then stays open and `onError` says why. `edits` keeps an open
+ * edit's text by comment id while the card is not on screen (another tab, the diff read again).
  */
-export function CommentCard({ t, c, stateLabel, onSave, onDelete, onError }: { t: T; c: Comment; stateLabel: string; onSave: (body: string) => Promise<unknown>; onDelete: () => Promise<unknown>; onError: (e: unknown) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(c.body);
+export function CommentCard({ t, c, stateLabel, onSave, onDelete, onError, edits }: { t: T; c: Comment; stateLabel: string; onSave: (body: string) => Promise<unknown>; onDelete: () => Promise<unknown>; onError: (e: unknown) => void; edits?: Map<number, string> }) {
+  const [editing, setEditingNow] = useState(() => edits?.has(c.id) ?? false);
+  const [text, setTextNow] = useState(() => edits?.get(c.id) ?? c.body);
+  const setText = (s: string) => (edits?.set(c.id, s), setTextNow(s));
+  const setEditing = (on: boolean) => (on || edits?.delete(c.id), setEditingNow(on));
   const where = rangeLabel(t, c.side, c.startLine, c.endLine);
   return (
     <div className={`chg-card ${c.state}`}>

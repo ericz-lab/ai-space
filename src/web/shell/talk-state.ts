@@ -5,7 +5,7 @@ import { LEVELS, type Level } from "../../space/permissions/types.ts";
 import { type SessionKey, type SessionView, type Turn, type TurnSettings, developerBase, startChat, startTurn, warmChat } from "../develop/develop-api.ts";
 import type { ChatImage } from "../chat-images.ts";
 import type { Aside } from "../develop/composer/SideQuestion.tsx";
-import { nextOfQueue } from "../develop/develop-composer-rules.ts";
+import { isEdited, nextOfQueue, saysSame } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { atRisk } from "../leaving.ts";
 import { requestId } from "../request-id.ts";
@@ -168,7 +168,9 @@ export const setFresh = (v: ConversationView, whole: boolean) => put(v.id, { fre
 export const dropFresh = (key: string) => put(key, { fresh: undefined });
 export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])): void {
   const k = knownOf(key), queue = typeof next === "function" ? next(k.queue) : next;
-  put(key, { queue, refused: undefined, ...(queue.length ? {} : { held: undefined }) });
+  // An edit opened, or closed with nothing changed, says nothing of a queue that was refused; the queue handed back as it is, is sent again.
+  const as = queue !== k.queue && saysSame(queue, k.queue);
+  put(key, { queue, refused: as ? k.refused : undefined, ...(queue.length ? {} : { held: undefined }) });
 }
 export const setAdded = (key: string, next: (now: Added[]) => Added[]) => put(key, { added: next(knownOf(key).added) });
 /** What of `added` none of `turns` tells: a turn over before it was given is not asked, one without a time counts among the last few. */
@@ -331,7 +333,7 @@ const draining = new Set<string>();
 export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
   const { queue, refused, held, going: before } = knownOf(c.key);
   // One that is still on its way may turn out to be for this queue, or the turn it waits for.
-  if (!queue.length || held || refused !== undefined || before.some((g) => !g.kept) || draining.has(c.key)) return;
+  if (!queue.length || isEdited(queue) || held || refused !== undefined || before.some((g) => !g.kept) || draining.has(c.key)) return;
   const { turn, rest } = nextOfQueue(queue);
   const going = queue.slice(0, queue.length - rest.length);
   // What stays behind must not go while this one is on its way.

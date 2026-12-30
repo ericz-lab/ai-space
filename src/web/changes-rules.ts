@@ -1,4 +1,5 @@
 import type { CommentView } from "../space/worktrees/comments.ts";
+import { AROUND } from "../space/worktrees/seen-lines.ts";
 import type { DiffFile, DiffLine, DiffSide } from "../space/worktrees/diff.ts";
 
 /**
@@ -33,6 +34,25 @@ export function rangeOf(file: Pick<DiffFile, "hunks">, sel: Selection): { side: 
   const nums = picked.map((l) => lineNo(l, side)).filter((n): n is number => n !== null);
   if (!nums.length) return undefined;
   return { side, start: nums[0]!, end: nums[nums.length - 1]!, from, to };
+}
+
+/**
+ * The selection made on `before`, on the same lines of the file as it is `now`: where the picked lines
+ * with those around them are found once. Null when they are gone, or are there more than once.
+ */
+export function follow(before: Pick<DiffFile, "hunks">, now: Pick<DiffFile, "hunks">, sel: Selection): Selection | null {
+  const was = before.hunks[sel.hunk]?.lines;
+  if (!was) return null;
+  const same = now.hunks[sel.hunk]?.lines;
+  if (same && JSON.stringify(same) === JSON.stringify(was)) return sel;
+  const text = (lines: DiffLine[]) => lines.map((l) => `${l.kind} ${l.text}`).join("\n");
+  const start = Math.max(0, Math.min(sel.anchor, sel.end) - AROUND);
+  const picked = was.slice(start, Math.max(sel.anchor, sel.end) + AROUND + 1);
+  const wanted = text(picked);
+  const found = now.hunks.flatMap((h, hunk) => h.lines.flatMap((_, at) => (at + picked.length <= h.lines.length && text(h.lines.slice(at, at + picked.length)) === wanted ? [{ hunk, by: at - start }] : [])));
+  const [only] = found;
+  if (!only || found.length > 1) return null;
+  return { ...sel, hunk: only.hunk, anchor: sel.anchor + only.by, end: sel.end + only.by };
 }
 
 /** Whether a line (by its index in a hunk) is in the selection. */

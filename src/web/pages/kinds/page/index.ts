@@ -28,6 +28,7 @@ export const page: WebKind = {
       part: (id) => (id === "" ? { id: "", title: "", file: "", w: frame.clientWidth, h: frame.clientHeight } : undefined),
       track: (list) => anchors.track(list),
       rect: (a, key) => anchors.rect(a, key),
+      changed: (a, key) => anchors.changed(a, key),
       reveal: (a) => anchors.reveal(a),
       setCommenting: (on, accent) => anchors.setCommenting(on, accent),
       elsewhere: (a) => anchors.elsewhere(a),

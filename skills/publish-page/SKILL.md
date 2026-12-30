@@ -30,7 +30,9 @@ Rules:
 1. What is at the root decides the kind of page (below): `index.html` for an ordinary page, or one
    kind's JSON file. A lone HTML file becomes the index by itself; a folder or zip with one top
    folder inside is unwrapped. `publish` prints warnings for things that published but will not
-   show as meant: fix them and publish again.
+   show as meant: fix them and publish again. Hidden files (names starting with `.`, but for
+   `.well-known`) and secrets are left out of a folder or zip and named in a warning; a file the page
+   needs must have a name without the dot.
 2. Publishing with an existing `--name` replaces what that address shows (the old version stays in
    the history). Confirm with the user before overwriting a page you did not create in this task.
 3. Publish from the conversation that wrote the page and keep the source where it is: `publish`

@@ -8,6 +8,9 @@ import { useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
+import TerminalNotice, { type TerminalSay, afterCopy } from "./TerminalNotice.tsx";
+import { takeCopies } from "./terminal-copy.ts";
+import { takeCellWidths } from "./terminal-width.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
@@ -50,6 +53,8 @@ type Tab = {
   shown?: boolean;
   /** Waits for the machine's passphrase. */
   locked?: boolean;
+  /** What the page has to say over it. */
+  say?: TerminalSay;
   /** The tab was closed. */
   gone?: boolean;
 };
@@ -234,7 +239,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       // A Ctrl or Alt armed on the key row applies to the next character from the keyboard.
       const { data, spent } = typedSequence(d, modsRef.current);
       if (spent) disarm();
-      link.send(enc.encode(data));
+      if (!link.send(enc.encode(data))) bump(tab, { say: { kind: "paste-too-long" } });
     });
     term.onBinary((d) => link.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
     term.onResize(({ cols, rows }) => link.resize(cols, rows));
@@ -274,11 +279,13 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
 
   /** A tab on `m`, for a new session or for the one remembered in `slot`. */
   const addTab = (m: Machine, slot?: string) => {
-    const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, convertEol: false });
+    const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, convertEol: false, allowProposedApi: true });
+    takeCellWidths(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
     const key = `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const tab: Tab = { key, machine: m, n: (counters.current[m.name] = (counters.current[m.name] ?? 0) + 1), term, fit, state: "connecting", started: false, slot: slot ?? SLOT + key, ...(slot ? { found: true } : {}) };
+    takeCopies(term, (text) => bump(tab, { say: afterCopy(text, tab.say) }));
     setTabs((all) => [...all, tab]);
     setCur(tab.key);
   };
@@ -471,6 +478,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           {tabs.map((tab) => (
             <div key={tab.key} className={`term-pane ${tab.key === cur ? "" : "hidden"}`} ref={(el) => mount(tab, el)} />
           ))}
+          {current && <TerminalNotice say={current.say} onDone={() => bump(current, { say: undefined })} t={t} />}
           {current && (current.state === "connecting" || current.state === "lost") && (
             <span className={`term-state ${current.state}`} role="status">
               {t(current.state === "lost" ? "term.lost" : "term.connecting")}

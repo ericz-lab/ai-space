@@ -67,6 +67,10 @@ const BROWSER: LinkEnv = {
 };
 
 const REQUEST_MS = 10_000;
+/** Keys and pastes go out in frames of at most this: the Space closes a socket over a frame of more than a megabyte (terminal/api.ts). */
+const FRAME_BYTES = 64 * 1024;
+/** What the shell's helper lets wait (pty_helper.py `MAX_PENDING`). It refuses input beyond that piece by piece, which would leave holes in a paste. */
+const MAX_INPUT = 8 * 1024 * 1024;
 /** Said to the machine at least this often: how much is drawn. */
 const ACK_BYTES = 64 * 1024;
 const ACK_MS = 250;
@@ -128,8 +132,11 @@ export class TerminalLink {
     void (this.kept ? this.back() : this.open());
   }
 
-  send(data: Uint8Array): void {
-    if (this.state === "open") this.ws?.send(data);
+  /** False when `data` is more than the terminal can take: nothing of it was sent. */
+  send(data: Uint8Array): boolean {
+    if (data.length > MAX_INPUT) return false;
+    if (this.state === "open") for (let at = 0; at < data.length; at += FRAME_BYTES) this.ws?.send(data.subarray(at, at + FRAME_BYTES));
+    return true;
   }
 
   resize(cols: number, rows: number): void {
@@ -314,12 +321,19 @@ export class TerminalLink {
   /** Ask whether anybody is there. Only for a session that can be taken up again: for any other a wrong guess would end the shell. */
   private probe(): void {
     if (this.state !== "open" || !this.kept || this.pong !== undefined) return;
-    const asked = Date.now();
     this.say({ type: "ping" });
+    this.await();
+  }
+
+  private await(): void {
+    const asked = Date.now();
+    const waiting = this.ws?.bufferedAmount ?? 0;
     this.pong = setTimeout(() => {
       this.pong = undefined;
       // A page that was asleep meanwhile has not listened: ask again.
       if (Date.now() - asked > this.env.pongMs * 2) this.probe();
+      // The question stands behind a long paste that is still going out: somebody is taking it.
+      else if ((this.ws?.bufferedAmount ?? 0) < waiting) this.await();
       else this.lose();
     }, this.env.pongMs);
   }

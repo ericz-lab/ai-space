@@ -51,10 +51,11 @@ export function peerPreview(peers: PagesPeers): PeerPreview {
     const client = peers.get(path.peer);
     if (!client) return notFound(method);
     const search = new URL(req.url).search;
+    const range = req.headers.get("range");
     let up: Response;
     try {
       up = await client.request(`${PEER_PREVIEW}/${path.name}@${path.num}${path.rest ?? "/"}${search}`, {
-        headers: { accept: "*/*", [BASE_HEADER]: base, ...(tab ? { [TAB_HEADER]: "1" } : {}) },
+        headers: { accept: "*/*", [BASE_HEADER]: base, ...(tab ? { [TAB_HEADER]: "1" } : {}), ...(range ? { range } : {}) },
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(PREVIEW_TIMEOUT_MS)]),
         redirect: "manual",
       });
@@ -73,7 +74,18 @@ export function peerPreview(peers: PagesPeers): PeerPreview {
       await up.body?.cancel().catch(() => {});
       return sandboxed(plain(403, `${path.peer} does not share its pages with this machine`, `${path.peer} 没有向这台机器开放页面`, method));
     }
-    return sandboxed(new Response(method === "HEAD" ? null : up.body, { status: up.status, headers: { "content-type": type } }));
+    return sandboxed(new Response(method === "HEAD" ? null : up.body, { status: up.status, headers: { "content-type": type, ...partOf(up) } }));
+  };
+}
+
+/** What says which part of a file an answer is (sites.ts `rangeOf`), for a player; none from an older peer, which sends the whole. */
+function partOf(up: Response): Record<string, string> {
+  const range = up.headers.get("content-range") ?? "";
+  const at = /^bytes (\d+)-(\d+)\/\d+$/.exec(range);
+  return {
+    ...(up.headers.get("accept-ranges") === "bytes" ? { "accept-ranges": "bytes" } : {}),
+    ...(range ? { "content-range": range } : {}),
+    ...(at ? { "content-length": String(Number(at[2]) - Number(at[1]) + 1) } : {}),
   };
 }
 

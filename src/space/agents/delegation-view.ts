@@ -19,11 +19,11 @@ export type DelegationNoteView = {
   at: string;
   kind: NoteKind;
   text: string;
-  /** `say`: the runtime took the message into the running turn. */
+  /** `say`: the runtime took the message into the running turn; absent while that is not known (`reason: unconfirmed`). */
   taken?: boolean;
   /** `say`: when the runtime reported the agent read it (the run's `steer` event). */
   readAt?: string | null;
-  /** `say` not taken: why (`ended`, `unsupported`, `unreachable` for a machine that did not answer). `stop`: who stopped it (`delegator`, `person`). `result`: how it reached the delegator. */
+  /** `say` not taken: why (`ended`, `unsupported`, `unreachable` for a machine that did not answer), or `unconfirmed` when the machine's answer was lost. `stop`: who stopped it (`delegator`, `person`). `result`: how it reached the delegator. */
   reason?: string;
 };
 

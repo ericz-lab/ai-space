@@ -249,8 +249,9 @@ The panel and the command reach the files through owner routes (`src/space/agent
 GET    /api/memory                         the scopes: shared, then each app whose agents keep memory: app or that has files
 GET    /api/memory/shared                  its files (index first, local/ last): name, size, modifiedAt, title, description,
                                            machine, local, indexed (on this machine); this machine's name; the limits
-GET    /api/memory/shared/:file            { name, text }; local%2F<name>.md for one of local/
-PUT    /api/memory/shared/:file            { text }: the file written whole, at most 64 KB, then the index; not MEMORY.md
+GET    /api/memory/shared/:file            { name, text, hash }; local%2F<name>.md for one of local/
+PUT    /api/memory/shared/:file            { text, base? }: the file written whole, at most 64 KB, then the index; not MEMORY.md;
+                                            base is the hash it was edited from (null: a new file): 409 when it is another by now
 DELETE /api/memory/shared/:file            the file, then the index; not MEMORY.md
        /api/memory/apps/:app[/:file]       the same for an app's own memory
 GET    /api/memory/sync                    on a hub: the sync with each peer, the files held back, the conflicts; elsewhere hub: false
@@ -258,7 +259,7 @@ POST   /api/memory/sync                    a round now, then the same
 POST   /api/memory/sync/approve            { file }: the held-back versions of the file travel as they are
 ```
 
-A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), or such a name under `local/`, never another path; an entry that is a link or a directory (a `local/` that is a link too) is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say). Settings › Memory shows each fact's `machine:` and opens `MEMORY.md` read-only.
+A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), or such a name under `local/`, never another path; an entry that is a link or a directory (a `local/` that is a link too) is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say). Settings › Memory shows each fact's `machine:` and opens `MEMORY.md` read-only. When an agent or the sync changed a file while it was being edited there, Save writes nothing and shows the file as it is now beside the text; a second Save replaces it. Unsaved text is asked about before another file or scope takes its place, and kept when another section of Settings is opened.
 
 ##### Memory on several machines
 

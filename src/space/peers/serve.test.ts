@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createPeerReadinessRoutes, type Readiness, readinessOfPeer } from "../model/readiness.ts";
 import { parseSnapshot } from "./client.ts";
 import { mergeAgents, mergeImplicitAgents } from "./merge.ts";
 import { createPeerServeHandlers, type PeerRoutes } from "./serve.ts";
@@ -75,4 +76,18 @@ test("the assistants of apps without an agent travel beside the agents, so an ol
   // An older peer sends no such list.
   const { implicitAgents: _, ...older } = snap;
   expect(mergeImplicitAgents("box", older, new Set())).toEqual([]);
+});
+
+test("the machine's own word on whether it answers reaches the hub", async () => {
+  const none: PeerRoutes = new Proxy({}, { get: () => () => Response.json({ ok: true, apps: [], services: [], widgets: [], agents: [] }) });
+  const own: Readiness = { machine: "", state: "signed-out", canSend: false, clis: [{ cli: "claude", kind: "claude-code", installed: true, signedIn: false, configured: true }], refused: [], limited: { name: "codex", kind: "quota", until: "2026-12-30T12:00:00.000Z" } };
+  const read = async (readiness: Readiness) => {
+    const routes = createPeerServeHandlers({ name: "box", panel: none, agents: none, readiness: { here: () => readiness, routes: createPeerReadinessRoutes({ here: () => readiness, recheck: async () => {} }) } });
+    const get = (routes["/api/peer/snapshot"] as unknown as { GET: Call }).GET;
+    const snap = parseSnapshot(await (await get(Object.assign(new Request("http://box.test/api/peer/snapshot"), { params: {} }), undefined)).json());
+    return readinessOfPeer({ machine: "box", stale: false, readiness: snap.readiness });
+  };
+  expect(await read(own)).toEqual({ ...own, machine: "box" });
+  // A newer machine's state this version has no word for holds nobody up.
+  expect(await read({ ...own, state: "resting" as never })).toMatchObject({ state: "unknown", canSend: true });
 });

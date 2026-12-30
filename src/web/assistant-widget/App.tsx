@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { splitChoices } from "../../space/agents/choices.ts";
 import { isFields } from "../../space/decode.ts";
 import type { Dock } from "../dock/core.ts";
-import { readChatImages, imageURL } from "../chat-images.ts";
+import { addChatImages, imageURL } from "../chat-images.ts";
 import { ChatCards } from "../ChatCards.tsx";
 import { RunSteps } from "../ChatWork.tsx";
 import { imeKey, submitsChat } from "../ime-keys.ts";
 import { relTime } from "../format.ts";
 import { LangContext, translate, type Key as PanelKey } from "../i18n.ts";
 import { routeAt } from "../run-follow.ts";
-import type { VoiceState } from "../voice.ts";
+import type { VoiceNote, VoiceState } from "../voice.ts";
 import { Conversation, type AiMsg, type Msg } from "./conversation.ts";
 import { browserDictation, Dictation, dictationMode } from "./dictation.ts";
 import { type Key, type Lang, tr } from "./i18n.ts";
@@ -162,18 +162,16 @@ export function Assistant(props: {
     if (imagesOff) { setImageError(t("imagesOff", { model: imagesModel })); return; }
     const problem = checkImages(files, images);
     if (problem) { setImageError(problemText(problem)); return; }
-    try {
-      const read = await readChatImages(files, images.map(({ bytes: _b, ...img }) => img));
-      setImages([...images, ...read.slice(images.length).map((img, i) => ({ ...img, bytes: files[i]!.size }))]);
-    } catch {
-      setImageError(t("image.read"));
-    }
+    const { added, left } = await addChatImages(files, images);
+    setImages((now) => [...now, ...added.map((img) => ({ ...img, bytes: (img.data.length * 3) / 4 }))]);
+    if (left.length) setImageError(t("image.read"));
   };
 
   // ---- dictation
   const micMode = useMemo(() => dictationMode(speech, browserDictation()), [speech]);
   const [voice, setVoice] = useState<VoiceState>("idle");
   const [voiceError, setVoiceError] = useState("");
+  const [voiceNote, setVoiceNote] = useState<VoiceNote | null>(null);
   const dictation = useRef<Dictation | null>(null);
   const caret = useRef<number | null>(null);
   const voiceBusy = voice !== "idle";
@@ -187,6 +185,7 @@ export function Assistant(props: {
     const before = value.slice(0, start);
     const after = value.slice(end);
     setVoiceError("");
+    setVoiceNote(null);
     const d = (dictation.current = new Dictation(micMode, lang, (said) => {
       const r = spliceDictation(before, said, after);
       caret.current = r.caret;
@@ -198,7 +197,7 @@ export function Assistant(props: {
         const at = caret.current;
         requestAnimationFrame(() => { const box = inputRef.current; if (box) { box.focus(); if (at !== null) box.setSelectionRange(at, at); } });
       }
-    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg }))));
+    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg })), setVoiceNote));
     void d.start();
   };
   useEffect(() => () => dictation.current?.dispose(), []);
@@ -438,6 +437,7 @@ export function Assistant(props: {
             </div>
           )}
           {(contextError || imageError || voiceError || choiceError || stopError) && <p className="err" role="alert">{contextError || imageError || voiceError || choiceError || stopError}</p>}
+          {voiceNote && !voiceError && <p className="note" role="status">{t(`note.${voiceNote.kind}`, voiceNote)}</p>}
           <div className="box">
             <textarea
               dir="auto"

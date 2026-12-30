@@ -25,6 +25,7 @@ describe("the panels' rules", () => {
 
   test("sizes in words, and a command typed without the Enter that would run it", () => {
     expect([sizeWords(812), sizeWords(14_500), sizeWords(3 * 1024 * 1024)]).toEqual(["812 B", "14 KB", "3.0 MB"]);
+    expect(sizeWords(1024 * 1024 - 1)).toBe("1.0 MB");
     expect(typedCommand("bun test\n")).toBe("bun test");
     expect(typedCommand("a\nb\r\n")).toBe("a b");
   });

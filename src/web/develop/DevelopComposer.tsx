@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
-import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
+import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
@@ -11,12 +11,12 @@ import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
 import VoiceButton, { Spinner } from "./composer/VoiceButton.tsx";
 import { type Trouble, SEND_WAIT_MS, dictate, dictationAt, useDictation } from "./composer/dictation.ts";
-import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, isEdited, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { onLeaving } from "../leaving.ts";
-import { LiveVoice, loadVoiceLanguage, voiceLanguage } from "../voice.ts";
+import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote } from "../voice.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
@@ -24,6 +24,7 @@ import { reasonKey, savedModel } from "../model-choices.tsx";
 // Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./panels/picks.ts";
 import { pickLabel, withPicks } from "../../space/develop/preview-rules.ts";
+import { sentWords } from "../../space/runtimes/tool-text.ts";
 import { withLogs } from "../../space/develop/preview-native.ts";
 import { imeKey } from "../ime-keys.ts";
 
@@ -191,10 +192,18 @@ export default function DevelopComposer({
     dictationAt(session.id)?.compose(on);
   };
   const pick = useRef<HTMLInputElement>(null);
+  /** Pictures being read and made smaller, which takes a moment on a phone. */
+  const adding = useRef<Promise<void> | null>(null);
+  const [reading, setReading] = useState(false);
+  /** The box's send as it is now, for what waited with an older one. */
+  const latest = useRef<(alt: boolean, said?: string) => Promise<void>>(async () => {});
   const running = isRunning(session);
   // What is being said into this box; `waits`: Enter was pressed, and it goes with the last words.
   const voice = useDictation(session.id);
   const waits = !!voice?.sends;
+  /** How the last one ended, when it was not the person who ended it. */
+  const [voiceNote, setVoiceNote] = useState<VoiceNote | null>(null);
+  const note = voice ? voice.note : voiceNote;
   // A Develop session's own lists, by its number; another conversation brings what its agent has.
   const own = typeof session.id === "number" ? session.id : null;
   const findFiles = tools ? tools.files : own !== null ? (q: string) => searchFiles(own, q) : null;
@@ -369,6 +378,7 @@ export default function DevelopComposer({
   }, [plain?.prefill, loadedFor]);
   useEffect(() => setErr(""), [plain?.heldBy]);
   useEffect(() => {
+    setVoiceNote(null);
     const trouble = troubles.get(session.id);
     if (trouble) tell(trouble);
     troubles.delete(session.id);
@@ -412,12 +422,25 @@ export default function DevelopComposer({
   };
 
   const take = async (picked: File[]) => {
-    try {
-      const next = await readChatImages(picked, images);
-      if (shown.current === session.id) setImages(next);
-    } catch {
-      setErr(t("chat.imageError"));
-    }
+    if (!picked.length) return;
+    setErr("");
+    // One selection after another: each counts the pictures the one before it brought.
+    const before = adding.current;
+    const mine = (async () => {
+      await before;
+      const at = shown.current === session.id ? written.current.images : [];
+      const { added, left } = await addChatImages(picked, at);
+      // Its box is not on the page any more: the pictures wait in its draft.
+      if (!boxes.has(session.id)) redraft(session.id, (d) => ({ ...d, images: [...d.images, ...added] }));
+      else flushSync(() => setImages((now) => [...now, ...added]));
+      if (left.length) setErr(leftWords(left, t));
+    })();
+    adding.current = mine;
+    setReading(true);
+    await mine;
+    if (adding.current !== mine) return;
+    adding.current = null;
+    setReading(false);
   };
   // Preview (desktop client): a picture the Preview tab took goes in as an attached file would.
   useEffect(() => {
@@ -465,13 +488,19 @@ export default function DevelopComposer({
   /** `said`: the box's words with the last ones of a dictation, which are not drawn yet. */
   const submit = async (alt: boolean, said = text) => {
     if ((busy && !follows) || session.missing) return;
+    // A picture is still being read: the message goes with it.
+    if (adding.current) {
+      await adding.current;
+      if (boxes.has(session.id)) await latest.current(alt, said === text ? undefined : said);
+      return;
+    }
     // Still being heard: the person has finished speaking, and it goes once, with the last words (docs/develop.md#voice).
     const spoken = dictationAt(session.id);
     if (spoken) {
       setErr("");
       return spoken.send(alt);
     }
-    const message = said.trim();
+    const message = sentWords(said);
     if (!message && !attached) return;
     // What the box does itself is never sent as a message.
     if (commandOf(message)) {
@@ -490,6 +519,7 @@ export default function DevelopComposer({
     }
     const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
+    setVoiceNote(null);
     // The box is empty from the press: what is written while the answer is on its way is the next message.
     remember(message);
     setPicks(session.id, []);
@@ -512,8 +542,9 @@ export default function DevelopComposer({
     if (consoleNote) setConsoleNote(session.id, consoleNote);
     giveBack(said, images, failed);
   };
+  latest.current = submit;
   /** Why the words said are not on their way; they are in the box. */
-  const tell = (x: Trouble) => setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
+  const tell = (x: Trouble) => "note" in x ? setVoiceNote(x.note) : setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
   // As it was last drawn for this session, so that the message goes there with what is attached, whichever is shown by then.
   useEffect(() => {
     if (loadedFor !== session.id) return;
@@ -526,13 +557,16 @@ export default function DevelopComposer({
     const spoken = dictationAt(session.id);
     if (spoken) return spoken.stop();
     setErr("");
-    const begun = dictate(session.id, text, (onText, onState, onError) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang)));
+    setVoiceNote(null);
+    const begun = dictate(session.id, text, (onText, onState, onError, onNote) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang), undefined, onNote));
     if (composing.current) begun.compose(true);
     begun.start();
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
-    const { behind: _, ...said } = turn;
+    // Pressed with its edit still open (a tap takes no focus from a field on iOS): the words are the edited ones.
+    const { behind: _, editing, ...queued } = turn;
+    const said = { ...queued, message: editing ?? queued.message };
     const failed = await sendNow(said);
     if (!failed) return;
     // Not taken: back where it was.
@@ -541,7 +575,7 @@ export default function DevelopComposer({
   };
   // The message before it is there: into the running turn, as it would have gone at the press. Without one the page sends the queue.
   useEffect(() => {
-    if (queue[0]?.behind && running && canSteer && !busy) void sendQueued(queue[0], 0);
+    if (queue[0]?.behind && !isEdited(queue) && running && canSteer && !busy) void sendQueued(queue[0], 0);
   }, [queue, running, canSteer, busy]);
 
   const history = promptHistory(prompts, sent);
@@ -611,7 +645,7 @@ export default function DevelopComposer({
   const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
-      {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
+      {onQueueChange && <QueueList key={session.id} title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
       <div
         ref={tellBox}
         className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}${waits ? " waits" : ""}`}
@@ -740,7 +774,7 @@ export default function DevelopComposer({
             )}
             {(!running || !plain || !empty) && (
               <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} aria-disabled={waits || undefined} disabled={empty || (busy && !follows) || session.missing} onClick={() => void submit(false)}>
-                {waits ? <Spinner /> : <Glyph name="send" size={16} weight={1.6} />}
+                {waits || reading ? <Spinner /> : <Glyph name="send" size={16} weight={1.6} />}
               </button>
             )}
           </div>
@@ -754,6 +788,7 @@ export default function DevelopComposer({
           </button>
         </p>
       )}
+      {note && <p className="develop-hint" role="status">{t(`mic.note.${note.kind}`, note)}</p>}
       {err && <p className="develop-err" role="alert">{err}</p>}
     </div>
   );

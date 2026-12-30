@@ -167,6 +167,32 @@ describe("supervisor", () => {
     expect(t.sup.lastOf("demo")?.action).toBe("failed");
   });
 
+  test.each(["daemon-reload", "restart"])("a %s that fails is done again by the next sync, not taken for unchanged", async (verb) => {
+    const t = await setup();
+    await t.sup.apply(mf("demo"));
+    const changed = mf("demo", { service: { command: "bun src/other.ts", port: 8710 } });
+    t.sd.failOn.add(verb);
+    expect((await t.sup.apply(changed)).action).toBe("failed");
+    expect((await t.sup.apply(changed)).action).toBe("failed");
+    t.sd.failOn.clear();
+    t.sd.calls.length = 0;
+    expect((await t.sup.apply(changed)).action).toBe("restarted");
+    expect(t.sd.calls).toEqual(["daemon-reload", "restart space-demo.service"]);
+    t.sd.calls.length = 0;
+    expect((await t.sup.apply(changed)).action).toBe("unchanged");
+    expect(t.sd.calls).toEqual([]);
+  });
+
+  test("an installation whose enable failed is enabled by the next sync, so it also starts at boot", async () => {
+    const t = await setup();
+    t.sd.failOn.add("enable");
+    expect((await t.sup.apply(mf("demo"))).action).toBe("failed");
+    t.sd.failOn.clear();
+    expect((await t.sup.apply(mf("demo"))).action).toBe("installed");
+    expect(t.sd.units.get("user:space-demo.service")).toMatchObject({ active: "active", enabled: "enabled" });
+    expect((await t.sup.apply(mf("demo"))).action).toBe("unchanged");
+  });
+
   test("remove (uninstall) clears unit and env file; sweep removes units of gone apps only", async () => {
     const t = await setup();
     await t.sup.apply(mf("demo"));

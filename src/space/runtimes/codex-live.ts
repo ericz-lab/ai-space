@@ -2,6 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { fieldsOrNull } from "../decode.ts";
+import { pastNpmShim } from "./npm-shim.ts";
+import { folderThere } from "./process.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { isPlainCall } from "./plain-command.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -13,6 +16,8 @@ import { clipOutput } from "./tool-text.ts";
  *
  * - Approvals: the thread runs with `approvalPolicy: "on-request"` (unless the tier is "all
  *   permissions"), so a command or edit outside the sandbox becomes a request to the host.
+ *   A connector's (MCP) tool that needs approval comes as an elicitation marked `codex_approval_kind`; what a
+ *   connector asks by itself (a form, a page to open) is declined, and the turn says so.
  *   A plain call of one of the turn's `spaceCommands` is let through: ai-space asks about it itself.
  * - The run token: Codex keeps variables named TOKEN from the commands it runs, so the turn's is set for the thread.
  * - Questions: `request_user_input`, which Codex otherwise offers only in plan mode, is enabled for
@@ -69,7 +74,7 @@ type TokenBreakdown = { inputTokens: number; cachedInputTokens: number; cacheWri
 const TOKEN_KINDS = ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens"] as const;
 const NO_TOKENS: TokenBreakdown = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
-type Approval = { rpcId: number | string; kind: "command" | "file" | "permissions" | "question"; permissions?: unknown; questions?: AgentQuestion[] };
+type Approval = { rpcId: number | string; kind: "command" | "file" | "permissions" | "question" | "connector"; permissions?: unknown; questions?: AgentQuestion[] };
 
 /**
  * The process's command after the binary: live web search, the plan tool (docs/runtimes.md#the-list-of-steps;
@@ -102,7 +107,7 @@ export class CodexLive implements LiveProcess {
   constructor(bin: string[], private readonly first: ChatTurn) {
     this.fingerprint = liveFingerprint(first);
     this.sid = first.fork ? null : first.sessionId ?? null;
-    this.proc = Bun.spawn([...bin, ...CODEX_LIVE_ARGS], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.proc = Bun.spawn(pastNpmShim([...bin, ...CODEX_LIVE_ARGS], first.env), { cwd: folderThere(first.cwd), env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))
@@ -189,6 +194,10 @@ export class CodexLive implements LiveProcess {
     this.questions.delete(id);
     if (approval.kind === "question") {
       this.write({ id: approval.rpcId, result: { answers: Object.fromEntries(Object.entries(given ?? {}).map(([q, a]) => [q, { answers: a }])) } });
+      return true;
+    }
+    if (approval.kind === "connector") {
+      this.write({ id: approval.rpcId, result: elicited(decision === "allow", scope === "session") });
       return true;
     }
     const result = approval.kind === "permissions"
@@ -286,10 +295,11 @@ export class CodexLive implements LiveProcess {
   private serverRequest(m: Rpc): void {
     const p = m.params ?? {};
     const t = this.current;
-    const kind = m.method === "item/commandExecution/requestApproval" ? "command" : m.method === "item/fileChange/requestApproval" ? "file" : m.method === "item/permissions/requestApproval" ? "permissions" : m.method === "item/tool/requestUserInput" ? "question" : null;
-    if (!kind || !t || t.stopping || !this.approvals || (t.id && p.turnId !== t.id)) {
+    const kind = m.method === "item/commandExecution/requestApproval" ? "command" : m.method === "item/fileChange/requestApproval" ? "file" : m.method === "item/permissions/requestApproval" ? "permissions" : m.method === "item/tool/requestUserInput" ? "question" : m.method === "mcpServer/elicitation/request" ? "connector" : null;
+    if (!kind || !t || t.stopping || !this.approvals || (t.id && p.turnId !== t.id && !(kind === "connector" && p.turnId === null))) {
       if (kind === "permissions") return this.write({ id: m.id, result: { permissions: {}, scope: "turn" } });
       if (kind === "question") return this.write({ id: m.id, result: { answers: {} } });
+      if (kind === "connector") return this.write({ id: m.id, result: elicited(false) });
       if (kind) return this.write({ id: m.id, result: { decision: "decline" } });
       return this.write({ id: m.id, error: { code: -32601, message: `ai-space does not handle ${m.method}` } });
     }
@@ -300,6 +310,12 @@ export class CodexLive implements LiveProcess {
       const questions = agentQuestions(p.questions);
       this.questions.set(id, questions);
       return this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "AskUserQuestion", title: questions.map((q) => q.question).join("\n").slice(0, 2000), questions });
+    }
+    if (kind === "connector") {
+      const call = connectorCall(p);
+      if (call) return this.approvals.add(id, { rpcId: m.id!, kind }, call);
+      t.cb.onEvent(JSON.stringify({ type: "notice", kind: "declined", text: `${connectorName(p)} asked for something ai-space cannot show here, so it was declined: ${String(p.message ?? "")}`.slice(0, 300) }));
+      return this.write({ id: m.id, result: elicited(false) });
     }
     // Each of these offers the session as a scope: `acceptForSession` for a command or an edit, `scope: "session"` for permissions.
     const scopes = ["session"];
@@ -470,6 +486,30 @@ export class CodexLive implements LiveProcess {
       /* already gone */
     }
   }
+}
+
+/** The answer to an elicitation. `persist: "session"`: Codex does not ask for this tool again in the conversation's process. */
+const elicited = (yes: boolean, session = false) => ({ action: yes ? "accept" : "decline", content: yes ? {} : null, _meta: yes && session ? { persist: "session" } : null });
+
+const connectorName = (p: Record<string, unknown>): string => {
+  const name = fieldsOrNull(p._meta)?.connector_name;
+  return typeof name === "string" && name ? name : String(p.serverName ?? "A connector");
+};
+
+/** The connector's tool call an elicitation asks the person about; null when the connector asks something of its own. */
+function connectorCall(p: Record<string, unknown>): { tool: string; title: string; detail?: string; input?: unknown; scopes: string[] } | null {
+  const meta = fieldsOrNull(p._meta);
+  if (meta?.codex_approval_kind !== "mcp_tool_call") return null;
+  const said = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const params = fieldsOrNull(meta.tool_params);
+  const detail = Object.entries(params ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n").slice(0, 2000);
+  return {
+    tool: said(meta.tool_name) ?? "MCP",
+    title: `${connectorName(p)}: ${said(meta.tool_title) ?? said(meta.tool_name) ?? said(p.message) ?? ""}`.slice(0, 2000),
+    ...(detail ? { detail } : {}),
+    ...(params ? { input: params } : {}),
+    scopes: Array.isArray(meta.persist) && meta.persist.includes("session") ? ["session"] : [],
+  };
 }
 
 /** The input that was neither read from the cache nor written to it. */

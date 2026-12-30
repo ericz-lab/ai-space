@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Manifest } from "../manifest/manifest.ts";
 import { type ApplyResult, type HandoverResult, Supervisor, SupervisorError } from "./supervisor.ts";
 import { Systemctl } from "./systemd.ts";
+import { isPendingEnv } from "./unit.ts";
 import { type FakeUnit, fakeSystemd } from "./testing-systemd.ts";
 
 /**
@@ -164,7 +165,7 @@ function violations(pre: World, event: string, out: Outcome, post: World, calls:
       if (["installed", "restarted", "started", "unchanged"].includes(r.action)) check(post.unit === want.unit && post.env === want.env && running(post.units[OWN]), `${r.action} but not written and running`);
       // A sync that changes nothing never restarts the app.
       if (pre.unit === want.unit && pre.env === want.env && running(pre.units[OWN])) check(r.action === "unchanged" && mutating(calls).length === 0, `nothing changed, yet ${r.action} (${mutating(calls)})`);
-      if (r.action === "installed") check(pre.unit === null, "installed over a unit");
+      if (r.action === "installed") check(pre.unit === null || isPendingEnv(pre.env ?? undefined), "installed over a unit"); // or an installation that failed, done again
       if (r.action === "restarted") check(pre.unit !== null && (pre.unit !== want.unit || pre.env !== want.env), "restarted without a change");
       if (r.action === "started") check(pre.unit === want.unit && pre.env === want.env && !running(pre.units[OWN]), "started what was running or changed");
       if (!faults && pre.unit !== FOREIGN && !operatorOn(pre)) check(["installed", "restarted", "started", "unchanged"].includes(r.action), `should run, no obstacle, yet ${r.action}`);
@@ -275,8 +276,8 @@ test("every reachable state of the supervisor keeps the contract, and has a way 
   }
   const stuck = [...seen.entries()].filter(([k, s]) => s.world.unit !== FOREIGN && !canRecover.has(k)).map(([, s]) => `${s.path.join(" → ") || "(start)"}: ${label(s.world)}`);
   expect(stuck).toEqual([]);
-  // 380 worlds, all reached within 8 events, 17 events from each: 6,460 steps checked. A change in
+  // 380 worlds, all reached within 9 events, 17 events from each: 6,460 steps checked. A change in
   // what the supervisor does shows here first; read the new paths before updating the numbers.
-  expect({ states: seen.size, depth }).toEqual({ states: 380, depth: 8 });
+  expect({ states: seen.size, depth }).toEqual({ states: 380, depth: 9 });
   // A second alone; far more beside the other files on a busy machine.
 }, 60_000);

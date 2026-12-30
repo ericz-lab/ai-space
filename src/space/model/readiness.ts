@@ -1,10 +1,10 @@
 import type { ManagerGuard } from "../auth/manager.ts";
-import { bodyFields } from "../decode.ts";
+import { array, bodyFields, boolean, type Decoder, lenient, object, oneOf, optional, string } from "../decode.ts";
 import { json } from "../http.ts";
 import type { AgentView } from "../panel/view.ts";
 import type { GatewayChoices } from "../runtimes/gateway-models.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
-import type { FailureKind } from "./failure.ts";
+import { FAILURE_KINDS, type FailureKind } from "./failure.ts";
 import { type RuntimeHealth, availabilityOf } from "./health.ts";
 import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
 
@@ -27,7 +27,8 @@ import { type CliEntry, type MachineInventory, peerRow } from "./inventory.ts";
  * - `signed-out`: an agent CLI is there, and none can be used.
  * - `none`: nothing is there.
  */
-export type ReadinessState = "ready" | "unknown" | "limited" | "key-refused" | "needs-claude" | "signed-out" | "none";
+const STATES = ["ready", "unknown", "limited", "key-refused", "needs-claude", "signed-out", "none"] as const;
+export type ReadinessState = (typeof STATES)[number];
 
 export type ReadinessCli = Pick<CliEntry, "cli" | "kind" | "installed" | "signedIn" | "configured" | "misplaced">;
 
@@ -46,6 +47,16 @@ export type Readiness = {
   /** Why the best of them rests, and until when. */
   limited?: { name: string; kind?: FailureKind; until: string };
 };
+
+/** A peer's own answer in its snapshot. One this version cannot read (a state it does not know) counts as none: `readinessOfPeer` works it out then. */
+export const readinessView: Decoder<Readiness> = object({
+  machine: string,
+  state: oneOf(STATES),
+  canSend: boolean,
+  clis: array(object({ cli: string, kind: string, installed: optional(boolean), signedIn: optional(boolean), configured: boolean })),
+  refused: array(object({ provider: string, vendor: string })),
+  limited: lenient(object({ name: string, kind: lenient(oneOf(FAILURE_KINDS)), until: string })),
+});
 
 /** What `GET /api/model/readiness` answers. */
 export type ReadinessAnswer = { ok: true; name: string; machines: Readiness[] };

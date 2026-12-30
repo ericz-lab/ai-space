@@ -8,7 +8,7 @@ import type { ChatCallbacks, ChatTurn, RuntimeAdapter } from "../runtimes/types.
 import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { createOrdersRoutes } from "./api.ts";
-import { GroupService, MAX_AGENT_TURNS, addressed, groupTurnMessage, handovers, mentionAt, mentioned } from "./groups.ts";
+import { GroupService, MAX_AGENT_TURNS, addressed, groupTurnMessage, handovers, mentioned } from "./groups.ts";
 import { OrdersService } from "./service.ts";
 import { OrdersStore } from "./store.ts";
 
@@ -64,6 +64,8 @@ function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?
   const bodies: (Record<string, unknown> & { path: string; noToken: boolean })[] = [];
   const events: { name: string; data: Record<string, unknown> }[] = [];
   const notes: { title: string; text: string; url: string }[] = [];
+  /** The keys the inbox still has to handle. */
+  const toHandle = new Set<string>();
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const body = (await req.json()) as Record<string, unknown>;
     const agent = `${req.params.app}/${req.params.agent}`;
@@ -78,7 +80,7 @@ function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?
       throw e;
     }
   };
-  const groups = new GroupService({ store, team, runs, chat, publish: (name, d) => events.push({ name, data: d }), notify: async (n) => { notes.push(n); }, log: () => {} });
+  const groups = new GroupService({ store, team, runs, chat, publish: (name, d) => events.push({ name, data: d }), notify: async (n) => { notes.push(n); toHandle.add(n.key); }, settled: (key) => void toHandle.delete(key), log: () => {} });
   const service = new OrdersService({ store, team, runs, chat, decide: async () => '{"new": "A topic"}', scheduleTicker: false, log: () => {} });
   service.start();
   groups.start();
@@ -100,7 +102,7 @@ function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?
       await Bun.sleep(1);
     }
   };
-  return { db, data, store, team, runs, turns, bodies, events, notes, groups, service, call, settle };
+  return { db, data, store, team, runs, turns, bodies, events, notes, toHandle, groups, service, call, settle };
 }
 
 const names = [
@@ -111,10 +113,16 @@ const names = [
 
 describe("mentions", () => {
   test("a whole name after @, any case; not a longer word, not an address", () => {
-    expect(mentionAt("hi @Engineer, look", "engineer")).toBe(3);
-    expect(mentionAt("@engineering team", "engineer")).toBe(-1);
-    expect(mentionAt("mail me at eric@engineer.dev", "engineer")).toBe(-1);
-    expect(mentionAt("请@工程师看看", "工程师")).toBe(1);
+    const roles = (text: string, members = names) => mentioned(text, members).roles;
+    expect(roles("hi @Engineer, look")).toEqual(["engineer"]);
+    expect(roles("@engineering team")).toEqual([]);
+    expect(roles("mail me at eric@engineer.dev")).toEqual([]);
+    expect(roles("请@工程师看看")).toEqual(["engineer"]);
+    // One name inside another: the longest that stands there, and each by itself.
+    const alike = [{ role: "code", names: ["code", "Code", "设计师"] }, { role: "code-review", names: ["code-review", "Code Review", "设计师助理"] }];
+    expect(roles("@Code Review look at this", alike)).toEqual(["code-review"]);
+    expect(roles("@设计师助理 帮我改一下", alike)).toEqual(["code-review"]);
+    expect(roles("@Code Review, then @code", alike)).toEqual(["code-review", "code"]);
   });
 
   test("the person's message goes to the members it names in that order, else to the lead; @all to everyone, the lead first", () => {
@@ -294,10 +302,12 @@ describe("a group", () => {
     expect(h.notes).toHaveLength(1);
     expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Ping", url: `/#group=${g.id}` });
     expect(h.notes[0]!.text).toContain("Director handed over to App Engineer");
-    // The person writes: the count starts again.
+    expect([...h.toHandle]).toEqual([`orders:group:${g.id}`]);
+    // The person writes: the count starts again, and the inbox has nothing to handle any more.
     await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text: "go on" });
     await h.settle();
     expect(h.turns).toHaveLength(2 + MAX_AGENT_TURNS);
+    expect([...h.toHandle]).toEqual([]);
     h.turns.at(-1)!.end("@engineer one more");
     await h.settle();
     expect(h.turns).toHaveLength(3 + MAX_AGENT_TURNS);

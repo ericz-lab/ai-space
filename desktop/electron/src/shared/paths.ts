@@ -7,7 +7,7 @@
  *   Linux    $XDG_CONFIG_HOME/ai-space/ (~/.config/ai-space/)
  *
  * The client's own preferences go beside them as `desktop-settings.json` (the native Linux client's
- * `preferences.json` had another shape). Caches (the last catalogue, icons) go under the cache
+ * `preferences.json` had another shape), the window's size and place as `desktop-window.json`. Caches (the last catalogue, icons) go under the cache
  * folder of the system. `--user-data=<dir>` puts all of it, and Electron's own data, in that
  * folder instead, so a development or screenshot run never touches the real files.
  */
@@ -37,4 +37,4 @@ export function userDataDirs(platform: Platform, dir: string): Dirs {
   return { config: join(platform, dir, "config"), cache: join(platform, dir, "cache") };
 }
 
-export const FILES = { connections: "connections.json", screens: "screens.json", settings: "desktop-settings.json" } as const;
+export const FILES = { connections: "connections.json", screens: "screens.json", settings: "desktop-settings.json", window: "desktop-window.json" } as const;

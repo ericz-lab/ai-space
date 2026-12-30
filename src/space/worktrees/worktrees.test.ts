@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -138,6 +138,19 @@ describe("add", () => {
     expect(r.warning).toContain("git fetch origin failed");
     expect(r.worktree.baseRef).toBe("origin/main");
   });
+
+  test("a failure says its cause: git's own, or what the repository's hook said; nothing is left behind", async () => {
+    const refused = (name: string) => service.add({ repo: local, name }, binding()).then(() => "", (e: Error) => e.message);
+    await git(local, "branch", "area/one");
+    expect(await refused("area")).toMatch(/^git worktree add failed: .*refs\/heads\/area\/one/);
+    const hook = join(local, ".git", "hooks", "post-checkout");
+    await Bun.write(hook, "#!/bin/sh\necho installing >&2\necho 'no network for the packages' >&2\nexit 3\n");
+    await chmod(hook, 0o755);
+    expect(await refused("hooked")).toBe("git worktree add failed: the repository's post-checkout hook ended with 3: no network for the packages");
+    await rm(hook);
+    expect(await git(local, "branch", "--list", "area", "hooked")).toBe("");
+    expect(await git(local, "worktree", "list")).not.toContain("hooked");
+  });
 });
 
 describe("status, remove and the sweep", () => {
@@ -176,6 +189,87 @@ describe("status, remove and the sweep", () => {
     await rm(m.worktree.path, { recursive: true, force: true });
     await service.remove(m.worktree.id);
     expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
+  });
+
+  test("remove refuses while an agent works in it, but not to that agent's own turn", async () => {
+    const at = binding({ topicId: 22, delegationId: 5, agent: "space/engineer" });
+    const { worktree: w } = await service.add({ repo: "notes", name: "occupied" }, at);
+    await Bun.write(join(w.path, "half.txt"), "h");
+    const asked: unknown[] = [];
+    const guarded = new WorktreeService({ store, home, worker: (x, by) => (asked.push([x.id, by]), by?.delegationId === 5 ? undefined : "delegation #5 (space/engineer)") });
+    const refusal = (opts: Parameters<WorktreeService["remove"]>[1]) => guarded.remove(w.id, opts).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    // Said before the changed file: committing it is not the person's to do now.
+    const no = await refusal({});
+    expect(no).toMatchObject({ status: 409, reason: "working" });
+    expect(no!.message).toBe(`delegation #5 (space/engineer) is working in worktree #${w.id}: wait for it to end or stop it, then remove the worktree`);
+    expect(await refusal({ by: at })).toMatchObject({ reason: "dirty" });
+    expect(asked).toEqual([[w.id, null], [w.id, at]]);
+    expect(await refusal({ force: true })).toBeNull();
+  });
+
+  test("a clean tree with submodules is removed; work only a submodule holds is refused", async () => {
+    const refusal = (id: number) => service.remove(id).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    const allow = ["-c", "protocol.file.allow=always"];
+    const lib = join(root, "lib");
+    await mkdir(lib);
+    await git(lib, "init", "-q");
+    await commit(lib, "l.txt", "l\n");
+    const main = join(root, "with-sub");
+    await mkdir(main);
+    await git(main, "init", "-q");
+    await git(main, ...allow, "submodule", "--quiet", "add", lib, "libs/x");
+    await git(main, "commit", "-q", "-m", "submodule");
+    const make = async (name: string) => {
+      const { worktree } = await service.add({ repo: main, name }, binding());
+      await git(worktree.path, ...allow, "submodule", "--quiet", "update", "--init");
+      return { w: worktree, sub: join(worktree.path, "libs", "x") };
+    };
+    const clean = await make("clean");
+    expect(await refusal(clean.w.id)).toBeNull();
+    expect(await Bun.file(join(clean.sub, "l.txt")).exists()).toBe(false);
+    // A file changed in it, also when the repository's settings hide that.
+    const { w, sub } = await make("busy");
+    await git(main, "config", "submodule.libs/x.ignore", "all");
+    await Bun.write(join(sub, "l.txt"), "edited\n");
+    expect(await refusal(w.id)).toMatchObject({ status: 409, reason: "dirty" });
+    await git(sub, "checkout", "-q", "--", "l.txt");
+    // A commit on the submodule's own branch goes with the tree, even once the submodule is not checked out any more.
+    await git(sub, "checkout", "-q", "-b", "mine");
+    await commit(sub, "new.txt", "n\n");
+    await git(sub, "checkout", "-q", "--detach", "origin/main");
+    const no = await refusal(w.id);
+    expect(no).toMatchObject({ status: 409, reason: "unheld-commits" });
+    expect(no!.message).toContain(`the submodule libs/x of worktree #${w.id} has 1 commit that is on none of its remote branches or tags`);
+    expect(no!.message).toContain("change new.txt");
+    await git(w.path, "submodule", "--quiet", "deinit", "--all");
+    expect(await refusal(w.id)).toMatchObject({ reason: "unheld-commits" });
+    await git(w.path, "submodule", "--quiet", "update", "--init");
+    await git(sub, "push", "-q", "origin", "mine");
+    expect(await refusal(w.id)).toBeNull();
+    // A stash is only in the submodule too; --force goes past it.
+    const s = await make("stashed");
+    await Bun.write(join(s.sub, "l.txt"), "later\n");
+    await git(s.sub, "stash", "-q");
+    expect(await refusal(s.w.id)).toMatchObject({ reason: "unheld-commits" });
+    expect((await service.remove(s.w.id, { force: true })).removedAt).toBeNumber();
+  });
+
+  test("a worktree on a disk that is away stays registered while others are made and removed", async () => {
+    const away = join(root, "disk", "elsewhere");
+    await git(app, "worktree", "add", "-q", "-b", "elsewhere", away);
+    await rename(join(root, "disk"), join(root, "unmounted"));
+    const a = await service.add({ repo: "notes", name: "meanwhile" }, binding());
+    await service.remove(a.worktree.id);
+    const b = await service.add({ repo: "notes", name: "meanwhile-gone" }, binding());
+    await rm(b.worktree.path, { recursive: true, force: true });
+    await service.restore(b.worktree.id);
+    await rm(b.worktree.path, { recursive: true, force: true });
+    await service.remove(b.worktree.id);
+    const listed = await git(app, "worktree", "list", "--porcelain");
+    expect(listed).toContain("elsewhere");
+    expect(listed).not.toContain("meanwhile");
+    await rename(join(root, "unmounted"), join(root, "disk"));
+    expect(await git(away, "status", "--porcelain")).toBe("");
   });
 
   test("remove refuses commits no branch, tag or remote holds, names them, and lets them go with force or once kept", async () => {

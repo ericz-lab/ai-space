@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
-import type { VoiceState } from "../../voice.ts";
+import type { VoiceNote, VoiceState } from "../../voice.ts";
 import { type Trouble, dictate, dictationAt } from "./dictation.ts";
 
 /** A recorder the test speaks for: `heard`, `turn` and `fail` are what the speech service would say. */
 function spoken(at: string, before = "", waitMs?: number, typingMs?: number) {
-  let on!: { text: (t: string) => void; state: (s: VoiceState) => void; error: (e: string) => void };
+  let on!: { text: (t: string) => void; state: (s: VoiceState) => void; error: (e: string) => void; note: (n: VoiceNote | null) => void };
   const did: string[] = [];
-  const d = dictate(at, before, (text, state, error) => {
-    on = { text, state, error };
+  const d = dictate(at, before, (text, state, error, note) => {
+    on = { text, state, error, note };
     return { start: async () => void did.push("start"), stop: () => void did.push("stop"), dispose: () => void did.push("dispose") };
   }, waitMs, typingMs);
   d.start();
   on.state("recording");
-  return { d, did, heard: (t: string) => on.text(t), turn: (s: VoiceState) => on.state(s), fail: (e: string) => (on.error(e), on.state("idle")) };
+  return { d, did, heard: (t: string) => on.text(t), turn: (s: VoiceState) => on.state(s), note: (n: VoiceNote | null) => on.note(n), fail: (e: string) => (on.error(e), on.state("idle")) };
 }
 function box() {
   const wrote: string[] = [], sent: [string, boolean][] = [], told: Trouble[] = [];
@@ -63,6 +63,23 @@ test("a failure sends nothing and says whether a message was waiting", () => {
     expect(b.sent).toEqual([]);
     expect(b.told).toEqual([{ error: "the line dropped", unsent: waiting }]);
     expect(b.wrote.at(-1)).toBe("half");
+  }
+});
+
+test("ended by the microphone: the words are in, and the box says why once they are; not for a message that was waiting", () => {
+  for (const waiting of [false, true]) {
+    const v = spoken("a"), b = box();
+    v.d.attach(b);
+    v.note({ kind: "link" });
+    expect(v.d.view.note).toEqual({ kind: "link" });
+    v.turn("transcribing");
+    v.note({ kind: "mic" });
+    if (waiting) v.d.send(false);
+    v.heard("all of it");
+    expect(b.told).toEqual([]);
+    v.turn("idle");
+    expect(b.told).toEqual(waiting ? [] : [{ note: { kind: "mic" } }]);
+    expect(b.sent).toEqual(waiting ? [["all of it", false]] : []);
   }
 });
 

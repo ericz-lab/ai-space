@@ -161,7 +161,7 @@ The page and `space remote` say what is wrong and what to do (`trouble.ts`, one 
 | What is wrong | How it is known | What to do |
 |---|---|---|
 | No network | no answer from the relay for 8 seconds, and its name cannot be looked up | check the connection |
-| The port is blocked | no answer, though the name is found | another network, or outgoing connections to the relay's port allowed |
+| The port is blocked | no answer, though the name is found | another network, outgoing connections to the relay's port allowed, or a proxy that leads out ([install.md](install.md#behind-a-proxy)) |
 | The relay has a list (`not-allowed`) | its refusal | send the Space's name, shown with a copy button, to whoever runs the relay |
 | New Spaces are let in a few at a time (`wait`), too many came from this network today (`address`), no place (`full`) | its refusal | wait |
 | The relay blocked this Space (`blocked`) | its refusal | ask whoever runs the relay |

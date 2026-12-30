@@ -2,6 +2,7 @@ import { mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPACE_APP } from "../space-app.ts";
+import { Inbox } from "./inbox.ts";
 import type { NotifyStore } from "./store.ts";
 import { type Fetch, newProgress, TRANSPORTS, TransportError } from "./transports.ts";
 import {
@@ -74,6 +75,7 @@ export type SendResult = { notification: Notification; deliveries: Delivery[] };
 
 export class NotifyService {
   private readonly store: NotifyStore;
+  private readonly inbox: Inbox;
   private readonly channels: Map<string, Channel>;
   private readonly channelErrors: Map<string, string>;
   private readonly grants: Map<string, ChannelGrant>;
@@ -89,6 +91,7 @@ export class NotifyService {
 
   constructor(opts: NotifyOptions) {
     this.store = opts.store;
+    this.inbox = new Inbox(opts.store.db);
     this.channels = opts.channels;
     this.channelErrors = opts.channelErrors ?? new Map();
     this.grants = opts.grants ?? new Map();
@@ -266,6 +269,11 @@ export class NotifyService {
    */
   sendSpace(input: Omit<NotificationInput, "windowMs">): Promise<SendResult> {
     return this.send(SPACE_APP, { ...input, windowMs: 1 }, { internal: true });
+  }
+
+  /** What one of ai-space's own keyed notices asked for was answered somewhere else than in the inbox: its thread there is done. */
+  settleSpace(key: string): void {
+    if (this.inbox.settle(SPACE_APP, key, this.now())) this.store.changed();
   }
 
   /** Send a test message to one channel, bypassing app rules. Resolves with the delivery result. */

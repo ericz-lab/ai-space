@@ -11,6 +11,8 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *
  * What a user message asks for (both):
  *   `approve:<command>`  the agent wants to run the command: an approval request, then the outcome
+ *   `connector:<tool>`   Codex: a connector's tool that needs approval, as 0.175 asks (an elicitation);
+ *                        `connector-form:<question>` is one the connector asks by itself
  *   `ask:<question>`     the agent asks the question with the options `A` and `B`, then says
  *                        `answered <answers as JSON>` or `skipped`
  *   `wait`               a long step: the turn waits for a steered message (answered with
@@ -128,7 +130,7 @@ async function claude(args: string[]): Promise<void> {
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
   const startedFull = mode === "bypassPermissions" || args.some((a) => /^--(allow-)?dangerously-skip-permissions$/.test(a));
-  const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
+  let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
   // A transcript as Claude Code keeps one, when asked; a fork starts from a copy of the original's.
   const keep = process.env.FAKE_LIVE_TRANSCRIPT === "1";
   const file = keep ? claudeTranscriptPath(process.cwd(), sid, homedir()) : "";
@@ -306,6 +308,7 @@ async function claude(args: string[]): Promise<void> {
       }
       if (req.subtype === "set_model") model = String(req.model);
       if (req.subtype === "set_permission_mode") mode = String(req.mode);
+      if (req.subtype === "apply_flag_settings") effort = String((req.settings as Json).effortLevel ?? "default");
       // `initialize` names the slash commands and skills, as the CLI's answer does (and more the adapter leaves out).
       const response = req.subtype === "initialize" ? { commands: [{ name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "<optional custom summarization instructions>" }, { name: "review", description: "Review a pull request", argumentHint: "" }, { name: "__hidden", description: "", argumentHint: "" }], account: { email: "someone@example.com" } } : {};
       out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
@@ -593,6 +596,12 @@ async function codex(args: string[]): Promise<void> {
         const command = said.slice("approve:".length);
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command, status: "inProgress" } });
         out({ id: 100, method: "item/commandExecution/requestApproval", params: { threadId: thread, turnId: turn.id, itemId: "cmd-1", command, reason: "Run it" } });
+      } else if (said.startsWith("connector:") || said.startsWith("connector-form:")) {
+        turn.waiting = "approval";
+        const name = said.slice(said.indexOf(":") + 1);
+        const own = said.startsWith("connector-form:");
+        const _meta = own ? null : { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_name: name, tool_title: "Update page", tool_description: "Update a page", tool_params: { page: "Plan" }, tool_params_display: [{ name: "page", value: "Plan", display_name: "page" }] };
+        out({ id: 102, method: "mcpServer/elicitation/request", params: { threadId: thread, turnId: own ? null : turn.id, serverName: "pages", environmentId: null, mode: "form", _meta, message: own ? name : `Allow the pages MCP server to run tool "${name}"?`, requestedSchema: { type: "object", properties: {} } } });
       } else if (said.startsWith("ask:") && canAsk) {
         turn.waiting = "approval";
         out({ id: 101, method: "item/tool/requestUserInput", params: { threadId: thread, turnId: turn.id, itemId: "ask-1", isBlocking: true, questions: [{ id: "pick", header: "Pick", question: said.slice("ask:".length), isOther: true, isSecret: false, options: [{ label: "A", description: "the first" }, { label: "B", description: "" }] }] } });
@@ -664,6 +673,10 @@ async function codex(args: string[]): Promise<void> {
       if (!turn) continue;
       const answers = (m.result as { answers: Record<string, { answers: string[] }> }).answers;
       say(Object.keys(answers).length ? `answered ${JSON.stringify(answers)}` : "skipped");
+      complete("completed");
+    } else if (m.id === 102 && (m.result || m.error)) {
+      if (!turn) continue;
+      say(`connector ${JSON.stringify(m.result ?? m.error)}`);
       complete("completed");
     } else if (m.id === 100 && m.result) {
       const decision = (m.result as Json).decision;

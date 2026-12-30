@@ -1,6 +1,7 @@
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
+import { clip } from "../text.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./group-store.ts";
 import { endsWithQuestion, lastWords, stripStatus } from "./status.ts";
@@ -46,26 +47,29 @@ export type Named = { role: string; names: string[] };
 const WORD = /[A-Za-z0-9_-]/;
 const BEFORE = /[A-Za-z0-9_.]/;
 
-/** Where `@name` first stands in the text as a whole name (not `@engineering` for `engineer`, not in an address); -1 when nowhere. */
-export function mentionAt(text: string, name: string): number {
-  const hay = text.toLowerCase();
-  const needle = `@${name.toLowerCase()}`;
-  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    const after = text[i + needle.length];
-    const before = i > 0 ? text[i - 1] : undefined;
-    if ((!after || !WORD.test(after)) && (!before || !BEFORE.test(before))) return i;
-  }
-  return -1;
-}
-
-/** The members `text` names with @, in the order it names them; `all` when it addresses everyone. */
+/**
+ * The members `text` names with @, in the order it names them; `all` when it addresses everyone. A
+ * mention is a whole name (not `@engineering` for `engineer`, not in an address) and the longest one
+ * that stands there: `@Code Review` is not `@Code` too.
+ */
 export function mentioned(text: string, members: Named[]): { roles: string[]; all: boolean } {
-  const all = ALL_NAMES.some((n) => mentionAt(text, n) >= 0);
-  const found = members
-    .map((m) => ({ role: m.role, at: Math.min(...m.names.filter(Boolean).map((n) => mentionAt(text, n)).filter((i) => i >= 0)) }))
-    .filter((x) => Number.isFinite(x.at))
-    .sort((a, b) => a.at - b.at);
-  return { roles: found.map((x) => x.role), all };
+  const names = [
+    ...ALL_NAMES.map((n) => ({ role: null, name: n.toLowerCase() })),
+    ...members.flatMap((m) => m.names.filter(Boolean).map((n) => ({ role: m.role, name: n.toLowerCase() }))),
+  ].sort((a, b) => b.name.length - a.name.length);
+  const low = text.toLowerCase();
+  const roles = new Set<string>();
+  let all = false;
+  for (let i = low.indexOf("@"); i >= 0; i = low.indexOf("@", i + 1)) {
+    if (i > 0 && BEFORE.test(low[i - 1]!)) continue;
+    const here = names.filter((x) => low.startsWith(x.name, i + 1) && !WORD.test(low[i + 1 + x.name.length] ?? ""));
+    // Two members may share a name: both are meant.
+    for (const x of here.filter((y) => y.name.length === here[0]!.name.length)) {
+      if (x.role === null) all = true;
+      else roles.add(x.role);
+    }
+  }
+  return { roles: [...roles], all };
 }
 
 /**
@@ -104,7 +108,6 @@ export function handovers(text: string, members: Named[], self: string): string[
 
 export type TurnLine = { who: string; text: string; mark?: boolean };
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
  * The message of a member's turn: the preface (the group, its members, how to hand over), what was
@@ -152,6 +155,8 @@ export type GroupServiceOptions = {
   publish?: (name: string, data: Record<string, unknown>) => void;
   /** The `needs-you` notification, as the orders service sends it; the channel follows `orders.notify`. */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  /** The `needs-you` notice with this key was answered, or the group went on. */
+  settled?: (key: string) => void;
   panelBase?: string;
   log?: (line: string) => void;
 };
@@ -579,6 +584,7 @@ export class GroupService {
     this.store.patchTopic(id, { state });
     this.publish("order.state", { topic: { id, title: t.title }, kind: "group", state, ...(t.summary && state !== "working" ? { summary: clip(t.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(t, asked ?? t.summary);
+    else if (state !== "failed") this.opts.settled?.(`orders:group:${id}`);
   }
 
   private async notifyWaiting(t: Topic, asked: string): Promise<void> {

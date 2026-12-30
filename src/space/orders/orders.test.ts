@@ -56,7 +56,7 @@ type Turn = { turn: ChatTurn; cb: ChatCallbacks; steered: SteerInput[]; end: (re
 /** The chat models a topic may take in the harness: two runtimes, as the team route offers them. */
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 
-function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string; sessionRuntimes?: Record<string, string> } = {}) {
+function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string; sessionRuntimes?: Record<string, string>; anotherWaitsMs?: number } = {}) {
   const db = opts.db ?? new Database(":memory:");
   const data = opts.data ?? tempDir();
   const store = new OrdersStore(db, { dataDir: data });
@@ -66,6 +66,8 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
   const bodies: Record<string, unknown>[] = [];
   const events: { name: string; data: Record<string, unknown> }[] = [];
   const notes: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }[] = [];
+  /** The keys the inbox still has to handle. */
+  const toHandle = new Set<string>();
   const prompts: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const body = (await req.json()) as Record<string, unknown>;
@@ -89,16 +91,18 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
       return opts.decide ? await opts.decide(prompt) : '{"new": "A topic"}';
     },
     publish: (name, d) => events.push({ name, data: d }),
-    notify: async (n) => { notes.push(n); },
+    notify: async (n) => { notes.push(n); toHandle.add(n.key); },
+    settled: (key) => void toHandle.delete(key),
     channels: () => ["default", "phone"],
     modelOptions: () => MODELS,
     // The chat sessions' record of a session's runtime; a test names the ones it needs.
     sessionRuntime: (sid) => opts.sessionRuntimes?.[sid],
     sortTimeoutMs: opts.sortTimeoutMs ?? 1000,
+    ...(opts.anotherWaitsMs !== undefined ? { anotherWaitsMs: opts.anotherWaitsMs } : {}),
     log: () => {},
   });
   service.start();
-  return { db, data, store, team, runs, turns, bodies, events, notes, prompts, service };
+  return { db, data, store, team, runs, turns, bodies, events, notes, toHandle, prompts, service };
 }
 
 describe("status line", () => {
@@ -287,6 +291,26 @@ describe("topic decision", () => {
     expect(new Set(fallbacks.map((o) => o.topicId)).size).toBe(4);
     expect(h.store.topic(fallbacks[0]!.topicId!)!.title).toBe("Order the printer paper");
   }, 10_000);
+
+  test("an order moved or deleted while the model decides opens no topic", async () => {
+    let answer: (words: string) => void = () => {};
+    const h = harness({ decide: () => (h.prompts.length === 1 ? '{"new": "Kitchen"}' : new Promise((resolve) => { answer = resolve; })) });
+    await h.service.submit({ text: "Plan the kitchen" });
+    await h.service.idle();
+    h.turns[0]!.end("Done.");
+    const { order: moved } = await h.service.submit({ text: "Also the sink" });
+    await Bun.sleep(1);
+    h.service.move(moved.id, { topicId: 1 });
+    answer('{"new": "Sink"}');
+    await h.service.idle();
+    const { order: gone } = await h.service.submit({ text: "And the lamp" });
+    await Bun.sleep(1);
+    await h.store.remove(gone.id);
+    answer('{"new": "Lamp"}');
+    await h.service.idle();
+    expect(h.store.topics().map((t) => t.title)).toEqual(["Kitchen"]);
+    expect(h.store.get(moved.id)!.topicId).toBe(1);
+  });
 
   test("only topics active within the look-back window are offered", async () => {
     const h = harness({ decide: () => '{"new": "fresh"}' });
@@ -550,7 +574,10 @@ describe("state, events and the notification", () => {
     expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1", topic: 1 });
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a1", decision: "allow" }));
     expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect([...h.toHandle]).toEqual(["orders:1"]);
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a2", decision: "allow" }));
+    // Answered on its page: the inbox has nothing to handle any more.
+    expect([...h.toHandle]).toEqual([]);
     expect(h.store.topic(1)!.state).toBe("working");
     t.end(`删了 3 个。还有一个在用，要删吗？\n${statusLine("needs-you")}`);
     await h.service.idle();
@@ -568,6 +595,28 @@ describe("state, events and the notification", () => {
     const all = JSON.stringify(h.events);
     expect(all).not.toContain(Buffer.from(PNG).toString("base64"));
     expect(all).not.toContain(h.data);
+  });
+
+  test("a request that came while another waited is announced once that one is answered, unless it is answered soon too", async () => {
+    const h = harness({ anotherWaitsMs: 20 });
+    await h.service.submit({ text: "clean up" });
+    await h.service.idle();
+    const { cb } = h.turns[0]!;
+    const asks = (id: string) => cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash", title: `rm ${id}` }));
+    const answered = (id: string) => cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision: "allow" }));
+    const told = async () => { await Bun.sleep(60); return h.notes.map((n) => n.text); };
+    for (const id of ["a", "b", "c"]) asks(id);
+    expect(await told()).toEqual(["rm a"]);
+    // One the person was not told of: the one they were told of still waits.
+    answered("b");
+    expect(await told()).toEqual(["rm a"]);
+    answered("a");
+    expect(await told()).toEqual(["rm a", "rm c"]);
+    asks("d");
+    answered("c");
+    answered("d");
+    expect(await told()).toEqual(["rm a", "rm c"]);
+    expect(h.store.topic(1)!.state).toBe("working");
   });
 
   test("from the inbox: the topic's approvals and questions with their run, answered there; a reply is an order in the topic", async () => {
@@ -716,6 +765,20 @@ describe("capture target and routes", () => {
       expect((await call(path, method, method === "GET" ? undefined : { text: "x" }, params)).status).toBe(403);
     }
   });
+});
+
+test("a turn that fails with its question unanswered leaves the notice, until the person goes on", async () => {
+  const h = harness({ decide: () => '{"new": "Clean up"}' });
+  await h.service.submit({ clientId: uuid(), text: "clean up" });
+  await h.service.idle();
+  h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "rm -rf old/" }));
+  h.turns[0]!.cb.onFinish("timed out");
+  await h.service.idle();
+  expect(h.store.topic(1)!.state).toBe("failed");
+  expect([...h.toHandle]).toEqual(["orders:1"]);
+  await h.service.submit({ clientId: uuid(), text: "again", topicId: 1 });
+  await h.service.idle();
+  expect([...h.toHandle]).toEqual([]);
 });
 
 describe("the person marks a topic done", () => {

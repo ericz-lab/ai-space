@@ -127,9 +127,3 @@ const EMOJI_START = /^\p{Extended_Pictographic}/u;
 export function startsWithEmoji(s: string): boolean {
   return EMOJI_START.test(s);
 }
-
-/** Hard-truncate to a character limit with an ellipsis, for caption fields. */
-export function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  return `${s.slice(0, Math.max(0, max - 1))}…`;
-}

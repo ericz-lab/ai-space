@@ -137,7 +137,7 @@ test("the wider targets and marks stay inert and quick", () => {
   expect(mdHtml("[x](https://e.com/`a`)")).not.toContain('href="https://e.com/<');
   expect(mdHtml("[x](src/a\\_b.ts)")).toBe('<p><span class="md-file" title="src/a_b.ts">x</span></p>');
   const began = performance.now();
-  for (const s of ["[x](", "[x](a(", "(((", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x](("]) mdHtml(s.repeat(3000));
+  for (const s of ["[x](", "[x](a(", "(((", "C:\\a b c d ", " \\\\a\\b c", "/**", "__a", "*a/", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x]((", "[x](a \"", "[x](a '", "[x](a \"b\" "]) mdHtml(s.repeat(3000));
   mdHtml(`https://e.com/${")".repeat(20_000)}`);
   mdHtml(`[x](${"(a)".repeat(10_000)}`);
   expect(performance.now() - began).toBeLessThan(3000);
@@ -149,4 +149,96 @@ test("each block takes its direction from its words; code reads from the left an
   expect(directed("- یک\n  - دو\n\n1. سه")).toBe('<ul dir="auto"><li>یک<ul dir="auto"><li>دو</li></ul></li></ul><ol dir="auto" start="1"><li>سه</li></ol>');
   expect(directed("| ستون | b | c |\n| --- | :--- | ---: |\n| x | y | z |")).toBe('<div class="tblwrap" dir="auto"><table><thead><tr><th>ستون</th><th style="text-align:left">b</th><th style="text-align:right">c</th></tr></thead><tbody><tr><td>x</td><td style="text-align:left">y</td><td style="text-align:right">z</td></tr></tbody></table></div>');
   expect(directed("```\nسلام\n```")).toBe("<pre>سلام</pre>");
+});
+
+test("a command between three backticks on one line is code, and what follows it is not", () => {
+  expect(mdHtml("Run:\n```npm install```\nThen open **the page**.")).toBe("<p>Run:</p><p><code>npm install</code></p><p>Then open <strong>the page</strong>.</p>");
+  expect(mdHtml("```sh\nls\n```\nafter")).toBe("<pre>ls</pre><p>after</p>");
+});
+
+test("a code block in a list loses the list's indent, also one that opens on the item's line", () => {
+  expect(mdHtml("1. a\n   ```sh\n   if x\n     y\n   ```\n2. b")).toBe('<ol start="1"><li>a</li></ol><pre>if x\n  y</pre><ol start="2"><li>b</li></ol>');
+  expect(mdHtml("- a\n\t```\n\tx\n y\n\t```")).toBe("<ul><li>a</li></ul><pre>x\ny</pre>");
+  expect(mdHtml("1. ```sh\n   ls\n   ```\n2. b")).toBe('<ol start="1"><li></li></ol><pre>ls</pre><ol start="2"><li>b</li></ol>');
+  // A block within the code, further in, does not end it.
+  expect(mdHtml("```md\n1. a\n    ```\n    x\n    ```\n```\nb")).toBe("<pre>1. a\n    ```\n    x\n    ```</pre><p>b</p>");
+});
+
+test("one dash under each column makes a table; a list's lone dash does not", () => {
+  expect(mdHtml("| a | b |\n|--|:-:|\n| 1 | 2 |")).toBe('<div class="tblwrap"><table><thead><tr><th>a</th><th style="text-align:center">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:center">2</td></tr></tbody></table></div>');
+  expect(mdHtml("a|b\n-|-:\n1|2")).toContain('<td style="text-align:right">2</td>');
+  expect(mdHtml("| a |\n- ")).toBe("<p>| a |</p><ul><li></li></ul>");
+  expect(mdHtml("- a | b\n- | -")).toBe("<ul><li>a | b</li><li>| -</li></ul>");
+  // Another number of columns is no table, and does not cut the list it stands in.
+  expect(mdHtml("- a | b\n---\n")).toBe("<ul><li>a | b</li></ul><hr>");
+});
+
+test("the underscores and stars of names and paths stay", () => {
+  for (const s of ["src/__tests__/x.ts and pkg/__init__.py", "__init__.py", "MY__VAR and OTHER__VAR", "mcp__github__create_issue", "src/**/*.ts and test/**/*.ts", "**/*.ts,**/*.js", "src/**, test/**", "src/**,test/**", "src/*.ts and test/*.ts", "*.ts,*.tsx", "a __ b __ c"]) expect(mdHtml(s)).toBe(`<p>${s}</p>`);
+  // Marks beside words, punctuation and Chinese are marks still.
+  expect(mdHtml("__a__, __b c__ 这是__重点__内容 (__d__)")).toBe("<p><strong>a</strong>, <strong>b c</strong> 这是<strong>重点</strong>内容 (<strong>d</strong>)</p>");
+  expect(mdHtml("___x___ *a* *b* 中*文*字")).toBe("<p><em><strong>x</strong></em> <em>a</em> <em>b</em> 中<em>文</em>字</p>");
+  expect(mdHtml("**src/** **/etc/hosts** **A**/**B** `a`**`b`**")).toBe("<p><strong>src/</strong> <strong>/etc/hosts</strong> <strong>A</strong>/<strong>B</strong> <code>a</code><strong><code>b</code></strong></p>");
+  expect(mdHtml("**see src/**/*.ts\nnow**")).toBe("<p><strong>see src/**/*.ts</strong></p><p><strong>now</strong></p>");
+});
+
+test("a Windows path keeps its backslashes, written once or twice", () => {
+  const kept = String.raw`C:\Users\dana\.codex\config.toml`;
+  expect(mdHtml(kept)).toBe(`<p>${kept}</p>`);
+  expect(mdHtml(kept.replaceAll("\\", "\\\\"))).toBe(`<p>${kept}</p>`);
+  for (const s of [String.raw`\\server\share\_new\#a`, String.raw`见 D:\work\src\__tests__\total.test.ts。`, String.raw`(C:\Program Files (x86)\.bin\_x)`, String.raw`C:\Users\Dana Smith\.codex`, String.raw`C:\src\**\*.ts and D:\src\**\*.ts`, String.raw`C:\a\*.ts and C:\b\*.ts`]) expect(mdHtml(s)).toBe(`<p>${s}</p>`);
+  expect(mdHtml(String.raw`\\\\server\\share\\_new`)).toBe(String.raw`<p>\\server\share\_new</p>`);
+  expect(mdHtml(String.raw`**C:\a\.b** and \*literal\* \_x\_`)).toBe(String.raw`<p><strong>C:\a\.b</strong> and *literal* _x_</p>`);
+  // The mark that stands for one is not a reply's to write.
+  expect(mdHtml("a\x01b \x000\x00 `c`")).toBe("<p>ab 0 <code>c</code></p>");
+});
+
+test("a file or a picture on a Windows machine opens like any other", () => {
+  const button = (path: string, label: string, line = "") => `<button type="button" class="md-file" title="${path}" data-file="${path}"${line}>${label}</button>`;
+  const opts: MdOptions = { opensFile: () => true, localImage: (path) => `/image?path=${encodeURIComponent(path)}` };
+  expect(mdHtml("[app.ts](C:/Users/me/app.ts:12)", opts)).toBe(`<p>${button("C:/Users/me/app.ts", "app.ts", ' data-line="12"')}</p>`);
+  expect(mdHtml(String.raw`[app.ts](C:\Users\me\.config\app.ts)`, opts)).toBe(`<p>${button(String.raw`C:\Users\me\.config\app.ts`, "app.ts")}</p>`);
+  for (const s of ["file:///C:/Users/me/a%20b.ts", "file://C:/Users/me/a%20b.ts", "file://localhost/C:/Users/me/a%20b.ts"]) expect(mdHtml(`[x](${s})`, opts)).toBe(`<p>${button("C:/Users/me/a b.ts", "x")}</p>`);
+  expect(mdHtml(String.raw`![shot](C:\Users\me\.x\a.png)`, opts)).toContain(`<img src="/image?path=${encodeURIComponent(String.raw`C:\Users\me\.x\a.png`)}" alt="shot"`);
+  expect(mdHtml("[shot](C:/Users/me/a.png)", opts)).toContain('<img src="/image?path=C%3A%2FUsers%2Fme%2Fa.png"');
+  for (const raw of ["c:alert.x", "data:/a.b", "ab:/c.d"]) expect(fileTarget(raw)).toBeNull();
+});
+
+test("a file link opens at the first line of a range, without its heading, by its decoded name", () => {
+  for (const [raw, line] of [["src/a.ts:12-20", 12], ["src/a.ts:12:3-14:5", 12], ["src/a.ts:4:2", 4], ["src/a.ts#L3-L9", 3], ["src/a.ts#L3C1-L9C2", 3]] as const) expect(fileTarget(raw)).toEqual({ path: "src/a.ts", line });
+  expect(fileTarget("docs/a.md#set-up")).toEqual({ path: "docs/a.md" });
+  expect(fileTarget("docs/C#.md")).toEqual({ path: "docs/C#.md" });
+  const opts: MdOptions = { opensFile: () => true, localImage: (path) => `/image?path=${encodeURIComponent(path)}` };
+  expect(mdHtml("[x](docs/My%20file.md#a)", opts)).toContain('data-file="docs/My file.md"');
+  expect(mdHtml("[x](docs/100%.md)", opts)).toContain('data-file="docs/100%.md"');
+  expect(mdHtml("[a](/w/a%20b.png)\n\n![a](</w/a b.png>)", opts).match(/<img src="\/image\?path=%2Fw%2Fa%20b\.png"/g)).toHaveLength(1);
+  // What is decoded is checked and escaped like the rest.
+  expect(mdHtml("[x](javascript%3Aalert.x)", opts)).toBe("<p>[x](javascript%3Aalert.x)</p>");
+  expect(mdHtml("[`c`](a/%22%3E%3Cb%3E%000%00.md)", opts)).toContain('data-file="a/&quot;&gt;&lt;b&gt;0.md"');
+});
+
+test("a bare address ends before a closing quote, a dash, a bracket, kana and Hangul", () => {
+  const url = "https://e.com/a";
+  for (const [before, after] of [["“", "”和"], ["‘", "’"], ["", "——然后"], ["", "–b"], ["", "…"], ["«", "»"], ["[see ", "]"], ["([", "])."], ["", "を開く"], ["", "대로"], ["《", "》"]]) expect(mdHtml(`${before}${url}${after}`)).toBe(`<p>${before}${a(url)}${after}</p>`);
+  for (const own of ["https://e.com/?a[]=1", "https://e.com/a[0]", "http://[::1]", "https://e.com/a-b_c"]) expect(mdHtml(`[${own}]`)).toBe(`<p>[${a(own)}]</p>`);
+});
+
+test("a link or a picture with a title is one, without the title", () => {
+  for (const s of ['[Docs](https://e.com/a "The docs (new)")', "[Docs](https://e.com/a 'The docs')", '[Docs](<https://e.com/a> "x" )']) expect(mdHtml(s)).toBe(`<p>${a("https://e.com/a", "Docs")}</p>`);
+  expect(mdHtml('[x](src/a.ts:3 "a")')).toBe('<p><span class="md-file" title="src/a.ts">x</span></p>');
+  const localImage = (path: string) => `/image?path=${encodeURIComponent(path)}`;
+  expect(mdHtml('[p](/w/a.png)\n\n![p](/w/a.png "t")', { localImage }).match(/<img/g)).toHaveLength(1);
+  expect(mdHtml('[x](https://e.com/a" onclick="b)')).not.toContain('" onclick');
+  expect(mdHtml('[x](javascript:alert.x "t")')).not.toMatch(/<a|<span|<button/);
+});
+
+test("a table's last cell may be left empty or end in an escaped pipe", () => {
+  expect(mdHtml("a | b |\n--|--|\nx\\| | y\\|\nz | |")).toContain("<tbody><tr><td>x|</td><td>y|</td></tr><tr><td>z</td><td></td></tr></tbody>");
+});
+test("the page's scripts have no regex lookbehind: a syntax error in Safari before 16.4, where nothing would load", async () => {
+  const built = await Bun.build({ entrypoints: [`${import.meta.dir}/index.html`], minify: false });
+  const found: string[] = [];
+  for (const out of built.outputs) if (out.path.endsWith(".js")) found.push(...((await out.text()).match(/.{0,40}\(\?<[!=].{0,40}/g) ?? []));
+  expect(built.outputs.some((o) => o.path.endsWith(".js"))).toBe(true);
+  expect(found).toEqual([]);
 });

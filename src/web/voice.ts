@@ -1,3 +1,4 @@
+import { isFields } from "../space/decode.ts";
 import { isRefusal, micRefused } from "./mic.ts";
 import { stored } from "./storage.ts";
 
@@ -75,10 +76,49 @@ export function saveVoiceLanguage(setting: VoiceLanguageSetting): void {
 
 export type VoiceState = "connecting" | "recording" | "transcribing" | "idle";
 
-/** What is said while the model loads (about 15 s cold) is held, up to this much; recording stops there. */
-export const HELD_MAX_BYTES = 50 * 16000 * 2;
+/** Where a dictation goes: live, and the whole recording as a clip when the live link is lost. */
+export type VoicePaths = { live: string; clip: string };
+const PANEL: VoicePaths = { live: "/api/speech/live", clip: "/api/voice/transcribe" };
 
-/** One cancellable session; no callbacks or microphone tracks survive disposal. */
+/**
+ * What the person should know of a recording that did not simply fail. While it goes on: `link`, without live words;
+ * `ending`, `n` seconds are left of `max`. Of how it ended: `mic`, the microphone went off; `limit`, the `max` seconds were up.
+ */
+export type VoiceNote = { kind: "link" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number };
+
+/** The recording's frames as a WAV file. */
+export function wavOf(frames: ArrayBuffer[]): Blob {
+  const bytes = frames.reduce((n, f) => n + f.byteLength, 0);
+  const head = new DataView(new ArrayBuffer(44));
+  const word = (at: number, s: string) => [...s].forEach((c, i) => head.setUint8(at + i, c.charCodeAt(0)));
+  word(0, "RIFF"); head.setUint32(4, 36 + bytes, true); word(8, "WAVEfmt ");
+  head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true);
+  head.setUint32(24, 16000, true); head.setUint32(28, 32000, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true);
+  word(36, "data"); head.setUint32(40, bytes, true);
+  return new Blob([head.buffer, ...frames], { type: "audio/wav" });
+}
+
+/** A lost microphone is asked for again (a headset put on ends the track of the old one), this long and this often in one recording. */
+const MIC_AGAIN_MS = 4000;
+const MIC_AGAIN = 3;
+/** How long the last short frame may take. */
+const FLUSH_MS = 1000;
+/** Between two networks nothing gets through for a moment: when the clip is sent again. */
+const CLIP_AGAIN_MS = [1000, 3000];
+const CLIP_TIMEOUT_MS = 60_000;
+
+/** What is said while the model loads (about 15 s cold) is held, up to this much; recording stops there. */
+const HELD_S = 50;
+const BYTES_PER_S = 16000 * 2;
+export const HELD_MAX_BYTES = HELD_S * BYTES_PER_S;
+/** How long one recording may be, and how long before its end the person is told. */
+const MAX_S = 90;
+const WARN_S = 10;
+
+/**
+ * One cancellable session; no callbacks or microphone tracks survive disposal. The recording is kept until it is over: when
+ * the live link is lost it goes on, and the whole of it is transcribed as a clip once the person stops.
+ */
 export class LiveVoice {
   private socket?: WebSocket;
   private stream?: MediaStream;
@@ -86,24 +126,31 @@ export class LiveVoice {
   private node?: AudioWorkletNode;
   private source?: MediaStreamAudioSourceNode;
   private timer?: ReturnType<typeof setTimeout>;
+  private flushing?: ReturnType<typeof setTimeout>;
   private disposed = false;
   private stopping = false;
   private audioDone = false;
   private ready = false;
-  private held: ArrayBuffer[] = [];
-  private heldBytes = 0;
+  private recorded: ArrayBuffer[] = [];
+  private recordedBytes = 0;
+  /** Why the live link is gone; the words then come from the clip. */
+  private lostLink?: string;
+  private readonly cancel = new AbortController();
+  private micLosses = 0;
+  private note: VoiceNote | null = null;
   private flushedBytes = 0;
   private transcript: VoiceTranscript;
   /**
    * `language`: what `voiceLanguage` chose; empty lets the provider detect it. `path`: the live
    * route, the panel's own unless another page dictates through its app (`/_space/assistant/speech/live`).
+   * `onNote`: something the person should know while it goes on (null: no more), or of how it ended; the words are not affected.
    */
-  constructor(prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string, refused?: boolean) => void, private language = "", private path = "/api/speech/live") {
+  constructor(private prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string, refused?: boolean) => void, private language = "", private paths: VoicePaths = PANEL, private onNote: (note: VoiceNote | null) => void = () => {}) {
     this.transcript = new VoiceTranscript(prefix);
   }
   private deadline(ms: number) {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.fail("Voice connection timed out"), ms);
+    this.timer = setTimeout(() => this.lost("Voice connection timed out"), ms);
   }
   private fail(message: string, refused?: boolean) {
     if (this.disposed) return;
@@ -125,29 +172,127 @@ export class LiveVoice {
   dispose() {
     this.disposed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.flushing);
     this.releaseAudio();
-    this.held = [];
+    this.recorded = [];
     this.socket?.close();
+    this.cancel.abort();
   }
   private finish() {
     this.dispose();
+    if (this.note?.kind === "link" || this.note?.kind === "ending") this.say(null);
     this.onState("idle");
   }
   /** A frame to the service; the held burst after ready may fill the socket's buffer once. */
   private send(frame: ArrayBuffer) {
     const socket = this.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > 512_000 + this.flushedBytes) this.fail("Voice connection is too slow");
+    if (socket.bufferedAmount > 512_000 + this.flushedBytes) this.lost("Voice connection is too slow");
     else socket.send(frame);
   }
+  private say(note: VoiceNote | null) {
+    this.note = note;
+    this.onNote(note);
+  }
+  /** The live link is gone: what was recorded is kept, and the recording goes on. */
+  private lost(reason: string) {
+    if (this.disposed || this.lostLink !== undefined) return;
+    if (!this.recordedBytes) return this.fail(reason);
+    this.lostLink = reason;
+    this.closeSocket();
+    if (this.audioDone) void this.sendClip();
+    else if (!this.stopping) this.say({ kind: "link" });
+  }
+  private closeSocket() {
+    const socket = this.socket;
+    this.socket = undefined;
+    if (!socket) return;
+    socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+    socket.close();
+  }
+  /** The whole recording at once, in place of the words the live link brought. */
+  private async sendClip() {
+    clearTimeout(this.timer);
+    const clip = wavOf(this.recorded);
+    for (let tried = 0; ; tried++) {
+      try {
+        const form = new FormData();
+        form.append("file", clip, "clip.wav");
+        if (this.language) form.append("language", this.language);
+        const r = await fetch(this.paths.clip, { method: "POST", body: form, signal: AbortSignal.any([this.cancel.signal, AbortSignal.timeout(CLIP_TIMEOUT_MS)]) });
+        const raw: unknown = await r.json().catch(() => null);
+        if (this.disposed) return;
+        const said = isFields(raw) ? raw : {};
+        if (!r.ok || typeof said.text !== "string") return this.fail(typeof said.error === "string" ? said.error : `HTTP ${r.status}`);
+        // Nothing heard in it: what the live link brought before stays.
+        if (said.text.trim()) this.onText(new VoiceTranscript(this.prefix).update(0, said.text, true));
+        return this.finish();
+      } catch (error) {
+        if (this.disposed) return;
+        const wait = CLIP_AGAIN_MS[tried];
+        // `fetch` says a network failure with a TypeError; a timeout has had its time.
+        if (wait === undefined || !(error instanceof TypeError)) return this.fail(this.lostLink!);
+        await new Promise((r) => setTimeout(r, wait));
+        if (this.disposed) return;
+      }
+    }
+  }
+  private openMic(): Promise<MediaStream> {
+    return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  }
+  private listen(context: AudioContext, node: AudioWorkletNode, stream: MediaStream) {
+    this.stream = stream;
+    this.source = context.createMediaStreamSource(stream);
+    stream.getAudioTracks().forEach((track) => { track.onended = () => void this.micLost(); });
+    this.source.connect(node);
+  }
+  /** The microphone's track ended: a call took it, or another one took its place, which is there when asked for. Without one it is as if the person had stopped. */
+  private async micLost() {
+    const { context, node, stream, source } = this;
+    if (this.disposed || this.stopping || !context || !node) return;
+    source?.disconnect();
+    stream?.getTracks().forEach((track) => { track.onended = null; track.stop(); });
+    let late = false;
+    const again = ++this.micLosses > MIC_AGAIN ? null : await Promise.race([
+      this.openMic().then((got) => {
+        if (late || this.disposed || this.stopping) got.getTracks().forEach((track) => track.stop());
+        return got;
+      }, () => null),
+      new Promise<null>((r) => setTimeout(() => ((late = true), r(null)), MIC_AGAIN_MS)),
+    ]);
+    if (this.disposed || this.stopping) return;
+    if (again) return this.listen(context, node, again);
+    this.stop();
+    this.say({ kind: "mic" });
+  }
+
+  /** The time is up: as if the person had stopped, and said so. */
+  private limit(max: number) {
+    if (this.disposed || this.stopping) return;
+    this.stop();
+    this.say({ kind: "limit", max });
+  }
+
   stop() {
     if (this.disposed || this.stopping) return;
     if (!this.node) { this.finish(); return; }
     this.stopping = true;
     this.onState("transcribing");
+    if (this.note) this.say(null);
     this.deadline(70_000);
-    // Flush the worklet's last short frame before sending stop on the socket.
+    // Flush the worklet's last short frame before sending stop on the socket. Audio the system has suspended (a call) answers nothing.
     this.node.port.postMessage("stop");
+    this.flushing = setTimeout(() => this.audioEnded(), FLUSH_MS);
+  }
+  /** The last frame is in. */
+  private audioEnded() {
+    clearTimeout(this.flushing);
+    if (this.disposed || this.audioDone) return;
+    this.releaseAudio();
+    this.audioDone = true;
+    if (this.lostLink !== undefined) void this.sendClip();
+    else if (this.ready) this.socket?.send(JSON.stringify({ type: "stop" }));
+    else if (!this.recordedBytes) this.finish();
   }
   async start() {
     this.onState("connecting");
@@ -156,7 +301,7 @@ export class LiveVoice {
       const context = this.context = new AudioContext({ sampleRate: 16000 });
       await context.resume();
       if (this.disposed) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      const stream = await this.openMic();
       if (this.disposed) { stream.getTracks().forEach((t) => t.stop()); return; }
       this.stream = stream;
       if (context.sampleRate !== 16000) throw new Error("16 kHz audio is unavailable");
@@ -165,28 +310,29 @@ export class LiveVoice {
       if (this.disposed) return;
       const node = this.node = new AudioWorkletNode(context, "space-voice", { channelCount: 1, channelCountMode: "explicit" });
       node.onprocessorerror = () => this.fail("Microphone processing failed");
-      const source = this.source = context.createMediaStreamSource(stream);
-      stream.getAudioTracks().forEach((track) => { track.onended = () => this.fail("Microphone disconnected"); });
       // Record at once; until the service is ready the frames are held, then sent first.
       node.port.onmessage = ({ data }) => {
         if (this.disposed) return;
-        if (data === "stopped") {
-          this.releaseAudio();
-          this.audioDone = true;
-          if (this.ready) this.socket?.send(JSON.stringify({ type: "stop" }));
-          else if (!this.heldBytes) this.finish();
-        } else if (!this.ready) {
-          this.held.push(data);
-          this.heldBytes += data.byteLength;
-          if (this.heldBytes >= HELD_MAX_BYTES) this.stop();
-        } else this.send(data);
+        if (data === "stopped") this.audioEnded();
+        else if (!this.audioDone) {
+          this.recorded.push(data);
+          this.recordedBytes += data.byteLength;
+          if (this.lostLink !== undefined) return;
+          if (this.ready) this.send(data);
+          else if (this.recordedBytes >= HELD_MAX_BYTES) this.limit(HELD_S);
+          else if (!this.note && !this.stopping && this.recordedBytes >= HELD_MAX_BYTES - WARN_S * BYTES_PER_S) this.say({ kind: "ending", n: WARN_S, max: HELD_S });
+        }
       };
-      source.connect(node); node.connect(context.destination);
+      this.listen(context, node, stream);
+      node.connect(context.destination);
       this.onState("recording");
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => this.stop(), 90_000);
+      this.timer = setTimeout(() => {
+        this.say({ kind: "ending", n: WARN_S, max: MAX_S });
+        this.timer = setTimeout(() => this.limit(MAX_S), WARN_S * 1000);
+      }, (MAX_S - WARN_S) * 1000);
       // The Space's live dictation (docs/speech.md#live-protocol): whichever provider it is configured with.
-      const url = new URL(this.path, location.href);
+      const url = new URL(this.paths.live, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const socket = this.socket = new WebSocket(url);
       socket.onopen = () => socket.send(JSON.stringify({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: this.language, tag: "voice-input" }));
@@ -196,19 +342,22 @@ export class LiveVoice {
           const event = JSON.parse(data);
           if (event.type === "ready" && !this.ready) {
             this.ready = true;
-            this.flushedBytes = this.heldBytes;
-            for (const frame of this.held) this.send(frame);
-            this.held = [];
-            this.heldBytes = 0;
-            if (this.audioDone) socket.send(JSON.stringify({ type: "stop" }));
+            if (this.note?.kind === "ending" && this.note.max === HELD_S) this.say(null);
+            this.flushedBytes = this.recordedBytes;
+            for (const frame of this.recorded) this.send(frame);
+            if (this.audioDone) this.socket?.send(JSON.stringify({ type: "stop" }));
           } else if ((event.type === "partial" || event.type === "final") && Number.isInteger(event.segment_id) && typeof event.text === "string") {
             this.onText(this.transcript.update(event.segment_id, event.text, event.type === "final"));
           } else if (event.type === "done") this.finish();
-          else if (event.type === "error") this.fail(event.message || "Transcription failed");
+          // Refused before it began: a clip would fare no better. Later it had begun to hear, so the recording is worth another try.
+          else if (event.type === "error") {
+            if (this.ready) this.lost(event.message || "Transcription failed");
+            else this.fail(event.message || "Transcription failed");
+          }
         } catch { this.fail("Invalid voice response"); }
       };
-      socket.onerror = () => this.fail("Voice connection failed");
-      socket.onclose = () => { if (!this.disposed) this.fail("Voice connection closed before completion"); };
+      socket.onerror = () => this.lost("Voice connection failed");
+      socket.onclose = () => this.lost("Voice connection closed before completion");
     } catch (error) {
       // Refused: the page's one notice says it, and where the switch is.
       const refused = isRefusal(error);

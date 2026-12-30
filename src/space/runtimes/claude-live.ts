@@ -1,6 +1,7 @@
 import { TurnShares } from "./claude-figures.ts";
 import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
-import { quiet } from "./process.ts";
+import { pastNpmShim } from "./npm-shim.ts";
+import { folderThere, quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
 /**
@@ -15,8 +16,8 @@ import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecisi
  *   and the same turn goes on with it. One written as the turn ends starts another turn of the
  *   CLI's; the run then lasts until that one ends too, so the message is never lost.
  *   `--replay-user-messages` tells when the CLI took each one in.
- * - Another model or permission for a later turn: `set_model` and `set_permission_mode` control
- *   requests, each answered before the turn's message is written. The CLI refuses some (2.1.358:
+ * - Another model, permission or effort for a later turn: `set_model`, `set_permission_mode` and
+ *   `apply_flag_settings` (`effortLevel`; null is the model's own) control requests, each answered before the turn's message is written. The CLI refuses some (2.1.358:
  *   `bypassPermissions` in a process not started with it); the pool then starts it again (`switchTo`).
  * - Stop: an `interrupt` control request ends the turn and the process waits for the next one.
  * - Background work (docs/runtimes.md#background-work): a Bash call with `run_in_background` or a
@@ -39,16 +40,8 @@ const KEEP_ENDED_JOBS = 20;
 /** The CLI's permission mode for a turn's tier: the panel's read-only default asks instead of refusing. */
 const modeOf = (t: ChatTurn) => ((PERMISSION_MODES as readonly string[]).includes(t.permissionMode ?? "") ? t.permissionMode! : "default");
 
-/** The turn's effort when the CLI knows it; `--effort` has no switch in a running process. */
+/** The turn's effort when the CLI knows it. */
 const effortOf = (t: ChatTurn) => (t.effort && (CHAT_EFFORTS as readonly string[]).includes(t.effort) ? t.effort : undefined);
-
-/**
- * What a turn must match to reuse a live process: the agent identity, and the effort, which the
- * process takes at spawn only. A later turn with another effort restarts the process on the session.
- */
-export function claudeLiveFingerprint(turn: ChatTurn): string {
-  return `${liveFingerprint(turn)}:${effortOf(turn) ?? ""}`;
-}
 
 /** Arguments of a live process after the binary; exported for tests. */
 export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
@@ -149,6 +142,7 @@ export class ClaudeLive implements LiveProcess {
   private readonly questionsOf = new Map<string, AgentQuestion[]>();
   private model: string | undefined;
   private mode: string;
+  private effort: string | undefined;
   private stderr: { text: () => string } = { text: () => "" };
   /** Why stdout could not be read further (an event line over the limit); the turn ends with it. */
   private readError: string | undefined;
@@ -178,7 +172,7 @@ export class ClaudeLive implements LiveProcess {
     first: ChatTurn,
     extra: string[] = [],
     private readonly maxWakes = LIVE_MAX_WAKES,
-    fingerprint: (turn: ChatTurn) => string = claudeLiveFingerprint,
+    fingerprint: (turn: ChatTurn) => string = liveFingerprint,
     /** Rewrites the process's `result` lines: what a turn through the model gateway cost (claude-code.ts). */
     private readonly priced?: (line: string) => string,
   ) {
@@ -188,7 +182,8 @@ export class ClaudeLive implements LiveProcess {
     this.shares = new TurnShares(!!first.sessionId);
     this.model = first.model;
     this.mode = modeOf(first);
-    this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.effort = effortOf(first);
+    this.proc = Bun.spawn(pastNpmShim([...bin, ...claudeLiveArgs(first, extra)], first.env), { cwd: folderThere(first.cwd), env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     this.initId = this.requestId();
     this.write({ type: "control_request", request_id: this.initId, request: { subtype: "initialize" } });
     const proc = this.proc;
@@ -212,11 +207,12 @@ export class ClaudeLive implements LiveProcess {
     return false;
   }
 
-  /** A later turn of the conversation may pick another model or tier: the process switches in place, where the CLI allows it. */
+  /** A later turn of the conversation may pick another model, tier or effort: the process switches in place, where the CLI allows it. */
   switchTo(turn: ChatTurn): Promise<string | null> | null {
     const model = turn.model && turn.model !== this.model ? turn.model : null;
     const mode = modeOf(turn);
-    if (!model && mode === this.mode) return null;
+    const effort = effortOf(turn);
+    if (!model && mode === this.mode && effort === this.effort) return null;
     this.switching = true;
     return (async () => {
       try {
@@ -229,6 +225,11 @@ export class ClaudeLive implements LiveProcess {
           const refused = await this.ask({ subtype: "set_permission_mode", mode });
           if (refused !== null) return refused;
           this.mode = mode;
+        }
+        if (effort !== this.effort) {
+          const refused = await this.ask({ subtype: "apply_flag_settings", settings: { effortLevel: effort ?? null } });
+          if (refused !== null) return refused;
+          this.effort = effort;
         }
         return null;
       } finally {

@@ -16,7 +16,7 @@ import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
 import { type TodoItem, readTodos } from "../../space/agents/todos.ts";
-import { personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
+import { OUTPUT_MAX, clipOutput, isNoReply, personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values
 
@@ -33,16 +33,13 @@ const time = (v: unknown): number | undefined => {
   return Number.isFinite(t) ? t : undefined;
 };
 
-/** The longest tool output a step keeps, as the chat's steps do. */
-export const OUTPUT_MAX = 12_000;
-
 /** A content block's or a tool result's text: a string, the text blocks of a list, else JSON. */
-export function resultText(content: unknown): string {
+function resultText(content: unknown): string {
   if (content == null) return "";
-  if (typeof content === "string") return content.slice(0, OUTPUT_MAX);
+  if (typeof content === "string") return content;
   const texts = list(content).flatMap((b) => (rec(b)?.type === "text" && typeof rec(b)?.text === "string" ? [String(rec(b)!.text)] : []));
-  if (texts.length) return texts.join("\n").slice(0, OUTPUT_MAX);
-  return (JSON.stringify(content) ?? "").slice(0, OUTPUT_MAX);
+  if (texts.length) return texts.join("\n");
+  return JSON.stringify(content) ?? "";
 }
 
 // ------------------------------------------------------------------ the model
@@ -286,7 +283,7 @@ export class TurnBuilder {
         if (!step) continue;
         const failed = b.is_error === true;
         const text = resultText(b.content);
-        step.output = failed ? toolErrorText(text) : text;
+        step.output = clipOutput(failed ? toolErrorText(text) : text, OUTPUT_MAX);
         const extra = rec(ev.toolUseResult) ?? rec(ev.tool_use_result);
         if (extra) step.result = extra;
         step.state = failed ? "failed" : step.input.run_in_background === true ? "background" : "completed";
@@ -330,6 +327,7 @@ export class TurnBuilder {
     }
 
     if (type === "assistant") {
+      if (isNoReply(message)) return;
       if (!parent) this.betweenCalls = false;
       const turn = this.current(at);
       this.stamp(turn, at);

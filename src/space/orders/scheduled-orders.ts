@@ -137,6 +137,7 @@ export class ScheduledOrders {
   /**
    * One look at the schedules: each enabled one that is due gives its order once, whatever the number
    * of slots it missed, and its next run is counted from now; an `at` disables itself after it ran.
+   * One whose kept topic cannot take it now (`heldBy`) is not given either.
    * An order that could not be given leaves `lastAt` as it was and its reason in `lastError`; the next
    * run still moves on, and a failed `at` is disabled too, so a broken schedule does not retry on every
    * tick. The person is told of the first failure, not of each one after it until an order was given.
@@ -149,7 +150,11 @@ export class ScheduledOrders {
       for (const s of this.store.schedules.due(now)) {
         let reason: string | null = null;
         try {
-          await this.runScheduled(s, scheduleClientId(s.id, s.nextAt!), now);
+          const clientId = scheduleClientId(s.id, s.nextAt!);
+          // Given already, before a restart: that order is answered, whatever its topic waits on since.
+          const held = this.store.byClientId(clientId) ? null : this.heldBy(s);
+          if (held) throw new OrdersError(409, held);
+          await this.runScheduled(s, clientId, now);
         } catch (e) {
           reason = (e as Error).message || String(e);
           this.log(`schedule ${s.id} (${s.title}): the order was not given: ${reason}`);
@@ -167,16 +172,32 @@ export class ScheduledOrders {
     return this.ticking;
   }
 
-  /** Give a schedule's order: into its topic (`same`, while it is there, open and led by the same lead), else a new topic of its own. */
-  private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
+  /** The topic a schedule adds to: of `same`, while it is there, open and led by the same lead. */
+  private keptTopic(s: OrderSchedule): Topic | undefined {
+    const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
+    if (!kept || kept.archived) return undefined;
     // Null for the Director, whether the schedule names it or no one.
     const role = s.to && (this.opts.team.get(s.to)?.agent ?? DIRECTOR_AGENT) !== DIRECTOR_AGENT ? s.to : null;
-    const ledBy = (t: Topic) => {
-      const { member, director } = this.opts.host.lead(t);
-      return role === null ? director : member?.role === role;
-    };
-    const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
-    const topic = kept && !kept.archived && ledBy(kept) ? kept : undefined;
+    const { member, director } = this.opts.host.lead(kept);
+    return (role === null ? director : member?.role === role) ? kept : undefined;
+  }
+
+  /**
+   * Why a schedule's kept topic cannot take its next order now, or null. While it waits for the person
+   * another order would start a turn that buries the question, or pile up behind an approval; and an
+   * order its running turn has not read yet already says the same.
+   */
+  private heldBy(s: OrderSchedule): string | null {
+    const topic = this.keptTopic(s);
+    if (topic?.state === "needs-you") return `its topic "${topic.title}" waits for your answer; answer there, or press Done`;
+    const last = topic?.state === "working" && s.lastOrderId !== null ? this.store.get(s.lastOrderId) : undefined;
+    if (last && last.topicId === topic!.id && (last.runId === null || last.given === "sent")) return `its topic "${topic!.title}" is still working and has not read the last order yet`;
+    return null;
+  }
+
+  /** Give a schedule's order: into its topic (`keptTopic`), else a new topic of its own. */
+  private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
+    const topic = this.keptTopic(s);
     // A model of another runtime than the kept topic's conversation is left out: the session cannot switch.
     const runtime = this.opts.host.sessionRuntime(topic);
     const model = s.model && !(runtime && runtimeOf(s.model) !== runtime) ? s.model : undefined;

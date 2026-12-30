@@ -66,10 +66,10 @@ const hubSessions = { current: undefined as SessionStore | undefined };
 /**
  * The link to the peer: `down` refuses every request; `cut()` ends every open one (a dropped stream). `chat`: the next
  * start gets there and its answer is lost (`answer`; `answer-then-down`: and the peer is away after it), its answer is a
- * gateway's (`gateway`), or it never arrives (`request`). `older`: the peer keeps no request ids.
+ * gateway's (`gateway`), or it never arrives (`request`). `steer`: the same for the next added message. `older`: the peer keeps no request ids.
  */
 type LostChat = "answer" | "answer-then-down" | "gateway" | "request";
-const link = { down: false, open: new Set<AbortController>(), requests: [] as string[], chat: null as LostChat | null, older: false };
+const link = { down: false, open: new Set<AbortController>(), requests: [] as string[], chat: null as LostChat | null, steer: null as LostChat | null, older: false };
 const cut = () => {
   for (const c of link.open) c.abort(new Error("link cut"));
   link.open.clear();
@@ -78,9 +78,10 @@ const linkFetch = (async (input: string | URL | Request, init: RequestInit = {})
   const url = String(input instanceof Request ? input.url : input);
   link.requests.push(`${init.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
   if (link.down) throw new Error("connect ECONNREFUSED");
-  if (link.chat && url.endsWith("/chat")) {
-    const how = link.chat;
-    link.chat = null;
+  const route = url.endsWith("/chat") ? "chat" : url.endsWith("/steer") ? "steer" : null;
+  if (route && link[route]) {
+    const how = link[route];
+    link[route] = null;
     if (how !== "request") void (await fetch(input, init)).body?.cancel();
     if (how === "gateway") return new Response("<html>504 Gateway Time-out</html>", { status: 504 });
     link.down = how === "answer-then-down";
@@ -310,6 +311,35 @@ describe("delegation to an agent on another machine", () => {
     expect(view(del.id).notes.map((n) => n.kind)).toEqual(["brief", "say", "result"]);
     expect(view(del.id).notes[1]!.readAt).toBeString();
     expect(view(del.id).unreachableSince).toBeNull();
+    runs.stop(d.runId);
+  });
+
+  test.each(["answer", "gateway", "request"] as const)("the answer to an added message is lost (%s): not confirmed, never \"not sent\"; read once the run there says so", async (how) => {
+    const d = await director("wait");
+    const del = (await start(d.token, { to: "far", brief: "wait" })).body.delegation;
+    await seen(del.id);
+    link.steer = how;
+    const said = (await (await call(d.token, "POST", `/api/delegations/${del.id}/steer`, { message: "keep: the label" })).json()) as { ok: boolean; reason?: string; error?: string };
+    const note = () => view(del.id).notes.find((n) => n.kind === "say")!;
+    if (how === "request") {
+      // It never got there, which nobody here can tell: it stays unconfirmed, and another message's reading is not its own.
+      expect(said).toMatchObject({ ok: false, reason: "unconfirmed" });
+      expect(await (await call(d.token, "POST", `/api/delegations/${del.id}/steer`, { message: "the icon" })).json()).toEqual({ ok: true });
+      await until(() => view(del.id).state === "done");
+      expect(note()).toMatchObject({ reason: "unconfirmed", readAt: null });
+      expect(note().taken).toBeUndefined();
+      expect(view(del.id).notes[2]).toMatchObject({ text: "the icon", taken: true, readAt: expect.any(String) });
+    } else {
+      // The run may have said that it read it before the lost answer was given up.
+      if (!said.ok) {
+        expect(said.reason).toBe("unconfirmed");
+        expect(said.error).not.toContain("not sent");
+      }
+      await until(() => !!note().readAt);
+      expect(note().taken).toBe(true);
+      expect(note().reason).toBeUndefined();
+    }
+    await call(d.token, "POST", `/api/delegations/${del.id}/stop`);
     runs.stop(d.runId);
   });
 

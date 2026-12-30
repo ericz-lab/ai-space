@@ -12,8 +12,10 @@ import { error, json, type Handler } from "../http.ts";
  *   GET    /api/memory                          the scopes: shared, then each app whose agents keep `memory: app` or
  *                                               that has a memory directory; with the directory, file count and agents
  *   GET    /api/memory/shared                   the scope's files (index first, local/ last) and limits
- *   GET    /api/memory/shared/:file             { name, text }; `:file` may be `local%2F<name>.md`
- *   PUT    /api/memory/shared/:file             { text } → write the file whole (at most 64 KB); MEMORY.md is generated, refused
+ *   GET    /api/memory/shared/:file             { name, text, hash }; `:file` may be `local%2F<name>.md`
+ *   PUT    /api/memory/shared/:file             { text, base? } → write the file whole (at most 64 KB); MEMORY.md is generated,
+ *                                               refused. `base` is the `hash` the text was edited from, or null for a file
+ *                                               that must not exist yet: 409 when the file is another by now
  *   DELETE /api/memory/shared/:file             delete it; the index is generated again
  *   …and the same under /api/memory/apps/:app for an app's own memory.
  *   GET    /api/memory/sync                     the workspace memory's sync with the peers (memory-sync.ts): peers, held, conflicts
@@ -37,6 +39,19 @@ export type MemoryApiOptions = {
 
 /** One scope as `GET /api/memory` lists it. */
 export type MemoryScopeView = { scope: "shared" | "app"; app?: string; title?: string; i18n?: Record<string, { title?: string }>; dir: string; files: number; agents: string[] };
+
+/** What a save is checked against: the text as it was read. */
+const hashOf = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+
+/** The file's hash, or null when there is no such file. */
+async function currentHash(dir: string, name: string): Promise<string | null> {
+  try {
+    return hashOf(await readMemory(dir, name));
+  } catch (e) {
+    if (e instanceof MemoryError && e.status === 404) return null;
+    throw e;
+  }
+}
 
 export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Partial<Record<"GET" | "PUT" | "POST" | "DELETE", Handler>>> {
   const { ws, registry, machine } = opts;
@@ -82,14 +97,21 @@ export function createMemoryRoutes(opts: MemoryApiOptions): Record<string, Parti
   const file: Partial<Record<"GET" | "PUT" | "DELETE", Handler>> = {
     GET: wrap(async (req) => {
       const name = req.params.file ?? "";
-      return json({ ok: true, name, text: await readMemory(memoryDir(ws, scopeOf(req)), name) });
+      const text = await readMemory(memoryDir(ws, scopeOf(req)), name);
+      return json({ ok: true, name, text, hash: hashOf(text) });
     }),
     PUT: wrap(async (req) => {
       const body = await bodyFields(req);
       if (typeof body?.text !== "string") return error(400, "text is required");
+      if (body.base !== undefined && body.base !== null && typeof body.base !== "string") return error(400, "base is a hash or null");
       const name = req.params.file ?? "";
-      await writeMemory(memoryDir(ws, scopeOf(req)), name, body.text, machine);
-      return json({ ok: true, name });
+      const dir = memoryDir(ws, scopeOf(req));
+      if (body.base !== undefined) {
+        const now = await currentHash(dir, name);
+        if (now !== body.base) return json({ ok: false, code: now === null ? "deleted" : "changed", error: now === null ? `${name} was deleted meanwhile` : `${name} was changed meanwhile` }, { status: 409 });
+      }
+      await writeMemory(dir, name, body.text, machine);
+      return json({ ok: true, name, hash: hashOf(body.text) });
     }),
     DELETE: wrap(async (req) => {
       const name = req.params.file ?? "";

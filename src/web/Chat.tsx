@@ -1,5 +1,5 @@
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
-import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
+import { addChatImages, imageURL, leftWords, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
 import { submitsChat } from "./ime-keys.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
@@ -278,9 +278,10 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     setReadingImages(true);
     setImageError("");
     try {
-      const next = await readChatImages(files, images);
-      setImageDrafts((drafts) => ({ ...drafts, [key]: next }));
-    } catch { setImageError(t("chat.imageError")); }
+      const { added, left } = await addChatImages(files, images);
+      setImageDrafts((drafts) => ({ ...drafts, [key]: [...(drafts[key] ?? []), ...added] }));
+      setImageError(leftWords(left, t));
+    }
     finally { readingImagesRef.current = false; setReadingImages(false); }
   };
   const conv = convs[key] || EMPTY_CONV;

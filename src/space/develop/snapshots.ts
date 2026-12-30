@@ -8,7 +8,7 @@ import { git, gitError } from "../worktrees/git.ts";
  * record the Changes tab's "this turn" scope reads, and what a later rewind restores from.
  *
  * A snapshot is the whole working tree as git would commit it (tracked files with their changes,
- * untracked files, not the ignored ones), written as a tree through a temporary index, then kept as
+ * untracked files, not the ignored ones nor a repository inside the tree), written as a tree through a temporary index, then kept as
  * a commit that is on no branch under a hidden ref:
  *
  *   refs/space/develop/<session>/<n>   n = 1, 2, … per session, in the order the turns started
@@ -60,8 +60,19 @@ export async function headOf(top: string): Promise<string | null> {
 }
 
 /**
+ * Repositories inside the working tree that `top`'s own does not track (a folder with a `git init` of
+ * its own, a worktree under `.claude/worktrees`), by their paths from the top. A tree could hold only the commit such
+ * a one is at, not its files, and one without a commit makes `git add` fail for everything.
+ */
+export async function nestedRepos(top: string): Promise<string[]> {
+  const r = await git(top, ["ls-files", "--others", "--exclude-standard", "-z"], SNAPSHOT_TIMEOUT_MS);
+  if (r.code !== 0) throw new Error(`git ls-files failed: ${gitError(r)}`);
+  return r.out.split("\0").filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+}
+
+/**
  * The working tree as a tree object, now: a copy of the index (so unchanged files are not hashed
- * again) takes every change and untracked file (`git add -A`), and `write-tree` writes it. The
+ * again) takes every change and untracked file (`git add -A`; nested repositories left out), and `write-tree` writes it. The
  * person's own index is never opened for writing.
  */
 export async function treeNow(top: string): Promise<string> {
@@ -81,7 +92,8 @@ export async function treeNow(top: string): Promise<string> {
       await utimes(copy, at, at);
     }
     const env = { GIT_INDEX_FILE: copy };
-    const add = await git(top, [...RAW_FILES, "add", "--all", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
+    const nested = await nestedRepos(top);
+    const add = await git(top, [...RAW_FILES, "add", "--all", "--", ".", ...nested.map((p) => `:(exclude,literal)${p}`)], SNAPSHOT_TIMEOUT_MS, env);
     if (add.code !== 0) throw new Error(`git add failed: ${gitError(add)}`);
     // The copy's entries were written with the repository's conversion, and an unchanged file keeps its
     // entry: every tracked file is read again as it is.

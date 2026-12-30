@@ -1,6 +1,8 @@
-import { relative, sep } from "node:path";
+import { lstat } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { type RangeDiff, readRange } from "../worktrees/diff.ts";
-import { git } from "../worktrees/git.ts";
+import { newerBase } from "../worktrees/base.ts";
+import { git, gitError } from "../worktrees/git.ts";
 import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
 
 /**
@@ -9,7 +11,8 @@ import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
  *
  * - `uncommitted`: the working tree and the index against HEAD, untracked files included;
  * - `base`: everything (committed and not) against where the work started: a worktree's base commit,
- *   else the merge-base of HEAD with the repository's default branch;
+ *   or the newer one of its base branch that the work has taken in since; else the merge-base of HEAD
+ *   with the repository's default branch;
  * - `turn`: what one turn changed: its snapshot (snapshots.ts) against the next turn's, or against
  *   the files now for the newest turn.
  *
@@ -50,9 +53,12 @@ export type GitFacts =
       base: Base | null;
       /** Why there is no base, or why it is HEAD itself. */
       baseNote: string | null;
-      /** Files changed and not committed (untracked included), by their paths from the top. */
-      changed: number;
+      /** Files changed and not committed (untracked included), by their paths from the top; `changed` is null when git could not say, and `changedError` why. */
+      changed: number | null;
+      changedError: string | null;
       changedPaths: string[];
+      /** Another value whenever one of these files was written again: the diff shown is old then, also when the list is the same. */
+      changedStamp: string;
       turns: Snapshot[];
     };
 
@@ -80,7 +86,7 @@ export async function defaultBranch(top: string): Promise<string | null> {
 export async function baseOf(top: string, head: string | null, t: ChangesTarget): Promise<{ base: Base | null; note: string | null }> {
   if (t.worktree) {
     const ok = (await git(top, ["cat-file", "-e", `${t.worktree.baseSha}^{commit}`])).code === 0;
-    if (ok) return { base: { ref: t.worktree.baseRef, sha: t.worktree.baseSha, how: "worktree" }, note: null };
+    if (ok) return { base: { ref: t.worktree.baseRef, sha: (await newerBase(top, t.worktree.baseRef, t.worktree.baseSha)) ?? t.worktree.baseSha, how: "worktree" }, note: null };
   }
   if (!head) return { base: null, note: "the repository has no commit yet" };
   const ref = await defaultBranch(top);
@@ -90,11 +96,11 @@ export async function baseOf(top: string, head: string | null, t: ChangesTarget)
   return { base: { ref, sha: mb.out, how: "merge-base" }, note: mb.out === head ? `HEAD is on ${ref}: against the base is the same as uncommitted` : null };
 }
 
-/** `git status` as paths from the top: changed, staged, untracked (each file of an untracked folder). */
-async function changedPaths(top: string): Promise<string[]> {
+/** `git status` as paths from the top: changed, staged, untracked (each file of an untracked folder); or why it could not be read. */
+async function changedPaths(top: string): Promise<{ paths: string[]; error: string | null }> {
   // No optional locks: reading the status must not rewrite the person's index while the agent works in it.
   const r = await git(top, ["--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
-  if (r.code !== 0) return [];
+  if (r.code !== 0) return { paths: [], error: `git status failed: ${gitError(r)}` };
   const t = r.out.split("\0");
   const out: string[] = [];
   for (let i = 0; i < t.length; i++) {
@@ -104,13 +110,19 @@ async function changedPaths(top: string): Promise<string[]> {
     // A rename or copy is followed by the path it came from.
     if (e[0] === "R" || e[0] === "C") i++;
   }
-  return out;
+  return { paths: out, error: null };
+}
+
+/** The files' sizes and times as one short value. */
+async function stampOf(top: string, paths: string[]): Promise<string> {
+  const each = await Promise.all(paths.map((p) => lstat(join(top, p)).then((s) => `${s.size}-${s.mtimeMs}-${s.ctimeMs}`, () => "gone")));
+  return Bun.hash(each.join("|")).toString(36);
 }
 
 export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
   const top = await topOf(t.cwd);
   if (!top) return { git: false };
-  const [head, branchR, upstreamR, paths, turns] = await Promise.all([
+  const [head, branchR, upstreamR, status, turns] = await Promise.all([
     headOf(top),
     git(t.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
     git(t.cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
@@ -126,6 +138,7 @@ export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
     if (m) [ahead, behind] = [Number(m[1]), Number(m[2])];
   }
   const { base, note } = await baseOf(top, head, t);
+  const listed = status.paths.slice(0, MAX_PATHS);
   const rel = relative(top, t.cwd);
   return {
     git: true,
@@ -138,8 +151,10 @@ export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
     behind,
     base,
     baseNote: note,
-    changed: paths.length,
-    changedPaths: paths.slice(0, MAX_PATHS),
+    changed: status.error === null ? status.paths.length : null,
+    changedError: status.error,
+    changedPaths: listed,
+    changedStamp: await stampOf(top, listed),
     turns,
   };
 }

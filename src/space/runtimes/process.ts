@@ -11,7 +11,9 @@
  */
 
 import { access, constants, stat } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { win32 } from "node:path";
+import { pastNpmShim } from "./npm-shim.ts";
 
 export type SpawnOptions = {
   cwd?: string;
@@ -22,6 +24,8 @@ export type SpawnOptions = {
   onStdin?: (write: (text: string) => void) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** At the time limit the tree is asked to end (SIGTERM: git takes its lock files away) and killed this much later; without it, it is killed at once. */
+  termMs?: number;
   /** Each line of stdout as it arrives (stdout is still collected whole). */
   onLine?: (line: string) => void;
   /** Each piece of stdout and stderr as it arrives. */
@@ -61,14 +65,21 @@ export function sendInput(stdin: Pick<Bun.FileSink, "write" | "end">, input: str
   }
 }
 
-/** Throws only when the process cannot be started (no such binary). */
+/** A process's working folder, checked before the start: without it the system's error names the program instead (`ENOENT … posix_spawn 'claude'`). */
+export function folderThere<T extends string | undefined>(cwd: T): T {
+  if (cwd !== undefined && !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`the folder ${cwd} no longer exists`);
+  return cwd;
+}
+
+/** Throws only when the process cannot be started (no such binary, no such folder). */
 export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Promise<SpawnResult> {
   // Through setsid a missing binary would only show as setsid's own failure, so look first.
   const bin = cmd[0] ?? "";
   if (!(await startable(bin, (opts.env ?? process.env).PATH))) throw new Error(`${bin}: not found or not executable`);
   const setsid = Bun.which("setsid");
-  const proc = Bun.spawn(setsid ? [setsid, ...cmd] : cmd, {
-    cwd: opts.cwd,
+  const start = pastNpmShim(cmd, opts.env);
+  const proc = Bun.spawn(setsid ? [setsid, ...start] : start, {
+    cwd: folderThere(opts.cwd),
     env: opts.env ?? process.env,
     stdin: opts.stdin !== undefined || opts.onStdin ? "pipe" : "ignore",
     stdout: "pipe",
@@ -107,24 +118,37 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
 
   let timedOut = false;
   let aborted = false;
-  const kill = () => {
-    if (process.platform === "win32") return killWindowsTree(proc.pid);
-    // The tree is listed before anything dies: a killed parent's children move to init.
-    for (const pid of setsid ? [-proc.pid] : [proc.pid, ...descendants(proc.pid)]) {
+  // The tree is listed before anything dies: a killed parent's children move to init.
+  const tree = () => (setsid ? [-proc.pid] : [proc.pid, ...descendants(proc.pid)]);
+  const send = (pids: number[], signal: "SIGTERM" | "SIGKILL") => {
+    for (const pid of pids) {
       try {
-        process.kill(pid, "SIGKILL");
+        process.kill(pid, signal);
       } catch {
         /* already gone */
       }
     }
   };
-  const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => ((timedOut = true), kill()), opts.timeoutMs);
+  const kill = () => (process.platform === "win32" ? killWindowsTree(proc.pid) : send(tree(), "SIGKILL"));
+  /** What was asked to end and is killed when it did not: by the timer, or once the process itself has ended. */
+  let asked: number[] = [];
+  let killer: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => {
+    timedOut = true;
+    if (opts.termMs === undefined || process.platform === "win32") return kill();
+    asked = tree();
+    send(asked, "SIGTERM");
+    killer = setTimeout(() => send(asked, "SIGKILL"), opts.termMs);
+  };
+  const timer = opts.timeoutMs === undefined ? undefined : setTimeout(expire, opts.timeoutMs);
   const onAbort = () => ((aborted = true), kill());
   if (opts.signal?.aborted) onAbort();
   else opts.signal?.addEventListener("abort", onAbort, { once: true });
 
   const code = await proc.exited;
   clearTimeout(timer);
+  clearTimeout(killer);
+  send(asked, "SIGKILL");
   opts.signal?.removeEventListener("abort", onAbort);
 
   const killed = timedOut || aborted;
@@ -175,7 +199,7 @@ function collect(stream: ReadableStream<Uint8Array>, onText: (text: string) => v
  * before the process itself is killed (it finds the children through their parent) and is not
  * waited on synchronously: it takes a few hundred milliseconds.
  */
-function killWindowsTree(pid: number): void {
+export function killWindowsTree(pid: number): void {
   const self = () => {
     try {
       process.kill(pid, "SIGKILL");

@@ -53,12 +53,14 @@ export function InboxActions({ item, onDone }: { item: InboxItem; onDone: (s: In
   );
 }
 
-/** `version` changes when something was done from the thread outside it (an action button): read it again. */
-export function InboxThread({ item, appTitle, version = 0, onChange }: { item: InboxItem; appTitle: string; version?: number; onChange: (s: InboxSummary) => void }) {
+/**
+ * `version` changes when something was done from the thread outside it (an action button): read it again. `draft`: the
+ * reply being typed, kept by the window, since the thread is gone when its row closes.
+ */
+export function InboxThread({ item, appTitle, version = 0, onChange, draft: text, onDraft }: { item: InboxItem; appTitle: string; version?: number; onChange: (s: InboxSummary) => void; draft: string; onDraft: (next: (now: string) => string) => void }) {
   const { lang, t } = useLang();
   const direct = useDirectHref();
   const [view, setView] = useState<InboxThreadView | null>(null);
-  const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
   const request = useRef(0);
@@ -90,7 +92,8 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
     const failed = await after(sendJson("POST", "/api/inbox/reply", { thread: item.thread, text: words }));
     setSending(false);
     if (failed) setErr(failed);
-    else setText("");
+    // Opened again meanwhile, it may hold more than what was sent.
+    else onDraft((now) => (now === text ? "" : now));
   };
   // `scope` ("Allow for this session", "Always allow") only when the request offers it.
   const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) =>
@@ -155,7 +158,10 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
             maxLength={4000}
             placeholder={t("inbox.reply.placeholder")}
             aria-label={t("inbox.reply.label")}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              const typed = e.target.value;
+              onDraft(() => typed);
+            }}
             onKeyDown={(e) => {
               if (submitsChat(e)) {
                 e.preventDefault();

@@ -105,6 +105,14 @@ describe("resetsAt", () => {
     expect(resetsAt("5-hour limit reached ∙ resets 3pm (America/Los_Angeles)", NOW)).toBe(Date.parse("2026-10-28T22:00:00Z"));
     // 10:00 UTC is 11:00 in Berlin (CET, UTC+1 after the change on the 25th): 7am has passed, so tomorrow.
     expect(resetsAt("You've hit your limit · resets 7am (Europe/Berlin)", NOW)).toBe(Date.parse("2026-10-29T06:00:00Z"));
+    const eve = Date.parse("2026-12-30T12:00:00Z");
+    expect(resetsAt("You've hit your weekly limit · resets Jan 2, 9am (America/New_York)", eve)).toBe(Date.parse("2027-01-02T14:00:00Z"));
+    expect(resetsAt("resets Jan 2 at 9:30am (UTC)", eve)).toBe(Date.parse("2027-01-02T09:30:00Z"));
+    expect(resetsAt("resets Dec 31, 3pm", eve, "UTC")).toBe(Date.parse("2026-12-31T15:00:00Z"));
+    expect(resetsAt("resets Jan 2, 2027, 9am (UTC)", eve)).toBe(Date.parse("2027-01-02T09:00:00Z"));
+    expect(resetsAt("resets Monday 9am (UTC)", eve)).toBe(Date.parse("2027-01-04T09:00:00Z"));
+    expect(resetsAt("resets Wednesday at 9am (UTC)", eve)).toBe(Date.parse("2027-01-06T09:00:00Z"));
+    expect(resetsAt("resets Dec 30, 9am (UTC)", eve)).toBeUndefined();
     expect(resetsAt("resets 3:30pm", NOW, "UTC")).toBe(Date.parse("2026-10-28T15:30:00Z"));
     expect(resetsAt("try again at 3:05 PM.", NOW, "Asia/Shanghai")).toBe(Date.parse("2026-10-28T07:05:00Z") + 24 * 60 * MIN);
     expect(resetsAt("or try again at Oct 30th, 2026 9:15 AM.", NOW, "UTC")).toBe(Date.parse("2026-10-30T09:15:00Z"));

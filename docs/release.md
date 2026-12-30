@@ -375,7 +375,7 @@ rewritten, so an upgrade changes none of its values. A new workspace needs nothi
 setup`, as in [install.md](install.md) step 4, is for the optional settings.
 
 Two installers never run at once in one program directory: `install.sh` and `install.ps1` hold
-`<prefix>/install.lock` (with the holder's pid; a lock whose process is gone is taken over) and stop
+`<prefix>/install.lock` (with the holder's pid; a lock whose process is gone, or whose number belongs to a process younger than the lock, is taken over) and stop
 with "another ai-space installer is installing" otherwise. When the caller names itself in
 `AI_SPACE_INSTALLED_BY` (AI Space Desktop's first install says `desktop`, the one-command install
 `script`), a successful install writes it to `<prefix>/installed-by`; an install that names nothing,

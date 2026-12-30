@@ -1,5 +1,5 @@
 import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { mdBlocks } from "../../chat-markdown.ts";
+import { fencedAt, mdBlocks } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
 import { useTranscriptActions } from "./context.ts";
@@ -12,32 +12,26 @@ import { useTranscriptActions } from "./context.ts";
 
 export type Part = { kind: "md"; text: string } | { kind: "code"; lang: string; code: string; open: boolean };
 
-/** Split Markdown at its fenced code blocks (``` or ~~~, at the line's start); an unclosed one runs to the end (a streaming reply). */
+/** Split Markdown at its code blocks (``` or ~~~, a list's too); an unclosed one runs to the end (a streaming reply). */
 export function splitFences(source: string): Part[] {
   const parts: Part[] = [];
   const lines = source.split("\n");
   let md: string[] = [];
+  const words = () => {
+    if (md.join("\n").trim()) parts.push({ kind: "md", text: md.join("\n") });
+    md = [];
+  };
   for (let i = 0; i < lines.length; i++) {
-    const fence = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/.exec(lines[i]!);
+    const fence = fencedAt(lines, i);
     if (!fence) {
       md.push(lines[i]!);
       continue;
     }
-    if (md.join("\n").trim()) parts.push({ kind: "md", text: md.join("\n") });
-    md = [];
-    const marker = fence[1]!;
-    const code: string[] = [];
-    let closed = false;
-    while (++i < lines.length) {
-      if (new RegExp(`^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`).test(lines[i]!)) {
-        closed = true;
-        break;
-      }
-      code.push(lines[i]!);
-    }
-    parts.push({ kind: "code", lang: fence[2] ?? "", code: code.join("\n"), open: !closed });
+    words();
+    parts.push({ kind: "code", lang: fence.info.split(/\s/)[0]!, code: fence.code, open: !fence.closed });
+    i = fence.end;
   }
-  if (md.join("\n").trim()) parts.push({ kind: "md", text: md.join("\n") });
+  words();
   return parts;
 }
 

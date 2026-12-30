@@ -95,13 +95,14 @@ const depth = (path: string) => path.split("/").length;
  * empty query lists the top of the directory: its directories, then its files, then deeper ones.
  */
 export function rankPaths(entries: Entry[], query: string, limit: number = SEARCH_LIMITS.results): FileHit[] {
-  const q = query.trim().toLowerCase().replace(/\\/g, "/").replace(/^\.\//, "");
+  const q = query.trim().normalize("NFC").toLowerCase().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!q) {
     return [...entries].sort((a, b) => depth(a.path) - depth(b.path) || Number(b.dir) - Number(a.dir) || a.path.localeCompare(b.path)).slice(0, limit);
   }
   const scored: { e: Entry; t: number }[] = [];
   for (const e of entries) {
-    const t = tier(e.path, q);
+    // A name may be stored decomposed ("é" as two characters), and is typed composed; the path answered is the stored one.
+    const t = tier(e.path.normalize("NFC"), q);
     if (t >= 0) scored.push({ e, t });
   }
   scored.sort((a, b) => a.t - b.t || depth(a.e.path) - depth(b.e.path) || a.e.path.length - b.e.path.length || a.e.path.localeCompare(b.e.path));

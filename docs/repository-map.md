@@ -700,6 +700,7 @@ Application packages:
 - `install.ts` (staged file publication and recovery; the receipt keeps a verified signature's publisher key id)
 - `api.ts` (operator-only uploads and operation lookup)
 - `runtime.ts` (static serving, leased on-demand processes and background restarts, the owner's start/stop/restart and mode per app)
+- `host-env.ts` (what an app's process gets of the Space's own environment: home, language, proxy, certificates; never its secrets)
 - `standalone.ts` (an app the owner runs on its own: one systemd user unit or LaunchAgent per app, named after the app and the Space)
 - `connections.ts` (local directional grants: apps, peer scopes, full trust, the same-app switch, the alias; an outgoing one's access-layer headers by variable)
 - `channel.ts` (bounded duplex request streams: separate opened/accepted budgets, a per-consumer cap, per-stream refusals, the protocol version)
@@ -726,7 +727,7 @@ W-Pages built in (docs/pages.md), moved from the wpages app:
 
 - `index.ts` (`Pages`: config, store, the conversation, the routes, the pages listener on 127.0.0.1)
 - `config.ts` (`SPACE_PAGES_*`, the listener's port, addresses), `errors.ts` (error codes and their text)
-- `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `zip.ts`
+- `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `left-out.ts` (the hidden files and secrets a publish leaves out), `zip.ts`
 - `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
 - `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
 - `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`), `import-boards.ts` (`space pages import whiteboard`)
@@ -815,7 +816,7 @@ Remote access (docs/remote.md):
 - `api.ts` (`/api/remote`)
 - `entry.ts` (the listener for what comes through the relay: `RemoteDoor`, which decides who gets in, and `remoteRoutes`, which puts it before every route), `through.ts` (`isRemote`: whether a request came that way)
 - `pairing.ts` (`PairingBook`: codes, claims, the answer), `page.ts` (`/pair`, what the device shows)
-- `link.ts` (the Space's connection to the relay), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
+- `link.ts` (the Space's connection to the relay), `tunnel.ts` (the way to it through an HTTP proxy), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
 - `acme.ts`, `csr.ts` (a certificate by DNS proofs)
 - `relay.ts` (the relay and its limits), `register.ts` (`Register`: the Spaces a relay knows, their places, the queue, the week's certificates, the month's amounts), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit and a limit on what stands still), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`: the lists, the status socket, the bounded log)
 - `testing.ts` (a certificate authority for tests).
@@ -845,6 +846,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `types.ts` (the three operations, specs, adapter interface)
 - `kinds.ts` (what each runtime kind can do, one row per kind: its CLI and sign-in command, price vendor, chat images, resuming at an earlier message, rewind, the answer options it takes, ssh machines, the default model choice; the modules that use runtimes ask it instead of comparing kind names; `chatFeatures` stays in `types.ts`, which the panel imports)
 - `process.ts` (spawn and collect with process-group kill)
+- `npm-shim.ts` (Windows: the program an npm-installed CLI's `.cmd` starts, docs/runtimes.md#windows)
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
 - `claude-figures.ts` (a turn's own share of the running totals on Claude Code's result lines, docs/develop.md#a-turns-share-of-claude-codes-totals)
@@ -860,7 +862,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/space/agents/steps.ts`; pure)
-- `codex-rollouts.ts` (Codex's saved conversations, plain, compressed or archived: found and read in one place, docs/runtimes.md#codex-rollouts)
+- `codex-rollouts.ts` (Codex's saved conversations, plain, compressed, archived or in segments: found and read in one place, docs/runtimes.md#codex-rollouts)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)
 - `tar.ts` (a ustar archive built in memory: the prompt and images the claude-code adapter sends over ssh in one stdin stream)
 - `discover.ts` (the agent CLIs installed on this machine, found by their `--version`, and the `runtimes.yaml` `init` writes for them)
@@ -1032,6 +1034,8 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 - `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation)
 - `diff.ts` (a worktree's diff against its base: committed, uncommitted and untracked, files and hunks with both line numbers, binary and large files named only, the size caps; excerpts of a line range)
 - `comments.ts` (bun:sqlite: `worktree_comments`, drafts on lines of the diff with the hunk's text; the one message every draft is sent as)
+- `base.ts` (the commit a branch's own work starts at, after a rebase or a merge of a newer base; the Develop page's too)
+- `seen-lines.ts` (the lines a diff comment is written on, as the pages send them and the Server checks them; shared with the page's bundle, docs/worktrees.md#comments)
 - `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`)
 - `race-stats.ts` (a racer's worktrees with their diff counted, for a race; docs/orders.md#race)
 - `pr.ts` (a worktree branch's pull request as `gh` tells it, docs/worktrees.md#pull-requests: one `gh pr view` with its checks; the failing checks' log tails and unresolved review comments read on demand; every failure a state)
@@ -1092,7 +1096,7 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/proxy-env.ts
 
-`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy).
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`.
 
 ### src/space/release-names.ts
 
@@ -1101,6 +1105,10 @@ Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) a
 ### src/space/space-app.ts
 
 `SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
+
+### src/space/text.ts
+
+`cutText(s, max)` and `clip(s, max)` (with an ellipsis) shorten a text by whole characters, so that no title or notification ends in half an emoji. Pure, shared with the panel.
 
 ### src/space/ui-kit.ts
 
@@ -1162,7 +1170,8 @@ The web UI, bundled by Bun as the Server starts:
 - `letter-key.ts` (the letter of a shortcut's key press on this person's keyboard; over `src/space/letter-key.ts`)
 - `ime-keys.ts` (which key presses are an input method's, and whether one sends a message; every Enter and Escape of a text field asks it)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
-- `chat-images.ts` (pictures read for a message, under the server's limits)
+- `kept-answers.ts` (a half-given answer to an agent's question, kept in this browser)
+- `chat-images.ts` (pictures read for a message, a too large one made smaller, under the server's limits)
 - `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page), `connection.ts` (whether what the page wants of its Space comes, which leg is down when not, and when that is worth a word)
 - `watch-stream.ts` (the chat's watch streams held only while the page is visible, so hidden tabs free their connections)
 - `voice.ts` (voice input: the live transcript, the capture worklet, the language setting, `LiveVoice` over the speech socket)
@@ -1185,7 +1194,7 @@ The web UI, bundled by Bun as the Server starts:
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
 - `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
-- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-link.ts` (one session as a page holds it: its connection and taking it up again after a lost one, for Develop's terminals too), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
+- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-link.ts` (one session as a page holds it: its connection and taking it up again after a lost one, for Develop's terminals too), `terminal-pass.ts` (the passphrases typed, each kept for its own machine), `terminal-copy.ts` (a program's copies to the clipboard, OSC 52: writing only), `terminal-width.ts` (how many cells a character takes, emoji as programs count them), `TerminalNotice.tsx` (the line over a terminal: a copy that waits for a click, a paste too long)
 - `gate.ts` (whether this browser is still let in: an expired sign-in told from an outage, and nothing sent until the next one; docs/auth.md#a-sign-in-that-expired)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)

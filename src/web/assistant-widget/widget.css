@@ -181,6 +181,7 @@ button:disabled { cursor: default; }
 .msg .carried::before { content: "↳ "; }
 .reply-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .err { margin: 0; padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--danger-ui); background: var(--danger-soft); }
+.note { margin: 0; padding: 0 4px; font-size: 12px; color: var(--ink-2); }
 
 /* 6 · the composer */
 .composer { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-top: 1px solid var(--rule); background: var(--surface); }

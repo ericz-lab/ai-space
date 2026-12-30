@@ -109,7 +109,7 @@ test("a fetched catalogue reprices: the book tells its listeners, the owner's fi
   expect(book.forVendor("openai", "gpt-6-sol")?.price.input).toBe(2);
   await book.refreshCatalogue();
   expect(told).toBe(1);
-  expect(book.forVendor("openai", "gpt-6-sol")).toMatchObject({ source: "ai-space openai 2026-11-24", price: { input: 2.5 } });
+  expect(book.forVendor("openai", "gpt-6-sol")).toMatchObject({ source: `ai-space openai ${bundledCatalogue().vendors.openai!.asOf}`, price: { input: 2.5 } });
   expect(book.forVendor("openai", "gpt-6-luna")).toEqual({ source: "price file", price: { input: 7, output: 7 } });
 });
 

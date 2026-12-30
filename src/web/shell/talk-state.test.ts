@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { closeEdit, editItem } from "../develop/develop-composer-rules.ts";
 import type { KV } from "../storage.ts";
 import { adopt, askAside, begun, childLevel, closeAside, conversationId, deliver, drain, handQueue, holdQueue, knownOf, reachOf, readChoice, requeue, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
@@ -164,6 +165,25 @@ describe("messages that wait for a turn to end", () => {
     answer = () => Response.json({ ok: false, error: "busy" }, { status: 409 });
     await drain(c, settings, "r2");
     expect(knownOf("q3")).toMatchObject({ queue: [say("b")], refused: "busy" });
+  });
+
+  test("wait for an edit, also when the turn has ended, and go with its words; opening one sends nothing that was refused", async () => {
+    const c = reachOf({ ...row, id: "q4" });
+    setQueue("q4", [say("a"), say("b")]);
+    setQueue("q4", (q) => editItem(q, 1, "b, but better"));
+    answer = () => Response.json({ ok: false, error: "busy" }, { status: 409 });
+    await drain(c, settings, "r8");
+    expect(calls).toHaveLength(0);
+    setQueue("q4", (q) => closeEdit(q, true));
+    await drain(c, settings, "r8");
+    expect(calls[0]!.body.message).toBe("a\n\nb, but better");
+    setQueue("q4", (q) => editItem(q, 0, "x"));
+    expect(knownOf("q4").refused).toBe("busy");
+    setQueue("q4", (q) => closeEdit(q, false));
+    expect(knownOf("q4").refused).toBe("busy");
+    // Changed, or handed back as it is: again.
+    setQueue("q4", (q) => q);
+    expect(knownOf("q4").refused).toBeUndefined();
   });
 
   test("go also when the conversation was left", async () => {

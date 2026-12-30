@@ -1,5 +1,7 @@
 import type { ChatCommand } from "../../space/runtimes/types.ts";
+import { sentWords } from "../../space/runtimes/tool-text.ts";
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
+import { MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "../../space/agents/images.ts";
 import type { ChatImage } from "../chat-images.ts";
 import type { SessionKey, SessionView, Turn } from "./develop-api.ts";
 import { isRunning } from "./develop-rules.ts";
@@ -16,20 +18,25 @@ import { isRunning } from "./develop-rules.ts";
 /** The menu a token opens: `@` files anywhere a word starts, `/` commands only as the message's first word. */
 export type Token = { kind: "@" | "/"; query: string; start: number; end: number };
 
+/** Chinese, Japanese and Korean letters, and the punctuation between them: written without spaces, so a word may start or end at any of them. */
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uff0f\\uff1a-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65“”‘’…—";
+/** The last `@` that begins a word: at the start, after white space, an opening bracket or CJK. */
+const MENTION = new RegExp(`^(?:[\\s\\S]*[\\s\\p{Ps}${CJK}])?@(\\S*)$`, "u");
+const WORD_REST = new RegExp(`^[^\\s${CJK}]*`, "u");
+
 /**
  * The `@` or `/` token the caret is in: from the trigger to the caret, with no white space in
- * between; `end` runs on to the end of the word, so a pick replaces the whole of it. `@` counts at
- * the start or after white space (an e-mail address is not a mention); `/` only at the very start.
+ * between; `end` runs on to the end of the word, so a pick replaces the whole of it, but not the
+ * Chinese that goes on right after it. `@` counts where a word may start (an e-mail address and
+ * `react@19` are no mentions); `/` only at the very start.
  */
 export function tokenAt(text: string, caret: number): Token | null {
   const before = text.slice(0, caret);
-  const m = /(^|\s)([@/])(\S*)$/.exec(before);
+  const command = /^\/(\S*)$/.exec(before);
+  const m = command ?? MENTION.exec(before);
   if (!m) return null;
-  const kind = m[2] as "@" | "/";
-  const start = before.length - m[3]!.length - 1;
-  if (kind === "/" && start !== 0) return null;
-  const after = /^\S*/.exec(text.slice(caret))![0];
-  return { kind, query: m[3]!, start, end: caret + after.length };
+  const rest = (command ? /^\S*/ : WORD_REST).exec(text.slice(caret))![0];
+  return { kind: command ? "/" : "@", query: m[1]!, start: before.length - m[1]!.length - 1, end: caret + rest.length };
 }
 
 /**
@@ -62,14 +69,14 @@ export function replaceToken(text: string, token: Pick<Token, "start" | "end">, 
 export function promptHistory(transcript: string[], sent: string[], max = 100): string[] {
   const out: string[] = [];
   for (const raw of transcript) {
-    const p = raw.trim();
+    const p = sentWords(raw);
     if (!p) continue;
     const at = out.indexOf(p);
     if (at >= 0) out.splice(at, 1);
     out.push(p);
   }
   for (const raw of sent) {
-    const p = raw.trim();
+    const p = sentWords(raw);
     if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(-max);
@@ -110,11 +117,25 @@ export function moveItem<T>(list: T[], i: number, by: number): T[] {
 
 export const removeItem = <T>(list: T[], i: number): T[] => list.filter((_, j) => j !== i);
 
-/** Item `i` with new words; an item left with neither words nor pictures is removed. */
-export function editItem<T extends { message: string; images: unknown[] }>(list: T[], i: number, message: string): T[] {
-  if (!message.trim() && !list[i]?.images.length) return removeItem(list, i);
-  return list.map((x, j) => (j === i ? { ...x, message } : x));
+type Editable = { message: string; images: unknown[]; editing?: string };
+
+/** Item `i` being edited, `words` so far. They are on the message itself, which keeps them wherever the queue moves it. */
+export const editItem = <T extends Editable>(list: T[], i: number, words: string): T[] => list.map((x, j) => (j === i ? { ...x, editing: words } : x));
+
+/** No item edited any more: with its new words, or as it was (`keep` false); one left with neither words nor pictures is removed. */
+export function closeEdit<T extends Editable>(list: T[], keep: boolean): T[] {
+  return list.flatMap((x) => {
+    if (x.editing === undefined) return [x];
+    const { editing, ...rest } = x;
+    return keep && !editing.trim() && !x.images.length ? [] : [{ ...(rest as T), message: keep ? editing : x.message }];
+  });
 }
+
+/** Whether a message of the queue is open for an edit: none of it goes meanwhile. */
+export const isEdited = (queue: { editing?: string }[] | undefined) => !!queue?.some((x) => x.editing !== undefined);
+
+/** Whether two queues say the same in the same order. */
+export const saysSame = (a: Editable[], b: Editable[]) => a.length === b.length && a.every((x, i) => x.message === b[i]!.message && x.images === b[i]!.images);
 
 /**
  * What a message asks of the runtime instead of saying something (docs/develop.md#compact): `/compact`, and what the
@@ -128,26 +149,32 @@ export function asideOf(message: string): string | null {
   return m ? (m[1] ?? "").trim() : null;
 }
 
-/** What of a queue goes as the next turn, and what waits for that one to end: a command goes alone, messages up to it together. */
+/** Whether one message may carry these pictures (the Space's limits). */
+const carries = (images: ChatImage[]) => images.length <= MAX_CHAT_IMAGES && images.reduce((n, im) => n + (im.data.length * 3) / 4, 0) <= MAX_CHAT_IMAGES_BYTES;
+
+/**
+ * What of a queue goes as the next turn, and what waits for that one to end: a command goes alone,
+ * messages up to it together, as far as one message can carry their pictures.
+ */
 export function nextOfQueue(queue: Turn[]): { turn: Turn; rest: Turn[] } {
-  const at = queue.findIndex((x) => commandOf(x.message));
-  const n = at === 0 ? 1 : at < 0 ? queue.length : at;
+  let n = 1;
+  while (n < queue.length && !commandOf(queue[0]!.message) && !commandOf(queue[n]!.message) && carries(queue.slice(0, n + 1).flatMap((x) => x.images))) n++;
   return { turn: joinTurns(queue.slice(0, n)), rest: queue.slice(n) };
 }
 
-/** The queued messages as the one turn they go as: the words joined, four pictures at most. */
-export function joinTurns(queue: Turn[]): Turn {
+/** The queued messages as the one turn they go as: their words and pictures joined. */
+function joinTurns(queue: Turn[]): Turn {
   const attach = queue.findLast((x) => x.attach)?.attach;
-  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4), ...(attach ? { attach } : {}) };
+  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images), ...(attach ? { attach } : {}) };
 }
 
 /**
- * The sessions whose queue goes now: every one with messages whose turn ended, the open one or not.
+ * The sessions whose queue goes now: every one with messages whose turn ended, the open one or not; one being edited waits.
  * `refused` names the run a queue's last send followed when it failed: that queue waits for the
  * person, or for the end of a later turn, instead of being tried again on every reading of the list.
  */
-export function dueQueues<S extends { id: number; state: SessionView["state"]; runId: string | null; missing: boolean; cli?: { open: boolean } | null }>(sessions: S[], queues: Record<number, unknown[]>, refused: ReadonlyMap<number, string | null>): S[] {
-  return sessions.filter((s) => !!queues[s.id]?.length && !isRunning(s) && !s.missing && !s.cli?.open && !(refused.has(s.id) && refused.get(s.id) === s.runId));
+export function dueQueues<S extends { id: number; state: SessionView["state"]; runId: string | null; missing: boolean; cli?: { open: boolean } | null }>(sessions: S[], queues: Record<number, { editing?: string }[]>, refused: ReadonlyMap<number, string | null>): S[] {
+  return sessions.filter((s) => !!queues[s.id]?.length && !isEdited(queues[s.id]) && !isRunning(s) && !s.missing && !s.cli?.open && !(refused.has(s.id) && refused.get(s.id) === s.runId));
 }
 
 // ---------------------------------------------------------------- the context ring

@@ -30,6 +30,7 @@ import { SentMessages, requestIdIn } from "./sent.ts";
 import { GATEWAY_RUNTIME, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
+import { sentWords } from "../runtimes/tool-text.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { ANSWERED_IN_SPACE, RunBusyError, RunClosedError, RunRegistry, RunStateError, isOwnRequest } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -774,7 +775,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/chat": {
       POST: takenOnce(async (req, body) => {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
-        let message = typeof body.message === "string" ? body.message.trim() : "";
+        let message = typeof body.message === "string" ? sentWords(body.message) : "";
         const images = parseChatImages(body.images);
         // One more item or a short selection the person attached to this message (agents/anchor.ts).
         const attach = parseAttach(body.attach);
@@ -1101,7 +1102,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/runs/:id/steer": {
       POST: takenOnce(async (req, body) => {
         const run = runOf(req);
-        const message = typeof body.message === "string" ? body.message.trim() : "";
+        const message = typeof body.message === "string" ? sentWords(body.message) : "";
         const images = parseChatImages(body.images);
         const attach = parseAttach(body.attach);
         if (!message && !images.length && !attach) return error(400, "message is required");

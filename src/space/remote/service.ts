@@ -7,13 +7,14 @@ import { renderSVG } from "uqr";
 import type { AuthService } from "../auth/service.ts";
 import { boolean, decode, object, optional, string } from "../decode.ts";
 import { privateDirectory, writeFileAtomic } from "../host-fs.ts";
+import { proxyFor } from "../proxy-env.ts";
 import { type AcmeOptions, newKey, requestCertificate } from "./acme.ts";
 import { whyApart } from "./apart.ts";
 import { RemoteDoor, serveEntry } from "./entry.ts";
 import { type LinkOptions, type LinkState, RelayLink } from "./link.ts";
 import { PairingBook, type PairingView } from "./pairing.ts";
 import { PAIR_PATH } from "./page.ts";
-import { DEFAULT_RELAY, type RelayAddress, spaceLabel } from "./protocol.ts";
+import { CONNECT_LABEL, DEFAULT_RELAY, type RelayAddress, spaceLabel } from "./protocol.ts";
 import type { Apart } from "./trouble.ts";
 
 /**
@@ -186,7 +187,7 @@ export class RemoteAccess {
     this.link = new RelayLink({
       relay: this.relay, key, publicDer, entry: () => this.entry?.path,
       onState: (s) => this.moved(s), onSlow: (until) => { this.slowUntil = until; },
-      ...(this.o.log ? { log: this.o.log } : {}), ...(this.o.dial ? { dial: this.o.dial } : {}), ...(this.o.retryMs ? { retryMs: this.o.retryMs } : {}),
+      ...(this.o.log ? { log: this.o.log } : {}), ...(this.o.dial ? { dial: this.o.dial } : { proxy: proxyFor(`${CONNECT_LABEL}.${this.relay.zone}`, this.relay.port, process.env) }), ...(this.o.retryMs ? { retryMs: this.o.retryMs } : {}),
     });
     this.link.start();
     this.renew = setInterval(() => void this.stand(), RENEW_LOOK_MS); this.renew.unref?.();

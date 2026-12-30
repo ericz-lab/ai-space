@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { type DiffSide, excerptOf, readDiff } from "./diff.ts";
+import { type DiffSide, excerptOf, placeOf, readDiff } from "./diff.ts";
+import { linesText } from "./seen-lines.ts";
 import { WorktreeError } from "./service.ts";
 import type { Worktree } from "./store.ts";
 
@@ -119,7 +120,7 @@ export const MAX_RANGE = 500;
 /** The message, under the orders' 20,000 characters with room for the Director's order label. */
 export const MAX_MESSAGE = 19_000;
 
-export type NewComment = { path: string; oldPath?: string | null; side: DiffSide; startLine: number; endLine: number; body: string };
+export type NewComment = { path: string; oldPath?: string | null; side: DiffSide; startLine: number; endLine: number; body: string; /** The lines as the person saw them (`seenText`). */ seen?: string };
 
 /** Where the message goes: the topic, and what the topic is doing; a delegation of the worktree still running. */
 export type CommentDelivery = {
@@ -160,6 +161,8 @@ export class CommentService {
     if (!file) throw new WorktreeError(400, `${c.path} is not in worktree #${w.id}'s diff`, "not-in-diff");
     const ex = excerptOf(file, c.side, c.startLine, c.endLine);
     if (!ex) throw new WorktreeError(400, `${rangeWords(c.side, c.startLine, c.endLine)} of ${c.path} are not in one hunk of the diff`, "not-in-diff");
+    // The file was written again since the page read it: these numbers are other lines now.
+    if (c.seen !== undefined && c.seen !== linesText(ex.hunk.lines, ex.from, ex.to)) throw new WorktreeError(409, `those lines of ${c.path} changed since they were shown: look at them again`, "stale");
     return this.store.create({ worktreeId: w.id, path: c.path, oldPath: file.oldPath ?? null, side: c.side, startLine: c.startLine, endLine: c.endLine, body, hunk: ex.text });
   }
 
@@ -184,7 +187,8 @@ export class CommentService {
     const state = this.delivery.topicState(w.topicId);
     if (state === undefined) throw new WorktreeError(409, `topic #${w.topicId} of worktree #${w.id} no longer exists`, "no-topic");
     const delegation = w.delegationId !== null ? this.delivery.runningDelegation?.(w.delegationId) : undefined;
-    const message = reviewMessage(w, drafts, delegation ? { id: w.delegationId!, ...delegation } : undefined);
+    const baseSha = await placeOf(w).then((p) => p.base, () => w.baseSha); // as the diff they were written on; a worktree that is gone still sends
+    const message = reviewMessage({ ...w, baseSha }, drafts, delegation ? { id: w.delegationId!, ...delegation } : undefined);
     const { order } = await this.delivery.order(w.topicId, message);
     this.store.markSent(drafts.map((c) => c.id), order);
     return { order, topic: w.topicId, sent: drafts.length, topicState: state, message };

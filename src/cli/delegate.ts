@@ -66,6 +66,7 @@ const say = async (ctx: Ctx, argv: string[]) => {
   const r = await c.post<{ ok: boolean; reason?: string; error?: string }>(`/api/delegations/${id}/steer`, { message });
   if (ctx.flags.json) return ctx.print.data(r), r.ok ? 0 : 1;
   if (r.ok) ctx.print.line(`Delegation #${id}: added to its running turn; it reads it after its current step.`);
+  else if (r.reason === "unconfirmed") ctx.io.err(`Delegation #${id}: not confirmed: ${r.error ?? ""}`.trim());
   else ctx.io.err(`Delegation #${id}: not taken (${r.reason}): ${r.error ?? ""}`.trim());
   return r.ok ? 0 : 1;
 };
@@ -94,7 +95,7 @@ const show = async (ctx: Ctx, argv: string[]) => {
   const now = Date.now();
   ctx.print.line(`${d.label} → ${d.to.title || d.to.role} (${d.to.agent}): ${d.state}${d.asking.length ? ` — waiting for the person: ${d.asking.join("; ")}` : ""}${d.to.session ? ` · session ${d.to.session}` : ""} · started ${ago(d.createdAt, now)}`);
   for (const n of d.notes) {
-    const mark = n.kind === "say" ? (n.taken ? (n.readAt ? " (read)" : " (taken, not read yet)") : ` (not taken: ${n.reason})`) : "";
+    const mark = n.kind === "say" ? (n.reason === "unconfirmed" ? " (not confirmed: the machine's answer was lost)" : n.taken ? (n.readAt ? " (read)" : " (taken, not read yet)") : ` (not taken: ${n.reason})`) : "";
     ctx.print.line(`  ${n.seq}. ${n.kind}${mark}: ${n.text.length > 300 ? `${n.text.slice(0, 299)}…` : n.text}`);
   }
   if (r.tail.length) {

@@ -229,8 +229,9 @@ export class Conversations {
     return this.store.message(msg.id)!;
   }
 
-  private facts(site: Site): PageFacts {
-    return { name: site.name, version: site.current, url: siteUrl(this.config, site.name), kind: kindById(site.kind) };
+  private facts(site: Site, msg: Message): PageFacts {
+    const picked = msg.thread === null ? null : this.store.threadBase(msg.thread);
+    return { name: site.name, version: site.current, url: siteUrl(this.config, site.name), kind: kindById(site.kind), ...(picked !== null && picked !== site.current ? { picked } : {}) };
   }
 
   private get editor(): AgentRef {
@@ -275,8 +276,8 @@ export class Conversations {
         const edited = this.store.versions(site.name).some((v) => v.current && v.edited);
         const workDir = this.isEditor(owner.agent) || edited ? await files() : "";
         const message = this.isEditor(owner.agent)
-          ? editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: false })
-          : continueMessage(this.facts(site), msg.text, msg.chips, {
+          ? editorMessage(this.facts(site, msg), msg.text, msg.chips, { workDir, publish: this.publish, first: false })
+          : continueMessage(this.facts(site, msg), msg.text, msg.chips, {
               ...(target.source ? { source: target.source } : {}),
               publish: this.publish,
               ...(workDir ? { workDir } : {}),
@@ -293,7 +294,7 @@ export class Conversations {
       }
     }
     // A new conversation with this app's editor, on the page's files.
-    const message = editorMessage(this.facts(site), msg.text, msg.chips, { workDir: await files(), publish: this.publish, first: true });
+    const message = editorMessage(this.facts(site, msg), msg.text, msg.chips, { workDir: await files(), publish: this.publish, first: true });
     let run: RunStream;
     try {
       run = await chat(this.editor, { message, permissionMode: "bypassPermissions" });

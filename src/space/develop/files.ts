@@ -99,6 +99,34 @@ export async function listTree(root: string, rel: string): Promise<TreeListing> 
   return { path: base, entries, truncated };
 }
 
+/** Whether most characters beyond ASCII are pairs as GB2312 has them: a text in a one-byte Western encoding has its accented letters alone. */
+function looksChinese(bytes: Uint8Array): boolean {
+  let pairs = 0;
+  let others = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i]! < 0x80) continue;
+    if (bytes[i]! >= 0xa1 && bytes[i + 1]! >= 0xa1) (pairs++, i++);
+    else others++;
+  }
+  return pairs > others;
+}
+
+/** A file's bytes as text: UTF-8, else GBK (GB18030, which holds GBK and GB2312) when they are that. */
+function textOf(bytes: Uint8Array, truncated: boolean): string {
+  // `stream`: a cut through a character drops its first bytes rather than failing on them.
+  const strict = (encoding: "utf-8" | "gb18030") => {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: truncated });
+    } catch {
+      return null;
+    }
+  };
+  const text = strict("utf-8") ?? (looksChinese(bytes) ? strict("gb18030") : null);
+  if (text !== null) return text;
+  const lossy = new TextDecoder().decode(bytes);
+  return truncated ? lossy.replace(/�+$/, "") : lossy;
+}
+
 /** One file: its size, whether it is binary, its text up to the limit, or that it is a picture. */
 export async function readFile(root: string, rel: string): Promise<FileView> {
   const real = await resolveIn(root, rel);
@@ -111,9 +139,7 @@ export async function readFile(root: string, rel: string): Promise<FileView> {
   const bytes = new Uint8Array(await Bun.file(real).slice(0, FILE_LIMITS.textBytes).arrayBuffer());
   if (bytes.subarray(0, BINARY_PROBE).includes(0)) return { path, size: s.size, binary: true, image: null, text: null, truncated: false, limit: FILE_LIMITS.textBytes };
   const truncated = s.size > FILE_LIMITS.textBytes;
-  // A cut through a character drops its first bytes rather than showing a replacement mark.
-  let text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  if (truncated) text = text.replace(/�+$/, "");
+  const text = textOf(bytes, truncated);
   return { path, size: s.size, binary: false, image: null, text, truncated, limit: FILE_LIMITS.textBytes };
 }
 

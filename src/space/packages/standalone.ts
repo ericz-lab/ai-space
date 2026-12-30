@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { bypassLoopback } from "../proxy-env.ts";
 import type { ServiceManager } from "../services/manager.ts";
 import { renderPlist } from "../services/plist.ts";
-import { renderUnit } from "../services/unit.ts";
+import { pendingEnv, renderUnit } from "../services/unit.ts";
+import { serviceHostEnv } from "./host-env.ts";
 import type { RuntimeApp, StandaloneHost } from "./runtime.ts";
 
 /**
@@ -30,6 +31,8 @@ export type StandaloneOptions = {
   bun?: string;
   /** `PATH` of the app's process; default this process's. */
   path?: string;
+  /** Language, proxy and certificates for the app's process; default what this process has of them. */
+  hostEnv?: Record<string, string>;
 };
 
 export class StandaloneServices implements StandaloneHost {
@@ -58,7 +61,7 @@ export class StandaloneServices implements StandaloneHost {
     const command = (launch.runtime === "bun" ? [this.opts.bun ?? process.execPath, entry, ...launch.args] : [entry, ...launch.args]).map(shellWord).join(" ");
     const envFile = this.envFile(name);
     const logFile = join(this.opts.logDir, name, "package.log");
-    const vars = bypassLoopback({ PATH: this.opts.path ?? process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: name, SPACE_APP_DIR: app.dir });
+    const vars = bypassLoopback({ ...(this.opts.hostEnv ?? serviceHostEnv()), PATH: this.opts.path ?? process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: name, SPACE_APP_DIR: app.dir });
     const rendered = this.opts.manager.renderEnv(vars);
     const unit = this.opts.manager.kind === "launchd"
       ? renderPlist({ app: this.key(name), dir: app.dir, command, envFile, logFile })
@@ -80,7 +83,7 @@ export class StandaloneServices implements StandaloneHost {
       await mkdir(this.opts.envDir, { recursive: true, mode: 0o700 });
       await mkdir(mgr.unitDir, { recursive: true });
       await mkdir(join(this.opts.logDir, name), { recursive: true });
-      await Bun.write(this.envFile(name), text.env);
+      await Bun.write(this.envFile(name), pendingEnv(text.env)); // until the start below succeeds
       await chmod(this.envFile(name), 0o600); // it holds the app's credentials; Bun.write follows the umask
       await Bun.write(this.unitPath(name), text.unit);
       await mgr.daemonReload();
@@ -88,6 +91,7 @@ export class StandaloneServices implements StandaloneHost {
       if ((await mgr.show(unit)).activeState === "active") await mgr.stop(unit);
     }
     await mgr.enableNow(unit);
+    if (changed) await Bun.write(this.envFile(name), text.env);
   }
 
   async stop(app: string): Promise<void> {

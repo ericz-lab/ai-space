@@ -263,6 +263,16 @@ export class Inbox {
     })();
   }
 
+  /** What a keyed notification asked for is dealt with: its thread is done up to now. False when there is none, or it was done already. */
+  settle(app: string, key: string, now: number): boolean {
+    const last = this.db.query<{ at: number | null }, [string, string]>("SELECT MAX(created_at) AS at FROM notifications WHERE app = ? AND key = ?").get(app, key)?.at ?? null;
+    if (last === null) return false;
+    const thread = `k:${app}:${key}`;
+    const done = this.db.query<{ done_at: number | null }, [string]>("SELECT done_at FROM inbox_state WHERE thread = ?").get(thread)?.done_at ?? null;
+    if (done !== null && done >= last) return false;
+    return this.mark([thread], { done: true }, now) > 0;
+  }
+
   /** The apps set to alerts only, sorted. */
   quiet(): string[] {
     return this.appsIn("alerts");

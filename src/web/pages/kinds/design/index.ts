@@ -70,6 +70,7 @@ export const design: WebKind = {
       part,
       track: (list) => anchors.track(list),
       rect: (a, key) => anchors.rect(a, key),
+      changed: (a, key) => anchors.changed(a, key),
       reveal: (a) => {
         if (a.part && boards.board(a.part)) boards.focus(a.part);
       },

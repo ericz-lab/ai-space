@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
@@ -10,7 +10,7 @@ import { createBackupRoutes } from "./api.ts";
 import { jobFor } from "./cli.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
 import { restoreSnapshot } from "./restore.ts";
-import { type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
+import { formatBytes, type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
 import { createArchive, extractArchive, unpackedFiles } from "./archive.ts";
 import { excludeMatcher, splitPassword } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
@@ -247,6 +247,23 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).rejects.toThrow(/already running/);
     await Bun.write(join(stagingRoot(ws), "keep.lock"), "999999999"); // a dead pid is a stale lock
     await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).resolves.toBeDefined();
+  });
+
+  test.skipIf(WINDOWS)("a lock whose number now belongs to a younger process does not hold a run back", async () => {
+    const dataDir = await seedApp("keep");
+    await mkdir(stagingRoot(ws), { recursive: true });
+    const lock = join(stagingRoot(ws), "keep.lock");
+    const stranger = Bun.spawn(["sleep", "30"]);
+    try {
+      await Bun.write(lock, String(stranger.pid));
+      const run = () => runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
+      await expect(run()).rejects.toThrow(/already running/); // as old as its lock: it may be the run
+      const old = new Date(Date.now() - 3_600_000);
+      await utimes(lock, old, old);
+      await expect(run()).resolves.toBeDefined();
+    } finally {
+      stranger.kill();
+    }
   });
 
   test("of two runs started together, one takes the lock", async () => {
@@ -591,4 +608,8 @@ describe("helpers", () => {
     expect(m("main.db", false)).toBe(false);
     expect(m("watchlist.json", false)).toBe(false);
   });
+});
+
+test("a size just below a unit is said in the next one", () => {
+  expect([1023, 1024, 1_048_474, 1_048_575, 1_073_741_823, 5 * 1024 ** 3].map(formatBytes)).toEqual(["1023 B", "1.0 KB", "1023.9 KB", "1.0 MB", "1.00 GB", "5.00 GB"]);
 });

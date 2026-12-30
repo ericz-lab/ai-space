@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
 import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, notStarted, runSource, sessionReplyPort } from "./space/agents/index.ts";
@@ -1062,6 +1062,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     publish: publishSpace,
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
@@ -1077,6 +1078,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     chat: heldChat(chatRoute),
     agentExists,
     publish: publishSpace,
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
@@ -1085,10 +1087,21 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Orders from GitHub issues (docs/orders.md#issues): one issue by hand, and a watcher of the repositories the person adds (off until one is).
   const orderIssues = new IssueService({ db: store.db, orders, store: ordersStore });
   // Worktrees (docs/worktrees.md): the platform makes and records the git worktree of a piece of work.
-  const worktrees = new WorktreeService({
+  const worktrees: WorktreeService = new WorktreeService({
     store: new WorktreeStore(store.db),
     home: ws.home,
     topicArchived: (id) => ordersStore.topic(id)?.archived,
+    // The conversation it was made in (a delegate's, also when continued as a later delegation; a topic lead's), or a Develop session in its directory.
+    worker: (w, by) => {
+      const running = (runId: string | null | undefined) => !!runId && agentRuns.get(runId)?.status === "running";
+      const made = w.delegationId === null ? undefined : delegationStore.get(w.delegationId);
+      const d = made?.toSession ? (delegationStore.ofDelegate(made.toAgent, made.toSession) ?? made) : made;
+      if (d && d.id !== by?.delegationId && (d.state === "running" || d.state === "waiting")) return `delegation #${d.id} (${d.toAgent})`;
+      const topic = w.delegationId === null && w.agent !== null && w.topicId !== null ? ordersStore.topic(w.topicId) : undefined;
+      if (topic && !(by?.topicId === topic.id && by.delegationId === null) && running(topic.runId)) return `the agent of topic #${topic.id}`;
+      const s = developStore.sessions().find((x) => (x.cwd === w.path || x.cwd.startsWith(w.path + sep)) && (running(x.runId) || developCli.isOpen(x.id)));
+      return s && `Develop session #${s.id}`;
+    },
     publish: publishSpace,
     pr: (id) => worktreePrs.view(id),
   });
@@ -1112,6 +1125,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },
     rest: (runtime) => runtimeHealth.resting("", runtime),
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
     },
@@ -1266,6 +1280,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     isTalk: (id) => talkStore.origins().has(id),
     setting: () => developStatus.notifySetting(),
     notify: async (n) => void (await notify.sendSpace(n)),
+    settled: (key) => notify.settleSpace(key),
     panelBase,
   });
   // Once the start is over: a call for each, one after the other.

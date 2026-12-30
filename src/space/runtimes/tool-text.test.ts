@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { LEFT_OUT, clipOutput, monitorInput, personWords, plainOutput, sentWords, taskNotice, toolErrorText } from "./tool-text.ts";
 import { parseClaudeTranscript } from "./transcripts.ts";
 
 /** What Claude Code answers when a model calls Monitor before loading its schema. */
@@ -80,5 +80,50 @@ describe("what the person wrote of a user message", () => {
 
   test("the words after an injected block are kept, the block is not", () => {
     expect(personWords("<system-reminder>\none\n</system-reminder>\n<system-reminder>two</system-reminder>\n\n<b>bold</b> is not bold")).toBe("<b>bold</b> is not bold");
+  });
+});
+
+test("a message of several lines keeps its first line's indentation; a single line and a command do not", () => {
+  expect(sentWords("\n  \n    if (a) {\n      b();\n    }\n\n")).toBe("    if (a) {\n      b();\n    }");
+  expect(sentWords("  hello  ")).toBe("hello");
+  expect(sentWords("  /compact keep\nthe plan\n")).toBe("/compact keep\nthe plan");
+  expect(sentWords(" \n ")).toBe("");
+});
+
+test("an output reads as a terminal would leave it: no colour codes, a progress line once", () => {
+  expect(plainOutput("\x1b[31mfailed\x1b[39m 1 \x1b[1;38;5;231mok\x1b[0m\x1b[K")).toBe("failed 1 ok");
+  expect(plainOutput("\x1b]0;title\x07see \x1b]8;;https://x.dev\x1b\\the docs\x1b]8;;\x1b\\")).toBe("see the docs");
+  expect(plainOutput("get\n 10%\r 50%\r100%\ndone")).toBe("get\n100%\ndone");
+  // A line that ends in \\r keeps its words; Windows line ends are line ends.
+  expect(plainOutput("50%\r100%\r\na\r\nb")).toBe("100%\na\nb");
+  expect(plainOutput("a [31m] in words")).toBe("a [31m] in words");
+  // Before the cut: what is thrown away takes no room.
+  expect(clipOutput(`${"50%\r".repeat(10_000)}100%`, 12_000)).toBe("100%");
+});
+
+describe("a long output", () => {
+  const log = `${Array.from({ length: 2000 }, (_, i) => `line ${i}`).join("\n")}\n3 tests FAILED`;
+
+  test("keeps its beginning and its end, and says what was left out between them", () => {
+    const cut = clipOutput(log, 12_000);
+    expect(cut.length).toBeLessThanOrEqual(12_000);
+    expect(cut.startsWith("line 0\nline 1\n")).toBe(true);
+    expect(cut.endsWith("\nline 1999\n3 tests FAILED")).toBe(true);
+    const lines = cut.split("\n");
+    const at = lines.findIndex((l) => LEFT_OUT.test(l));
+    // Whole lines around the gap, and the count is that of the gap.
+    const [last, next] = [lines[at - 1]!, lines[at + 1]!];
+    expect(log.split("\n")).toContain(last);
+    expect(log.split("\n")).toContain(next);
+    expect(Number(LEFT_OUT.exec(cut)![1])).toBe(log.indexOf(`\n${next}\n`) + 1 - (log.indexOf(`\n${last}\n`) + last.length + 1));
+    // Cut by the runtime, then read again by the page.
+    expect(clipOutput(cut, 12_000)).toBe(cut);
+  });
+
+  test("without lines it is cut anywhere, but not inside a character", () => {
+    const cut = clipOutput("😀".repeat(9_001), 12_000);
+    expect(cut.length).toBeLessThanOrEqual(12_000);
+    expect(cut.isWellFormed()).toBe(true);
+    expect(clipOutput(`x${"😀".repeat(9_001)}`, 12_000).isWellFormed()).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import { DesktopPlayer, type PlayerInfo } from "./desktop-player.ts";
 // Closing a player cancels its animation frame; Bun has none.
 const raf = globalThis as unknown as { cancelAnimationFrame?: (id: number) => void };
 raf.cancelAnimationFrame ??= () => {};
+(globalThis as unknown as { requestAnimationFrame?: (fn: () => void) => number }).requestAnimationFrame ??= () => 1;
 
 /** A socket that records what the player sends, and a canvas that is only an event target. */
 function rig(opts: { metaAsCtrl?: boolean }) {
@@ -14,7 +15,8 @@ function rig(opts: { metaAsCtrl?: boolean }) {
   const player = new DesktopPlayer(ws, canvas, () => {}, opts);
   ws.onmessage({ data: JSON.stringify({ type: "ready", mode: "video", modes: ["video"], width: 100, height: 100, encoder: "x264enc", input: true, idleMs: 0 }) });
   const key = (type: "keydown" | "keyup", code: string, key: string) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, key }));
-  return { player, sent, key, keys: () => sent.filter((m) => m.type === "key").map((m) => `${m.down ? "down" : "up"} ${m.code}`) };
+  const pointer = (type: string, x: number, y: number, buttons: number) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, clientX: x, clientY: y, buttons }));
+  return { player, sent, key, pointer, pointers: () => sent.filter((m) => m.type === "pointer").map(({ x, y, buttons }) => [x, y, buttons]), keys: () => sent.filter((m) => m.type === "key").map((m) => `${m.down ? "down" : "up"} ${m.code}`) };
 }
 
 test("⌘ as Ctrl sends the Command keys as Control and lets every key go when ⌘ is released", () => {
@@ -44,6 +46,28 @@ test("without the mapping a key whose keyup never came is let go with ⌘ too, a
   expect(r.keys()).toEqual(["down ShiftLeft", "down MetaLeft", "down KeyZ", "up MetaLeft", "up KeyZ"]);
   r.key("keyup", "ShiftLeft", "Shift");
   expect(r.keys().at(-1)).toBe("up ShiftLeft");
+});
+
+test("a touch the system takes over lets the button go where it was, once", () => {
+  const r = rig({});
+  r.pointer("pointerdown", 20, 30, 1);
+  r.pointer("pointermove", 40, 50, 1);
+  // The event itself has no place; the move that was still waiting has the last one.
+  r.pointer("pointercancel", 0, 0, 0);
+  r.pointer("lostpointercapture", 0, 0, 0);
+  expect(r.pointers()).toEqual([[0.2, 0.3, 1], [0.4, 0.5, 0]]);
+  // After an ordinary release there is nothing left to let go of.
+  r.pointer("pointerdown", 10, 10, 1);
+  r.pointer("pointerup", 10, 10, 0);
+  r.pointer("lostpointercapture", 0, 0, 0);
+  expect(r.pointers().slice(2)).toEqual([[0.1, 0.1, 1], [0.1, 0.1, 0]]);
+});
+
+test("view only lets go of the button held", () => {
+  const r = rig({});
+  r.pointer("pointerdown", 20, 30, 1);
+  r.player.setViewOnly(true);
+  expect(r.pointers()).toEqual([[0.2, 0.3, 1], [0.2, 0.3, 0]]);
 });
 
 test("leaving on purpose says bye before the socket closes", () => {

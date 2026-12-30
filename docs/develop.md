@@ -266,7 +266,8 @@ rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side 
 
 ### `@` files
 
-Typing `@` where a word starts opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
+Typing `@` where a word starts (also straight after Chinese, Japanese or Korean, written without
+spaces, but not after a Latin letter or a digit: an address, `react@19`) opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
 Escape closes, several mentions per message. `GET /api/develop/sessions/:id/files?q=` answers:
 
 - **The list.** In a git repository `git ls-files --cached --others --exclude-standard` (tracked,
@@ -350,9 +351,11 @@ while the page is open, so leaving and coming back finds the answer.
 While a turn runs, Enter adds the message to it where the runtime takes that (`chatFeatures.steer`),
 Alt+Enter queues it; a runtime without steering queues on Enter. The queued messages show above the
 box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
-down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
+down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. While one is edited none of
+the queue is sent, also when the turn ends meanwhile; leaving the conversation saves the edit. The queue belongs to
 the page (`Develop.tsx`), which sends it, joined, when the turn ends, also while another session is
-open; the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
+open (a message whose pictures would not fit with those before it, four and 10 MB together, goes with
+the turn after that); the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
 limit) comes back above the box with the reason, and waits for Send now or the end of a later turn.
 
 ### History and drafts
@@ -360,6 +363,12 @@ limit) comes back above the box with the reason, and waits for Send now or the e
 ↑ in an empty box (or on a prompt ↑ put there, unchanged) walks back through the session's earlier
 prompts, ↓ forward and back to what was typed. The prompts are the transcript's person messages and
 the ones sent from this page (`develop.sent.<id>`, 50 kept, a queued one included), each once.
+
+Pictures (attached, pasted or dropped) are four a message, 5 MB each and 10 MB together. One over
+that, or of a kind the Space does not take but the browser can draw (HEIC in Safari), is made smaller
+in the page first: a JPEG with a long side of 2048 at most (`chat-images.ts`, the same in the old
+chat and Orders). What still cannot go is named under the box, and the others go. Enter while one is
+being read sends the message with it.
 
 The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
@@ -391,6 +400,9 @@ it sends its words:
 - **Words heard while the person types wait** until they have paused for a second, and while an input method
   (Pinyin) composes until it is done, so none lands inside a word. Enter does not wait for the pause. The caret
   stays where the person put it; at the end of the box it stays at the end.
+- **When the connection drops or the microphone goes off** nothing said is lost: the recorder goes on without
+  live words and transcribes the whole recording at the end, or ends as with Stop, as it does at its 90 seconds
+  ([panel.md](panel.md#omnibox)). A line under the box says which.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the
@@ -495,11 +507,11 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 
 | Route | |
 | --- | --- |
-| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedPaths, turns, pr }`; `pr` is `{ number, checks }` once looked up |
+| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, changedStamp, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `changedStamp` is another value once one of those files was written again; `pr` is `{ number, checks }` once looked up |
 | `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
 | `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
 | `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |
-| `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, startLine, endLine, body, hunk }` → 201 |
+| `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, start, end, body, seen? }` → 201; 409 `stale` when the lines are not those `seen` holds ([Comments](#comments)) |
 | `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
 | `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
 | `POST …/comments/sent` | `{ ids }`: marks them sent, after the page delivered the message |
@@ -515,7 +527,9 @@ at 2,000 entries, text at 512 KB, an image at 10 MB.
 
 - **uncommitted**: `HEAD` against the working tree, untracked files included.
 - **base**: the merge-base with the default branch (a worktree session: the commit its branch was
-  cut from) against the working tree. The default branch, without fetching: the remote's `HEAD`
+  cut from, or the newest commit of its base branch that it has taken in since by a rebase or a
+  merge, so others' work is not shown as its own; `forkOf` in `worktrees/base.ts` follows the base's first
+  parents, so a branch merged there keeps its diff) against the working tree. The default branch, without fetching: the remote's `HEAD`
   (`origin`, else the first remote), then `<remote>/main`, `<remote>/master`, then local `main`,
   `master`. On the default branch itself the scope equals uncommitted, and `baseNote` says so.
 - **turn**: what one turn changed: its snapshot against the next turn's, or against the working
@@ -533,7 +547,8 @@ git repository records nothing.
 - **The ref**: `refs/space/develop/<session>/<n>`, `n` counting from 1 per session, in the
   repository of the session's directory.
 - **The commit**: the whole working tree as it was before the turn, tracked and untracked files
-  (ignored ones left out), its parent `HEAD` (none in a repository without commits), author and
+  (ignored ones left out, and repositories inside the tree that it does not track: a folder with
+  its own `git init`, a worktree under `.claude/worktrees`), its parent `HEAD` (none in a repository without commits), author and
   committer `ai-space <develop@ai-space.invalid>` at the snapshot's time, unsigned, subject
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
@@ -558,10 +573,19 @@ diff the line numbers belong to, and each comment with its hunk), and the page s
 a typed message: into the running turn when one runs, else as the next turn. The drafts are marked
 sent only after that.
 
+An agent may write the file while a comment is typed. The page sends the lines as it showed them, two
+around them too (`seen`, `worktrees/seen-lines.ts`), and the Server refuses the comment when its diff says otherwise
+(409 `stale`). The page then reads the diff again and adds the comment to the same lines where they
+are now (`follow` in `changes-rules.ts`); when they changed, are gone or are there twice, it asks for
+them to be picked again and keeps the text. The diff is read again when a changed file is written
+again (`changedStamp`), but not under an open comment box. What is typed and not added is kept per
+session, scope and turn while the page is loaded, and an open edit of a comment too, so another tab does not lose it.
+
 ### Files, Terminal, Pull request
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
-  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Read-only.
+  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Text is read as UTF-8,
+  else as GBK (GB18030) when it is that. Read-only.
 - **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
   four shells per session, opened in the session's directory, which the Server resolves from
   the session id (`develop` in the session request, [terminal.md](terminal.md#working-directory));
@@ -574,7 +598,10 @@ sent only after that.
   GitHub gives both times, and a link to its run; failing first, then pending, passing, skipped.
   "Send failing checks to the agent" sends all failing checks; ticking some of them sends only
   those ("Send 2 ticked to the agent"). "Send review comments to the agent" as before; a checkout
-  session's pull request is looked up by its branch the same way. The list comes with the tab's
+  session's pull request is looked up by its branch the same way. Branch names are used again, so
+  a merged or closed one counts only when it holds a commit of the branch's own (`judge` in
+  `src/space/worktrees/pr-service.ts`, a checkout's own commits counted from where it left the
+  default branch), here and for what is sent to the agent. The list comes with the tab's
   lookup only: for a worktree, `WorktreePrs.refreshChecks` makes the same one `gh pr view` call
   as a refresh, keeps the counts on the row exactly as `refresh` does (Orders' chip and every other
   reader unchanged) and hands back the checks; the timer's lookups stay counts only. The list is
@@ -592,7 +619,8 @@ request while the branch has no open one. The next step is the filled button.
   times), and the Server refuses the whole commit when one changed since (409 `changed`), so what is
   committed is what the person had in front of them. `git commit --only` takes the ticked paths
   from the working tree and leaves anything else staged as it was; a file staged in part goes in
-  whole. A repository's own hook may still add files: git allows it, and the outcome names them.
+  whole. A name changed in case only (`Foo.ts` to `foo.ts`), which `--only` refuses where the file system
+  takes both for one file, is committed through an index of its own with the same result. A repository's own hook may still add files: git allows it, and the outcome names them.
   "Draft it for me" asks a small model for a message from the ticked files' diff (tag
   `develop.commit`, [model.md](model.md)); it only fills the box, and never over what was typed.
 - **Push** sends the branch to the branch of the same name, never forced, without tags, and sets the
@@ -1204,7 +1232,7 @@ Refused (the dialog greys the choice and says why; the route answers 409):
   `sparse`: a sparse checkout.
 - `branch-changed`: `HEAD` is on another branch than when the snapshot was taken.
   `history-moved`: the snapshot's `HEAD` is no longer an ancestor of `HEAD` (a reset or rebase).
-- `submodule`: a submodule would change. `ignored-in-the-way`: an ignored file sits where a file
+- `submodule`: a submodule would change (a repository inside the tree that is not tracked is left alone). `ignored-in-the-way`: an ignored file sits where a file
   would be written, or inside a folder that would be removed.
 - `changed`: the files changed after the preview was shown (the dialog sends the tree it showed).
 - `not-git`, `no-snapshot`, `runtime` (no conversation rewind), `no-turn`, `nothing-to-undo`.

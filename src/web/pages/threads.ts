@@ -129,7 +129,10 @@ export const surfaceEvents: SurfaceEvents = {
   escape: () => escape(),
   changed() {
     drawPins();
-    placePop();
+    // A new version's document reports after the card was drawn: what the card says of its element may have changed.
+    const th = S.threads.find((x) => x.id === S.openThread);
+    if (th && !S.composer && !$("pop").hidden && $("pop").dataset.hint !== anchorHint(th)) renderPop();
+    else placePop();
   },
 };
 
@@ -231,6 +234,19 @@ function detached(th: Thread): boolean {
   if (a.kind === "page" || !sf) return false;
   // The view says this version has no such thing: its part is gone, its element or item is, or it was made on another kind of page.
   return rectOf(`t${th.id}`) === null;
+}
+
+/** The thread's element is found by its place only: its words changed since the comment. */
+function reworded(th: Thread): boolean {
+  return th.anchor.kind !== "page" && !!surface()?.changed?.(th.anchor, `t${th.id}`);
+}
+
+/** What the card says of the thread's element: gone, on another page of the site, or reworded. */
+function anchorHint(th: Thread): string {
+  if (detached(th)) return t("thread.detachedHelp");
+  const other = surface()?.elsewhere?.(th.anchor);
+  if (other) return t("thread.elsewhere", { path: other });
+  return reworded(th) ? t("thread.changedHelp") : "";
 }
 
 function stageSize(): { w: number; h: number } {
@@ -358,6 +374,7 @@ export function drawPins() {
     placeEl(b, s);
     const label = th.anchor.kind === "page" ? t("thread.newPage") : chipLabel(th.anchor);
     b.title = det ? `${label} · ${t("thread.detached")}` : t(run ? "thread.pinRunning" : "thread.pin", { label });
+    if (!det && reworded(th)) b.title += ` · ${t("thread.changed")}`;
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-expanded", String(S.openThread === th.id));
   }
@@ -573,11 +590,9 @@ export function renderPop() {
     const kids: HTMLElement[] = [];
     const flags = el("div", { class: "anchor" });
     if (th.resolved) flags.append(el("span", { class: "sp-badge ok", textContent: t("thread.resolved") }));
-    if (detached(th)) flags.append(el("span", { class: "sp-hint", textContent: t("thread.detachedHelp") }));
-    else {
-      const other = surface()?.elsewhere?.(th.anchor);
-      if (other) flags.append(el("span", { class: "sp-hint", textContent: t("thread.elsewhere", { path: other }) }));
-    }
+    const hint = anchorHint(th);
+    pop.dataset.hint = hint;
+    if (hint) flags.append(el("span", { class: "sp-hint", textContent: hint }));
     if (flags.childNodes.length) kids.push(flags);
     for (const m of list) kids.push(...threadEntry(m));
     body.replaceChildren(...kids, ...notes);

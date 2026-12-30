@@ -101,6 +101,30 @@ describe("gh's answers", () => {
     expect((await lookupPr(s.gh, "/repo", "x")).lookup).toBe("error");
   });
 
+  test("a run replaced by a newer one does not count; runs side by side both do", async () => {
+    const run = (conclusion: string, started: string, ended: string | null, more = {}) => ({ __typename: "CheckRun", name: "test", workflowName: "CI", status: ended ? "COMPLETED" : "IN_PROGRESS", conclusion, startedAt: `2026-12-30T${started}Z`, completedAt: ended ? `2026-12-30T${ended}Z` : "0001-01-01T00:00:00Z", detailsUrl: job(1, 1), ...more });
+    const buckets = async (...checks: unknown[]) => {
+      const s = standIn();
+      s.on(isView, ok(prJson({ checks })));
+      const r = await lookupPr(s.gh, "/repo", "x");
+      return r.lookup === "found" ? r.pr.checks.map((c) => c.bucket) : r;
+    };
+    // Failed, then run again; the order they are listed in does not matter.
+    const failed = run("FAILURE", "06:52:44", "06:52:50");
+    const passed = run("SUCCESS", "06:54:20", "06:54:27");
+    expect(await buckets(failed, passed)).toEqual(["pass"]);
+    expect(await buckets(passed, failed)).toEqual(["pass"]);
+    expect(await buckets(run("SUCCESS", "06:00:00", "06:01:00"), failed)).toEqual(["fail"]);
+    // Cancelled by the newer run, which began before the old one had wound down; and one not started yet.
+    expect(await buckets(run("CANCELLED", "07:00:00", "07:00:09"), run("SUCCESS", "07:00:05", "07:01:00"))).toEqual(["pass"]);
+    expect(await buckets(failed, run("", "07:00:00", null, { status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" }))).toEqual(["pending"]);
+    // Nothing newer: a cancelled run still fails. Another workflow, another name: another check.
+    expect(await buckets(run("CANCELLED", "07:00:00", "07:00:09"))).toEqual(["fail"]);
+    expect(await buckets(failed, { ...passed, workflowName: "Nightly" }, { ...passed, name: "lint" })).toEqual(["fail", "pass", "pass"]);
+    // The same check for the push and for the pull request, side by side: the failing one is not hidden.
+    expect(await buckets(run("FAILURE", "08:00:00", "08:05:00"), run("SUCCESS", "08:00:02", "08:05:03"))).toEqual(["fail", "pass"]);
+  });
+
   test("every way gh fails is a state", () => {
     expect(classify({ code: 127, out: "", err: "gh could not start: ENOENT" }).lookup).toBe("gh-missing");
     expect(classify({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }).lookup).toBe("signed-out");
@@ -517,12 +541,38 @@ describe("whose pull request it is", () => {
 });
 
 describe("the messages", () => {
+  test("name every check and comment, and say which came without their text and how to read it", () => {
+    const subject = { worktreeId: 1, branch: "b", path: "/p", number: 12, title: "t", url: URL };
+    const threads = Array.from({ length: 30 }, (_, i) => ({ path: `src/f${i}.ts`, line: i, outdated: false, comments: [{ who: "ann", body: `body ${i} ${"y".repeat(1200)}`, url: `${URL}#discussion_r${i}` }] }));
+    const m = reviewCommentsMessage(subject, threads, [], false);
+    expect(m).toContain("has 30 unresolved review comments");
+    for (let i = 0; i < 30; i++) expect(m).toContain(`\n${i + 1}. src/f${i}.ts line ${i}: ann (${URL}#discussion_r${i})`);
+    const without = m.match(/\(text left out\)/g)!.length;
+    expect(m.match(/> body /g)!.length).toBe(30 - without);
+    expect(m).toContain(`${without} of them did not fit here`);
+    expect(m).toContain("gh api repos/acme/notes/pulls/comments/ID");
+    const checks = Array.from({ length: 5 }, (_, i) => ({ name: `c${i}`, workflow: "CI", bucket: "fail" as const, conclusion: "failure", url: job(1, i), log: "x".repeat(4000) }));
+    const c = failingChecksMessage(subject, checks);
+    expect(c).toContain(`5. c4 (workflow CI): failure (text left out) ${job(1, 4)}`);
+    expect(c).toContain("2 of them did not fit here");
+    // Nothing cut: nothing said.
+    expect(failingChecksMessage(subject, checks.slice(0, 1))).not.toContain("did not fit");
+    expect(reviewCommentsMessage(subject, threads.slice(0, 1), [], false)).not.toContain("left out");
+  });
+
   test("stay under an order's limit however many checks and comments there are", async () => {
     const subject = { worktreeId: 1, branch: "b", path: "/p", number: 1, title: "t", url: URL };
     const many = Array.from({ length: 40 }, (_, i) => ({ name: `c${i}`, workflow: "", bucket: "fail" as const, conclusion: "failure", url: null, log: "x".repeat(4000) }));
     expect(failingChecksMessage(subject, many).length).toBeLessThan(20_000);
     const threads = Array.from({ length: 50 }, () => ({ path: "a.ts", line: 1, outdated: false, comments: [{ who: "a", body: "y".repeat(1500), url: "" }] }));
     expect(reviewCommentsMessage(subject, threads, [], true).length).toBeLessThan(20_000);
+    // Even when the names alone do not fit.
+    const long = threads.map((t) => ({ ...t, path: "p".repeat(900) }));
+    const cut = reviewCommentsMessage(subject, long, [], false);
+    expect(cut.length).toBeLessThan(20_000);
+    const listed = cut.match(/^\d+\. /gm)!.length;
+    expect(listed).toBeLessThan(50);
+    expect(cut).toContain(`${50 - listed} more are not listed at all`);
     expect(await reviewComments(standIn().gh, "/r", "https://example.com/not-a-pr")).toMatchObject({ ok: false, lookup: "error" });
   });
 });

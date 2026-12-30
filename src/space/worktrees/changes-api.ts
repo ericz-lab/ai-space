@@ -13,7 +13,7 @@ import { error, json, type Handler } from "../http.ts";
  *
  *   GET    /api/worktrees/:id/diff?path=…            owner/token → { ok, diff } (`path` repeatable: only those files)
  *   GET    /api/worktrees/:id/comments               owner → { ok, comments }
- *   POST   /api/worktrees/:id/comments               owner { path, oldPath?, side, start, end, body } → 201 { ok, comment }
+ *   POST   /api/worktrees/:id/comments               owner { path, oldPath?, side, start, end, body, seen? } → 201 { ok, comment }; `seen`: the lines as shown (seen-lines.ts), 409 `stale` when they changed
  *   PATCH  /api/worktrees/:id/comments/:cid          owner { body } → { ok, comment } (a sent one becomes a draft)
  *   DELETE /api/worktrees/:id/comments/:cid          owner → { ok: true }
  *   POST   /api/worktrees/:id/comments/send          owner → { ok, order, topic, sent, topicState, message, comments }
@@ -78,7 +78,7 @@ export function createChangesRoutes(opts: ChangesApiOptions): Record<string, Par
         if (side === null) return error(400, "side must be old or new");
         const start = Number(b.start);
         const end = b.end === undefined ? start : Number(b.end);
-        const c = await opts.comments.add(w, { path: str("path"), ...(str("oldPath") ? { oldPath: str("oldPath") } : {}), side, startLine: start, endLine: end, body: str("body") });
+        const c = await opts.comments.add(w, { path: str("path"), ...(str("oldPath") ? { oldPath: str("oldPath") } : {}), side, startLine: start, endLine: end, body: str("body"), ...(typeof b.seen === "string" ? { seen: b.seen } : {}) });
         return json({ ok: true, comment: commentView(c) }, 201);
       }, true),
     },

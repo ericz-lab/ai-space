@@ -60,10 +60,10 @@ export async function newDirectory(parent: string, name: string): Promise<string
   return realDirectory(path);
 }
 
-/** Whether `path` (already real) is `root` or below it. */
+/** Whether `path` (already real) is `root` or below it. A name may start with two dots (`..notes`); only `..` itself leads out. */
 export function within(root: string, path: string): boolean {
   const rel = relative(root, path);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel) && !rel.split(sep).includes(".."));
+  return rel === "" || (!isAbsolute(rel) && !rel.split(sep).includes(".."));
 }
 
 /**

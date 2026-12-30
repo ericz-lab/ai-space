@@ -61,6 +61,8 @@ test("a tool's file path opens in Files relative to the session's directory", ()
   expect(sessionPath("/code/app", "/code/app")).toBe("");
   const own = (path: string) => inSession("/code/app", path);
   expect([own("/code/app/src/a.ts"), own("src/a.ts"), own("/etc/hosts"), own("../b.ts"), own("~/x.md"), own("/code/app")]).toEqual([true, true, false, false, false, false]);
+  const windows = (path: string) => inSession("C:\\code\\app", path);
+  expect([windows("C:/code/app/src/a.ts"), windows("src\\a.ts"), windows("C:\\other\\a.ts"), windows("..\\b.ts"), windows("\\\\server\\a.ts")]).toEqual([true, true, false, false, false]);
 });
 
 test("a transcript turn reviews the snapshot taken as it began; an added message joins its turn's", () => {
@@ -186,6 +188,7 @@ test("the palette: matching sessions, waiting first; New session in a named proj
   const ids = (rows: ReturnType<typeof paletteRows>) => rows.map((r) => (r.kind === "session" ? r.session.id : `new:${r.project.name}`));
   expect(ids(paletteRows("", list, [shop, api], shop))).toEqual([2, 1, 3]);
   expect(ids(paletteRows("shop", list, [shop, api], shop))).toEqual([2, 1, "new:shop"]);
+  expect(ids(paletteRows("café", [], [{ ...shop, name: "Café".normalize("NFD") }], null))).toEqual([`new:${"Café".normalize("NFD")}`]);
   expect(ids(paletteRows("PROMO", list, [shop, api], shop))).toEqual([2]);
   expect(ids(paletteRows("rate api", list, [shop, api], shop))).toEqual([3]);
   // An archived one only when nothing else matches it.

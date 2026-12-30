@@ -9,6 +9,7 @@ import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { imeKey } from "./ime-keys.ts";
+import { answerKey, keptAnswers } from "./kept-answers.ts";
 import { chatHref } from "./panel-link.ts";
 
 /**
@@ -49,13 +50,20 @@ export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: C
 /**
  * A question the agent asks while its turn runs: pick an option or type an answer. One question
  * with one choice goes back on the click; otherwise the answers go back with Send. Skip answers
- * nothing and the agent goes on without it.
+ * nothing and the agent goes on without it. What is picked and typed is kept in this browser until
+ * the question is answered.
  */
 export function QuestionStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (answers: Record<string, string[]> | null) => Promise<string | null> }) {
   const { t } = useLang();
   const questions = step.questions ?? [];
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const key = answerKey(step.id, questions);
+  const [kept] = useState(() => keptAnswers());
+  const [half, setHalf] = useState(() => kept.read(key));
+  const { picked, typed } = half;
+  const put = (next: typeof half) => (setHalf(next), kept.keep(key, next));
+  useEffect(() => {
+    if (step.state !== "waiting") kept.drop(key);
+  }, [step.state]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const waiting = step.state === "waiting" && !!onAnswer;
@@ -70,14 +78,14 @@ export function QuestionStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (a
     const failed = await onAnswer!(answers);
     setSending(false);
     if (failed) setError(failed);
+    else kept.drop(key);
   };
   const all = (p: Record<string, string[]>, ty: Record<string, string>) => Object.fromEntries(questions.map((q) => [q.id, answerOf(q, p, ty)]));
   const choose = (q: ChatQuestion, label: string) => {
     const current = picked[q.id] ?? [];
     const next = { ...picked, [q.id]: q.multiSelect ? (current.includes(label) ? current.filter((l) => l !== label) : [...current, label]) : [label] };
     const nextTyped = q.multiSelect ? typed : { ...typed, [q.id]: "" };
-    setPicked(next);
-    setTyped(nextTyped);
+    put({ picked: next, typed: nextTyped });
     if (questions.length === 1 && !q.multiSelect) void reply(all(next, nextTyped));
   };
   const ready = questions.every((q) => answerOf(q).length > 0);
@@ -97,7 +105,7 @@ export function QuestionStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (a
           })}
         </div>}
         <input className="field sm chat-question-own" value={typed[q.id] ?? ""} disabled={sending} placeholder={t(q.options.length ? "chat.question.other" : "chat.question.type")} aria-label={t("chat.question.type")}
-          onChange={(e) => setTyped({ ...typed, [q.id]: e.target.value })}
+          onChange={(e) => put({ picked, typed: { ...typed, [q.id]: e.target.value } })}
           onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && ready) { e.preventDefault(); void reply(all(picked, typed)); } }} />
       </> : shown[q.id]?.length ? <p className="chat-question-answer">→ {shown[q.id]!.join(", ")}</p> : null}
     </div>)}
@@ -119,12 +127,12 @@ export function FullMark() {
 export const delegateName = (d: DelegationView) => d.to.title || d.to.role || d.to.agent;
 export const isEnded = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
 
-/** How an added message fared: read, taken but not read yet, or not taken and why. */
+/** How an added message fared: read, taken but not read yet, not confirmed by its machine, or not taken and why. */
 export function SayFate({ note }: { note: DelegationNoteView }) {
   const { lang, t } = useLang();
   if (note.taken === false) return <small className="chat-dlg-fate refused">{t(note.reason === "ended" ? "dlg.notTaken.ended" : note.reason === "unsupported" ? "dlg.notTaken.unsupported" : note.reason === "unreachable" ? "dlg.notTaken.unreachable" : "dlg.notTaken")}</small>;
   if (note.readAt) return <small className="chat-dlg-fate read" title={dateTime(note.readAt, lang)}>{t("dlg.read", { time: relTime(note.readAt, lang) })}</small>;
-  return <small className="chat-dlg-fate">{t("dlg.taken")}</small>;
+  return <small className="chat-dlg-fate">{t(note.reason === "unconfirmed" ? "dlg.unconfirmed" : "dlg.taken")}</small>;
 }
 
 /** A long text one click away: its first line as the summary. */

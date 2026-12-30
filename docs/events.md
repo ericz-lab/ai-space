@@ -186,7 +186,7 @@ Delegation ([orders.md](orders.md#delegation)). None carries the brief, an added
 | event | when | data |
 | --- | --- | --- |
 | `space/delegation.started` | an agent's turn delegated work to a team member | `{ id, order?, topic?, from, to, role }` (`from` and `to` are agents, `role` the member's) |
-| `space/delegation.noted` | a message was added to it, or it was stopped | `{ id, kind: say \| stop, taken? }` (`taken`: the runtime accepted the message) |
+| `space/delegation.noted` | a message was added to it, or it was stopped | `{ id, kind: say \| stop, taken? }` (`taken`: the runtime accepted the message; absent when another machine's answer was lost) |
 | `space/delegation.ended` | the delegate's turn ended | `{ id, state: done \| error \| stopped \| timeout \| interrupted, summary }` (`summary`: at most 600 characters of the result) |
 
 A delegation interrupted by a restart publishes its `delegation.ended` at the next start.

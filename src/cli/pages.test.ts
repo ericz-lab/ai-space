@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runCli } from "./testing.ts";
@@ -27,6 +27,18 @@ describe("space pages", () => {
     expect(r.err).toEqual(["warning w: a script from elsewhere"]);
   });
 
+  test("publish leaves hidden files and secrets of a folder at home, and names them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pages-cli-"));
+    for (const d of [".vscode", ".git", ".well-known", "node_modules"]) mkdirSync(join(dir, d));
+    for (const [f, text] of Object.entries({ "index.html": "x", ".env": "KEY=x", ".vscode/a.json": "{}", ".git/config": "x", "node_modules/a.js": "x", ".well-known/a.txt": "x", "tls.pem": "-----BEGIN RSA PRIVATE KEY-----", "ca.pem": "-----BEGIN CERTIFICATE-----" })) writeFileSync(join(dir, f), text);
+    const r = await runCli(["pages", "publish", "."], (t) => t.scripted.reply({ status: 201, body: { ok: true, site } }), { env, cwd: dir });
+    const call = r.calls[0]!;
+    const form = await new Response(call.body as ArrayBuffer, { headers: { "content-type": call.headers["content-type"]! } }).formData();
+    expect(form.getAll("path").map(String).sort()).toEqual([".well-known/a.txt", "ca.pem", "index.html"]);
+    expect(r.err).toHaveLength(1);
+    for (const f of [".env", ".vscode/", "tls.pem"]) expect(r.err[0]).toContain(f);
+  });
+
   test("versions marks the current one and names who published each", async () => {
     const versions = [
       { num: 2, files: 1, bytes: 10, note: "", createdAt: "2026-12-08T01:00:00.000Z", current: true, kind: "page", origin: { spaceAgent: "notes/writer", claudeSession: "sess-1" } },
@@ -44,6 +56,12 @@ describe("space pages", () => {
     const out = await runCli(["pages", "export", "report", "--version", "1", "--to", "work"], (t) => t.scripted.reply({ status: 200, body: { ok: true, dir: "/x/work", version: 1, files: 1, missing: [] } }), { env, cwd: "/x" });
     expect(out.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/pages/sites/report/export", body: { version: 1, to: resolve("/x", "work") } });
     expect(out.out.at(-1)).toBe("edit them there, then: space pages publish /x/work --name report");
+  });
+
+  test("rm says which folders were kept, for the work in them that was never published", async () => {
+    const r = await runCli(["pages", "rm", "report", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, kept: ["/x/work/report@3-ab"] } }), { env });
+    expect(r.out).toEqual(["deleted report"]);
+    expect(r.err.join()).toContain("kept /x/work/report@3-ab");
   });
 
   test("an error code from the Space reads as its sentence", async () => {

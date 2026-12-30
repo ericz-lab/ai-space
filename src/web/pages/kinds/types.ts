@@ -86,6 +86,8 @@ export interface Surface {
    * kind re-finds an anchor of an older version here, with its own fallback (`key`, then `data`).
    */
   rect(anchor: Chip, key: string): Rect | null | undefined;
+  /** What the anchor's box is on has other words than when the comment was made, so it may be another thing. */
+  changed?(anchor: Chip, key: string): boolean;
   /** Bring an anchor (its part, its element or item) into view: its thread was chosen in the list. */
   reveal(anchor: Chip): void;
   /** A thread on this anchor was opened, however (its pin, the list, `events.open`): e.g. seek the player to its moment. */

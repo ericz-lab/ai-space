@@ -1,7 +1,7 @@
 import type { AppCapabilities } from "../bus/bus.ts";
 import type { HealthCell } from "../model/health.ts";
 import type { MachineInventory } from "../model/inventory.ts";
-import type { Readiness } from "../model/readiness.ts";
+import { type Readiness, readinessView } from "../model/readiness.ts";
 import type { AgentView, AppView, ServiceView } from "../panel/view.ts";
 import type { EventInput } from "../scheduler/types.ts";
 import type { WidgetView } from "../panel/widgets.ts";
@@ -448,6 +448,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
   if (!o || typeof o !== "object" || o.ok !== true) throw new Error(typeof o?.error === "string" ? o.error : "not a snapshot");
   for (const k of ["apps", "services", "widgets", "agents"]) if (!Array.isArray(o[k])) throw new Error(`snapshot has no ${k} list`);
   const ops = lenient(opsView)(o.ops, "ops");
+  const readiness = lenient(readinessView)(o.readiness, "readiness");
   return {
     name: typeof o.name === "string" ? o.name : "",
     ...(typeof o.id === "string" && o.id ? { id: o.id.slice(0, 200) } : {}),
@@ -463,6 +464,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
     capabilities: Array.isArray(o.capabilities) ? (o.capabilities as AppCapabilities[]) : [],
     ...(parseModelInfo(o.model) ? { model: parseModelInfo(o.model)! } : {}),
     ...(parseInventory(o.inventory) ? { inventory: parseInventory(o.inventory)! } : {}),
+    ...(readiness ? { readiness } : {}),
     ...(ops ? { ops } : {}),
     asOf: typeof o.asOf === "string" ? o.asOf : new Date().toISOString(),
   };

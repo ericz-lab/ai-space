@@ -104,6 +104,9 @@ describe("push", () => {
     const stopped = await push(s);
     expect(stopped).toMatchObject({ state: "failed", reason: "hook" });
     expect(stopped.output).toContain("tests failed");
+    // Whatever its tests print: words of git's own are not taken from there.
+    await hook(dir, "pre-push", "echo 'connect: Connection refused'; echo 'Permission denied [remote rejected] (no)' >&2; echo ' ! [rejected]'; exit 1");
+    expect(await push(s)).toMatchObject({ state: "failed", reason: "hook" });
     await rm(join(dir, ".git", "hooks", "pre-push"));
     await writeFile(join(bare, "hooks", "pre-receive"), "#!/bin/sh\necho 'protected here' >&2\nexit 1\n");
     await chmod(join(bare, "hooks", "pre-receive"), 0o755);
@@ -124,6 +127,24 @@ describe("push", () => {
     expect(commitFailure("fatal: Unable to create '/r/.git/index.lock': File exists.", true).reason).toBe("locked");
     expect(readable("To https://me:ghp_secret@github.com/o/r.git\r\n10%\r100%\n\x1b[1mdone\x1b[0m")).toBe("To https://github.com/o/r.git\n100%\ndone");
   });
+});
+
+test("the setting that shows signatures puts none into the words proposed or shown", async () => {
+  const { dir } = await cloned("signatures");
+  await sh(dir, "config", "log.showSignature", "true");
+  await writeFile(join(dir, "a.txt"), "two\n");
+  let prompt = "";
+  const s = service(dir, { ask: async (p) => ((prompt = p), { ok: false, error: "no" }) as never });
+  expect((await commit(s, "Add n")).commit?.subject).toBe("Add n");
+  // A signature git cannot check still makes it print about it.
+  const raw = (await sh(dir, "cat-file", "commit", "HEAD")).replace("\n\n", "\ngpgsig -----BEGIN SSH SIGNATURE-----\n bm90IG9uZQ==\n -----END SSH SIGNATURE-----\n\n");
+  await writeFile(join(dir, ".git", "signed"), `${raw}\n`);
+  await sh(dir, "update-ref", "HEAD", await sh(dir, "hash-object", "-t", "commit", "-w", ".git/signed"));
+  expect(await sh(dir, "log", "-1", "--format=%s").catch(() => "")).not.toBe("Add n");
+  expect((await look(s)).propose).toMatchObject({ commits: 1, title: "Add n", body: "" });
+  await writeFile(join(dir, "a.txt"), "three\n");
+  await s.draft(1, ["a.txt"]).catch(() => {});
+  expect(prompt).toContain("Recent subjects:\n- Add n\n- first\n");
 });
 
 describe("pull request", () => {

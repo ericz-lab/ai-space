@@ -1,12 +1,14 @@
 import { lstat, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { cleanEnv } from "../deploy/deploy.ts";
+import { newerBase } from "./base.ts";
 import { git, gitError } from "./git.ts";
 import { WorktreeError } from "./service.ts";
 import type { Worktree } from "./store.ts";
 
 /**
- * A worktree's changes against the commit its branch was cut from (docs/worktrees.md#changes):
+ * A worktree's changes against the commit its branch was cut from, or the newer one of its base branch it
+ * has taken in since (docs/worktrees.md#changes):
  * what was committed on the branch and what is not committed yet (staged, unstaged and untracked
  * files), as files with their status and counts and the hunks of each, line by line with both line
  * numbers. A worktree whose directory is gone (removed, or deleted by hand) shows its branch's
@@ -76,30 +78,30 @@ const STATUS: Record<string, FileStatus> = { A: "added", M: "modified", D: "dele
 /** As git decides it: a NUL in the first 8000 bytes makes a file binary. */
 const BINARY_PROBE = 8000;
 
+type Place = Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">;
+
+/**
+ * Where the worktree's work is read: its directory, or the main checkout once that is gone, with the
+ * commit it sits on and the one it starts at (base.ts). 409 `gone` when the directory and the branch are both gone.
+ */
+export async function placeOf(w: Place): Promise<{ present: boolean; cwd: string; head: string | null; base: string }> {
+  const present = w.removedAt === null && (await isDir(w.path)) && (await git(w.path, ["rev-parse", "--is-inside-work-tree"])).out === "true";
+  const cwd = present ? w.path : w.repo;
+  const h = await git(cwd, ["rev-parse", "--verify", "--quiet", present ? "HEAD^{commit}" : `refs/heads/${w.branch}^{commit}`]);
+  const head = h.code === 0 && h.out ? h.out : null;
+  if (!present && !head) throw new WorktreeError(409, `worktree #${w.id}'s directory and its branch ${w.branch} are both gone: there is no diff to show`, "gone");
+  return { present, cwd, head, base: (head && (await newerBase(cwd, w.baseRef, w.baseSha, head))) ?? w.baseSha };
+}
+
 /**
  * Read the worktree's diff. `only` limits it to these paths (a comment's file and its former path);
  * `counts` leaves every file's hunks out and reads no patch text.
  * 409 `gone` when the directory and the branch are both gone.
  */
-export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">, opts: { only?: string[]; counts?: boolean } = {}): Promise<WorktreeDiff> {
-  const present = w.removedAt === null && (await isDir(w.path)) && (await git(w.path, ["rev-parse", "--is-inside-work-tree"])).out === "true";
-  let cwd: string;
-  let range: string[];
-  let head: string | null;
-  if (present) {
-    cwd = w.path;
-    range = [w.baseSha];
-    const h = await git(w.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
-    head = h.code === 0 && h.out ? h.out : null;
-  } else {
-    const h = await git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`]);
-    if (h.code !== 0 || !h.out) throw new WorktreeError(409, `worktree #${w.id}'s directory and its branch ${w.branch} are both gone: there is no diff to show`, "gone");
-    cwd = w.repo;
-    head = h.out;
-    range = [w.baseSha, head];
-  }
-  const read = await readRange(cwd, range, { untracked: present, ...opts });
-  return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: w.baseSha }, head, ...read };
+export async function readDiff(w: Place, opts: { only?: string[]; counts?: boolean } = {}): Promise<WorktreeDiff> {
+  const { present, cwd, head, base } = await placeOf(w);
+  const read = await readRange(cwd, present || !head ? [base] : [base, head], { untracked: present, ...opts });
+  return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: base }, head, ...read };
 }
 
 /** The files of a diff with their counts and hunks, as `readDiff` and the Develop page read them. */
@@ -142,35 +144,35 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   return { files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
 }
 
-/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. Returns the bytes of patch text read. */
+/** The hunks of these files, from one `git diff -p`, each by its section's header; what the total cut off is `budget`. Returns the bytes of patch text read. */
 async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<number> {
   if (!files.length) return 0;
   const spec = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])).map(literal);
-  const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
+  const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
   const sections = splitSections(r.text);
-  // A section the cap cut through is not whole: dropped.
-  if (r.cut) sections.pop();
-  let i = 0;
+  // A section the cap cut through is not whole: its file is left out.
+  const cut = r.cut ? sections.at(-1)?.header : undefined;
+  const byHeader = Map.groupBy(sections, (s) => s.header);
   for (const f of files) {
-    const s = sections[i];
-    // Sections come in the order the name-status listed the files; one that does not name this file means the two disagree, and nothing after is trusted.
-    if (s === undefined || !s.header.includes(f.path)) {
+    const header = `diff --git ${quoted(`a/${f.oldPath ?? f.path}`)} ${quoted(`b/${f.path}`)}`;
+    // Two for a file that became a symbolic link, or stopped being one: its removal, then its addition.
+    const own = byHeader.get(header);
+    if (!own || header === cut) {
       f.omitted = "budget";
       continue;
     }
-    i++;
-    if (s.bytes > DIFF_LIMITS.fileBytes) {
+    if (own.reduce((n, s) => n + s.bytes, 0) > DIFF_LIMITS.fileBytes) {
       f.omitted = "large";
       continue;
     }
-    const p = parseSection(s.lines);
-    if (p.binary) {
+    const parts = own.map((s) => parseSection(s.lines));
+    if (parts.some((p) => p.binary)) {
       f.binary = true;
       f.omitted = "binary";
       f.additions = f.deletions = null;
       continue;
     }
-    f.hunks = p.hunks;
+    f.hunks = parts.flatMap((p) => p.hunks);
   }
   return r.bytes;
 }
@@ -263,6 +265,13 @@ export function parseNumstat(out: string): Map<string, Pick<DiffFile, "additions
     m.set(path, { binary, additions: binary ? null : Number(r[1]), deletions: binary ? null : Number(r[2]) });
   }
   return m;
+}
+
+const ESCAPES: Record<string, string> = { "\x07": "\\a", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\v": "\\v", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
+/** A path as git writes it in a header with `core.quotePath=false`: in quotes and escaped when it holds a quote, a backslash or a control character. */
+function quoted(path: string): string {
+  const escaped = path.replace(/["\\\x00-\x1f\x7f]/g, (c) => ESCAPES[c] ?? `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`);
+  return escaped === path ? path : `"${escaped}"`;
 }
 
 type Section = { header: string; lines: string[]; bytes: number };

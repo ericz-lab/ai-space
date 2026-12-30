@@ -143,4 +143,53 @@ struct ChatMarkdownTests {
         #expect(source.target(link: URL(string: "https://example.test/a.png")!) == nil)
         #expect(source.target(link: URL(string: "/w/notes.txt")!) == nil)
     }
+
+    // MARK: Names, paths and addresses
+
+    private func drawn(_ source: String) -> AttributedString { ChatMarkdown.parse(source).reduce(into: AttributedString()) { $0 += $1.text } }
+
+    @Test func namesAndPathsKeepTheirMarks() {
+        for s in ["src/__tests__/x.ts and pkg/__init__.py", "__init__.py", "MY__VAR and OTHER__VAR", "mcp__github__create_issue",
+                  "src/**/*.ts and test/**/*.ts", "**/*.ts,**/*.js", "src/*.ts and test/*.ts", #"C:\Users\dana\.codex\config.toml"#,
+                  #"\\server\share\_new"#, #"C:\src\__tests__\a.ts"#, #"C:\src\**\*.ts"#] {
+            let text = drawn(s)
+            #expect(String(text.characters) == s)
+            #expect(text.runs.allSatisfy { $0.inlinePresentationIntent == nil }, "\(s)")
+        }
+        #expect(String(drawn(#"C:\\Users\\.x"#).characters) == #"C:\Users\.x"#)
+        // Code and addresses are as written, and marks beside words are emphasis.
+        #expect(String(drawn("`src/__a__/**/x` https://e.com/__a__/b").characters) == "src/__a__/**/x https://e.com/__a__/b")
+        #expect(ChatMarkdown.literal("```\nsrc/__a__/\n```\n    a/__b__/") == "```\nsrc/__a__/\n```\n    a/__b__/")
+        let bold = drawn("__a__ **src/** **b**").runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+        #expect(bold.count == 3)
+    }
+
+    @Test func aBareAddressEndsBeforeAQuoteOrADash() {
+        for (source, url) in [("“https://e.com/a”和", "https://e.com/a"), ("https://e.com/b——然后", "https://e.com/b"), ("见 https://e.com/c。好", "https://e.com/c")] {
+            let text = drawn(source)
+            #expect(String(text.characters) == source)
+            #expect(text.runs.compactMap(\.link).map(\.absoluteString) == [url])
+        }
+        #expect(drawn("[https://e.com/“a”](https://e.com/x)").runs.compactMap(\.link).map(\.absoluteString) == ["https://e.com/x"])
+    }
+
+    @Test func shortDelimiterRowsAndCodeInLists() {
+        guard case .table(let columns)? = ChatMarkdown.parse("|a|b|\n|-|-:|\n|1|2|").first?.kind else { Issue.record("expected a table"); return }
+        #expect(columns.map(\.alignment) == [.left, .right])
+        let list = ChatMarkdown.parse("1. ```sh\n   if x\n     y\n   ```\n2. b")
+        #expect(list.first?.children.first?.children.first.map { String($0.text.characters) } == "if x\n  y\n")
+    }
+
+    @Test func aOneLineFenceOpensNoCodeBlock() {
+        #expect(ChatMarkdown.segments("```npm i```\n![a](/w/a.png)") == [.text("```npm i```"), .image(alt: "a", src: "/w/a.png")])
+    }
+
+    @Test func aPictureOnAWindowsMachineIsFetched() throws {
+        let source = ChatImageSource(base: "/api/agents/a/b", sid: "s")
+        let route = ChatImageTarget.space(#"/api/agents/a/b/sessions/s/image?path=C%3A%5CUsers%5C.x%5Ca.png"#)
+        #expect(ChatMarkdown.segments(#"![a](C:\Users\.x\a.png)"#) == [.image(alt: "a", src: #"C:\Users\.x\a.png"#)])
+        #expect(source.target(#"C:\Users\.x\a.png"#) == route)
+        #expect(source.target(link: try #require(drawn(#"[a](C:\Users\.x\a.png)"#).link)) == route)
+        #expect(source.target(link: URL(string: "mailto:a.png")!) == nil)
+    }
 }

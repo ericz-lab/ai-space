@@ -472,6 +472,17 @@ export class Views {
     this.o.onChange();
   }
 
+  /** The page whose view is in front: a tab's or the shell's. */
+  frontPage(): WebContents | undefined {
+    return this.active && this.attached === this.active.view && this.alive(this.active) ? this.active.view.webContents : undefined;
+  }
+
+  /** A window a page opened. */
+  isPageWindow(w: BrowserWindow): boolean {
+    for (const t of this.all()) if (t.popups.some((p) => p.win === w)) return true;
+    return false;
+  }
+
   /** The tab whose view is on screen, in front or leaving (state.ts `onScreen`). */
   get onScreen(): string | null {
     if (!this.attached) return null;

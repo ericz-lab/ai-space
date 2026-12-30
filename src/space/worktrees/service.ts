@@ -1,6 +1,6 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { FETCH_TIMEOUT_MS, type GitResult, git, gitError } from "./git.ts";
+import { CHECKOUT_TIMEOUT_MS, FETCH_TIMEOUT_MS, type GitResult, git, gitError } from "./git.ts";
 import type { PrView } from "./pr-service.ts";
 import type { Worktree, WorktreeStore } from "./store.ts";
 
@@ -81,6 +81,8 @@ export type WorktreeServiceOptions = {
   home: string;
   /** Whether a topic is archived; undefined for a topic that is not there. */
   topicArchived?: (topicId: number) => boolean | undefined;
+  /** Who works in the worktree now, in words for a refusal ("delegation #5 (space/engineer)"), leaving out `by`, the turn that asks; undefined for nobody. */
+  worker?: (w: Worktree, by: WorktreeBinding | null) => string | undefined;
   publish?: (name: string, data: Record<string, unknown>) => void;
   /** The pull request of a worktree's branch as last looked up (pr-service.ts). */
   pr?: (id: number) => PrView | undefined;
@@ -156,11 +158,12 @@ export class WorktreeService {
       if (await exists(path)) throw new WorktreeError(409, `${path} already exists: choose another --name`, "path-taken");
       if (await this.branchExists(repo, name)) throw new WorktreeError(409, `the branch ${name} already exists in ${repo}: choose another --name`, "branch-taken");
       // A registration whose directory is gone would block the path: let git forget it first.
-      await git(repo, ["worktree", "prune"]);
-      const r = await git(repo, ["worktree", "add", "--no-track", "-b", name, "--end-of-options", path, base.sha]);
+      await this.forget(repo, path);
+      const r = await git(repo, ["worktree", "add", "--no-track", "-b", name, "--end-of-options", path, base.sha], CHECKOUT_TIMEOUT_MS);
       if (r.code !== 0) {
+        const why = await this.addError(repo, path, r);
         await this.rollback(repo, path, name);
-        throw new WorktreeError(500, `git worktree add failed: ${gitError(r)}`, "git");
+        throw new WorktreeError(500, why, "git");
       }
       if (!(await this.listed(repo, path))) {
         await this.rollback(repo, path, name);
@@ -174,26 +177,34 @@ export class WorktreeService {
 
   /**
    * Remove the worktree's directory and its registration; the branch stays (its commits, a pull
-   * request). Without `force` a tree is refused when removing it would lose something: changed or
+   * request). Without `force` a tree is refused while an agent works in it (other than the turn `by`
+   * that asks), and when removing it would lose something: changed or
    * untracked files, commits no branch, tag or remote ref holds, a rebase or merge not finished. A
    * directory that is already gone is pruned and recorded as removed.
    */
-  async remove(id: number, opts: { force?: boolean } = {}): Promise<Worktree> {
+  async remove(id: number, opts: { force?: boolean; by?: WorktreeBinding | null } = {}): Promise<Worktree> {
     const w = this.store.get(id);
     if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
     if (w.removedAt !== null) throw new WorktreeError(409, `worktree #${id} was already removed`, "removed");
     return this.serial(w.repo, async () => {
       if (await exists(w.path)) {
         if (!(await this.listed(w.repo, w.path))) throw new WorktreeError(409, `${w.path} is not a worktree of ${w.repo} any more; it was not removed`, "not-listed");
-        if (!opts.force) {
+        // Git removes a tree with checked-out submodules only by force; what force would lose in them is checked here.
+        let force = opts.force === true;
+        if (!force) {
+          const worker = this.opts.worker?.(w, opts.by ?? null);
+          if (worker) throw new WorktreeError(409, `${worker} is working in worktree #${id}: wait for it to end or stop it, then remove the worktree`, "working");
           const dirty = await this.dirtyFiles(w.path);
+          if (!dirty) throw new WorktreeError(409, `worktree #${id}: its changed files could not be read; remove it with --force only if nothing in it is needed`, "git");
           if (dirty.length) throw new WorktreeError(409, `worktree #${id} has ${dirty.length} changed or untracked file${dirty.length === 1 ? "" : "s"} (${dirty.slice(0, DIRTY_SHOWN).join(", ")}${dirty.length > DIRTY_SHOWN ? ", …" : ""}): commit them, or remove it with --force to lose them`, "dirty");
           await this.refuseLostCommits(w);
+          const submodules = await this.submoduleDirs(w.path);
+          await this.refuseLostInSubmodules(w, submodules);
+          force = submodules.size > 0;
         }
-        const r = await git(w.repo, ["worktree", "remove", ...(opts.force ? ["--force"] : []), "--end-of-options", w.path]);
-        if (r.code !== 0) throw new WorktreeError(409, `git worktree remove failed: ${gitError(r)}`, "git");
-      }
-      await git(w.repo, ["worktree", "prune"]);
+        const r = await git(w.repo, ["worktree", "remove", ...(force ? ["--force"] : []), "--end-of-options", w.path], CHECKOUT_TIMEOUT_MS);
+        if (r.code !== 0) throw new WorktreeError(409, `git worktree remove failed: ${gitError(r)}${r.timedOut ? "; some of its files may be gone already: remove it again with --force" : ""}`, "git");
+      } else await this.forget(w.repo, w.path);
       const removed = this.store.markRemoved(id)!;
       this.opts.publish?.("worktree.removed", { id, repo: w.repo, path: w.path, branch: w.branch, ...(w.topicId !== null ? { topic: w.topicId } : {}), ...(w.delegationId !== null ? { delegation: w.delegationId } : {}), forced: opts.force === true });
       return removed;
@@ -214,10 +225,53 @@ export class WorktreeService {
     const between = paused ? `is in the middle of a ${paused}` : "";
     if (lost.length) {
       const many = lost.length > 1;
-      const named = lost.slice(0, COMMITS_SHOWN).map((l) => l.trim().slice(0, 80)).join("; ") + (lost.length > COMMITS_SHOWN ? "; …" : "");
-      throw new WorktreeError(409, `worktree #${w.id} ${between ? `${between} and ` : ""}has ${lost.length} commit${many ? "s" : ""} on no branch, tag or remote (${named}): ${paused ? `finish the ${paused} (git ${paused} --continue), or ` : ""}keep ${many ? "them" : "it"} with \`git branch NEW-NAME\` in ${w.path}, or remove the worktree with --force to lose ${many ? "them" : "it"}`, "unheld-commits");
+      throw new WorktreeError(409, `worktree #${w.id} ${between ? `${between} and ` : ""}has ${lost.length} commit${many ? "s" : ""} on no branch, tag or remote (${namedCommits(lost)}): ${paused ? `finish the ${paused} (git ${paused} --continue), or ` : ""}keep ${many ? "them" : "it"} with \`git branch NEW-NAME\` in ${w.path}, or remove the worktree with --force to lose ${many ? "them" : "it"}`, "unheld-commits");
     }
     if (paused) throw new WorktreeError(409, `worktree #${w.id} ${between}: finish it (git ${paused} --continue) or give it up (git ${paused} --abort) in ${w.path}, or remove the worktree with --force to lose what is left of it`, "in-progress");
+  }
+
+  /**
+   * The git directories of the worktree's submodules, each with the name to call it by. A linked worktree
+   * has its own copies, in its git directory's `modules/` (also of a submodule not checked out any more)
+   * or as a `.git` directory in the submodule itself, and they are deleted with it.
+   */
+  private async submoduleDirs(path: string): Promise<Map<string, string>> {
+    const unread = (r: GitResult) => new WorktreeError(409, `the submodules of ${path} could not be read (${gitError(r)}); remove it with --force only if nothing in it is needed`, "git");
+    const own = await git(path, ["rev-parse", "--absolute-git-dir"]);
+    if (own.code !== 0) throw unread(own);
+    const out = new Map<string, string>();
+    const walk = async (dir: string, name: string): Promise<void> => {
+      for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (!e.isDirectory()) continue;
+        const at = join(dir, e.name);
+        const called = name ? `${name}/${e.name}` : e.name;
+        // A submodule's name may have slashes: a directory without a HEAD is only on the way to one.
+        if (await exists(join(at, "HEAD"))) {
+          out.set(at, called);
+          await walk(join(at, "modules"), called);
+        } else await walk(at, called);
+      }
+    };
+    await walk(join(own.out, "modules"), "");
+    const index = await git(path, ["ls-files", "--stage", "-z"]);
+    if (index.code !== 0) throw unread(index);
+    for (const entry of index.out.split("\0")) {
+      const sub = entry.startsWith("160000 ") ? entry.slice(entry.indexOf("\t") + 1) : "";
+      if (sub && (await lstat(join(path, sub, ".git")).then((s) => s.isDirectory(), () => false))) out.set(join(path, sub, ".git"), sub);
+    }
+    return out;
+  }
+
+  /** Refuse a tree with a submodule that holds commits (a stash is one) no remote branch or tag of it does: its branches go with the tree. */
+  private async refuseLostInSubmodules(w: Worktree, dirs: Map<string, string>): Promise<void> {
+    for (const [dir, name] of dirs) {
+      const r = await git(w.path, ["--git-dir", dir, "rev-list", "--format=%h %s", "--all", "--not", "--remotes", "--tags", "--"]);
+      if (r.code !== 0) throw new WorktreeError(409, `worktree #${w.id}: the commits of its submodule ${name} could not be checked (${gitError(r)}); remove it with --force only if nothing in it is needed`, "git");
+      const lost = r.out.split("\n").filter((_, i) => i % 2 === 1);
+      if (!lost.length) continue;
+      const many = lost.length > 1;
+      throw new WorktreeError(409, `the submodule ${name} of worktree #${w.id} has ${lost.length} commit${many ? "s" : ""} that ${many ? "are" : "is"} on none of its remote branches or tags (${namedCommits(lost)}): push ${many ? "them" : "it"} from ${w.path}, or remove the worktree with --force to lose ${many ? "them" : "it"}`, "unheld-commits");
+    }
   }
 
   /** The rebase, merge, cherry-pick or revert that waits in the worktree at `path`, by git's name for it. */
@@ -239,9 +293,9 @@ export class WorktreeService {
     return this.serial(w.repo, async () => {
       if (await exists(w.path)) throw new WorktreeError(409, `${w.path} is there already`, "path-taken");
       if (!(await this.branchExists(w.repo, w.branch))) throw new WorktreeError(409, `the branch ${w.branch} is gone from ${w.repo}`, "no-branch");
-      await git(w.repo, ["worktree", "prune"]);
-      const r = await git(w.repo, ["worktree", "add", "--end-of-options", w.path, w.branch]);
-      if (r.code !== 0) throw new WorktreeError(500, `git worktree add failed: ${gitError(r)}`, "git");
+      await this.forget(w.repo, w.path);
+      const r = await git(w.repo, ["worktree", "add", "--end-of-options", w.path, w.branch], CHECKOUT_TIMEOUT_MS);
+      if (r.code !== 0) throw new WorktreeError(500, await this.addError(w.repo, w.path, r), "git");
       return this.store.markRestored(id)!;
     });
   }
@@ -250,7 +304,7 @@ export class WorktreeService {
   async status(w: Pick<Worktree, "repo" | "path" | "branch" | "baseRef" | "baseSha">): Promise<WorktreeStatus> {
     const [present, headR] = await Promise.all([exists(w.path), git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`])]);
     const head = headR.code === 0 && headR.out ? headR.out : null;
-    const dirty = present ? (await this.dirtyFiles(w.path)).length : 0;
+    const dirty = present ? ((await this.dirtyFiles(w.path))?.length ?? 0) : 0;
     let ahead: number | null = null;
     let behind: number | null = null;
     let merged = false;
@@ -368,10 +422,10 @@ export class WorktreeService {
     return false;
   }
 
-  /** Changed and untracked files, as `git status --porcelain` names them. */
-  private async dirtyFiles(path: string): Promise<string[]> {
-    const r: GitResult = await git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]);
-    if (r.code !== 0) return [];
+  /** Changed and untracked files, as `git status --porcelain` names them; undefined when git could not tell. A submodule counts whatever the repository's settings ignore in it. */
+  private async dirtyFiles(path: string): Promise<string[] | undefined> {
+    const r: GitResult = await git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"]);
+    if (r.code !== 0) return undefined;
     const out: string[] = [];
     const parts = r.out.split("\0");
     for (let i = 0; i < parts.length; i++) {
@@ -384,10 +438,28 @@ export class WorktreeService {
     return out;
   }
 
+  /** Why `git worktree add` failed. Its exit code is the post-checkout hook's once the tree is there, and then git itself has nothing to complain of. */
+  private async addError(repo: string, path: string, r: GitResult): Promise<string> {
+    const hook = !r.timedOut && !/^(fatal|error): /m.test(r.err) && (await this.listed(repo, path));
+    if (!hook) return `git worktree add failed: ${gitError(r)}`;
+    // A hook says what went wrong last, after what it did.
+    const said = r.err.split("\n").map((l) => l.trim()).filter((l) => l && !/^Preparing worktree/.test(l)).pop();
+    return `git worktree add failed: the repository's post-checkout hook ended with ${r.code}${said ? `: ${said.slice(0, 300)}` : ""}`;
+  }
+
+  /**
+   * Drop the registration of the worktree at `path`, with its directory if there is one; nothing when
+   * git has none. Not `git worktree prune`: that forgets every worktree of the repository whose
+   * directory cannot be seen now, also one on a disk that is away, with its index and HEAD.
+   */
+  private async forget(repo: string, path: string): Promise<void> {
+    await git(repo, ["worktree", "remove", "--force", "--end-of-options", path], CHECKOUT_TIMEOUT_MS);
+  }
+
   /** Undo a half-made worktree: the directory and the branch this call made. */
   private async rollback(repo: string, path: string, branch: string): Promise<void> {
-    if (await exists(path)) await git(repo, ["worktree", "remove", "--force", "--end-of-options", path]);
-    await git(repo, ["worktree", "prune"]);
+    // Twice: git keeps a worktree it was still making locked, when it was killed at the time limit.
+    await git(repo, ["worktree", "remove", "--force", "--force", "--end-of-options", path], CHECKOUT_TIMEOUT_MS);
     await git(repo, ["branch", "-D", "--", branch]);
   }
 
@@ -405,6 +477,9 @@ export class WorktreeService {
 
 /** The pull request is merged with everything on the branch: no commit came after (OrdersWorktrees.tsx offers Remove by the same rule). */
 const prTookAll = ({ pr, status }: WorktreeView): boolean => pr?.state === "merged" && !!pr.held && (!status?.head || status.head === pr.held);
+
+/** The first of the commits a refusal is about, each `<short sha> <subject>`. */
+const namedCommits = (lost: string[]): string => lost.slice(0, COMMITS_SHOWN).map((l) => l.trim().slice(0, 80)).join("; ") + (lost.length > COMMITS_SHOWN ? "; …" : "");
 
 /** The name when none is given: the topic's, else the delegation's, else the time. */
 function defaultName(b: WorktreeBinding, now: number): string {

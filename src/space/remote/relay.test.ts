@@ -27,15 +27,15 @@ async function relay(over: Partial<RelayOptions> = {}): Promise<Relay> {
 }
 
 /** A Space whose entry says back what it hears. */
-async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, mute = false) {
+async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, mute = false, way: { port?: number; proxy?: URL } = {}) {
   const path = join(await mkdtemp(join(tmpdir(), "e-")), "s");
   const entry = createSocketServer({ allowHalfOpen: !mute }, (c) => { c.on("error", () => c.destroy()); if (mute) c.resume(); else c.pipe(c); });
   await new Promise<void>((done, fail) => entry.once("error", (e) => fail(new Error(`no socket file at ${path}: ${e.message}`))).listen(path, done));
   const states: LinkState[] = [];
   const publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
-  const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key, publicDer, entry: () => path, onState: (s) => states.push(s), dial: { host: "127.0.0.1", port: r.port(), ca: tls.cert }, retryMs: 20 });
+  const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key, publicDer, entry: () => path, onState: (s) => states.push(s), dial: { host: "127.0.0.1", port: way.port ?? r.port(), ca: tls.cert }, proxy: way.proxy, retryMs: 20 });
   link.start(); ends.push(() => { link.stop(); entry.close(); });
-  await until(() => states.at(-1)?.state !== "connecting");
+  await until(() => (states.at(-1)?.state ?? "connecting") !== "connecting");
   return { link, states, label: spaceLabel(publicDer), key };
 }
 // The Windows runner stalls for seconds now and then (.github/workflows/core.yml).
@@ -82,6 +82,53 @@ test("a visitor's bytes reach the named Space and come back unchanged, and nobod
   expect((await visit(r.port(), [await hello(`${"a".repeat(20)}.${ZONE}`)], 1)).length).toBe(0);
   expect((await visit(r.port(), [await hello("elsewhere.test")], 1)).length).toBe(0);
   expect((await visit(r.port(), [Buffer.from("GET / HTTP/1.1\r\nHost: x\r\n\r\n")], 1)).length).toBe(0);
+});
+
+/** A proxy that leads to `to` whatever it is asked for, or says no; `asked` is what it heard. A port nothing listens on stands for a relay a network does not let through. */
+async function httpProxy(to?: number): Promise<{ url: URL; asked: string[]; closed: number }> {
+  const asked: string[] = [];
+  const proxy = createSocketServer({ allowHalfOpen: true }, (c) => {
+    c.on("error", () => c.destroy());
+    c.once("data", (d) => {
+      asked.push(d.toString());
+      if (to === undefined) return void c.end("HTTP/1.1 403 Forbidden\r\n\r\nno");
+      const up = connectSocket({ host: "127.0.0.1", port: to, allowHalfOpen: true }, () => { c.write("HTTP/1.1 200 Connection established\r\n\r\n"); c.pipe(up); up.pipe(c); });
+      up.on("error", () => c.destroy()); c.on("close", () => up.destroy());
+    });
+  });
+  const listen = (s: ReturnType<typeof createSocketServer>) => new Promise<number>((done) => s.listen(0, "127.0.0.1", () => done((s.address() as { port: number }).port)));
+  const port = await listen(proxy), none = createSocketServer(), closed = await listen(none);
+  await new Promise((done) => none.close(done));
+  ends.push(() => proxy.close());
+  return { url: new URL(`http://me:p%40ss@127.0.0.1:${port}`), asked, closed };
+}
+
+test("where only a proxy leads out, the Space and its visitors go through it", async () => {
+  const r = await relay(), p = await httpProxy(r.port()), a = await space(r, undefined, false, { port: p.closed, proxy: p.url });
+  expect(a.states.at(-1)).toMatchObject({ state: "connected" });
+  expect(p.asked).toEqual([`CONNECT 127.0.0.1:${p.closed} HTTP/1.1\r\nHost: 127.0.0.1:${p.closed}\r\nProxy-Authorization: Basic ${btoa("me:p@ss")}\r\n\r\n`]);
+  const big = Buffer.from(crypto.getRandomValues(new Uint8Array(200_000))), first = await hello(`${a.label}.${ZONE}`), sent = Buffer.concat([first, big]);
+  expect((await visit(r.port(), [first, big], sent.length)).equals(sent)).toBe(true);
+  expect(p.asked).toHaveLength(2);
+  await until(() => a.link.open() === 0);
+  a.link.stop();
+  await until(() => r.labels().length === 0);
+});
+
+test("a relay that is reached without the proxy never sees it, and a proxy that says no is not the end", async () => {
+  const r = await relay(), p = await httpProxy();
+  await space(r, undefined, false, { proxy: p.url });
+  expect(p.asked).toEqual([]);
+  const tries: string[] = [];
+  const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key: generateKeyPairSync("ed25519").privateKey, publicDer: new Uint8Array(), entry: () => undefined, onState: (s) => tries.push(s.state), dial: { host: "127.0.0.1", port: p.closed }, proxy: p.url, retryMs: 1 });
+  link.start(); ends.push(() => link.stop());
+  // Refused both ways, it goes on trying them in turns.
+  await until(() => p.asked.length >= 2);
+  expect(new Set(tries)).toEqual(new Set(["connecting"]));
+  link.stop();
+  const asked = p.asked.length;
+  await Bun.sleep(80);
+  expect(p.asked.length).toBe(asked);
 });
 
 test("cutting ends the open connections; new ones still come through", async () => {

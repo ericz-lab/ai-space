@@ -52,7 +52,7 @@ const QUOTA = /usage.?limit|limit (?:has been |was )?reached|hit your (?:[\w-]+ 
  * "Allocated quota exceeded" is its tokens per minute, back within one; its free quota and a plan's hours,
  * weeks and months say so before the same words.
  */
-const MINUTE = /per.?(?:second|minute|sec|min)\b|\b[rt]p[ms]\b|(?:token|call|request) rate limit|rate limit reached|concurren|(?<!\b(?:free|hour|week|month) )allocated quota exceeded|并发|每分钟|每秒/i;
+const MINUTE = /per.?(?:second|minute|sec|min)\b|\b[rt]p[ms]\b|(?:token|call|request) rate limit|rate limit reached|concurren|(?:^ *|[^\w ] ?|\b(?!(?:free|hour|week|month) )\w+ )allocated quota exceeded|并发|每分钟|每秒/i;
 /** A window longer than a minute, or a plan's own limit: what MINUTE is not. */
 const LONG = /usage.?limit|hit your|limit.{0,24}resets|per.?(?:hour|day|week|month)|\bhours?\b|-hour\b|hourly|daily|weekly|monthly|\b[rt]pd\b|小时|每天|每日|每周|每月/i;
 const RATE = /rate.?limit|too many requests|\b429\b|overloaded|at capacity|\b529\b|频率|太频繁|请求过多/i;
@@ -100,7 +100,7 @@ function kindOf(text: string): FailureKind {
  * past or further off than `REST_MS.longest`. Read, in order: Claude Code's `limit reached|<unix>`,
  * `resets_at` / `resets_in_seconds` (Codex's and ChatGPT's), a Retry-After the API adapter appended
  * (`retry after 30s`), `try again in 2h 5m` / `resets in …`, an ISO time with its offset, and a
- * wall-clock time (`resets 3pm (America/Los_Angeles)`, `try again at Oct 29th, 2026 3:05 PM`) in the
+ * wall-clock time (`resets 3pm (America/Los_Angeles)`, with a day before it `resets Jan 2, 9am` or `resets Monday 9am`, `try again at Oct 29th, 2026 3:05 PM`) in the
  * zone it names, else this machine's.
  */
 export function resetsAt(text: string, now = Date.now(), zone?: string): number | undefined {
@@ -130,6 +130,22 @@ export function resetsAt(text: string, now = Date.now(), zone?: string): number 
     }
     return ok(nextWallTime(hour, minute, zone ?? localZone(), now));
   }
+  const dated = /resets?\s+(?:on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(sun|mon|tue|wed|thu|fri|sat)[a-z]*)(?:,|\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?/i.exec(text);
+  if (dated) {
+    const [, month, day, year, weekday, hour, minute, ampm, named] = dated;
+    const tz = named ?? zone ?? localZone();
+    const today = new Date(now + zoneOffset(now, tz));
+    const at = (y: number, m: number, d: number) => wallTime(y, m, d, to24(Number(hour), ampm!), Number(minute ?? 0), tz);
+    if (weekday) {
+      const ahead = (DAYS.indexOf(weekday.toLowerCase()) - today.getUTCDay() + 7) % 7;
+      const next = (d: number) => at(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + d);
+      return ok(next(ahead) > now ? next(ahead) : next(ahead + 7));
+    }
+    const on = (y: number) => at(y, MONTHS.indexOf(month!.toLowerCase()), Number(day));
+    if (year) return ok(on(Number(year)));
+    // No year: this one's, or the next one's for a January named in December.
+    return ok(on(today.getUTCFullYear()) > now ? on(today.getUTCFullYear()) : on(today.getUTCFullYear() + 1));
+  }
   const claude = /resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\b(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?/i.exec(text);
   if (claude) return ok(nextWallTime(to24(Number(claude[1]), claude[3]!), Number(claude[2] ?? 0), claude[4] ?? zone ?? localZone(), now));
   return undefined;
@@ -153,6 +169,8 @@ export function restFor(failure: Failure, now: number, streak = 1): { until: num
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 const to24 = (h: number, ampm: string) => (h % 12) + (/pm/i.test(ampm) ? 12 : 0);
 

@@ -10,6 +10,7 @@ const enc = new TextEncoder();
 class Socket {
   static all: Socket[] = [];
   binaryType = "";
+  bufferedAmount = 0;
   sent: (string | Uint8Array)[] = [];
   closed = false;
   onmessage: ((e: { data: unknown }) => void) | null = null;
@@ -179,6 +180,28 @@ test("a connection that says nothing is dead; one that answers is not", async ()
   await until(() => Socket.all.length === 2);
   expect(Socket.all[0]!.closed).toBe(true);
   expect(p.states.at(-1)).toBe("lost");
+});
+
+test("a long paste goes out in parts, in order; one the terminal cannot take is refused whole", async () => {
+  const p = await opened();
+  const paste = new Uint8Array(1_100_000).map((_, i) => i % 251);
+  const before = p.ws().sent.length;
+  expect(p.link.send(paste)).toBe(true);
+  const parts = p.ws().sent.slice(before) as Uint8Array[];
+  expect(Math.max(...parts.map((x) => x.length))).toBeLessThanOrEqual(64 * 1024);
+  expect(Buffer.concat(parts).equals(Buffer.from(paste))).toBe(true);
+  expect(p.link.send(new Uint8Array(8 * 1024 * 1024 + 1))).toBe(false);
+  expect(p.ws().sent.length).toBe(before + parts.length);
+});
+
+test("a paste that is still going out over a slow line is not a dead connection; one that stands still is", async () => {
+  const p = await opened([AGAIN("t2")], { pingMs: 10, pongMs: 20 });
+  p.ws().bufferedAmount = 1000;
+  const goesOut = setInterval(() => (p.ws().bufferedAmount -= 10), 2);
+  await Bun.sleep(150);
+  expect(p.states).toEqual(["connecting", "open"]);
+  clearInterval(goesOut);
+  await until(() => p.states.at(-1) === "lost");
 });
 
 test("the network is back: at once, not at the next try", async () => {
