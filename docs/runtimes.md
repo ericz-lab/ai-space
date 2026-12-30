@@ -466,7 +466,7 @@ Read from what it announces, never from its name:
 | go on with a conversation | `sessionCapabilities.resume`, else `loadSession` | the turn says that a new conversation is needed; within one process it goes on as usual |
 | history | `loadSession`: the agent plays the conversation back, no model is asked | the panel shows none for it |
 | pictures | `promptCapabilities.image` | the turn is refused with that reason |
-| effort | a config option of the category `thought_level` | not offered |
+| effort | a config option of the category `thought_level`; a turn without one goes back to the effort the agent began with. One it refuses is told in a notice and the turn goes on with the effort it has; Antigravity's own adapter does the same | not offered |
 | plan | `modes.plan`, and the agent offers that mode | not offered; the turn is refused |
 | model | a config option of the category `model`, or the older `models` | `models:` is refused with that reason; without it the agent's own model |
 | ai-space's instructions | `sessionCapabilities.systemPrompt` | sent before the conversation's first message, and left out when it is read back |

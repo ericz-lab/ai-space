@@ -194,6 +194,9 @@ export class AcpLive implements LiveProcess {
   private models: ReturnType<typeof older>;
   /** The model the session began on: what a turn without one goes back to. */
   private ownModel = "";
+  /** The effort it began with, and whether ai-space has set another since. */
+  private ownEffort: string | undefined;
+  private effortChanged = false;
   /** ai-space's instructions still have to go before a message. */
   private untold = "";
   private commands: RuntimeCommand[] | null = null;
@@ -273,7 +276,10 @@ export class AcpLive implements LiveProcess {
     if (turn.images?.length && !(isFields(caps.promptCapabilities) && caps.promptCapabilities.image === true)) throw new Error(`${this.agent.label} does not take pictures`);
     await this.setModel(sid, turn.model);
     if (over()) return;
-    if (turn.effort) await this.setEffort(t, sid, turn.effort);
+    // Back to the default: what the agent began with, when ai-space had changed it.
+    const effort = turn.effort || (this.effortChanged ? this.ownEffort : undefined);
+    if (effort) await this.setEffort(t, sid, effort);
+    if (!turn.effort && this.option("thought_level")?.current === this.ownEffort) this.effortChanged = false;
     if (over()) return;
     // Last, so nothing set before it can change what the turn may do.
     if (t.plan.mode) await this.setMode(sid, t.plan.mode);
@@ -346,6 +352,7 @@ export class AcpLive implements LiveProcess {
     this.modes = older(session.modes, "currentModeId", "availableModes", "id") ?? this.modes;
     this.models = older(session.models, "currentModelId", "availableModels", "modelId");
     this.ownModel = this.modelNow();
+    this.ownEffort = this.option("thought_level")?.current;
     this.tellAbout();
     return { sid, caps, session };
   }
@@ -403,7 +410,15 @@ export class AcpLive implements LiveProcess {
   private async setEffort(t: Turn, sid: string, effort: string): Promise<void> {
     const option = this.option("thought_level");
     if (option?.current === effort) return;
-    if (option?.values.some((v) => v.value === effort)) return this.setOption(sid, option, effort, "effort");
+    if (option?.values.some((v) => v.value === effort)) {
+      try {
+        await this.setOption(sid, option, effort, "effort");
+        this.effortChanged = true;
+      } catch (e) {
+        this.noteOnce(t, `${this.agent.label} did not take the effort ${effort}${e instanceof AcpError ? ` (${e.message})` : ""}; it goes on with ${this.option("thought_level")?.current || "its own"}.`);
+      }
+      return;
+    }
     this.noteOnce(t, option?.values.length ? `${this.agent.label} has no effort ${effort} for this model (it offers: ${listed(option.values.map((v) => v.value))}); it goes on with its own.` : `${this.agent.label} does not let ai-space choose the effort.`);
   }
 

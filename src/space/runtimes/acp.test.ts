@@ -270,7 +270,20 @@ describe("what the agent offers", () => {
     else {
       expect(echoed(e).thought_level).toBe("high");
       expect(notes((await start(r, turn("say x", { effort: "max", sessionId }))).events)[0]).toContain("no effort max for this model (it offers: low, high)");
+      // Without one: back on the effort it began with, in the same process.
+      const back = await start(r, turn("echo", { sessionId }));
+      expect(echoed(back)).toMatchObject({ thought_level: "low", pid: echoed(e).pid });
+      expect(notes(back.events)).toEqual([]);
     }
+  });
+
+  test("an effort it does not take is told, once, and the turn runs on the one it has", async () => {
+    const r = make({ stubborn: "thought_level", efforts: ["low", "high"] });
+    const first = await start(r, turn("echo", { effort: "high" }));
+    expect(first.error).toBeNull();
+    expect(echoed(first).thought_level).toBe("low");
+    expect(notes(first.events)).toEqual(["Fake Agent did not take the effort high; it goes on with low."]);
+    expect(notes((await start(r, turn("say x", { effort: "high", sessionId: first.sid! }))).events)).toEqual([]);
   });
 
   test("the features follow what it announced", async () => {
