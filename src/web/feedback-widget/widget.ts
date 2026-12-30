@@ -437,6 +437,7 @@ function mount(cfg: Config, errors: string[]): void {
 
   // ---- send
   const submit = async () => {
+    if (sending) return;
     const text = textarea.value.trim();
     if (!text) { message = { text: t("empty") }; render(); textarea.focus(); return; }
     sending = true;
