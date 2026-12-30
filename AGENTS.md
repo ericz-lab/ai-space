@@ -76,6 +76,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/logs/` - an app's log; docs/cli.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
 - `src/space/mesh/` - the Tailscale network; docs/mesh.md
+- `src/space/messengers/` - Feishu chat; docs/messengers.md
 - `src/space/model/` - model calls and the usage ledger; docs/model.md
 - `src/space/notify/` - chat notifications; docs/notify.md
 - `src/space/ops/` - the Space's self-watch; docs/ops.md

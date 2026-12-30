@@ -19,7 +19,7 @@ Binding, by the owner:
 - **With a code.** The page or `space messenger bind NAME` shows a code, good once and for 10 minutes. The person sends it to the bot, and the sender's `open_id` is bound under that name. A wrong code is ignored like any stranger's message; after 20 wrong tries by anyone every open code ends.
 - **By id**, when it is known: `space messenger bind NAME --id ou_…`.
 
-A person has a name, the agent they talk to (the Assistant, unless changed; never the Developer), and a switch for approvals, off at first. Removing a person ends it at once: their waiting messages are dropped and a turn of theirs that runs is stopped.
+A person has a name, the agent they talk to (the Assistant, unless changed; never one that takes no work from others, such as the Developer or the Director), and a switch for approvals, off at first. Removing a person ends it at once: their waiting messages are dropped and a turn of theirs that runs is stopped.
 
 ## One chat, one conversation
 
@@ -37,7 +37,8 @@ A bound person is not the owner:
 
 - A turn runs at the level set for that agent ([permissions.md](permissions.md)), read at every turn, but **never above "ask first"**: with `edit` or `full` set, a turn from a chat still asks. `plan` stays `plan`.
 - The message is given to the agent under a line that says who it is from and that this is not the owner, with the characters that do not show removed and lines that imitate that line escaped, as issue intake does ([orders.md](orders.md#issues)).
-- A bound person can still have the agent read and tell what the agent can read. Bind only people who may know that.
+- The turn has no run token: the `space` commands a turn may otherwise use unasked are asked about like any other, and it starts no conversations of other agents.
+- A bound person can still have the agent read and tell what the agent can read, which is this machine's files as far as "ask first" lets them be read unasked. Bind only people who may know that. The app's own secret is taken out of answers; nothing else is.
 
 When the agent asks for something:
 
@@ -86,6 +87,7 @@ src/space/messengers/
 ├── store.ts           people and messages
 ├── service.ts         who is heard, turns, answers, approvals: nothing of a platform
 ├── text.ts            the line above a message, commands, splitting an answer
+├── settings.ts        the app's id and secret in the workspace's .env
 ├── api.ts             /api/messengers
 ├── feishu.ts          Feishu behind the interface: events in, messages out
 ├── feishu-frame.ts    the frames of the long connection

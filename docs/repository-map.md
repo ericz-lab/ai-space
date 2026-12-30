@@ -569,6 +569,19 @@ The private network (docs/mesh.md):
 
 `space mesh status` is `src/cli/mesh.ts`; Settings › Status shows the nodes.
 
+### src/space/messengers/
+
+Talking to an agent from a chat app, Feishu first (docs/messengers.md), with `messengers.test.ts` (who is heard, levels, approvals, restarts, over the real chat route), `feishu.test.ts` and `text.test.ts`:
+
+- `types.ts` (the `Messenger` interface a platform implements, and the shapes the API answers)
+- `store.ts` (people, their messages while they are worked on, what was ignored, in `space.db`)
+- `service.ts` (`MessengerService`: who is heard, binding, turns, answers, approvals; nothing of a platform)
+- `text.ts` (the line above a message, the commands and codes, splitting an answer, what ai-space says itself)
+- `settings.ts` (Feishu's app id and secret in the workspace's `.env`)
+- `api.ts` (`/api/messengers`, for the manager)
+- `feishu.ts` (events read as messages, Markdown sent), `feishu-socket.ts` (the long connection), `feishu-frame.ts` (its frames)
+- `testing-feishu.ts` (a stand-in Feishu for the tests)
+
 ### src/space/model/
 
 Model calls for apps and agent tasks:
