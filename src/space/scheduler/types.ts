@@ -112,6 +112,8 @@ export type TaskState = {
   lastDurationMs?: number;
   /** Consecutive failures, drives backoff; reset to 0 on success. */
   consecutiveErrors: number;
+  /** How often in a row the run of this slot (`nextRunAt`) was cut off with the process; absent once a run ended by itself, or the slot was given up. */
+  interrupted?: { slot: number; times: number };
   /**
    * Events waiting for a run: delivered together once `dueAt` has passed and the task is free.
    * `attempt` counts the failed runs these events already went through (redelivery); absent = first delivery.

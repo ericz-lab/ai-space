@@ -235,7 +235,7 @@ is therefore a drain, not a stop:
 3. Whatever is still going then is aborted: the run lands in the history as an `interrupted: …`
    failure (not a timeout, and without counting toward the error backoff) and the model call in
    the ledger as interrupted. The task keeps the slot the run was serving, so, as after a crash,
-   it is due again and runs at the next start. Nothing disappears silently.
+   it is due again and runs at the next start (up to the third time in a row, below). Nothing disappears silently.
 
 Two unit settings have to agree with this, and `deploy/ai-space.service` sets both:
 
@@ -255,6 +255,13 @@ the stale `runningAt` marker becomes a run with `interrupted: …` as its error,
 shows it and a task with `notify: { when: [error] }` reports it. It does not count towards the
 error backoff — the run did not fail, it was cut off — and the task stays due, so it runs again. The events it carried go back into `pending` and ride on that run.
 
+A run that is cut off every time may be what takes the process down (it eats the memory, or it restarts
+the service), and would start again with each start. So a slot's run cut off three times in a row, by a
+crash or at the drain's end, counts as a streak of three failures (`consecutiveErrors`): the task waits
+for its next slot, no earlier than the backoff, and the alarm of three failures in a row goes out
+([notify.md](notify.md), [ops.md](ops.md)). `state.interrupted` keeps the count for the slot; a run that
+ends by itself clears it. A run by hand or by an event serves no slot and is not counted.
+
 ## Migrating an app
 
 1. Add a `space.yaml` next to the app code. For each crontab entry, the `command` is usually the same line the crontab ran; for each in-process poller, expose one trigger endpoint and use an `http` target with the poller's interval.
@@ -267,7 +274,7 @@ What stays in the app: polling loops faster than a few minutes, loops that depen
 
 | Situation | Behaviour |
 | --- | --- |
-| Process restarts mid-run | The run gets the drain's grace to finish; past it, it is aborted and recorded as interrupted. A run killed outright is recorded as interrupted on the next start, and the task is due again and runs once. An app that is still busy with the previous round answers `skipped`. |
+| Process restarts mid-run | The run gets the drain's grace to finish; past it, it is aborted and recorded as interrupted. A run killed outright is recorded as interrupted on the next start, and the task is due again and runs once. Cut off three times in a row in one slot, it counts as failed: backoff and the usual alarm. An app that is still busy with the previous round answers `skipped`. |
 | Target hangs forever | Aborted or killed at `timeoutMs`; recorded as an error; backoff applies. |
 | Target fails repeatedly | Backoff grows to one hour; the task keeps its natural schedule otherwise. |
 | Clock jumps forward | Timer fires within 60 s; every past-due task runs once. |
