@@ -131,10 +131,14 @@ export class SessionIndex {
     return this.db.query<{ n: number }, [string, string]>("SELECT 1 AS n FROM session_index_state WHERE agent = ? AND sid = ?").get(agent, sid) !== null;
   }
 
-  /** The session's messages as the index holds them, for one whose transcript the runtime no longer has; null when it holds none. */
+  /** The session's messages as the index holds them, for one whose transcript the runtime no longer has; null when it holds none.
+   *  A message it left out for having no words is there empty, so each stands where a hit's `seq` says. */
   stored(agent: string, sid: string): TranscriptMessage[] | null {
-    const rows = this.db.query<{ role: string; body: string }, [string, string]>("SELECT role, body FROM session_messages WHERE agent = ? AND sid = ? ORDER BY seq").all(agent, sid);
-    return rows.length ? rows.map((r) => (r.role === "user" ? { role: "user", text: r.body } : { role: "ai", text: r.body, tools: [] })) : null;
+    const rows = this.db.query<{ seq: number; role: string; body: string }, [string, string]>("SELECT seq, role, body FROM session_messages WHERE agent = ? AND sid = ? ORDER BY seq").all(agent, sid);
+    if (!rows.length) return null;
+    const messages = Array.from({ length: rows.at(-1)!.seq + 1 }, (): TranscriptMessage => ({ role: "ai", text: "", tools: [] }));
+    for (const r of rows) messages[r.seq] = r.role === "user" ? { role: "user", text: r.body } : { role: "ai", text: r.body, tools: [] };
+    return messages;
   }
 
   /** The runtime gave a session a new id: its text follows, until the session is indexed again under it. */
