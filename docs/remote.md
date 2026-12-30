@@ -81,6 +81,10 @@ What helps is a short end to each try (4 to 6 seconds without a byte) and the ne
 - short tries for the page load and for what the page reads. `WebView` has no way to close its pooled connections either, so the dead ones have to be used up as `Web/OldConnections.swift` does, or the client has to hand the page its answers from its own HTTP client (`shouldInterceptRequest`, which cannot stream);
 - the screen that asks for a new code, on `/pair` as a page visit and on a 401 with `auth: "unpaired"`.
 
+## The desktop client
+
+`desktop/electron` ([electron-desktop.md](electron-desktop.md#a-paired-space)). The link of Copy link goes into the field of a Space's address. The client pairs natively through `/pair/claim` and `/pair/wait` and keeps the credential in that Space's own Electron session, which its pages, its own requests and its app tabs share. It ends dead connections itself, comes back after sleep and a change of network, and asks for a new link when it was removed on the computer. The device list names it "Mac · AI Space".
+
 ## Routes
 
 `api.ts`, for the owner. From a paired device only the first one answers, without the right to change.
