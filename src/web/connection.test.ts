@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Connection, type Trouble, calmly, connection } from "./connection.ts";
 import { Gate } from "./gate.ts";
-import { keepAsking } from "./live-stream.ts";
+import { failureOf, keepAsking } from "./live-stream.ts";
 import { followRun, readRun } from "./run-follow.ts";
 import { type Scripted, scripted } from "./testing-net.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
@@ -48,6 +48,31 @@ test("which leg is down: the machine when the Space says so or answers itself, t
   await net.online(true);
   // It answers, but not with what was asked.
   own.down(500);
+  expect(c.trouble()).toEqual({ leg: "unknown" });
+});
+
+test("a name the Space does not know is said at once, until it does", async () => {
+  const said: (Trouble | null)[] = [];
+  const stop = calmly(connection, (t) => said.push(t));
+  const got = keepAsking(OWN, async () => {
+    const r = await fetch(OWN);
+    if (!r.ok) throw await failureOf(r);
+    return r.status;
+  });
+  await net.pass(0);
+  net.last().json({ ok: false, error: 'host "space.example.test" is not one of this space\'s names (SPACE_ALLOWED_HOSTS)' }, 421);
+  await net.pass(100);
+  expect(said).toEqual([{ leg: "host" }]);
+  // Added, and the Space restarted.
+  await net.pass(1_000);
+  net.last().json({ ok: true });
+  expect(await got).toBe(200);
+  await net.pass(3_000);
+  expect(said.at(-1)).toBeNull();
+  stop();
+  // A machine behind the Space that says so is another matter.
+  const c = new Connection(new Gate());
+  c.wants(HOME).down(421);
   expect(c.trouble()).toEqual({ leg: "unknown" });
 });
 

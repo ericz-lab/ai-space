@@ -7,8 +7,8 @@ import { type Gate, gate } from "./gate.ts";
  * Space passes a request on to (`/api/peers/<name>/…`).
  */
 
-/** The leg that is down; `unknown` when what failed does not say. `signin`: none is, an access layer wants a sign-in. */
-export type Trouble = { leg: "device" | "space" | "unknown" | "signin" } | { leg: "machine"; name: string };
+/** The leg that is down; `unknown` when what failed does not say. `signin`: none is, an access layer wants a sign-in. `host`: none is, the Space does not know the name the page was opened under. */
+export type Trouble = { leg: "device" | "space" | "unknown" | "signin" | "host" } | { leg: "machine"; name: string };
 
 /** One thing the page wants of the Space: a stream it follows, a list it reads again and again. */
 export type Wanted = {
@@ -22,6 +22,9 @@ export type Wanted = {
 
 /** The Space says it could not reach the machine it passed the request on to. */
 const gateway = (answer: number | undefined) => answer === 502 || answer === 503 || answer === 504;
+
+/** The Space answers, but not for the name in the page's address (docs/auth.md#host-names). */
+const UNKNOWN_HOST = 421;
 
 const machineOf = (path: string): string | null => {
   const m = /^\/api\/peers\/([^/?]+)\//.exec(path);
@@ -73,6 +76,7 @@ export class Connection {
     if (this.gate.shut) return this.gate.shut === "page" ? { leg: "signin" } : null;
     const all = [...this.troubles.values()];
     if (!all.length) return null;
+    if (all.some((x) => !x.machine && x.answer === UNKNOWN_HOST)) return { leg: "host" };
     // Only once something fails: a Space on this very device answers without a network.
     if (typeof navigator !== "undefined" && navigator.onLine === false && all.some((x) => x.answer === undefined)) return { leg: "device" };
     if (all.some((x) => !x.machine && x.answer === undefined)) return { leg: "space" };
@@ -115,7 +119,7 @@ const WELL_AFTER_MS = 1_000;
  * Say trouble calmly: `say` hears it once it lasted, and null once it is over. A moment in which all
  * is well does not start the count again, so a connection that comes and goes is told. While the page
  * is hidden nobody waits, and a phone fails what it had suspended: the count begins as the page is shown.
- * A sign-in that is wanted does not pass by itself, so it is said at once.
+ * What does not pass by itself, a sign-in that is wanted or a name the Space does not know, is said at once.
  */
 export function calmly(from: Pick<Connection, "watch">, say: (t: Trouble | null) => void): () => void {
   let now: Trouble | null = null;
@@ -158,8 +162,9 @@ export function calmly(from: Pick<Connection, "watch">, say: (t: Trouble | null)
     }
     clearTimeout(toEnd);
     toEnd = undefined;
-    if (t.leg === "signin") clearTimeout(toSay), (toSay = undefined);
-    if (saidAt !== null || owed || t.leg === "signin") tell();
+    const stays = t.leg === "signin" || t.leg === "host";
+    if (stays) clearTimeout(toSay), (toSay = undefined);
+    if (saidAt !== null || owed || stays) tell();
     else if (toSay === undefined) wait();
   });
   const shown = () => toSay !== undefined && !document.hidden && wait();

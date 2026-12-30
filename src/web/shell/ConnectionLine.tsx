@@ -20,7 +20,7 @@ export default function ConnectionLine({ away }: { away: string | null }) {
     machine.down(502);
     return machine.leave;
   }, [away]);
-  const words = trouble && (trouble.leg === "machine" ? t("shell.net.machine", { name: trouble.name }) : t(`shell.net.${trouble.leg}`));
+  const words = trouble && (trouble.leg === "machine" ? t("shell.net.machine", { name: trouble.name }) : t(`shell.net.${trouble.leg}`, { host: location.hostname }));
   // Always there, so that a screen reader hears what appears in it.
   return <div className="sh-net" role="status">{words && <span><i aria-hidden="true" />{words}{trouble.leg === "signin" && <SignInAgain />}</span>}</div>;
 }
