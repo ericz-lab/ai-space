@@ -1297,7 +1297,7 @@ Settings › Voice says which one is in use and why ("How the key is seen"):
 | Windows | the hook. Right Ctrl and Right Alt as separate keys. | Right Ctrl (or Right Alt) | Right Alt (or Right Ctrl) |
 | Linux (X11) | the hook (XRecord). Right Ctrl, Right Alt, Right Super, Menu, Pause, Scroll Lock. | any of these, Right Ctrl by default | any other, Right Alt by default |
 | Linux (Wayland) | xdg-desktop-portal's **GlobalShortcuts** (KDE Plasma 6, GNOME 48+, Hyprland): the person picks the key in the system's dialog | suggested Ctrl+Alt+D | suggested Ctrl+Alt+Space |
-| Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space-desktop --dictate` | `ai-space-desktop --note` |
+| Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space --dictate` | `ai-space --note` |
 
 - **macOS.** Settings says fn cannot be used. A held key's release is also watched outside the
   hook: while a hold runs, a small `osascript -l JavaScript` loop reads
@@ -1345,7 +1345,7 @@ The second key sends the words to an app of the Space instead of pasting them.
   per Space. With none picked a note goes to **Orders** (`space/order`) when the Space has it, else
   to the first target. A note goes to `POST /api/capture/text?to=`, or with a screenshot to
   `POST /api/capture/image?to=`.
-- **`--note`** (`ai-space-desktop --note`, also to the running client) starts a note's recording,
+- **`--note`** (`ai-space --note`, also to the running client) starts a note's recording,
   and run again sends it. It is the Wayland fallback, and works for a desktop shortcut on any
   system.
 - **The screenshot.** It is of the display under the pointer (desktopCapturer). It is a JPEG
@@ -1782,11 +1782,9 @@ Space from before the shell.
   is neither read nor written.
 - **WebSockets** reach the Space through the main process (above). The socket is Node's, not
   Chromium's: a system proxy is not used for it.
-- **The panel's opt-in "open apps of this computer directly"** has no effect in the client. The
-  panel probes a direct site only from an https page (`probeAllowed` in `src/web/direct.ts`), and its
-  page here is on the `aispace-ui` scheme. The apps of a hub's panel therefore open on their public
-  address, as in a browser that did not opt in. A Space on this computer is not affected: it gives
-  loopback addresses itself.
+- **The panel's opt-in "open apps of this computer directly"** plays no part in the client: the client
+  itself checks whether a Space's direct name is this computer, and the apps then open there
+  ([Apps of this computer](#apps-of-this-computer)).
 - **Open at login on macOS** registers the app without `--hidden` (macOS 13+ login items take no
   arguments), so the window shows when it starts at login.
 
