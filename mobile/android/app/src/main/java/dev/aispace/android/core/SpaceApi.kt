@@ -281,12 +281,25 @@ class SpaceApi(
     /**
      * A write's bare answer, for a route whose 401 is its own and not the access layer's (the
      * terminal's passphrase). A redirect is returned as its 3xx status; one that ended off the
-     * Space is still a sign-in.
+     * Space is still a sign-in. With [within], the whole answer is due in so many milliseconds and the call has
+     * a connection to itself: one that was kept may have died, and says nothing about it.
      */
-    suspend fun answer(method: String, path: String, json: JSONObject, headers: Map<String, String> = emptyMap(), slow: Boolean = false): Answer {
+    suspend fun answer(
+        method: String,
+        path: String,
+        json: JSONObject,
+        headers: Map<String, String> = emptyMap(),
+        slow: Boolean = false,
+        within: Long? = null,
+    ): Answer {
         val built = request(method, path, json).newBuilder()
         for ((name, value) in headers) built.header(name, value)
-        val r = fetch(if (slow) slowClient else client, built.build())
+        val on = when {
+            within != null -> client.newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).callTimeout(within, TimeUnit.MILLISECONDS).build()
+            slow -> slowClient
+            else -> client
+        }
+        val r = fetch(on, built.build())
         if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
         return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
     }

@@ -73,7 +73,29 @@ class TerminalModelsTests {
         assertEquals(TerminalTicket.Refused("no ticket"), read(200, """{"ok":true}"""))
     }
 
+    @Test fun aSpaceThatKeepsTheShellGivesItsKey() {
+        val t = TerminalTicket.read(200, """{"ok":true,"id":"s","ticket":"abc","expiresIn":30,"resume":"the-key","keepMs":1800000}""") as TerminalTicket.Ticket
+        assertEquals("s" to "the-key", t.kept!!.id to t.kept!!.key)
+        // Whoever has the key has the shell: it is in no text a log could get.
+        assertTrue("the-key" !in t.toString())
+    }
+
+    @Test fun theAnswerToTakingASessionUpAgain() {
+        fun read(status: Int, body: String) = TerminalResume.read(status, body)
+        assertEquals(TerminalResume.Ticket("abc"), read(200, """{"ok":true,"id":"s","ticket":"abc"}"""))
+        assertEquals(TerminalResume.Passphrase("passphrase required"), read(401, """{"ok":false,"error":"passphrase required"}"""))
+        assertEquals(TerminalResume.SignIn, read(401, """{"ok":false,"error":"sign in"}"""))
+        assertEquals(TerminalResume.SignIn, read(403, "<html>"))
+        assertEquals(TerminalResume.Gone, read(403, """{"ok":false,"error":"not yours"}"""))
+        assertEquals(TerminalResume.Gone, read(404, """{"ok":false,"error":"no such session"}"""))
+        // A hub that does not reach its peer, a tunnel that is down: the shell may well run on.
+        for (status in listOf(408, 429, 500, 502, 504, 530)) assertEquals(TerminalResume.Later, read(status, """{"ok":false,"error":"peer unreachable"}"""))
+        assertEquals("/api/peers/my%20box/terminal/sessions/s%2F1/resume", TerminalRoute.resume(TerminalMachine("b", "my box"), "s/1"))
+    }
+
     @Test fun controlMessages() {
+        assertEquals(TerminalControl.Sync(12, null), TerminalControl.read("""{"type":"sync","offset":12}"""))
+        assertEquals(TerminalControl.Sync(5_000_000_000, "x"), TerminalControl.read("""{"type":"sync","offset":5000000000,"screen":"x"}"""))
         assertEquals(TerminalControl.Ready, TerminalControl.read("""{"type":"ready","id":"s","backend":"python","shell":"/bin/zsh","idleMs":1800000}"""))
         assertEquals(TerminalControl.Exit(0, null), TerminalControl.read("""{"type":"exit","code":0}"""))
         assertEquals(TerminalControl.Exit(null, "no such shell"), TerminalControl.read("""{"type":"exit","code":null,"detail":"no such shell"}"""))

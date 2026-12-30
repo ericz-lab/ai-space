@@ -16,7 +16,8 @@ terminal emulator and view of [Termux](https://github.com/termux/termux-app), ve
   `TerminalSession` (a local process forked through JNI), `JNI` and `ByteQueue` left out, with
   `RemoteTerminalSession` in their place; the view and its client take that session; the
   selection handles are drawn in code (`SelectionHandleDrawable`) and the selection toolbar uses
-  the system's Copy and Paste strings, so the library's resources are not needed.
+  the system's Copy and Paste strings, so the library's resources are not needed; a reset (`ESC c`)
+  goes back from the alternate screen to the normal one, as in xterm.
 
 ## Ours
 

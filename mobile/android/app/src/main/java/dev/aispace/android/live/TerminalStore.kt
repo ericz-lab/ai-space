@@ -17,7 +17,7 @@ import java.util.UUID
  * The Space's terminal on this phone: where a shell can open, the sessions open here with
  * their tabs, and the passphrases typed for them. Kept while the app runs (by the app model, in
  * its scope), so leaving the page keeps the sessions and their scrollback; nothing of it is
- * written down.
+ * written down, the keys that take a shell up again least of all.
  */
 class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
     /** A machine waiting for its passphrase, with what the Space said about the last one. */
@@ -26,6 +26,8 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val message: String? = null,
         /** The closed tab the new session takes the place of. */
         val replacing: UUID? = null,
+        /** The tab whose shell waits to be taken up again. */
+        val waiting: UUID? = null,
     ) {
         val id: String get() = machine.id
     }
@@ -52,6 +54,12 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
     val machines: List<TerminalMachine> get() = status?.machines ?: emptyList()
     val currentTab: TerminalTab? get() = tabs.firstOrNull { it.id == current }
 
+    /** Every shell looks at its connection again: the app is back, or the network changed. */
+    fun wake() = tabs.forEach { it.session.wake() }
+
+    /** The app is out of sight: no shell's connection is asked about or made again until [wake]. */
+    fun rest() = tabs.forEach { it.session.rest() }
+
     override suspend fun load() {
         status = api.get(TerminalRoute.status, TerminalStatus)
     }
@@ -67,13 +75,18 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         }
         val n = (counters[machine.id] ?: 0) + 1
         counters[machine.id] = n
-        val session = TerminalSession(api, machine, scope)
-        val tab = TerminalTab("${machine.name} #$n", session, passphrases[machine.id]) { url -> openLink(url) }
+        val session = TerminalSession(api.base, machine, SpaceTerminalTransport(api), scope)
+        val tab = TerminalTab("${machine.name} #$n", session) { url -> openLink(url) }
+        session.passphrase = { passphrases[machine.id] }
         session.onPassphrase = { message ->
             passphrases.remove(machine.id)
-            // The tab never had a shell; the next try is a new one.
-            remove(tab)
-            asking = Ask(machine, message)
+            if (session.state == TerminalSession.State.lost) {
+                asking = Ask(machine, message, waiting = tab.id)
+            } else {
+                // The tab never had a shell; the next try is a new one.
+                remove(tab)
+                asking = Ask(machine, message)
+            }
         }
         session.onClosed = { scope.launch { refresh() } }
         if (replacing != null) tabs.firstOrNull { it.id == replacing }?.session?.close()
@@ -87,13 +100,15 @@ class TerminalStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         open(machine, replacing = tab.id)
     }
 
-    fun submit(machine: TerminalMachine, replacing: UUID? = null) {
+    fun submit(ask: Ask) {
+        val machine = ask.machine
         val passphrase = passphraseDraft
         passphraseDraft = ""
         asking = null
         if (passphrase.isEmpty()) return
         passphrases[machine.id] = passphrase
-        open(machine, replacing)
+        tabs.firstOrNull { it.id == ask.waiting }?.let { return it.session.wake() }
+        open(machine, ask.replacing)
     }
 
     /** The tab's close button: an open session is asked about first, a closed one goes at once. */

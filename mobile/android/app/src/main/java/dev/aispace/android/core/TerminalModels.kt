@@ -33,7 +33,10 @@ data class TerminalRecent(
     val startedAt: Double = 0.0,
     val endedAt: Double? = null,
     val exitCode: Int? = null,
-    /** Why it ended: exit, closed (the client left), idle, killed, lost (ai-space restarted). */
+    /**
+     * Why it ended: exit, closed (the client left), dropped (its connection broke and nobody came back),
+     * idle, killed, lost (ai-space restarted).
+     */
     val reason: String? = null,
     val bytesIn: Int = 0,
     val bytesOut: Int = 0,
@@ -95,6 +98,9 @@ object TerminalRoute {
 
     fun sessions(machine: TerminalMachine): String = base(machine) + "/sessions"
 
+    fun session(machine: TerminalMachine, id: String): String = sessions(machine) + "/" + Urls.encodeComponent(id)
+    fun resume(machine: TerminalMachine, id: String): String = session(machine, id) + "/resume"
+
     /** The session's socket: the Space's own address with the scheme a socket takes, and the one-time ticket. */
     fun socket(machine: TerminalMachine, ticket: String, space: URI): URI? {
         val authority = space.rawAuthority ?: return null
@@ -105,11 +111,51 @@ object TerminalRoute {
 
     /** The text frame that tells the shell its window. */
     fun resize(cols: Int, rows: Int): String = "{\"type\":\"resize\",\"cols\":$cols,\"rows\":$rows}"
+
+    const val ping = """{"type":"ping"}"""
+
+    /** The shell goes too; without it a socket that ends is a connection lost. */
+    const val end = """{"type":"end"}"""
+    fun ack(offset: Long): String = "{\"type\":\"ack\",\"offset\":$offset}"
+}
+
+/**
+ * What takes a session up again after its connection broke (docs/terminal.md#taking-a-session-up-again). In
+ * memory only, and never in a text: whoever has the key has the shell.
+ */
+class TerminalKept(val id: String, val key: String) {
+    override fun toString(): String = "TerminalKept($id)"
+}
+
+/** What the Space answered to the request that takes a session up again. */
+sealed class TerminalResume {
+    data class Ticket(val ticket: String) : TerminalResume()
+    data class Passphrase(val message: String) : TerminalResume()
+    data object SignIn : TerminalResume()
+
+    /** The Space, or the way to it, is away. */
+    data object Later : TerminalResume()
+
+    /** The shell ended meanwhile, or is not this phone's; the Space does not say which. */
+    data object Gone : TerminalResume()
+
+    companion object {
+        fun read(status: Int, body: String): TerminalResume {
+            if (SpaceCheck.isAway(status)) return Later
+            return when (val t = TerminalTicket.read(status, body)) {
+                is TerminalTicket.Ticket -> Ticket(t.ticket)
+                is TerminalTicket.Passphrase -> Passphrase(t.message)
+                is TerminalTicket.SignIn -> SignIn
+                is TerminalTicket.Refused -> if (status in 200..299) Later else Gone
+            }
+        }
+    }
 }
 
 /** What the Space answered to the request that opens a session. */
 sealed class TerminalTicket {
-    data class Ticket(val ticket: String) : TerminalTicket()
+    /** With what takes the session up again, from a Space that keeps a shell whose connection broke. */
+    data class Ticket(val ticket: String, val kept: TerminalKept? = null) : TerminalTicket()
 
     /** The machine wants its passphrase, or the one given was wrong; the Space's own words. */
     data class Passphrase(val message: String) : TerminalTicket()
@@ -125,7 +171,10 @@ sealed class TerminalTicket {
             return when {
                 status in 200..299 -> {
                     val ticket = o?.str("ticket")
-                    if (!ticket.isNullOrEmpty()) Ticket(ticket) else Refused(message ?: "no ticket")
+                    val id = o?.str("id")
+                    val key = o?.str("resume")
+                    if (ticket.isNullOrEmpty()) Refused(message ?: "no ticket")
+                    else Ticket(ticket, if (id != null && key != null) TerminalKept(id, key) else null)
                 }
                 // The terminal's own 401 names the passphrase; any other is the access layer's.
                 status == 401 && message?.startsWith("passphrase") == true -> Passphrase(message)
@@ -141,11 +190,14 @@ sealed class TerminalTicket {
 sealed class TerminalControl {
     data object Ready : TerminalControl()
 
+    /** The offset of the next byte; with [screen], what clears the terminal for it. */
+    data class Sync(val offset: Long, val screen: String?) : TerminalControl()
+
     /** The shell ended; no code when a signal ended it. `detail` is why it could not start. */
     data class Exit(val code: Int?, val detail: String?) : TerminalControl()
     data class Error(val message: String) : TerminalControl()
 
-    /** The Space is closing the session: idle, killed or shutdown. */
+    /** The Space is closing the session: idle, killed, shutdown, dropped or replaced. */
     data class Closed(val reason: String) : TerminalControl()
 
     companion object {
@@ -153,6 +205,7 @@ sealed class TerminalControl {
             val o = Json.obj(text) ?: return null
             return when (o.str("type")) {
                 "ready" -> Ready
+                "sync" -> o.long("offset")?.let { Sync(it, o.str("screen")?.ifEmpty { null }) }
                 "exit" -> Exit(o.int("code"), o.str("detail")?.ifEmpty { null })
                 "error" -> o.str("error")?.let { Error(it) }
                 "closed" -> Closed(o.str("reason") ?: "")
@@ -171,7 +224,7 @@ object TerminalNotice {
     fun red(text: String): String = "\r\n\u001B[31m$text\u001B[0m\r\n"
 
     /** The reasons the Space names before it closes a socket; any other close reason is shown as it came. */
-    val knownReasons: Set<String> = setOf("idle", "killed", "shutdown", "exit")
+    val knownReasons: Set<String> = setOf("idle", "killed", "shutdown", "dropped", "replaced", "exit")
 }
 
 /**
