@@ -11,7 +11,7 @@ import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
 import VoiceButton, { Spinner } from "./composer/VoiceButton.tsx";
 import { type Trouble, SEND_WAIT_MS, dictate, dictationAt, useDictation } from "./composer/dictation.ts";
-import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, isEdited, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -532,7 +532,9 @@ export default function DevelopComposer({
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
-    const { behind: _, ...said } = turn;
+    // Pressed with its edit still open (a tap takes no focus from a field on iOS): the words are the edited ones.
+    const { behind: _, editing, ...queued } = turn;
+    const said = { ...queued, message: editing ?? queued.message };
     const failed = await sendNow(said);
     if (!failed) return;
     // Not taken: back where it was.
@@ -541,7 +543,7 @@ export default function DevelopComposer({
   };
   // The message before it is there: into the running turn, as it would have gone at the press. Without one the page sends the queue.
   useEffect(() => {
-    if (queue[0]?.behind && running && canSteer && !busy) void sendQueued(queue[0], 0);
+    if (queue[0]?.behind && !isEdited(queue) && running && canSteer && !busy) void sendQueued(queue[0], 0);
   }, [queue, running, canSteer, busy]);
 
   const history = promptHistory(prompts, sent);
@@ -611,7 +613,7 @@ export default function DevelopComposer({
   const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
-      {onQueueChange && <QueueList title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
+      {onQueueChange && <QueueList key={session.id} title={plain?.queueTitle} queue={queue} running={running} onChange={onQueueChange} {...(busy ? {} : { onSendNow: (turn: Turn, i: number) => (running && !canSteer ? undefined : void sendQueued(turn, i)) })} />}
       <div
         ref={tellBox}
         className={`composer orders-composer develop-composer${drag ? " drag" : ""}${running ? " running" : ""}${waits ? " waits" : ""}`}

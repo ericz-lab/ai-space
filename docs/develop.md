@@ -351,7 +351,8 @@ while the page is open, so leaving and coming back finds the answer.
 While a turn runs, Enter adds the message to it where the runtime takes that (`chatFeatures.steer`),
 Alt+Enter queues it; a runtime without steering queues on Enter. The queued messages show above the
 box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
-down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
+down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. While one is edited none of
+the queue is sent, also when the turn ends meanwhile; leaving the conversation saves the edit. The queue belongs to
 the page (`Develop.tsx`), which sends it, joined, when the turn ends, also while another session is
 open (a message whose pictures would not fit with those before it, four and 10 MB together, goes with
 the turn after that); the conversation no longer draws it a second time. A queue the Space refuses (a budget, a

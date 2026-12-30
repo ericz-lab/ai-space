@@ -116,11 +116,25 @@ export function moveItem<T>(list: T[], i: number, by: number): T[] {
 
 export const removeItem = <T>(list: T[], i: number): T[] => list.filter((_, j) => j !== i);
 
-/** Item `i` with new words; an item left with neither words nor pictures is removed. */
-export function editItem<T extends { message: string; images: unknown[] }>(list: T[], i: number, message: string): T[] {
-  if (!message.trim() && !list[i]?.images.length) return removeItem(list, i);
-  return list.map((x, j) => (j === i ? { ...x, message } : x));
+type Editable = { message: string; images: unknown[]; editing?: string };
+
+/** Item `i` being edited, `words` so far. They are on the message itself, which keeps them wherever the queue moves it. */
+export const editItem = <T extends Editable>(list: T[], i: number, words: string): T[] => list.map((x, j) => (j === i ? { ...x, editing: words } : x));
+
+/** No item edited any more: with its new words, or as it was (`keep` false); one left with neither words nor pictures is removed. */
+export function closeEdit<T extends Editable>(list: T[], keep: boolean): T[] {
+  return list.flatMap((x) => {
+    if (x.editing === undefined) return [x];
+    const { editing, ...rest } = x;
+    return keep && !editing.trim() && !x.images.length ? [] : [{ ...(rest as T), message: keep ? editing : x.message }];
+  });
 }
+
+/** Whether a message of the queue is open for an edit: none of it goes meanwhile. */
+export const isEdited = (queue: { editing?: string }[] | undefined) => !!queue?.some((x) => x.editing !== undefined);
+
+/** Whether two queues say the same in the same order. */
+export const saysSame = (a: Editable[], b: Editable[]) => a.length === b.length && a.every((x, i) => x.message === b[i]!.message && x.images === b[i]!.images);
 
 /**
  * What a message asks of the runtime instead of saying something (docs/develop.md#compact): `/compact`, and what the
@@ -154,12 +168,12 @@ function joinTurns(queue: Turn[]): Turn {
 }
 
 /**
- * The sessions whose queue goes now: every one with messages whose turn ended, the open one or not.
+ * The sessions whose queue goes now: every one with messages whose turn ended, the open one or not; one being edited waits.
  * `refused` names the run a queue's last send followed when it failed: that queue waits for the
  * person, or for the end of a later turn, instead of being tried again on every reading of the list.
  */
-export function dueQueues<S extends { id: number; state: SessionView["state"]; runId: string | null; missing: boolean; cli?: { open: boolean } | null }>(sessions: S[], queues: Record<number, unknown[]>, refused: ReadonlyMap<number, string | null>): S[] {
-  return sessions.filter((s) => !!queues[s.id]?.length && !isRunning(s) && !s.missing && !s.cli?.open && !(refused.has(s.id) && refused.get(s.id) === s.runId));
+export function dueQueues<S extends { id: number; state: SessionView["state"]; runId: string | null; missing: boolean; cli?: { open: boolean } | null }>(sessions: S[], queues: Record<number, { editing?: string }[]>, refused: ReadonlyMap<number, string | null>): S[] {
+  return sessions.filter((s) => !!queues[s.id]?.length && !isEdited(queues[s.id]) && !isRunning(s) && !s.missing && !s.cli?.open && !(refused.has(s.id) && refused.get(s.id) === s.runId));
 }
 
 // ---------------------------------------------------------------- the context ring

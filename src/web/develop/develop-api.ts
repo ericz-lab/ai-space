@@ -110,7 +110,7 @@ export const loadRun = (runId: string, base = developerBase) => getJson<{ run: R
 export const permissionMode = (p: Permission): string | undefined => (p === "edit" ? "acceptEdits" : p === "plan" ? "plan" : p === "full" ? "bypassPermissions" : undefined);
 
 /** What a turn carries besides the session: the words, pictures, and the session's model, permission and effort. `attach`: what is open in the app beside it (docs/panel.md#page-context). */
-export type Turn = { message: string; images: ChatImage[]; attach?: Attach; /** In a queue: written while the one before it was on its way, and goes right after it. */ behind?: true };
+export type Turn = { message: string; images: ChatImage[]; attach?: Attach; /** In a queue: written while the one before it was on its way, and goes right after it. */ behind?: true; /** In a queue: its words as they are being edited; the queue waits for that. */ editing?: string };
 
 /**
  * Start a turn on a Develop session: the run's id. The run belongs to the Space (docs/panel.md#background-runs),

@@ -9,6 +9,7 @@ import {
   decodeReport,
   decodeSent,
   dueQueues,
+  closeEdit,
   editItem,
   encodeDraft,
   mentionText,
@@ -103,21 +104,25 @@ describe("earlier prompts", () => {
 });
 
 describe("the queue", () => {
-  const q = [
+  const q: { message: string; images: object[]; editing?: string }[] = [
     { message: "a", images: [] },
     { message: "b", images: [] },
     { message: "c", images: [{}] },
   ];
   test("move, clamped; remove; edit; an emptied message goes", () => {
+    const edited = (i: number, words: string, keep = true) => closeEdit(editItem(q, i, words), keep);
     expect(moveItem(q, 0, 1).map((x) => x.message)).toEqual(["b", "a", "c"]);
     expect(moveItem(q, 2, -5).map((x) => x.message)).toEqual(["c", "a", "b"]);
     expect(moveItem(q, 2, 1)).toBe(q);
     expect(moveItem(q, 7, 1)).toBe(q);
     expect(removeItem(q, 1).map((x) => x.message)).toEqual(["a", "c"]);
-    expect(editItem(q, 0, "A").map((x) => x.message)).toEqual(["A", "b", "c"]);
-    expect(editItem(q, 1, "  ").map((x) => x.message)).toEqual(["a", "c"]);
+    expect(edited(0, "A").map((x) => x.message)).toEqual(["A", "b", "c"]);
+    expect(edited(1, "  ").map((x) => x.message)).toEqual(["a", "c"]);
     // A picture keeps a message whose words were taken out.
-    expect(editItem(q, 2, "").map((x) => x.message)).toEqual(["a", "b", ""]);
+    expect(edited(2, "").map((x) => x.message)).toEqual(["a", "b", ""]);
+    expect(edited(0, "A", false)).toEqual(q);
+    // The queue moved under it: the edit is still that message's.
+    expect(closeEdit(editItem(q, 1, "B").slice(1), true).map((x) => x.message)).toEqual(["B", "c"]);
   });
 
   test("every session whose turn ended sends its queue, the open one or not; a refused one waits", () => {
@@ -128,6 +133,7 @@ describe("the queue", () => {
     // Refused after run r1: not again until another run of the session ended.
     expect(dueQueues(list, queues, new Map([[1, "r1"]])).map((x) => x.id)).toEqual([4]);
     expect(dueQueues(list, queues, new Map([[1, "r0"]])).map((x) => x.id)).toEqual([1, 4]);
+    expect(dueQueues(list, { ...queues, 1: editItem(q, 2, "") }, new Map()).map((x) => x.id)).toEqual([4]);
   });
 
   test("the queue goes as one turn, as far as one message can carry its pictures; the rest waits whole", () => {
