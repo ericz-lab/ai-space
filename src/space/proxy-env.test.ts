@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPACE_ROOT } from "./paths.ts";
-import { bypassLoopback } from "./proxy-env.ts";
+import { bypassLoopback, proxyFor } from "./proxy-env.ts";
 import { gatewayClaudeEnv } from "./runtimes/gateway-env.ts";
 import { serviceEnv } from "./services/unit.ts";
 import { loadWorkspaceEnv } from "./workspace.ts";
@@ -54,6 +54,18 @@ describe("bypassLoopback", () => {
     expect(serviceEnv({ app: "a", dir: "/a", port: 1, appEnv, spaceEnv: {}, serviceEnv: {} }).NO_PROXY).toBe(LOOP);
     expect(gatewayClaudeEnv("http://127.0.0.1:1", "t", undefined, appEnv).NO_PROXY).toBe(LOOP);
   });
+});
+
+test("the proxy for a TLS connection to a name, unless NO_PROXY lists it", () => {
+  const of = (env: Record<string, string>) => proxyFor("connect.relay.example", 443, env)?.href;
+  expect(of({})).toBeUndefined();
+  expect(of({ HTTP_PROXY: "http://p:1" })).toBeUndefined();
+  expect(of({ HTTPS_PROXY: "http://me:x@p:3128" })).toBe("http://me:x@p:3128/");
+  expect(of({ https_proxy: "p:3128", HTTPS_PROXY: "http://other" })).toBe("http://p:3128/");
+  // One that speaks something else is not used.
+  for (const p of ["socks5://p:1080", "http://"]) expect(of({ HTTPS_PROXY: p })).toBeUndefined();
+  for (const no of ["*", "relay.example", ".relay.example", "*.relay.example", "x, connect.relay.example:443"]) expect(of({ HTTPS_PROXY: "http://p", NO_PROXY: no })).toBeUndefined();
+  for (const no of ["", LOOP, "lay.example", "relay.example:8443"]) expect(of({ HTTPS_PROXY: "http://p", NO_PROXY: no })).toBe("http://p/");
 });
 
 test("the space command reaches this machine without the proxy the environment names", async () => {
