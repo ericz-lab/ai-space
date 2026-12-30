@@ -454,7 +454,7 @@ class FloatingBall {
     if (had) had.loading = true;
     try {
       const [apps, agents] = await Promise.all([sp.client.get("/api/apps"), sp.client.get("/api/agents")]);
-      this.catalogues.set(id, { at: Date.now(), catalogue: decodeCatalogue({ apps, agents, widgets: { widgets: [] } }) });
+      this.catalogues.set(id, { at: Date.now(), catalogue: decodeCatalogue({ apps, agents }) });
       this.push();
       this.publish();
     } catch (e) {
@@ -491,7 +491,7 @@ class FloatingBall {
       if (!req) return { ok: false, reason: "no-agent" };
     } else {
       const cat = this.catalogues.get(sp.conn.id)?.catalogue;
-      req = hubRequest(sp.conn.id, agentFor("assistant", cat?.agentInfo.map((a) => a.id) ?? []), this.anchor(), image);
+      req = hubRequest(sp.conn.id, agentFor("assistant", [...(cat?.agentIds.keys() ?? [])]), this.anchor(), image);
     }
     this.collapse();
     this.quickChat(req);

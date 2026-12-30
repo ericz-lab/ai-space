@@ -93,17 +93,14 @@ const CATALOGUE = {
     builtins: { inbox: "/inbox.svg" },
     apps: [
       { id: "todo", name: "todo", title: "Todo", description: "Tasks for today", i18n: { zh: { title: "待办" } }, icon: "✅", url: "/apps/todo/", service: { health: "ok" } },
-      { id: "seoul/notes", name: "notes", peer: "seoul", title: "Notes", url: "https://notes.example.com/{lang}/", service: { health: "ok" } },
+      { id: "seoul/notes", name: "notes", peer: "seoul", stale: true, title: "Notes", url: "https://notes.example.com/{lang}/", service: { health: "ok" } },
       { id: "hidden", name: "hidden", title: "Hidden", url: "/h/", hidden: true },
       { id: "nolink", name: "nolink", title: "No link" },
       { id: "paused", name: "paused", title: "Paused", url: "/p/", status: "paused" },
       "garbage",
     ],
   },
-  agents: { agents: [{ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant" }, { id: "seoul/todo/helper", app: "todo", name: "helper", title: "Todo helper", peer: "seoul" }] },
-  widgets: { widgets: [{ id: "todo/today", app: "todo", name: "today", title: "Today", blocks: [{ type: "metric", label: "Open", value: 1234.5, format: "number", decimals: 0 }, { type: "status", label: { en: "Sync", zh: "同步" }, value: "ok" }] }, { id: "todo/list", app: "todo", name: "list", title: "List", items: [{ text: "Buy milk" }] }] },
-  peers: { peers: [{ name: "seoul", health: "down" }] },
-  layout: { ok: true, layout: { screens: [{ id: "home", name: "Home", items: ["app:todo", "agent:space/assistant"] }] } },
+  agents: { agents: [{ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant" }, { id: "seoul/todo/helper", app: "todo", name: "helper", title: "Todo helper", peer: "seoul", stale: true }] },
   router: { domain: "Example.COM" },
 };
 
@@ -114,7 +111,6 @@ describe("catalogue", () => {
     expect(c.agents.map((a) => [a.ref, a.reach])).toEqual([["space/assistant", "unknown"], ["seoul/todo/helper", "peer-offline"]]);
     expect(c.domain).toBe("example.com");
     expect(c.builtinIcons).toEqual({ inbox: "/inbox.svg" });
-    expect(c.screens![0]!.items).toEqual(["app:todo", "agent:space/assistant"]);
     expect(() => decodeCatalogue({ ...CATALOGUE, apps: { nope: 1 } })).toThrow(NotASpaceError);
   });
 

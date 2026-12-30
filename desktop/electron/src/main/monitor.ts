@@ -154,7 +154,7 @@ export class SpaceMonitor {
 
   private readApps(apps: unknown, router: unknown): void {
     try {
-      const c = decodeCatalogue({ apps, agents: { agents: [] }, widgets: { widgets: [] }, router });
+      const c = decodeCatalogue({ apps, agents: { agents: [] }, router });
       this.apps = c.apps;
       this.domain = c.domain;
       this.builtinIcons = c.builtinIcons;

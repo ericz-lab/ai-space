@@ -4,7 +4,7 @@ import { decodeCatalogue } from "../core/catalogue.ts";
 import { asOwnTab, type FrameLike, framePatterns, framesScript, helpedOrigins, leadsAway, readSetCookie, withCookies } from "./app-frames.ts";
 
 const row = (id: string, url: string, more = {}) => ({ id, title: id, url, status: "active", service: { port: 1, health: "ok" }, ...more });
-const apps = (...rows: unknown[]) => decodeCatalogue({ apps: { apps: rows }, agents: { agents: [] }, widgets: { widgets: [] } }).apps;
+const apps = (...rows: unknown[]) => decodeCatalogue({ apps: { apps: rows }, agents: { agents: [] } }).apps;
 const DESK = "https://desk.apps.test";
 
 test("the Space's own apps on another site are helped; what a browser frames, a package, a website and plain http are not", () => {

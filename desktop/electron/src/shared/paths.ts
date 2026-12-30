@@ -37,4 +37,4 @@ export function userDataDirs(platform: Platform, dir: string): Dirs {
   return { config: join(platform, dir, "config"), cache: join(platform, dir, "cache") };
 }
 
-export const FILES = { connections: "connections.json", screens: "screens.json", settings: "desktop-settings.json", window: "desktop-window.json" } as const;
+export const FILES = { connections: "connections.json", settings: "desktop-settings.json", window: "desktop-window.json" } as const;

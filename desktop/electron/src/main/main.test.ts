@@ -5,7 +5,7 @@
  * checked by the driven flows (dev/screenshots.ts `drive-*`).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXTURE, type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
@@ -137,6 +137,40 @@ describe("proxy", () => {
     expect(off.headers.get("x-desktop-last-known")).toBe("1234");
     expect(down).not.toBe("");
     expect((await proxy(req("/api/agents"), { space: "http://127.0.0.1:1", fetch: jar(), files, cache })).status).toBe(502);
+  });
+});
+
+describe("the answers kept on disk", () => {
+  const answer = (bytes: number) => ({ at: 1, status: 200, type: "image/png", body: new Uint8Array(bytes) });
+  /** The files of `key`, as if written `ago` seconds ago. */
+  const age = async (folder: string, before: string[], ago: number) => {
+    for (const f of await readdir(folder)) if (!before.includes(f)) await utimes(join(folder, f), Date.now() / 1000 - ago, Date.now() / 1000 - ago);
+  };
+  test("past the cap the ones written longest ago go; one written again stays", async () => {
+    const folder = join(dir, "cap");
+    const cache = new FileCache(folder, 10_000);
+    for (const [i, key] of ["/a", "/b", "/c"].entries()) {
+      const before = await readdir(folder).catch(() => []);
+      await cache.put(key, answer(3000));
+      await age(folder, before, 100 - i);
+    }
+    await cache.put("/a", answer(3000));
+    await cache.put("/d", answer(3000));
+    const kept = await Promise.all(["/a", "/b", "/c", "/d"].map(async (k) => !!(await cache.get(k))));
+    expect(kept[0]).toBe(true);
+    expect(kept[1]).toBe(false);
+    expect(kept[3]).toBe(true);
+    const sizes = await Promise.all((await readdir(folder)).map(async (f) => (await stat(join(folder, f))).size));
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(10_000);
+  });
+  test("a folder that was already too large when the client started is cut at the first write", async () => {
+    const folder = join(dir, "grown");
+    for (const key of ["/a", "/b", "/c", "/d"]) await new FileCache(folder).put(key, answer(3000));
+    await age(folder, [], 100);
+    const cache = new FileCache(folder, 10_000);
+    await cache.put("/e", answer(3000));
+    expect(await cache.get("/e")).toBeDefined();
+    expect((await readdir(folder)).length).toBeLessThan(8);
   });
 });
 

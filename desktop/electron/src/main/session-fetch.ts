@@ -9,6 +9,7 @@
 import { net, session as electronSession, type Session } from "electron";
 import type { ProxyFetch } from "./proxy.ts";
 import { cookieHeader } from "./space-socket.ts";
+import { answerBody, WriteLanes } from "./steady-fetch.ts";
 
 /** `credentials`: the session's own cookies both ways, or none of it, with the `cookie` header the caller gives. */
 type Cookies = "include" | "omit";
@@ -16,7 +17,8 @@ type Cookies = "include" | "omit";
 /** Headers Chromium sets itself and refuses from a caller. */
 const REFUSED = new Set(["host", "content-length", "connection", "cookie", "transfer-encoding", "upgrade", "keep-alive", "expect", "te", "trailer"]);
 
-export function sessionFetch(ses: Session, credentials: Cookies = "include"): ProxyFetch {
+/** `ended`: called once the body of an answer that has one is over, on the network or because its reader let go. */
+export function sessionFetch(ses: Session, credentials: Cookies = "include", ended?: () => void): ProxyFetch {
   return (url, init) =>
     new Promise<Response>((resolve, reject) => {
       const req = net.request({ url, method: init.method ?? "GET", session: ses, useSessionCookies: credentials === "include", redirect: "manual", credentials });
@@ -54,17 +56,7 @@ export function sessionFetch(ses: Session, credentials: Cookies = "include"): Pr
         const empty = res.statusCode === 204 || res.statusCode === 304 || init.method === "HEAD";
         const body = empty
           ? null
-          : new ReadableStream<Uint8Array>({
-              start(c) {
-                res.on("data", (chunk: Buffer) => c.enqueue(new Uint8Array(chunk)));
-                res.on("end", () => c.close());
-                res.on("error", (e: Error) => c.error(e));
-                res.on("aborted", () => c.error(new Error("aborted")));
-              },
-              cancel() {
-                req.abort();
-              },
-            });
+          : answerBody(res, () => req.abort(), ended);
         resolve(new Response(body, { status: res.statusCode, statusText: res.statusMessage, headers: h }));
       });
       req.on("error", fail);
@@ -95,28 +87,22 @@ export function streamFetch(ses: Session): ProxyFetch {
 }
 
 /** Sessions in memory, each with a pool of connections of its own; no more than the writes that ever were on their way at once. */
-const lanes: { ses: Session; busy: boolean }[] = [];
+const lanes = new WriteLanes((n) => electronSession.fromPartition(`writes-${n}`, { cache: false }));
 
 /**
  * `fetch` for the writes of a paired Space (steady-fetch.ts): each on a connection nothing was sent on
  * before. Letting go of a pool's connections also ends those just being made, so this is done in a pool
- * that nothing else is using, never in the Space's own, where its pages would lose what they ask for. The
+ * that nothing else is using (a chat's answer still arriving is use), never in the Space's own, where its pages would lose what they ask for. The
  * credential stays in the Space's session: a write carries it, and what an answer sets is not kept.
  */
 export function writeFetch(ses: Session): ProxyFetch {
-  return async (url, init) => {
-    let lane = lanes.find((l) => !l.busy);
-    if (!lane) lanes.push((lane = { ses: electronSession.fromPartition(`writes-${lanes.length}`, { cache: false }), busy: false }));
-    lane.busy = true;
-    try {
-      await lane.ses.closeAllConnections();
+  return (url, init) =>
+    lanes.send(async (lane, ended) => {
+      await lane.closeAllConnections();
       const headers = new Headers(init.headers);
       const cookie = cookieHeader(await ses.cookies.get({ url }));
       if (cookie) headers.set("cookie", cookie);
       headers.set("user-agent", ses.getUserAgent());
-      return await sessionFetch(lane.ses, "omit")(url, { ...init, headers });
-    } finally {
-      lane.busy = false;
-    }
-  };
+      return sessionFetch(lane, "omit", ended)(url, { ...init, headers });
+    });
 }

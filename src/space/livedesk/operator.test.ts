@@ -6,7 +6,7 @@ import { loadLivedeskConfig, OPERATOR_SHOT_WIDTH } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
 import { batchStop, gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_BATCH_MAX, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, smallerShot, stepLabel, taskRelation, taskTokens } from "./operator.ts";
-import { GATE_ROLES, publishVerb } from "./tools/guard.ts";
+import { GATE_ROLES, publishVerb, yesCovers } from "./tools/guard.ts";
 import { operatorPrompt } from "./prompt.ts";
 import type { Tool, ToolCall } from "./types.ts";
 
@@ -399,6 +399,79 @@ describe("OperatorRun", () => {
       ]);
       expect(together.ran).toEqual(["confirm"]);
       expect(together.said).toContain("Type first, then call confirm");
+    });
+  });
+
+  describe("one yes is for one act", () => {
+    const ok = (result: Record<string, unknown>, changed = true) => ({ outcome: { kind: "ok" as const, result }, result, changed, toolMs: 0 });
+    const ask = (question: string) => ({ name: "confirm", args: { question } });
+    const click = (name: string, x = 900) => ({ name: "computer", args: { commands: `click ${x} 600 "${name}"` } });
+    /** Runs `calls` in order; every confirm is answered yes, a control named like an act is held without one. */
+    async function runOf(task: string, calls: { name: string; args: Record<string, unknown> }[], answer: (n: number) => ReturnType<typeof ok> = () => ok({ ok: true })) {
+      const model = new FakeOperatorModel((n) => {
+        const call = calls[n - 1];
+        return { calls: [call ? { id: `f${n}`, ...call } : { id: "end", name: "finish", args: { outcome: "done", summary: "Done." } }] };
+      });
+      const ran: string[] = [];
+      let acted = 0;
+      const d = deps(model, async (call) => {
+        if (typeof call.args.__gate === "string") return ok({ ok: false, code: "NEEDS_YES", error: call.args.__gate }, false);
+        ran.push(call.name === "computer" ? String(call.args.commands) : call.name);
+        return call.name === "confirm" ? ok({ ok: true, allowed: true }, false) : answer(++acted);
+      });
+      d.tools = [tool("computer"), tool("confirm"), tool("ui_act")];
+      const report = await new OperatorRun(task, undefined, d).run();
+      return { report, ran, said: JSON.stringify(model.requests.map((r) => r.messages)) };
+    }
+
+    test("a yes to posting does not cover a later delete, nor a second post", async () => {
+      const other = await runOf("tidy my X page", [ask("Post the draft on X now?"), click("Delete post")]);
+      expect(other.ran).toEqual(["confirm"]);
+      expect(other.said).toContain("yes was to another question");
+      const second = await runOf("tidy my X page", [ask("Post the draft on X now?"), click("Post"), click("Delete post"), click("Post")]);
+      expect(second.ran).toEqual(["confirm", 'click 900 600 "Post"']);
+      expect(second.said).toContain("for one step and is used up");
+      const asked = await runOf("tidy my X page", [ask("Delete this post?"), click("Delete"), click("Home"), ask("Delete the second post?"), click("Delete")]);
+      expect(asked.ran).toEqual(["confirm", 'click 900 600 "Delete"', 'click 900 600 "Home"', "confirm", 'click 900 600 "Delete"']);
+    });
+
+    test("the same step again needs no new yes only when it did not do its act", async () => {
+      const again = (first: ReturnType<typeof ok>, next = click("Delete")) => runOf("tidy up", [ask("Delete this post?"), click("Delete"), next], (n) => (n === 1 ? first : ok({ ok: true })));
+      expect((await again(ok({ ok: false, error: "covered", line: 1 }, false))).ran).toHaveLength(3);
+      expect((await again(ok({ ok: true, screen: "no visible change" }, false))).ran).toHaveLength(3);
+      expect((await again(ok({ ok: true, screen: "changed" }))).ran).toHaveLength(2);
+      // It failed after the click's own line: the click was sent.
+      expect((await again(ok({ ok: false, error: "x", line: 2 }, false))).ran).toHaveLength(2);
+      // Another place on the screen is another thing to delete.
+      expect((await again(ok({ ok: false, error: "covered", line: 1 }, false), click("Delete", 100))).ran).toHaveLength(2);
+    });
+
+    test("two such clicks in one call are refused with one yes; many asked one by one all run", async () => {
+      const both = await runOf("tidy up", [ask("Delete the posts?"), { name: "computer", args: { commands: 'click 1 1 "Delete"\nclick 2 2 "Delete"' } }]);
+      expect(both.ran).toEqual(["confirm"]);
+      expect(both.said).toContain("this call does 2 things");
+      // Each forgotten question is one refusal; a yes starts the count again.
+      const many = await runOf("tidy up", [1, 2, 3, 4].flatMap((n) => [click("Delete", n), ask(`Delete post ${n}?`), click("Delete", n)]));
+      expect(many.report.outcome).toBe("done");
+      expect(many.ran.filter((r) => r.startsWith("click"))).toHaveLength(4);
+    });
+
+    test("yesCovers: the kind asked about, a quoted button, and what cannot be told", () => {
+      const table: [string, string, boolean][] = [
+        ['Post "delete all my files" on X now?', "Post", true],
+        ['Post "delete all my files" on X now?', "Delete", false],
+        ["Delete this post on X?", "Post", false],
+        ["这条推文要删除吗？", "删除", true],
+        ["这条推文要删除吗？", "发布", false],
+        ["确认发布吗？", "Post", true],
+        ["Delete the draft?", "Discard", true],
+        ["Place the order for $20?", "Pay now", true],
+        ['Click "Remove" on the reply?', "Remove", true],
+        ['Send it with "Delete and send"?', "Delete and send", true],
+        ["可以吗？", "Delete", true],
+        ["Delete the account?", "Confirm", true],
+      ];
+      expect(table.map(([q, n]) => [q, n, yesCovers(q, n)])).toEqual(table);
     });
   });
 

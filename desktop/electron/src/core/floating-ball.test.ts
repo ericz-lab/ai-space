@@ -130,7 +130,6 @@ describe("a Space's dial", () => {
   const catalogue = decodeCatalogue({
     apps: { apps: [app("keep"), app("ai-todo"), app("vault"), app("thinkbook/ai-design", "thinkbook")] },
     agents: { agents: [agent("space/assistant", "space", "assistant"), agent("ai-todo/planner", "ai-todo", "planner"), agent("thinkbook/ai-design/designer", "ai-design", "designer", "thinkbook")] },
-    widgets: { widgets: [{ id: "keep/recent", app: "keep", name: "recent", title: "Recent" }] },
   });
 
   test("the default apps, each with its agent or Space Assistant", () => {
@@ -154,7 +153,7 @@ describe("a Space's dial", () => {
 
   test("no catalogue, or no agent at all, leaves every section without work", () => {
     expect(resolveDial(undefined, undefined).todo).toEqual({ borrowed: false, hidden: false });
-    const bare = decodeCatalogue({ apps: { apps: [app("keep")] }, agents: { agents: [] }, widgets: { widgets: [] } });
+    const bare = decodeCatalogue({ apps: { apps: [app("keep")] }, agents: { agents: [] } });
     expect(resolveDial(bare, undefined).keep).toEqual({ borrowed: false, hidden: false });
   });
 });
