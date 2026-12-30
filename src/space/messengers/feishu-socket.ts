@@ -1,4 +1,5 @@
 import { decode, fieldsOrNull, lenient, number, object, string } from "../decode.ts";
+import { openSocket } from "../proxy-env.ts";
 import { CONTROL, DATA, type Frame, decodeFrame, encodeFrame, headerOf } from "./feishu-frame.ts";
 import type { Connection } from "./types.ts";
 
@@ -97,7 +98,7 @@ export class FeishuSocket {
 
   private open(turn: number, url: string): void {
     const service = Number(new URL(url).searchParams.get("service_id")) || 0;
-    const ws = new WebSocket(url);
+    const ws = openSocket(url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     let heard = Date.now();

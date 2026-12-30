@@ -1,5 +1,6 @@
 import type { RealtimeTarget } from "../gateway/types.ts";
 import { type Fields, fieldsOrNull, isFields } from "../decode.ts";
+import { openSocket } from "../proxy-env.ts";
 import type { RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Scheduling, ToolCall, ToolDecl } from "./types.ts";
 
 /**
@@ -16,10 +17,10 @@ import type { RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Sch
  * model's at `turnComplete` or `interrupted`.
  */
 
-/** Opens the vendor's socket; tests pass a fake. Bun's WebSocket takes headers as its second argument. */
+/** Opens the vendor's socket; tests pass a fake. */
 export type Connect = (url: string, headers: Record<string, string>) => WebSocket;
 
-const defaultConnect: Connect = (url, headers) => new WebSocket(url, { headers } as unknown as string[]);
+const defaultConnect: Connect = (url, headers) => openSocket(url, { headers });
 
 /** How long the vendor may take to answer `setupComplete`. */
 export const SETUP_TIMEOUT_MS = 15_000;

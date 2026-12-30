@@ -1,4 +1,5 @@
 import { type Fields, fieldsOrNull, isFields } from "../decode.ts";
+import { openSocket } from "../proxy-env.ts";
 import { type GeminiSpec, type LiveTarget, ProviderError, type ProviderState, type SpeechAdapter, type SpeechCapability, tidyTranscript } from "./types.ts";
 
 /**
@@ -47,7 +48,7 @@ const CLOSE = { done: 1000, auth: 4401, invalid_request: 4400, rate_limited: 442
 type ErrorCode = Exclude<keyof typeof CLOSE, "done">;
 
 export type GeminiConnect = (url: string, headers: Record<string, string>) => WebSocket;
-const defaultConnect: GeminiConnect = (url, headers) => new WebSocket(url, { headers } as unknown as string[]);
+const defaultConnect: GeminiConnect = (url, headers) => openSocket(url, { headers });
 
 export type GeminiTiming = { finalWaitMs: number; staleDraftMs: number; setupTimeoutMs: number };
 export type GeminiDeps = { connect?: GeminiConnect; timing?: Partial<GeminiTiming> };

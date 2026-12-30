@@ -48,3 +48,16 @@ export function proxyFor(host: string, port: number, env: Env): URL | undefined 
   const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
   return url && (url.protocol === "http:" || url.protocol === "https:") ? url : undefined;
 }
+
+/**
+ * A client WebSocket that takes the way out `fetch` takes: Bun's reads no proxy from the environment by itself. An
+ * encrypted address goes through `HTTPS_PROXY` (`CONNECT`) unless `NO_PROXY` lists its host; a plain `ws:` one, which
+ * is on this machine or a private network, and loopback under any name never do. Throws as `new WebSocket` does.
+ */
+export function openSocket(url: string, opts: { headers?: Record<string, string>; protocols?: string[] } = {}, env: Env = process.env): WebSocket {
+  const u = URL.parse(url);
+  const host = u?.hostname.replace(/^\[|\]$/g, "") ?? "";
+  const loopback = host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(?:\.\d+){3}$/.test(host);
+  const proxy = u?.protocol === "wss:" && !loopback ? proxyFor(host, Number(u.port) || 443, env) : undefined;
+  return new WebSocket(url, { ...opts, ...(proxy ? { proxy: proxy.href } : {}) } as unknown as string[]);
+}

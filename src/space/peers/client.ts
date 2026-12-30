@@ -8,6 +8,7 @@ import type { WidgetView } from "../panel/widgets.ts";
 import { FramedSocket } from "../packages/socket.ts";
 import { fieldsOrNull, lenient, number, object, string, unknown } from "../decode.ts";
 import { type OpsView, opsView } from "../ops/types.ts";
+import { openSocket } from "../proxy-env.ts";
 import type { PeerConfig } from "./config.ts";
 import type { PeerStore } from "./store.ts";
 
@@ -349,7 +350,7 @@ export class PeerClient {
    */
   socket(path: string): WebSocket {
     const connection = this.config.connection;
-    if (!connection) return new WebSocket(this.config.url.replace(/^http/, "ws") + path, { headers: this.authHeaders() } as unknown as string[]);
+    if (!connection) return openSocket(this.config.url.replace(/^http/, "ws") + path, { headers: this.authHeaders() });
     const meta = { operation: "peer", method: "GET", path, headers: [], socket: true };
     return new FramedSocket((input, signal) => this.channel(connection, meta, input, signal, { responseTimeoutMs: SOCKET_OPEN_MS })) as unknown as WebSocket;
   }
