@@ -7,6 +7,7 @@ import type { FrameLook } from "./bridge.ts";
  * frame is what stops a component from carrying its data away by navigating: a frame's navigation is
  * checked against its parent's `frame-src`, which is `'none'`. A form may be submitted, so that a component hears
  * its `submit` (without `allow-forms` a browser drops it unsaid), but to nowhere: `form-action` is `'none'`.
+ * A link is asked of the page around it (`open` in bridge.ts), which shows the person the address first.
  *
  * The policy is in the page as well as in the header: the desktop client puts a header of its own on
  * every page of a Space (desktop/electron/src/main/proxy.ts), which would leave the network open.
@@ -56,6 +57,23 @@ function bridge(first: unknown, rev: number, look: { lang: string; scheme: strin
   Object.defineProperty(window, "space", { value: Object.freeze(space) });
   // A submit the component does not stop itself would be refused, and the refusal's page put in its place.
   addEventListener("submit", (e) => e.preventDefault());
+  // Nor can a link be followed here, not even one to a part of the component: its address is taken from the
+  // page around it. The page is told the address and asks the person; a part is shown. `_blank` is what the
+  // sandbox refuses without a word, so the component stays, whatever its own handlers do with the click;
+  // whether they took it for themselves is known when all of them have run.
+  const follow = (e: MouseEvent) => {
+    const link = e.composedPath().find((n): n is Element => n instanceof Element && n.matches("a, area"));
+    const to = (link?.getAttribute("href") ?? link?.getAttribute("xlink:href"))?.trim();
+    if (!link || to === undefined || e.button > 1 || /^javascript:/i.test(to)) return;
+    link.setAttribute("target", "_blank");
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      if (to.startsWith("#")) location.hash = to;
+      else if (URL.canParse(to, document.baseURI)) tell({ type: "open", url: new URL(to, document.baseURI).href });
+    });
+  };
+  addEventListener("click", follow, true);
+  addEventListener("auxclick", follow, true);
   addEventListener("message", (e) => {
     if (e.source !== page || !e.data || e.data.space !== 1 || e.data.type !== "state") return;
     state = e.data.state;

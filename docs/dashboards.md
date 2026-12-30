@@ -91,6 +91,8 @@ The theme's colours are there as custom properties: `--text`, `--muted`, `--acce
 
 The page takes a message only from the component's own window and only in the shapes of `src/space/components/bridge.ts`.
 
+**Links.** A component cannot leave its frame, so its bridge takes every click on a link (an `<a href>`, with or without `target`, or an `<area>`). An `http` or `https` address goes to the page, which shows the person the whole of it and opens it in a new tab when they agree: an address is a way to carry data out, so a component never opens one by itself, and may only ask just after the person pressed something in it. An address over 2000 characters and any other scheme do nothing; `#part` scrolls. A handler of the component that calls `preventDefault()` keeps the click for itself. `window.open` and `location` stay refused.
+
 ## A card in a conversation
 
 A tool that prints `[[show component:<id>]]` (or `widget`, `dashboard`, `app`) alone on a line shows it there, live, with Pin and Open. Inside a sentence or a quoted string it is only words, so an agent may read a page or source that mentions one; examples write the id as `<id>`, which is never a card. A widget's links open its app beside the conversation ([where a card opens](#where-a-card-opens)). Pin lists the dashboards; a dashboard is pinned to the rail.

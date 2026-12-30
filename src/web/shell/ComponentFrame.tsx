@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { lookQuery, readFrameMessage } from "../../space/components/bridge.ts";
 import { useLang } from "../i18n.ts";
 import { EmptyState, Loading, Notice } from "../States.tsx";
+import { useConfirm } from "../Window.tsx";
 import { resolveTokens, toCssVars, useAppearance } from "../theme.ts";
 import { sharedState, useComponents } from "./board-data.ts";
 import { useShell } from "./context.ts";
@@ -18,8 +19,13 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
   const { saved, scheme, look: over } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
   const [unsaved, setUnsaved] = useState<string | null>(null);
-  const on = useRef({ onHeight, putDraft, conversation: c?.conversationId ?? null });
-  on.current = { onHeight, putDraft, conversation: c?.conversationId ?? null };
+  const { ask, dialog } = useConfirm();
+  // The address is all a component could carry its data away in, so the person reads the whole of it first.
+  const open = async (url: string) => {
+    if (await ask({ title: t("board.leave", { site: new URL(url).host }), body: url, confirmLabel: t("board.open") })) window.open(url, "_blank", "noopener,noreferrer");
+  };
+  const on = useRef({ onHeight, putDraft, open, conversation: c?.conversationId ?? null });
+  on.current = { onHeight, putDraft, open, conversation: c?.conversationId ?? null };
   const shown = c !== undefined;
 
   useEffect(() => {
@@ -41,6 +47,8 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
       else if (m?.type === "height") on.current.onHeight?.(m.height);
       // A draft only while the person is in the frame: a component never writes by itself.
       else if (m?.type === "send" && document.activeElement === frame.current) on.current.putDraft?.(m.text, on.current.conversation);
+      // Nor does it ask to open anything unless the person has just pressed something in it.
+      else if (m?.type === "open" && document.activeElement === frame.current && navigator.userActivation?.isActive !== false) void on.current.open(m.url);
     };
     addEventListener("message", hear);
     return () => {
@@ -63,6 +71,7 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
           {t("board.unsaved")}
         </Notice>
       )}
+      {dialog}
     </div>
   );
 }
