@@ -326,8 +326,8 @@ export function toolHint(input: unknown): string {
  */
 export async function readCodexTranscript(cwd: string, sid: string, home = codexHome()): Promise<TranscriptMessage[] | null> {
   if (!SESSION_ID_RE.test(sid)) throw new Error("invalid session id");
-  for (const { path } of await findRollouts(sid, home)) {
-    const jsonl = await rolloutText(path);
+  for (const rollout of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(rollout);
     const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
     if (messages) return messages;
   }
@@ -344,8 +344,8 @@ export const CODEX_TURN_RE = /^[A-Za-z0-9._:-]{1,100}$/;
  */
 export async function readCodexTurns(cwd: string, sid: string, home = codexHome()): Promise<{ id: string; text: string }[] | null> {
   if (!SESSION_ID_RE.test(sid)) return null;
-  for (const { path } of await findRollouts(sid, home)) {
-    const jsonl = await rolloutText(path);
+  for (const rollout of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(rollout);
     const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
     if (jsonl === null || !messages) continue;
     const turns: { id: string; text: string }[] = [];

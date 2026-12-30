@@ -63,14 +63,31 @@ describe("a Codex rollout, wherever Codex keeps it", () => {
 
   test("one compressed between finding and reading it is read from its twin; a broken one is nobody's words", async () => {
     await put(day, "Fix the cart");
-    const path = (await findRollouts(SID, home))[0]!.path;
+    const found = (await findRollouts(SID, home))[0]!;
+    const path = found.path;
     await put(day, "Fix the cart", true);
     await rename(path, `${path}.gone`);
-    expect(await rolloutText(path)).toContain("Fix the cart");
+    expect(await rolloutText(found)).toContain("Fix the cart");
     await Bun.write(`${path}.zst`, "not zstd");
-    expect(await rolloutText(path)).toBeNull();
+    expect(await rolloutText(found)).toBeNull();
     expect(await readCodexTranscript("/work", SID, home)).toBeNull();
     expect(await rolloutFirstLine(`${path}.zst`)).toBe("");
+  });
+
+  test("a conversation taken back to an earlier point goes on in segments: what each left behind is gone, in the order they were made", async () => {
+    const turnId = (n: number) => `019b0001-aaaa-7000-8000-00000000000${n}`;
+    const line = (ordinal: number, type: string, payload: object) => `${JSON.stringify({ timestamp: "2026-12-10T10:00:00Z", ordinal, type, payload })}\n`;
+    const turn = (from: number, n: number, said: string) => line(from, "event_msg", { type: "task_started", turn_id: turnId(n) }) + line(from + 1, "event_msg", { type: "user_message", message: said }) + line(from + 2, "response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: `Did ${said}` }] });
+    const meta = (ordinal: number) => line(ordinal, "session_meta", { id: SID, cwd: "/work", ...(ordinal ? { history_base: { thread_id: SID, end_ordinal_exclusive: ordinal, end_byte_offset: 1 } } : {}) });
+    const segment = (time: string, id: string) => join(day, `rollout-2026-12-${time}-${SID}_0199bbbb-1111-7222-8333-${id}.jsonl`);
+    await Bun.write(join(day, NAME), meta(0) + turn(1, 1, "one") + turn(4, 2, "two"));
+    await Bun.write(`${segment("10T11-00-00", "ffffffffffff")}.zst`, await Bun.zstdCompress(meta(4) + turn(5, 3, "three") + turn(8, 4, "four")));
+    const users = async () => (await readCodexTranscript("/work", SID, home))?.filter((m) => m.role === "user").map((m) => m.text);
+    expect(await users()).toEqual(["one", "three", "four"]);
+    await Bun.write(segment("11T09-00-00", "000000000000"), meta(8) + turn(9, 5, "five"));
+    expect(await users()).toEqual(["one", "three", "five"]);
+    expect((await readCodexTurns("/work", SID, home))?.map((t) => t.id)).toEqual([1, 3, 5].map(turnId));
+    expect(await findRollouts(SID, home)).toHaveLength(1);
   });
 
   test("no Codex home at all: nothing", async () => {

@@ -542,13 +542,13 @@ How ai-space follows it:
 - **Limit.** At most 20 turns of its own in a row, counted from the person's last message; the 21st run only says the next ones are not shown, and the ones after it run unseen until the person writes again.
 - **Jobs.** The process keeps its jobs (`id`, `kind` bash, monitor, agent or other, `description`, `status`, start and end, the tool call, the last summary) from those events and reports the whole list on each change; the registry keeps the last list per conversation and `GET …/watch` sends it.
 - **Idle time.** A process with a job still running, or in a turn of its own, is not closed after 10 minutes; it stays up to `SPACE_CHAT_BACKGROUND_MINUTES` (120 by default, Claude Code's own limit on a background command outside an interactive session) after the person's last turn, and is never among the idle ones closed first when there are more than 6. After its jobs end it is closed 10 minutes after it last said anything.
+- **A changed prompt.** The system prompt holds the memory index, so a memory the agent saved changes it. While a job runs, the conversation's process is kept for such a turn, on the prompt it was started with; the first turn after the jobs ended starts it again with the new one. Another directory, tool list or environment still replaces it at once.
 - **Transcripts.** The session file keeps each report as a user message (`<task-notification>`, between turns) or as a queued command (during one); a restored conversation shows them as notices before the reply that answered them.
 
 Codex has no background jobs over `app-server`, and DeepSeek Harness's ACP profile was not checked for a turn it starts by itself; their processes drop what comes between turns, as before, and report no jobs. Stopping a single job from the panel (Claude Code's `TaskStop`) is not offered yet; closing the conversation's process stops them all.
 
 ## Codex agent runs
 
-- **A changed prompt.** The system prompt holds the memory index, so a memory the agent saved changes it. While a job runs, the conversation's process is kept for such a turn, on the prompt it was started with; the first turn after the jobs ended starts it again with the new one. Another directory, tool list or environment still replaces it at once.
 Motivation: an app's scheduled agent task (`run: agent:`) must be able to run on a Codex login when the machine's Claude login is unusable, so the app does not spawn a CLI of its own and bypass the ledger and the panel's model choice.
 
 `runAgent` starts `codex exec --json` locally in the app directory, the prompt file on stdin, with the CLI's own instructions, skills and tools, like a Claude Code agent run. `ssh` on the runtime applies only to completions. The task's `permissionMode` maps to a sandbox as for chat: none and `plan` to `read-only`, `acceptEdits` to `workspace-write`, `bypassPermissions` to `danger-full-access`; `approval_policy="never"` keeps the run headless. A task `tools:` list is refused, because Codex cannot enforce Claude tool names. Codex normally removes variables whose names contain KEY, SECRET or TOKEN from the commands it runs; an agent run keeps them (`shell_environment_policy.ignore_default_excludes=true`), since the environment is what ai-space handed the app, `SPACE_APP_TOKEN` included, as a Claude Code agent run receives it. The run succeeds only on a complete event stream with a final message; that message is the run's output, and the token counters go to the ledger without a dollar cost.
@@ -575,6 +575,8 @@ Codex compresses the rollout of a conversation idle for about a week to `rollout
 
 - **Compressed:** Codex loads it by itself, so the conversation goes on like any other.
 - **Archived:** Codex refuses until `codex unarchive <sid>`. The conversation is shown in full, the page gives that command in place of the message box, and a Develop rewind says the same.
+
+A conversation taken back to an earlier point can go on in a file of its own, a segment (`rollout-<time>-<sid>_<segment>.jsonl`), whose `history_base` says up to which `ordinal` the earlier lines still count. ai-space reads them as one conversation: what was left behind is not shown. Claude Code keeps such messages in the same file; they are told by their shared `parentUuid` and left out the same way.
 
 ### Per-request Codex speed tier
 
