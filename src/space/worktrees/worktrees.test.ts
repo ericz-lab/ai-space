@@ -191,6 +191,53 @@ describe("status, remove and the sweep", () => {
     expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
   });
 
+  test("a clean tree with submodules is removed; work only a submodule holds is refused", async () => {
+    const refusal = (id: number) => service.remove(id).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    const allow = ["-c", "protocol.file.allow=always"];
+    const lib = join(root, "lib");
+    await mkdir(lib);
+    await git(lib, "init", "-q");
+    await commit(lib, "l.txt", "l\n");
+    const main = join(root, "with-sub");
+    await mkdir(main);
+    await git(main, "init", "-q");
+    await git(main, ...allow, "submodule", "--quiet", "add", lib, "libs/x");
+    await git(main, "commit", "-q", "-m", "submodule");
+    const make = async (name: string) => {
+      const { worktree } = await service.add({ repo: main, name }, binding());
+      await git(worktree.path, ...allow, "submodule", "--quiet", "update", "--init");
+      return { w: worktree, sub: join(worktree.path, "libs", "x") };
+    };
+    const clean = await make("clean");
+    expect(await refusal(clean.w.id)).toBeNull();
+    expect(await Bun.file(join(clean.sub, "l.txt")).exists()).toBe(false);
+    // A file changed in it, also when the repository's settings hide that.
+    const { w, sub } = await make("busy");
+    await git(main, "config", "submodule.libs/x.ignore", "all");
+    await Bun.write(join(sub, "l.txt"), "edited\n");
+    expect(await refusal(w.id)).toMatchObject({ status: 409, reason: "dirty" });
+    await git(sub, "checkout", "-q", "--", "l.txt");
+    // A commit on the submodule's own branch goes with the tree, even once the submodule is not checked out any more.
+    await git(sub, "checkout", "-q", "-b", "mine");
+    await commit(sub, "new.txt", "n\n");
+    await git(sub, "checkout", "-q", "--detach", "origin/main");
+    const no = await refusal(w.id);
+    expect(no).toMatchObject({ status: 409, reason: "unheld-commits" });
+    expect(no!.message).toContain(`the submodule libs/x of worktree #${w.id} has 1 commit that is on none of its remote branches or tags`);
+    expect(no!.message).toContain("change new.txt");
+    await git(w.path, "submodule", "--quiet", "deinit", "--all");
+    expect(await refusal(w.id)).toMatchObject({ reason: "unheld-commits" });
+    await git(w.path, "submodule", "--quiet", "update", "--init");
+    await git(sub, "push", "-q", "origin", "mine");
+    expect(await refusal(w.id)).toBeNull();
+    // A stash is only in the submodule too; --force goes past it.
+    const s = await make("stashed");
+    await Bun.write(join(s.sub, "l.txt"), "later\n");
+    await git(s.sub, "stash", "-q");
+    expect(await refusal(s.w.id)).toMatchObject({ reason: "unheld-commits" });
+    expect((await service.remove(s.w.id, { force: true })).removedAt).toBeNumber();
+  });
+
   test("a worktree on a disk that is away stays registered while others are made and removed", async () => {
     const away = join(root, "disk", "elsewhere");
     await git(app, "worktree", "add", "-q", "-b", "elsewhere", away);
