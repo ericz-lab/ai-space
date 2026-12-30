@@ -475,7 +475,7 @@ Read from what it announces, never from its name:
 
 `plan` and `effort` are known once a process of the agent ran; until then `plan` follows `modes:` and `effort` is off. No ACP agent takes a message into a running turn, forks, compacts or answers side questions here: version 1 has no stable request for them. ai-space offers the agent no files, terminal or MCP servers of its own (`clientCapabilities` is empty), so it works with its own tools. Completions are not possible: the protocol has no request without the agent's own prompt and tools around it. A cost is not recorded, as the protocol's figures are the session's and not the turn's.
 
-A stop sends `session/cancel` and answers open requests as cancelled; an agent that has not stopped after 4 s is ended with what it started. A line that is not JSON-RPC is passed over (the last one is quoted when the agent never answers the handshake); an agent that ends in mid-turn ends the turn with its last words, and the next message starts it again.
+A stop sends `session/cancel` and answers open requests as cancelled; an agent that has not stopped after 4 s is ended with what it started. A line that is not JSON-RPC is passed over (the last one is quoted when the agent never answers the handshake); an agent that refuses to open the conversation is quoted with its error's `data.details`, else with the end of its stderr (credentials taken out, at most 500 characters); an agent that ends in mid-turn ends the turn with its last words, and the next message starts it again.
 
 ### ACP presets
 

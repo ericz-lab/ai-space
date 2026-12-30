@@ -293,6 +293,18 @@ describe("what the agent offers", () => {
 });
 
 describe("an agent that cannot start", () => {
+  test("a bare refusal comes with the error's details, else the end of its log, without credentials", async () => {
+    const why = async (refuses: FakeAcp["refuses"]) => (await start(make({ refuses }), turn("say x"))).error;
+    const log = "\x1b[31mCannot find module pty.node\x1b[0m";
+    expect(await why({ message: "Internal error", data: { details: "no config in /etc/agent" }, log })).toBe("Internal error: no config in /etc/agent");
+    expect(await why({ message: "Internal error", data: "no config" })).toBe("Internal error: no config");
+    expect(await why({ message: "Internal error", log })).toBe("Internal error: Cannot find module pty.node");
+    expect(await why({ message: "Internal error", data: { details: "Internal error" } })).toBe("Internal error");
+    expect(await why({ message: "Internal error", data: { details: "bad api_key=abcdef123456" } })).toBe("Internal error: bad api_key=[redacted]");
+    expect((await why({ message: "Internal error", log: `${"x".repeat(2_000)} the end` }))!).toMatch(/^Internal error: x+ the end$/);
+    expect((await why({ message: "Internal error", log: "x".repeat(2_000) }))!.length).toBeLessThan(600);
+  });
+
   test("says why: no sign-in, another protocol, silence, no command, a name that cannot be kept", async () => {
     expect((await start(make({ signedOut: true }), turn("say x"))).error).toBe("Fake Agent is not signed in: Authentication required. Sign in with its own command in a terminal (it offers: Sign in with a browser)");
     expect((await start(make({ version: 2 }), turn("say x"))).error).toContain("speaks version 2 of the Agent Client Protocol");

@@ -33,6 +33,8 @@ export type FakeAcp = {
   stubborn?: boolean;
   signedOut?: boolean;
   auth?: string;
+  /** The session is refused with this error, after these words on stderr. */
+  refuses?: { message: string; data?: unknown; log?: string };
   /** Nothing is ever answered. */
   silent?: boolean;
   sid?: string;
@@ -153,6 +155,10 @@ async function run(as: FakeAcp): Promise<void> {
         return answer({ state: as.auth });
       case "session/new":
       case "session/resume":
+        if (as.refuses) {
+          if (as.refuses.log) console.error(as.refuses.log);
+          return send({ id: m.id, error: { code: -32603, message: as.refuses.message, ...(as.refuses.data === undefined ? {} : { data: as.refuses.data }) } });
+        }
         if (as.signedOut) return refuse(-32000, "Authentication required");
         told = params;
         update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "review", description: "Review the change", input: { hint: "what to look at" } }] });
