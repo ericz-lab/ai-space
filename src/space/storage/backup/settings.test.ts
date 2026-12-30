@@ -82,13 +82,14 @@ function setup(env: Record<string, string | undefined> = {}, more: Partial<Backu
 describe("a directory", () => {
   test("is tested, written to .env, used at once, and every app is backed up into it one by one", async () => {
     const s = setup();
+    const url = new FileTarget(disk).url; // file:///C:/… on Windows
     expect((await s.view()).kind).toBe("off");
     const r = await s.save({ kind: "dir", dir: disk });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ kind: "dir", dir: disk, sameDisk: true, target: `file://${disk}/` });
-    expect(await s.text()).toContain(`SPACE_BACKUP_URL=file://${disk}/`);
-    expect((await stat(s.envFile)).mode & 0o777).toBe(0o600);
-    expect(s.env.SPACE_BACKUP_URL).toBe(`file://${disk}/`);
+    expect(r.body).toMatchObject({ kind: "dir", dir: disk, sameDisk: true, target: url });
+    expect(await s.text()).toContain(`SPACE_BACKUP_URL=${url}`);
+    if (process.platform !== "win32") expect((await stat(s.envFile)).mode & 0o777).toBe(0o600);
+    expect(s.env.SPACE_BACKUP_URL).toBe(url);
     expect(s.applied()).toBe(1);
     expect(await readdir(disk)).toEqual([]);
     await Bun.sleep(60);
