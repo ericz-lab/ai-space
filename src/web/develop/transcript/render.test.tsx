@@ -193,6 +193,14 @@ describe("replies", () => {
       { kind: "code", lang: "ts", code: "const a = 1;", open: false },
       { kind: "md", text: "Bye" },
     ]);
+    // In a list: without its indent, so Copy gives the command as it is run.
+    expect(splitFences("- a\n    ```py x\n    def f():\n        y\n    ```\n- ```\n  z\n  ```")).toEqual([
+      { kind: "md", text: "- a" },
+      { kind: "code", lang: "py", code: "def f():\n    y", open: false },
+      { kind: "md", text: "- " },
+      { kind: "code", lang: "", code: "z", open: false },
+    ]);
+    expect(splitFences("```npm install```\nb")).toEqual([{ kind: "md", text: "```npm install```\nb" }]);
     expect(splitFences("~~~\nhalf")).toEqual([{ kind: "code", lang: "", code: "half", open: true }]);
     const html = render(h(Markdown, { text: "Run:\n\n```bash\nbun test\n```" }));
     expect(text(html)).toBe("Run: bash Copy bun test");

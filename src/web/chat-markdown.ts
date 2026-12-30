@@ -1,16 +1,22 @@
 import { splitChoices } from "../space/agents/choices.ts";
 
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
-const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
+const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
 // It ends where bold or struck text around it does (`**https://…**, next`).
-export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>　-〿一-鿿＀-￯])+/g;
+// Nor does it hold a dash or a quote of running text (`“https://…”`, `https://…——`), or Chinese, Japanese or Korean.
+export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>\u2013-\u2027«»\u3000-\u9fff\uac00-\ud7af\uff00-\uffef])+/g;
 // Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
-// A closing parenthesis is trailing only when the address did not open it (`…/wiki/A_(b)`).
+// A closing parenthesis or bracket is trailing only when the address did not open it (`…/wiki/A_(b)`).
 export function trimUrl(u: string): string {
-  let extra = 0;
-  for (const c of u) extra += c === ")" ? 1 : c === "(" ? -1 : 0;
+  const extra = { ")": 0, "]": 0 };
+  for (const c of u) {
+    if (c === ")" || c === "]") extra[c]++;
+    else if (c === "(") extra[")"]--;
+    else if (c === "[") extra["]"]--;
+  }
   for (;;) {
-    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u)?.[0].length ?? (u.endsWith(")") && extra-- > 0 ? 1 : 0);
+    const last = u.at(-1);
+    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u.slice(-6))?.[0].length ?? ((last === ")" || last === "]") && extra[last]-- > 0 ? 1 : 0);
     if (!end) return u;
     u = u.slice(0, -end);
   }
@@ -25,18 +31,20 @@ export type LocalImage = (path: string) => string | null;
 export type OpensFile = (path: string) => boolean;
 export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile };
 
-/** A link's target that is a file on the agent's machine, `:12` or `#L12` its line; null for an address, an anchor or anything else. */
+/** A link's target that is a file on the agent's machine, `:12`, `:12-20` or `#L12` its line, a heading left out (`a.md#setup`); null for an address, an anchor or anything else. */
 export function fileTarget(raw: string): { path: string; line?: number } | null {
-  const [, path = "", colon, hash] = /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(raw) ?? [];
-  if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|[#?])/i.test(path) || !/[/.]/.test(path)) return null;
+  const [, named = "", colon, hash] = /^(.*?)(?::(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?$/.exec(raw) ?? [];
+  // A heading comes after a file's ending; a name may hold the sign too (`C#.md`).
+  const path = named.replace(/(\.[a-z\d]+)#[^/#]+$/i, "$1");
+  // `C:\` and `C:/` begin a path on Windows, any other word and colon an address.
+  if (!path || /^(?:(?![a-z]:[\\/])[a-z][a-z\d+.-]*:|\/\/|[#?])/i.test(path) || !/[\\/.]/.test(path)) return null;
   const line = Number(colon ?? hash);
   return line ? { path, line } : { path };
 }
 
-/** The path a `file:` address names on the agent's machine; anything else as it is. */
+/** The path a link names on the agent's machine: a `file:` address or the path itself, its `%20` read as a space. */
 export function filePath(raw: string): string {
-  const path = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(raw)?.[1];
-  if (path === undefined) return raw;
+  const path = raw.replace(/^file:\/\/(?:(?:localhost)?\/(?=[a-z]:[\\/])|(?=[a-z]:[\\/])|(?:localhost)?(?=\/))/i, "");
   try {
     return decodeURIComponent(path);
   } catch {
@@ -44,20 +52,45 @@ export function filePath(raw: string): string {
   }
 }
 
-const IMAGE_PATH = /^\/[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
+const IMAGE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** Code between backticks, and a character kept from being markup. */
 const CODE = /(`+)([\s\S]*?[^`])\1(?!`)/g;
 const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~-])/g;
+/**
+ * A path on Windows up to its last backslash, `C:\Users\me\` or `\\server\share\`, a folder's name of a few words too. Its
+ * backslashes are no escapes (`\.codex`), save two for one, as a careful agent writes them.
+ */
+const WINDOWS_PATH = /(^|[^A-Za-z0-9\\])((?:[A-Za-z]:|\\\\(?:\\\\)?[A-Za-z0-9][\w.$-]*)\\(?:(?:\*{1,2}|[^\\\s:*?|\x00]*(?: [^\\\s:*?|[\]\x00]+){0,3})\\)*)/g;
+/** The backslashes of such a path as `mark`, out of the way of `ESCAPED`. */
+const keepPaths = (s: string, mark: string) => s.replace(WINDOWS_PATH, (_, before: string, path: string) => before + path.replace(/^\\{2,4}/, mark + mark).replace(/\\{1,2}/g, mark));
+/** Stands for such a backslash until the text is drawn; `escape` takes it out of what a reply says. */
+const BACKSLASH = "\x01";
+const backslashes = (s: string) => s.replaceAll(BACKSLASH, "\\");
 // Where a link or a picture leads: in angle brackets anything, spaces too; else up to the parenthesis that closes it, holding pairs of them (`app/(auth)/page.tsx`).
 const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
-const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))\)`;
+// Then a title, `"…"` or `'…'`, which is not shown.
+const title = (quoted: string) => String.raw`(?:[ \t]+(?:${quoted}|'[^'\n]*'))?[ \t]*`;
+const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))${title("&quot;(?:(?!&quot;).)*&quot;")}\)`;
 const PICTURE = new RegExp(String.raw`!\[([^\]]*)\]${TARGET}`, "g");
-const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
+/** Also what follows the `!` of a picture that could not be drawn, for its reader to leave: a lookbehind would keep iOS before 16.4 from running the script. */
+const LINK = new RegExp(String.raw`\[([^\]]+)\]${TARGET}`, "g");
 /** The same of the source as written, before it is escaped. */
-const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))\)`, "g");
+const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))${title('"[^"\\n]*"')}\)`, "g");
+
+/** `__bold__`, not a name that holds or touches the marks: `mcp__github__search`, `src/__tests__/a.ts`, `__init__.py`. */
+const UNDERSCORED = /(^|[^A-Za-z0-9/\x01])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/\x01]|\.[A-Za-z0-9])/g;
+/** `*italic*`, not the stars of `src/*.ts, test/*.ts`. */
+const STARRED = /(^|[^*/\x01])\*(?!\.[A-Za-z])(?=\S)([^*]*[^*\s/\x01])\*(?!\*)/g;
+
+/** Whether a `**` or `~~` between two pieces of text may open and close: not between two slashes, nor where a path's stars begin or end it (`**` + `/*.ts`, `src/**`). */
+function flanks(before: string, after: string): { opens: boolean; closes: boolean } {
+  const slash = /[/\x01]/.test(before.at(-1) ?? "");
+  if (slash && /^[/\x01]/.test(after)) return { opens: false, closes: false };
+  return { opens: /^\S/.test(after) && !/^[/\x01]\*/.test(after) && !(slash && /^[.,;:)\]|，。、；：）]/.test(after)), closes: /\S/.test(before.at(-1) ?? "") };
+}
 
 /** Text between two `mark`s in `tag`: one opens before a character and closes after one, so `2 ** 3 ** 4` stays as written. */
 function between(text: string, mark: string, tag: string): string {
@@ -65,11 +98,12 @@ function between(text: string, mark: string, tag: string): string {
   let out = parts[0]!;
   let open: number | null = null;
   for (let i = 1; i < parts.length; i++) {
-    if (open !== null && /\S$/.test(parts[i - 1]!)) {
+    const { opens, closes } = flanks(parts[i - 1]!, parts[i]!);
+    if (open !== null && closes) {
       out = `${out.slice(0, open)}<${tag}>${out.slice(open + mark.length)}</${tag}>`;
       open = null;
     } else {
-      if (open === null && /^\S/.test(parts[i]!)) open = out.length;
+      if (open === null && opens) open = out.length;
       out += mark;
     }
     out += parts[i]!;
@@ -83,7 +117,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
   /** A target as written, its escaped characters read; null when it holds markup already made, which has no place in an attribute. */
   const target = (raw: string): string | null => {
-    const said = raw.replace(/\x00(\d+)\x00/g, (_, index: string) => slots[Number(index)] ?? "");
+    const said = backslashes(raw.replace(/\x00(\d+)\x00/g, (_, index: string) => slots[Number(index)] ?? ""));
     return said.includes("<") ? null : said;
   };
   /** Where markup already made begins in an address, which ends there; its length without any. */
@@ -99,8 +133,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
-  const text = escape(source)
-    .replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`))
+  const text = keepPaths(escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`)), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -109,12 +142,12 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     })
     // An address, or a file by its name: the path is its title.
     // A picture on the agent's machine is shown below its name: some agents only link what they drew.
-    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined) => {
+    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined, at: number, all: string) => {
       const raw = target(spaced ?? bare!);
-      if (!raw) return whole;
+      if (!raw || all[at - 1] === "!") return whole;
       if (/^https?:/.test(raw)) return stash(link(raw, label));
       const named = filePath(unescape(raw));
-      const src = named.startsWith("/") ? imageSrc(raw) : null;
+      const src = IMAGE_PATH.test(named) ? imageSrc(raw) : null;
       if (src) {
         const draw = drawn && !drawn.has(named);
         drawn?.add(named);
@@ -128,31 +161,77 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     })
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
 ;
-  return restore(between(between(text, "**", "strong"), "~~", "del")
-    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-    .replace(/(?<!\*)\*(?=\S)([^*]*[^*\s])\*(?!\*)/g, "<em>$1</em>")
-    .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>"));
+  return backslashes(restore(between(between(text, "**", "strong"), "~~", "del")
+    .replace(UNDERSCORED, "$1<strong>$2</strong>")
+    .replace(STARRED, "$1<em>$2</em>")
+    .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>")));
 }
 function cells(line: string): string[] {
-  const parts = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
-  return parts.map((s) => s.trim());
+  const row: string[] = [];
+  let escaped = false;
+  for (const part of line.trim().replace(/^\|/, "").split("|")) {
+    if (escaped) row[row.length - 1] += `|${part}`;
+    else row.push(part);
+    escaped = part.endsWith("\\");
+  }
+  if (row.length > 1 && !row.at(-1)) row.pop();
+  return row.map((s) => s.trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
-const FENCE = /^(`{3,}|~{3,})(.*)$/;
+/** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */
+const FENCE = /^(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+const columns = (space: string) => space.replace(/\t/g, "    ").length;
+
+/**
+ * The code block that begins at `lines[at]`, or null: its code without the indent of its fence (a list's), and its last line (`end`).
+ * One that opens on a list item's own line (`1. ```sh`) is moved to the next, so the item is read first and the block after it.
+ */
+export function fencedAt(lines: string[], at: number): { info: string; code: string; end: number; closed: boolean } | null {
+  const line = lines[at]!;
+  const indent = columns(/^\s*/.exec(line)![0]);
+  const fence = FENCE.exec(line.trim());
+  if (!fence) {
+    const item = listItem.exec(line);
+    if (item && FENCE.test(item[3]!.trim())) {
+      const before = line.slice(0, line.length - item[3]!.length);
+      lines.splice(at, 1, before, `${" ".repeat(columns(before))}${item[3]!}`);
+    }
+    return null;
+  }
+  const marker = fence[1]!;
+  const close = new RegExp(`^(\\s*)${marker[0]}{${marker.length},}\\s*$`);
+  const code: string[] = [];
+  let end = at + 1;
+  for (; end < lines.length; end++) {
+    const closing = close.exec(lines[end]!);
+    // One further in belongs to the code: a list with a block of its own, shown as Markdown.
+    if (closing && columns(closing[1]!) <= indent + 3) break;
+    let cut = 0;
+    for (let width = 0; width < indent && /[ \t]/.test(lines[end]![cut] ?? ""); cut++) width += lines[end]![cut] === "\t" ? 4 : 1;
+    code.push(lines[end]!.slice(cut));
+  }
+  return { info: fence[2]!.trim(), code: code.join("\n"), end, closed: end < lines.length };
+}
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
 const HEADING = /^(#{1,6})\s+(.+)$/;
-const isSeparators = (row: string[]) => row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c));
+/** The cells of the line under a table's header, as many as it has; null when the two begin no table. One dash is enough, but alone it is a list's (`- `). */
+function separatorsOf(header: string, line = ""): string[] | null {
+  if (!header.includes("|") || !(line.includes("|") || line.includes("---")) || listItem.test(line)) return null;
+  const row = cells(line);
+  return row.every((c) => /^:?-+:?$/.test(c)) && row.length === cells(header).length ? row : null;
+}
 
 /** What a line does with bold text: whether some is open at its end, and whether it closes what a line before it opened (`within`). */
 function boldOf(line: string, within: boolean): { open: boolean; closes: boolean } {
-  const parts = line.trim().replace(CODE, "x").replace(ESCAPED, "x").replace(BARE_URL, "x").split("**");
+  const parts = keepPaths(line.trim().replace(CODE, "x"), BACKSLASH).replace(ESCAPED, "x").replace(BARE_URL, "x").split("**");
   let open = within;
   let closes = false;
   for (let i = 1; i < parts.length; i++) {
-    if (open && /\S$/.test(parts[i - 1]!)) {
+    const mark = flanks(parts[i - 1]!, parts[i]!);
+    if (open && mark.closes) {
       open = false;
       closes = true;
-    } else if (!open && /^\S/.test(parts[i]!)) open = true;
+    } else if (!open && mark.opens) open = true;
   }
   return { open, closes: closes && within };
 }
@@ -162,7 +241,7 @@ function boldByLine(lines: string[], from: number): void {
   if (!lines[from]!.includes("**") || !boldOf(lines[from]!, false).open) return;
   for (let k = from + 1; k < lines.length; k++) {
     const t = lines[k]!.trim();
-    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || (t.includes("|") && isSeparators(cells(lines[k + 1] ?? "")))) return;
+    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || separatorsOf(t, lines[k + 1])) return;
     if (!t.includes("**")) continue;
     if (!boldOf(t, true).closes) return;
     lines[from] = `${lines[from]!.trimEnd()}**`;
@@ -195,39 +274,32 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     out = "";
   };
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]!;
-    let t = line.trim();
-    const fence = FENCE.exec(t);
+    const fence = fencedAt(lines, i);
     if (fence) {
       closeLists();
-      const code: string[] = [];
-      const marker = fence[1]!;
-      while (++i < lines.length) {
-        if (new RegExp(`^${marker[0]}{${marker.length},}\\s*$`).test(lines[i]!.trim())) break;
-        code.push(lines[i]!);
-      }
-      out += `<pre>${escape(code.join("\n"))}</pre>`;
+      out += `<pre>${escape(fence.code)}</pre>`;
+      i = fence.end;
       continue;
     }
-    const separators = cells(lines[i + 1] ?? "");
-    if (line.includes("|") && isSeparators(separators)) {
+    let line = lines[i]!;
+    let t = line.trim();
+    const separators = separatorsOf(line, lines[i + 1]);
+    if (separators) {
       closeLists();
       const headers = cells(line);
-      if (headers.length === separators.length) {
-        const cell = (value: string, index: number, tag: string) => {
-          const sep = separators[index]!;
-          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
-          return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
-        };
-        out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
-        i++;
-        while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
-          const row = cells(lines[++i]!);
-          out += `<tr>${headers.map((_, j) => cell(row[j] ?? "", j, "td")).join("")}</tr>`;
-        }
-        out += "</tbody></table></div>";
-        continue;
+      const cell = (value: string, index: number, tag: string) => {
+        const sep = separators[index]!;
+        const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
+        return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
+      };
+      out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
+      i++;
+      while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
+        const row = cells(lines[++i]!);
+        out += `<tr>${headers.map((_, j) => cell(row[j] ?? "", j, "td")).join("")}</tr>`;
       }
+      out += "</tbody></table></div>";
+      continue;
     }
     if (!t) continue;
     if (RULE.test(t)) { closeLists(); out += "<hr>"; continue; }
@@ -238,7 +310,7 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     }
     const item = listItem.exec(line);
     if (item) {
-      const indent = item[1]!.replace(/\t/g, "    ").length;
+      const indent = columns(item[1]!);
       const tag = /^\d/.test(item[2]!) ? "ol" : "ul";
       while (lists.length && lists.at(-1)!.indent > indent) closeList();
       if (lists.length && lists.at(-1)!.indent === indent && lists.at(-1)!.tag !== tag) closeList();

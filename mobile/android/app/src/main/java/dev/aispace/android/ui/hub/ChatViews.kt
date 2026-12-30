@@ -137,6 +137,7 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.R
 import dev.aispace.android.core.AgentGroups
 import dev.aispace.android.core.Catalogue
+import dev.aispace.android.core.InlineMarks
 import dev.aispace.android.core.Inventory
 import dev.aispace.android.core.MachineInventory
 import dev.aispace.android.core.CatalogueEntry
@@ -796,6 +797,13 @@ internal fun inlineMarkdown(
     val n = text.length
     while (i < n) {
         val c = text[i]
+        // The backslashes of a path on Windows are no escapes.
+        val path = InlineMarks.pathEnd(text, i)
+        if (path > i) {
+            append(InlineMarks.path(text.substring(i, path)))
+            i = path
+            continue
+        }
         // An escaped punctuation mark is itself.
         if (c == '\\' && i + 1 < n && text[i + 1] in "\\`*_[]()#+-.!~") {
             append(text[i + 1])
@@ -803,21 +811,35 @@ internal fun inlineMarkdown(
             continue
         }
         if (c == '`') {
-            val end = text.indexOf('`', i + 1)
-            if (end > i + 1) {
-                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = code)) { append(text.substring(i + 1, end)) }
-                i = end + 1
-                continue
+            // As many backticks end the code as began it.
+            var from = i
+            while (from < n && text[from] == '`') from += 1
+            val ticks = text.substring(i, from)
+            var end = text.indexOf(ticks, from)
+            while (end >= 0 && text.getOrNull(end + ticks.length) == '`') {
+                while (end < n && text[end] == '`') end += 1
+                end = text.indexOf(ticks, end)
             }
+            if (end > from) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = code)) { append(text.substring(from, end)) }
+                i = end + ticks.length
+            } else {
+                append(ticks)
+                i = from
+            }
+            continue
         }
         if ((c == '*' || c == '_') && i + 1 < n && text[i + 1] == c) {
             val marker = "$c$c"
-            val end = text.indexOf(marker, i + 2)
-            if (end > i + 2 && !text[i + 2].isWhitespace()) {
+            val end = InlineMarks.end(text, i, marker)
+            if (end > i + 2) {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage)) }
                 i = end + 2
-                continue
+            } else {
+                append(marker)
+                i += 2
             }
+            continue
         }
         if (c == '~' && i + 1 < n && text[i + 1] == '~') {
             val end = text.indexOf("~~", i + 2)
@@ -827,9 +849,9 @@ internal fun inlineMarkdown(
                 continue
             }
         }
-        if ((c == '*' || c == '_') && i + 1 < n && !text[i + 1].isWhitespace() && (c == '*' || i == 0 || !text[i - 1].isLetterOrDigit())) {
-            val end = text.indexOf(c, i + 1)
-            if (end > i + 1 && !text[end - 1].isWhitespace() && text.substring(i + 1, end).none { it == '\n' }) {
+        if (c == '*' || c == '_') {
+            val end = InlineMarks.end(text, i, c.toString())
+            if (end > i + 1 && text.indexOf('\n', i).let { it < 0 || it > end }) {
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inlineMarkdown(text.substring(i + 1, end), link, code, openImage)) }
                 i = end + 1
                 continue
@@ -842,7 +864,7 @@ internal fun inlineMarkdown(
             val close = text.indexOf(']', open + 1)
             if (close > open && close + 1 < n && text[close + 1] == '(') {
                 val paren = text.indexOf(')', close + 2)
-                val url = if (paren > close) text.substring(close + 2, paren).trim() else ""
+                val url = if (paren > close) InlineMarks.target(text.substring(close + 2, paren)) else ""
                 if (paren > close && url.isNotEmpty() && !url.contains(' ')) {
                     val label = text.substring(open + 1, close).ifEmpty { if (picture) url.substringAfterLast('/') else "" }
                     val styles = TextLinkStyles(style = SpanStyle(color = link, textDecoration = TextDecoration.Underline))
@@ -850,7 +872,7 @@ internal fun inlineMarkdown(
                     val viewed = openImage != null && (dev.aispace.android.core.ReplyImages.isPicturePath(url) || picture)
                     val annotation = when {
                         viewed -> LinkAnnotation.Clickable(url, styles) { openImage?.invoke(url) }
-                        dev.aispace.android.core.ReplyImages.isWeb(url) || !url.startsWith("/") -> LinkAnnotation.Url(url, styles)
+                        dev.aispace.android.core.ReplyImages.isWeb(url) || !(url.startsWith("/") || InlineMarks.isDrive(url)) -> LinkAnnotation.Url(url, styles)
                         else -> null
                     }
                     if (annotation != null) {
