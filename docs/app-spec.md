@@ -410,7 +410,7 @@ ai-space reads the sheet and the mood (`/api/pets`, `/api/pets/:app/:name/sheet`
 The pets that come with ai-space (the panel's Claude, and the same Claude in the desktop and iPhone clients) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
 
 ```json
-{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
+{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0, "problems": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
 ```
 
 The first rule that holds sets it:
@@ -421,23 +421,24 @@ The first rule that holds sets it:
 | `error` | a turn failed or timed out in the last 10 minutes, and that agent has not run since | `stay` | that agent's chat |
 | `working` | agent turns are running (a background turn counts) | `roam` | the newest one's chat |
 | `done` | a turn ended well in the last minute | `roam` | that agent's chat |
+| `error` (`reason: problem`) | the Space's watch has a problem open, here or on a peer, that the person does not ignore ([ops.md](ops.md)) | `stay` | none |
 | `waiting` (`reason: inbox`) | the inbox has unread `alert` or `warn` threads, not done, that had news in the last 24 hours | `roam` | the inbox |
 | `waiting` (`reason: feedback`) | a Fix this request waits on the person (`later` or `review`, [feedback.md](feedback.md)) | `roam` | none |
 | `sleep` | no turn started or ended for two hours | `stay` | none |
 | `idle` | otherwise | `roam` | none |
 
-Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
+Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. The problems are its peers' too. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`); the dog (12 × 4: walk, lie, sit, bark) is in the panel only (`DOG.moods`):
 
-| `state` | Claude rests in | played once as it begins |
-| --- | --- | --- |
-| `working` | look | |
-| `waiting` | hop while it stays, look while it roams | |
-| `error` | look | |
-| `done` | look | jump (the spin) |
-| `sleep` | sleep | |
-| `idle` | look, sleep or hop at random, as without a mood | |
+| `state` | Claude rests in | played once as it begins | The dog |
+| --- | --- | --- | --- |
+| `working` | look | | sit |
+| `waiting` | hop while it stays, look while it roams | | bark while it stays, sit while it roams |
+| `error` | look | | bark |
+| `done` | look | jump (the spin) | sit, one bark first |
+| `sleep` | sleep | | lie |
+| `idle` | look, sleep or hop at random, as without a mood | | lie or sit at random |
 
-A click opens `open` (the panel's chat or inbox window; the clients' own pages), else the pet jumps.
+A click opens `open` (the panel's chat or inbox window; the clients' own pages), else the pet jumps, or barks.
 
 ### `skills`
 

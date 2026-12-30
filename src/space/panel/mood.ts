@@ -5,12 +5,13 @@ import { type AgentState, agentStates } from "./agent-states.ts";
  * The Space's mood (docs/app-spec.md#space-mood): what the panel's own desk pet, and the native
  * clients' pets, show about the Space. ai-space works it out from what it already holds (the agent
  * turns running and just ended, the approvals they wait on, the inbox's recent alerts, the feedback
- * waiting on the person); a client only reads it and draws its pet accordingly. Rules, first match wins:
+ * waiting on the person, the problems its watch has open); a client only reads it and draws its pet accordingly. Rules, first match wins:
  *
  *   waiting   a running turn waits on an approval or a question             stay, opens that chat
  *   error     a turn failed in the last 10 minutes and nothing came after   stay, opens that chat
  *   working   turns are running                                             roam, opens the newest
  *   done      a turn ended well in the last minute                          roam, opens that chat
+ *   error     the Space's watch has an open problem (reason problem)        stay
  *   waiting   the inbox has unread alert or warn threads from the last day  roam, opens the inbox
  *   waiting   feedback waits on the person (reason feedback)                roam
  *   sleep     no turn started or ended for two hours                        stay
@@ -24,7 +25,7 @@ import { type AgentState, agentStates } from "./agent-states.ts";
  */
 
 export type MoodState = "working" | "waiting" | "error" | "done" | "idle" | "sleep";
-export type MoodReason = "approval" | "inbox" | "feedback";
+export type MoodReason = "approval" | "problem" | "inbox" | "feedback";
 /** What a click on the pet opens: an agent's chat (`<app>/<agent>`), or the inbox. */
 export type MoodOpen = { kind: "chat"; agent: string } | { kind: "inbox" };
 
@@ -38,7 +39,7 @@ export type SpaceMoodView = {
   say?: { en: string; zh: string };
   open?: MoodOpen;
   /** `unread` is every unread inbox thread, shown for reference; `alerts` is what sets the inbox's mood. */
-  counts: { running: number; waiting: number; failed: number; unread: number; alerts: number; feedback: number };
+  counts: { running: number; waiting: number; failed: number; unread: number; alerts: number; feedback: number; problems: number };
   /** Each agent with a turn running, by `<app>/<agent>`: `working`, or `waiting` on the person. */
   agents: Record<string, AgentState>;
   asOf: string;
@@ -57,6 +58,8 @@ export type MoodInput = {
   /** Unread alert and warn threads from the last ALERT_MS: plain unread news does not wait on the person. */
   alerts: number;
   feedback: number;
+  /** Problems the watch has open on this machine and its peers, without those the person ignores (docs/ops.md). */
+  problems?: number;
   title?: (agent: string) => AgentTitle | undefined;
 };
 
@@ -80,7 +83,7 @@ export function spaceMood(input: MoodInput, now: number): SpaceMoodView {
   const lastOf = new Map<string, RunInfo>();
   for (const r of ended) if (!lastOf.has(r.agent)) lastOf.set(r.agent, r);
   const failed = [...lastOf.values()].filter((r) => FAILED.has(r.status) && now - r.finishedAt! < ERROR_MS && !runningAgents.has(r.agent));
-  const counts = { running: input.running.length, waiting: input.waiting.length, failed: failed.length, unread: input.unread, alerts: input.alerts, feedback: input.feedback };
+  const counts = { running: input.running.length, waiting: input.waiting.length, failed: failed.length, unread: input.unread, alerts: input.alerts, feedback: input.feedback, problems: input.problems ?? 0 };
   const base = { ok: true as const, counts, agents: agentStates(input.running, input.waiting), asOf: new Date(now).toISOString() };
   const line = (one: (t: AgentTitle) => [string, string], many: (n: number) => [string, string], runs: RunInfo[]) => {
     const [en, zh] = runs.length === 1 ? one(name(runs[0]!.agent)) : many(runs.length);
@@ -123,6 +126,10 @@ export function spaceMood(input: MoodInput, now: number): SpaceMoodView {
     const t = name(last.agent);
     return { ...base, state: "done", move: "roam", say: { en: `${t.en} is done`, zh: `${zhOf(t)} 做完了` }, open: { kind: "chat", agent: last.agent } };
   }
+  if (counts.problems > 0) {
+    const n = counts.problems;
+    return { ...base, state: "error", reason: "problem", move: "stay", say: { en: n === 1 ? "1 problem to look at" : `${n} problems to look at`, zh: `有 ${n} 个问题要看一下` } };
+  }
   if (input.alerts > 0) {
     const n = input.alerts;
     return { ...base, state: "waiting", reason: "inbox", move: "roam", say: { en: n === 1 ? "1 unread alert in the inbox" : `${n} unread alerts in the inbox`, zh: `收件箱有 ${n} 条警报未读` }, open: { kind: "inbox" } };
@@ -143,6 +150,7 @@ export type MoodSources = {
   /** Unread alert and warn threads whose latest notification came at or after `since`. */
   alerts?: (since: number) => number;
   feedback?: () => number;
+  problems?: () => number;
   title?: (agent: string) => AgentTitle | undefined;
   now?: () => number;
 };
@@ -172,6 +180,7 @@ export class SpaceMood {
         unread: count(s.unread),
         alerts: count(s.alerts && (() => s.alerts!(now - ALERT_MS))),
         feedback: count(s.feedback),
+        problems: count(s.problems),
         ...(s.title ? { title: s.title } : {}),
       },
       now,

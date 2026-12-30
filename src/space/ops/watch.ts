@@ -108,6 +108,12 @@ export class OpsWatch {
     return this.sources.peers().map(({ ops, ...p }) => ({ ...p, sleeps: sleeps.has(`peer:${p.name}`), ...(ops ? { ops: { ...ops, problems: ignoredHere(ops.problems, p.name, ignored) } } : {}) }));
   }
 
+  /** How many problems are open here and on the peers, without what the person ignores. A peer's own peers are its business. */
+  openProblems(): number {
+    const peers = this.machines().flatMap((m) => m.ops?.problems.filter((p) => p.kind !== "peer") ?? []);
+    return [...this.store.open(), ...peers].filter((p) => !p.ignored).length;
+  }
+
   private outbound(): boolean {
     return this.store.settings().notify && this.sources.outbound();
   }

@@ -55,7 +55,7 @@ describe("space mood", () => {
     const asking = run("ai-todo/planner", "running", 5_000);
     const mood = spaceMood({ ...quiet, running: [asking, run("a/b", "running", 1_000)], waiting: [asking], ended: [run("c/d", "error", 60_000, 30_000)], unread: 3, title: titles }, NOW);
     expect(mood).toMatchObject({ state: "waiting", reason: "approval", move: "stay", say: { en: "Planner is waiting for you", zh: "规划师 在等你" }, open: { kind: "chat", agent: "ai-todo/planner" } });
-    expect(mood.counts).toEqual({ running: 2, waiting: 1, failed: 1, unread: 3, alerts: 0, feedback: 0 });
+    expect(mood.counts).toEqual({ running: 2, waiting: 1, failed: 1, unread: 3, alerts: 0, feedback: 0, problems: 0 });
     expect(mood.agents).toEqual({ "ai-todo/planner": "waiting", "a/b": "working" });
   });
 
@@ -95,6 +95,16 @@ describe("space mood", () => {
     expect(fb.open).toBeUndefined();
     // Work in progress outranks the inbox.
     expect(spaceMood({ ...quiet, alerts: 2, running: [run("a/b", "running", 1_000)] }, NOW).state).toBe("working");
+  });
+});
+
+describe("problems of the Space's watch", () => {
+  test("show once no agent has something to say, before the inbox", () => {
+    const mood = spaceMood({ ...quiet, problems: 2, alerts: 3, feedback: 1 }, NOW);
+    expect(mood).toMatchObject({ state: "error", reason: "problem", move: "stay", say: { en: "2 problems to look at", zh: "有 2 个问题要看一下" }, counts: { problems: 2 } });
+    expect(mood.open).toBeUndefined();
+    expect(spaceMood({ ...quiet, problems: 1 }, NOW).say?.en).toBe("1 problem to look at");
+    expect(spaceMood({ ...quiet, problems: 2, running: [run("a/b", "running", 1_000)] }, NOW).state).toBe("working");
   });
 });
 

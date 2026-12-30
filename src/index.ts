@@ -819,6 +819,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         const c = feedback.counts();
         return c.later + c.review;
       },
+      problems: () => ops.openProblems(),
       title: (agent) => {
         const builtin = builtinAgentViews().find((v) => v.id === agent);
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
