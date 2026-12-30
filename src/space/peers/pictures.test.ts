@@ -172,3 +172,48 @@ describe("a photo an agent's reply shows, from a peer on a slow link", () => {
     }
   });
 });
+
+describe("a file a peer's agent linked, to save", () => {
+  const FILE = "/api/peers/:peer/agents/:app/:agent/sessions/:sid/file";
+  const params = { peer: "box", app: "space", agent: "assistant", sid: "s1" };
+  const path = "/api/peers/box/agents/space/assistant/sessions/s1/file?path=%2Fw%2Fa.html";
+  /** The hub's route over a real client whose peer answers so. */
+  async function through(answer: (req: Request) => Response, headers: Record<string, string> = {}) {
+    const peer = Bun.serve({ port: 0, fetch: answer });
+    const client = new PeerClient({ name: "box", url: `http://127.0.0.1:${peer.port}`, token: "t", headers: {}, refreshMs: 30_000 }, {});
+    const routes = createPeerRoutes({ hub: { get: () => client } as unknown as PeerHub, layout: {} as LayoutStore, registry: {} as AppRegistry });
+    try {
+      const handler = (routes[FILE] as Record<string, (req: unknown, server: unknown) => Promise<Response>>).GET!;
+      const r = await handler(Object.assign(new Request(`http://hub${path}`, { headers }), { params }), undefined);
+      return { status: r.status, headers: r.headers, text: await r.text() };
+    } finally {
+      peer.stop(true);
+    }
+  }
+  const attachment = { "content-disposition": 'attachment; filename="a.html"' };
+
+  test("the part asked for comes through, and nothing the peer says makes it a page here", async () => {
+    let asked: string | null = null;
+    const r = await through((req) => {
+      asked = req.headers.get("range");
+      return new Response("la", { status: 206, headers: { ...attachment, "content-type": "text/html", "content-range": "bytes 1-2/4", "accept-ranges": "bytes" } });
+    }, { range: "bytes=1-2" });
+    expect(asked as string | null).toBe("bytes=1-2");
+    expect([r.status, r.text, r.headers.get("content-range"), r.headers.get("content-disposition")]).toEqual([206, "la", "bytes 1-2/4", attachment["content-disposition"]]);
+    expect([r.headers.get("content-type"), r.headers.get("x-content-type-options")]).toEqual(["application/octet-stream", "nosniff"]);
+  });
+
+  test("a part of a version only the peer can tell is not asked for: the whole file comes", async () => {
+    let asked: string | null = "";
+    await through((req) => ((asked = req.headers.get("range")), new Response("lala", { headers: attachment })), { range: "bytes=1-2", "if-range": '"v1"' });
+    expect(asked).toBeNull();
+  });
+
+  test("its refusal keeps its reason; a page of an older Server is an error, not a file", async () => {
+    const gone = await through(() => Response.json({ ok: false, error: "x", reason: "gone" }, { status: 404 }));
+    expect([gone.status, JSON.parse(gone.text).reason]).toEqual([404, "gone"]);
+    const old = await through(() => new Response("<script>", { headers: { "content-type": "text/html" } }));
+    expect([old.status, old.headers.get("content-type")]).toEqual([404, "application/json; charset=utf-8"]);
+    expect((await through(() => new Response("<script>", { status: 502, headers: { "content-type": "text/html" } }))).text).not.toContain("<script>");
+  });
+});

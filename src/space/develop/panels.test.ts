@@ -375,6 +375,10 @@ describe("files", () => {
     expect(raw.headers.get("content-type")).toBe("image/png");
     expect(raw.headers.get("x-content-type-options")).toBe("nosniff");
     await expect(p.raw(970, "a.txt")).rejects.toMatchObject({ status: 415 });
+    // Any file to save, the way the viewer cannot show it.
+    const saved = await p.download(new Request("http://x/"), 970, "pic.png");
+    expect([saved.status, saved.headers.get("content-type"), saved.headers.get("content-disposition")]).toEqual([200, "application/octet-stream", `attachment; filename="pic.png"; filename*=UTF-8''pic.png`]);
+    for (const path of ["gone.pdf", "../outside.pdf", ".git/config"]) expect(await (await p.download(new Request("http://x/"), 970, path)).json()).toMatchObject({ ok: false, reason: "gone" });
   });
 
   test("traversal, .git and absolute paths outside are refused", async () => {

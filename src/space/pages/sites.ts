@@ -3,6 +3,7 @@
  * cookies. A page answers at `/p/<name>/` (path mode, no DNS needed) and, when a domain is
  * configured, also at `<name>.<domain>` (subdomain mode).
  */
+import { rangeOf } from "../file-download.ts";
 import type { Config } from "./config.ts";
 import { kindOf } from "./kinds/index.ts";
 import { shellHtml } from "./shell.ts";
@@ -107,23 +108,6 @@ export type Serve = {
   /** Rewrites HTML and CSS bodies (the preview injects the selection overlay and fixes root links). */
   rewrite?: (text: string, kind: "html" | "css") => string;
 };
-
-/**
- * The part of a file a request asks for (`Range`), its end not included: how a player reads a video, and
- * Safari plays none from a server that does not answer it. Null: the whole file (no range, several at
- * once, not one in bytes, or for another version of the file, `If-Range`); "none": past its end.
- */
-function rangeOf(req: Request, size: number, etag: string): { start: number; end: number } | "none" | null {
-  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range")?.trim() ?? "");
-  if (!m || req.method !== "GET" || (!m[1] && !m[2])) return null;
-  const only = req.headers.get("if-range");
-  if (only !== null && only !== etag) return null;
-  if (!m[1]) return Number(m[2]) && size ? { start: Math.max(0, size - Number(m[2])), end: size } : "none";
-  const start = Number(m[1]);
-  const last = m[2] ? Number(m[2]) : size - 1;
-  if (m[2] && last < start) return null;
-  return start < size ? { start, end: Math.min(last + 1, size) } : "none";
-}
 
 export async function serveFile(s: Serve): Promise<Response> {
   const method = s.req.method;

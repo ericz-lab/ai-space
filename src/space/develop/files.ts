@@ -2,6 +2,8 @@ import { lstat, readdir, stat } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
 import { cleanEnv } from "../deploy/deploy.ts";
 import { quiet } from "../runtimes/process.ts";
+import { fileDownload } from "../file-download.ts";
+import { json } from "../http.ts";
 import { git } from "../worktrees/git.ts";
 import { PathError, inside } from "./paths.ts";
 
@@ -152,4 +154,13 @@ export async function rawImage(root: string, rel: string): Promise<Response> {
   if (!s.isFile()) throw new PathError(400, `not a file: ${rel}`);
   if (s.size > FILE_LIMITS.imageBytes) throw new PathError(413, `the picture is ${s.size} bytes; the viewer shows up to ${FILE_LIMITS.imageBytes}`);
   return new Response(Bun.file(real), { headers: { "content-type": type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+}
+
+/** A file to save, whatever it is: a PDF, a recording, a film the viewer does not show. */
+export async function downloadFile(req: Request, root: string, rel: string): Promise<Response> {
+  const real = await resolveIn(root, rel).catch((e: unknown) => {
+    if (e instanceof PathError && e.status === 404) return null;
+    throw e;
+  });
+  return (real && (await fileDownload(req, real, rel.split(/[\\/]/).at(-1)))) || json({ ok: false, error: `no such file in the session's directory: ${rel}`, reason: "gone" }, 404);
 }

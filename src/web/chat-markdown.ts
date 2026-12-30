@@ -29,7 +29,9 @@ export function trimUrl(u: string): string {
 export type LocalImage = (path: string) => string | null;
 /** Whether a file a reply names can be opened here: its reference is then a button with `data-file` and `data-line`. */
 export type OpensFile = (path: string) => boolean;
-export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile };
+/** Where a file a reply links to by its whole path on the agent's machine is saved from (`…/sessions/:sid/file?path=`), when it cannot be opened here. */
+export type LocalFile = (path: string) => string | null;
+export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile; localFile?: LocalFile };
 
 /** A link's target that is a file on the agent's machine, `:12`, `:12-20` or `#L12` its line, a heading left out (`a.md#setup`); null for an address, an anchor or anything else. */
 export function fileTarget(raw: string): { path: string; line?: number } | null {
@@ -53,6 +55,8 @@ export function filePath(raw: string): string {
 }
 
 const IMAGE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
+/** A whole path, and not a folder's. */
+const FILE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*[^\\/\0]$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
@@ -156,7 +160,10 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
       const file = fileTarget(named);
       if (!file) return whole;
       const path = escape(file.path);
-      if (!opts.opensFile?.(file.path)) return stash(`<span class="md-file" title="${path}">${label}</span>`);
+      if (!opts.opensFile?.(file.path)) {
+        const saved = FILE_PATH.test(file.path) ? opts.localFile?.(file.path) : null;
+        return stash(saved ? `<a class="md-file" href="${escape(saved)}" title="${path}" download>${label}</a>` : `<span class="md-file" title="${path}">${label}</span>`);
+      }
       return stash(`<button type="button" class="md-file" title="${path}" data-file="${path}"${file.line ? ` data-line="${file.line}"` : ""}>${label}</button>`);
     })
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })

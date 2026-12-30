@@ -49,6 +49,7 @@ GET  /_space/assistant/watch               SSE: the agent's runs starting and en
 GET  /_space/assistant/sessions            the agent's sessions
 GET  /_space/assistant/sessions/:sid       a session's transcript and its page context
 GET  /_space/assistant/sessions/:sid/image?path=   a picture the agent's replies named
+GET  /_space/assistant/sessions/:sid/file?path=    a file the agent's replies linked, to save
 POST /_space/assistant/cards/state         { card } → /api/agents/cards/state for this agent
 POST /_space/assistant/cards/action        { token, card, action, items? } → /api/agents/cards/action (a token of this app's turns)
 GET  /_space/assistant/speech/status       as /api/assistant/speech/status, the app from the router

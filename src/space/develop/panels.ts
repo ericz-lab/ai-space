@@ -9,7 +9,7 @@ import { type CheckPick, type CheckView, type PrCheck, checkViews, pickedFailing
 import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBranch, gitFacts, sessionDiff } from "./changes.ts";
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
-import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
+import { downloadFile, FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
 import { linesText } from "../worktrees/seen-lines.ts";
 import { forkOf } from "../worktrees/base.ts";
@@ -203,6 +203,9 @@ export class PanelService {
   }
   file(id: number, path: string) {
     return readFile(this.target(id).cwd, path);
+  }
+  download(req: Request, id: number, path: string) {
+    return downloadFile(req, this.target(id).cwd, path);
   }
   raw(id: number, path: string) {
     return rawImage(this.target(id).cwd, path);

@@ -2,6 +2,7 @@ import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } fro
 import { fencedAt, mdBlocks } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
+import { savesFile } from "../../reply-file.ts";
 import { useTranscriptActions } from "./context.ts";
 
 /**
@@ -100,8 +101,10 @@ const Prose = memo(function Prose({ text }: { text: string }) {
 // List and status updates also render the surrounding conversation. Replacing unchanged
 // innerHTML discards the reader's DOM selection and the browser's scroll anchor.
 const Markdown = memo(function Markdown({ text, live }: { text: string; live?: boolean }) {
+  const { t } = useLang();
   const { onOpenFile } = useTranscriptActions();
   const openFile = (e: MouseEvent) => {
+    if (savesFile(e, t)) return;
     const file = e.target instanceof Element ? e.target.closest<HTMLElement>("button[data-file]") : null;
     if (file) onOpenFile(file.dataset.file!, Number(file.dataset.line) || undefined);
   };

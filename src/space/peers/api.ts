@@ -15,6 +15,7 @@ import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
 import { bodyFields, fieldsOrNull } from "../decode.ts";
 import { asksPart, messagesPart } from "../agents/window.ts";
+import { DOWNLOAD_HEADERS } from "../file-download.ts";
 import { error, json } from "../http.ts";
 import { newSession, takenOnce, takenRun } from "./sent.ts";
 
@@ -41,7 +42,7 @@ import { newSession, takenOnce, takenRun } from "./sent.ts";
  *   GET   /api/peers/:peer/widgets/:app/:name/embed     │ the token and extra headers added, the
  *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ answer streamed back as is
  *   POST  /api/peers/:peer/agents/:app/:agent/warm      │
- *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image]] │
+ *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image|/file]] │
  *   GET   /api/peers/:peer/agents/runs                  │
  *   GET   /api/peers/:peer/agents/:app/:agent/runs[/:id[/events]] │
  *   POST  /api/peers/:peer/agents/:app/:agent/runs/:id/stop │
@@ -179,6 +180,34 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       if (!body) return error(502, `peer ${req.params.peer} sent no transcript`);
       return json(typeof body.from === "number" || !Array.isArray(body.messages) ? body : { ...body, ...messagesPart(req, body.messages) });
     };
+
+  /**
+   * A file a peer's agent linked, to save (agents/reply-files.ts). It arrives on this panel's origin, so what keeps
+   * a browser from opening it as a page is set here, whatever the peer said. An answer that is no such file (an
+   * older Server's own page) is an error. `If-Range` names a version only the peer knows: the whole file is sent then.
+   */
+  const file: PeerHandler = async (req) => {
+    if (escaped(req)) return error(404, "not found");
+    let client;
+    try {
+      client = clientOf(req.params.peer);
+    } catch (e) {
+      return error(404, (e as Error).message);
+    }
+    const u = new URL(req.url);
+    const range = req.headers.has("if-range") ? null : req.headers.get("range");
+    let up;
+    try {
+      up = await client.forward(req, u.pathname.replace(/^\/api\/peers\/[^/]+/, "/api/peer") + u.search, { timeoutMs: FORWARD_TIMEOUT_MS, keeps: ["content-disposition", "content-range", "accept-ranges"], ...(range ? { headers: { range } } : {}) });
+    } catch (e) {
+      return error(502, `peer ${client.name} unreachable: ${String((e as Error).message ?? e).slice(0, 200)}`);
+    }
+    const named = /^attachment;/.test(up.headers.get("content-disposition") ?? "");
+    if (named) return new Response(up.body, { status: up.status, headers: { ...Object.fromEntries(up.headers), ...DOWNLOAD_HEADERS } });
+    const said = up.ok ? null : fieldsOrNull(await up.json().catch(() => null));
+    if (up.ok) await up.body?.cancel().catch(() => {});
+    return said ? json(said, up.status) : error(up.ok ? 404 : up.status, `peer ${client.name} does not send files: it runs an older Server`);
+  };
 
   /**
    * A peer's agent routes for the owner, or for an app the operator lists in SPACE_AGENT_CALLERS
@@ -365,6 +394,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: inParts(agentProxy(FORWARD_TIMEOUT_MS)) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS, proxy(FORWARD_TIMEOUT_MS, true)) },
+    "/api/peers/:peer/agents/:app/:agent/sessions/:sid/file": { GET: agentProxy(FORWARD_TIMEOUT_MS, file) },
     // An app on this hub reading a peer app's API; the peer bounds the call with its own timeout.
     // A legacy peer of that name wins; otherwise a connection whose Space has that label and shares the app.
     "/api/peers/:peer/apps/:app/proxy/*": {

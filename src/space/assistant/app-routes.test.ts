@@ -35,7 +35,7 @@ const YAML = [
   "",
 ].join("\n");
 
-type Call = { key: string; params: Record<string, string>; url: string; body: Record<string, unknown> | undefined; authorization: string | null; cookie: string | null; access: string | null };
+type Call = { key: string; params: Record<string, string>; url: string; body: Record<string, unknown> | undefined; authorization: string | null; cookie: string | null; access: string | null; range: string | null };
 
 const peerAgent = (runtime: string, values: string[]): AgentView => ({
   id: "board/analyst", app: "board", name: "analyst", title: "Analyst", avatar: "", appIcon: "", runtime,
@@ -48,10 +48,10 @@ function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directT
   const calls: Call[] = [];
   const record = (key: string) => async (req: Request & { params: Record<string, string> }) => {
     const text = req.method === "GET" ? "" : await req.text();
-    calls.push({ key, params: { ...req.params }, url: req.url, body: text ? JSON.parse(text) : undefined, authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), access: req.headers.get(ACCESS_USER_HEADER) });
+    calls.push({ key, params: { ...req.params }, url: req.url, body: text ? JSON.parse(text) : undefined, authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), access: req.headers.get(ACCESS_USER_HEADER), range: req.headers.get("range") });
     return Response.json({ ok: true, key }, { headers: { "x-run-id": "run-1" } });
   };
-  const keys = ["chat", "runs", "runs/:id", "runs/:id/events", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid", "watch", "sessions", "sessions/:sid", "sessions/:sid/image"];
+  const keys = ["chat", "runs", "runs/:id", "runs/:id/events", "runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid", "watch", "sessions", "sessions/:sid", "sessions/:sid/image", "sessions/:sid/file"];
   const agents = {
     ...Object.fromEntries(keys.map((k) => [`/api/agents/:app/:agent/${k}`, { GET: record(`/api/agents/:app/:agent/${k}`), POST: record(`/api/agents/:app/:agent/${k}`) }])),
     "/api/agents/cards/state": { POST: record("/api/agents/cards/state") },
@@ -246,6 +246,7 @@ describe("the binding to the manifest's agent and tier", () => {
     await send(app.routes, "/_space/assistant/sessions");
     await send(app.routes, "/_space/assistant/sessions/s1");
     await send(app.routes, "/_space/assistant/sessions/s1/image?path=/tmp/a.png");
+    await send(app.routes, "/_space/assistant/sessions/s1/file?path=/tmp/a.pdf", { headers: { range: "bytes=0-0" } });
     expect(calls.map((c) => `${new URL(c.url).pathname}${new URL(c.url).search}`)).toEqual([
       "/api/agents/board/analyst/runs?recent=60",
       "/api/agents/board/analyst/runs/r1",
@@ -256,7 +257,9 @@ describe("the binding to the manifest's agent and tier", () => {
       "/api/agents/board/analyst/sessions",
       "/api/agents/board/analyst/sessions/s1",
       "/api/agents/board/analyst/sessions/s1/image?path=%2Ftmp%2Fa.png",
+      "/api/agents/board/analyst/sessions/s1/file?path=%2Ftmp%2Fa.pdf",
     ]);
+    expect(calls.at(-1)!.range).toBe("bytes=0-0");
     expect(calls[4]!.body).toEqual({ decision: "allow", answers: { a: ["yes"] } });
     expect(calls.every((c) => c.params.app === "board" && c.params.agent === "analyst")).toBe(true);
   });

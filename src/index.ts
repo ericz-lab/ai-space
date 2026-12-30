@@ -1775,6 +1775,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/api/agents/:app/:agent/sessions": "app",
       "/api/agents/:app/:agent/sessions/:sid": "app",
       "/api/agents/:app/:agent/sessions/:sid/image": "app",
+      "/api/agents/:app/:agent/sessions/:sid/file": "app",
       // The peers' agents for an app listed in SPACE_AGENT_CALLERS; the route checks the caller (peers/api.ts).
       "/api/peers/:peer/agents/:app/:agent/chat": "app",
       "/api/peers/:peer/agents/:app/:agent/runs": "app",
@@ -1787,6 +1788,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/api/peers/:peer/agents/:app/:agent/sessions": "app",
       "/api/peers/:peer/agents/:app/:agent/sessions/:sid": "app",
       "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": "app",
+      "/api/peers/:peer/agents/:app/:agent/sessions/:sid/file": "app",
       "/api/checks": "app-read",
       "/api/panel/packages/apps/:app/checks/:check": "app-read",
       // An app's /api/ paths on a peer, as an app on this machine reaches another app's port directly (ai-usage, asset-center);
