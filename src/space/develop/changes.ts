@@ -9,7 +9,8 @@ import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
  *
  * - `uncommitted`: the working tree and the index against HEAD, untracked files included;
  * - `base`: everything (committed and not) against where the work started: a worktree's base commit,
- *   else the merge-base of HEAD with the repository's default branch;
+ *   or the newer one of its base branch that the work has taken in since; else the merge-base of HEAD
+ *   with the repository's default branch;
  * - `turn`: what one turn changed: its snapshot (snapshots.ts) against the next turn's, or against
  *   the files now for the newest turn.
  *
@@ -76,11 +77,31 @@ export async function defaultBranch(top: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * The newest commit of the branch `ref` that HEAD holds, or null. Only the first parents of `ref`
+ * count: once HEAD's branch is merged there with a merge commit, its own commits stay its own, where the merge-base would be HEAD.
+ */
+export async function forkOf(top: string, ref: string): Promise<string | null> {
+  const lacks = await git(top, ["rev-list", "--first-parent", "--parents", "--end-of-options", ref, "^HEAD", "--"]);
+  if (lacks.code !== 0) return null;
+  // The oldest one HEAD lacks sits on it; when HEAD lacks none, it is the tip.
+  if (lacks.out) return lacks.out.slice(lacks.out.lastIndexOf("\n") + 1).split(" ")[1] ?? null;
+  const tip = await git(top, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+  return tip.code === 0 && tip.out ? tip.out : null;
+}
+
+/** Where the work of a worktree cut from `sha` starts now: a branch that was rebased on a newer `ref`, or merged it, has not made what that brought. */
+async function newerBase(top: string, ref: string, sha: string): Promise<string | null> {
+  const at = await forkOf(top, ref);
+  if (!at || at === sha) return null;
+  return (await git(top, ["merge-base", "--is-ancestor", sha, at])).code === 0 ? at : null;
+}
+
 /** Where `base` starts for this session, or why it cannot. */
 export async function baseOf(top: string, head: string | null, t: ChangesTarget): Promise<{ base: Base | null; note: string | null }> {
   if (t.worktree) {
     const ok = (await git(top, ["cat-file", "-e", `${t.worktree.baseSha}^{commit}`])).code === 0;
-    if (ok) return { base: { ref: t.worktree.baseRef, sha: t.worktree.baseSha, how: "worktree" }, note: null };
+    if (ok) return { base: { ref: t.worktree.baseRef, sha: (await newerBase(top, t.worktree.baseRef, t.worktree.baseSha)) ?? t.worktree.baseSha, how: "worktree" }, note: null };
   }
   if (!head) return { base: null, note: "the repository has no commit yet" };
   const ref = await defaultBranch(top);

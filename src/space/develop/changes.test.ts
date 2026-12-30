@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { sessionDiff } from "./changes.ts";
+import { gitFacts, sessionDiff } from "./changes.ts";
 import { listTree, readFile } from "./files.ts";
 import { listPoints, plan, pointOf, restore } from "./rewind.ts";
 import { prepare, record } from "./snapshots.ts";
-import { repo, root, sh, tempRoot, windows } from "./testing-handin.ts";
+import { cloned, repo, root, sh, tempRoot, windows } from "./testing-handin.ts";
 
 /**
  * Where the Develop page's reading of a repository went wrong (docs/develop.md#panels), on real ones
@@ -20,6 +20,43 @@ const commitAll = async (dir: string, message: string) => {
   await sh(dir, "commit", "-q", "-m", message);
   return sh(dir, "rev-parse", "HEAD");
 };
+
+describe("the base scope of a worktree whose branch took in a newer base", () => {
+  for (const how of ["rebase", "merge"] as const) {
+    test(`after a ${how}: the branch's own work only`, async () => {
+      const { dir } = await cloned(`base-${how}`);
+      const baseSha = await sh(dir, "rev-parse", "HEAD");
+      const t = { id: 1, cwd: dir, worktree: { baseRef: "origin/main", baseSha } };
+      const paths = async () => (await sessionDiff(t, "base")).files.map((f) => f.path);
+      await writeFile(join(dir, "mine.txt"), "mine\n");
+      await commitAll(dir, "mine");
+      expect(await paths()).toEqual(["mine.txt"]);
+      // Others' work arrives on the base.
+      await sh(dir, "checkout", "-q", "main");
+      await writeFile(join(dir, "theirs.txt"), "theirs\n");
+      const theirs = await commitAll(dir, "theirs");
+      await sh(dir, "push", "-q", "origin", "main");
+      await sh(dir, "checkout", "-q", "work");
+      // Not taken in yet: the base stays.
+      expect((await sessionDiff(t, "base")).from.sha).toBe(baseSha);
+      await sh(dir, ...(how === "rebase" ? ["rebase", "-q", "origin/main"] : ["merge", "-q", "--no-edit", "origin/main"]));
+      expect(await paths()).toEqual(["mine.txt"]);
+      expect(await gitFacts(t)).toMatchObject({ base: { ref: "origin/main", sha: theirs, how: "worktree" } });
+      // Merged there with a merge commit: still this branch's work.
+      await sh(dir, "checkout", "-q", "main");
+      await sh(dir, "merge", "-q", "--no-ff", "--no-edit", "work");
+      await sh(dir, "push", "-q", "origin", "main");
+      await sh(dir, "checkout", "-q", "work");
+      expect(await paths()).toEqual(["mine.txt"]);
+    });
+  }
+
+  test("a base branch that is gone leaves the recorded commit", async () => {
+    const dir = await repo("base-gone");
+    const baseSha = await sh(dir, "rev-parse", "HEAD");
+    expect((await sessionDiff({ id: 1, cwd: dir, worktree: { baseRef: "origin/gone", baseSha } }, "base")).from.sha).toBe(baseSha);
+  });
+});
 
 test.skipIf(windows)("a name git writes escaped, or a file that became a symbolic link, keeps its diff and every later one", async () => {
   const dir = await repo("odd-names");
