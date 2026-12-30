@@ -104,6 +104,9 @@ describe("push", () => {
     const stopped = await push(s);
     expect(stopped).toMatchObject({ state: "failed", reason: "hook" });
     expect(stopped.output).toContain("tests failed");
+    // Whatever its tests print: words of git's own are not taken from there.
+    await hook(dir, "pre-push", "echo 'connect: Connection refused'; echo 'Permission denied [remote rejected] (no)' >&2; echo ' ! [rejected]'; exit 1");
+    expect(await push(s)).toMatchObject({ state: "failed", reason: "hook" });
     await rm(join(dir, ".git", "hooks", "pre-push"));
     await writeFile(join(bare, "hooks", "pre-receive"), "#!/bin/sh\necho 'protected here' >&2\nexit 1\n");
     await chmod(join(bare, "hooks", "pre-receive"), 0o755);

@@ -144,15 +144,23 @@ export function readable(raw: string): string {
   return text.length > OUTPUT_CHARS ? `…${text.slice(text.length - OUTPUT_CHARS + 1)}` : text;
 }
 
-/** Why `git push` failed, from its own words (`LC_MESSAGES=C`, `--porcelain`). */
+/**
+ * Why `git push` failed, from its own words (`LC_MESSAGES=C`, `--porcelain`). A hook's output is among them
+ * and may say anything, a test suite's "Connection refused" too. It runs once the remote has
+ * answered, so when it stops the push git only adds that some refs were not pushed: it names no
+ * ref (a `!` line) and no broken connection.
+ */
 export function pushFailure(text: string, hasHook: boolean): { reason: HandInReason; error: string } {
+  if (hasHook && /^error: failed to push some refs to /m.test(text) && !/^(!\t|send-pack: |error: RPC failed|fatal: the remote end hung up)/m.test(text)) return HOOK_STOPPED;
   if (/\[remote rejected\]/.test(text)) return { reason: "refused", error: /\[remote rejected\] \(([^)]*)\)/.exec(text)?.[1] ?? "the remote declined the push" };
   if (/\[rejected\]/.test(text)) return { reason: "rejected", error: "the remote's branch has commits this one does not have" };
   if (/could not read Username|could not read Password|Authentication failed|Permission denied|terminal prompts disabled|HTTP Basic|returned error: 40[13]|Host key verification failed|Repository not found/i.test(text)) return { reason: "auth", error: "the remote did not accept this machine's credentials" };
   if (/Could not resolve host|unable to access|Could not read from remote repository|Connection (refused|timed out|reset)|does not appear to be a git repository|Operation timed out|Network is unreachable/i.test(text)) return { reason: "unreachable", error: "the remote could not be reached" };
-  if (hasHook) return { reason: "hook", error: "the repository's pre-push hook stopped the push" };
+  if (hasHook) return HOOK_STOPPED;
   return { reason: "error", error: firstLine(text, "git push failed") };
 }
+
+const HOOK_STOPPED = { reason: "hook", error: "the repository's pre-push hook stopped the push" } as const;
 
 /** Why `git commit` failed. */
 export function commitFailure(text: string, hasHook: boolean): { reason: HandInReason; error: string } {
