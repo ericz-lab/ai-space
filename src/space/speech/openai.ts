@@ -1,5 +1,6 @@
 import { costOf as gatewayCost, pricedAnswer } from "../prices/price.ts";
 import type { GatewayLink } from "../gateway/types.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { costOf, priceFor } from "./prices.ts";
 import { ProviderError, type OpenAiSpec, type Price, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCapability, type GatewayPriced, type TranscribeInput, type TranscribeResult } from "./types.ts";
 import { httpError } from "./voice-studio.ts";
@@ -148,7 +149,7 @@ export class OpenAiAdapter implements SpeechAdapter {
     const timeout = AbortSignal.timeout(timeoutMs);
     let res: Response;
     try {
-      res = await (this.deps.fetch ?? fetch)(`${at.url}${path}`, {
+      res = await (this.deps.fetch ?? fetchConfigured)(`${at.url}${path}`, {
         method: "POST",
         headers: { ...(contentType ? { "content-type": contentType } : {}), ...(at.apiKey ? { authorization: `Bearer ${at.apiKey}` } : {}) },
         body,

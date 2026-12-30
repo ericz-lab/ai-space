@@ -12,7 +12,8 @@ import { agentSkillsPrompt, resolveAgentSkills } from "../skills.ts";
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 import type { AppCapabilities } from "../bus/bus.ts";
 import { capabilitiesPrompt } from "../bus/prompt.ts";
 import { type IconPacks, applyToAgent } from "../panel/icons.ts";
@@ -47,7 +48,7 @@ import { turnOptions, warmChat } from "./turn.ts";
 import { type Fields, bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
-import { linksTo, plainPath, replyFile, replyTexts } from "./reply-files.ts";
+import { linksTo, replyFile, replyTexts, wholePath } from "./reply-files.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, OPERATOR_AGENT, OPERATOR_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, PLATFORM_ENGINEER_AGENT, PLATFORM_ENGINEER_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
 import { boardsPrompt, spaceAgentPrompt, stepsPrompt } from "./assistant-prompt.ts";
@@ -721,6 +722,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     return ofSession.some((r) => r.status !== "running" && runNames(r.id));
   };
   const sessionNames = (agent: AgentIdentity, sid: string, path: string) => sessionSays(agent, sid, (lines) => lines.some((l) => namesPath(l, path)), (text) => namesPath(text, path));
+  /** The file on this machine that a reply of the session means by `said`. */
+  const pathIn = (agent: AgentIdentity, sid: string, said: string) => wholePath(said, sessions.cwdOf(agent.id, sid) ?? agent.cwd, opts.home ?? homedir());
   const sessionLinks = (agent: AgentIdentity, sid: string, path: string) => sessionSays(agent, sid, (lines) => replyTexts(lines).some((text) => linksTo(text, path)), (text) => linksTo(text, path));
 
   const routes: Routes = {
@@ -1188,9 +1191,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        const path = new URL(req.url).searchParams.get("path") ?? "";
-        if (!replyImageType(path)) return error(400, "path must be the absolute path of a png, jpg, gif or webp picture");
-        if (!(await sessionNames(agent, sid, path))) return error(404, "no reply in this conversation names that picture");
+        const said = new URL(req.url).searchParams.get("path") ?? "";
+        const path = pathIn(agent, sid, said);
+        if (!path || !replyImageType(path)) return error(400, "path must be the path of a png, jpg, gif or webp picture");
+        // Any mention of a whole path will do; a few letters of a relative one could be found anywhere.
+        if (!(await (isAbsolute(said) ? sessionNames : sessionLinks)(agent, sid, said))) return error(404, "no reply in this conversation names that picture");
         return replyImage(path);
       }),
     },
@@ -1200,9 +1205,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        const path = new URL(req.url).searchParams.get("path") ?? "";
-        if (!plainPath(path)) return error(400, "path must be the absolute path of a file");
-        if (!(await sessionLinks(agent, sid, path))) return error(404, "no reply in this conversation links to that file");
+        const said = new URL(req.url).searchParams.get("path") ?? "";
+        const path = pathIn(agent, sid, said);
+        if (!path) return error(400, "path must be a file's path");
+        if (!(await sessionLinks(agent, sid, said))) return error(404, "no reply in this conversation links to that file");
         return replyFile(req, path, { home: opts.ws.home, bases: [agent.cwd, sessions.cwdOf(agent.id, sid)].filter((d): d is string => !!d), ...(opts.dbPath ? { db: opts.dbPath } : {}) });
       }),
     },

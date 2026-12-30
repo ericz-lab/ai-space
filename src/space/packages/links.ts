@@ -7,7 +7,7 @@ import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
-import { openSocket } from "../proxy-env.ts";
+import { fetchConfigured, openSocket } from "../proxy-env.ts";
 import type { ViewI18n } from "../panel/view.ts";
 import { clientAddress, sameNetwork } from "../router/near.ts";
 
@@ -384,7 +384,7 @@ export class PackageLinks {
     const headers = this.extraHeaders(c);
     if (typeof headers === "string") return false;
     try {
-      const res = await fetch(`${url}/healthz`, { headers, redirect: "manual", signal: AbortSignal.timeout({ ...DIAL_TIMING, ...this.options.timing }.handshakeMs) });
+      const res = await fetchConfigured(`${url}/healthz`, { headers, redirect: "manual", signal: AbortSignal.timeout({ ...DIAL_TIMING, ...this.options.timing }.handshakeMs) });
       await res.body?.cancel();
       return res.ok;
     } catch { return false; }

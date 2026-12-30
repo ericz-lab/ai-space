@@ -6,7 +6,7 @@
  * runtime cannot take waits and is sent next. Without React: the drawer subscribes.
  */
 import type { Card } from "../../space/agents/cards.ts";
-import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity } from "../../space/agents/steps.ts";
+import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity, statusVars } from "../../space/agents/steps.ts";
 import type { ShownCard } from "../ChatCards.tsx";
 import { isFields } from "../../space/decode.ts";
 import type { ApprovalScope } from "../../space/runtimes/types.ts";
@@ -164,7 +164,7 @@ export class Conversation {
       steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
       const snapshot = steps.snapshot();
       const status = activity.next(ev as Parameters<ReplyActivity["next"]>[0], snapshot);
-      upd((m) => ({ ...m, steps: snapshot, ...(status !== undefined ? { status: status && (status.key === "chat.running" ? { key: status.key, vars: { name: status.name } } : { key: status.key }) } : {}) }));
+      upd((m) => ({ ...m, steps: snapshot, ...(status !== undefined ? { status: status && { key: status.key, vars: statusVars(status) } } : {}) }));
       if (ev.type === "cards" && Array.isArray(ev.cards)) {
         const token = typeof ev.token === "string" ? ev.token : undefined;
         const shown: ShownCard[] = ev.cards.filter((c): c is Card => isFields(c)).map((card, i) => ({ card, index: i, ...(token ? { token } : {}) }));

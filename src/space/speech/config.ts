@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { parseHeaders } from "../peers/config.ts";
+import { isLocalHost } from "../proxy-env.ts";
 import {
   KIND_CAPABILITIES,
   MAX_CONTEXT_CHARS,
@@ -336,29 +337,6 @@ function parseAddress(entry: unknown, ctx: string, env: Record<string, string | 
     }
   }
   return { url, host: u.host, local, ...(headersEnv ? { headersEnv } : {}), ...(headers ? { headers } : {}), ...(off ? { off } : {}) };
-}
-
-/**
- * Hosts plain http may go to (docs/speech.md#speech-server), by the name as written, without resolving it:
- * IPv4 loopback 127/8, RFC 1918 (10/8, 172.16/12, 192.168/16) and link-local 169.254/16; IPv6 loopback
- * ::1, link-local fe80::/10 and unique-local fc00::/7; the names `localhost`, `*.local` (mDNS) and
- * `*.home.arpa` (RFC 8375). Not 100.64/10 (carrier-grade NAT is shared with strangers), not a bare
- * single-label name (it resolves through whatever search domain the network hands out).
- */
-export function isLocalHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".home.arpa")) return true;
-  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-  }
-  if (h.includes(":")) {
-    if (h === "::1") return true;
-    const first = parseInt(h.split(":")[0] || "0", 16);
-    return (first & 0xffc0) === 0xfe80 || (first & 0xfe00) === 0xfc00;
-  }
-  return false;
 }
 
 function parseVoices(raw: Record<string, unknown>, ctx: string): { voice?: string; voices?: string[] } {

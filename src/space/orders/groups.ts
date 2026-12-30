@@ -1,6 +1,7 @@
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
+import { askedWords } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./group-store.ts";
@@ -154,7 +155,7 @@ export type GroupServiceOptions = {
   agentExists?: (agent: string) => boolean | Promise<boolean>;
   publish?: (name: string, data: Record<string, unknown>) => void;
   /** The `needs-you` notification, as the orders service sends it; the channel follows `orders.notify`. */
-  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  notify?: (n: { title: string; text: string; plain?: string; url: string; key: string; channel?: string }) => Promise<void>;
   /** The `needs-you` notice with this key was answered, or the group went on. */
   settled?: (key: string) => void;
   panelBase?: string;
@@ -591,7 +592,7 @@ export class GroupService {
     const setting = this.store.settings().notify;
     if (setting === "off" || !this.opts.notify) return;
     try {
-      await this.opts.notify({ title: `Waiting for you: ${t.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || "A member of the group asks you something.", 300), url: `${this.opts.panelBase ?? ""}/#group=${t.id}`, key: `orders:group:${t.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+      await this.opts.notify({ title: `Waiting for you: ${t.title}`, ...askedWords(asked, "A member of the group asks you something."), url: `${this.opts.panelBase ?? ""}/#group=${t.id}`, key: `orders:group:${t.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`group ${t.id}: notification not sent: ${(e as Error).message}`);
     }

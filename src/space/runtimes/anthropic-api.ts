@@ -5,6 +5,7 @@ import { gatewayFigures } from "../gateway/trace.ts";
 import { sniffImage } from "../model/images.ts";
 import { DEFAULT_IMAGE_SYSTEM } from "../model/types.ts";
 import { readUsage } from "../gateway/forward.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import type { AnthropicApiSpec, Backend, CompleteInput, CompleteOutcome, GeneratedImage, ImageInput, ImageOutcome, RuntimeAdapter, Usage } from "./types.ts";
 import { FILE_NAME_PATTERN, Unsupported } from "./types.ts";
 
@@ -44,7 +45,7 @@ export function apiCost(model: string, u: Usage): number | undefined {
 }
 
 export function createAnthropicApi(spec: AnthropicApiSpec, deps: { fetch?: typeof fetch; gateway?: GatewayLink; vendorImage?: VendorImageDeps } = {}): RuntimeAdapter {
-  const doFetch = deps.fetch ?? fetch;
+  const doFetch = deps.fetch ?? fetchConfigured;
   const backend: Backend = "api";
   /** Where one call goes, and with which key: the spec's, or the built-in gateway's with a token of its own. */
   const target = (): { apiUrl: string; apiKey: string; run?: string } | { error: string } => {

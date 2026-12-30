@@ -1,6 +1,8 @@
 import { lstat, mkdir, readdir, readlink, unlink } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
+import { frontMatter } from "./frontmatter.ts";
 import { linkDirectory } from "./host-fs.ts";
+import { cutText } from "./text.ts";
 
 /**
  * One skill directory for the whole workspace.
@@ -172,14 +174,13 @@ export function describeSkillLinks(r: SkillLinkResult): string {
 
 export type AgentSkill = { name: string; description: string; file: string; owner: string };
 
+/** A description stands in the system prompt of every turn. */
+const MAX_DESCRIPTION = 1536;
+
 /** `name` and `description` from a SKILL.md's frontmatter; the directory name when absent. */
 export function skillMeta(text: string, fallback: string): { name: string; description: string } {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
-  const field = (key: string) => {
-    const m = new RegExp(`^${key}:[ \\t]*(.*)$`, "m").exec(fm);
-    return (m?.[1] ?? "").trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
-  };
-  return { name: field("name") || fallback, description: field("description") };
+  const field = frontMatter(text);
+  return { name: field("name") || fallback, description: cutText(field("description"), MAX_DESCRIPTION) };
 }
 
 export type AgentSkillContext = {

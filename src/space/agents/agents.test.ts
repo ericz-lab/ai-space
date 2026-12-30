@@ -193,13 +193,17 @@ describe("agents api", () => {
     await mkdir(join(home, "work"), { recursive: true });
     await writeFile(picture, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
     await writeFile(linked, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    await writeFile(join(home, "work", "map 3.png"), "png");
+    await mkdir(join(appDir, "out"), { recursive: true });
+    await writeFile(join(appDir, "out", "my chart.png"), "png");
+    await writeFile(join(appDir, "printed.png"), "png");
     await writeFile(unnamed, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     await writeFile(join(home, "work", "notes.txt"), "text");
     const file = claudeTranscriptPath(appDir, sid, home);
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, [
       JSON.stringify({ type: "user", message: { content: `show ${unnamed}` } }),
-      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `Here it is:\n\n![map](${picture})\n\n[map 2](file://${encodeURI(linked)})\n\nnotes in ${join(home, "work", "notes.txt")}` }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `Here it is:\n\n![map](${picture})\n\n[map 2](file://${encodeURI(linked)})\n\n![c](out/my chart.png) ![3](~/work/map 3.png) printed.png\n\nnotes in ${join(home, "work", "notes.txt")}` }] } }),
     ].join("\n"));
     const image = (sessionId: string, path: string) => fetch(`${base}/api/agents/notes/librarian/sessions/${sessionId}/image?path=${encodeURIComponent(path)}`);
     const ok = await image(sid, picture);
@@ -212,7 +216,10 @@ describe("agents api", () => {
     expect((await image(sid, unnamed)).status).toBe(404);
     expect((await image("cafe0002-0000-4000-8000-000000000000", picture)).status).toBe(404);
     expect((await image(sid, join(home, "work", "notes.txt"))).status).toBe(400);
-    expect((await image(sid, "work/map 1.png")).status).toBe(400);
+    expect((await image(sid, "work/map 1.png")).status).toBe(404); // a part of a path it named
+    expect((await image(sid, "out/my chart.png")).status).toBe(200);
+    expect((await image(sid, "~/work/map 3.png")).status).toBe(200);
+    expect((await image(sid, "printed.png")).status).toBe(404); // named, but as no picture
     expect((await image(sid, `${home}/work/../work/map 1.png`)).status).toBe(400);
     expect((await image("not-a-sid!", picture)).status).toBe(400);
   });
@@ -221,12 +228,15 @@ describe("agents api", () => {
     const sid = "cafe0004-0000-4000-8000-000000000000";
     const work = join(home, "work");
     await mkdir(work, { recursive: true });
+    await mkdir(join(appDir, "sums"), { recursive: true });
+    await writeFile(join(appDir, "sums", "q 1.csv"), "1,2");
+    await writeFile(join(appDir, "sums", ".env"), "A=1");
     for (const name of ["report.pdf", "passing.txt", "typed.txt", "deleted.pdf"]) await writeFile(join(work, name), name);
     const file = claudeTranscriptPath(appDir, sid, home);
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, [
       JSON.stringify({ type: "user", message: { content: `[t](${join(work, "typed.txt")})` } }),
-      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `[Report](${join(work, "report.pdf")}), [old](${join(work, "deleted.pdf")}), made from ${join(work, "passing.txt")}` }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `[Report](${join(work, "report.pdf")}), [old](${join(work, "deleted.pdf")}), [r](~/work/report.pdf), [q](sums/q 1.csv), [e](sums/.env), made from ${join(work, "passing.txt")}` }] } }),
     ].join("\n"));
     const get = (sessionId: string, path: string, headers: Record<string, string> = {}) => fetch(`${base}/api/agents/notes/librarian/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`, { headers });
     const ok = await get(sid, join(work, "report.pdf"));
@@ -235,7 +245,10 @@ describe("agents api", () => {
     expect((await get(sid, join(work, "passing.txt"))).status).toBe(404);
     expect((await get(sid, join(work, "typed.txt"))).status).toBe(404);
     expect((await get("cafe0002-0000-4000-8000-000000000000", join(work, "report.pdf"))).status).toBe(404);
-    expect((await get(sid, "work/report.pdf")).status).toBe(400);
+    expect((await get(sid, "work/report.pdf")).status).toBe(404);
+    expect(await (await get(sid, "~/work/report.pdf")).text()).toBe("report.pdf");
+    expect(await (await get(sid, "sums/q 1.csv")).text()).toBe("1,2");
+    expect((await get(sid, "sums/.env")).status).toBe(403);
     expect((await get("not-a-sid!", join(work, "report.pdf"))).status).toBe(400);
     await unlink(join(work, "deleted.pdf"));
     expect(await (await get(sid, join(work, "deleted.pdf"))).json()).toMatchObject({ ok: false, reason: "gone" });

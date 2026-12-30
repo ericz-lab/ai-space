@@ -1,3 +1,4 @@
+import type { Retry } from "../../../space/runtimes/retry.ts";
 import type { ConversationState } from "../../../space/conversations/types.ts";
 import type { DelegationState } from "../../../space/agents/delegation-view.ts";
 import type { ToolVariant } from "../../../space/agents/steps.ts";
@@ -33,6 +34,14 @@ const en = {
   thinking: "Thinking…",
   working: "Working…",
   running: (name: string) => `Running ${name}…`,
+  retrying: {
+    "chat.retry.rate": () => "Trying again: too many requests to the model service…",
+    "chat.retry.busy": () => "Trying again: the model service is overloaded…",
+    "chat.retry.line": () => "Trying again: the model service did not answer…",
+    "chat.retry.status": (detail) => `Trying again: the model service failed with error ${detail}…`,
+    "chat.retry.other": (detail) => `Trying again: the model service failed (${detail})…`,
+    "chat.retry.plain": () => "Trying again: the model service failed…",
+  } as Record<Retry["key"], (detail: string) => string>,
   stopping: "Stopping…",
   escStops: "Esc to stop",
   seconds: (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`),
@@ -169,6 +178,14 @@ const zh: Strings = {
   thinking: "思考中…",
   working: "工作中…",
   running: (name) => `正在运行 ${name}…`,
+  retrying: {
+    "chat.retry.rate": () => "正在重试：对模型服务的请求过多…",
+    "chat.retry.busy": () => "正在重试：模型服务过载…",
+    "chat.retry.line": () => "正在重试：模型服务没有应答…",
+    "chat.retry.status": (detail) => `正在重试：模型服务出错（错误 ${detail}）…`,
+    "chat.retry.other": (detail) => `正在重试：模型服务出错（${detail}）…`,
+    "chat.retry.plain": () => "正在重试：模型服务出错…",
+  },
   stopping: "正在停止…",
   escStops: "按 Esc 停止",
   seconds: (s) => (s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`),

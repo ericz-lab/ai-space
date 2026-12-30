@@ -4,15 +4,15 @@
  * quits. It never restarts the client by itself and asks nothing of the person: what goes wrong is a
  * line of the log and a word in About. The systems' parts are the `Installer`'s; no Electron here.
  */
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, rmdir, stat } from "node:fs/promises";
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { bytesOf, fetched, type Piece, plan, readBlocks } from "../../core/blockmap.ts";
 import { type Back, filesFor, isPlainVersion, placeOf, type Source, type UpdateFile, type UpdateRelease, verdict } from "../../core/update.ts";
 import { newerVersion } from "../../../../../src/space/version-compare.ts";
 import type { UpdateProblem, UpdateState } from "../../shared/update.ts";
 import type { Base } from "./base.ts";
-import { downloadFile, type Fetch, latestRelease } from "./download.ts";
+import { downloadFile, dropParts, type Fetch, latestRelease, partName } from "./download.ts";
 import { NotOurs, UpdateError } from "./errors.ts";
 import { discard, type HandOver, type Installer, needRoom, type Staged, waiting } from "./installer.ts";
 import type { Records } from "./record.ts";
@@ -88,8 +88,10 @@ export class Updater {
       if (this.staged?.version !== v) await discard(join(installer.stage, v));
     }
     for (const n of ["download", "blockmap", "failed", "previous"]) await discard(join(installer.stage, n));
-    if (!this.staged) await discard(installer.stage);
-    else this.o.onChange();
+    // A download that was cut short waits for the next look to go on with it.
+    const left = await dropParts(installer.stage, { old: true });
+    if (this.staged) this.o.onChange();
+    else if (!left) await discard(installer.stage);
   }
 
   /** One look, and the download when it is wanted; a second call while one is going waits for the first. `asked`: by the person. */
@@ -109,6 +111,12 @@ export class Updater {
       const link = release.files.find((f) => f.stable === files.download);
       const url = `${source.files(release.version)}/${link?.name ?? ""}`;
       const v = verdict(release, { version: this.staged?.version ?? version, place, own: files.own, signed: place ? false : await installer.signed() });
+      // Nobody will go on with a part of a file that is not wanted any more.
+      if (v.kind !== "take") {
+        await dropParts(installer.stage);
+        // The folder with them, when that was all it held.
+        await rmdir(installer.stage).catch(() => {});
+      }
       if (v.kind === "current") return this.set({ kind: "current" });
       if (v.kind === "manual") return this.set(link ? { kind: "manual", version: release.version, why: v.why, url } : { kind: "current" });
       const failed = records.get().failed;
@@ -173,9 +181,10 @@ export class Updater {
     } catch (e) {
       throw new UpdateError("disk", (e as Error).message);
     }
-    const to = join(installer.stage, "download");
+    const to = join(installer.stage, partName(file));
     const map = join(installer.stage, "blockmap");
-    await needRoom(installer.stage, file.size * installer.room);
+    await dropParts(installer.stage, { keep: basename(to) });
+    await needRoom(installer.stage, file.size * installer.room - (await stat(to).then((s) => s.size, () => 0)));
     this.set({ kind: "downloading", version, percent: 0 });
     let staged: Staged;
     try {
@@ -185,12 +194,16 @@ export class Updater {
       // Only the Mac has a map, and its installer unpacks the archive and leaves it.
       if (existsSync(map) && existsSync(to)) await this.o.base.keep(to, map);
     } catch (e) {
-      // Nothing is left beside the app when nothing waits there.
-      if (!this.staged) await discard(installer.stage);
+      const cut = e instanceof UpdateError && e.why === "offline" && existsSync(to);
+      if (cut) this.o.log(`update: ${(await stat(to)).size} of ${file.size} bytes of ${version} are kept for the next try`);
+      // Nothing else is left beside the app when nothing waits there.
+      else if (!this.staged) await discard(installer.stage);
+      else await rm(to, { force: true }).catch(() => {});
       throw e;
     } finally {
-      for (const f of [to, map]) await rm(f, { force: true }).catch(() => {});
+      await rm(map, { force: true }).catch(() => {});
     }
+    await rm(to, { force: true }).catch(() => {});
     const old = this.staged;
     this.staged = staged;
     if (old) await discard(join(installer.stage, old.version));

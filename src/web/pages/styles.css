@@ -111,6 +111,10 @@
     --sv-ui: var(--surface); --sv-line: var(--line); --sv-hover: var(--hover); --sv-sel: var(--pill); --sv-accent: var(--accent); }
   .kind-chip .ic { width: 13px; height: 13px; }
   .page-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+  .page-pdf { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; display: flex; flex-wrap: wrap;
+    justify-content: center; gap: 2px 10px; padding: 8px 16px; border-radius: 18px; background: var(--pop-bg); color: var(--pop-tx); font-size: 13px; box-shadow: var(--pop-shadow); }
+  .page-pdf:empty { display: none; }
+  .page-pdf a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .select-tip { position: absolute; left: 50%; bottom: calc(14px + var(--kind-bottom, 0px)); transform: translateX(-50%); z-index: 3; margin: 0; max-width: calc(100% - 24px);
     padding: 6px 14px; border-radius: var(--r-pill); background: var(--pop-bg); color: var(--pop-tx); font-size: 12px; box-shadow: var(--pop-shadow); pointer-events: none; }
 

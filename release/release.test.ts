@@ -471,6 +471,29 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
       };
       expect(await space()).toEqual({ got: [""], code: 7 });
       expect(await space("-p", "two words", "--json")).toEqual({ got: ["-p", "two words", "--json"], code: 7 });
+
+      // PowerShell's own, where this machine lets scripts run: every word as it is, in both PowerShells.
+      const { PSExecutionPolicyPreference: _, PSModulePath: __, ...env } = process.env;
+      const policy = (await new Response(Bun.spawn([powershell, "-NoProfile", "-Command", "Get-ExecutionPolicy"], { env, stdout: "pipe" }).stdout).text()).trim();
+      const ps1 = join(prefix, "bin", "space.ps1");
+      expect({ policy, written: await Bun.file(ps1).exists() }).toEqual({ policy, written: ["RemoteSigned", "Unrestricted", "Bypass"].includes(policy) });
+      if (await Bun.file(ps1).exists()) {
+        const words = ["-p", "two words", "line one\nline \"two\"\n\nline four", "a&b|c>d<e^f", "%PATH% 100%", "$HOME `x`", 'say "hi"', 'C:\\a b\\', 'C:\\ab\\', '\\"', "", "it's", "--json", "--name=a b"];
+        const literal = (w: string) => `'${w.replace(/'/g, "''")}'`;
+        for (const shell of [powershell, Bun.which("pwsh")]) {
+          if (!shell) continue;
+          const run = async (line: string) => {
+            const caller = join(dir, "caller.ps1");
+            await Bun.write(caller, `$env:Path = ${literal(`${join(prefix, "bin")};`)} + $env:Path\n${line}\nexit $LASTEXITCODE\n`);
+            const p = Bun.spawn([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", caller], { env, stdout: "pipe", stderr: "pipe" });
+            const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+            return { got: err || (JSON.parse(out) as unknown), code };
+          };
+          expect(await run(`space ${words.map(literal).join(" ")}`)).toEqual({ got: words, code: 7 });
+          expect(await run("space ls a,b --json")).toEqual({ got: ["ls", "a,b", "--json"], code: 7 });
+          expect(await run("space")).toEqual({ got: [""], code: 7 });
+        }
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -478,6 +501,16 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
 });
 
 describe("the space command the Windows installer writes", () => {
+  test("has a PowerShell one beside it only where scripts may run, or PowerShell would refuse it and not look further", async () => {
+    const ps1 = (await Bun.file(join(import.meta.dir, "install.ps1")).text()).replace(/\r\n/g, "\n");
+    const install = /^function Install-PowerShellCommand[\s\S]*?\n'@\n[\s\S]*?^}$/m.exec(ps1)![0];
+    // Its own scope is -ExecutionPolicy Bypass; no policy set is Restricted on a desktop Windows.
+    expect(install).toContain(`-ne 'Process'`);
+    expect(install).toContain(`if (-not $policy -or @('RemoteSigned', 'Unrestricted', 'Bypass') -notcontains`);
+    expect(install.indexOf("return\n")).toBeLessThan(install.indexOf("WriteAllText"));
+    expect(/@'\n([\s\S]*?)\n'@/.exec(install)![1]).toMatch(/^[\x00-\x7f]*$/); // written as ASCII
+  });
+
   /** What the command file was up to 0.6.x, which had no line after its command. */
   const OLD = '@echo off\r\nrem Written by the ai-space installer. Runs the release that current points at.\r\n"%~dp0..\\current\\runtime\\bun.exe" "%~dp0..\\current\\src\\index.ts" %*\r\n';
 

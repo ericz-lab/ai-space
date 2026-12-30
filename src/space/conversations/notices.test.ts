@@ -65,8 +65,9 @@ function space(setting: NotifySetting = "needs-you") {
   const toHandle = new Set<string>();
   const now = { setting };
   let delegated: (d: DelegationView) => void = () => {};
+  let held: (d: DelegationView, why: string) => void = () => {};
   const notices = new ConversationNotices({
-    runs, conversations, open: conversations.open, delegationOf: (id) => delegations.ofRun(id), onDelegation: (fn) => ((delegated = fn), () => {}),
+    runs, conversations, open: conversations.open, delegationOf: (id) => delegations.ofRun(id), onDelegation: (fn) => ((delegated = fn), () => {}), onHeld: (fn) => ((held = fn), () => {}),
     isTalk: (id) => talks.has(id), setting: () => now.setting, notify: async (n) => void (sent.push(n), toHandle.add(n.key)), settled: (key) => void toHandle.delete(key), panelBase: "https://home.example", unansweredMs: WAIT,
   });
   cleanups.push(() => notices.close(), () => conversations.close());
@@ -82,7 +83,7 @@ function space(setting: NotifySetting = "needs-you") {
       answer: (id = "a1") => cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision: "allow" })),
     };
   };
-  return { runs, orders, develop, delegations, conversations, sent, toHandle, talks, now, start, answered, delegated: (d: unknown) => delegated(d as DelegationView) };
+  return { runs, orders, develop, delegations, conversations, sent, toHandle, talks, now, start, answered, delegated: (d: unknown) => delegated(d as DelegationView), held: (d: unknown, why: string) => held(d as DelegationView, why) };
 }
 const later = () => Bun.sleep(WAIT * 2);
 
@@ -93,7 +94,7 @@ test("a turn that waits is told of once, with the conversation as its link and t
   t.ask();
   t.ask("a2"); // still the same wait
   await later();
-  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs`, reply: { kind: "session", agent: ASSISTANT, session: "sess-0001" } }]);
+  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", plain: "The agent asks you something.", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs`, reply: { kind: "session", agent: ASSISTANT, session: "sess-0001" } }]);
   // The approval is answered through the target, from the inbox.
   const { reply } = s.sent[0]!;
   const port = sessionReplyPort({ chat: async () => new Response(), runs: s.runs });
@@ -259,6 +260,38 @@ test("no second message: a topic, a Develop session, an app's talk, a run nobody
   expect(s.sent.at(-1)).toMatchObject({ title: "Waiting for you: own", text: "AI Space: Start Engineer?" });
 });
 
+test("a delegate's result that is held is told of once with its reason, not while the conversation is open, never a topic's", async () => {
+  const s = space();
+  const parent = s.start(ASSISTANT, "Plan it");
+  parent.cb.onSession?.("root-0001");
+  parent.cb.onFinish(null);
+  const d = { id: 4, label: "Delegation #4", from: { agent: ASSISTANT, session: "root-0001" }, to: { title: "Engineer", role: "engineer" } };
+  const key = `conversation:${parent.id}:held`;
+  s.held(d, "4 results in a row had started a turn by themselves");
+  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Delegation #4 (Engineer) came back and the agent has not read it: 4 results in a row had started a turn by themselves. Write in the conversation to go on.", url: `https://home.example/#/talk/${parent.id}`, key, reply: { kind: "session", agent: ASSISTANT, session: "root-0001" } }]);
+  await later();
+  expect(s.sent).toHaveLength(1);
+  // The person goes on: dealt with.
+  expect([...s.toHandle]).toEqual([key]);
+  s.start(ASSISTANT, "go on", { sessionId: "root-0001" });
+  expect([...s.toHandle]).toEqual([]);
+  // What a delegate of its delegate brought back is the first conversation's.
+  s.held({ ...d, id: 5, from: { agent: "space/engineer", session: "child-01" }, root: { agent: ASSISTANT, session: "root-0001" } }, "");
+  expect(s.sent[1]).toMatchObject({ url: `https://home.example/#/talk/${parent.id}` });
+  const leave = s.conversations.open.look([parent.id]);
+  s.held(d, "");
+  leave();
+  s.now.setting = "off";
+  s.held(d, "");
+  s.now.setting = "needs-you";
+  const topic = s.orders.addTopic("Order");
+  s.orders.patchTopic(topic.id, { sessionId: "top-0001" });
+  s.held({ ...d, from: { agent: "space/director", session: "top-0001" } }, "");
+  s.held({ ...d, from: { agent: ASSISTANT, session: "gone-0001" } }, "");
+  await later();
+  expect(s.sent).toHaveLength(2);
+});
+
 test("a delegate: its wait is told of unless a topic started it or its delegator is open, its end never", async () => {
   const s = space("all");
   const parent = s.start(ASSISTANT, "Plan it");
@@ -288,7 +321,7 @@ test("a delegate: its wait is told of unless a topic started it or its delegator
   s.delegated({ ...away, state: "waiting" });
   s.delegated({ ...away, id: 10, from: { agent: "space/director", session: "top-0001" }, state: "waiting" });
   await later();
-  expect(s.sent.slice(1)).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Engineer on david: Run the tests?", url: `https://home.example/#/talk/${parent.id}`, key: `conversation:${parent.id}:needs` }]);
+  expect(s.sent.slice(1)).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Engineer on david: Run the tests?", plain: "Engineer on david asks you something.", url: `https://home.example/#/talk/${parent.id}`, key: `conversation:${parent.id}:needs` }]);
   // Two of its delegates there wait: the notice is done with the last of them.
   s.delegated({ ...away, id: 11, state: "waiting" });
   await later();

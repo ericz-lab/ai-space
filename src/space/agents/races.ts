@@ -417,14 +417,14 @@ export class RaceService {
         const child = this.opts.delegationStore.ofRace(id)[0];
         return r && child && r.delivered === null ? { child, message } : undefined;
       },
-      (kind) => {
+      (kind, _runId, why) => {
         this.store.patch(id, { delivered: kind });
         for (const d of this.opts.delegationStore.ofRace(id)) if (d.delivered === null) this.opts.delegationStore.patch(d.id, { delivered: "race" });
         this.changed(id);
         if (kind !== "held") return;
         const lane = this.opts.delegationStore.ofRace(id)[0];
         const root = lane && this.opts.delegations.viewOf(lane).root;
-        this.opts.delegations.held({ id, label: view.label, from: view.from, to: { ...view.to, machine: "", session: null, runId: null }, ...(root ? { root } : {}) });
+        this.opts.delegations.held({ id, label: view.label, from: view.from, to: { ...view.to, machine: "", session: null, runId: null }, ...(root ? { root } : {}) }, why);
       },
       view.label,
     );

@@ -14,6 +14,7 @@ import { commandOf } from "./develop-composer-rules.ts";
 import type { Card } from "../../space/agents/cards.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
+import { type Retry, goesOn, retryOf } from "../../space/runtimes/retry.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
 import { type TodoItem, readTodos } from "../../space/agents/todos.ts";
 import { OUTPUT_MAX, clipOutput, isNoReply, personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
@@ -91,6 +92,8 @@ export type DevTurn = {
   end: TurnEnd;
   /** The context is being compacted now. */
   compacting?: boolean;
+  /** The model service failed and is asked again now: why. */
+  retry?: Retry;
   startedAt?: number;
   endedAt?: number;
   model?: string;
@@ -203,6 +206,7 @@ export class TurnBuilder {
   private finish(turn: DevTurn, end: Exclude<TurnEnd, "running">) {
     turn.end = end;
     delete turn.compacting;
+    delete turn.retry;
     const walk = (steps: DevStep[]) => {
       for (const s of steps) {
         if (s.kind === "tool") {
@@ -251,6 +255,7 @@ export class TurnBuilder {
     if (key !== this.key) this.began = 0;
     this.key = key;
     const type = str(ev.type);
+    if (goesOn(ev)) delete this.list.at(-1)?.retry;
     const at = time(ev.timestamp) ?? seenAt;
     const parent = str(ev.parent_tool_use_id) ?? undefined;
     const message = rec(ev.message);
@@ -370,6 +375,8 @@ export class TurnBuilder {
 
     if (type === "system") {
       const sub = str(ev.subtype);
+      const retry = retryOf(ev);
+      if (retry) this.current(at).retry = retry;
       if (sub === "init") {
         const model = str(ev.model);
         if (model) this.current(at).model = model;

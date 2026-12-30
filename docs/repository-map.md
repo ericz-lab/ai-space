@@ -155,7 +155,7 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 
 - `server.ts` (the Server archive for any system and CPU, `--os --arch`, Windows included: committed tree, pure-JS production dependencies, the pinned Bun, downloaded and checked against Bun's `SHASUMS256.txt` for another target, `RELEASE.json`, and `payload.json` beside it; `--if-stale` keeps a current one)
 - `install.sh` (goes into the archive: releases side by side under `~/.local/share/ai-space`, `current`, rollback when the health check fails)
-- `install.ps1` (the same for Windows: the program under `%LOCALAPPDATA%\ai-space` with a `current` junction, the `space.cmd` command, the Task Scheduler service)
+- `install.ps1` (the same for Windows: the program under `%LOCALAPPDATA%\ai-space` with a `current` junction, the `space.cmd` command and, where the execution policy lets scripts run, `space.ps1`, the Task Scheduler service)
 - `get.sh` and `get.ps1` (the one-command Server install, published as the release's `install.sh` and `install.ps1` that `curl -fsSL https://ai-space.me/install.sh | bash` and `irm …/install.ps1 | iex` reach: the archive for this machine from the R2 mirror or GitHub, checked against `SHA256SUMS`, its own installer run with `AI_SPACE_INSTALLED_BY=script`; they refuse a Server from a source checkout)
 - `smoke.ts` (start an archive with no Bun on PATH, upgrade it on the same workspace)
 - `manifest.ts` (`SHA256SUMS`, `manifest.json` with each file's `stable` name for the mirror, release notes; refuses any file but the clients, the Server archives and the two installers, each once under its versioned name, and a release that lacks one)
@@ -259,6 +259,8 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `workspace-init.ts` is what `space init` and `install-defaults` do to a workspace: create it with a new `.env` and the `runtimes.yaml` of the agent CLIs found, clone the default apps (or run their installers), link the skills, write the router's first Caddyfile.
 
+`frontmatter.ts` reads the front matter of a SKILL.md or a memory: as YAML, or line by line where it is none.
+
 `skills.ts` links the shared skills and every app's skills into `<workspace>/.claude/skills/` (Claude Code) and `<workspace>/.agents/skills/` (Codex) on boot, `init` and each workspace sync.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
@@ -268,6 +270,8 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
 `file-download.ts` sends a file of this machine to save: an attachment no browser opens as a page, streamed, in parts for a `Range` (`rangeOf`, which the published pages use too).
+
+`encoding.ts` tells UTF-8 from the GBK that Chinese Windows writes (`gbkText`, `looksChinese`), for the Files panel and the names in a zip, and makes a GBK page UTF-8 (`utf8Html`).
 
 `http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why. `compress.ts` packs the answers worth it: `gzipped(req, res)` for one JSON answer, `packReads(routes)` for the panel's larger reads by name ([panel.md](panel.md#compressed-answers)).
 
@@ -569,7 +573,7 @@ The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk)
 
 ### src/space/logs/
 
-An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
+An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `own-log.ts` (ai-space's own `logs/space.log` on macOS and Windows: kept under 10 MiB, and read with the generation before), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
 
 Design in `docs/cli.md`.
 
@@ -853,6 +857,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
 - `claude-figures.ts` (a turn's own share of the running totals on Claude Code's result lines, docs/develop.md#a-turns-share-of-claude-codes-totals)
+- `retry.ts` (that a runtime asks the model service again, and why: read from Claude Code's line, written from Codex's)
 - `claude-live.ts` / `codex-live.ts` / `deepseek-live.ts` / `agy-live.ts` (live chat over each runtime's protocol; DeepSeek Harness and Antigravity CLI use ACP: approvals, resume, cancel, no steering)
 - `acp-peer.ts` (the Agent Client Protocol's transport, shared by all that speak it), `acp.ts` / `acp-live.ts` / `acp-presets.ts` (any ACP agent declared as `kind: acp`, docs/runtimes.md#acp-agents)
 - `codex-cli.ts` (text completions, local or SSH; local agent runs, persistent chat, and images through its image tool)
@@ -1101,7 +1106,7 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/proxy-env.ts
 
-`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`. `openSocket`: every client WebSocket that leaves this machine, through that proxy.
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`. `isLocalHost`, `goesDirect`: an address of this machine or a private network is reached without a proxy. `fetchConfigured` and `openSocket`: a request and a client WebSocket to an address the person configured, by that rule and else through the proxy.
 
 ### src/space/secret-text.ts
 
@@ -1189,6 +1194,7 @@ The web UI, bundled by Bun as the Server starts:
 - `AskedText.tsx` (what an approval asks for, whole, in a box that scrolls and says when there is more)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)
 - `run-follow.ts` (a run's event stream read and followed, the chat window's turns included (`followRun` with the request that starts one); answers, steers and stops posted)
+- `LongWords.tsx` (a very long message of the person's, folded to its first lines wherever messages are shown)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
 - `assistant-choice.ts` (the chat's runtime/model pick as the Space keeps it, and the one-time move of the browser's earlier pick; docs/assistant.md#choices-and-options)

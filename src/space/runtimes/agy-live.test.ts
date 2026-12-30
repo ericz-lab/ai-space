@@ -102,6 +102,22 @@ describe("agy-cli ACP live chat", () => {
     expect(t2).toContain("mode: plan");
     expect(t2).toContain("effort: xhigh");
     expect(/\[pid:(\d+)\]/.exec(t2)?.[1]).toBe(pid1);
+
+    // Without an effort: back on the one the session began with.
+    const third = textOf((await start(runtime, turn({ message: "third", sessionId: first.sid, systemPrompt: "You are Space Assistant.", permissionMode: "plan" })).done).events);
+    expect(third).toContain("effort: high");
+    expect(/\[pid:(\d+)\]/.exec(third)?.[1]).toBe(pid1);
+  });
+
+  test("an effort the model does not take is told, once, and the turn goes on", async () => {
+    const runtime = make();
+    const ask = (sessionId?: string) => start(runtime, turn({ message: "go", model: "gemini-pro-orchestrator", effort: "low", ...(sessionId ? { sessionId } : {}) })).done;
+    const notes = (r: Awaited<ReturnType<typeof ask>>) => r.events.filter((e) => e.type === "notice").map((e) => (e as { text?: unknown }).text);
+    const first = await ask();
+    expect(first.error).toBeNull();
+    expect(textOf(first.events)).toContain("effort: high");
+    expect(notes(first)).toEqual(["Antigravity did not take the effort low (effort not adjustable); it goes on with high."]);
+    expect(notes(await ask(first.sid))).toEqual([]);
   });
 
   test("bypassPermissions spawns with --dangerously-skip-permissions on its own fingerprint", async () => {

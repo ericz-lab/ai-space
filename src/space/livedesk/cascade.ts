@@ -190,6 +190,8 @@ export class ChatStream {
   private calls: StreamCall[] = [];
   private byIndex = new Map<number, StreamCall>();
   done = false;
+  /** The answer's own end was seen: `[DONE]` or a `finish_reason` (some vendors send only one of them). A body that ends without was cut off. */
+  complete = false;
 
   /** A piece of the body; true when the words grew. */
   feed(chunk: string): boolean {
@@ -236,7 +238,7 @@ export class ChatStream {
     const payload = this.data.join("\n");
     this.data = [];
     if (payload === "[DONE]") {
-      this.done = true;
+      this.done = this.complete = true;
       return false;
     }
     let v: unknown;
@@ -250,6 +252,7 @@ export class ChatStream {
     const usage = readUsage(v.usage);
     if (usage) this.usage = tokensOf(usage);
     const choice = Array.isArray(v.choices) ? v.choices[0] : undefined;
+    if (isFields(choice) && typeof choice.finish_reason === "string" && choice.finish_reason) this.complete = true;
     const delta = isFields(choice) ? choice.delta : undefined;
     if (!isFields(delta)) return false;
     let grew = false;
@@ -714,7 +717,10 @@ class CascadeSession implements RealtimeSession {
       }
       if (stream.done) break;
     }
-    return stream.end();
+    const reply = stream.end();
+    // Half an answer is none: its tool calls may be half written too.
+    if (!stream.complete) throw new OperatorModelError("the model's stream ended before its answer did");
+    return reply;
   }
 
   /** false when the wait was cut off. */

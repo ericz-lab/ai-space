@@ -16,6 +16,7 @@
  * same id replaces what it shows. A restored transcript has no such event: a `space delegate start`
  * call whose output names the delegation becomes its step (`delegationId`, no `delegation` yet).
  */
+import { type Retry, goesOn, retryOf } from "../runtimes/retry.ts";
 import { OUTPUT_MAX, clipOutput, isNoReply, monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
 import { startedId, type DelegationView } from "./delegation-view.ts";
 
@@ -176,8 +177,10 @@ export class ChatSteps {
   snapshot(): ChatStep[] { return this.steps.map((step) => ({ ...step })); }
 }
 
-/** What a live reply's status line says: a message key, and the tool for `chat.running`. */
-export type ReplyStatus = { key: "chat.thinking" } | { key: "chat.running"; name: string } | null;
+/** What a live reply's status line says: a message key, the tool for `chat.running`, and why the model service is asked again. */
+export type ReplyStatus = { key: "chat.thinking" } | { key: "chat.running"; name: string } | Retry | null;
+/** What stands for the `{…}` in a status line's message. */
+export const statusVars = (status: NonNullable<ReplyStatus>): Record<string, string> | undefined => (status.key === "chat.running" ? { name: status.name } : "detail" in status ? { detail: status.detail } : undefined);
 type StreamEvent = Event & { event?: { type?: string; index?: number; content_block?: { type?: string; name?: string } } };
 
 /**
@@ -190,9 +193,24 @@ type StreamEvent = Event & { event?: { type?: string; index?: number; content_bl
 export class ReplyActivity {
   private blocks = new Map<number, string>();
   private generating: string | undefined;
+  private retrying = false;
 
   /** The status after `event`, given the steps with it applied; undefined leaves it as it is. */
   next(event: StreamEvent, steps: ChatStep[]): ReplyStatus | undefined {
+    const retry = retryOf(event);
+    if (retry) {
+      // An approval keeps its line.
+      if (this.resumed(steps) === undefined) return undefined;
+      this.retrying = true;
+      return retry;
+    }
+    const status = this.after(event, steps);
+    if (!this.retrying || !goesOn(event)) return status;
+    this.retrying = false;
+    return status === undefined ? this.resumed(steps) : status;
+  }
+
+  private after(event: StreamEvent, steps: ChatStep[]): ReplyStatus | undefined {
     const stream = event.type === "stream_event" ? event.event : undefined;
     if (stream?.delta?.type === "text_delta") return null;
     if (stream?.type === "message_start") {

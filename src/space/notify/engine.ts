@@ -279,10 +279,12 @@ export class NotifyService {
   /**
    * ai-space's own notice (an order that needs the person, a Develop session, a pull request): sent as
    * the Space past the app rules, its key threading it in the inbox without holding back a repeat
-   * (a one-millisecond window), whatever the Space's notify spec says.
+   * (a one-millisecond window), whatever the Space's notify spec says. `plain` stands for the text where the
+   * person wants no request's words in a notification (`NotifyStore.askedText`).
    */
-  sendSpace(input: Omit<NotificationInput, "windowMs">): Promise<SendResult> {
-    return this.send(SPACE_APP, { ...input, windowMs: 1 }, { internal: true });
+  sendSpace({ plain, ...input }: Omit<NotificationInput, "windowMs"> & { plain?: string | undefined }): Promise<SendResult> {
+    const text = plain !== undefined && !this.store.askedText() ? plain : input.text;
+    return this.send(SPACE_APP, { ...input, text, windowMs: 1 }, { internal: true });
   }
 
   /** What one of ai-space's own keyed notices asked for was answered somewhere else than in the inbox: its thread there is done. */

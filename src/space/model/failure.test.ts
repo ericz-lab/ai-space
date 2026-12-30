@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyFailure, REST_MS, resetsAt, restFor } from "./failure.ts";
+import { classifyFailure, REST_MS, resetsAt, restFor, tooLong } from "./failure.ts";
 import { RuntimeHealth } from "./health.ts";
 
 /** Failure classification and rest by cause: src/space/model/failure.ts, docs/model-machines.md#status. */
@@ -79,6 +79,26 @@ describe("classifyFailure", () => {
     ["Codex stream ended without turn.completed", "other"],
   ];
   for (const [error, kind] of cases) test(`${kind}: ${error.slice(0, 60)}`, () => expect(classifyFailure(error, NOW).kind).toBe(kind as never));
+
+  test("a conversation too long for the model is told by each vendor's words, and is no limit of the account", () => {
+    for (const error of [
+      "Prompt is too long",
+      "Context limit reached · /compact or /clear to continue",
+      "API 400: <400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 98304]",
+      "API 400: Request validation failed: request->getInputTokenNum() must be smaller than max_model_seq_len_ (140000 vs. 131072)",
+      "API 400: Total message token length exceed model limit (10000000 tokens).",
+      "API 400: Input token length too long",
+      "API 400: Prompt 超长",
+      "API 400: Prompt too long",
+      "API 400: Total tokens of image and text exceed max message tokens.",
+      "API 400: This model's maximum context length is 131072 tokens",
+    ]) {
+      expect([error, tooLong(error), classifyFailure(error, NOW).kind]).toEqual([error, true, "other"]);
+    }
+    // Compacting it failed for the account's sake: that is still said.
+    expect(classifyFailure("Prompt is too long · automatic compaction failed: You've hit your weekly limit", NOW).kind).toBe("quota");
+    for (const error of ["5-hour limit reached ∙ resets 3pm", "API 429: Token rate limit reached", "API 400: max_tokens should be [1, 8192]"]) expect(tooLong(error)).toBe(false);
+  });
 
   test("a quota or rate failure carries the reset time it names; others never do", () => {
     expect(classifyFailure("Claude AI usage limit reached|1793189400", NOW)).toEqual({ kind: "quota", resetsAt: 1793189400_000 });

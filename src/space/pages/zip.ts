@@ -1,12 +1,29 @@
 /** A small zip reader: the central directory, stored and deflated entries. No zip64, no encryption. */
 import { inflateRawSync } from "node:zlib";
+import { gbkText, strictText } from "../encoding.ts";
 
 export type ZipEntry = { path: string; bytes: Uint8Array };
 
 export class ZipError extends Error {}
 
+/** The flag of an entry whose name is UTF-8. */
+const UTF8_NAME = 0x800;
+
 export function isZip(bytes: Uint8Array): boolean {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+}
+
+/**
+ * How to read the archive's names. An entry says when its name is UTF-8; many tools write UTF-8 without saying so
+ * (macOS), and Windows writes Chinese names as GBK. The names together tell which, as one alone may be too short to.
+ */
+function nameReader(unsaid: Uint8Array[]): (name: Uint8Array) => string {
+  const gbk = gbkText(Buffer.concat(unsaid.flatMap((name) => [name, new Uint8Array([10])]))) !== null;
+  return (name) => {
+    const utf8 = strictText(name, "utf-8");
+    if (utf8 !== null && (!gbk || /[^\0-\u07ff]/.test(utf8))) return utf8;
+    return (gbk ? strictText(name, "gb18030") : null) ?? new TextDecoder().decode(name);
+  };
 }
 
 export function readZip(bytes: Uint8Array, limits: { maxBytes: number; maxFiles: number }): ZipEntry[] {
@@ -22,7 +39,13 @@ export function readZip(bytes: Uint8Array, limits: { maxBytes: number; maxFiles:
   if (count > limits.maxFiles) throw new ZipError(`too many files (${count} > ${limits.maxFiles})`);
   const out: ZipEntry[] = [];
   let total = 0;
-  const decoder = new TextDecoder();
+  const unsaid: Uint8Array[] = [];
+  for (let n = 0, p = at; n < count && p + 46 <= bytes.length; n++) {
+    const nameLen = view.getUint16(p + 28, true);
+    if (!(view.getUint16(p + 8, true) & UTF8_NAME)) unsaid.push(bytes.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + view.getUint16(p + 30, true) + view.getUint16(p + 32, true);
+  }
+  const nameOf = nameReader(unsaid);
   for (let n = 0; n < count; n++) {
     if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw new ZipError("broken central directory");
     const flags = view.getUint16(at + 8, true);
@@ -33,7 +56,8 @@ export function readZip(bytes: Uint8Array, limits: { maxBytes: number; maxFiles:
     const extraLen = view.getUint16(at + 30, true);
     const commentLen = view.getUint16(at + 32, true);
     const local = view.getUint32(at + 42, true);
-    const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    const name = bytes.subarray(at + 46, at + 46 + nameLen);
+    const path = flags & UTF8_NAME ? new TextDecoder().decode(name) : nameOf(name);
     at += 46 + nameLen + extraLen + commentLen;
     if (path.endsWith("/")) continue; // a directory
     if (flags & 1) throw new ZipError(`encrypted entry: ${path}`);

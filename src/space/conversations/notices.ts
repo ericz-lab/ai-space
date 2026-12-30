@@ -3,8 +3,9 @@ import type { DelegationView } from "../agents/delegation-view.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
+import { redact } from "../feedback/context.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
-import { type TurnWords, endWords, needsWords, nextUntold, requestIds } from "../notify/turn.ts";
+import { type TurnWords, askedWords, endWords, needsWords, nextUntold, requestIds } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
@@ -16,7 +17,8 @@ import type { ConversationRow } from "./store.ts";
  *
  * Left to who tells already: a topic's and a group's turns (Orders), a Develop session's, what a conversation an
  * app started asks (talks/service.ts), and a delegate's end, which its delegator hears. A delegate that waits is
- * told of here unless a topic started it, one on another machine by this Space alone. A run nobody talks with (an
+ * told of here unless a topic started it, one on another machine by this Space alone; so is a delegate's result
+ * that is held, since nothing goes on until the person does. A run nobody talks with (an
  * app's, a script's, a scheduled one's) tells of nothing but ai-space's own question, which only the person can
  * answer; a side question is in no list this reads.
  */
@@ -31,6 +33,8 @@ export type ConversationNoticesOptions = {
   delegationOf: (run: string) => Pick<Delegation, "rootAgent" | "rootSession"> | undefined;
   /** Follow the delegations (agents/delegations.ts `onChange`), for those on another machine. */
   onDelegation?: (fn: (d: DelegationView) => void) => () => void;
+  /** Follow the results no turn was given (agents/delegations.ts `onHeld`), each once, with the reason. */
+  onHeld?: (fn: (d: Pick<DelegationView, "label" | "from" | "root" | "to">, why: string) => void) => () => void;
   /** Whether an app started the conversation (docs/talks.md). */
   isTalk: (id: string) => boolean;
   setting: () => NotifySetting;
@@ -72,6 +76,7 @@ export class ConversationNotices {
       opts.onDelegation?.((d) => {
         if (d.to.machine) this.follow(`delegation:${d.id}`, d.state === "waiting", () => this.needThere(d), d.state === "running" || d.state === "done" || d.state === "stopped");
       }) ?? (() => {}),
+      opts.onHeld?.((d, why) => this.held(d, why)) ?? (() => {}),
       // Left without an answer: what was seen and not told of has its time again.
       opts.open.onLeave(() => {
         for (const [key, w] of this.waits) if (!w.timer && this.toTell(w)) this.arm(key, w);
@@ -118,6 +123,7 @@ export class ConversationNotices {
   private wentOn(run: RunInfo): void {
     const row = this.opts.conversations.rowOf(run);
     if (row?.source === "chat") this.opts.settled(needsKey(row.id));
+    if (row) this.opts.settled(heldKey(row.id));
   }
 
   private arm(key: string, w: Wait): void {
@@ -148,9 +154,10 @@ export class ConversationNotices {
     const root = d.root ?? d.from;
     const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
     if (!row || row.source === "topic") return undefined;
-    const text = clip(`${d.to.title || d.to.role} on ${d.to.machine}: ${d.asking[0] ?? "asks you something"}`, 300);
+    const who = `${d.to.title || d.to.role} on ${d.to.machine}`;
+    const words = askedWords(d.asking[0] ? `${who}: ${d.asking[0]}` : "", `${who} asks you something.`);
     // Its requests come without their ids: the words are what tells them apart.
-    return { at: [row.id], open: d.asking, notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: needsKey(row.id) }) };
+    return { at: [row.id], open: d.asking, notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, ...words, url: this.url(row.id), key: needsKey(row.id) }) };
   }
 
   // ------------------------------------------------------------------ ends
@@ -162,6 +169,16 @@ export class ConversationNotices {
     const row = opts.conversations.rowOf(run);
     if (row?.source !== "chat" || this.seen([row.id])) return;
     this.send(this.noticeOf(row, run, "end", endWords(nameOf(row), run, "The turn ended.")));
+  }
+
+  /** A delegate's result came back and no turn reads it: said at once, as an end is, to whoever does not see the conversation. */
+  private held(d: Pick<DelegationView, "label" | "from" | "root" | "to">, why: string): void {
+    const root = d.root ?? d.from;
+    const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
+    // A topic's: Orders tells of it.
+    if (!row || row.source === "topic" || this.opts.setting() === "off" || this.seen([row.id])) return;
+    const text = clip(`${d.label} (${d.to.title || d.to.role}) came back and the agent has not read it${why ? `: ${redact(why)}` : ""}. Write in the conversation to go on.`, 400);
+    this.send({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: heldKey(row.id), ...(row.source === "chat" ? { reply: { kind: "session", agent: root.agent, session: root.session! } } : {}) });
   }
 
   // ------------------------------------------------------------------ internals
@@ -191,4 +208,5 @@ export class ConversationNotices {
 }
 
 const needsKey = (id: string) => `conversation:${id}:needs`;
+const heldKey = (id: string) => `conversation:${id}:held`;
 const nameOf = (row: ConversationRow) => clip(row.title.replace(/\s+/g, " ").trim() || row.agent, 80);

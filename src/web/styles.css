@@ -1273,6 +1273,10 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
   font-size: 13px; font-weight: 400; line-height: 1.65; word-break: break-word;
 }
 .msg.user { align-self: flex-end; background: color-mix(in srgb, var(--link) 14%, transparent); border: 1px solid color-mix(in srgb, var(--link) 20%, transparent); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+/* A very long message of the person's (LongWords.tsx): its first lines, the last of them fading. Clipped, not scrolled: no selection or search moves it. */
+.long-words.folded > .long-words-text { max-height: 25em; max-height: 16lh; overflow: hidden; overflow: clip; -webkit-mask-image: linear-gradient(#000 calc(100% - 4em), transparent); mask-image: linear-gradient(#000 calc(100% - 4em), transparent); }
+.long-words-text { unicode-bidi: plaintext; }
+.long-words > .linkbtn { display: block; margin-top: 6px; -webkit-user-select: none; user-select: none; }
 /* Each line of the person's words in its own direction. */
 .msg.user[dir="auto"], .orders-msg[dir="auto"] { unicode-bidi: plaintext; }
 .msg.ai { align-self: flex-start; width: 88%; background: none; border: 0; padding: 8px 4px; display: flex; flex-direction: column; gap: 14px; }

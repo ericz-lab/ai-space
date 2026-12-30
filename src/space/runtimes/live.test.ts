@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { LiveTurn } from "../../web/develop/develop-turns.ts";
 import { createClaudeCode } from "./claude-code.ts";
 import { claudeLiveArgs } from "./claude-live.ts";
 import { createCodexCli } from "./codex-cli.ts";
@@ -472,6 +473,17 @@ test("Codex: each turn names its id, the context while it runs, and a fork throu
   const fork = turn(rt, { message: "four", sessionId: first.sid!, fork: true });
   await fork.done;
   expect(JSON.stringify(ofType(fork, "assistant"))).not.toContain("[through");
+});
+
+for (const which of ["claude", "codex"] as const) test(`${which}: the model service asked again is told, and that the turn goes on`, async () => {
+  const seen = turn(make(which), { message: "retry" });
+  await seen.done;
+  expect(seen.error).toBeNull();
+  const live = new LiveTurn("retry");
+  const shown = seen.events.map((ev) => (live.apply(ev, 1), live.turn().retry?.key ?? ""));
+  expect(shown.filter((k, i) => k !== shown[i - 1])).toEqual(["", "chat.retry.busy", "chat.retry.line", ""]);
+  // Codex's thought begins without an event of its own: the line goes with it, not with the first word.
+  if (which === "codex") expect(seen.events[shown.lastIndexOf("chat.retry.line") + 1]).toEqual({ type: "system", subtype: "status", status: null });
 });
 
 test("a chat remembers its newest tool calls and forgets the oldest past the cap", () => {

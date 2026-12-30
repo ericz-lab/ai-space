@@ -79,3 +79,11 @@ test("a megabyte takes no time, whatever it repeats", () => {
     }
   }
 }, 60_000);
+
+test("a value of any length is hidden, and so is what follows it", () => {
+  for (const [open, unit, close] of [['token="', "ab", '"'], ['token="', "ab", ""], ['token="', '\\"', '"'], ["token='", "ab", "'"], ['token=\\"', "ab", '\\"'], ["token=", "ab", ""], ["cookie: ", "a=bcdefghi;", ""]] as const) {
+    const text = `${open}${unit.repeat(2_000_000 / unit.length)}${close}\npassword=hunter2222`;
+    const hidden = hideNamedSecrets(text);
+    expect([open, unit, hidden.length < 100, hidden.endsWith("\npassword=[redacted]"), hasNamedSecret(text)]).toEqual([open, unit, true, true, true]);
+  }
+});

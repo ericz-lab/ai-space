@@ -5,7 +5,7 @@ type El = { tag: string; textContent: string; getBoundingClientRect(): { left: n
 type Rects = { type: string; rects: Record<string, { y: number } | null>; changed: string[] };
 
 /** The overlay in a page of paragraphs, each a line of 10 px; answers what it reports for the tracked anchors. `edit` changes the page. */
-function overlay(paragraphs: string[]) {
+function overlay(paragraphs: string[], embeds: { data?: string; src?: string; type?: string }[] = []) {
   let ps: El[] = [];
   let reads = 0;
   const edit = (texts: string[]) => {
@@ -24,6 +24,7 @@ function overlay(paragraphs: string[]) {
   const document = {
     readyState: "complete", title: "", documentElement: {}, addEventListener() {},
     querySelector: (s: string) => ps[Number(/nth-of-type\((\d+)\)/.exec(s)?.[1] ?? 1) - 1] ?? null,
+    querySelectorAll: () => embeds.map((e) => ({ getAttribute: (name: string) => (e as Record<string, string>)[name] ?? null })),
     getElementsByTagName: (tag: string) => ps.filter((p) => p.tag === tag),
   };
   new Function("window", "document", "location", "requestAnimationFrame", "MutationObserver", OVERLAY_JS)(window, document, { pathname: "/" }, (fn: () => void) => fn(), window.MutationObserver);
@@ -32,11 +33,23 @@ function overlay(paragraphs: string[]) {
     return { line: Object.fromEntries(Object.entries(m.rects).map(([k, r]) => [k, r && r.y / 10])), changed: m.changed };
   };
   return {
+    said: () => sent.map((m) => m.type).filter((type) => type !== "rects"),
+    embed: (e: { src: string }) => (embeds.push(e), mutated([{ type: "childList" }])),
     track: (anchors: object[]) => (on.message!({ source: parent, data: { wpages: 1, type: "track", anchors: structuredClone(anchors) } }), last()),
     edit: (texts: string[]) => (edit(texts), mutated([{ type: "childList" }]), last()),
     scroll: () => { reads = 0; on.scroll!({}); return reads; },
   };
 }
+
+test("the viewer hears of a PDF the page embeds, once, also of one added later", () => {
+  for (const e of [{ src: "report.pdf" }, { data: "/a/b.PDF#page=2" }, { src: "file?id=1", type: "application/pdf" }, { src: "data:application/pdf;base64,JVBE" }]) expect(overlay([], [e]).said()).toEqual(["ready", "pdf"]);
+  // A viewer made of scripts shows the file itself.
+  const page = overlay([], [{ src: "viewer.html?file=report.pdf" }, { type: "image/svg+xml", data: "a.svg" }, {}]);
+  expect(page.said()).toEqual(["ready"]);
+  page.embed({ src: "late.pdf" });
+  page.embed({ src: "later.pdf" });
+  expect(page.said()).toEqual(["ready", "pdf"]);
+});
 
 const at = (n: number, text: string, more = {}) => ({ key: "t1", selector: `body > p:nth-of-type(${n})`, tag: "p", text, ...more });
 

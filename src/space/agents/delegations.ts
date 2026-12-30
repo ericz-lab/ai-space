@@ -167,7 +167,7 @@ export class DelegationService {
    */
   private readonly saying = new Map<number, { n: number; after: (() => void)[] }>();
   private readonly listeners = new Set<(d: DelegationView) => void>();
-  private readonly heldListeners = new Set<(d: DelegationView) => void>();
+  private readonly heldListeners = new Set<(d: DelegationView, why: string) => void>();
   private raceListener: ((raceId: number) => void) | null = null;
   private sessionRenamed: ((agent: string, from: string, to: string) => void) | null = null;
   private unwatch: (() => void) | null = null;
@@ -191,8 +191,8 @@ export class DelegationService {
     return () => this.listeners.delete(fn);
   }
 
-  /** Told when a result is held at the limit of result-triggered turns: the person must look. */
-  onHeld(fn: (d: DelegationView) => void): () => void {
+  /** Told when a result is held, and why (at the limit of result-triggered turns, say): the person must look. */
+  onHeld(fn: (d: DelegationView, why: string) => void): () => void {
     this.heldListeners.add(fn);
     return () => this.heldListeners.delete(fn);
   }
@@ -1165,19 +1165,19 @@ export class DelegationService {
         const d = this.store.get(id);
         return d && d.delivered === null && d.fromSession ? { child: d, message: this.resultMessage(d) } : undefined;
       },
-      (kind, runId) => {
+      (kind, runId, why) => {
         this.store.patch(id, { delivered: kind });
         const view = this.view(id)!;
         this.changed(id, runId);
-        if (kind === "held") this.held(view);
+        if (kind === "held") this.held(view, why);
       },
       delegationLabel(id),
     );
   }
 
   /** Tell the listeners a result is held: the delegator's topic waits for the person. */
-  held(view: Pick<DelegationView, "id" | "label" | "from" | "to" | "root">): void {
-    for (const fn of this.heldListeners) fn(view as DelegationView);
+  held(view: Pick<DelegationView, "id" | "label" | "from" | "to" | "root">, why = ""): void {
+    for (const fn of this.heldListeners) fn(view as DelegationView, why);
   }
 
   /** Track a delivery in flight, so `idle` waits for it. */
@@ -1189,9 +1189,10 @@ export class DelegationService {
    * Deliver a message to a delegator's session (a delegation's result, or a race's results together,
    * `child` one of its racers): into its running turn, else as a new turn with the trigger
    * `delegation`, else held at the limit of result-triggered turns. `current` is read again each round
-   * and answers undefined once there is nothing to deliver; `settle` records how it went.
+   * and answers undefined once there is nothing to deliver; `settle` records how it went, with the
+   * reason when it is held.
    */
-  async deliverTo(current: () => { child: Delegation; message: string } | undefined, settle: (kind: "steered" | "turn" | "held", runId?: string) => void, label: string): Promise<void> {
+  async deliverTo(current: () => { child: Delegation; message: string } | undefined, settle: (kind: "steered" | "turn" | "held", runId?: string, why?: string) => void, label: string): Promise<void> {
     // Not in the caller's own step: after a restart every row is settled before the first result goes.
     await Promise.resolve();
     for (let round = 0; round < 3; round++) {
@@ -1203,13 +1204,13 @@ export class DelegationService {
       // The delegator may be a delegate itself, on its session's newest delegation.
       const own = this.store.ofDelegate(fromAgent, fromSession);
       const working = own && !ENDED_STATES.includes(own.state) ? own : undefined;
-      const done = (kind: "steered" | "turn" | "held", runId?: string) => {
-        settle(kind, runId);
+      const done = (kind: "steered" | "turn" | "held", runId?: string, why?: string) => {
+        settle(kind, runId, why);
         if (working) this.goOn(working.id, runId);
       };
       if (own && !working && own.endedAt !== null && own.endedAt >= child.createdAt) {
         // The delegate that started it is over, and nobody else asked for it: it waits for the person.
-        settle("held");
+        settle("held", undefined, "the agent that started it had ended");
         return;
       }
       const running = this.runs.running().find((r) => r.agent === fromAgent && (r.sessionId === fromSession || r.sid === fromSession));
@@ -1227,14 +1228,14 @@ export class DelegationService {
         if (status === "read") return;
         // Given to a turn the person stopped before it read it: a Stop that starts a turn by itself would be none.
         if (taken && status === "stopped" && current()) {
-          done("held");
+          done("held", undefined, "you stopped the turn before it read the result");
           return;
         }
         continue;
       }
       if (this.resultTurnsInRow(fromAgent, fromSession) >= MAX_RESULT_TURNS) {
         this.log(`${label}: ${MAX_RESULT_TURNS} result turns in a row on ${fromSession}; the result waits for the person`);
-        done("held");
+        done("held", undefined, `${MAX_RESULT_TURNS} results in a row had started a turn by themselves`);
         return;
       }
       const mode = this.delegatorMode(fromAgent, child.fromLevel);
@@ -1247,7 +1248,7 @@ export class DelegationService {
       if (!turn.started && turn.busy) continue; // a turn started on the session in between: add to it next round
       if (!turn.started) {
         this.log(`${label}: the result's turn did not start: ${clip(turn.text, 300)}`);
-        done("held");
+        done("held", undefined, `the turn for it did not start: ${clip(turn.reason || `HTTP ${turn.status}`, 200)}`);
         return;
       }
       done("turn", turn.runId);
@@ -1256,7 +1257,7 @@ export class DelegationService {
     this.log(`${label}: the delegator's session stayed busy; the result waits for the person`);
     const child = current()?.child;
     if (!child?.fromSession) return;
-    settle("held");
+    settle("held", undefined, "the conversation stayed busy");
     const own = this.store.ofDelegate(child.fromAgent, child.fromSession);
     if (own) this.goOn(own.id, undefined);
   }

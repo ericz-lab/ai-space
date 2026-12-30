@@ -59,6 +59,24 @@ describe("send", () => {
     expect(sleeper.delays).toEqual([1000]); // the channel gap
   });
 
+  test("a notice of ai-space's own keeps what is asked to itself where the person wants that, in the inbox too", async () => {
+    const svc = service();
+    const waits = { title: "Waiting for you: Build", text: "Bash: rm -rf build", plain: "The agent asks you something.", key: "conversation:1:needs", wait: true };
+    f.reply(tgOk(1));
+    expect((await svc.sendSpace(waits)).notification.text).toBe("Bash: rm -rf build");
+    store.setAskedText(false);
+    clock += 1000;
+    f.reply(tgOk(2));
+    const { notification } = await svc.sendSpace(waits);
+    expect(notification.text).toBe("The agent asks you something.");
+    expect(JSON.stringify([notification, f.calls[1]!.body])).not.toContain("rm -rf");
+    // One that hides nothing goes as it is.
+    f.reply(tgOk(3));
+    expect((await svc.sendSpace({ text: "Done.", wait: true })).notification.text).toBe("Done.");
+    store.setAskedText(true);
+    expect(store.askedText()).toBe(true);
+  });
+
   test("wait: true returns after delivery with the final status", async () => {
     const svc = service();
     f.reply(tgOk(7));
