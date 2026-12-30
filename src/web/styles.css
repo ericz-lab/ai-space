@@ -3281,6 +3281,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-msg.person.waiting { background: none; border: 1px dashed color-mix(in srgb, var(--text) 22%, transparent); }
 .orders-msg.person.added small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
 .orders-msg.person.waiting small { display: block; margin-top: 2px; text-align: right; font-size: 11px; color: var(--muted); }
+.orders-msg.person.waiting small .linkbtn { margin-left: 6px; }
 .orders-msg.person.from small { display: block; margin-bottom: 2px; font-size: 11px; color: var(--muted); }
 .orders-imported { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
 .orders-imported > summary { cursor: pointer; font-size: 13px; color: var(--muted, inherit); }

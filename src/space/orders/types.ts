@@ -88,6 +88,11 @@ export type Order = {
   createdAt: number;
   /** The turn that took it: started with it, or added to while running. Null while it waits. */
   runId: string | null;
+  /**
+   * An order added to a running turn (`runId`): `sent` until the turn reports that the agent read it, `unread`
+   * when the turn ended without that. Null for any other: waiting, or taken for good.
+   */
+  given: "sent" | "unread" | null;
   routedBy: RoutedBy | null;
   /** The model the person chose in New order; it becomes its topic's model when the order is sorted. */
   model: string | null;

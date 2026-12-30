@@ -30,6 +30,8 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   effort?: string | null;
   /** How many of its waiting orders were queued for the next turn. */
   queued?: number;
+  /** How many of its orders were added to a turn that ended without reading them. */
+  notRead?: number;
   /** The topic it was forked from (docs/sessions.md#forking-a-topic); `forkPending` until its first turn copied that conversation. */
   forkedFrom?: number;
   forkPending?: boolean;
@@ -38,7 +40,7 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   /** Its goal, rounds and verdicts (docs/orders.md#goals). */
   goal?: GoalView };
 export type { TopicIssue };
-export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
+export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null; /** Added to a turn that ended without reading it. */ notRead?: boolean };
 export type Message = { role: "user"; text: string } | { role: "ai"; text: string; steps?: HistoryStep[] };
 /** An imported room's conversation (hive): read-only; the first new turn in the topic was given it. */
 export type ImportedTranscript = { source: string; given: boolean; lines: { at: string; who: string; text: string }[] };
@@ -243,7 +245,7 @@ export function steeredOrders(history: Message[], orders: OrderView[], live?: { 
   const users = history.map((m, i) => (m.role === "user" ? { i, text: flat(m.text) } : null)).filter((x): x is { i: number; text: string } => !!x);
   const holds = (o: OrderView) => users.filter((u) => flat(o.text) && u.text.includes(flat(o.text))).map((u) => u.i);
   const byRun = new Map<string, OrderView[]>();
-  for (const o of orders) if (o.runId && !o.waiting && !o.queued) byRun.set(o.runId, [...(byRun.get(o.runId) ?? []), o]);
+  for (const o of orders) if (o.runId && !o.waiting && !o.queued && !o.notRead) byRun.set(o.runId, [...(byRun.get(o.runId) ?? []), o]);
   const after = new Map<number, OrderView[]>();
   const liveOut: OrderView[] = [];
   for (const [runId, group] of byRun) {
@@ -319,7 +321,7 @@ export function nextNeedsYou(topics: TopicView[], current: number | null): numbe
 
 // ---------------------------------------------------------------- a row's second line and short times
 
-/** A topic row's second line: what it asks, who works on it, or how it ended, in a few words. */
+/** A topic row's second line: what it asks, who works on it, the orders it did not read, or how it ended, in a few words. */
 export function topicLine(topic: TopicView, lang: Lang, members: Parameters<typeof memberName>[1] = []): { kind: "asking" | "working" | "ended"; text: string } {
   if (topic.state === "needs-you") return { kind: "asking", text: clip(topic.asking?.[0] ? plainWords(topic.asking[0]) : firstWords(topic.summary), 120) };
   if (topic.state === "working") {
@@ -327,6 +329,7 @@ export function topicLine(topic: TopicView, lang: Lang, members: Parameters<type
     const who = d ? delegateLabel(lang, members, d) : nameIn(lang, leadOf(topic));
     return { kind: "working", text: translate(lang, "orders.row.working", { who }) };
   }
+  if (topic.notRead) return { kind: "asking", text: translate(lang, "orders.row.notRead", { n: topic.notRead }) };
   return { kind: "ended", text: clip(firstWords(stripStatus(topic.summary)), 120) };
 }
 

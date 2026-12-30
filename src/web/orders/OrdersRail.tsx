@@ -117,6 +117,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, pickedR
                 <span title={dateTime(o.createdAt, lang)}>{relTime(o.createdAt, lang)}</span>
                 {o.via && VIA_KEY[o.via] && <span>{t(VIA_KEY[o.via]!)}</span>}
                 {o.queued ? <span className="orders-order-flag">{t("orders.queue.flag")}</span> : o.waiting && <span className="orders-order-flag">{t("orders.waitingShort")}</span>}
+                {o.notRead && <span className="orders-order-flag">{t("orders.notRead")}</span>}
                 {o.routedBy === "import" && <span>{t("orders.importedOrder")}</span>}
               </div>
               <div className="orders-order-text">{o.text}</div>
@@ -128,6 +129,11 @@ export default function OrdersRail({ topic, delegations, orders, picked, pickedR
               <div className="orders-order-actions">
                 {o.waiting && topic.state === "failed" && (
                   <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/resend`))}>
+                    {t("orders.resend")}
+                  </button>
+                )}
+                {o.notRead && (
+                  <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/${o.id}/now`))}>
                     {t("orders.resend")}
                   </button>
                 )}

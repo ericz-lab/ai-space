@@ -28,7 +28,7 @@ import { error, json, type Handler } from "../http.ts";
  *   DELETE /api/orders/:id                 the order and its screenshot's file
  *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
  *   POST   /api/orders/:id/resend          hand the order to its topic's lead again
- *   POST   /api/orders/:id/now             a waiting (queued) order into the running turn now, or a turn started; 409 when not waiting
+ *   POST   /api/orders/:id/now             a waiting (queued) order or one a turn ended without reading, into the running turn now, or a turn started; 409 for any other
  *   GET    /api/orders/:id/image           the screenshot, to the owner only, never cached
  *   POST   /api/orders/import              { kind: decree | hive, from?, images?, machine?, hiveMachine?, dryRun? } → { report } (import.ts)
  *   GET    /api/orders/schedules           { schedules } (schedules.ts)
@@ -74,7 +74,7 @@ export type OrdersApiOptions = {
 /** The page's typed order: words, and a pasted picture as base64 (about 4/3 of the picture's cap). */
 const MAX_TYPED_BODY = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 64 * 1024;
 
-export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string; goal?: GoalView }) {
+export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; notRead?: number; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean; runtime?: string; goal?: GoalView }) {
   return {
     id: t.id,
     title: t.title,
@@ -92,6 +92,8 @@ export function topicView(t: Topic, extra: { lead: LeadView; queued?: number; or
     effort: t.effort,
     // Waiting orders that were queued for the next turn.
     queued: extra.queued ?? 0,
+    // Orders added to a turn that ended without reading them: the person sends them again, or not.
+    ...(extra.notRead ? { notRead: extra.notRead } : {}),
     // The runtime its conversation runs on: a model for the topic must be one of this runtime's.
     ...(extra.runtime ? { runtime: extra.runtime } : {}),
     ...(extra.orders !== undefined ? { orders: extra.orders } : {}),
@@ -143,6 +145,8 @@ export function orderView(o: Order) {
     waiting: o.topicId !== null && o.runId === null,
     /** Waiting for the running turn's end rather than steered into it (`when: "queue"`). */
     queued: o.queued && o.runId === null,
+    /** Added to a turn (`runId`) that ended without reading it: `POST /api/orders/:id/now` gives it again. */
+    ...(o.given === "unread" ? { notRead: true } : {}),
   };
 }
 
@@ -166,12 +170,12 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
   };
   const settingsView = () => ({ ok: true, settings: service.settings(), channels: opts.channels?.() ?? [] });
   /** A topic as the page lists it: its orders' count, what it waits on, its delegations, whether full permission is in force. */
-  const listed = (t: Topic, count: { orders: number; queued: number }) => {
+  const listed = (t: Topic, count: { orders: number; queued: number; notRead: number }) => {
     const activity = service.delegationActivity(t);
     return topicView(t, { lead: service.leadView(t), ...count, asking: service.asking(t, activity), full: service.full(t, activity), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
   };
   /** A topic named beside something else (an order, a patch): its lead and what it is, without its activity. */
-  const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id) });
+  const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), notRead: store.unreadCount(t.id), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id) });
   const body = async (req: Request) => {
     const b = (await req.json().catch(() => null)) as unknown;
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new OrdersError(400, "the body must be a JSON object");
@@ -192,7 +196,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
       GET: owner((req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
         const counts = store.counts();
-        const topics = store.topics({ archived }).map((t) => listed(t, counts.get(t.id) ?? { orders: 0, queued: 0 }));
+        const topics = store.topics({ archived }).map((t) => listed(t, counts.get(t.id) ?? { orders: 0, queued: 0, notRead: 0 }));
         const groups = opts.groups ? store.groupTopics({ archived }).map((t) => groupView(t, opts.groups!, store)) : [];
         return json({ ...settingsView(), topics, groups, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director(), capabilities: opts.capabilities?.() ?? {} });
       }),
@@ -276,7 +280,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         if (!t || t.kind === "group") return error(404, `unknown topic ${req.params.id}`);
         const orders = store.ofTopic(t.id);
         const transcript = store.transcript(t.id);
-        return json({ ok: true, topic: listed(t, { orders: orders.length, queued: store.queuedCount(t.id) }), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
+        return json({ ok: true, topic: listed(t, { orders: orders.length, queued: store.queuedCount(t.id), notRead: store.unreadCount(t.id) }), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
       }),
       PATCH: owner(async (req) => {
         const body = await bodyFields(req);

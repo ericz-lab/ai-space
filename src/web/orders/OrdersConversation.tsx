@@ -199,6 +199,10 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
   const history = run.live ? historyBeforeRun(messages ?? [], run.message) : messages ?? [];
   // Waiting orders not queued are drawn as the person's bubbles; queued ones wait as chips over the box.
   const waiting = (orders ?? []).filter((o) => o.waiting && !o.queued);
+  // Given to a turn that ended without reading them: the person sends them again, or not.
+  const notRead = (orders ?? []).filter((o) => o.notRead);
+  const [sendErr, setSendErr] = useState("");
+  const sendAgain = (o: OrderView) => sendJson("POST", `/api/orders/${o.id}/now`).then(() => setSendErr(""), (e) => setSendErr(String((e as Error).message || e))).then(() => onChanged?.());
   // Orders added to a turn while it ran: the transcript does not hold them.
   const steered = steeredOrders(history, orders ?? [], run.live ? { runId: topic.runId, message: run.message } : undefined);
   // Never blank: no transcript here, but the topic has orders: they and the lead's last words.
@@ -234,7 +238,7 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
         ))}
         {fallback && (
           <>
-            {(orders ?? []).filter((o) => !o.waiting).map((o) => <GivenMessage key={o.id} text={o.text} />)}
+            {(orders ?? []).filter((o) => !o.waiting && !o.notRead).map((o) => <GivenMessage key={o.id} text={o.text} />)}
             {topic.summary.trim() && <div className="msg ai orders-ai"><div className="md" dangerouslySetInnerHTML={{ __html: mdHtml(stripStatus(topic.summary)) }} /></div>}
             <p className="orders-quiet">{t("orders.noTranscript")}</p>
           </>
@@ -264,6 +268,10 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
             <span>{run.error ? t("common.unavailable", { error: run.error }) : t("orders.leadWorking", { name: leadName })}</span>
           </p>
         )}
+        {notRead.map((o) => (
+          <PersonBubble key={o.id} text={o.text} note={t("orders.notRead")} fate={<button type="button" className="linkbtn" onClick={() => void sendAgain(o)}>{t("orders.resend")}</button>} />
+        ))}
+        {sendErr && <p className="orders-err" role="alert">{sendErr}</p>}
         {waiting.map((o) => {
           const goal = o.via === "goal" ? parseGoalCheck(o.text) : undefined;
           return goal ? <GoalCheckNote key={o.id} {...goal} /> : <PersonBubble key={o.id} text={o.text} note={t("orders.waitingFor", { name: leadName })} />;
