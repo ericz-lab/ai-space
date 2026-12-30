@@ -367,7 +367,7 @@ The person answers the delegate's approvals and questions on the Orders page, th
 
 | what | result |
 | --- | --- |
-| the same order posted twice (client retry) | the first order is answered; no second turn |
+| the same order posted twice (client retry) | the first order is answered; no second turn. The page asks again by itself while no answer comes, and pressing Send again with nothing changed is the same order (`src/web/send-once.ts`); a group's message likewise |
 | the topic model is down or slow | the order opens a new topic after 60 s at most |
 | the Space restarts while a turn runs | the run is marked `interrupted` (existing behaviour); the topic shows `failed` with the order intact, and the person can send it again from the page |
 | the Space restarts while a delegate runs | the delegation is marked `interrupted` at start, and the result (interrupted) is delivered to the delegator |

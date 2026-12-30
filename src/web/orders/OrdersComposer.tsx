@@ -3,7 +3,7 @@ import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-imag
 import { MAX_IMAGE_BYTES } from "../../space/orders/types.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
-import { type ModelChoice, sendJson } from "../api.ts";
+import { type ModelChoice, answerJson, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { reasonKey, savedModel } from "../model-choices.tsx";
 import { Avatar, type MenuItem, PillMenu } from "../OrdersBits.tsx";
@@ -12,9 +12,8 @@ import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
 import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, memberOff, nameIn, pickableAt, sendWhen, slashMatches, slashQuery, slashWithText } from "../orders-rules.ts";
-import { requestId } from "../request-id.ts";
 import { steerRun } from "../run-follow.ts";
-import { AnswerLost } from "../send-once.ts";
+import { AnswerLost, SameAgain } from "../send-once.ts";
 
 /**
  * The Orders window's message box (docs/orders.md#the-command-desk-page-as-built), one component for
@@ -145,6 +144,7 @@ export function Composer(p: ComposerProps) {
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const pick = useRef<HTMLInputElement>(null);
+  const posts = useRef(new SameAgain());
   const own = useRef<HTMLTextAreaElement>(null);
 
   const inTopic = p.topic !== undefined;
@@ -193,7 +193,7 @@ export function Composer(p: ComposerProps) {
     if (whole && (whole.command === "schedule" || whole.command === "queue") && words === text) return runCommand(whole.command, whole.rest);
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { text: message, id: requestId(), ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}) };
+      const body: Record<string, unknown> = { text: message, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}) };
       if (inTopic) body.topic = p.topic;
       else {
         if (p.to && p.to.value && p.to.value !== "director") body.to = p.to.value;
@@ -204,15 +204,19 @@ export function Composer(p: ComposerProps) {
         if (goal && (goal.text.trim() || goal.doneWhen.trim())) body.goal = draftBody(goal);
       }
       if (when === "queue") body.when = "queue";
-      const d = await sendJson<{ order: OrderView }>("POST", "/api/orders", body);
-      setText("");
-      setImage(null);
+      const d = await answerJson<{ order: OrderView }>(await posts.current.send("/api/orders", body));
+      // Asking until an answer comes can take a while: only what was sent leaves the box.
+      if (drafts.get(p.draftKey) === text) drafts.delete(p.draftKey);
+      setTextState((now) => (now === text ? "" : now));
+      setImage((now) => (now === image ? null : now));
+      setGoal((now) => (now === goal ? null : now));
       setErr("");
       setQueueNext(false);
-      setGoal(null);
       p.onSent(d.order.topic);
     } catch (e) {
-      setErr(String((e as Error).message || e));
+      // `/queue` and its words left the box at the press.
+      if (words !== text) setTextState((now) => now || text);
+      setErr(e instanceof AnswerLost ? t("orders.answerLost") : String((e as Error).message || e));
     } finally {
       setBusy(false);
     }

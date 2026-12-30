@@ -3,7 +3,7 @@ import { mdHtml } from "../chat-markdown.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
 import { FullMark, RunSteps, useScrollToWaiting } from "../ChatWork.tsx";
-import { sendJson } from "../api.ts";
+import { answerJson, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { Avatar, StatusGlyph } from "../OrdersBits.tsx";
 import { ConfirmButton } from "../Controls.tsx";
@@ -13,7 +13,7 @@ import { RailCard, useFolded } from "./OrdersRail.tsx";
 import { type GroupMemberStatus, type GroupMessageView, type GroupView, type Glyphish, type Member, DIRECTOR_AGENT, TOPIC_GLYPH, groupMemberName, insertMention, liveWords, machineOf, mentionOptions, mentionQuery, nameIn, speakerName, stepLine } from "../orders-rules.ts";
 import { dateTime, relTime } from "../format.ts";
 import { chatHref } from "../panel-link.ts";
-import { requestId } from "../request-id.ts";
+import { AnswerLost, SameAgain } from "../send-once.ts";
 import { IconButton } from "../Window.tsx";
 import { imeKey } from "../ime-keys.ts";
 import { type LiveRun, agentPath, postAnswer } from "../run-follow.ts";
@@ -177,6 +177,7 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const own = useRef<HTMLTextAreaElement>(null);
+  const posts = useRef(new SameAgain());
   useEffect(() => { setText(""); setErr(""); }, [group.id]);
   const at = dismissed === text ? null : mentionQuery(text, caret);
   const options = at ? mentionOptions(group.members, at.typed, lang) : [];
@@ -199,12 +200,12 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
     if (!words || busy) return;
     setBusy(true);
     try {
-      await sendJson("POST", `/api/orders/groups/${group.id}/messages`, { text: words, id: requestId() });
-      setText("");
+      await answerJson(await posts.current.send(`/api/orders/groups/${group.id}/messages`, { text: words }));
+      setText((now) => (now === text ? "" : now));
       setErr("");
       onSent();
     } catch (e) {
-      setErr(String((e as Error).message || e));
+      setErr(e instanceof AnswerLost ? t("orders.answerLost") : String((e as Error).message || e));
     } finally {
       setBusy(false);
     }

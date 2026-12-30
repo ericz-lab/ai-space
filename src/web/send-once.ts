@@ -60,6 +60,27 @@ export async function sendOnce({ url, body }: Pick<Post, "url" | "body">, { sign
   }
 }
 
+/**
+ * The messages of one box to a route that takes `id` (orders and groups). A press after a lost answer sends the same
+ * request while nothing in it changed, so the Space answers it with the first one; anything else is a new message.
+ */
+export class SameAgain {
+  private lost: { fields: string; post: Post } | null = null;
+
+  async send(url: string, fields: Record<string, unknown>, send: Send = sendOnce): Promise<Response> {
+    const now = JSON.stringify([url, fields]);
+    const id = requestId();
+    const post = this.lost?.fields === now ? this.lost.post : { id, url, body: JSON.stringify({ id, ...fields }) };
+    this.lost = null;
+    try {
+      return await send(post);
+    } catch (e) {
+      if (e instanceof AnswerLost) this.lost = { fields: now, post };
+      throw e;
+    }
+  }
+}
+
 /** One request; null when it ended without an answer. The answer's own stream stays tied to `signal` alone. */
 async function attempt(url: string, body: string, signal: AbortSignal | undefined): Promise<Response | null> {
   signal?.throwIfAborted();
