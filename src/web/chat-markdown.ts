@@ -16,7 +16,7 @@ export function trimUrl(u: string): string {
   }
   for (;;) {
     const last = u.at(-1);
-    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u)?.[0].length ?? ((last === ")" || last === "]") && extra[last]-- > 0 ? 1 : 0);
+    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u.slice(-6))?.[0].length ?? ((last === ")" || last === "]") && extra[last]-- > 0 ? 1 : 0);
     if (!end) return u;
     u = u.slice(0, -end);
   }
@@ -75,7 +75,8 @@ const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
 const title = (quoted: string) => String.raw`(?:[ \t]+(?:${quoted}|'[^'\n]*'))?[ \t]*`;
 const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))${title("&quot;(?:(?!&quot;).)*&quot;")}\)`;
 const PICTURE = new RegExp(String.raw`!\[([^\]]*)\]${TARGET}`, "g");
-const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
+/** Also what follows the `!` of a picture that could not be drawn, for its reader to leave: a lookbehind would keep iOS before 16.4 from running the script. */
+const LINK = new RegExp(String.raw`\[([^\]]+)\]${TARGET}`, "g");
 /** The same of the source as written, before it is escaped. */
 const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))${title('"[^"\\n]*"')}\)`, "g");
 
@@ -141,9 +142,9 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     })
     // An address, or a file by its name: the path is its title.
     // A picture on the agent's machine is shown below its name: some agents only link what they drew.
-    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined) => {
+    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined, at: number, all: string) => {
       const raw = target(spaced ?? bare!);
-      if (!raw) return whole;
+      if (!raw || all[at - 1] === "!") return whole;
       if (/^https?:/.test(raw)) return stash(link(raw, label));
       const named = filePath(unescape(raw));
       const src = IMAGE_PATH.test(named) ? imageSrc(raw) : null;
@@ -166,8 +167,15 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>")));
 }
 function cells(line: string): string[] {
-  const parts = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
-  return parts.map((s) => s.trim());
+  const row: string[] = [];
+  let escaped = false;
+  for (const part of line.trim().replace(/^\|/, "").split("|")) {
+    if (escaped) row[row.length - 1] += `|${part}`;
+    else row.push(part);
+    escaped = part.endsWith("\\");
+  }
+  if (row.length > 1 && !row.at(-1)) row.pop();
+  return row.map((s) => s.trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 /** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */

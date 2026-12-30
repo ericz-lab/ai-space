@@ -137,7 +137,7 @@ test("the wider targets and marks stay inert and quick", () => {
   expect(mdHtml("[x](https://e.com/`a`)")).not.toContain('href="https://e.com/<');
   expect(mdHtml("[x](src/a\\_b.ts)")).toBe('<p><span class="md-file" title="src/a_b.ts">x</span></p>');
   const began = performance.now();
-  for (const s of ["[x](", "[x](a(", "(((", "C:\\a b c d ", " \\\\a\\b c", "/**", "__a", "*a/", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x](("]) mdHtml(s.repeat(3000));
+  for (const s of ["[x](", "[x](a(", "(((", "C:\\a b c d ", " \\\\a\\b c", "/**", "__a", "*a/", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x]((", "[x](a \"", "[x](a '", "[x](a \"b\" "]) mdHtml(s.repeat(3000));
   mdHtml(`https://e.com/${")".repeat(20_000)}`);
   mdHtml(`[x](${"(a)".repeat(10_000)}`);
   expect(performance.now() - began).toBeLessThan(3000);
@@ -230,4 +230,15 @@ test("a link or a picture with a title is one, without the title", () => {
   expect(mdHtml('[p](/w/a.png)\n\n![p](/w/a.png "t")', { localImage }).match(/<img/g)).toHaveLength(1);
   expect(mdHtml('[x](https://e.com/a" onclick="b)')).not.toContain('" onclick');
   expect(mdHtml('[x](javascript:alert.x "t")')).not.toMatch(/<a|<span|<button/);
+});
+
+test("a table's last cell may be left empty or end in an escaped pipe", () => {
+  expect(mdHtml("a | b |\n--|--|\nx\\| | y\\|\nz | |")).toContain("<tbody><tr><td>x|</td><td>y|</td></tr><tr><td>z</td><td></td></tr></tbody>");
+});
+test("the page's scripts have no regex lookbehind: a syntax error in Safari before 16.4, where nothing would load", async () => {
+  const built = await Bun.build({ entrypoints: [`${import.meta.dir}/index.html`], minify: false });
+  const found: string[] = [];
+  for (const out of built.outputs) if (out.path.endsWith(".js")) found.push(...((await out.text()).match(/.{0,40}\(\?<[!=].{0,40}/g) ?? []));
+  expect(built.outputs.some((o) => o.path.endsWith(".js"))).toBe(true);
+  expect(found).toEqual([]);
 });

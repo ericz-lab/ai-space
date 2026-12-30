@@ -52,7 +52,7 @@ const QUOTA = /usage.?limit|limit (?:has been |was )?reached|hit your (?:[\w-]+ 
  * "Allocated quota exceeded" is its tokens per minute, back within one; its free quota and a plan's hours,
  * weeks and months say so before the same words.
  */
-const MINUTE = /per.?(?:second|minute|sec|min)\b|\b[rt]p[ms]\b|(?:token|call|request) rate limit|rate limit reached|concurren|(?<!\b(?:free|hour|week|month) )allocated quota exceeded|并发|每分钟|每秒/i;
+const MINUTE = /per.?(?:second|minute|sec|min)\b|\b[rt]p[ms]\b|(?:token|call|request) rate limit|rate limit reached|concurren|(?:^ *|[^\w ] ?|\b(?!(?:free|hour|week|month) )\w+ )allocated quota exceeded|并发|每分钟|每秒/i;
 /** A window longer than a minute, or a plan's own limit: what MINUTE is not. */
 const LONG = /usage.?limit|hit your|limit.{0,24}resets|per.?(?:hour|day|week|month)|\bhours?\b|-hour\b|hourly|daily|weekly|monthly|\b[rt]pd\b|小时|每天|每日|每周|每月/i;
 const RATE = /rate.?limit|too many requests|\b429\b|overloaded|at capacity|\b529\b|频率|太频繁|请求过多/i;
