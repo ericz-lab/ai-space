@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePackageManifest } from "./manifest.ts";
 import { PackageRuntime, rotateLog, type RuntimeApp, type RuntimeSetting, type StandaloneHost } from "./runtime.ts";
-import { CAN_SYMLINK } from "../testing.ts";
+import { CAN_SYMLINK, WINDOWS } from "../testing.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
@@ -94,6 +94,27 @@ test("real Bun process starts without inherited operator secrets and shuts down"
   lease.release();
   await runtime.close(0);
   await expect(runtime.acquire("demo")).rejects.toThrow(/shutting down/);
+});
+
+test.skipIf(WINDOWS)("a stop ends the processes the app started, and a child knows the user's home", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "space-tree-")); cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  await Bun.write(join(dir, "app.ts"), `const kid = Bun.spawn(["/bin/sh", "-c", "sleep 60 & echo $! $HOME; wait"], { stdout: "pipe" });
+const first = new TextDecoder().decode((await kid.stdout.getReader().read()).value).trim().split(" ");
+Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch: (r) => new Response(new URL(r.url).pathname === "/healthz" ? "ok" : JSON.stringify({ pids: [kid.pid, Number(first[0])], home: first[1] })) });`);
+  const runtime = new PackageRuntime({ logDir: join(dir, "logs"), envFor: async () => ({}), startTimeoutMs: 5000 });
+  cleanups.push(() => runtime.close(0));
+  await runtime.register({ ...app(), dir });
+  const lease = await runtime.acquire("demo");
+  const { pids, home } = await (await fetch(`http://127.0.0.1:${lease.port}/`)).json() as { pids: number[]; home: string };
+  lease.release();
+  expect(home).toBe(process.env.HOME!);
+  const alive = () => pids.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  expect(alive()).toEqual(pids);
+  await runtime.close(0);
+  for (let i = 0; i < 40 && alive().length; i++) await Bun.sleep(50);
+  const left = alive();
+  for (const pid of left) process.kill(pid, "SIGKILL");
+  expect(left).toEqual([]);
 });
 
 test("an app's package.log over its cap keeps one previous generation and starts over in place", async () => {

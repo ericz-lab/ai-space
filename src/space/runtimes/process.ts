@@ -175,7 +175,7 @@ function collect(stream: ReadableStream<Uint8Array>, onText: (text: string) => v
  * before the process itself is killed (it finds the children through their parent) and is not
  * waited on synchronously: it takes a few hundred milliseconds.
  */
-function killWindowsTree(pid: number): void {
+export function killWindowsTree(pid: number): void {
   const self = () => {
     try {
       process.kill(pid, "SIGKILL");
