@@ -237,6 +237,8 @@ class WebSession(
             // A page usually revokes a blob right after its download link is clicked, before the
             // download reaches here; the revocation waits a minute so the blob can still be read.
             WebViewCompat.addDocumentStartJavaScript(view, KEEP_BLOBS, setOf("*"))
+            // And the name its link gives it, which the download comes without.
+            WebViewCompat.addDocumentStartJavaScript(view, DownloadName.WATCH, setOf("*"))
             // A read of the page that brings nothing is asked again, in the Space's pages and its apps' alone.
             if (remote != null) WebViewCompat.addDocumentStartJavaScript(view, WeakNetwork.script, WeakNetwork.scriptOrigins(space))
         }
