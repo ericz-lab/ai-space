@@ -134,7 +134,7 @@ export class TalkService {
 
     const session = project ? (await develop.createSession({ projectId: project.id, mode: "checkout", title: input.title, model: input.model ?? null, permission: this.level({ app, agent, projectId: project.id, level: input.permission ?? null }) })).id : null;
     const id = session === null ? conversations.create(agent, input.title) : conversations.ofSession(session);
-    const talk: TalkRow = { id, app, ref: input.ref, title: input.title, text: input.text, agent, projectId: project?.id ?? null, session, model: input.model ?? null, level: input.permission ?? null, status: "asking", error: null, summary: "", createdAt: this.now() };
+    const talk: TalkRow = { removed: 0, id, app, ref: input.ref, title: input.title, text: input.text, agent, projectId: project?.id ?? null, session, model: input.model ?? null, level: input.permission ?? null, status: "asking", error: null, summary: "", createdAt: this.now() };
     store.add(talk);
     if (may === "ask") {
       this.ask(talk);
@@ -163,6 +163,7 @@ export class TalkService {
     const talk = this.own(app, id);
     if (this.may(app, talk.projectId) === "off" || this.may(app, null) === "off") throw new TalkError(403, `the person does not let ${app} go on with this. They can change this in Settings, Permissions`);
     if (talk.status === "asking") throw new TalkError(409, "the person has not said yet whether this conversation may start");
+    // Up to 0.6.x a removal wrote an error on a started one, in place of `removed`.
     if (talk.status !== "started" || talk.error) throw new TalkError(409, talk.error ?? "this conversation did not start");
     const now = this.opts.conversations.local().find((c) => c.id === id);
     if (!now) throw new TalkError(404, "the conversation is gone");
@@ -212,8 +213,9 @@ export class TalkService {
 
   /** The app was removed: one of the same name later is another app, and asks again. */
   forget(app: string): void {
+    const waiting = this.opts.store.asking(app);
     this.opts.store.forget(app);
-    for (const t of this.opts.store.asking(app)) this.answer(t.id, "deny");
+    for (const t of waiting) this.answer(t.id, "deny");
   }
 
   // ------------------------------------------------------------------ internals
@@ -231,8 +233,8 @@ export class TalkService {
 
   private own(app: string, id: string): TalkRow {
     const talk = this.opts.store.get(id);
-    // The same answer for another app's: nothing tells that there is one.
-    if (!talk || talk.app !== app) throw new TalkError(404, "no such conversation of this app");
+    // The same answer for another app's, one of the same name that was removed too: nothing tells that there is one.
+    if (!talk || talk.app !== app || talk.removed) throw new TalkError(404, "no such conversation of this app");
     return talk;
   }
 
@@ -264,7 +266,7 @@ export class TalkService {
 
   /** Put the question into the conversation. */
   private ask(t: TalkRow): void {
-    const app = this.opts.app(t.app);
+    const app = t.removed ? undefined : this.opts.app(t.app);
     const folder = t.projectId === null ? null : this.opts.projects.project(t.projectId);
     if (!app || folder === undefined) return this.refused(t, app ? "the project is gone" : "the app is gone");
     const [level, zhLevel] = LEVEL_WORDS[this.level(t)];
@@ -387,8 +389,8 @@ export class TalkService {
   private follow(run: RunInfo): void {
     const id = this.opts.conversations.ofRun(run);
     const talk = id ? this.opts.store.get(id) : undefined;
-    // One they refused and went on with themselves is no business of the app's.
-    if (!talk || talk.status === "refused") return;
+    // One they refused and went on with themselves is no business of the app's, nor is any once the app was removed.
+    if (!talk || talk.removed || talk.status === "refused") return;
     // The person tried again where the first turn could not start.
     if (run.status === "running") return void (talk.status === "failed" && this.opts.store.setStatus(talk.id, "started"));
     const lines: string[] = [];

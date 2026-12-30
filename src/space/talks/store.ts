@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { addMissingColumns } from "../sqlite.ts";
 import { SWITCH_VALUES, type Level, type SwitchValue } from "../permissions/types.ts";
 
 /**
@@ -28,9 +29,11 @@ export type TalkRow = {
   error: string | null;
   summary: string;
   createdAt: number;
+  /** 1: the app that started it was removed; the conversation is the person's alone, and no later app's of that name. */
+  removed: number;
 };
 
-const SELECT = "SELECT id, app, ref, title, text, agent, project_id AS projectId, session, model, level, status, error, summary, created_at AS createdAt FROM app_talks";
+const SELECT = "SELECT id, app, ref, title, text, agent, project_id AS projectId, session, model, level, status, error, summary, created_at AS createdAt, removed FROM app_talks";
 
 export class TalkStore {
   constructor(private readonly db: Database) {
@@ -59,9 +62,10 @@ export class TalkStore {
         changed_at INTEGER NOT NULL,
         PRIMARY KEY (app, project_id)
       )`);
+    addMissingColumns(db, "app_talks", { removed: "INTEGER NOT NULL DEFAULT 0" });
   }
 
-  add(t: TalkRow): void {
+  add(t: Omit<TalkRow, "removed">): void {
     this.db
       .query("INSERT INTO app_talks (id, app, ref, title, text, agent, project_id, session, model, level, status, error, summary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(t.id, t.app, t.ref, t.title, t.text, t.agent, t.projectId, t.session, t.model, t.level, t.status, t.error, t.summary, t.createdAt);
@@ -71,17 +75,18 @@ export class TalkStore {
     return this.db.query<TalkRow, [string]>(`${SELECT} WHERE id = ?`).get(id) ?? undefined;
   }
 
-  /** Newest first. */
+  /** An app's, newest first. */
   of(app: string, ref: string | null, limit: number): TalkRow[] {
-    return this.db.query<TalkRow, [string, string | null, number]>(`${SELECT} WHERE app = ?1 AND (?2 IS NULL OR ref = ?2) ORDER BY created_at DESC, rowid DESC LIMIT ?3`).all(app, ref, limit);
+    return this.db.query<TalkRow, [string, string | null, number]>(`${SELECT} WHERE app = ?1 AND removed = 0 AND (?2 IS NULL OR ref = ?2) ORDER BY created_at DESC, rowid DESC LIMIT ?3`).all(app, ref, limit);
   }
 
+  /** What waits for the person's yes: everyone's, or an app's. */
   asking(app?: string): TalkRow[] {
-    return this.db.query<TalkRow, [string | null]>(`${SELECT} WHERE status = 'asking' AND (?1 IS NULL OR app = ?1) ORDER BY created_at`).all(app ?? null);
+    return this.db.query<TalkRow, [string | null]>(`${SELECT} WHERE status = 'asking' AND (?1 IS NULL OR (app = ?1 AND removed = 0)) ORDER BY created_at`).all(app ?? null);
   }
 
   startedSince(app: string, since: number): number {
-    return this.db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM app_talks WHERE app = ? AND created_at > ?").get(app, since)?.n ?? 0;
+    return this.db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM app_talks WHERE app = ? AND removed = 0 AND created_at > ?").get(app, since)?.n ?? 0;
   }
 
   setStatus(id: string, status: TalkStatus, error: string | null = null): void {
@@ -116,13 +121,13 @@ export class TalkStore {
   /** The app is gone: its word, and its way into the conversations it started; one of the same name later begins its own. */
   forget(app: string): void {
     this.db.query("DELETE FROM app_talk_grants WHERE app = ?").run(app);
-    this.db.query("UPDATE app_talks SET error = 'the app was removed since' WHERE app = ? AND status = 'started'").run(app);
+    this.db.query("UPDATE app_talks SET removed = 1 WHERE app = ?").run(app);
   }
 
   /** Every place an app asked for or has a word for: `project` null is anywhere but a project's folder. */
   places(): { app: string; project: number | null }[] {
     return this.db
-      .query<{ app: string; project: number }, []>("SELECT app, project_id AS project FROM app_talk_grants UNION SELECT app, COALESCE(project_id, 0) AS project FROM app_talks ORDER BY app, project")
+      .query<{ app: string; project: number }, []>("SELECT app, project_id AS project FROM app_talk_grants UNION SELECT app, COALESCE(project_id, 0) AS project FROM app_talks WHERE removed = 0 ORDER BY app, project")
       .all()
       .map((p) => ({ app: p.app, project: p.project || null }));
   }

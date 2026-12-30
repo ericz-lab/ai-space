@@ -72,7 +72,7 @@ The first time, ai-space asks the person, in the conversation itself and in its 
 - Settings › Permissions lists the apps that ever asked, with Allow, Ask first or Off for each and for each folder. Off for an app is off everywhere: nothing starts, what waits is refused, and it cannot write to the conversations it has.
 - When a started turn waits for the person for a minute, the inbox says so; when that request is answered and another still waits, it says so again a minute later.
 - A conversation the person refused and then went on with themselves stays closed to the app: it reads `failed`, with nothing of what was said.
-- Removing an app takes its answers with it, and its way into the conversations it started: an app of the same name later begins its own.
+- Removing an app takes its answers with it, and its way into the conversations it started: an app of the same name later begins its own and is not shown the old ones. The person keeps them, with the app they came from. A new version of an installed package is the same app.
 
 ## The level
 
@@ -88,7 +88,7 @@ This bounds an app that keeps to the API. A source app is a program that runs as
 
 ## Data
 
-In `space.db`: `app_talks`, one row per conversation (its id, the app, `ref`, title, first message, agent, project and session, what the app asked for, the status and the last summary), and `app_talk_grants` (app, project or 0, `allow`/`ask`/`off`, when). The conversation is in the ordinary stores ([unified-shell.md](unified-shell.md)); `ConversationView.from` names the app and the thing.
+In `space.db`: `app_talks`, one row per conversation (its id, the app, `ref`, title, first message, agent, project and session, what the app asked for, the status, the last summary, and `removed` once the app is gone), and `app_talk_grants` (app, project or 0, `allow`/`ask`/`off`, when). The conversation is in the ordinary stores ([unified-shell.md](unified-shell.md)); `ConversationView.from` names the app and the thing.
 
 | Route | |
 | --- | --- |
