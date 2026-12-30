@@ -37,3 +37,14 @@ export function gbkText(bytes: Uint8Array): string | null {
   }
   return looksChinese(bytes) ? strictText(bytes, "gb18030") : null;
 }
+
+/** An HTML file in GBK as UTF-8, its `<meta charset>` too; any other as it is. */
+export function utf8Html(bytes: Uint8Array): Uint8Array {
+  const text = gbkText(bytes);
+  if (text === null) return bytes;
+  const meta = /(<meta\b[^>]*?\bcharset\s*=\s*["']?\s*)([\w:.-]+)/i;
+  const said = meta.exec(text)?.[2];
+  // One that names another encoding (Shift_JIS, Big5) only looks like GBK.
+  if (said && !/^(?:x-)?gb|^utf-?8$/i.test(said)) return bytes;
+  return new TextEncoder().encode(text.replace(meta, "$1utf-8"));
+}

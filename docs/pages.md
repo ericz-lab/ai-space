@@ -283,7 +283,8 @@ a private key, ...; `left-out.ts`) are not published. The command does not send 
 them out of every upload, a zip and the view's included; both name them (`left_out`). A file named by itself
 is published. Versions stored before are served as they are, and a hand edit keeps their files.
 
-**Chinese Windows.** The names in a zip are read as UTF-8, or as GBK when they do not say and are that.
+**Chinese Windows.** The names in a zip are read as UTF-8, or as GBK when they do not say and are that. An HTML
+file in GBK is stored as UTF-8, its `<meta charset>` too; versions stored before are served as they are.
 
 The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
 example of each but the design in `examples/`; `kinds/design.md` holds a whole `canvas.json`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` and `.agents/skills/` on boot; an

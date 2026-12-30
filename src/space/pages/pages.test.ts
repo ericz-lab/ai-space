@@ -15,6 +15,7 @@ import { continueMessage, describeChips, editorMessage, parseEvent } from "./pro
 import { resolve, siteHandler, siteName } from "./sites.ts";
 import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import { normalize, slug, Store } from "./store.ts";
+import { memoryStore } from "./testing.ts";
 import { readZip, ZipError } from "./zip.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -125,6 +126,26 @@ describe("zip", () => {
   });
   test("respects the size limit", () => {
     expect(() => readZip(makeZip({ "index.html": "x".repeat(100) }), { maxBytes: 10, maxFiles: 10 })).toThrow("limit");
+  });
+});
+
+describe("a GBK page", () => {
+  // <title>你好</title> in GBK, behind `head`.
+  const gbk = (head: string) => new Uint8Array([...enc(`${head}<title>`), 0xc4, 0xe3, 0xba, 0xc3, ...enc("</title>")]);
+  const stored = async (bytes: Uint8Array, path = "index.html") => {
+    const { store } = memoryStore();
+    await store.publish({ name: "old", uploads: [{ path: "index.html", bytes: enc("x") }, { path, bytes }].slice(path === "index.html" ? 1 : 0) });
+    return (await store.objects.get(store.files("old")!.files[path]!.sha))!;
+  };
+  test("is stored as UTF-8 and says so", async () => {
+    const utf8 = '<meta charset="utf-8"><title>你好</title>';
+    expect(dec(await stored(gbk('<meta charset="gb2312">')))).toBe(utf8);
+    expect(dec(await stored(gbk("<META http-equiv=Content-Type content='text/html; charset=GBK'>"), "a/b.htm"))).toBe("<META http-equiv=Content-Type content='text/html; charset=utf-8'><title>你好</title>");
+    expect(dec(await stored(gbk("")))).toBe("<title>你好</title>");
+  });
+  test("any other file stays as it is", async () => {
+    for (const bytes of [enc('<meta charset="gbk"><title>你好</title>'), enc("<title>Привет é</title>"), new Uint8Array([...enc("<p>d"), 0xe9, ...enc("j"), 0xe0]), gbk('<meta charset="shift_jis">')]) expect(await stored(bytes)).toEqual(bytes);
+    expect(await stored(gbk(""), "a.txt")).toEqual(gbk(""));
   });
 });
 
