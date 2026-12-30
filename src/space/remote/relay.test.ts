@@ -88,13 +88,25 @@ test("a visitor's bytes reach the named Space and come back unchanged, and nobod
 test("cutting ends the open connections; new ones still come through", async () => {
   const r = await relay(), a = await space(r);
   const first = await hello(`${a.label}.${ZONE}`);
-  let closed = false;
-  const s = await Bun.connect({ hostname: "127.0.0.1", port: r.port(), socket: { data() {}, close() { closed = true; } } });
+  let closed = false, back = 0;
+  const s = await Bun.connect({ hostname: "127.0.0.1", port: r.port(), socket: { data(_s, d) { back += d.length; }, close() { closed = true; } } });
   s.write(first);
-  await until(() => a.link.open() === 1);
+  // Open counts from the dial on; only what came back shows that the visitor is through.
+  await until(() => back === first.length);
   a.link.cut();
   await until(() => closed);
   expect((await visit(r.port(), [first], first.length)).equals(first)).toBe(true);
+});
+
+test("a visitor cut while the Space still dials for it gets nothing, and is let go", async () => {
+  const r = await relay({ openMs: 200 }), a = await space(r);
+  let closed = false, back = 0;
+  const s = await Bun.connect({ hostname: "127.0.0.1", port: r.port(), socket: { data(_s, d) { back += d.length; }, close() { closed = true; } } });
+  s.write(await hello(`${a.label}.${ZONE}`));
+  while (a.link.open() !== 1) await new Promise((done) => setImmediate(done));
+  a.link.cut();
+  await until(() => closed);
+  expect(back).toBe(0);
 });
 
 test("a Space the relay does not allow is told so, and a name cannot be had with another key", async () => {
