@@ -142,7 +142,7 @@ the body:
   session goes on with the one it copied.
 - The runtime's session id of each turn is written back to the Develop session; the first turn's
   message names it.
-- The chat sessions' retention keeps every conversation a Develop session continues.
+- Every conversation a Develop session continues stays in its agent's list of sessions.
 
 Every other agent is unchanged: `cwd` is null on their rows and their transcripts, `.env`, prompt and
 directory are read as before; a `develop` field in their body is ignored, and the sessions list

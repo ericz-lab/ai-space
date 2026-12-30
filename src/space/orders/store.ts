@@ -313,7 +313,7 @@ export class OrdersStore {
   }
 
   /**
-   * Sessions an unarchived topic points at: exempt from the chat sessions' retention, for the agent
+   * Sessions an unarchived topic points at: listed besides the newest chat sessions, for the agent
    * that leads the topic (`agent` given), or for any lead.
    */
   pinnedSessions(agent?: string): string[] {

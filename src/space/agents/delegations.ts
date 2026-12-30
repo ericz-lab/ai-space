@@ -313,7 +313,7 @@ export class DelegationService {
     return this.store.under(session).map((d) => this.viewOf(d));
   }
 
-  /** The sessions of an agent the chat sessions' retention keeps: a result goes back to one, a delegate works on the other. */
+  /** The sessions of an agent listed besides its newest ones: a result goes back to one, a delegate works on the other. */
   pinnedSessions(agent: string): string[] {
     return this.store.openSessions(agent);
   }

@@ -293,7 +293,7 @@ Chat with agents:
 - `runtime.ts` (a run's events as SSE)
 - `run-source.ts` (on whose account a turn runs, kept with its run: what a failure is told by)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
-- `sessions.ts` (recent sessions, retained skill-intent context, sessions exempt from the retention, a fork's parent; docs/sessions.md)
+- `sessions.ts` (recent sessions, retained skill-intent context, sessions listed besides the newest ones, a fork's parent; docs/sessions.md)
 - `window.ts` (a part of a transcript, cut where a turn begins) with `window.test.ts`, which holds it to the turns the page builds
 - `search.ts` (the full-text index of every agent's sessions: `session_messages` and its FTS5 table, fed as turns end and backfilled once; docs/sessions.md#search)
 - `skill-context.ts` (bounded app-owned skill loading)

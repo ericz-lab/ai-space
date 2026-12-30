@@ -11,7 +11,7 @@ import { error, json, type Handler } from "../http.ts";
  * of its own session; the owner (the panel) may read every delegation and stop one.
  *
  *   POST /api/delegations              run token   { to, brief, continue?, images?: [order id] } → { ok, delegation }; held open while the person is asked
- *   POST /api/delegations/:id/steer    run token   { message } → { ok: true } or { ok: false, reason: ended | unsupported | unreachable, error }
+ *   POST /api/delegations/:id/steer    run token   { message } → { ok: true } or { ok: false, reason: ended | unsupported | unreachable | unconfirmed, error }
  *   POST /api/delegations/:id/stop     token/owner → { ok, stopped, last, children? } (children: how many it started still run)
  *   GET  /api/delegations/:id          token/owner → { ok, delegation, notes, tail }
  *   GET  /api/delegations?session=     token/owner → { ok, delegations } (a token: its own session's, whatever is asked)

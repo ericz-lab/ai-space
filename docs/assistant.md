@@ -74,7 +74,7 @@ The page holds no token and names nothing that decides what runs. The Space take
 - The chat's `model` is checked against the options; `machine` against the machines with the agent.
 - `context` (on the first turn of a conversation) and `attach` pass through as on the panel ([panel.md](panel.md#page-context)): text the agent reads as data, which changes neither the agent, its tools nor its tier; a conversation that goes on keeps the context it began with.
 - `cards/state` is asked for this agent's app whatever the body says; `cards/action` refuses a token of another app's turn (on this machine; a peer checks its own tokens).
-- The calls reach the agent routes as fresh requests with none of the page's headers but `accept` and `last-event-id`: no cookie, no access-layer header, no `Authorization`. They run as the owner, so the run is a background run in the ledger and the conversation shows in the panel's history for that agent.
+- The calls reach the agent routes as fresh requests with none of the page's headers but `accept`, `last-event-id`, `range` and `if-range`: no cookie, no access-layer header, no `Authorization`. They run as the owner, so the run is a background run in the ledger and the conversation shows in the panel's history for that agent.
 
 ## Trust
 

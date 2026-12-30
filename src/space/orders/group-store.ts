@@ -125,16 +125,11 @@ export class GroupStore {
     this.db.query("UPDATE order_group_members SET agent = ? WHERE topic_id = ? AND role = ?").run(agent, topicId, role);
   }
 
-  /** Sessions of the members of unarchived groups, of `agent` or of any agent: exempt from the chat sessions' retention. */
+  /** Sessions of the members of unarchived groups, of `agent` or of any agent: listed besides the newest chat sessions. */
   pinnedSessions(agent?: string): string[] {
     const sql = `SELECT m.session_id AS s FROM order_group_members m JOIN order_topics t ON t.id = m.topic_id WHERE t.archived = 0 AND m.session_id IS NOT NULL${agent === undefined ? "" : " AND m.agent = ?"}`;
     const rows = agent === undefined ? this.db.query<{ s: string }, []>(sql).all() : this.db.query<{ s: string }, [string]>(sql).all(agent);
     return rows.map((r) => r.s);
-  }
-
-  /** The group a member's session belongs to. */
-  groupOfSession(sessionId: string): number | undefined {
-    return this.db.query<{ topic_id: number }, [string]>("SELECT topic_id FROM order_group_members WHERE session_id = ?").get(sessionId)?.topic_id;
   }
 
   // ---------------------------------------------------------------- messages
