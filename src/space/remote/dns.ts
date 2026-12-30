@@ -66,6 +66,13 @@ const TCP_MS = 5000, TCP_QUESTIONS = 16;
 
 /** Answers on UDP and TCP at `host:port` until closed. */
 export async function serveDns(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
+  // Port 0 is one free for UDP, which another program may have for TCP: then the next one.
+  for (let left = at.port === 0 ? 5 : 0; ; left--) {
+    try { return await listen(zone, at); } catch (e) { if (left === 0) throw e; }
+  }
+}
+
+async function listen(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
   const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (a) socket.send(a, port, address); } } });
   const tcp: TcpServer = createServer((c) => {
     let held = Buffer.alloc(0), asked = 0;
@@ -85,6 +92,7 @@ export async function serveDns(zone: DnsZone, at: { host: string; port: number }
     });
   });
   tcp.maxConnections = 50;
-  await new Promise<void>((done, fail) => { tcp.once("error", fail); tcp.listen(udp.port, at.host, done); });
+  try { await new Promise<void>((done, fail) => { tcp.once("error", fail); tcp.listen(udp.port, at.host, done); }); }
+  catch (e) { udp.close(); throw e; }
   return { port: udp.port, close: () => { udp.close(); tcp.close(); } };
 }
