@@ -3,6 +3,7 @@ package dev.aispace.android.live
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.aispace.android.core.Backoff
 import dev.aispace.android.core.DeskFrame
 import dev.aispace.android.core.DeskHostMessage
 import dev.aispace.android.core.DeskInfo
@@ -134,13 +135,18 @@ data class DeskNote(val kind: Kind, val detail: String? = null, val n: Int = 0) 
  * the host's text messages are folded into the session's [DeskInfo].
  *
  * Kept while the app runs, per Space; a session ends when the page goes, the app goes to the
- * background, or the Space is signed out of ([leave]). A session that drops is opened again a few
- * times, the last picture kept, inside the host's relock grace. Passphrases stay in memory.
+ * background, or the Space is signed out of ([leave]). A session that drops is opened again, the last
+ * picture kept, after 1, 2, 4 and 8 s, inside the host's relock grace, then every 15 s for as long as it
+ * is on show, and at once when the network changed ([wake]); an answer of the host's is never tried again.
+ * The old one still has its place there until the host notices: it is ended once the new one has its
+ * ticket, which is when the host no longer locks the screen for it. Passphrases stay in memory.
  */
 class DesktopStore(
     api: SpaceApi,
     scope: CoroutineScope,
     private val prefsText: DeskPrefsText = DeskPrefsText.memory(),
+    /** The wait before a dropped session is tried again; a test holds it. */
+    private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) : HubStore(api, scope) {
     var status by mutableStateOf<DeskStatus?>(null)
         private set
@@ -181,7 +187,9 @@ class DesktopStore(
     private var slowJob: Job? = null
     private var retryJob: Job? = null
     private var toastJob: Job? = null
-    private var retryN: Int? = null
+
+    /** While a dropped session is on its way back. */
+    private var retries: Backoff? = null
     private var slow = DeskRules.SlowPath()
     private var unlockedSaid = false
     private var noticeSeen = 0
@@ -190,6 +198,9 @@ class DesktopStore(
 
     /** The host's sessions this phone opened and has not ended: ended on [leave] by DELETE as well as `bye`. */
     private val opened = LinkedHashMap<String, DeskMachine>()
+
+    /** The sessions that dropped and may still hold a place at their host. */
+    private val dropped = LinkedHashMap<String, DeskMachine>()
 
     val machines: List<DeskMachine> get() = status?.machines ?: emptyList()
 
@@ -239,7 +250,7 @@ class DesktopStore(
      */
     fun connect(name: String, keep: Boolean = false, quality: String? = null, retry: Boolean = false) {
         val m = machine(name) ?: return
-        if (!retry) retryN = null
+        if (!retry) retries = null
         endLink(keepOld = keep)
         val g = gen
         val s = session?.takeIf { it.machine == name } ?: DeskSession(name)
@@ -279,6 +290,7 @@ class DesktopStore(
                 when (val t = DeskTicket.read(answer.status, answer.body)) {
                     is DeskTicket.Ticket -> {
                         dropOld()
+                        endDropped()
                         if (t.id.isNotEmpty()) opened[t.id] = m
                         val url = DesktopRoute.socket(m, t.ticket, api.base) ?: throw SpaceApiError.InvalidResponse
                         val l = DeskLink(g, m, t.id)
@@ -293,11 +305,16 @@ class DesktopStore(
                         slowJob?.cancel()
                         s.info = null
                         s.reconnecting = false
-                        retryN = null
+                        retries = null
                         s.needPass = DeskSession.PassAsk(t.message.takeIf { it != "passphrase required" })
                     }
                     is DeskTicket.SignIn -> throw SpaceApiError.AuthenticationRequired
-                    is DeskTicket.Refused -> throw SpaceApiError.Http(answer.status, t.message)
+                    is DeskTicket.Refused -> throw DeskRefused(t.message, final = true)
+                    is DeskTicket.Away -> {
+                        // The place it wants may be the dropped session's own.
+                        endDropped()
+                        throw DeskRefused(t.message, final = false)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -306,13 +323,30 @@ class DesktopStore(
                 dropOld()
                 slowJob?.cancel()
                 // A reopening that failed on the way (the path is still down) waits and tries again.
-                if (retry && retryN != null) {
-                    retryLater(name, s.info ?: DeskInfo(), HubStore.message(e))
+                val refused = e as? DeskRefused
+                val final = refused?.final == true || e is SpaceApiError.AuthenticationRequired
+                if (retry && retries != null && !final) {
+                    retryLater(name, s.info ?: DeskInfo())
                     return@launch
                 }
+                retries = null
                 s.reconnecting = false
-                s.info = DeskInfo(state = DeskInfo.State.closed, note = HubStore.message(e))
+                s.info = DeskInfo(state = DeskInfo.State.closed, note = refused?.message ?: HubStore.message(e))
             }
+        }
+    }
+
+    /** The network is back or another one: a connection made over the last one is likely dead. */
+    fun wake() {
+        val s = session ?: return
+        when (s.info?.state) {
+            DeskInfo.State.open -> link?.suspect()
+            DeskInfo.State.connecting -> {
+                val again = retries != null
+                retries?.reset()
+                connect(s.machine, keep = again, retry = again)
+            }
+            else -> {}
         }
     }
 
@@ -343,27 +377,38 @@ class DesktopStore(
      * at once), and the host's sessions this phone opened are ended with DELETE as well. Back to the machines.
      */
     fun leave() {
-        retryN = null
+        retries = null
         endLink(keepOld = false)
         session = null
         confirmingLeave = false
         passDraft = ""
         toastJob?.cancel()
+        endDropped()
         val ended = opened.toList()
         opened.clear()
         for ((id, m) in ended) {
+            // After the socket's own close, so the host records the end as the viewer's (`closed`), not `killed`.
             scope.launch {
-                // After the socket's own close, so the host records the end as the viewer's (`closed`), not `killed`.
                 delay(DELETE_AFTER_MS)
-                try {
-                    api.answer("DELETE", DesktopRoute.session(m, id), JSONObject())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Already ended by `bye`, or the Space is out of reach: the host's idle limit ends it.
-                }
+                end(id, m)
             }
         }
+    }
+
+    private suspend fun end(id: String, m: DeskMachine) {
+        try {
+            api.answer("DELETE", DesktopRoute.session(m, id), JSONObject())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Already ended by `bye`, or the Space is out of reach: the host's idle limit ends it.
+        }
+    }
+
+    private fun endDropped() {
+        val ended = dropped.toList()
+        dropped.clear()
+        for ((id, m) in ended) scope.launch { end(id, m) }
     }
 
     /** The Space was signed out of or removed: everything ends and the passphrases are forgotten. */
@@ -492,24 +537,16 @@ class DesktopStore(
         leaving = null
     }
 
-    /** The next attempt to reopen a dropped session, after [DeskRules.RECONNECT_DELAYS_MS]; past the last one, the closed card. */
-    private fun retryLater(name: String, i: DeskInfo, note: String?) {
+    /** The next attempt to reopen a dropped session, for as long as it is on show. */
+    private fun retryLater(name: String, i: DeskInfo) {
         val s = session ?: return
-        val n = retryN ?: 0
-        if (n >= DeskRules.RECONNECT_DELAYS_MS.size) {
-            retryN = null
-            s.reconnecting = false
-            s.info = i.copy(state = DeskInfo.State.closed, note = note?.ifEmpty { null } ?: "dropped")
-            return
-        }
-        val wait = DeskRules.RECONNECT_DELAYS_MS[n]
-        retryN = n + 1
+        val wait = (retries ?: Backoff.desktop().also { retries = it }).next()
         s.info = i.copy(state = DeskInfo.State.connecting)
         s.reconnecting = true
         retryJob?.cancel()
         val g = gen
         retryJob = scope.launch {
-            delay(wait)
+            sleep(wait)
             if (g == gen) connect(name, keep = true, retry = true)
         }
     }
@@ -518,12 +555,13 @@ class DesktopStore(
     private fun changed(l: DeskLink, next: DeskInfo) {
         if (l.gen != gen) return
         val s = session ?: return
-        if (next.state == DeskInfo.State.closed && !next.left && (next.drawn || retryN != null) && DeskRules.reconnects(next.note, next.answered)) {
+        if (next.state == DeskInfo.State.closed && !next.left && (next.drawn || retries != null) && DeskRules.reconnects(next.note, next.answered)) {
             link = null
-            retryLater(s.machine, next, next.note)
+            opened.remove(l.id)?.let { dropped[l.id] = it }
+            retryLater(s.machine, next)
             return
         }
-        if (next.drawn) retryN = null
+        if (next.drawn) retries = null
         s.info = next
         if (next.drawn && s.reconnecting) s.reconnecting = false
         if (next.state != DeskInfo.State.connecting) slowJob?.cancel()
@@ -590,6 +628,22 @@ class DesktopStore(
         @Volatile
         private var closed = false
 
+        /** How many messages came, for [suspect]. */
+        private val heard = AtomicInteger(0)
+
+        /**
+         * The network changed: a host that lives answers a ping, so without a word in a few seconds the
+         * connection is given up, which reopens the session as any drop does.
+         */
+        fun suspect() {
+            val before = heard.get()
+            send(DeskSend.ping())
+            scope.launch {
+                delay(PROBE_MS)
+                if (!closed && heard.get() == before) socket?.cancel()
+            }
+        }
+
         /** Whether [text] was queued on the socket. */
         fun send(text: String): Boolean = !closed && socket?.send(text) == true
 
@@ -647,6 +701,7 @@ class DesktopStore(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            heard.incrementAndGet()
             val m = DeskHostMessage.read(text) ?: return
             // A new source or mode: what is still in flight is dropped before the frames that follow.
             if (m is DeskHostMessage.Source || m is DeskHostMessage.Mode) sink?.restart()
@@ -666,6 +721,7 @@ class DesktopStore(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            heard.incrementAndGet()
             val f = DeskFrame.decode(bytes.toByteArray()) ?: return
             val s = sink
             if (s == null || closed) {
@@ -702,5 +758,11 @@ class DesktopStore(
 
         /** How long DELETE waits behind `bye` and the socket's close on leaving. */
         const val DELETE_AFTER_MS = 1000L
+
+        /** How long a host has to show that it is still there after the network changed. */
+        const val PROBE_MS = 3000L
     }
 }
+
+/** The host's words instead of a ticket; [final] when they are an answer, which trying again does not change. */
+private class DeskRefused(message: String, val final: Boolean) : Exception(message)
