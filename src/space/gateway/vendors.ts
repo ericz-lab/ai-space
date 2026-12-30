@@ -1,3 +1,4 @@
+import { fetchConfigured } from "../proxy-env.ts";
 import { GATEWAY_PRESETS, GATEWAY_SITES, type GatewaySite } from "./config.ts";
 import type { GatewayAuth, GatewayKind } from "./types.ts";
 import { OPENAI_OFFERS } from "./kinds.ts";
@@ -147,7 +148,7 @@ async function readList(url: string, list: ModelList, key: string | undefined, d
  * vendor's list states (`kinds`), from its entries or from a list of one kind. A model the list
  * says nothing about is left out of `kinds`.
  */
-export async function fetchModelList(list: ModelList, key: string | undefined, doFetch: typeof fetch = fetch): Promise<{ ok: true; models: string[]; kinds: Record<string, GatewayKind> } | { ok: false; error: string }> {
+export async function fetchModelList(list: ModelList, key: string | undefined, doFetch: typeof fetch = fetchConfigured): Promise<{ ok: true; models: string[]; kinds: Record<string, GatewayKind> } | { ok: false; error: string }> {
   try {
     const main = await readList(list.url, list, key, doFetch);
     if (!main.ok) return main;

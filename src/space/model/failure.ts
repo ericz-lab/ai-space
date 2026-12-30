@@ -68,8 +68,14 @@ export const KEY_REFUSED = "the provider refused its key";
 /** How a turn's error begins when its conversation could not be compacted (runtimes/live.ts), before the runtime's reason. */
 export const COMPACTION_FAILED = "the conversation could not be compacted";
 
-/** What was sent does not fit the model's context window, as the CLIs and vendors say it. */
-const TOO_LONG = /prompt is too long|(?:conversation|input|request|context) (?:is )?too long|context.?(?:length|window)[\w ]{0,20}exceed|exceed\w* (?:the |its |your )?(?:[\w']+ )?(?:maximum |max )?context|maximum context length|out of room in the model's context|上下文.{0,10}(?:过长|超出|超过)/i;
+/**
+ * What was sent does not fit the model's context window, as the CLIs and vendors say it. By their own error pages
+ * (read 2026-12-30): Claude Code "Context limit reached · /compact …", Alibaba "Range of input length should be [1, n]",
+ * "… must be smaller than max_model_seq_len_" and "Total message token length exceed model limit", Kimi "Input token
+ * length too long", Zhipu "Prompt 超长" (Z.ai "Prompt too long"), Volcengine "Total tokens of image and text exceed max
+ * message tokens".
+ */
+const TOO_LONG = /prompt (?:is )?(?:too long|超长)|context limit reached|range of input length should be|smaller than max_model_seq_len|total message token length exceed|total tokens of image and text exceed|input token length too long|(?:conversation|input|request|context) (?:is )?too long|context.?(?:length|window)[\w ]{0,20}exceed|exceed\w* (?:the |its |your )?(?:[\w']+ )?(?:maximum |max )?context|maximum context length|out of room in the model's context|上下文.{0,10}(?:过长|超出|超过)/i;
 export const tooLong = (error: string): boolean => TOO_LONG.test(error);
 
 /** Why a call failed, and when the account is back if the error said so. */
@@ -83,7 +89,8 @@ export function classifyFailure(error: string, now = Date.now()): Failure {
 
 function kindOf(text: string): FailureKind {
   // Words inside a link are its path, not what the vendor said (a quota-increase URL on a rate limit).
-  const words = text.replace(/https?:\/\/\S+/g, "");
+  // Nor is a context limit an account's, whatever else the error says after it.
+  const words = text.replace(/https?:\/\/\S+/g, "").replace(TOO_LONG, " ");
   if (words.includes(KEY_REFUSED)) return "auth";
   if (CREDIT.test(words) && !CAP.test(words)) return "credit";
   const minuteOnly = MINUTE.test(words) && !LONG.test(words);

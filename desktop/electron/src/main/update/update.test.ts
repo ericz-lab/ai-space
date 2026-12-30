@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
@@ -15,7 +15,7 @@ import { onStart, sourceAt } from "../../core/update.ts";
 import type { UpdateState } from "../../shared/update.ts";
 import { AppImageInstaller, outerEnv } from "./appimage.ts";
 import { Base } from "./base.ts";
-import { downloadFile, type Fetch, latestRelease } from "./download.ts";
+import { downloadFile, dropParts, type Fetch, latestRelease, partName } from "./download.ts";
 import { PROBED } from "./installer.ts";
 import { Records } from "./record.ts";
 import { Updater } from "./updater.ts";
@@ -24,7 +24,20 @@ import { installerArgs, WindowsInstaller } from "./windows.ts";
 const SCRIPT = join(import.meta.dir, "..", "..", "..", "native", "posix", "swap.sh");
 const posix = describe.skipIf(process.platform === "win32");
 const sum = (s: string) => createHash("sha256").update(s).digest("hex");
-const get: Fetch = (url, init) => fetch(url, init);
+/** The connection breaks at the end of an answer marked `x-cut` (`ranged`). */
+const get: Fetch = async (url, init) => {
+  const res = await fetch(url, init);
+  if (!res.headers.has("x-cut")) return res;
+  let left: Uint8Array | null = new Uint8Array(await res.arrayBuffer());
+  const body = new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (left) c.enqueue(left);
+      else c.error(new Error("the connection was lost"));
+      left = null;
+    },
+  }, { highWaterMark: 0 });
+  return new Response(body, { status: res.status, headers: res.headers });
+};
 const until = async (ok: () => boolean | Promise<boolean>, ms = 15_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await ok()) return true;
   return false;
@@ -35,6 +48,13 @@ let server: ReturnType<typeof Bun.serve>;
 let base: string;
 /** What the release host serves by path; a function answers itself. */
 let served: Record<string, string | (() => Response)>;
+/** `body` as a host with ranges serves it; `cut`: the connection breaks after so many bytes of an answer. */
+const ranged = (body: string, o: { cut?: number } = {}) => () => {
+  const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(asked.at(-1)!.headers.range ?? "") ?? [];
+  const what = a === undefined ? body : body.slice(Number(a), Number(b) + 1);
+  const init = a === undefined ? {} : { status: 206, headers: { "content-range": `bytes ${a}-${b}/${body.length}` } };
+  return o.cut === undefined ? new Response(what, init) : new Response(what.slice(0, o.cut), { ...init, headers: { ...init.headers, "x-cut": "1" } });
+};
 let asked: { path: string; headers: Record<string, string> }[];
 beforeAll(() => {
   server = Bun.serve({
@@ -74,7 +94,7 @@ describe("a download", () => {
     expect(await readFile(join(dir, "f"), "utf8")).toBe(body);
     expect(said.at(-1)).toBe(100);
   });
-  test("is thrown away when it is another file, too short, too long, missing, or stops", async () => {
+  test("is thrown away when it is another file, too short, too long or missing", async () => {
     served["/releases/f"] = body.replace("new", "bad");
     expect(await load()).toBe("sum");
     served["/releases/f"] = body.slice(0, 1000);
@@ -83,9 +103,67 @@ describe("a download", () => {
     expect(await load()).toBe("size");
     delete served["/releases/f"];
     expect(await load()).toBe("answer");
-    served["/releases/f"] = () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("the new")) }));
-    expect(await load()).toBe("offline");
     expect(existsSync(join(dir, "deep", "f"))).toBe(false);
+  });
+  const at = () => join(dir, "deep", "f");
+  const ranges = () => asked.map((a) => a.headers.range ?? "whole");
+  test("that stops, or breaks, is gone on with where it was, as often as it takes", async () => {
+    served["/releases/f"] = () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(body.slice(0, 1000))) }));
+    expect(await load()).toBe("offline");
+    expect((await stat(at())).size).toBe(1000);
+    served["/releases/f"] = ranged(body, { cut: 5000 });
+    expect(await load()).toBe("offline");
+    served["/releases/f"] = () => new Response("busy", { status: 503 });
+    expect(await load()).toBe("offline");
+    expect((await stat(at())).size).toBe(6000);
+    served["/releases/f"] = ranged(body);
+    expect(await load()).toBe("ok");
+    const end = body.length - 1;
+    expect(ranges()).toEqual(["whole", `bytes=1000-${end}`, `bytes=6000-${end}`, `bytes=6000-${end}`]);
+    expect(await readFile(at(), "utf8")).toBe(body);
+    // Whole already, when the client ended before it was looked at: nothing is fetched.
+    expect(await load()).toBe("ok");
+    expect(asked.length).toBe(4);
+  });
+  test("a part that is not this file's, or a host without ranges: fetched whole at once", async () => {
+    await mkdir(dirname(at()), { recursive: true });
+    for (const [part, serves] of [["x".repeat(4000), ranged(body)], [body.slice(0, 4000), body], [`${body}more`, ranged(body)]] as const) {
+      await writeFile(at(), part);
+      served["/releases/f"] = serves;
+      expect(await load()).toBe("ok");
+      expect(ranges().at(-1)).toBe("whole");
+      expect(await readFile(at(), "utf8")).toBe(body);
+    }
+    await writeFile(at(), body.slice(0, 4000));
+    served["/releases/f"] = body.replace("new", "bad");
+    expect(await load()).toBe("sum");
+    expect(existsSync(at())).toBe(false);
+  });
+  test("one put together from the file before goes on after what stands of it", async () => {
+    await writeFile(join(dir, "old"), `${"-".repeat(10)}${body.slice(2000, 9000)}`);
+    const have = { file: join(dir, "old"), pieces: [{ at: 0, size: 2000 }, { at: 2000, size: 7000, from: 10 }, { at: 9000, size: body.length - 9000 }] };
+    await mkdir(dirname(at()), { recursive: true });
+    for (const [kept, fetched] of [[500, ["bytes=500-1999", `bytes=9000-${body.length - 1}`]], [3000, [`bytes=9000-${body.length - 1}`]], [9500, [`bytes=9500-${body.length - 1}`]]] as const) {
+      await writeFile(at(), body.slice(0, kept));
+      served["/releases/f"] = ranged(body);
+      asked = [];
+      await downloadFile(get, `${base}/f`, file, at(), () => {}, 1000, have);
+      expect(ranges()).toEqual([...fetched]);
+      expect(await readFile(at(), "utf8")).toBe(body);
+    }
+  });
+  test("parts go when they are another file's, or old", async () => {
+    const other = { ...file, sha256: sum("other") };
+    const names = [partName(file), partName(other), "1.2.0"];
+    for (const n of names) await writeFile(join(dir, n), "x");
+    expect(await dropParts(dir, { old: true })).toBe(2);
+    const long = new Date(Date.now() - 8 * 86_400_000);
+    await utimes(join(dir, partName(other)), long, long);
+    expect(await dropParts(dir, { old: true })).toBe(1);
+    await writeFile(join(dir, partName(other)), "x");
+    expect(await dropParts(dir, { keep: partName(file) })).toBe(1);
+    expect(await dropParts(dir)).toBe(0);
+    expect((await readdir(dir)).filter((n) => names.includes(n))).toEqual(["1.2.0"]);
   });
   test("the manifest comes from the second source when the first has none", async () => {
     publish("1.2.0", body);
@@ -258,6 +336,47 @@ posix("an update, whole", () => {
     publish("1.2.0", good);
     await u.check();
     expect(u.ready).toBe("1.2.0");
+  });
+
+  test("a broken connection: the next look goes on with it, after a restart of the client too; a newer version does not", async () => {
+    const heavy = (v: string) => `${client(v)}${`# of ${v}\n`.repeat(5000)}`;
+    const path = (v: string) => `/releases/v${v}/ai-space-desktop-${v}-linux-x64.AppImage`;
+    const parts = async () => (await readdir(join(dir, "apps", ".AI Space.AppImage.update")).catch(() => [])).filter((n) => n.startsWith("part-"));
+    publish("1.2.0", heavy("1.2.0"));
+    served[path("1.2.0")] = ranged(heavy("1.2.0"), { cut: 7000 });
+    const u = make("1.1.0");
+    await u.check();
+    expect(u.state).toMatchObject({ kind: "problem", why: "offline" });
+    expect(await parts()).toEqual([`part-${sum(heavy("1.2.0"))}`]);
+
+    publish("1.3.0", heavy("1.3.0"));
+    served[path("1.3.0")] = ranged(heavy("1.3.0"), { cut: 9000 });
+    const next = make("1.1.0");
+    await next.resume();
+    expect((await parts()).length).toBe(1);
+    await next.check();
+    expect(asked.at(-1)).toMatchObject({ path: path("1.3.0") });
+    expect(asked.at(-1)!.headers.range).toBeUndefined();
+    expect(await parts()).toEqual([`part-${sum(heavy("1.3.0"))}`]);
+
+    served[path("1.3.0")] = ranged(heavy("1.3.0"));
+    await next.check();
+    expect(asked.at(-1)!.headers.range).toBe(`bytes=9000-${heavy("1.3.0").length - 1}`);
+    expect(next.ready).toBe("1.3.0");
+    expect(await readFile(join(dir, "apps", ".AI Space.AppImage.update", "1.3.0", "AI Space.AppImage"), "utf8")).toBe(heavy("1.3.0"));
+    expect(await parts()).toEqual([]);
+  });
+
+  test("a part goes with its folder once nothing newer is offered", async () => {
+    publish("1.2.0", client("1.2.0"));
+    served["/releases/v1.2.0/ai-space-desktop-1.2.0-linux-x64.AppImage"] = ranged(client("1.2.0"), { cut: 20 });
+    const u = make("1.1.0");
+    await u.check();
+    expect(await readdir(join(dir, "apps"))).toEqual([".AI Space.AppImage.update", "AI Space.AppImage"]);
+    publish("1.1.0", client("1.1.0"));
+    await u.check();
+    expect(u.state).toEqual({ kind: "current" });
+    expect(await readdir(join(dir, "apps"))).toEqual(["AI Space.AppImage"]);
   });
 
   test("with automatic downloads off it only says so, until it is asked for", async () => {

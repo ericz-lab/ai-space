@@ -2126,6 +2126,13 @@ from one version to the next, the Server inside and the client's own code. The f
 without ranges, an archive that was lost or changed, or parts that would be most of the file: it is
 fetched whole. The other systems always fetch the whole file.
 
+**A connection that breaks.** What came stays in the update's folder as `part-<SHA-256 of the file>`,
+and the next look, also after a restart of the client, asks for the rest (`Range`), whichever way the
+file is put together. The name is the file's own sum, so a part is never gone on with as another file,
+and the sum of the whole is asked at the end as always: a part that turns out wrong, or a host without
+ranges, and the file is fetched from its start at once. A part goes when another version is fetched,
+when nothing newer is offered, and after seven days.
+
 **What is checked before anything moves**, all of it before the update is offered: the size and
 SHA-256 of the manifest, of the whole file however it was fetched; the version, a plain and higher
 x.y.z; and on macOS the bundle's id and version, its signature (`codesign --verify --deep --strict`),

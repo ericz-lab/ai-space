@@ -157,7 +157,9 @@ Every workspace, new or old, also opens W-Pages' pages listener on `127.0.0.1`, 
 
 The connection to the relay ([remote.md](remote.md#the-relay)) is long-lived, so it goes out directly where that works. Where it does not, `HTTPS_PROXY` is asked for the way (`CONNECT`; an `http://` or `https://` proxy, also with a user and password), unless `NO_PROXY` lists the relay. Direct and proxy are tried in turns until one of them reaches it.
 
-The Server's other long-lived connections outwards take the proxy as its requests do: an encrypted WebSocket (live dictation and Live Desk with Gemini, Feishu's connection, another machine of yours at an `https://` address) goes through `HTTPS_PROXY` with `CONNECT` unless `NO_PROXY` lists its host. One to a plain `http://` address, on your own network, goes out directly. For a machine the proxy cannot reach, name its host in `NO_PROXY`.
+The Server's other long-lived connections outwards take the proxy as its requests do: an encrypted WebSocket (live dictation and Live Desk with Gemini, Feishu's connection, another machine of yours at an `https://` address) goes through `HTTPS_PROXY` with `CONNECT` unless `NO_PROXY` lists its host. One to a plain `http://` address goes out directly.
+
+What you configure at a private address is on your own network, where a proxy that leads out does not: a model provider, a speech server or another machine at `10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`, `fc00::/7`, `fe80::/10`, `*.local` or `*.home.arpa` is reached directly, and Claude Code on a gateway there gets that host in its `NO_PROXY`. Where the proxy does lead to such addresses, set `SPACE_PROXY_PRIVATE=1`. Apps and the agents' other requests follow `NO_PROXY` alone, as does a machine of yours under a public name: list its host there when the proxy cannot reach it.
 
 ### Default apps
 
@@ -542,6 +544,8 @@ bun src/index.ts start
 
 - **Apps.** An app of the catalog installs, opens, stops, starts, upgrades, rolls back and is removed as elsewhere (`space app install ai-todo`, `space app build ai-todo` from its source in `app-src\`). Windows keeps no executable bit, so an installed file is checked by its size and digest alone, and a package built on Windows marks no file executable.
 - **Commands.** A manifest's `build:` and `deploy:` commands, command tasks and the operator's log and stop templates are written for a POSIX shell. On Windows they run in the one Git for Windows ships (`<Git>\bin\sh.exe`, found from `git` on `Path` or in `Program Files`); `SPACE_SHELL` names another. `C:\Windows\System32\bash.exe` is never used: it starts WSL. Inside that shell the working directory reads as an MSYS path (`/c/Users/...`).
+
+- **Words of the `space` command.** `space.cmd` passes through cmd.exe, which ends the command at a line break and takes a bare `&`, `|`, `<`, `>` or `%NAME%` for its own; inside double quotes all but the line break and `%NAME%` come through. In PowerShell the installer's `space.ps1` hands on every word as it is. It is written only where the execution policy lets scripts run (`Get-ExecutionPolicy` says `RemoteSigned`, `Unrestricted` or `Bypass`), since PowerShell would otherwise refuse it and not look at `space.cmd`; a desktop Windows allows none until you say so (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then install again or upgrade). A bare `--` has to be quoted there (`'--'`): PowerShell keeps it from a script. What works everywhere for a long or many-line text is stdin: `Get-Content note.txt | space -p -`.
 
 - **The background service.** `bun src/index.ts service install` registers a task of the Task Scheduler that starts ai-space when you log on, in your own session, where your agent CLIs are signed in ([release.md](release.md#the-background-service)); `service status`, `stop`, `start`, `restart` and `remove` as elsewhere. Its output goes to `<workspace>\logs\space.log`. A stop ends the process at once: there is no drain on Windows.
 

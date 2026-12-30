@@ -40,6 +40,13 @@ test("hides a value by the name before it, in JSON, an environment and headers",
   expect(redact("Authorization: Bearer abcdefghijklmnop")).toBe("Authorization: Bearer [redacted]");
 });
 
+test("an address's password is looked for in no time in a long text without one", () => {
+  const text = "a.".repeat(500_000);
+  const from = performance.now();
+  expect(redact(text)).toBe(text);
+  expect(performance.now() - from).toBeLessThan(1500);
+});
+
 describe("cleanUrl", () => {
   test("drops credentials and secret-looking parameters, keeps the page", () => {
     expect(cleanUrl("https://user:pw@todo.example.com/list?view=review&token=abc&sort=new")).toBe("https://todo.example.com/list?view=review&token=redacted&sort=new");

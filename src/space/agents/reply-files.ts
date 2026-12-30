@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, normalize, relative } from "node:path";
+import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import { within } from "../develop/paths.ts";
 import { fileDownload } from "../file-download.ts";
 import { error, json } from "../http.ts";
@@ -11,8 +11,8 @@ import { ChatSteps } from "./steps.ts";
  * (`[report](/home/me/work/report.pdf)`), to save where the person is (docs/panel.md#chat):
  * `GET /api/agents/:app/:agent/sessions/:sid/file?path=`.
  *
- * Only an absolute path, only one the agent's replies in that conversation name as a link (a picture's
- * route takes any mention; here every kind of file is within reach, so a command's output or a path in
+ * Only a path the agent's replies in that conversation name as a link, as they write it (a picture's
+ * route takes any mention of a whole path; here every kind of file is within reach, so a command's output or a path in
  * passing is not enough), and never a hidden file, a secret or the Space's own state.
  */
 
@@ -25,8 +25,19 @@ const slashed = (path: string) => path.replaceAll("\\", "/");
 /** Whether `path` may be asked for at all: absolute and plain, without `..` or NUL. */
 export const plainPath = (path: string): boolean => !!path && path.length <= 1024 && !path.includes("\0") && isAbsolute(path) && slashed(normalize(path)) === slashed(path);
 
-/** Where a Markdown link leads: in angle brackets anything, else up to the parenthesis that closes it (chat-markdown.ts draws the same ones). */
-const LINK_TARGET = /\]\((?:<([^<>\n]+)>|((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+))/g;
+/**
+ * The whole path a reply means by `said`: from the home after `~/`, from the directory the conversation works
+ * in when it is relative; null when it is no path to ask for. `linksTo` is asked about `said` itself, `heldBack` about this.
+ */
+export function wholePath(said: string, cwd: string, home: string): string | null {
+  if (!said || said.length > 1024 || said.includes("\0")) return null;
+  const path = isAbsolute(said) ? said : /^~[\\/]/.test(said) ? join(home, said.slice(2)) : join(cwd, said);
+  return plainPath(path) ? path : null;
+}
+
+/** Where a Markdown link or picture leads: in angle brackets anything, else up to the parenthesis that closes it, spaces too (chat-markdown.ts draws the same ones). */
+const LINK_TARGET = /\]\((?:<([^<>\n]+)>|((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)((?:[ \t]+(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)*))/g;
+const TITLE = /[ \t]+(?:"[^"\n]*"|'[^'\n]*')$/;
 const LINE = /(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/;
 
 const HEADING = /(\.[a-z\d]+)#[^/#]+$/i;
@@ -47,7 +58,8 @@ function pathsOf(target: string): string[] {
 /** Whether `reply` (Markdown) links to the file at `path`. */
 export function linksTo(reply: string, path: string): boolean {
   const wanted = slashed(path);
-  return [...reply.matchAll(LINK_TARGET)].some((m) => pathsOf(m[1] ?? m[2]!).some((p) => slashed(p) === wanted));
+  const targets = [...reply.matchAll(LINK_TARGET)].flatMap(([, quoted, first, rest]) => (quoted ? [quoted] : rest ? [first!, (first! + rest).replace(TITLE, "")] : [first!]));
+  return targets.some((t) => pathsOf(t).some((p) => slashed(p) === wanted));
 }
 
 /** What a run's reply says, from its event lines: its texts, without what its tools read or printed. */

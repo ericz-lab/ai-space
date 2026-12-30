@@ -29,6 +29,7 @@ import { error as routeError, json as routeJson, type Handler } from "../http.ts
  *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
  *   GET  /api/inbox/apps                    every app with notifications: its mode, how many are stored, the latest's time
  *   POST /api/inbox/mode                    { app, mode }: all, alerts (only its alerts and warnings) or off (none of it)
+ *   GET, POST /api/inbox/asked-text         { on }: whether a notice of ai-space's own says what a waiting request asks
  *
  * The inbox routes carry no token, like the panel's layout: the panel's page is the caller and
  * the same-origin guard refuses another site's writes (docs/panel.md#trust-boundary).
@@ -304,6 +305,16 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const quietNow = inbox.setQuiet(app, quiet, now());
         store.changed();
         return json({ ok: true, quiet: quietNow, summary: inbox.summary() });
+      },
+    },
+
+    "/api/inbox/asked-text": {
+      GET: () => json({ ok: true, on: store.askedText() }),
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (typeof body?.on !== "boolean") return error(400, "on must be true or false");
+        store.setAskedText(body.on);
+        return json({ ok: true, on: store.askedText() });
       },
     },
 

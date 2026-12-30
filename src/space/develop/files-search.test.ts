@@ -292,7 +292,7 @@ describe("listing and the routes", () => {
     expect(r.status).toBe(200);
     expect(r.body.skills).toEqual([
       { name: "odd", description: "", file: ".claude/skills/odd/SKILL.md" },
-      { name: "release", description: "\"Cut a release:", file: ".claude/skills/release/SKILL.md" },
+      { name: "release", description: "Cut a release: tag and notes", file: ".claude/skills/release/SKILL.md" },
     ]);
     expect(r.body.runtimes).toEqual({ claude: { kind: "claude-code", plan: true, effort: true, steer: true, fork: true, compact: true, aside: true } });
     expect((await get<{ skills: unknown[] }>(`/api/develop/sessions/${ids.plain}/commands`)).body.skills).toEqual([]);

@@ -373,6 +373,36 @@ test("a turn that asks for something while nobody is there is told in the inbox"
   await s.over(talk.id);
 });
 
+test("a request that came while another waited is told of once that one is answered, unless it is answered soon too", async () => {
+  const s = await space();
+  await s.grant("todo", "allow");
+  const { talk } = await s.start({ text: "wait" });
+  const runId = await s.until("the turn", () => s.conversations.local().find((c) => c.id === talk.id)?.runId);
+  // Requests of ai-space's own: the turn goes on when they are answered.
+  const ask = (title: string) => void s.runs.askPerson(runId, { title });
+  const answer = (n = 0) => s.runs.respond(runId, s.runs.askingOf(runId)[n]!, "deny");
+  ask("one");
+  ask("two");
+  await s.until("the notice", () => s.told.length);
+  await Bun.sleep(30);
+  expect(s.told).toHaveLength(1);
+  answer();
+  await Bun.sleep(30);
+  expect(s.told).toEqual([expect.objectContaining({ url: talk.url }), expect.objectContaining({ title: "Waiting for you: Book the hall", url: talk.url })]);
+  // Another one while that is known, then both answered in a row: nothing more is said.
+  ask("three");
+  answer();
+  answer();
+  await Bun.sleep(30);
+  expect(s.told).toHaveLength(2);
+  // A later wait is another one.
+  ask("four");
+  await Bun.sleep(30);
+  expect(s.told).toHaveLength(3);
+  s.runs.stop(runId);
+  await s.until("the end", () => s.runs.get(runId)!.status !== "running");
+});
+
 test("an app that is removed leaves no word behind, and what it asked is no", async () => {
   const s = await space();
   await s.grant("todo", "allow", s.project.id);

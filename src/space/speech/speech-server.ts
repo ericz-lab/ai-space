@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FailureKind } from "../model/failure.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { ProviderError, type LiveTarget, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCapability, type SpeechServerAddress, type SpeechServerSpec, type TranscribeInput, type TranscribeResult } from "./types.ts";
 import { httpError, transcriptOf } from "./voice-studio.ts";
 
@@ -66,7 +67,7 @@ export class SpeechServerAdapter implements SpeechAdapter {
   private cachedVoices: { at: number; url: string; voices: string[] } | undefined;
 
   constructor(readonly spec: SpeechServerSpec, private readonly deps: SpeechServerDeps = {}) {
-    this.fetch = deps.fetch ?? fetch;
+    this.fetch = deps.fetch ?? fetchConfigured;
     this.now = deps.now ?? Date.now;
   }
 

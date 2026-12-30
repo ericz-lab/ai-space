@@ -6,28 +6,41 @@
  */
 export const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-/** Bold, italics and inline code over escaped text. */
+/** Bold and italics over escaped text. */
 const emphasis = (s: string): string =>
   s
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>");
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>");
 
 /**
- * Images and links are set aside as `\0n\0` slots once written (as in ../chat-markdown.ts), so no
- * later replacement scans a tag they emitted: a `[…](…)` inside an alt, or a `*` or backtick
- * inside a URL, stays text in its attribute.
+ * Code, images and links are set aside as `\0n\0` slots once written (as in ../chat-markdown.ts), so
+ * no later replacement scans what they hold: `**` in code, a `[…](…)` inside an alt, or a `*` or
+ * backtick inside a URL, stays text.
  */
 function inline(s: string): string {
   const slots: string[] = [];
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
+  /** Code as it was written, by its slot: what stood between backticks in an attribute is no code. */
+  const codes = new Map<string, string>();
+  const written = (attr: string) => attr.replace(/\x00\d+\x00/g, (slot) => codes.get(slot) ?? slot);
   const restore = (h: string): string => h.replace(/\x00(\d+)\x00/g, (_, i: string) => restore(slots[Number(i)] ?? ""));
   return restore(
     emphasis(
       esc(s)
         .replace(/\x00/g, "")
-        .replace(/!\[([^\]]*)\]\(((?:\/|https?:)[^)\s"\x00]+)\)/g, (_, alt: string, src: string) => stash(`<img src="${src}" alt="${alt}" loading="lazy">`))
-        .replace(/\[([^\]]+)\]\((https?:[^)\s"\x00]+)\)/g, (_, label: string, href: string) => stash(`<a href="${href}" target="_blank" rel="noopener">${emphasis(label)}</a>`)),
+        .replace(/`([^`]+)`/g, (raw, code: string) => {
+          const slot = stash(`<code>${code}</code>`);
+          codes.set(slot, raw);
+          return slot;
+        })
+        .replace(/!\[([^\]]*)\]\(((?:\/|https?:)(?:[^)\s"\x00]|\x00\d+\x00)+)\)/g, (whole, alt: string, at: string) => {
+          const src = written(at);
+          return src.includes("\x00") ? whole : stash(`<img src="${src}" alt="${written(alt)}" loading="lazy">`);
+        })
+        .replace(/\[([^\]]+)\]\((https?:(?:[^)\s"\x00]|\x00\d+\x00)+)\)/g, (whole, label: string, to: string) => {
+          const href = written(to);
+          return href.includes("\x00") ? whole : stash(`<a href="${href}" target="_blank" rel="noopener">${emphasis(label)}</a>`);
+        }),
     ),
   );
 }
@@ -46,7 +59,7 @@ export function renderMd(src: string): string {
   const closePara = () => { if (para.length) { out += `<p>${para.map(inline).join("<br>")}</p>`; para = []; } };
   const closeList = () => { if (list) { out += `</${list}>`; list = null; } };
   const closeTable = () => { if (tbl) { out += table(tbl); tbl = null; } };
-  const openList = (tag: "ul" | "ol") => { if (list !== tag) { closeList(); out += `<${tag}>`; list = tag; } };
+  const openList = (tag: "ul" | "ol", first = 1) => { if (list !== tag) { closeList(); out += first === 1 ? `<${tag}>` : `<${tag} start="${first}">`; list = tag; } };
 
   for (const line of String(src ?? "").split("\n")) {
     const t = line.trim();
@@ -70,7 +83,7 @@ export function renderMd(src: string): string {
     if (t.startsWith(">")) { closePara(); closeList(); out += `<blockquote>${inline(t.replace(/^>\s?/, ""))}</blockquote>`; continue; }
     if (/^[-*+] \[[ xX]\] /.test(t)) { closePara(); openList("ul"); out += `<li class="sc-task ${/\[[xX]\]/.test(t) ? "sc-done" : ""}">${inline(t.slice(6))}</li>`; continue; }
     if (/^[-*+] /.test(t)) { closePara(); openList("ul"); out += `<li>${inline(t.slice(2))}</li>`; continue; }
-    if (/^\d+\. /.test(t)) { closePara(); openList("ol"); out += `<li>${inline(t.replace(/^\d+\. /, ""))}</li>`; continue; }
+    if (/^\d+\. /.test(t)) { closePara(); openList("ol", parseInt(t, 10)); out += `<li>${inline(t.replace(/^\d+\. /, ""))}</li>`; continue; }
     if (/^!\[[^\]]*\]\([^)]+\)$/.test(t)) { closePara(); closeList(); out += `<figure>${inline(t)}</figure>`; continue; }
     closeList();
     para.push(t);

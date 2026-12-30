@@ -1,5 +1,6 @@
 import { classifyFailure, KEY_REFUSED, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
 import { retryAfterSeconds } from "../runtimes/anthropic-api.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { REALTIME_AUTH, realtimeProtocolOf, splitModelId } from "./config.ts";
 import { carriesThinking, downstreamHeaders, errorText, readUsage, tapMessagesStream, upstreamHeaders } from "./forward.ts";
 import { GatewayTokens } from "./tokens.ts";
@@ -120,7 +121,7 @@ export class ModelGateway {
     this.config = opts.config;
     this.tierTable = { ...opts.config?.tiers };
     this.error = opts.error;
-    this.fetch = opts.fetch ?? fetch;
+    this.fetch = opts.fetch ?? fetchConfigured;
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((l) => console.log(`[model-gateway] ${l}`));
     this.tokens = opts.tokens ?? new GatewayTokens();

@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
 );
 CREATE INDEX IF NOT EXISTS deliveries_notification ON deliveries(notification_id);
 CREATE INDEX IF NOT EXISTS deliveries_channel_status ON deliveries(channel, status, id);
+CREATE TABLE IF NOT EXISTS notify_settings (
+  key    TEXT PRIMARY KEY,
+  value  TEXT NOT NULL
+);
 `;
 
 const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
@@ -104,6 +108,15 @@ export class NotifyStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** Whether ai-space's own notice of a request that waits says what is asked (docs/notify.md#conversations); on until it is set off. */
+  askedText(): boolean {
+    return this.db.query<{ value: string }, []>("SELECT value FROM notify_settings WHERE key = 'asked_text'").get()?.value !== "off";
+  }
+
+  setAskedText(on: boolean): void {
+    this.db.query("INSERT INTO notify_settings (key, value) VALUES ('asked_text', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? "on" : "off");
   }
 
   // ---------------------------------------------------------------- notifications

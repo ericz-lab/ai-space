@@ -31,3 +31,11 @@ test("readers without buttons get the reply without the line", () => {
   expect(endsWithQuestion(text)).toBe(true);
   expect(lastWords("Ready. Deploy?\n[[choices: Deploy now]]\n〔Status: needs-you〕")).toBe("Ready. Deploy?");
 });
+
+test("a line in a code block whose end is missing is no offer, one after a block is", () => {
+  for (const text of ["```\n[[choices: a | b]]", "1. ~~~md\n```\n[[choices: a | b]]", "````\n```\n[[choices: a | b]]"]) {
+    expect(splitChoices(text)).toEqual({ text, choices: [] });
+    expect(splitChoices(text.slice(0, -4), true).text).toBe(text.slice(0, -4));
+  }
+  expect(splitChoices("```\ncode\n```\n[[choices: a | b]]")).toEqual({ text: "```\ncode\n```", choices: ["a", "b"] });
+});

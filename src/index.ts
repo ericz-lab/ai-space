@@ -75,7 +75,7 @@ import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNearRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
-import { createLogsRoutes } from "./space/logs/index.ts";
+import { createLogsRoutes, ownLogTemplate, rotateOwnLog } from "./space/logs/index.ts";
 import { DashboardService, DashboardStore, createDashboardRoutes, panelCatalogue } from "./space/dashboards/index.ts";
 import { ComponentService, ComponentStore, createComponentRoutes } from "./space/components/index.ts";
 import { InterfaceService, InterfaceStore, createInterfaceRoutes } from "./space/interface/index.ts";
@@ -677,6 +677,19 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     setInterval(rotate, 3_600_000).unref();
   }
 
+  // Neither does what opens ai-space's own log where there is no journal (launchd, the Windows launcher).
+  if (logsToFile()) {
+    const rotate = () => {
+      try {
+        if (rotateOwnLog(join(ws.logs, "space.log"))) console.error("[services] space: log rotated");
+      } catch (e) {
+        console.error(`[services] space: log rotation: ${(e as Error).message}`);
+      }
+    };
+    rotate();
+    setInterval(rotate, 3_600_000).unref();
+  }
+
   const backupTasks = (manifest: Manifest) => {
     const backup = backupUrl ? backupTask(manifest.app, parseBackupSpec(manifest.backup), taskDefaults) : undefined;
     if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
@@ -1092,7 +1105,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: n.level ?? "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
+      await notify.sendSpace({ level: n.level ?? "warn", title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
     panelBase,
     channels: () => notify.channelViews().map((c) => c.name),
@@ -1108,7 +1121,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: publishSpace,
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
+      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
     panelBase,
   });
@@ -1155,7 +1168,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     rest: (runtime) => runtimeHealth.resting("", runtime),
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
+      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
     },
     // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
     title: async (message) => {
@@ -1306,6 +1319,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     open: openConversations,
     delegationOf: (run) => delegationStore.ofRun(run),
     onDelegation: (fn) => delegations.onChange(fn),
+    onHeld: (fn) => delegations.onHeld(fn),
     isTalk: (id) => talkStore.origins().has(id),
     setting: () => developStatus.notifySetting(),
     notify: async (n) => void (await notify.sendSpace(n)),
@@ -1675,7 +1689,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runCaller: worktreeCaller,
         owner: selfOwner("a worktree's changes are the owner's or the turn's that works in them"),
       })],
-      ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
+      ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: ownLogTemplate(join(ws.logs, "space.log")) } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
       ["owner", createConversationRoutes({

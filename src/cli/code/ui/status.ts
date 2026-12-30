@@ -11,7 +11,7 @@ const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "
 export const FRAME_MS = 120;
 
 export function statusLine(view: CodeView, t: Strings, since: number, now: number, stopping: boolean, width: number): string {
-  const doing = stopping ? t.stopping : view.activity === null ? t.working : view.activity.key === "chat.thinking" ? t.thinking : t.running(oneLine(view.activity.name));
+  const doing = stopping ? t.stopping : view.activity === null ? t.working : view.activity.key === "chat.thinking" ? t.thinking : view.activity.key === "chat.running" ? t.running(oneLine(view.activity.name)) : t.retrying[view.activity.key](oneLine(view.activity.detail));
   const tail = ` · ${t.seconds(Math.max(0, Math.floor((now - since) / 1000)))}${stopping ? "" : ` · ${t.escStops}`}`;
   return truncateToWidth(`${accent(FRAMES[Math.floor(now / FRAME_MS) % FRAMES.length]!)} ${truncateToWidth(doing, Math.max(8, width - 2 - visibleWidth(tail)), "…")}${dim(tail)}`, width, "…");
 }

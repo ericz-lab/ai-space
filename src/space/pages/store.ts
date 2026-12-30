@@ -12,6 +12,7 @@ import { PageError } from "./errors.ts";
 import { cleanOrigin, sessionsOf, type Origin } from "./origin.ts";
 import { JUNK, LEFT_OUT, leaveOut, leftOutText } from "./left-out.ts";
 import { sha256, type ObjectStore } from "./objects.ts";
+import { utf8Html } from "../encoding.ts";
 import { DecodeError, decode, fields, number, object, oneOf, optional, record, string } from "../decode.ts";
 
 /** A version's files as stored: path -> its object, size and content type. */
@@ -172,6 +173,9 @@ export function cleanPath(p: string): string {
 const KIND_SQL = kindSql("v.files");
 
 const isJunk = (path: string) => JUNK.test(path) || path.startsWith("__MACOSX/");
+
+/** What is stored of a file: every page is served as UTF-8, so HTML in GBK becomes that. */
+const asStored = (u: Upload) => (/\.html?$/i.test(u.path) ? utf8Html(u.bytes) : u.bytes);
 
 /**
  * Clean paths, drop junk, strip one shared top folder, and make a lone HTML file the index. The
@@ -421,7 +425,7 @@ export class Store {
   /** `warnings` receives what was left out (left-out.ts) and the kind's warnings (the page publishes anyway). */
   async publish(input: { name?: string; hint?: string; uploads: Upload[]; visibility?: Visibility; spa?: boolean; note?: string; origin?: Origin | null; warnings?: (w: Warning[]) => void }): Promise<Site> {
     // One file alone was named by the person and is the page itself; of several, the hidden ones came along.
-    const sent = input.uploads.map((u) => ({ path: cleanPath(u.path), bytes: u.bytes })).filter((f) => !isJunk(f.path));
+    const sent = input.uploads.map((u) => ({ path: cleanPath(u.path), bytes: asStored(u) })).filter((f) => !isJunk(f.path));
     const { files: uploads, left } = sent.length > 1 ? leaveOut(sent) : { files: sent, left: [] };
     const { files, warnings } = checkUpload(uploads);
     input.warnings?.(left.length ? [{ code: LEFT_OUT, text: leftOutText(left), paths: left }, ...warnings] : warnings);

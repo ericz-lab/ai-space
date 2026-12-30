@@ -5,6 +5,7 @@ import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQu
 import { fieldsOrNull } from "../decode.ts";
 import { pastNpmShim } from "./npm-shim.ts";
 import { endProcess, folderThere } from "./process.ts";
+import { codexRetry } from "./retry.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { isPlainCall } from "./plain-command.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -58,6 +59,8 @@ type Turn = {
   /** The turn's own message item has not shown up yet. */
   ownPending: boolean;
   stopping: boolean;
+  /** Codex said that it asks the model service again, and nothing since. */
+  retrying?: boolean;
   stopTimer?: ReturnType<typeof setTimeout>;
   /** The thread's token totals when the turn began; undefined when they are not known (a resumed thread before its first report). */
   base?: TokenBreakdown;
@@ -331,6 +334,16 @@ export class CodexLive implements LiveProcess {
     if (!t || (this.sid && p.threadId !== undefined && p.threadId !== this.sid)) return;
     if (t.id && p.turnId !== undefined && p.turnId !== t.id) return;
     const emit = (event: unknown) => t.cb.onEvent(JSON.stringify(event));
+    const retry = method === "error" ? codexRetry(p) : null;
+    if (retry) {
+      t.retrying = true;
+      return emit(retry);
+    }
+    // The service answers again. Said here: what it begins with (a thought) may have no event of its own for a while.
+    if (t.retrying && method.startsWith("item/")) {
+      t.retrying = false;
+      emit({ type: "system", subtype: "status", status: null });
+    }
     if (method === "turn/started" && t.compact && !t.id) {
       const id = (p.turn as { id?: unknown } | undefined)?.id;
       if (typeof id !== "string") return;

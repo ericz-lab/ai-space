@@ -25,6 +25,7 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *   `/compact …`         the conversation is compacted, as each CLI tells it; Codex's own is `thread/compact/start`,
  *                        which waits for a stop while FAKE_LIVE_COMPACT=hold; Claude's takes FAKE_LIVE_COMPACT_MS
  *                        and fails for the words `fail:<why>`
+ *   `retry` / `retry:<ms>` the model service fails twice and is asked again, for that long, then answers
  *   `huge`               starts an event line over live chat's limit and never ends it or the turn
  *   anything else        `echo: <text> [pid <pid>]`, so a test can tell whether a process was reused
  * Both read these from the message's last line, so a message under a header line (an order's, a delegation's) asks too.
@@ -420,6 +421,15 @@ async function claude(args: string[]): Promise<void> {
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "AskUserQuestion", input }] }, session_id: sid });
       // The CLI asks the host for this tool in every permission mode.
       out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input, requires_user_interaction: true } });
+    } else if (asks === "retry" || asks.startsWith("retry:")) {
+      // As Claude Code 2.1.358 says it, seen against a service that answers 529.
+      const failed = (attempt: number, more: Json) => out({ type: "system", subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 535, ...more, session_id: sid });
+      failed(1, { error_status: 529, error: "overloaded" });
+      await Bun.sleep(Number(asks.slice("retry:".length)) / 2);
+      failed(2, { error_status: null, error: "unknown" });
+      await Bun.sleep(Number(asks.slice("retry:".length)) / 2);
+      text("answered");
+      result();
     } else if (said.startsWith("/compact")) {
       out({ type: "system", subtype: "status", status: "compacting", session_id: sid });
       await Bun.sleep(Number(process.env.FAKE_LIVE_COMPACT_MS ?? 0));
@@ -632,6 +642,16 @@ async function codex(args: string[]): Promise<void> {
       } else if (said === "wait") {
         turn.waiting = "steer";
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
+      } else if (said === "retry" || said.startsWith("retry:")) {
+        // As codex-cli 0.175 says it, seen against a service whose streams break off.
+        const failed = (n: number, codexErrorInfo: unknown) => note("error", { error: { message: `Reconnecting... ${n}/2`, codexErrorInfo, additionalDetails: "stream disconnected before completion: stream closed before response.completed", misalignment: null }, willRetry: true });
+        failed(1, "serverOverloaded");
+        await Bun.sleep(Number(said.slice("retry:".length)) / 2);
+        failed(2, { responseStreamDisconnected: { httpStatusCode: null } });
+        await Bun.sleep(Number(said.slice("retry:".length)) / 2);
+        note("item/started", { item: { type: "reasoning", id: "r-1", summary: [] } });
+        say("answered");
+        complete("completed");
       } else if (said === "huge") {
         process.stdout.write(HUGE_LINE);
       } else if (said === "config") {

@@ -3,6 +3,7 @@ import { COUNT_ORDER, foldTurn, turnChanges, turnCounts, turnDuration, type DevT
 import { type ChatImage, imageURL } from "../../chat-images.ts";
 import { fmtDuration, fmtTokensShort } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
+import { LongWords } from "../../LongWords.tsx";
 import type { Key } from "../../messages.ts";
 import { longWords } from "../../shell/failure-words.ts";
 import type { Answer } from "./ApprovalCard.tsx";
@@ -32,7 +33,7 @@ export function useSummary(turn: DevTurn, now?: number): string {
   const { t, lang } = useLang();
   const ms = turnDuration(turn, turn.end === "running" ? now : undefined);
   const time = ms !== undefined ? fmtDuration(ms, lang) : "";
-  const head = turn.end === "running" ? (turn.compacting ? t("develop.t.compacting") : time ? t("develop.t.working", { time }) : t("develop.t.workingNoTime"))
+  const head = turn.end === "running" ? (turn.compacting ? t("develop.t.compacting") : turn.retry ? t(turn.retry.key, { detail: turn.retry.detail }) : time ? t("develop.t.working", { time }) : t("develop.t.workingNoTime"))
     : turn.end === "interrupted" ? (time ? t("develop.t.interrupted", { time }) : t("develop.t.interruptedNoTime"))
     : turn.end === "failed" ? (time ? t("develop.t.failed", { time }) : t("develop.t.failedNoTime"))
     : time ? t("develop.t.worked", { time }) : t("develop.t.workedNoTime");
@@ -74,10 +75,10 @@ export function PersonMessage({ text, images = [], extra }: { text: string; /** 
         {images.length > 0 && <span className="develop-person-images">{images.map((im, i) => <img key={i} src={imageURL(im)} alt={im.name} />)}</span>}
         {picked ? (
           <>
-            {picked.words}
+            <LongWords text={picked.words} />
             <PickedElements picks={picked.picks} />
           </>
-        ) : text}
+        ) : <LongWords text={text} />}
       </div>
       <div className="develop-actions">
         <CopyButton text={text} label={t("develop.t.copy")} />

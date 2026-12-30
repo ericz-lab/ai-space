@@ -571,6 +571,35 @@ describe("Cascade", () => {
     expect(down.of("error")).toEqual([{ type: "error", message: expect.stringContaining("Unable to connect"), retryable: true }]);
   });
 
+  test("a stream that ends before its answer: asked once more when nothing was said, else an error and nothing said twice", async () => {
+    const body = (chunks: unknown[]) => new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    const finish = (reason: string | null) => ({ choices: [{ delta: {}, finish_reason: reason }] });
+
+    const again = await harness({ script: (n) => (n === 1 ? body([finish(null), callChunk("c1", "operate", { task: "half" })]) : sse(words("Fine now."))) });
+    again.session.sendText("hi");
+    await again.clock.advance(0);
+    expect(again.bodies.length).toBe(2);
+    expect(again.of("toolCall")).toEqual([]);
+    expect(again.of("transcript").filter((e) => e.role === "assistant" && e.final).map((e) => e.text)).toEqual(["Fine now."]);
+    expect(again.of("error")).toEqual([]);
+
+    const cut = await harness({ script: () => body(words("This much was said. And then")), opts: { speak: true } });
+    cut.session.sendText("hi");
+    await cut.clock.advance(0);
+    expect(cut.bodies.length).toBe(1);
+    expect(cut.spoken).toEqual(["This much was said."]);
+    expect(cut.of("error")).toEqual([{ type: "error", message: expect.stringContaining("ended before its answer"), retryable: true }]);
+    expect(cut.of("turnComplete")).toEqual([]);
+
+    // A vendor that says how it finished and sends no [DONE].
+    const quiet = await harness({ script: () => body([...words("All of it."), finish("stop"), usage]) });
+    quiet.session.sendText("hi");
+    await quiet.clock.advance(0);
+    expect(quiet.of("transcript").at(-1)).toMatchObject({ text: "All of it.", final: true });
+    expect(quiet.of("usage").length).toBe(1);
+    expect(quiet.of("error")).toEqual([]);
+  });
+
   test("recognition that fails is logged; three in a row end the session", async () => {
     const sp = speechWith({
       heard: async () => {

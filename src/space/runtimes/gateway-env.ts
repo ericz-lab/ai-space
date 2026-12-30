@@ -1,5 +1,5 @@
 import { isFields } from "../decode.ts";
-import { bypassLoopback } from "../proxy-env.ts";
+import { bypassLoopback, fetchConfigured, goesDirect } from "../proxy-env.ts";
 import { MODEL_TIERS, type ModelTier, type TierModels } from "./types.ts";
 
 /**
@@ -18,7 +18,7 @@ const GATEWAY_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 /** The model ids of the gateway at `url`, from its `GET /v1/models`, or why there is no list. Costs no tokens. */
 export async function gatewayModels(url: string, deps: { fetch?: typeof fetch; timeoutMs?: number } = {}): Promise<{ models: string[] } | { error: string }> {
   try {
-    const res = await (deps.fetch ?? fetch)(`${url}/v1/models`, { headers: { authorization: `Bearer ${GATEWAY_CALLER_KEY}` }, signal: AbortSignal.timeout(deps.timeoutMs ?? 3000) });
+    const res = await (deps.fetch ?? fetchConfigured)(`${url}/v1/models`, { headers: { authorization: `Bearer ${GATEWAY_CALLER_KEY}` }, signal: AbortSignal.timeout(deps.timeoutMs ?? 3000) });
     if (!res.ok) return { error: `${url}/v1/models answered ${res.status}` };
     const body: unknown = await res.json().catch(() => null);
     if (!isFields(body) || !Array.isArray(body.data)) return { error: `${url}/v1/models is not a model list` };
@@ -61,8 +61,10 @@ export function gatewayClaudeEnv(url: string, token: string, models: TierModels 
   }
   if (pins?.basic) env.ANTHROPIC_SMALL_FAST_MODEL = pins.basic;
   Object.assign(env, opts.extra);
-  // An app's own `.env` may name a proxy that the Space's environment does not.
-  return bypassLoopback(env);
+  // An app's own `.env` may name a proxy that the Space's environment does not. A gateway on a private network is
+  // reached as the Space itself reaches it (its health check above), so the process gets that one host too.
+  const host = URL.parse(url)?.hostname.replace(/^\[|\]$/g, "");
+  return bypassLoopback(env, host && goesDirect(url, env) ? [host] : []);
 }
 
 /**

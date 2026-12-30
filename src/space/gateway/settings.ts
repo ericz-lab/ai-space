@@ -8,6 +8,7 @@ import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { readWorkspaceEnv } from "../workspace.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { GATEWAY_FILE, GATEWAY_PRESETS, parseGatewayYaml, runtimeClash, setGatewayTiersText, splitModelId, tierProblem } from "./config.ts";
 import { GatewayEditError, PAGE_KEY_BLOCK, PAGE_KEY_PREFIX, type ProviderEntry, editProblem, pageKeyVar, setGroupsText, setProviderText } from "./edit.ts";
 import type { ModelGateway } from "./service.ts";
@@ -76,7 +77,7 @@ type Req = Request & { params?: Record<string, string> };
 export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   const file = join(o.home, GATEWAY_FILE);
   const runtimesFile = join(o.home, RUNTIMES_FILE);
-  const doFetch = o.fetch ?? fetch;
+  const doFetch = o.fetch ?? fetchConfigured;
   const log = o.log ?? ((l: string) => console.log(`[model-gateway] ${l}`));
 
   const runtimeNames = () => o.runtimes.list().map((r) => r.name);
