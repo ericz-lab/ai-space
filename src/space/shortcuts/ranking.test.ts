@@ -11,6 +11,7 @@ describe("omnibox ranking", () => {
     expect(score("待", todo)).toBe(SCORE.prefix);
     expect(score("notes", notes)).toBe(SCORE.word);
     expect(score("记", notes)).toBe(SCORE.inside);
+    expect(score("café", { names: ["Café".normalize("NFD")], text: "" })).toBe(SCORE.exact);
     expect(score("tasks", todo)).toBe(SCORE.text);
     expect(score("paint", draw)).toBe(0);
     expect(score("  ", draw)).toBe(0);

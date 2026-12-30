@@ -186,6 +186,7 @@ test("the palette: matching sessions, waiting first; New session in a named proj
   const ids = (rows: ReturnType<typeof paletteRows>) => rows.map((r) => (r.kind === "session" ? r.session.id : `new:${r.project.name}`));
   expect(ids(paletteRows("", list, [shop, api], shop))).toEqual([2, 1, 3]);
   expect(ids(paletteRows("shop", list, [shop, api], shop))).toEqual([2, 1, "new:shop"]);
+  expect(ids(paletteRows("café", [], [{ ...shop, name: "Café".normalize("NFD") }], null))).toEqual([`new:${"Café".normalize("NFD")}`]);
   expect(ids(paletteRows("PROMO", list, [shop, api], shop))).toEqual([2]);
   expect(ids(paletteRows("rate api", list, [shop, api], shop))).toEqual([3]);
   // An archived one only when nothing else matches it.

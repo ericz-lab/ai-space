@@ -226,8 +226,10 @@ export function nextNeedsYou(order: Pick<SessionView, "id" | "state">[], current
  */
 export type PaletteRow = { kind: "session"; session: SessionView } | { kind: "new"; project: ProjectView };
 export function paletteRows(q: string, sessions: SessionView[], projects: ProjectView[], start: ProjectView | null, limit = 30): PaletteRow[] {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const holds = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  // A directory's name may be stored decomposed ("é" as two characters), and is typed composed.
+  const fold = (text: string) => text.normalize("NFC").toLowerCase();
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const holds = (text: string) => words.every((w) => fold(text).includes(w));
   const hits = sessions.filter((s) => holds(`${s.title} ${s.projectName} ${s.branch ?? ""}`));
   const live = hits.filter((s) => !s.archived);
   const shown = (live.length ? live : hits).sort(attentionFirst).slice(0, limit);

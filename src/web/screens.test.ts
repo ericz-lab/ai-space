@@ -49,6 +49,8 @@ describe("screens", () => {
   test("search needs every word somewhere in the entry", () => {
     expect(matches("todo plan", "AI Todo", "a planner agent")).toBe(true);
     expect(matches("TODO", "ai todo")).toBe(true);
+    // macOS stores a name decomposed ("é" as two characters); it is typed composed.
+    expect(matches("café 한글", "Café 한글".normalize("NFD"))).toBe(true);
     expect(matches("todo stock", "AI Todo")).toBe(false);
     expect(matches("  ", "anything")).toBe(true);
   });
