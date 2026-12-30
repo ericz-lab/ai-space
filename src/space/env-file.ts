@@ -2,18 +2,22 @@ import { chmodSync, readFileSync, statSync } from "node:fs";
 import { writeFileAtomicSync } from "./host-fs.ts";
 
 /**
- * The workspace `.env`: how it is read and the one way ai-space changes it. The file is the
- * operator's: an edit replaces, comments out or adds only the lines it is asked to, and every other
- * line (comments, blank lines, order, quoting, lines in a shape it does not know) stays as it is.
+ * `.env` files (the workspace's and the apps'): how they are read and the one way ai-space changes
+ * the workspace's. The file is the operator's: an edit replaces, comments out or adds only the
+ * assignments it is asked to, and everything else (comments, blank lines, order, quoting, lines in a
+ * shape it does not know) stays as it is.
+ *
+ * Reading (`parseEnvText`) follows Bun's own loader, so an app gets under ai-space what it gets when
+ * started by hand, apart from the exceptions listed there. Text is taken apart by `segments`, for the
+ * reader and the edits alike: a quoted value over several lines is one segment, so an edit of one key
+ * never lands inside the value of another.
  *
  * One key grammar for the lines an edit recognises: `[A-Za-z_][A-Za-z0-9_]*`, after optional
- * leading whitespace and `export `, with optional whitespace before the `=`, the shape Bun's own
- * loader and `parseEnvText` accept. A commented-out line (`# KEY=value`, `#` first on the line, no
- * space before the `=`) is taken over only when an edit asks for it (`uncomment`). What an edit
- * writes is always `KEY=value`, the value quoted by `quoteEnvValue`.
- *
- * The reader (`parseEnvText`) is more lenient than the edits: it loads any `name=value` line, so a
- * key outside the grammar is still loaded, never rewritten.
+ * leading whitespace and `export `, with optional whitespace before the `=`. A commented-out line
+ * (`# KEY=value`, `#` first on the line, no space before the `=`) is taken over only when an edit asks
+ * for it (`uncomment`). What an edit writes is always `KEY=value`, the value quoted by `quoteEnvValue`.
+ * The reader also loads keys outside that grammar (`A-B`, `A.B`, `KEY: value`), which are never
+ * rewritten.
  */
 
 /** The workspace's `.env`, beside runtimes.yaml and gateway.yaml in the workspace directory. */
@@ -24,6 +28,8 @@ export class EnvFileError extends Error {}
 
 const KEY = "[A-Za-z_][A-Za-z0-9_]*";
 const ASSIGNMENT = new RegExp(`^(\\s*(?:export\\s+)?)(${KEY})(\\s*=)`);
+/** What the reader takes for an assignment, as Bun does; the value starts where the match ends. */
+const READ = /^\s*(?:export\s+)?([A-Za-z0-9_.-]+)(?:\s*=|:(?=\s))/;
 const COMMENTED = new RegExp(`^#\\s*(?:export\\s+)?(${KEY})=`);
 
 type Assignment = { lead: string; key: string; eq: string; value: string };
@@ -38,30 +44,124 @@ export function envKeyOf(line: string): string | undefined {
   return ASSIGNMENT.exec(line)?.[2];
 }
 
+/** Whitespace at the ends of a value; not JavaScript's `trim`, which also takes a no-break space. */
+const trimValue = (s: string): string => s.replace(/^[ \t\v\f\r]+|[ \t\v\f\r]+$/g, "");
+
+/** The index of the quote that closes the one `s` starts with, or -1; a `\` takes the next character with it. */
+function closingQuote(s: string): number {
+  for (let i = 1; i < s.length; i++) {
+    if (s[i] === "\\") i++;
+    else if (s[i] === s[0]) return i;
+  }
+  return -1;
+}
+
+/** True when nothing but a comment follows a closing quote. */
+const onlyComment = (rest: string): boolean => /^\s*(?:#.*)?$/s.test(rest);
+
 /**
- * The `.env` text as a map: `KEY=value` lines, `export` prefix and surrounding quotes stripped
- * (`\"` and `\\` unescaped inside double quotes, as `quoteEnvValue` writes them; single quotes are
- * literal), comments and blank lines skipped. A key set twice takes the last value.
+ * The text's lines, a quoted value over several lines kept together with the line it starts on;
+ * joined with line breaks they are the text again. A quote that no later line closes, or that is closed in
+ * the middle of one (it is the opening quote of another value), belongs to its own line only.
  */
-export function parseEnvText(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
-    let value = line.slice(eq + 1).trim();
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replace(/\\(["\\])/g, "$1");
-    else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1);
-    out[key] = value;
+function segments(text: string): string[] {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = READ.exec(lines[i]!);
+    let value = m ? trimValue(lines[i]!.slice(m[0].length)) : "";
+    let last = i;
+    if (/^["'`]/.test(value) && closingQuote(value) < 0) {
+      for (let j = i + 1; j < lines.length; j++) {
+        value += `\n${lines[j]}`;
+        if (!lines[j]!.includes(value[0]!)) continue;
+        const close = closingQuote(value);
+        if (close < 0) continue;
+        if (onlyComment(value.slice(close + 1))) last = j;
+        break;
+      }
+    }
+    out.push(lines.slice(i, last + 1).join("\n"));
+    i = last;
   }
   return out;
 }
 
-/** A value as `parseEnvText` reads it back: bare when it can be, else in double quotes with `"` and `\` escaped. */
+/** The text of a value as written, without its quotes and comment, and whether it stood in double quotes. */
+function valueText(written: string): { text: string; double: boolean } {
+  const value = trimValue(written);
+  if (/^["'`]/.test(value)) {
+    const double = value[0] === '"';
+    const close = closingQuote(value);
+    const whole = value.length > 1 && value.endsWith(value[0]!);
+    if (close >= 0 && (onlyComment(value.slice(close + 1)) || !whole)) return { text: value.slice(1, close), double };
+    // Quotes inside quotes (`"{"a": 1}"`), or a `\` before the last one (`"C:\dir\"`): the outer pair counts.
+    if (whole) return { text: value.slice(1, -1), double };
+  }
+  return { text: trimValue(written.replace(/[ \t\v\f]#.*$/s, "")), double: false };
+}
+
+const REFERENCE = String.raw`\$\{([A-Za-z0-9_]+)(?::-([^}]*))?\}|\$([A-Za-z0-9_]+)`;
+const PLAIN = new RegExp(String.raw`\\(\$)|${REFERENCE}`, "g");
+const DOUBLE = new RegExp(String.raw`\\(["\\nr$])|${REFERENCE}`, "g");
+const ESCAPES: Record<string, string> = { n: "\n", r: "\r" };
+
+/**
+ * The `.env` text as a map, read as Bun reads it (env-file.test.ts runs the same table through Bun):
+ * - `KEY=value`, `export KEY=value`, `KEY: value`; the last assignment of a key wins;
+ * - a comment is a line that starts with `#`, or ` #` after a value, quoted or not;
+ * - a value in `"`, `'` or `` ` `` may go over several lines; `\n` and `\r` are line breaks in `"` only;
+ * - `$NAME`, `${NAME}` and `${NAME:-default}` are filled in, whatever the quotes, from the file, then
+ *   from `env`; `\$` is a dollar sign.
+ *
+ * Where Bun would damage a value that has always worked under ai-space, the value wins instead:
+ * - a `$NAME` nobody defines stays as written, so a password with a `$` in it is not cut (Bun: empty);
+ * - a `#` with no space before it is part of an unquoted value (Bun: a comment);
+ * - `\"` and `\\` in double quotes are `"` and `\` (Bun keeps the backslash);
+ * - `"{"a": 1}"` is what stands between the outer quotes (Bun stops at the second quote).
+ */
+export function parseEnvText(text: string, env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const written = new Map<string, string>();
+  for (const segment of segments(text.replace(/\r\n?/g, "\n"))) {
+    const m = READ.exec(segment);
+    if (m) written.set(m[1]!, segment.slice(m[0].length));
+  }
+  const values = new Map<string, string>();
+  const open = new Set<string>();
+  /** A name's value; a value that refers to itself (`PATH=/x:$PATH`) means the environment's. */
+  const lookup = (name: string): string | undefined => {
+    if (!written.has(name) || open.has(name)) return name === "_" ? undefined : env[name]; // the shell's own `$_` says nothing
+    let value = values.get(name);
+    if (value === undefined) {
+      open.add(name);
+      const v = valueText(written.get(name)!);
+      value = v.text.replace(v.double ? DOUBLE : PLAIN, (as: string, escaped?: string, braced?: string, fallback?: string, bare?: string) =>
+        escaped ? (ESCAPES[escaped] ?? escaped) : (lookup((braced ?? bare)!) ?? fallback ?? as));
+      open.delete(name);
+      // Read half-way round a loop (`A=$B`, `B=$A`) it is not the name's own value.
+      if (!open.size) values.set(name, value);
+    }
+    return value;
+  };
+  return Object.fromEntries([...written.keys()].map((key) => [key, lookup(key)!]));
+}
+
+/**
+ * A value as `parseEnvText` and Bun both read it back unchanged: bare when it can be, else in the first
+ * quotes that hold it without an escape the two read differently; `$` always as `\$`, a line break
+ * as `\n` in double quotes. Only a value none of these can hold (all three quotes and a line break, a
+ * `\r` beside a `"`) is written with `\"` and `\\`, which Bun would keep the backslashes of.
+ */
 export function quoteEnvValue(value: string): string {
-  return /[\s#"']/.test(value) || value === "" ? `"${value.replace(/(["\\])/g, "\\$1")}"` : value;
+  const text = value.replaceAll("$", "\\$");
+  const lines = text.replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+  if (value !== "" && !/[\s#"'`]/.test(value)) return text;
+  if (!/["\\]/.test(value)) return `"${lines}"`;
+  if (!value.includes("\r") && !value.endsWith("\\")) {
+    for (const quote of ["'", "`"]) if (!value.includes(quote)) return `${quote}${text}${quote}`;
+  }
+  if (!/[\r\n#]|^["'`]/.test(value) && trimValue(value) === value) return text;
+  return `"${value.replace(/["\\$]/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`;
 }
 
 const SECRET_RE = /(TOKEN|SECRET|KEY|PASSWORD)/;
@@ -99,13 +199,13 @@ export type SetEnvOptions = {
 
 /**
  * The `.env` text with `updates` set: the first line of each key replaced in place by `KEY=value`
- * (an `export ` prefix, indentation and spacing around `=` are not kept), the keys it did not have
+ * (an `export ` prefix, indentation, spacing around `=` and a comment after the value are not kept), the keys it did not have
  * added under `header`. Every other line stays. The result ends with one newline (a missing one is
  * added, blank lines at the end are kept).
  */
 export function setEnvText(text: string, updates: Record<string, string>, opts: SetEnvOptions): string {
   const pending = new Map(Object.entries(updates));
-  const lines = text.length ? text.replace(/\n$/, "").split("\n") : [];
+  const lines = text.length ? segments(text.replace(/\n$/, "")) : [];
   const out = lines.map((raw) => {
     const key = envKeyOf(raw) ?? (opts.uncomment ? COMMENTED.exec(raw)?.[1] : undefined);
     if (key === undefined || !pending.has(key)) return raw;
@@ -140,7 +240,7 @@ function inBlock(line: string, block: (key: string) => boolean): boolean {
  */
 export function removeEnvText(text: string, keys: string[], block?: { header: string; block: (key: string) => boolean }): string {
   const drop = new Set(keys);
-  let lines = text.split("\n").filter((l) => {
+  let lines = segments(text).filter((l) => {
     const key = envKeyOf(l);
     return key === undefined || !drop.has(key);
   });
@@ -154,7 +254,7 @@ export function removeEnvText(text: string, keys: string[], block?: { header: st
 }
 
 /**
- * The `.env` text with the given keys' lines commented out in place (`# KEY=value`), a `note` line put
+ * The `.env` text with the given keys' lines commented out in place (`# KEY=value`, every line of a value over several), a `note` line put
  * once above the first of them, so the owner can put them back by removing the `# `. Every other line,
  * and a line already commented, stays as it is. `found` lists the keys that had a line, with their
  * values as written (quotes kept).
@@ -163,12 +263,12 @@ export function commentEnvText(text: string, keys: string[], note: string): { te
   const wanted = new Set(keys);
   const found: { key: string; value: string }[] = [];
   const out: string[] = [];
-  for (const line of text.split("\n")) {
+  for (const line of segments(text)) {
     const a = assignmentOf(line);
     if (a && wanted.has(a.key)) {
       if (!found.length) out.push(`# ${note}`);
       found.push({ key: a.key, value: a.value.trim() });
-      out.push(`# ${line}`);
+      out.push(...line.split("\n").map((l) => `# ${l}`));
     } else out.push(line);
   }
   return { text: out.join("\n"), found };
@@ -180,8 +280,7 @@ export function commentEnvText(text: string, keys: string[], note: string): { te
  * that is not renamed (written back as it is, only the value changed). Every other line is untouched.
  */
 export function renameEnvKeysText(text: string, renames: Map<string, string>, revalue?: (key: string, value: string) => string): string {
-  return text
-    .split("\n")
+  return segments(text)
     .map((line) => {
       const a = assignmentOf(line);
       if (!a) return line;

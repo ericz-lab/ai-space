@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,153 @@ describe("reading", () => {
     expect(isSecretKey("SPACE_NOTIFY_OPS_ENABLED")).toBe(false);
     expect(mask("abcdefghijkl")).toBe("abcd…ijkl");
     expect(mask("short")).toBe("*****");
+  });
+});
+
+/** What Bun's own loader makes of a `.env` in the directory it starts in; only the names of the file. */
+async function bunReads(dir: string, text: string, env: Record<string, string> = {}): Promise<Record<string, string>> {
+  const cwd = await mkdtemp(join(dir, "case-"));
+  await writeFile(join(cwd, ".env"), text);
+  await writeFile(join(cwd, "print.ts"), "console.log(JSON.stringify(process.env));");
+  const base: Record<string, string | undefined> = { PATH: process.env.PATH, HOME: cwd, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, ...env };
+  const child = Bun.spawn([process.execPath, "print.ts"], { cwd, env: base, stdout: "pipe", stderr: "inherit" });
+  const all = JSON.parse(await new Response(child.stdout).text()) as Record<string, string>;
+  // The names the shell or the system adds are none of the file's; every case uses its own short names.
+  return Object.fromEntries(Object.entries(all).filter(([k]) => /^(?:[A-Z]|A[-.]B|PEM|K\d+)$/.test(k)));
+}
+
+describe("the same as Bun's own loader", () => {
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "space-bunenv-"));
+  });
+  afterAll(() => removeTemp(dir));
+
+  /** Text, what ai-space reads, and what Bun reads where that is something else (the exceptions of `parseEnvText`). */
+  type Row = [text: string, read: Record<string, string>, bun?: Record<string, string>];
+  const ENV = { E: "from env" };
+  const TABLE: Record<string, Row[]> = {
+    comments: [
+      ["A=x # c", { A: "x" }],
+      ["A=x\t#c", { A: "x" }],
+      ["A= #c", { A: "" }],
+      ['A="x" # c', { A: "x" }],
+      ["A='x' # it's", { A: "x" }],
+      ['A="x"#c', { A: "x" }],
+      ['A="x # y"', { A: "x # y" }],
+      ["  # A=1\n#B=1\nC=1", { C: "1" }],
+      ["A=x#c", { A: "x#c" }, { A: "x" }],
+      ["A=#fff", { A: "#fff" }, { A: "" }],
+    ],
+    quotes: [
+      ['A=" a "', { A: " a " }],
+      ["A=' a '", { A: " a " }],
+      ["A=` a `", { A: " a " }],
+      ['A=""\nB=\'\'\nC=\nD=  \nE=1', { A: "", B: "", C: "", D: "", E: "1" }, { A: "", B: "", C: "", D: "", E: "from env" }],
+      ["A=it's", { A: "it's" }],
+      ['A={"a": \'b c\'}', { A: '{"a": \'b c\'}' }],
+      ["A='{\"a\": 1}'", { A: '{"a": 1}' }],
+      ['A="x"y\nB=1', { A: "x", B: "1" }],
+      ['A="', { A: '"' }],
+      ['A="open # c\nB=1', { A: '"open', B: "1" }],
+      ['A="open\nB="1"', { A: '"open', B: "1" }, { A: "open\nB=" }],
+      ['A="{"a": 1}"', { A: '{"a": 1}' }, { A: "{" }],
+      ['A="C:\\my dir\\"\nB=1', { A: "C:\\my dir\\", B: "1" }, { A: '"C:\\my dir\\"', B: "1" }],
+    ],
+    "several lines": [
+      ['PEM="-----BEGIN KEY-----\nQUJDREVGR0g=\n-----END KEY-----"\nB=1', { PEM: "-----BEGIN KEY-----\nQUJDREVGR0g=\n-----END KEY-----", B: "1" }],
+      ["A='l1\n\n# l2\nC=l3' # c\nB=1", { A: "l1\n\n# l2\nC=l3", B: "1" }],
+      ["A=`l1\nl2`\nB=1", { A: "l1\nl2", B: "1" }],
+      ['A="l1\r\nl2"\r\nB=1\r\n', { A: "l1\nl2", B: "1" }],
+    ],
+    escapes: [
+      ['A="a\\nb\\rc"', { A: "a\nb\rc" }],
+      ['A="a\\tb"', { A: "a\\tb" }],
+      ["A='a\\nb'", { A: "a\\nb" }],
+      ["A=`a\\nb`", { A: "a\\nb" }],
+      ["A=a\\nb", { A: "a\\nb" }],
+      ["A='a\\'b'", { A: "a\\'b" }],
+      ["A=a\\\\b\\", { A: "a\\\\b\\" }],
+      ['A="a\\"b"', { A: 'a"b' }, { A: 'a\\"b' }],
+      ['A="a\\\\b"', { A: "a\\b" }, { A: "a\\\\b" }],
+    ],
+    "$NAME": [
+      ["H=h\nA=$H", { H: "h", A: "h" }],
+      ["A=x${H}y.$H/z\nH=h", { H: "h", A: "xhy.h/z" }],
+      ["H=h\nA=\"$H\"\nB='$H'\nC=`$H`", { H: "h", A: "h", B: "h", C: "h" }],
+      ["H=$I\nI=i\nA=$H", { H: "i", I: "i", A: "i" }],
+      ["A=${N:-def}", { A: "def" }],
+      ["H=h\nA=${H:-def}", { H: "h", A: "h" }],
+      ["H=\nA=${H:-def}", { H: "", A: "" }],
+      ["A=$E", { A: "from env" }],
+      ["H=h\nA=\\$H\nB='\\$H'\nC=\"\\$H\"", { H: "h", A: "$H", B: "$H", C: "$H" }],
+      ["A=a$\nB=$ x\nC=${", { A: "a$", B: "$ x", C: "${" }],
+      ["A=$A", { A: "$A" }],
+      // A `$` in a secret: nobody defines the name, so it is not one.
+      ["A=pa$word", { A: "pa$word" }, { A: "pa" }],
+      ["A='$2b$10$N9qo8uLO'", { A: "$2b$10$N9qo8uLO" }, { A: "" }],
+      ["A=x${N}y", { A: "x${N}y" }, { A: "xy" }],
+    ],
+    lines: [
+      ["export A=1\n  export  B = 2 ", { A: "1", B: "2" }],
+      ["A=1\r\nB=2\r\n", { A: "1", B: "2" }],
+      ["A=1\nA=2", { A: "2" }],
+      ["\uFEFFA=1", { A: "1" }],
+      ["A-B=1\nA.B=2", { "A-B": "1", "A.B": "2" }],
+      ["A: x=1", { A: "x=1" }],
+      ["A B=1\njunk\n=x\nC:1\nD=a b=c", { D: "a b=c" }],
+      ["A=x\u00a0", { A: "x\u00a0" }],
+    ],
+  };
+
+  for (const [name, rows] of Object.entries(TABLE)) {
+    test(name, async () => {
+      const read = rows.map(([text]) => ({ text, read: parseEnvText(text, ENV) }));
+      expect(read).toEqual(rows.map(([text, want]) => ({ text, read: want })));
+      const bun = await Promise.all(rows.map(async ([text]) => ({ text, bun: await bunReads(dir, text, ENV) })));
+      // `E` is the environment's own, unless the row sets it.
+      expect(bun.map((r) => ({ ...r, bun: { E: ENV.E, ...r.bun } }))).toEqual(rows.map(([text, want, other]) => ({ text, bun: { E: ENV.E, ...(other ?? want) } })));
+    });
+  }
+
+  test("a value that refers to itself, or round in a circle, means the environment's", () => {
+    expect(parseEnvText("PATH=/x:$PATH", { PATH: "/bin" })).toEqual({ PATH: "/x:/bin" });
+    expect(parseEnvText("A=1$B\nB=2$A", {}).A).toBe("12$A");
+    expect(parseEnvText("A=a$_-b", { _: "/bin/x" })).toEqual({ A: "a$_-b" });
+  });
+
+  test("what ai-space writes reads back unchanged, here and in Bun, whatever other names are defined", async () => {
+    const both = [
+      "plain", "", " ", " a b ", "x#y", "a #b", "#", "it's", 'say "hi"', `a"b'c d`, "a`b", "`", "'", '"', "back\\slash here", "a\\nb", "end \\", "C:\\dir\\",
+      "pa$word", "$E", "a$", "$$", "${E}", "${E:-x}", "\\$E", "\\\\$E", '"$E"', "a\\$E b", "$2b$10$N9qo8uLO # x",
+      "l1\nl2", "-----BEGIN KEY-----\nQUJD\n-----END KEY-----\n", "a\r\nb", '{\n  "a": "it is $E \\n"\n}', "é中🚀", "\u00a0x", "a=b", "export A=1",
+    ];
+    const text = `${both.map((v, i) => `K${i}=${quoteEnvValue(v)}`).join("\n")}\n`;
+    const want = Object.fromEntries(both.map((v, i) => [`K${i}`, v]));
+    expect(parseEnvText(text, ENV)).toEqual(want);
+    expect(await bunReads(dir, text, ENV)).toEqual({ ...want, E: ENV.E });
+    // No form Bun reads without backslashes: ai-space still reads its own.
+    for (const v of ["\"'`\n#", 'a\r"b', "a # b\\", "'\"` #$E\\\n"]) expect(parseEnvText(`K=${quoteEnvValue(v)}`, ENV)).toEqual({ K: v });
+  });
+});
+
+describe("a value over several lines", () => {
+  const PEM = L('PEM="-----BEGIN KEY-----', "A=1", "# not a comment", '-----END KEY-----" # mine');
+  const text = L("A=0", PEM, "B=2", "");
+
+  test("setting, removing or renaming another key leaves it whole", () => {
+    expect(setup(text, { A: "9", B: "3" })).toBe(L("A=9", PEM, "B=3", ""));
+    expect(removeEnvText(text, ["A"])).toBe(L(PEM, "B=2", ""));
+    expect(renameEnvKeysText(text, new Map([["A", "Z"]]))).toBe(L("Z=0", PEM, "B=2", ""));
+    expect(renameEnvKeysText(text, new Map([["PEM", "KEY"]]))).toBe(L("A=0", PEM.replace("PEM", "KEY"), "B=2", ""));
+  });
+
+  test("setting, removing or commenting it out takes all of it", () => {
+    expect(setup(text, { PEM: "l1\nl2" })).toBe(L("A=0", 'PEM="l1\\nl2"', "B=2", ""));
+    expect(removeEnvText(text, ["PEM"])).toBe(L("A=0", "B=2", ""));
+    const out = commentEnvText(text, ["PEM"], "n");
+    expect(out.text).toBe(L("A=0", "# n", ...PEM.split("\n").map((l) => `# ${l}`), "B=2", ""));
+    expect(parseEnvText(out.text, {})).toEqual({ A: "0", B: "2" });
   });
 });
 

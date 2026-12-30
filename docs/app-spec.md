@@ -140,6 +140,25 @@ Contract for the process:
 
 Apps without a service (a pure agent app, a widget fed by a task) omit the section. Whether an app has a service is independent of whether it has a page (`url`): the panel lists every service under Services, and gives a tile only to apps with a `url`; see [panel](panel.md).
 
+#### How a `.env` is read
+
+The app's `.env` (its service, tasks and agents) and the workspace's are read as Bun reads one, so an app gets under ai-space what it gets when started by hand:
+
+- One `KEY=value` per line, with or without `export`; the last line of a key wins. A line that starts with `#`, and what follows ` #` after a value, is a comment.
+- A value may stand in `"`, `'` or `` ` ``, also over several lines (a PEM key). In double quotes `\n` and `\r` are line breaks; elsewhere they stay two characters.
+- `$NAME`, `${NAME}` and `${NAME:-default}` are filled in, in any quotes: from the same file, then from ai-space's own environment. `\$` is a plain dollar sign.
+
+Four things differ from Bun on purpose, because Bun would lose part of a value that works here:
+
+| In the file | ai-space | Bun |
+| --- | --- | --- |
+| `PASS=pa$word`, and nobody defines `word` | `pa$word` | `pa` |
+| `PASS=ab#cd` | `ab#cd` | `ab` |
+| `JSON="{\"a\": 1}"` | `{"a": 1}` | `{\"a\": 1}` |
+| `JSON="{"a": 1}"` | `{"a": 1}` | `{` |
+
+To get the same in both, write a dollar sign as `\$` (single quotes do not protect it in Bun), put a value with `#` in quotes and one with `"` in single quotes. Values ai-space writes itself (Settings, `space setup`) are written that way. A secret with a `$` is changed only when the text after it, up to the next character that is not a letter, a digit or `_`, is the name of a variable that exists; write `\$` there.
+
 ### `agents`
 
 An agent is a chat identity: a runtime session started in the app's directory with a system prompt, a tool allow-list and a set of skills. Declaring one costs no code. The panel lists every agent of every app and opens a conversation with any of them. The runtime and tier are the space's choice: the chat menu offers every configured chat runtime, and a new chat without a pick starts on the app's panel override, the agent's `runtime`/`model`, the app's `model.default`, then the space's default, skipping a runtime the space lacks or that cannot chat ([panel.md](panel.md#agent-models)).

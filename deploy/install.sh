@@ -35,12 +35,12 @@ if [ ! -f "$HERE/RELEASE.json" ]; then
 fi
 # The health check below asks the port the service listens on, which `setup` keeps in the workspace's .env.
 if [ -z "${SPACE_PORT:-}" ] && [ -f "$SPACE_HOME/.env" ]; then
-  SPACE_PORT="$(sed -n 's/^SPACE_PORT=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
+  SPACE_PORT="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_PORT=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
 fi
 # And the address it is bound to: every address (0.0.0.0, ::) answers on loopback, one alone only
 # there (`reachHost`, src/space/port.ts).
 if [ -z "${SPACE_HOST:-}" ] && [ -f "$SPACE_HOME/.env" ]; then
-  SPACE_HOST="$(sed -n 's/^SPACE_HOST=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
+  SPACE_HOST="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_HOST=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
 fi
 case "${SPACE_HOST:-}" in
   "" | 0.0.0.0 | :: | "[::]") REACH=127.0.0.1 ;;

@@ -342,6 +342,16 @@ describe("env helpers", () => {
     expect(await loadAppEnv(quoted)).toEqual({ JSON: '{"a": 1}', BARE: '"' });
     expect(await loadAppEnv("/definitely/not/here")).toEqual({});
   });
+
+  test("an app gets from its .env what it gets when Bun starts it by hand: comments, a key over several lines, \\n, $NAME", async () => {
+    const dir = join(appDir, "by-hand");
+    await mkdir(dir);
+    await writeFile(join(dir, ".env"), 'T_HOST=api.example.com\nT_URL=https://$T_HOST # production\nT_LIMIT="5" # five a day\nT_PEM="-----BEGIN KEY-----\nQUJDREVGR0g=\n-----END KEY-----"\nT_LINE="a\\nb"\nT_PASS=pa$T_nobody\n');
+    const want = { T_HOST: "api.example.com", T_URL: "https://api.example.com", T_LIMIT: "5", T_PEM: "-----BEGIN KEY-----\nQUJDREVGR0g=\n-----END KEY-----", T_LINE: "a\nb", T_PASS: "pa$T_nobody" };
+    expect(await loadAppEnv(dir)).toEqual(want);
+    const r = await runTarget({ kind: "command", command: 'printf "%s|%s|%s" "$T_URL" "$T_LIMIT" "$T_PEM"' }, { ...ctx(), appDir: dir });
+    expect(r.output).toBe(`${want.T_URL}|${want.T_LIMIT}|${want.T_PEM}`);
+  });
 });
 
 describe("extra env from the scheduler", () => {
