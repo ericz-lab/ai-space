@@ -19,7 +19,7 @@ No account, no Cloudflare and no client on the phone but a browser are needed. W
 
 A Space keeps one control connection open. It names its key, signs a challenge and is told its host. For each visitor the relay sends a token over it, and the Space dials a second connection that brings the token and then carries the visitor's bytes. Both ends ping every 25 seconds and give the connection up after 70 seconds of silence; the Space dials again by itself, slower each time.
 
-`RELAY_LIMITS` bounds what one Space or one address can take: Spaces, connections at once, bytes a second, idle time.
+`RELAY_LIMITS` bounds what one Space or one address can take: Spaces, connections at once and a second, bytes a second, idle time. One address gets a share of a Space's connections, never all of them, and a visitor that says nothing after its first message loses its place. The Space bounds what it dials by itself too.
 
 ## Names and certificates
 
@@ -46,9 +46,11 @@ Removing a device ends its credential, its app sessions and every connection thr
 `entry.ts`. A listener of its own, on a socket file in a directory only this user can open. It wraps every route of the Space the same way, so a new route is closed to strangers without anybody thinking of it:
 
 - **No paired device, no answer.** An unpaired visitor gets `/pair` and what it needs. Everything else is a 401, or a redirect to `/pair` for a page visit. An operator token, an app's token and the owner's session do not open this door.
+- **The route decides, not the look of the path.** A route is found by the path as it was sent, and a handler reads it with its `..` and `\` resolved. A request where the two do not agree is refused, so a path cannot pass for another one.
 - **Claims are dropped.** Headers by which a proxy, an app or another Space says who is asking are removed before a route sees them.
 - **Only its own pages.** Every Space on a relay is the same site to a browser, so `SameSite` does not keep them apart. The entry checks `Origin` and `Sec-Fetch-*` itself and refuses what another page sent, reads included.
-- **Closed whatever the device:** the remote desktop, the machine links (`/api/peer`, `/api/connections`), the model gateway, sign-in routes, and changing remote access itself.
+- **Closed whatever the device:** the remote desktop, the machine links (`/api/peer`, `/api/connections`), service tokens, the model gateway, sign-in routes, and changing remote access itself.
+- **To be read, not changed:** the machines this Space is joined to, the models' providers and keys, whose packages are trusted.
 - **The terminal** is closed until the person turns it on in Settings.
 
 A paired device otherwise acts as the owner. It can talk to the agents, and an agent can run commands within its permission mode, so a phone is let in with the same care as a second keyboard.
@@ -57,7 +59,7 @@ One address needs no device: a W-Page preview (`/pages/open/…`), whose signatu
 
 ## App pages
 
-A packaged app opens on a host of its own under the Space's name, through the package gateway ([app-packages.md](app-packages.md)), so an app's script never shares an origin with the panel. The panel opens it with a one-use address, as it does elsewhere. An app installed from source runs on its own port outside the gateway and does not open this way.
+A packaged app opens on a host of its own under the Space's name, through the package gateway ([app-packages.md](app-packages.md)), so an app's script never shares an origin with the panel. The panel opens it with a one-use address, as it does elsewhere. An app of a connected Space opens through this one too, never by a session at the other Space, which would outlive the phone's removal. An app installed from source runs on its own port outside the gateway and does not open this way.
 
 ## Routes
 
@@ -102,4 +104,6 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 - The relay is trusted for the names. Whoever runs the relay and its name server could have a certificate made for a Space's name and stand in the middle. It would show in the public certificate logs. A person who does not want to trust one runs their own.
 - Not on Windows yet, where the socket file and its permissions are missing.
 - Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
+- The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.
+- `--open` lets one address fill the relay's places for Spaces. A relay for everybody needs a limit there first.
 - One relay, one machine: while it is down, nobody gets in from outside. The Space at home is not affected.
