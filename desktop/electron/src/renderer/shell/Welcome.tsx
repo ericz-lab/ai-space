@@ -107,7 +107,7 @@ export function Welcome() {
 
 /**
  * A Space by its address: checked (an ai-space, or one behind a sign-in), then saved and shown. The link of
- * its Settings › Connect a phone goes into the same field: it is recognised, and the card shows its steps
+ * its Settings › Connect a device goes into the same field: it is recognised, and the card shows its steps
  * (Pairing.tsx).
  */
 export function RemoteForm({ onBack, onDone, initial, id }: { onBack: () => void; onDone?: () => void; initial?: { name: string; url: string }; id?: string }) {

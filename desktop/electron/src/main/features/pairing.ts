@@ -1,5 +1,5 @@
 /**
- * Adding a Space by the link of its Settings › Connect a phone (docs/electron-desktop.md#a-paired-space):
+ * Adding a Space by the link of its Settings › Connect a device (docs/electron-desktop.md#a-paired-space):
  * the session (src/main/pairing.ts) with its requests, and what is done once the computer clicked
  * Allow. The requests run in a session of their own, in memory only, and what they bring is put into
  * the one Space's session; the window is shown the host, the number and the state (`features.pairing`).

@@ -1,5 +1,5 @@
 /**
- * Adding a Space by the link of its Settings › Connect a phone (docs/remote.md#pairing):
+ * Adding a Space by the link of its Settings › Connect a device (docs/remote.md#pairing):
  * `https://<name>.<relay>/pair#<code>`. The rules are the iPhone's
  * (mobile/ios/AISpace/Core/Pairing.swift). The code lets one device ask to be let in, so neither it
  * nor the link is ever written to a log, an error or the window's state: a refusal names no part of

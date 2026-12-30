@@ -2,7 +2,7 @@
  * Settings › Connections and the remote form of the first launch: the saved Spaces, checked
  * before they are saved (core's `classifyIdentity`: an ai-space this client can talk to, or one
  * behind a sign-in), made default, renamed, moved, removed, and Sign Out of one. A Space added by the
- * link of its Settings › Connect a phone is ./pairing.ts's.
+ * link of its Settings › Connect a device is ./pairing.ts's.
  */
 import { classifyIdentity } from "../../core/check.ts";
 import { ConnectionUrlError, normalizeConnectionUrl, origin } from "../../core/url.ts";

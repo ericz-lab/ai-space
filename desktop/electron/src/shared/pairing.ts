@@ -15,7 +15,7 @@ export type PairingView = {
 
 declare module "./ipc.ts" {
   interface Invokes {
-    /** Pairs with the Space of a link of its Settings › Connect a phone; it is saved under `name`, or `id`'s address moves there. An error is `pair.<why the link is none>`. */
+    /** Pairs with the Space of a link of its Settings › Connect a device; it is saved under `name`, or `id`'s address moves there. An error is `pair.<why the link is none>`. */
     "pairing.start": (link: string, as: { name?: string; id?: string }) => Result<true>;
     /** Goes on after nobody answered: the same code, asked for again. */
     "pairing.again": () => void;

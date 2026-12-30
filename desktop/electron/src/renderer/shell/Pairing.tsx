@@ -1,5 +1,5 @@
 /**
- * Connecting to a Space by the link of its Settings › Connect a phone
+ * Connecting to a Space by the link of its Settings › Connect a device
  * (docs/electron-desktop.md#a-paired-space): the steps, in the card the link was pasted into (the
  * form of a Space's address, Welcome.tsx), and the card of a Space that does not know this computer
  * any more, which asks for a new link. What happens is src/main/features/pairing.ts's.

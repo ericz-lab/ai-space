@@ -11,7 +11,7 @@ export type Connection = {
   /** The panel URL, normalized (`normalizeConnectionUrl`). */
   url: string;
   isDefault: boolean;
-  /** This computer was let in by a link of the Space's Settings › Connect a phone (docs/electron-desktop.md#a-paired-space). */
+  /** This computer was let in by a link of the Space's Settings › Connect a device (docs/electron-desktop.md#a-paired-space). */
   paired?: true;
 };
 

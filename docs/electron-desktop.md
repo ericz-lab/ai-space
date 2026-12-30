@@ -546,7 +546,7 @@ alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/
 - **A Space on another computer.** Every page has the link "Already using AI Space on another computer?
   Connect to it", also while the client looks, starts or installs, and after a failure. The address is checked before it is
   saved. It must be an ai-space, or a Space behind an access layer's sign-in. The same field takes the link of
-  the Space's Settings › Connect a phone ([A paired Space](#a-paired-space)). Once one is saved, or while
+  the Space's Settings › Connect a device ([A paired Space](#a-paired-space)). Once one is saved, or while
   its form is open, a look, start or install of this computer's Space that ends does not open over it:
   the Space here is then ready behind the page's button.
 - **A failure** (the installer, or the Server's start) keeps the page, with Try Again and, under Show
@@ -565,7 +565,7 @@ computer; `--local-ports=1` keeps it away from it.
 ### A paired Space
 
 A Space reached through a relay ([remote.md](remote.md)) lets a device in by a link:
-`https://<name>.<relay>[:port]/pair#<code>`, which Copy link in its Settings › Connect a phone puts on the
+`https://<name>.<relay>[:port]/pair#<code>`, which Copy link in its Settings › Connect a device puts on the
 clipboard. It goes into the field of a Space's address, on the first launch and in Settings › Connections.
 
 - **The link** (`src/core/pairing.ts`) is read by the iPhone's rules: https, a plain host name, exactly

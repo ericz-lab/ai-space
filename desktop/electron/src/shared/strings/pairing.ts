@@ -1,10 +1,10 @@
 /** The words of connecting to a Space by its link (src/renderer/shell/Pairing.tsx), in step with the iPhone's and with the page of `/pair` (src/space/remote/page.ts). */
 export const en = {
-  "pair.other": "This is not a link that connects a device. Copy it on the Space's computer, in Settings › Connect a phone.",
+  "pair.other": "This is not a link that connects a device. Copy it on the Space's computer, in Settings › Connect a device.",
   "pair.insecure": "This link is not secure, so it was not opened. It must start with https://.",
   "pair.incomplete": "Part of this link is missing. Copy it again.",
-  "pair.needed": "This Space lets a device in by a link, not by its address. On its computer, open Settings › Connect a phone, copy the link and paste it here.",
-  pairLink: "Link from Settings › Connect a phone",
+  "pair.needed": "This Space lets a device in by a link, not by its address. On its computer, open Settings › Connect a device, copy the link and paste it here.",
+  pairLink: "Link from Settings › Connect a device",
   pairLinkPlaceholder: "https://…/pair#…",
   pairConnecting: "Connecting…",
   pairRetrying: "Nothing came back, so it is tried again over a new connection.",
@@ -24,17 +24,17 @@ export const en = {
   pairNotKeptBody: "Show a new code on the Space's computer and paste its link.",
   pairAnother: "Paste Another Link",
   unpairedTitle: "This computer is no longer connected to {name}",
-  unpairedBody: "It was removed there, or signed out here. On the Space's computer, open Settings › Connect a phone, show a new code, copy its link and paste it here.",
+  unpairedBody: "It was removed there, or signed out here. On the Space's computer, open Settings › Connect a device, show a new code, copy its link and paste it here.",
   unpairedState: "Not connected",
   unpairedFirst: "This computer is no longer connected to {space}. Connect it again in the main window.",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
-  "pair.other": "这不是用来连接设备的链接。请在空间所在的电脑上，从“设置 › 连接手机”里复制。",
+  "pair.other": "这不是用来连接设备的链接。请在空间所在的电脑上，从“设置 › 连接设备”里复制。",
   "pair.insecure": "这个链接不安全，没有打开。它必须以 https:// 开头。",
   "pair.incomplete": "这个链接不完整，请重新复制。",
-  "pair.needed": "这个空间只能用链接连接，不能只用地址。请在它的电脑上打开“设置 › 连接手机”，复制链接再粘贴到这里。",
-  pairLink: "“设置 › 连接手机”里的链接",
+  "pair.needed": "这个空间只能用链接连接，不能只用地址。请在它的电脑上打开“设置 › 连接设备”，复制链接再粘贴到这里。",
+  pairLink: "“设置 › 连接设备”里的链接",
   pairLinkPlaceholder: "https://…/pair#…",
   pairConnecting: "正在连接…",
   pairRetrying: "没有收到任何内容，正在换一个新连接重试。",
@@ -54,7 +54,7 @@ export const zh: Record<keyof typeof en, string> = {
   pairNotKeptBody: "请在空间所在的电脑上重新显示二维码，再粘贴它的链接。",
   pairAnother: "粘贴别的链接",
   unpairedTitle: "这台电脑已不再连接“{name}”",
-  unpairedBody: "它在那边被移除了，或在这里退出了登录。请在空间所在的电脑上打开“设置 › 连接手机”，显示新的二维码，复制链接再粘贴到这里。",
+  unpairedBody: "它在那边被移除了，或在这里退出了登录。请在空间所在的电脑上打开“设置 › 连接设备”，显示新的二维码，复制链接再粘贴到这里。",
   unpairedState: "未连接",
   unpairedFirst: "这台电脑已不再连接 {space}，请在主窗口中重新连接。",
 };
