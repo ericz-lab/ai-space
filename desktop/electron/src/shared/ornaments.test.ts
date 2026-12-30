@@ -181,7 +181,7 @@ afterAll(() => fake.stop());
 
 async function catalogue() {
   const [apps, agents] = await Promise.all([fetch(`${fake.url}/api/apps`).then((r) => r.json()), fetch(`${fake.url}/api/agents`).then((r) => r.json())]);
-  return decodeCatalogue({ apps, agents, widgets: { widgets: [] } });
+  return decodeCatalogue({ apps, agents });
 }
 
 describe("the dial of the fake Space", () => {
