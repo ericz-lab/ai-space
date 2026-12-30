@@ -261,11 +261,11 @@ object ChatMarkdown {
         return out
     }
 
-    /** How many characters of [line] make [indent] columns of its leading space. */
+    /** How many characters of [line] make [indent] columns of its leading space, or all there is of it. */
     private fun dropFor(line: String, indent: Int): Int {
         var cols = 0
         var n = 0
-        while (n < line.length && cols < indent) {
+        while (n < line.length && cols < indent && (line[n] == ' ' || line[n] == '\t')) {
             cols += if (line[n] == '\t') 4 else 1
             n += 1
         }
@@ -293,9 +293,10 @@ object ChatMarkdown {
             val body = ArrayList<String>()
             body.add(text)
             // What belongs to this item: deeper lines, and blank lines followed by a deeper one.
-            val inner = indent + 2
+            var openFence: Char? = fence.matchEntire(text.trim())?.let { it.groupValues[1][0] }
+            // The code of a block that opens on the item's own line stands under the fence, past the marker.
+            val inner = if (openFence != null) indentOf(lines[i]) + lines[i].trimStart().length - text.length else indent + 2
             var j = i + 1
-            var openFence: Char? = null
             var deepSeen = false
             while (j < lines.size) {
                 val l = lines[j]

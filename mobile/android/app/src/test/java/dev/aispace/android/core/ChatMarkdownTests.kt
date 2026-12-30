@@ -185,4 +185,13 @@ class ChatMarkdownTests {
         assertTrue(listOf("/a.jpeg", "/a.gif", "/a.WebP", "/a.jpg").all { ReplyImages.isPicturePath(it) })
         assertFalse(ReplyImages.isPicturePath("/a.png.txt"))
     }
+
+    @Test fun aCodeBlockThatOpensOnAnItemsLineLosesTheListsIndent() {
+        val ol = parse("1. ```sh\n   if x\n     y\n   ```\n2. b").single() as MdBlock.ListBlock
+        assertEquals(MdBlock.Code("if x\n  y", "sh"), ol.items[0].blocks.single())
+        assertEquals("b", ol.items[1].text)
+        // A line further out than the list keeps all its characters.
+        val loose = parse("- a\n  ```\nx = 1\n  ```\n- b").single() as MdBlock.ListBlock
+        assertEquals(MdBlock.Code("x = 1"), loose.items[0].blocks.single())
+    }
 }
