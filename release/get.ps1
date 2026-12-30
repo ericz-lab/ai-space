@@ -146,7 +146,7 @@ function Install-AISpace {
 
   Write-Host ''
   Write-Host "ai-space is running. Open the panel: $url"
-  if (-not ((Find-Cli 'claude') -or (Find-Cli 'codex'))) {
+  if (-not ((Find-Cli 'claude') -or (Find-Cli 'codex') -or (Find-Cli 'dsh') -or (Find-Cli 'agy'))) {
     Write-Host ''
     Write-Host 'No agent CLI found yet. ai-space works through one you sign in to on this machine, for example:'
     Write-Host '  Claude Code:  irm https://claude.ai/install.ps1 | iex   then run: claude'
