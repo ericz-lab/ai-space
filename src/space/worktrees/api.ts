@@ -14,7 +14,7 @@ import { error, json, type Handler } from "../http.ts";
  *   POST   /api/worktrees                            owner/token { repo, name?, base?, topic? (owner only) } → 201 { ok, worktree, fetched, warning? }
  *   GET    /api/worktrees/sweep                      owner → { ok, worktrees } (each with `sweep`: why it can go)
  *   GET    /api/worktrees/:id                        owner/token → { ok, worktree }
- *   DELETE /api/worktrees/:id?force=1                owner/token → { ok, worktree }; 409 `dirty`, `unheld-commits`, `in-progress` without force
+ *   DELETE /api/worktrees/:id?force=1                owner/token → { ok, worktree }; 409 `working`, `dirty`, `unheld-commits`, `in-progress` without force
  *
  * Under the gate's `self` policy, like the delegation routes: a run token is not a credential the
  * gate knows, and an app's token is refused here.
@@ -31,6 +31,11 @@ export type WorktreeApiOptions = {
   owner: (req: Request) => Promise<Response | undefined>;
 };
 
+/** Making or removing a worktree may take minutes (git.ts `CHECKOUT_TIMEOUT_MS`), longer than the server lets a silent connection stay open. */
+function mayTakeLong(req: Request, server: unknown): void {
+  if (server && typeof server === "object" && "timeout" in server && typeof server.timeout === "function") server.timeout(req, 0);
+}
+
 export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, Partial<Record<"GET" | "POST" | "DELETE", Handler>>> {
   /** The caller: a run's binding, the owner (null), or a refusal. */
   const who = async (req: Request, ownerOnly = false): Promise<WorktreeCaller | null | Response> => {
@@ -41,12 +46,12 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
     return (await opts.owner(req)) ?? null;
   };
   const route =
-    (h: (req: Request & { params: Record<string, string> }, caller: WorktreeCaller | null) => Response | Promise<Response>, ownerOnly = false): Handler =>
-    async (req) => {
+    (h: (req: Request & { params: Record<string, string> }, caller: WorktreeCaller | null, server?: unknown) => Response | Promise<Response>, ownerOnly = false): Handler =>
+    async (req, server) => {
       const caller = await who(req, ownerOnly);
       if (caller instanceof Response) return caller;
       try {
-        return await h(req, caller);
+        return await h(req, caller, server);
       } catch (e) {
         if (e instanceof WorktreeError) return json({ ok: false, error: e.message, ...(e.reason ? { reason: e.reason } : {}) }, e.status);
         return error(500, (e as Error).message ?? String(e));
@@ -87,7 +92,8 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
         }
         return json({ ok: true, worktrees: await Promise.all(rows.map((w) => opts.service.view(w))) });
       }),
-      POST: route(async (req, caller) => {
+      POST: route(async (req, caller, server) => {
+        mayTakeLong(req, server);
         const body = await bodyFields(req);
         if (!body) return error(400, "the body must be JSON { repo, name?, base? }");
         const str = (k: string) => {
@@ -116,10 +122,11 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
     },
     "/api/worktrees/:id": {
       GET: route(async (req, caller) => json({ ok: true, worktree: await opts.service.view(reach(caller, idOf(req))) })),
-      DELETE: route(async (req, caller) => {
+      DELETE: route(async (req, caller, server) => {
+        mayTakeLong(req, server);
         const w = reach(caller, idOf(req));
         const force = new URL(req.url).searchParams.get("force") === "1";
-        return json({ ok: true, worktree: await opts.service.view(await opts.service.remove(w.id, { force })) });
+        return json({ ok: true, worktree: await opts.service.view(await opts.service.remove(w.id, { force, by: caller })) });
       }),
     },
   };

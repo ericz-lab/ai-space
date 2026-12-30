@@ -24,6 +24,8 @@ export type SpawnOptions = {
   onStdin?: (write: (text: string) => void) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** At the time limit the tree is asked to end (SIGTERM: git takes its lock files away) and killed this much later; without it, it is killed at once. */
+  termMs?: number;
   /** Each line of stdout as it arrives (stdout is still collected whole). */
   onLine?: (line: string) => void;
   /** Each piece of stdout and stderr as it arrives. */
@@ -116,24 +118,37 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
 
   let timedOut = false;
   let aborted = false;
-  const kill = () => {
-    if (process.platform === "win32") return killWindowsTree(proc.pid);
-    // The tree is listed before anything dies: a killed parent's children move to init.
-    for (const pid of setsid ? [-proc.pid] : [proc.pid, ...descendants(proc.pid)]) {
+  // The tree is listed before anything dies: a killed parent's children move to init.
+  const tree = () => (setsid ? [-proc.pid] : [proc.pid, ...descendants(proc.pid)]);
+  const send = (pids: number[], signal: "SIGTERM" | "SIGKILL") => {
+    for (const pid of pids) {
       try {
-        process.kill(pid, "SIGKILL");
+        process.kill(pid, signal);
       } catch {
         /* already gone */
       }
     }
   };
-  const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => ((timedOut = true), kill()), opts.timeoutMs);
+  const kill = () => (process.platform === "win32" ? killWindowsTree(proc.pid) : send(tree(), "SIGKILL"));
+  /** What was asked to end and is killed when it did not: by the timer, or once the process itself has ended. */
+  let asked: number[] = [];
+  let killer: ReturnType<typeof setTimeout> | undefined;
+  const expire = () => {
+    timedOut = true;
+    if (opts.termMs === undefined || process.platform === "win32") return kill();
+    asked = tree();
+    send(asked, "SIGTERM");
+    killer = setTimeout(() => send(asked, "SIGKILL"), opts.termMs);
+  };
+  const timer = opts.timeoutMs === undefined ? undefined : setTimeout(expire, opts.timeoutMs);
   const onAbort = () => ((aborted = true), kill());
   if (opts.signal?.aborted) onAbort();
   else opts.signal?.addEventListener("abort", onAbort, { once: true });
 
   const code = await proc.exited;
   clearTimeout(timer);
+  clearTimeout(killer);
+  send(asked, "SIGKILL");
   opts.signal?.removeEventListener("abort", onAbort);
 
   const killed = timedOut || aborted;
