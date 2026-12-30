@@ -404,6 +404,8 @@ SPACE_DESKTOP_ENABLED=1            # off by default
 # SPACE_DESKTOP_VIRTUAL=0          # 1 = Linux with nobody logged in: share a headless GNOME Shell's virtual screen, started on
 #                                  #     demand as this user, instead of the machine's own; SPACE_DESKTOP_UNLOCK is ignored (#a-virtual-desktop)
 # SPACE_DESKTOP_VIRTUAL_SIZE=1920x1080   # that virtual screen's size, from 640x480 to 7680x4320
+# SPACE_DESKTOP_X11_WIDTH=         # Linux on X11: the screen's own size in pixels, to put right what the X server says;
+# SPACE_DESKTOP_X11_HEIGHT=        #     unset = the server's, and 1920x1080 when it does not answer
 ```
 
 A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`; with `SPACE_DESKTOP_VIRTUAL` also `/usr/bin/gnome-shell` and `systemd-run`, and not the portal) and reports what is missing in the status; with no H.264 encoder it offers pictures only. On macOS it builds and signs the helper's bundle (the Swift compiler, `codesign`), then reads the Screen Recording and Accessibility answers and whose grants count.

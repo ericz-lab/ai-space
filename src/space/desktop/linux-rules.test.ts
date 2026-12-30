@@ -89,4 +89,13 @@ out.append(r.caps_led(d))
 `);
     expect(got).toEqual([null, false, true]);
   });
+
+  test("an X11 screen's size: the server's, unless the operator wrote another", () => {
+    const got = py(`
+W, H = "SPACE_DESKTOP_X11_WIDTH", "SPACE_DESKTOP_X11_HEIGHT"
+for asked, env in (((2560, 1600), {}), ((2560, 1600), {W: "1280", H: "800"}), ((2560, 1600), {W: "", H: "wide"}), (None, {}), (None, {W: "1280", H: "800"})):
+    out.append(r.x11_size(asked, env))
+`);
+    expect(got).toEqual([[2560, 1600], [1280, 800], [2560, 1600], [1920, 1080], [1280, 800]]);
+  });
 });

@@ -108,4 +108,20 @@ print(keys, i.portal.on)
     const r = Bun.spawnSync([PYTHON, "-c", script], { stdout: "pipe", stderr: "pipe" });
     expect(r.stdout.toString().trim().split("\n")).toEqual(["[[58, True], [58, False]]", "[[58, True], [58, False]]", "[[58, True], [58, False]] True"]);
   });
+
+  test("a source's size is read before it runs; one that leaves it open has none", () => {
+    const script = `
+import sys
+sys.path.insert(0, ${JSON.stringify(join(import.meta.dir))})
+import linux_helper as h
+from gi.repository import Gst
+Gst.init(None)
+open_ = Gst.ElementFactory.make("videotestsrc")
+fixed = Gst.ElementFactory.make("multifilesrc")
+fixed.set_property("caps", Gst.Caps.from_string("video/x-raw,format=BGRx,width=2560,height=1600,framerate=30/1"))
+print(h.source_size(open_), h.source_size(fixed), h.source_size(Gst.ElementFactory.make("fakesrc")))
+`;
+    const r = Bun.spawnSync([PYTHON, "-c", script], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stdout.toString().trim()).toBe("None (2560, 1600) None");
+  });
 });

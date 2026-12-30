@@ -60,7 +60,7 @@ from gi.repository import Gio, GLib, Gst  # noqa: E402
 # unless told not to (PYTHONSAFEPATH), so say it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_ax  # noqa: E402
-from linux_rules import CapsLock, Pace, caps_led  # noqa: E402
+from linux_rules import CapsLock, Pace, caps_led, x11_size  # noqa: E402
 
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -545,6 +545,25 @@ def set_bitrate(pipe, encoder, kbps):
     enc.set_property("bitrate", kbps * 1000 if encoder == "openh264enc" else kbps)
 
 
+def caps_size(caps):
+    """The one size caps name, None when they leave it open."""
+    if not caps.get_size() or caps.is_any():
+        return None
+    s = caps.get_structure(0)
+    okw, w = s.get_int("width")
+    okh, h = s.get_int("height")
+    return (w, h) if okw and okh and w > 0 and h > 0 else None
+
+
+def source_size(element):
+    """What a capture element says of its size before it runs: `ximagesrc` asks the X server, and leaves it open when there is none."""
+    element.set_state(Gst.State.READY)
+    try:
+        return caps_size(element.get_static_pad("src").query_caps(None))
+    finally:
+        element.set_state(Gst.State.NULL)
+
+
 SNAP_QUALITY = 90
 SNAP_TIMEOUT_S = 3
 
@@ -570,12 +589,7 @@ class Snapper:
     def size(self):
         """The captured screen's own size in pixels, from the newest frame's caps; None before one."""
         latest = self.latest
-        if not latest or latest[1] is None:
-            return None
-        s = latest[1].get_structure(0)
-        okw, w = s.get_int("width")
-        okh, h = s.get_int("height")
-        return (w, h) if okw and okh and w > 0 and h > 0 else None
+        return caps_size(latest[1]) if latest and latest[1] is not None else None
 
     def request(self, m):
         rid = m.get("id")
@@ -682,7 +696,7 @@ def main():
         root = Gst.ElementFactory.make("ximagesrc")
         if root is None:
             fail("ximagesrc is missing (gstreamer1.0-plugins-good)")
-        size = (int(os.environ.get("SPACE_DESKTOP_X11_WIDTH", "1920")), int(os.environ.get("SPACE_DESKTOP_X11_HEIGHT", "1080")))
+        size = x11_size(source_size(root), os.environ)
         source = "ximagesrc use-damage=false show-pointer=true"
 
     encoder = a.encoder if a.encoder and Gst.ElementFactory.find(a.encoder) else ""

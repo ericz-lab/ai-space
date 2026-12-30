@@ -85,3 +85,15 @@ def caps_led(root="/sys/class/leds"):
         except (OSError, ValueError):
             pass
     return any(seen) if seen else None
+
+
+def x11_size(asked, env):
+    """The X11 screen's size: what the operator wrote, else what the X server says (`asked`), else 1920x1080."""
+    out = []
+    for name, said in zip(("SPACE_DESKTOP_X11_WIDTH", "SPACE_DESKTOP_X11_HEIGHT"), asked or (1920, 1080)):
+        try:
+            wrote = int(env.get(name) or 0)
+        except ValueError:
+            wrote = 0
+        out.append(wrote if wrote > 0 else said)
+    return tuple(out)
