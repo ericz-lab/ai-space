@@ -2,6 +2,7 @@ package dev.aispace.android.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,7 +30,7 @@ class RemoteDesktopTouchTests {
 
     private fun touch(mode: DeskPointer = DeskPointer.touch): Pair<DeskTouch, Recorder> {
         val r = Recorder()
-        return DeskTouch(view(), 10f, r).also { it.mode = mode } to r
+        return DeskTouch(view(), 10f, 24f, r).also { it.mode = mode } to r
     }
 
     @Test fun viewMapsTheStageToThePicture() {
@@ -56,7 +57,7 @@ class RemoteDesktopTouchTests {
     @Test fun touchTapClicksWhereTheFingerIs() {
         val (t, r) = touch()
         t.down(1, 250f, 500f, 0)
-        assertTrue(t.waitingForLongPress)
+        assertEquals(500L, t.untilLongPress(0))
         t.up(1, 80)
         assertEquals(listOf("p 0.25 0.50 0", "p 0.25 0.50 1", "p 0.25 0.50 0"), r.sent)
     }
@@ -69,6 +70,62 @@ class RemoteDesktopTouchTests {
         t.longPress(600)
         t.up(1, 700)
         assertEquals(listOf("p 0.50 0.50 0", "p 0.50 0.50 2", "p 0.50 0.50 0"), r.sent)
+    }
+
+    @Test fun aTremblingFingerDoesNotPutTheLongPressOff() {
+        val (t, r) = touch()
+        t.down(1, 500f, 500f, 1000)
+        t.move(1, 503f, 500f)
+        assertEquals(100L, t.untilLongPress(1400))
+        t.move(1, 499f, 502f)
+        assertEquals(0L, t.untilLongPress(1520))
+        t.longPress(1520)
+        assertEquals(3, r.sent.size)
+        assertNull(t.untilLongPress(1520))
+        // View only: there is no long press to wait for.
+        val (v, _) = touch()
+        v.input = false
+        v.down(1, 500f, 500f, 0)
+        assertNull(v.untilLongPress(600))
+    }
+
+    @Test fun aSecondTapNearTheFirstLandsOnItsSpot() {
+        val (t, r) = touch()
+        fun tap(x: Float, at: Long): String {
+            r.sent.clear()
+            t.down(1, x, 500f, at - 60)
+            t.up(1, at)
+            return r.sent.last()
+        }
+        assertEquals("p 0.25 0.50 0", tap(250f, 1000))
+        assertEquals("p 0.25 0.50 0", tap(270f, 1400))
+        // Too late, then too far: each where it is.
+        assertEquals("p 0.27 0.50 0", tap(270f, 2000))
+        assertEquals("p 0.30 0.50 0", tap(300f, 2300))
+    }
+
+    @Test fun touchTwoFingersScrollUntilThePictureIsZoomed() {
+        val (t, r) = touch()
+        fun drag() {
+            t.down(1, 400f, 600f, 0)
+            t.down(2, 600f, 600f, 0)
+            for (y in listOf(580f, 560f, 540f)) {
+                t.move(1, 400f, y)
+                t.move(2, 600f, y)
+            }
+            t.up(1, 400)
+            t.up(2, 400)
+        }
+        drag()
+        assertTrue(r.sent.isNotEmpty() && r.sent.all { it.startsWith("w") })
+        assertEquals(120, r.sent.sumOf { it.split(" ")[2].toInt() })
+        // Zoomed, there is somewhere to pan: the machine hears nothing.
+        r.sent.clear()
+        t.view.zoomBy(4f, 500f, 500f)
+        val top = t.view.top
+        drag()
+        assertTrue(r.sent.isEmpty())
+        assertEquals(top - 60f, t.view.top, 0.5f)
     }
 
     @Test fun touchDragHoldsTheLeftButton() {
@@ -170,6 +227,6 @@ class RemoteDesktopTouchTests {
         t.move(1, 300f, 500f)
         t.mode = DeskPointer.trackpad
         assertEquals("p 0.30 0.50 0", r.sent.last())
-        assertFalse(t.waitingForLongPress)
+        assertNull(t.untilLongPress(0))
     }
 }
