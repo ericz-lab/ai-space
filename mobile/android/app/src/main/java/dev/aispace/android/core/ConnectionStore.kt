@@ -35,9 +35,9 @@ class ConnectionStore(private val file: File) {
 
     fun connection(id: UUID): Connection? = state.value.firstOrNull { it.id == id }
 
-    fun add(name: String, url: URI, makeDefault: Boolean = false): Connection = synchronized(lock) {
+    fun add(name: String, url: URI, makeDefault: Boolean = false, id: UUID = UUID.randomUUID(), isPaired: Boolean = false): Connection = synchronized(lock) {
         val list = state.value
-        val c = Connection(name = displayName(name, url), url = url, isDefault = makeDefault || list.isEmpty())
+        val c = Connection(id, displayName(name, url), url, isDefault = makeDefault || list.isEmpty(), isPaired = isPaired)
         val base = if (c.isDefault) list.map { it.copy(isDefault = false) } else list
         commit(base + c)
         c
@@ -48,6 +48,15 @@ class ConnectionStore(private val file: File) {
             val list = state.value
             if (list.none { it.id == id }) return
             commit(list.map { if (it.id == id) it.copy(name = displayName(name, url), url = url) else it })
+        }
+    }
+
+    /** The Space let this device in: what was saved as an address is one it is paired with now. */
+    fun setPaired(id: UUID) {
+        synchronized(lock) {
+            val list = state.value
+            if (list.none { it.id == id && !it.isPaired }) return
+            commit(list.map { if (it.id == id) it.copy(isPaired = true) else it })
         }
     }
 
@@ -93,7 +102,8 @@ class ConnectionStore(private val file: File) {
                     .put("id", c.id.toString().uppercase())
                     .put("name", c.name)
                     .put("url", c.url.toString())
-                    .put("isDefault", c.isDefault),
+                    .put("isDefault", c.isDefault)
+                    .put("isPaired", c.isPaired),
             )
         }
         try {
@@ -123,7 +133,8 @@ class ConnectionStore(private val file: File) {
                 val name = o.str("name") ?: return null
                 val url = Urls.parse(o.str("url")) ?: return null
                 val isDefault = o.bool("isDefault") ?: return null
-                out.add(Connection(id, name, url, isDefault))
+                // A file from before devices could be paired does not say.
+                out.add(Connection(id, name, url, isDefault, o.bool("isPaired") ?: false))
             }
             return out
         }

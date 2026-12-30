@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 /**
  * What tests need from the host and Windows gives differently. Tests only: nothing a running
@@ -122,5 +122,22 @@ export async function rejection(promise: Promise<unknown>): Promise<Error | unde
     return undefined;
   } catch (e) {
     return e as Error;
+  }
+}
+
+/**
+ * On Windows, who the access list of `path` lets in besides SYSTEM and the administrators, as the SIDs (or their two
+ * letters) in its SDDL, and that text for a failing test's message. `/L`: of a socket file itself, which cannot be opened.
+ */
+export async function whoMayOpen(path: string): Promise<{ others: string[]; listed: string }> {
+  const dir = mkdtempSync(join(tmpdir(), "space-acl-")), saved = join(dir, "acl");
+  try {
+    const r = spawnSyncSteady([win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe"), path, "/save", saved, "/L"]);
+    if (r.exitCode !== 0) throw new Error(`icacls ${path} answered ${r.exitCode}: ${r.stdout}${r.stderr}`);
+    const listed = await Bun.file(saved).arrayBuffer().then((b) => Buffer.from(b).toString("utf16le"));
+    const allowed = [...listed.matchAll(/\(A;[^;)]*;[^;)]*;[^;)]*;[^;)]*;([^;)]+)\)/g)].map((m) => m[1]!);
+    return { others: [...new Set(allowed)].filter((sid) => sid !== "SY" && sid !== "BA"), listed: `${path}: ${listed}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }

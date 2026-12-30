@@ -34,7 +34,7 @@ export const deepLinksFeature: Feature = {
         else ctx.windows.show();
         return;
       }
-      ctx.nav.perform(openEntry(entry, { space: sp.conn.url, lang: ctx.i18n.lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
+      ctx.nav.perform(openEntry(entry, { space: sp.conn.url, lang: ctx.i18n.lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}), paired: !!sp.conn.paired }), sp.conn.id);
     };
     ctx.links.onLink((link) => {
       const l = parseDeepLink(link);

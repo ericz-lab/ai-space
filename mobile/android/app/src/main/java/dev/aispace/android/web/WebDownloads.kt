@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -47,10 +48,12 @@ internal object WebDownloads {
         return File(dir, clean)
     }
 
-    suspend fun saveHttp(url: String, disposition: String?, mimeType: String?, userAgent: String, profile: SpaceProfile): File =
+    suspend fun saveHttp(url: String, disposition: String?, mimeType: String?, userAgent: String, profile: SpaceProfile, isRemote: Boolean = false): File =
         withContext(Dispatchers.IO) {
             // Each hop of a redirect carries the cookies the profile has for it, as the web view's own would.
-            val withCookies = client.newBuilder().addNetworkInterceptor { chain ->
+            // A paired Space's old connections may be dead, and nothing tells: its file comes over a new one.
+            val ways = client.newBuilder().apply { if (isRemote) connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)) }
+            val withCookies = ways.addNetworkInterceptor { chain ->
                 val request = chain.request()
                 val cookie = profile.cookieHeaderNow(request.url.toString())
                 chain.proceed(

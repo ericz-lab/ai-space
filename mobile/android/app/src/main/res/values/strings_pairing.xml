@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Connecting to a computer by its code (docs/remote.md). Chinese in values-zh. -->
+<resources>
+    <string name="pair_title">Connect to a computer</string>
+    <string name="pair_my_computer">My computer</string>
+    <string name="pair_scan">Scan the code</string>
+    <string name="pair_intro">On the computer, it is in Settings › Connect a device. It works from any network.</string>
+    <string name="pair_or_address">Or enter the address you open your panel at.</string>
+    <string name="pair_open_settings">On your computer, open Settings › Connect a device and show the code.</string>
+    <string name="pair_paste">Paste the link</string>
+    <string name="pair_paste_hint">Or copy the link next to the code and paste it here.</string>
+    <string name="pair_camera_view">Camera view for the code</string>
+    <string name="pair_camera_denied">The app may not use the camera. Allow it in the system settings, or paste the link.</string>
+    <string name="pair_open_system_settings">Open system settings</string>
+    <string name="pair_camera_none">This device has no camera. Paste the link instead.</string>
+    <string name="pair_camera_busy">The camera cannot be used now. Another app may have it. Paste the link instead.</string>
+    <string name="pair_refusal_other">This is not a code that connects a device. It is on the computer, in Settings › Connect a device.</string>
+    <string name="pair_refusal_insecure">This link is not secure, so it was not opened. It must start with https://.</string>
+    <string name="pair_refusal_incomplete">Part of this link is missing. Copy it again, or scan the code.</string>
+    <string name="pair_connecting_again">Connecting again…</string>
+    <string name="pair_offline">This device is offline. It goes on once there is a network.</string>
+    <string name="pair_dropped">This device\'s network dropped for a moment. No need to scan again.</string>
+    <string name="pair_allow">Allow this device on your computer</string>
+    <string name="pair_allow_hint">Click Allow there if it shows the same number.</string>
+    <string name="pair_done">Connected</string>
+    <string name="pair_refused">Your computer refused this device</string>
+    <string name="pair_refused_hint">If that was a mistake, show a new code there and scan it.</string>
+    <string name="pair_expired">This code is no longer valid</string>
+    <string name="pair_expired_hint">A code works once, for five minutes. Show a new one on your computer and scan it.</string>
+    <string name="pair_not_kept">This device was allowed, but could not keep its access</string>
+    <string name="pair_not_kept_hint">Show a new code on your computer and scan it.</string>
+    <string name="pair_unreachable">Can\'t reach your computer</string>
+    <string name="pair_unreachable_hint">Check that it is on and online, and that this device has a network. The code can still be used.</string>
+    <string name="pair_unreachable_again">Check that it is on and online. This is tried again by itself.</string>
+    <string name="pair_try_again">Try Again</string>
+    <string name="pair_scan_another">Scan another code</string>
+    <string name="pair_untrusted">This connection is not safe</string>
+    <string name="pair_untrusted_hint">What answered could not prove that it is your computer, so nothing was sent. The network you are on may be interfering; try another one.</string>
+    <string name="pair_not_a_space">This is not a Space that connects devices</string>
+    <string name="pair_scan_new">Scan a new code</string>
+    <string name="pair_scan_again_to_use">Scan again to use %1$s</string>
+    <string name="pair_not_connected_yet">This device is not connected yet</string>
+    <string name="pair_was_removed">This device was removed on the computer, or signed out here.</string>
+    <string name="pair_new_code_hint">On the computer, open Settings › Connect a device, show a new code and scan it.</string>
+    <string name="pair_no_answer">Nothing came back over this network, so it is tried over a new connection.</string>
+    <string name="pair_remove_paired_detail">Its address and this device\'s access are forgotten here. The computer keeps this device in its list until you remove it there.</string>
+    <string name="pair_sign_out_detail">This takes this device\'s access and its saved pages away. To use the Space again, scan a new code on the computer.</string>
+</resources>

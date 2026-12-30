@@ -28,6 +28,17 @@ struct SpaceCheckTests {
         #expect(SpaceCheck.classify(status: 200, contentType: "text/html", body: "<html>") == .incompatible("not an ai-space response"))
     }
 
+    @Test func aDeviceTheComputerDoesNotKnowNeedsACodeAndNoSignIn() {
+        let said = #"{"ok":false,"auth":"unpaired","error":"connect this device first"}"#
+        #expect(SpaceCheck.classify(status: 401, contentType: "application/json", body: said) == .unpaired)
+        #expect(SpaceCheck.classify(status: 401, contentType: "application/json", body: #"{"ok":false,"auth":"expired"}"#) == .authenticationRequired)
+        #expect(SpaceCheck.isUnpaired(401, Data(said.utf8)) && !SpaceCheck.isUnpaired(200, Data(said.utf8)))
+        let space = URL(string: "https://abc.relay.example.com:8443/")!
+        #expect(SpaceCheck.isPairingPage(URL(string: "https://abc.relay.example.com:8443/pair")!, of: space))
+        #expect(!SpaceCheck.isPairingPage(URL(string: "https://abc.relay.example.com:8443/pairs")!, of: space))
+        #expect(!SpaceCheck.isPairingPage(URL(string: "https://other.relay.example.com:8443/pair")!, of: space))
+    }
+
     @Test func theSpacesOwnRefusalIsNoSignOut() throws {
         let refused = #"{"ok":false,"error":"only the owner may see this"}"#
         #expect(SpaceCheck.classify(status: 403, contentType: "application/json", body: refused) == .ready)

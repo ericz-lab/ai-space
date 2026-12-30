@@ -28,6 +28,8 @@ export type DashboardServiceOptions = {
   componentExists: (id: string) => boolean;
   /** Whether this Space has been used: it has, or had, an app besides `arriving`, a conversation or an order. */
   used: (arriving?: string) => boolean;
+  /** Told once, when the first dashboards are made in a Space nobody has used. */
+  onNew?: () => void;
   now?: () => number;
   newId?: () => string;
 };
@@ -246,7 +248,9 @@ export class DashboardService {
     store.atomic(() => {
       for (const d of seed.dashboards) store.put({ ...d, title: d.title.slice(0, 60), agent: null, createdAt: at, updatedAt: at });
       store.setRail(seed.rail);
-      if (fresh) store.setFilling(HOME_DASHBOARD, "waiting");
+      if (!fresh) return;
+      store.setFilling(HOME_DASHBOARD, "waiting");
+      this.opts.onNew?.();
     });
   }
 }

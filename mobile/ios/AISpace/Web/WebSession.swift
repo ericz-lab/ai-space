@@ -16,6 +16,8 @@ final class WebSession: NSObject, ObservableObject {
     let verifiesSpace: Bool
     /// The Space's web shell, the app's main screen (Views/ShellView.swift).
     let isShell: Bool
+    /// The Space is reached over a phone's own network, which can swallow answers: a load has short tries (PageTries).
+    let isRemote: Bool
     let webView: WKWebView
     /// The Space's hostnames as of now; read on every navigation, so a refreshed catalogue applies at once.
     var hosts: () -> SpaceHosts
@@ -24,6 +26,15 @@ final class WebSession: NSObject, ObservableObject {
     var onStateChange: ((SpaceState) -> Void)?
     /// Takes a navigation that belongs somewhere else in the app (ShellLinks); false leaves it to this view.
     var redirect: (NavigationRequest) -> Bool = { _ in false }
+    /// Whether the phone has a network at all; without one there is nothing to try again right away.
+    var network: () -> Bool = { true }
+    /// Asks the Space over a connection of the app's own, made for it: whether the way there is open at all.
+    var probe: (() async -> Bool)?
+    private var freeing: Task<Void, Never>?
+    /// What WebKit still holds of connections from before; there from the second time on that a page is had.
+    private var old: OldConnections?
+    private let refusals = Refusals()
+    private var asking: Task<Void, Never>?
     /// The place in the shell this view was last at, where a view that lost its page starts again.
     private var lastPlace: URL?
     /// A place in the shell asked for while its page was not there to go to it.
@@ -39,6 +50,16 @@ final class WebSession: NSObject, ObservableObject {
     @Published private(set) var isSlow = false
     static let slowAfter: TimeInterval = 8
     private var slowTimer: Task<Void, Never>?
+    /// The tries of a load on its way, over a network that can swallow answers.
+    private var tries: PageTries?
+    private var trying: Task<Void, Never>?
+    private var nextTry: Task<Void, Never>?
+    /// The Spaces a page was had from since the app started.
+    private static var asked: Set<URL> = []
+    /// The first try brought nothing; the view says what is happening.
+    @Published private(set) var isRetrying = false
+    /// The shell as it was last seen, on show while its page is had anew. Only in memory.
+    @Published private(set) var lastLook: UIImage?
     private var retries = Backoff.page
     private var retry: Task<Void, Never>?
     /// Counts the checks, so the answer to one of an earlier page is dropped.
@@ -103,11 +124,12 @@ final class WebSession: NSObject, ObservableObject {
     private var watchers: Set<AnyCancellable> = []
     private var started = false
 
-    init(space: URL, home: URL? = nil, isShell: Bool = false, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
+    init(space: URL, home: URL? = nil, isShell: Bool = false, isRemote: Bool = false, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
         self.space = space
         self.home = isShell ? ShellAddress.url(space) : home ?? space
         self.hosts = hosts
         self.isShell = isShell
+        self.isRemote = isRemote
         let isPanel = home == nil && !isShell
         verifiesSpace = isShell || isPanel
         let config = WKWebViewConfiguration()
@@ -125,6 +147,10 @@ final class WebSession: NSObject, ObservableObject {
             """
             config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
+        if isRemote {
+            config.userContentController.addUserScript(WKUserScript(source: WeakNetwork.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            config.userContentController.add(refusals, name: WeakNetwork.refused)
+        }
         if isPanel {
             // The panel page has its own ways between its screens (src/web/ScreenNav.tsx). The app
             // has its own screens and tab bar, so they are left out. A newer Space leaves them out
@@ -135,6 +161,7 @@ final class WebSession: NSObject, ObservableObject {
         }
         webView = isShell ? ShellWebView(frame: .zero, configuration: config) : WKWebView(frame: .zero, configuration: config)
         super.init()
+        refusals.told = { [weak self] in self?.wasRefused() }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         // Observe vertical drags in the page, including nested scrolling regions, without
@@ -181,8 +208,14 @@ final class WebSession: NSObject, ObservableObject {
             if self.showsShell { self.lastPlace = v }
         }.store(in: &watchers)
         webView.publisher(for: \.title).sink { [weak self] v in self?.pageTitle = v ?? "" }.store(in: &watchers)
-        webView.publisher(for: \.estimatedProgress).sink { [weak self] v in self?.progress = v }.store(in: &watchers)
+        webView.publisher(for: \.estimatedProgress).sink { [weak self] v in
+            self?.progress = v
+            // It moves with each piece that comes.
+            self?.tries?.hear(at: Self.now)
+        }.store(in: &watchers)
     }
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// Loads the page the first time it is shown.
     func start() {
@@ -195,6 +228,7 @@ final class WebSession: NSObject, ObservableObject {
     func load(quietly: Bool = false) {
         started = true
         retry?.cancel()
+        answered()
         if !quietly {
             state = .connecting
             hasContent = false
@@ -205,9 +239,72 @@ final class WebSession: NSObject, ObservableObject {
                 if !Task.isCancelled { self?.isSlow = true }
             }
         }
+        guard isRemote else { return request() }
+        watchTries()
+        // A page of the Space before this one has left connections, dead or not.
+        if isShell, !Self.asked.insert(space).inserted { requestAnew(after: 0) } else { request() }
+    }
+
+    /// Asks for the page once the dead connections are out of its way.
+    private func requestAnew(after wait: TimeInterval) {
+        nextTry?.cancel()
+        nextTry = Task { [weak self] in
+            async let cleared: Void? = self?.clearOld()
+            try? await Task.sleep(for: .seconds(wait))
+            _ = await cleared
+            guard !Task.isCancelled, let self, self.tries != nil else { return }
+            self.tries?.hear(at: Self.now)
+            self.request()
+        }
+    }
+
+    private func request() {
         // Asked for an address it is already at, WebKit would only move in the page it has.
         if showsShell { webView.reload(); return }
         webView.load(URLRequest(url: pendingPlace.map { ShellAddress.url(space, $0) } ?? lastPlace ?? home))
+    }
+
+    /// Follows a load over a network that can swallow answers: a try without a byte for some seconds is given
+    /// up with its connection, and the next one goes out on another.
+    private func watchTries() {
+        tries = PageTries(now: Self.now)
+        isRetrying = false
+        trying?.cancel()
+        trying = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, var tries = self.tries else { return }
+                let verdict = tries.look(at: Self.now)
+                self.tries = tries
+                switch verdict {
+                case .wait: continue
+                case .again(let wait): self.tryAgain(after: wait)
+                case .giveUp:
+                    self.landed()
+                    self.webView.stopLoading()
+                    return self.lost(.unreachable(URLError(.timedOut).localizedDescription))
+                }
+            }
+        }
+    }
+
+    private func tryAgain(after wait: TimeInterval) {
+        #if DEBUG
+        NSLog("ai-space: %@ try %d", home.host ?? "-", tries?.number ?? 0)
+        #endif
+        isRetrying = true
+        // A half of the page is none, and what is still to come of it hangs too.
+        forgetCheck()
+        webView.stopLoading()
+        requestAnew(after: wait)
+    }
+
+    /// The load came to an end, one way or the other.
+    private func landed() {
+        tries = nil
+        trying?.cancel()
+        nextTry?.cancel()
+        isRetrying = false
     }
 
     /// Goes to a place in the shell: at once when its page is up, else as soon as it is, a sign-in in between or not.
@@ -233,6 +330,8 @@ final class WebSession: NSObject, ObservableObject {
     }
 
     func stop() {
+        landed()
+        answered()
         signInWatch?.cancel()
         retry?.cancel()
         slowTimer?.cancel()
@@ -247,6 +346,94 @@ final class WebSession: NSObject, ObservableObject {
         load()
     }
 
+    /// The app is back in front. Over a phone's network every connection from before may be dead without a word:
+    /// a load that was on its way begins again, and the page that is there stays and is asked whether the Space
+    /// still answers it.
+    func cameBack() {
+        guard isRemote, started, !state.isFailure else { return recoverIfFailed() }
+        if tries != nil || !hasContent { return load() }
+        guard holdsShell else { return }
+        asks.reset()
+        check()
+        freeWhenStuck()
+    }
+
+    /// WebKit keeps six connections to a host. When they died without a word, all that the page asks waits on
+    /// them, the check included, while a new connection would do. So the Space is asked over one of the app's
+    /// own; when that is answered and the page still is not, what the page has on its way is given up, and its
+    /// dead connections with it. The page itself stays as it is.
+    private func freeWhenStuck() {
+        guard isRemote, holdsShell, let probe, freeing == nil else { return }
+        freeing = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.freeing = nil } }
+            let asked = Self.now
+            async let cleared: Void? = self?.clearOld()
+            guard await probe(), !Task.isCancelled else { return }
+            // A page that is only slow has twice the time that the app's own request took.
+            let due = asked + max(2, 2 * (Self.now - asked))
+            _ = await cleared
+            try? await Task.sleep(for: .seconds(max(0, due - Self.now)))
+            guard !Task.isCancelled, let self, self.holdsShell else { return }
+            #if DEBUG
+            NSLog("ai-space: %@ lets go of the page's connections", self.home.host ?? "-")
+            #endif
+            self.forgetCheck()
+            self.webView.stopLoading()
+            self.tellOnline()
+            self.check()
+        }
+    }
+
+    /// The page was told 401. Whether that is because this device was removed, the app finds out with a request of
+    /// its own, whose answer AppModel hears of (`SpaceAPI.onUnpaired`).
+    private func wasRefused() {
+        guard let probe, asking == nil, state != .unpaired else { return }
+        asking = Task { [weak self] in
+            _ = await probe()
+            // Its other requests are told the same.
+            try? await Task.sleep(for: .seconds(3))
+            self?.asking = nil
+        }
+    }
+
+    private func clearOld() async {
+        let old = old ?? OldConnections(space: space, dataStore: webView.configuration.websiteDataStore)
+        self.old = old
+        await old.clear()
+    }
+
+    private func answered() {
+        freeing?.cancel()
+        freeing = nil
+    }
+
+    private func tellOnline() {
+        webView.callAsyncJavaScript("window.dispatchEvent(new Event('online'))", in: nil, in: .defaultClient)
+    }
+
+    /// Keeps a picture of the shell for when iOS has ended its page by the time the app is back.
+    func keepLook() {
+        guard isRemote, holdsShell, state == .ready, webView.window != nil else { return }
+        webView.takeSnapshot(with: nil) { [weak self] picture, _ in
+            if let picture { self?.lastLook = picture }
+        }
+    }
+
+    /// The Space said that it does not know this device: nothing here works until it is let in again.
+    func becameUnpaired() {
+        guard state != .unpaired else { return }
+        landed()
+        answered()
+        retry?.cancel()
+        slowTimer?.cancel()
+        forgetCheck()
+        unanswered = false
+        isLoading = false
+        hasContent = true
+        lastLook = nil
+        state = .unpaired
+    }
+
     /// The network is back or another one: what failed, or hangs on the old one, starts again, and the page is
     /// told. Its own sockets and streams may be dead without a word, and `online` is what it looks at them for;
     /// WebKit sends that when there was no network at all, not from one network to the next.
@@ -256,8 +443,10 @@ final class WebSession: NSObject, ObservableObject {
         if state.isFailure { return load(quietly: true) }
         guard hasContent else { return load() }
         if askAgain != nil { check() }
-        guard showsSpacePage || showsAppPage else { return }
-        webView.callAsyncJavaScript("window.dispatchEvent(new Event('online'))", in: nil, in: .defaultClient)
+        if showsSpacePage || showsAppPage { tellOnline() }
+        guard isRemote, holdsShell else { return }
+        if askAgain == nil { check() }
+        freeWhenStuck()
     }
 
     /// Tries a failed page again, slower each time, for as long as somebody looks at it.
@@ -303,7 +492,7 @@ final class WebSession: NSObject, ObservableObject {
             state = .ready
             return
         }
-        webView.callAsyncJavaScript(SpaceCheck.script, arguments: ["path": SpaceCheck.path], in: nil, in: .defaultClient) { [weak self] result in
+        webView.callAsyncJavaScript(SpaceCheck.script, arguments: ["path": SpaceCheck.path, "ms": isRemote ? SpaceCheck.shortPatience : SpaceCheck.patience], in: nil, in: .defaultClient) { [weak self] result in
             guard let self, asked == self.checks else { return }
             switch result {
             case .success(let value): self.settle(SpaceCheck.classify(scriptResult: value))
@@ -316,15 +505,19 @@ final class WebSession: NSObject, ObservableObject {
         if case .unreachable = verdict {
             // Nobody answered, so nothing is known: the page stays as it is, and is asked about again.
             let wait = asks.next()
-            unanswered = asks.tries > 2
+            unanswered = asks.tries > (isRemote ? 0 : 2)
             askAgain = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(wait))
                 if !Task.isCancelled { self?.check() }
             }
+            freeWhenStuck()
             return
         }
+        answered()
         asks.reset()
+        if verdict == .unpaired { return becameUnpaired() }
         unanswered = false
+        if verdict == .ready { lastLook = nil }
         state = verdict
         if state.isFailure { return retryLater() }
         retries.reset()
@@ -350,6 +543,14 @@ final class WebSession: NSObject, ObservableObject {
     }
 
     private func fail(_ error: Error) {
+        // Given up for the next try, or by it.
+        if tries != nil, (error as NSError).code == NSURLErrorCancelled { return }
+        if WeakNetwork.isLost(error), var tries, network() {
+            let verdict = tries.over(at: Self.now)
+            self.tries = tries
+            if case .again(let wait) = verdict { return tryAgain(after: wait) }
+        }
+        landed()
         isLoading = false
         hasContent = true
         if let s = SpaceCheck.classify(error: error) { lost(s) }
@@ -357,6 +558,7 @@ final class WebSession: NSObject, ObservableObject {
 
     /// The page asked for did not come. The shell that is still there stays, whoever asked for it anew.
     private func lost(_ why: SpaceState) {
+        landed()
         isLoading = false
         hasContent = true
         if holdsShell { return check() }
@@ -379,6 +581,11 @@ extension WebSession: WKNavigationDelegate {
         guard let url = action.request.url else { return decisionHandler(.cancel, preferences) }
         let list = hosts()
         let request = asked(for: url, by: action)
+        // Its remote entry sends a device it does not know to the pairing page, which is the app's to draw.
+        if request.isMainFrame, !request.opensNewWindow, SpaceCheck.isPairingPage(url, of: space) {
+            decisionHandler(.cancel, preferences)
+            return becameUnpaired()
+        }
         if redirect(request) { return decisionHandler(.cancel, preferences) }
         switch MobileNavigation.decide(request, hosts: list, space: space) {
         case .allow: decisionHandler(.allow, preferences)
@@ -429,6 +636,9 @@ extension WebSession: WKNavigationDelegate {
         forgetCheck()
         asks.reset()
         unanswered = false
+        tries?.hear(at: Self.now)
+        // An app's page, or a sign-in, has something to show from here on; the shell has once it has drawn.
+        if !showsShell { landed() }
         holdsShell = showsShell
         drewEarly = false
         // A page came where the failure was.
@@ -443,7 +653,9 @@ extension WebSession: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
-        if drewEarly { return }
+        landed()
+        // Over a phone's network what the shell reads to fill its page may be a while behind the page.
+        if drewEarly || isRemote && holdsShell { return }
         hasContent = true
         check()
     }
@@ -451,8 +663,9 @@ extension WebSession: WKNavigationDelegate {
     /// The shell counts as there once it has drawn: one picture that hangs does not keep the page back.
     private func awaitShell() {
         let page = checks
-        webView.callAsyncJavaScript(Self.shellDrawn, in: nil, in: .defaultClient) { [weak self] result in
+        webView.callAsyncJavaScript(Self.shellDrawn, arguments: ["filled": isRemote], in: nil, in: .defaultClient) { [weak self] result in
             guard case .success = result, let self, page == self.checks else { return }
+            self.landed()
             self.drewEarly = true
             self.hasContent = true
             self.check()
@@ -460,12 +673,13 @@ extension WebSession: WKNavigationDelegate {
     }
 
     /// Resolves when the page's root (src/web/main.tsx) holds something, and that has been painted. A view that
-    /// is not on the screen paints nothing, hence the time limit.
+    /// is not on the screen paints nothing, hence the time limit. `filled` waits for something to read as well.
     private static let shellDrawn = """
-    const drawn = () => document.getElementById("root")?.firstElementChild;
+    const root = () => document.getElementById("root");
+    const drawn = () => root()?.firstElementChild && (!filled || root().innerText.trim());
     if (!drawn()) await new Promise((done) => {
       const o = new MutationObserver(() => { if (drawn()) { o.disconnect(); done(); } });
-      o.observe(document, { childList: true, subtree: true });
+      o.observe(document, { childList: true, characterData: true, subtree: true });
     });
     await new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); setTimeout(done, 300); });
     """
@@ -628,4 +842,10 @@ extension UIColor {
 /// up: as the keyboard goes, and when the app comes to the front. A drag down or a tap beside the box closes the keyboard.
 final class ShellWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
+}
+
+/// Hears from the page's script (WeakNetwork.script); WebKit holds on to it, so it does not hold the session.
+private final class Refusals: NSObject, WKScriptMessageHandler {
+    var told: () -> Void = {}
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { told() }
 }

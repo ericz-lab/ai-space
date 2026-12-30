@@ -14,18 +14,75 @@ enum SpaceAPIError: Error, Equatable {
 @MainActor
 final class SpaceAPI {
     let base: URL
+    /// The Space is reached over a phone's own network, which can swallow answers (Core/WeakNetwork.swift).
+    let isRemote: Bool
+    /// The Space's remote entry does not know this device any more.
+    var onUnpaired: () -> Void = {}
     private let cookies: @MainActor () async -> [HTTPCookie]
-    private let session: URLSession
+    private var session: URLSession
 
-    init(base: URL, cookies: @escaping @MainActor () async -> [HTTPCookie]) {
+    /// How long the tries of a read wait without a byte over such a network. The last one has time for an
+    /// answer that takes the Space long to make.
+    static let remoteEnds: [TimeInterval] = [5, 6, 30]
+
+    init(base: URL, isRemote: Bool = false, cookies: @escaping @MainActor () async -> [HTTPCookie]) {
         self.base = ConnectionRules.origin(of: base) ?? base
+        self.isRemote = isRemote
         self.cookies = cookies
+        session = Self.makeSession()
+    }
+
+    private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.timeoutIntervalForRequest = 30
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    }
+
+    /// Leaves the connections there are to what is on its way over them: the next request makes one of its own.
+    func renewConnections() {
+        let old = session
+        session = Self.makeSession()
+        // Not at once: a request that took it a moment ago may not have begun, and beginning one in a session
+        // that is over ends the app.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { old.finishTasksAndInvalidate() }
+    }
+
+    /// Whether the Space answers over a connection made just now, in the time one try has.
+    func answersAnew() async -> Bool {
+        renewConnections()
+        var r = await request("GET", SpaceCheck.path)
+        r.timeoutInterval = Self.remoteEnds[0]
+        guard let (data, response) = try? await session.data(for: r), let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        if SpaceCheck.isUnpaired(status, data) { onUnpaired() }
+        return status == 200
+    }
+
+    /// One request and its answer. Over a phone's network a read that brings nothing is tried again on a new
+    /// connection; anything else is sent once, since it may have arrived.
+    private func load(_ r: URLRequest, body: Data? = nil) async throws -> (Data, URLResponse) {
+        let isRead = isRemote && body == nil && r.httpMethod == "GET"
+        for (i, end) in (isRead ? Self.remoteEnds : [r.timeoutInterval]).enumerated() {
+            var r = r
+            if isRead { r.timeoutInterval = end }
+            let used = session
+            do {
+                let (data, response) = body == nil ? try await used.data(for: r) : try await used.upload(for: r, from: body!)
+                if SpaceCheck.isUnpaired((response as? HTTPURLResponse)?.statusCode ?? 0, data) { onUnpaired() }
+                return (data, response)
+            } catch where isRemote && Self.isLost(error) {
+                if used === session { renewConnections() }
+                if !isRead || i == Self.remoteEnds.count - 1 { throw error }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+        }
+        throw URLError(.timedOut)
+    }
+
+    private static func isLost(_ error: Error) -> Bool {
+        [.timedOut, .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed].contains((error as? URLError)?.code)
     }
 
     func url(_ path: String) -> URL {
@@ -42,9 +99,7 @@ final class SpaceAPI {
         if let json {
             // A write names the origin it comes from, as the panel's page does: the routes that
             // change the Space (src/space/auth/caller.ts `sameOrigin`) take a write from the Space's own origin only.
-            if let origin = ConnectionRules.origin(of: target)?.absoluteString {
-                r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
-            }
+            r.setValue(ConnectionRules.originHeader(target), forHTTPHeaderField: "Origin")
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try? JSONSerialization.data(withJSONObject: json)
         }
@@ -52,7 +107,7 @@ final class SpaceAPI {
     }
 
     func get<T: Decodable>(_ path: String, as type: T.Type) async throws -> T {
-        let (data, response) = try await session.data(for: await request("GET", path))
+        let (data, response) = try await load(await request("GET", path))
         try Self.check(response, data: data, expected: base)
         do {
             return try JSONDecoder().decode(T.self, from: data)
@@ -65,7 +120,7 @@ final class SpaceAPI {
     func send(_ method: String, _ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> Data {
         var r = await request(method, path, json: json)
         if let timeout { r.timeoutInterval = timeout }
-        let (data, response) = try await session.data(for: r)
+        let (data, response) = try await load(r)
         try Self.check(response, data: data, expected: base)
         return data
     }
@@ -78,8 +133,7 @@ final class SpaceAPI {
         r.timeoutInterval = timeout
         let boundary = "aispace-\(UUID().uuidString)"
         r.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        let origin = base.absoluteString
-        r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
+        r.setValue(ConnectionRules.originHeader(base), forHTTPHeaderField: "Origin")
         var body = Data()
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
@@ -87,7 +141,7 @@ final class SpaceAPI {
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
         body.append(file)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        let (data, response) = try await session.upload(for: r, from: body)
+        let (data, response) = try await load(r, body: body)
         try Self.check(response, data: data, expected: base)
         return data
     }
@@ -99,7 +153,7 @@ final class SpaceAPI {
         // An install answers when everything is done, which can take minutes of silence.
         if let timeout { r.timeoutInterval = timeout }
         for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await session.data(for: r)
+        let (data, response) = try await load(r)
         guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
         if let final = http.url, !ConnectionRules.sameOrigin(final, base) { throw SpaceAPIError.authenticationRequired }
         return (http.statusCode, data)
@@ -110,11 +164,9 @@ final class SpaceAPI {
     func sendBytes(_ method: String, _ path: String, body: Data, headers: [String: String], timeout: TimeInterval = 600) async throws -> (status: Int, data: Data) {
         var r = await request(method, path)
         r.timeoutInterval = timeout
-        if let origin = ConnectionRules.origin(of: url(path))?.absoluteString {
-            r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
-        }
+        r.setValue(ConnectionRules.originHeader(url(path)), forHTTPHeaderField: "Origin")
         for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await session.upload(for: r, from: body)
+        let (data, response) = try await load(r, body: body)
         guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
         if let final = http.url, !ConnectionRules.sameOrigin(final, base) { throw SpaceAPIError.authenticationRequired }
         return (http.statusCode, data)
@@ -128,14 +180,13 @@ final class SpaceAPI {
         // The request timeout counts silence, and a shell at its prompt is silent.
         r.timeoutInterval = 7 * 24 * 3600
         if let header = Cookies.header(for: self.url(url.path), from: await cookies()) { r.setValue(header, forHTTPHeaderField: "Cookie") }
-        let origin = base.absoluteString
-        r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
+        r.setValue(ConnectionRules.originHeader(base), forHTTPHeaderField: "Origin")
         return session.webSocketTask(with: r)
     }
 
     /// Bytes of an icon or avatar.
     func data(_ path: String) async throws -> Data {
-        let (data, response) = try await session.data(for: await request("GET", path, accept: "*/*"))
+        let (data, response) = try await load(await request("GET", path, accept: "*/*"))
         try Self.check(response, data: data, expected: base)
         return data
     }
@@ -188,7 +239,7 @@ final class SpaceAPI {
 }
 
 /// Refuses every redirect so the caller sees the 3xx itself.
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Offered to the Space's own pages only, when a page asks (voice input, a photo for a file input). -->
+    <!-- Told when the phone is on another network, so what waited on the old one's connections is asked for again. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The camera reads the code of Settings › Connect a device. Else both are offered to the Space's own pages only, when a page asks (voice input, a photo for a file input). -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -17,6 +19,7 @@
     <application
         android:name=".AISpaceApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"

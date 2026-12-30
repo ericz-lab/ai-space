@@ -24,8 +24,8 @@ final class ConnectionStore: ObservableObject {
     func connection(_ id: UUID) -> Connection? { connections.first { $0.id == id } }
 
     @discardableResult
-    func add(name: String, url: URL, makeDefault: Bool = false) -> Connection {
-        let c = Connection(name: Self.displayName(name, url), url: url, isDefault: makeDefault || connections.isEmpty)
+    func add(id: UUID = UUID(), name: String, url: URL, makeDefault: Bool = false, isPaired: Bool = false) -> Connection {
+        let c = Connection(id: id, name: Self.displayName(name, url), url: url, isDefault: makeDefault || connections.isEmpty, isPaired: isPaired)
         if c.isDefault { clearDefault() }
         connections.append(c)
         save()
@@ -36,6 +36,13 @@ final class ConnectionStore: ObservableObject {
         guard let i = connections.firstIndex(where: { $0.id == id }) else { return }
         connections[i].name = Self.displayName(name, url)
         connections[i].url = url
+        save()
+    }
+
+    /// The Space let this device in: what was saved as an address is one it is paired with now.
+    func setPaired(_ id: UUID) {
+        guard let i = connections.firstIndex(where: { $0.id == id }), !connections[i].isPaired else { return }
+        connections[i].isPaired = true
         save()
     }
 

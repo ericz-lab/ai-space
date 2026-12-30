@@ -20,7 +20,7 @@ Before touching the machine, ask for what has no default:
 2. The name of the user that will own ai-space (default `space`; on a cloud image the existing sudo user is fine).
 3. A short machine name for `SPACE_NAME`.
 4. Which optional extensions to add now; each can be added later with `space setup <name>`, and none is needed for the basic install:
-   - `ingress`: the panel reachable from outside (a domain on Cloudflare), or loopback-only for the moment;
+   - `ingress`: the panel on a domain of their own, through Cloudflare. Not needed to open it on a phone or another computer: that is `space remote pair`, at the end of phase 5;
    - `github`: a GitHub owner for new apps' repositories (and `gh` for private repositories and pushes);
    - `backup`: an S3 or R2 bucket, or a backup directory;
    - `notifications`: a chat channel;
@@ -100,7 +100,17 @@ With `SPACE_SUPERVISOR=operator` add `SPACE_SERVICE_STOP=systemctl --user disabl
 
 Show the values, write them, `systemctl --user restart ai-space`. `install.sh` reports the core as installed once `/healthz` answers; a default app whose installer fails is reported on its own line and retried with `bun src/index.ts install-defaults`, not a failed install.
 
-Proof: `curl -s 127.0.0.1:8700/healthz` answers `"ok":true` (with the version); `curl -s 127.0.0.1:8700/api/apps` lists the apps installed so far (none on a new workspace; `ai-usage` when it was asked for, and then `curl -s 127.0.0.1:8880/healthz` answers); `journalctl --user -u ai-space -n 20` shows `listening on` and no error. Also set up git-push deploys from the person's machine if you are in the first shape (install.md step 4, second block) and prove it with one push. Without the `ingress` extension, show the person how to open the panel: `ssh -L 8700:127.0.0.1:8700 <host>` on their machine, then `http://127.0.0.1:8700`; an app with its own port needs its port forwarded the same way. With phase 8, this is the basic install.
+Proof: `curl -s 127.0.0.1:8700/healthz` answers `"ok":true` (with the version); `curl -s 127.0.0.1:8700/api/apps` lists the apps installed so far (none on a new workspace; `ai-usage` when it was asked for, and then `curl -s 127.0.0.1:8880/healthz` answers); `journalctl --user -u ai-space -n 20` shows `listening on` and no error. Also set up git-push deploys from the person's machine if you are in the first shape (install.md step 4, second block) and prove it with one push. With phase 8, this is the basic install.
+
+**Then the person connects their phone or computer.** Stop here, and ask them to run this in their own terminal; there is no domain or account to set up ([install.md](install.md#your-phone-and-other-computers)):
+
+```bash
+ssh -t <host> space remote pair      # on the server itself: space remote pair
+```
+
+It asks them to turn remote access on (a certificate from Let's Encrypt, under its Subscriber Agreement), shows a QR code and a link, and asks them to allow the device by its four digits. **Do not run it for them**, answer its questions through a terminal of yours, or call `/api/remote` instead: letting a device in is the owner's decision, and the command refuses to run without a person's terminal. If they want none of this, or the Server is on Windows, show them the forward: `ssh -L 8700:127.0.0.1:8700 <host>` on their machine, then `http://127.0.0.1:8700`; an app with its own port needs its port forwarded the same way.
+
+Proof: `space remote` lists the device, and the person has the panel open on it. When it says what keeps it from working, tell the person that.
 
 ### Phase 6: tunnel and Access (steps 5 and 6, extension `ingress`, only with a domain)
 
@@ -149,7 +159,7 @@ Base, required on every install:
 
 Reachability, without `ingress`:
 
-- [ ] The person opened the panel through `ssh -L 8700:127.0.0.1:8700 <host>`
+- [ ] The person opened the panel on a device of theirs: `space remote` lists it, or they used `ssh -L 8700:127.0.0.1:8700 <host>`
 
 Reachability, when a domain was requested (`ingress`):
 

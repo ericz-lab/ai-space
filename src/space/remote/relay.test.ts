@@ -1,24 +1,22 @@
-import { afterEach, expect, test as always } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { connect as connectSocket, createServer as createSocketServer } from "node:net";
 import { connect as connectTls } from "node:tls";
 import { dnsAnswer, serveDns } from "./dns.ts";
 import { type LinkState, RelayLink } from "./link.ts";
-import { parseRelay, spaceLabel } from "./protocol.ts";
-import { Relay, type RelayOptions } from "./relay.ts";
+import { parseRelay, readLines, sendLine, spaceLabel } from "./protocol.ts";
+import { addressKey, networkOf, Relay, type RelayOptions } from "./relay.ts";
 import { serverName } from "./sni.ts";
-import { Bucket, Meter, splice } from "./splice.ts";
+import { Bucket, Held, Meter, splice } from "./splice.ts";
+import { WINDOWS } from "../testing.ts";
 import { testCertificate } from "./testing.ts";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { duplexPair } from "node:stream";
 import { join } from "node:path";
 
-// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
-const test = always.skipIf(process.platform === "win32");
-
 const ZONE = "relay.test";
-const tls = process.platform === "win32" ? { key: "", cert: "" } : await testCertificate([`connect.${ZONE}`]);
+const tls = await testCertificate([`connect.${ZONE}`]);
 const ends: (() => void)[] = [];
 afterEach(() => { for (const end of ends.splice(0).reverse()) end(); });
 
@@ -32,7 +30,7 @@ async function relay(over: Partial<RelayOptions> = {}): Promise<Relay> {
 async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, mute = false) {
   const path = join(await mkdtemp(join(tmpdir(), "e-")), "s");
   const entry = createSocketServer({ allowHalfOpen: !mute }, (c) => { c.on("error", () => c.destroy()); if (mute) c.resume(); else c.pipe(c); });
-  await new Promise<void>((done) => entry.listen(path, done));
+  await new Promise<void>((done, fail) => entry.once("error", (e) => fail(new Error(`no socket file at ${path}: ${e.message}`))).listen(path, done));
   const states: LinkState[] = [];
   const publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
   const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key, publicDer, entry: () => path, onState: (s) => states.push(s), dial: { host: "127.0.0.1", port: r.port(), ca: tls.cert }, retryMs: 20 });
@@ -40,8 +38,9 @@ async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, 
   await until(() => states.at(-1)?.state !== "connecting");
   return { link, states, label: spaceLabel(publicDer), key };
 }
-async function until(ok: () => boolean, ms = 4000): Promise<void> {
-  for (const end = Date.now() + ms; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("did not happen in time");
+// The Windows runner stalls for seconds now and then (.github/workflows/core.yml).
+async function until(ok: () => boolean, ms = WINDOWS ? 15_000 : 4000): Promise<void> {
+  for (const end = Date.now() + ms; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error(`did not happen in time: ${ok}`);
 }
 /** What a visitor's TLS begins with, as a client really sends it. */
 async function hello(name: string): Promise<Buffer> {
@@ -244,10 +243,217 @@ test("the name server ends a caller that asks on and on, and answers \"anything\
 test("a side that ended may still read, until nothing comes any more", async () => {
   const [far, a] = duplexPair({ allowHalfOpen: true }), [near, b] = duplexPair({ allowHalfOpen: true });
   let over = false, got = "";
-  splice(a, b, undefined, () => { over = true; }, 80);
+  splice(a, b, { onClose: () => { over = true; }, halfOpenMs: 80 });
   far.on("data", (d) => { got += d; }); far.on("error", () => {}); near.on("error", () => {}); near.resume();
   far.end();
   for (let i = 0; i < 5; i++) { await Bun.sleep(30); near.write("x"); }
   expect([over, got]).toEqual([false, "xxxx".padEnd(got.length, "x")]);
-  await until(() => over, 1000);
+  await until(() => over);
+});
+
+/** What the relay says to a Space before and after it comes in, on a connection the test keeps. */
+async function control(r: Relay, key = generateKeyPairSync("ed25519").privateKey) {
+  const { sign } = await import("node:crypto"), { challengeText } = await import("./protocol.ts");
+  const publicDer = createPublicKey(key).export({ format: "der", type: "spki" }), said: Record<string, unknown>[] = [];
+  let gone = false;
+  const s = connectTls({ host: "127.0.0.1", port: r.port(), servername: `connect.${ZONE}`, ca: tls.cert });
+  s.on("error", () => {}); s.on("close", () => { gone = true; }); s.on("end", () => s.destroy());
+  s.once("secureConnect", () => sendLine(s, { hello: "control", key: publicDer.toString("base64url") }));
+  readLines(s, (m) => { if (typeof m.challenge === "string") sendLine(s, { sig: sign(null, challengeText(`connect.${ZONE}`, m.challenge), key).toString("base64url") }); else said.push(m); });
+  ends.push(() => s.destroy());
+  await until(() => said.length > 0 || gone);
+  return { said, gone: () => gone, tell: (m: Record<string, unknown>) => sendLine(s, m), label: spaceLabel(publicDer), key };
+}
+
+test("an open relay takes so many new Spaces from one address, and says why it takes no more", async () => {
+  const r = await relay({ allows: undefined, limits: { newPerAddress: 2 } });
+  const a = await space(r), b = await space(r), c = await space(r);
+  expect([a, b].map((s) => s.states.at(-1)?.state)).toEqual(["connected", "connected"]);
+  expect(c.states.at(-1)).toEqual({ state: "refused", reason: "address" });
+  // One it knows comes back whatever the day has seen.
+  a.link.stop();
+  await until(() => r.labels().length === 1);
+  expect((await space(r, a.key)).states.at(-1)?.state).toBe("connected");
+  expect(r.status().turnedAway).toEqual({ address: 1 });
+});
+
+test("an address that holds many Spaces gets no new one in, day after day", async () => {
+  const r = await relay({ allows: undefined, limits: { spacesPerAddress: 1 } });
+  await space(r);
+  // The address behind the relay's own inner connection, not an empty one that everybody would share.
+  expect([...(r as unknown as { spaces: Map<string, { from: string }> }).spaces.values()].map((s) => s.from)).toEqual(["127.0.0.1"]);
+  expect((await space(r)).states.at(-1)).toEqual({ state: "refused", reason: "address" });
+});
+
+test("keys made in bulk are not even looked at after a while", async () => {
+  const r = await relay({ allows: undefined, limits: { knocks: [0, 3], newPerAddress: 1 } });
+  const all = []; for (let i = 0; i < 5; i++) all.push(await control(r));
+  expect(all.map((c) => c.said[0]?.error ?? (c.said[0]?.ok ? "in" : "nothing"))).toEqual(["in", "address", "address", "nothing", "nothing"]);
+  expect(r.status().turnedAway["too-often"]).toBe(2);
+});
+
+test("a refused Space is not heard again on the same connection", async () => {
+  const { sign } = await import("node:crypto"), { challengeText } = await import("./protocol.ts");
+  const r = await relay({ allows: undefined, limits: { spaces: 0 } }), key = generateKeyPairSync("ed25519").privateKey;
+  const s = connectTls({ host: "127.0.0.1", port: r.port(), servername: `connect.${ZONE}`, ca: tls.cert }), said: Record<string, unknown>[] = [];
+  s.allowHalfOpen = true; s.on("error", () => {}); ends.push(() => s.destroy());
+  s.once("secureConnect", () => sendLine(s, { hello: "control", key: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64url") }));
+  readLines(s, (m) => {
+    if (typeof m.challenge !== "string") return void said.push(m);
+    const sig = sign(null, challengeText(`connect.${ZONE}`, m.challenge), key).toString("base64url");
+    for (let i = 0; i < 20; i++) sendLine(s, { sig });
+  });
+  await until(() => said.length > 0);
+  await Bun.sleep(50);
+  expect([said.map((m) => m.error), r.status().turnedAway]).toEqual([["full"], { full: 1 }]);
+});
+
+test("a new Space waits for a certificate the week does not have, and is told until when", async () => {
+  const r = await relay({ allows: undefined, limits: { certificatesPerWeek: 1 } });
+  const first = await space(r);
+  await first.link.prove(["x".repeat(43)]);
+  const next = await space(r), state = next.states.at(-1)!;
+  expect(state).toEqual({ state: "refused", reason: "wait", at: expect.any(String) });
+  const days = (Date.parse((state as { at: string }).at) - Date.now()) / 86_400_000;
+  expect(days).toBeGreaterThan(6.9); expect(days).toBeLessThanOrEqual(7);
+});
+
+test("a Space whose share of the week went to another is told so when it asks, and its proof is not shown", async () => {
+  let now = Date.now();
+  const r = await relay({ limits: { certificatesPerWeek: 1 }, now: () => now });
+  const late = await space(r);
+  now += 25 * 3600_000;
+  const quick = await space(r);
+  await quick.link.prove(["x".repeat(43)]);
+  await expect(late.link.prove(["y".repeat(43)])).rejects.toThrow("no certificate to give this week");
+  expect(r.proofs(`_acme-challenge.${late.label}.${ZONE}`)).toEqual([]);
+  await late.link.prove([]);
+});
+
+test("a Space blocked while it is here is let go with its visitors, and does not come back", async () => {
+  const blocked = new Set<string>();
+  const r = await relay({ blocks: (l) => blocked.has(l) }), a = await space(r), b = await space(r);
+  const k = await knock(r, `${a.label}.${ZONE}`, 2), other = await knock(r, `${b.label}.${ZONE}`, 1);
+  await until(() => a.link.open() === 2 && b.link.open() === 1);
+  blocked.add(a.label); r.recheck();
+  await until(() => k.held() === 0 && a.states.at(-1)?.state === "refused");
+  expect(a.states.at(-1)).toEqual({ state: "refused", reason: "blocked" });
+  expect([r.labels(), other.held()]).toEqual([[b.label], 1]);
+  expect((await space(r, a.key)).states.at(-1)).toEqual({ state: "refused", reason: "blocked" });
+});
+
+test("one taken off the list is let go; a list that cannot be read changes nothing for who is here", async () => {
+  let list: Set<string> | undefined;
+  const key = generateKeyPairSync("ed25519").privateKey, name = spaceLabel(createPublicKey(key).export({ format: "der", type: "spki" }));
+  list = new Set([name]);
+  const r = await relay({ allows: (l) => list?.has(l) }), a = await space(r, key);
+  list = undefined; r.recheck();
+  expect(r.labels()).toEqual([name]);
+  expect((await space(r)).states.at(-1)).toEqual({ state: "refused", reason: "not-allowed" });
+  list = new Set(); r.recheck();
+  await until(() => a.states.at(-1)?.state === "refused");
+  expect(r.labels()).toEqual([]);
+});
+
+test("a Space that used its month up is slowed down, not cut off, and hears of it", async () => {
+  const r = await relay({ limits: { bytesPerMonth: 100_000, slowBytesPerSecond: 6_000_000, slowBurstBytes: 1, streamsWhenSlow: 1 } });
+  const c = await control(r), a = await space(r);
+  const first = await hello(`${a.label}.${ZONE}`), sent = Buffer.concat([first, Buffer.alloc(1_500_000)]);
+  // More than one read brings (512 KB at most, on Linux): the pace holds back those after the first.
+  const pass = async () => { const from = performance.now(); expect((await visit(r.port(), [sent], sent.length)).length).toBe(sent.length); const took = performance.now() - from; await until(() => r.status().streams.now === 0); return took; };
+  await pass();
+  const slowed = await pass();
+  expect(slowed).toBeGreaterThan(150);
+  const mine = r.status().each.find((e) => e.label === a.label)!;
+  expect([mine.slow, mine.bytes >= sent.length * 4]).toEqual([true, true]);
+  // One visitor at a time is let through now.
+  const k = await knock(r, `${a.label}.${ZONE}`, 3);
+  await until(() => k.held() === 1);
+  (r as unknown as { ping(): void }).ping();
+  await until(() => c.said.some((m) => m.ping));
+  expect(c.said.find((m) => m.ping)!.use).toEqual({ bytes: 0, of: 100_000, slow: false, until: expect.stringMatching(/-01T00:00:00\.000Z$/) });
+});
+
+test("hanging up and coming back gives a Space nothing it had used up", async () => {
+  const r = await relay({ limits: { visitsPerSpace: [0, 2] } }), a = await space(r);
+  const bytes = await hello(`${a.label}.${ZONE}`);
+  for (let i = 0; i < 2; i++) expect((await visit(r.port(), [bytes], bytes.length)).length).toBe(bytes.length);
+  a.link.stop();
+  const again = await space(r, a.key);
+  expect(again.states.at(-1)?.state).toBe("connected");
+  expect((await visit(r.port(), [bytes], 1)).length).toBe(0);
+});
+
+test("the relay as a whole takes so many visitors, and so many connections", async () => {
+  const r = await relay({ limits: { streams: 2 } }), a = await space(r), b = await space(r);
+  const one = await knock(r, `${a.label}.${ZONE}`, 2);
+  await until(() => r.status().streams.now === 2);
+  const two = await knock(r, `${b.label}.${ZONE}`, 1);
+  await until(() => two.held() === 0);
+  expect([one.held(), r.status().turnedAway["relay-busy"]]).toEqual([2, 1]);
+  const small = await relay({ limits: { connections: 1 } });
+  const c = await knock(small, `x.${ZONE}`, 3);
+  await until(() => c.held() <= 1);
+  expect(small.status().turnedAway["relay-busy"]).toBeGreaterThanOrEqual(1);
+});
+
+test("a relay that holds too much memory lets no visitor in, and Spaces still", async () => {
+  const r = await relay({ limits: { memoryBytes: 1 } }), a = await space(r);
+  (r as unknown as { look(): void }).look();
+  const bytes = await hello(`${a.label}.${ZONE}`);
+  expect((await visit(r.port(), [bytes], 1)).length).toBe(0);
+  expect(r.status().turnedAway).toEqual({ "relay-busy": 1 });
+  expect((await space(r)).states.at(-1)?.state).toBe("connected");
+});
+
+test("a Space is visited from so many networks a day", async () => {
+  let now = Date.now();
+  const r = await relay({ limits: { networksPerDay: 1 }, now: () => now }), a = await space(r);
+  const bytes = await hello(`${a.label}.${ZONE}`), come = async () => (await visit(r.port(), [bytes], bytes.length)).length > 0;
+  const seen = (r as unknown as { traffic: Map<string, { networks: Set<string> }> }).traffic.get(a.label)!.networks;
+  seen.add("198.51.100");
+  expect(await come()).toBe(false);
+  expect(r.status().turnedAway["too-many-networks"]).toBe(1);
+  now += 86_400_000;
+  expect(await come()).toBe(true);
+  // The one it knows is let in however many there are.
+  seen.add("198.51.100");
+  expect(await come()).toBe(true);
+  expect(r.status().each[0]!.networksToday).toBe(2);
+});
+
+test("an address is counted by its line, a visitor's network by the wider one", () => {
+  expect([addressKey("203.0.113.9"), addressKey("::ffff:203.0.113.9"), addressKey("2001:db8:1:2:aaaa::1"), addressKey("2001:db8::1")]).toEqual(["203.0.113.9", "203.0.113.9", "2001:db8:1:2::", "2001:db8:0:0::"]);
+  expect([networkOf("203.0.113.9"), networkOf("2001:db8:1:2::")]).toEqual(["203.0.113", "2001:db8:1::"]);
+});
+
+test("what nobody reads is bounded: past the limit the one that stood still longest goes, and so does one that never moves", () => {
+  let now = 0;
+  const h = new Held(100, () => now), gone: string[] = [];
+  const add = (name: string, bytes: number) => { const by = {}; h.add(by, () => bytes, () => gone.push(name)); return by; };
+  add("a", 40); now = 1000; const b = add("b", 40);
+  expect([gone, h.bytes]).toEqual([[], 80]);
+  add("c", 40);
+  expect([gone, h.bytes]).toEqual([["a"], 80]);
+  h.drop(b); expect(h.bytes).toBe(40);
+  let grown = 10; h.add({}, () => grown, () => gone.push("d"));
+  grown = 30; h.recount();
+  expect([gone, h.bytes]).toEqual([["a"], 70]);
+  now = 61_000; h.sweep(60_000);
+  expect([gone, h.bytes]).toEqual([["a", "c", "d"], 0]);
+});
+
+test("a visitor that does not read is let go once the relay holds too much for it", async () => {
+  const r = await relay({ limits: { heldBytes: 200_000 } }), path = join(await mkdtemp(join(tmpdir(), "e-")), "s");
+  const entry = createSocketServer((c) => { c.on("error", () => c.destroy()); c.once("data", () => c.write(Buffer.alloc(30_000_000))); });
+  await new Promise<void>((done) => entry.listen(path, done));
+  const key = generateKeyPairSync("ed25519").privateKey, publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
+  const link = new RelayLink({ relay: { zone: ZONE, port: 443 }, key, publicDer, entry: () => path, onState: () => {}, dial: { host: "127.0.0.1", port: r.port(), ca: tls.cert } });
+  link.start(); ends.push(() => { link.stop(); entry.close(); });
+  await until(() => r.labels().length === 1);
+  const bytes = await hello(`${spaceLabel(publicDer)}.${ZONE}`), s = connectSocket({ host: "127.0.0.1", port: r.port() }, () => s.write(bytes));
+  s.on("error", () => {}); s.once("data", () => s.pause()); ends.push(() => s.destroy());
+  await until(() => r.status().streams.now === 1);
+  await until(() => r.status().streams.now === 0);
+  expect(r.status().heldBytes).toBeLessThanOrEqual(200_000);
 });

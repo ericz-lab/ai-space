@@ -43,7 +43,7 @@ import {
 } from "../shared/dictation.ts";
 import type { en } from "../shared/strings/voice.ts";
 
-export type VoiceKey = keyof typeof en;
+export type VoiceKey = keyof typeof en | "unpairedFirst";
 
 export type FlowSpace = { id: string; name: string; status: string };
 
@@ -152,6 +152,7 @@ export class VoiceFlow {
     const r: Run = { seq: ++this.seq, dest, phase: "asking", conn: sp.id, space: sp.name, opts, levels: [], level: 0, lastLevelAt: 0, ended: false, timers: new Set() };
     this.run = r;
     if (sp.status === "signin") return this.endWith(r, this.d.say("voiceSignIn", { space: sp.name }));
+    if (sp.status === "unpaired") return this.endWith(r, this.d.say("unpairedFirst", { space: sp.name }));
     if (sp.status !== "ready") return this.endWith(r, this.d.say("voiceNotConnected", { space: sp.name }));
     if (this.d.wantsShot(dest)) r.shot = this.d.shot().catch(() => null);
     this.show(r, { phase: "starting" });
@@ -192,6 +193,7 @@ export class VoiceFlow {
       if (this.run !== r) return;
       const f = failureOf(e);
       if (e instanceof SpaceError && e.kind === "signin") return this.endWith(r, this.d.say("voiceSignIn", { space: r.space }));
+      if (e instanceof SpaceError && e.kind === "unpaired") return this.endWith(r, this.d.say("unpairedFirst", { space: r.space }));
       if (f.network) return this.endWith(r, this.d.say("voiceOffline", { space: r.space }));
       return this.endWith(r, this.d.say("voiceFailed", { reason: failReason(f.message) }));
     }

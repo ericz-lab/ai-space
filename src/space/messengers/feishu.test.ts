@@ -67,7 +67,8 @@ test("a message in parts is joined in order, and one with a part missing is drop
   s.fake.push(received({ id: "om_3", user: "ou_ann", app: APP, text: "whole" }));
   expect(await eventually(() => s.heard.length === 2)).toBe(true);
   expect(s.heard[1]!.id).toBe("om_3");
-  expect(s.fake.acks).toHaveLength(2);
+  // The answer to Feishu goes out after the message was handed on.
+  expect(await eventually(() => s.fake.acks.length === 2)).toBe(true);
 });
 
 test("a broken connection comes back by itself, and none after a stop", async () => {

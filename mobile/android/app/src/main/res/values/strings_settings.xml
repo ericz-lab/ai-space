@@ -5,6 +5,8 @@
     <string name="settings_selected">Selected</string>
     <string name="settings_more">More</string>
     <string name="settings_remove">Remove</string>
+    <string name="settings_remove_title">Remove %1$s?</string>
+    <string name="settings_remove_detail">Its address and sign-in are forgotten on this phone. Nothing changes on the server.</string>
     <string name="settings_add_space">Add a Space</string>
     <string name="settings_spaces_footer">Removing a Space here forgets its address, sign-in and screens on this phone. Nothing changes on the server.</string>
 

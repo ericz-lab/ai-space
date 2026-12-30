@@ -122,6 +122,9 @@ span.dk-tab-main { display: inline-flex; align-items: center; gap: 6px; }
 .dk-overlay { position: absolute; z-index: 30; }
 .dk-card h3 { margin-bottom: 8px; }
 .dk-card .dk-card-body { text-wrap: pretty; }
+.dk-pair-field { margin-top: 16px; }
+.dk-pair-field input { width: 100%; }
+.dk-pair-steps .setnote { margin: 0; font-size: 14px; line-height: 1.5; }
 .dk-card .form-err { margin-top: 8px; overflow-wrap: anywhere; }
 .dk-banner {
   position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 20;

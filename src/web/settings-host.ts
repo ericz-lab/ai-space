@@ -150,5 +150,9 @@ export function shownSection(asked: string | null | undefined, own: readonly str
   return group.items.some((i) => i.id === k.item) ? asked : hostKey(group.id, group.items[0]!.id);
 }
 
+/** The Space's own sections that go by another name now: an older link, and what a browser remembers, still open them. */
+const RENAMED: Record<string, string> = { phone: "devices" };
+export const sectionNow = (name: string): string => (Object.hasOwn(RENAMED, name) ? RENAMED[name]! : name);
+
 /** A section a link or an address may name: a Space's own name, or a host's `<group>:<item>`. */
 export const isSectionName = (s: unknown): s is string => typeof s === "string" && s.length <= 65 && /^[a-z][a-z0-9-]{0,31}(?::[a-z][a-z0-9-]{0,31})?$/.test(s);

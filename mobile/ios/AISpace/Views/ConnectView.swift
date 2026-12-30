@@ -31,12 +31,13 @@ final class ConnectForm: ObservableObject {
     }
 }
 
-/// Add a Space by the address of its panel. Nothing is installed or started; the app only
-/// opens a Space that already runs.
+/// Add a Space: by the code its computer shows (docs/remote.md), or by the address of its panel. Nothing is
+/// installed or started; the app only opens a Space that already runs.
 struct ConnectView: View {
     @ObservedObject var model: AppModel
     let isFirst: Bool
     @StateObject private var form = ConnectForm()
+    @StateObject private var pairing = PairingFlow()
     @FocusState private var addressFocused: Bool
 
     var body: some View {
@@ -46,6 +47,16 @@ struct ConnectView: View {
                 VStack(spacing: 18) {
                     Logo(size: 84).padding(.top, isFirst ? 48 : 12)
                     Text("Connect to a Space").font(.title2.weight(.semibold))
+                    Button { scan() } label: {
+                        Label("Scan the code", systemImage: "qrcode.viewfinder").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
+                    Text("On the computer, it is in Settings › Connect a device. It works from any network.")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Divider().padding(.vertical, 6)
+
                     Text("Enter the address you open your ai-space panel at. Sign-in, when your Space asks for one, happens after connecting.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -71,7 +82,7 @@ struct ConnectView: View {
                     Button(action: connect) {
                         Text("Connect").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
 
                     #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
@@ -87,6 +98,14 @@ struct ConnectView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $pairing.isOpen) {
+            PairView(model: model, flow: pairing) { pairing.isOpen = false }
+        }
+        #if DEBUG
+        .onAppear {
+            if let link = DebugLaunch.pairing() { scan(link) }
+        }
+        #endif
         .toolbar {
             if !isFirst {
                 ToolbarItem(placement: .cancellationAction) {
@@ -96,7 +115,20 @@ struct ConnectView: View {
         }
     }
 
+    /// Opens the camera, or goes on with a link that was typed where the address belongs.
+    private func scan(_ link: String? = nil) {
+        pairing.name = form.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let link { pairing.take(link, in: model) }
+        addressFocused = false
+        pairing.isOpen = true
+    }
+
     private func connect() {
+        if (try? PairingLink.parse(form.address)) != nil {
+            let link = form.address
+            form.address = ""
+            return scan(link)
+        }
         guard let url = form.url() else { return }
         // A Space already saved is not added twice: the phone switches to it.
         if let saved = model.store.connections.first(where: { ConnectionRules.sameOrigin($0.url, url) }) {

@@ -10,10 +10,13 @@ import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.CookieSource
+import dev.aispace.android.core.DeviceCredential
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.net.URI
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -100,6 +103,35 @@ class SpaceProfile(context: Context, val id: UUID) {
         } catch (e: RuntimeException) {
             Log.w(TAG, "could not clear the cache of $name", e)
         }
+    }
+
+    /**
+     * Puts the credential of a paired device where the Space's pages and the app's own requests have it, and on
+     * disk. False when the profile did not take it.
+     */
+    @MainThread
+    suspend fun keep(credential: DeviceCredential, space: URI): Boolean {
+        warmUpNow()
+        val jar = cookieManager()
+        val url = space.toString()
+        val taken = suspendCancellableCoroutine { cont -> jar.setCookie(url, credential.setCookie) { cont.resume(it) } }
+        if (!taken) return false
+        val there = jar.getCookie(url).orEmpty().split("; ").any { it == "${DeviceCredential.NAME}=${credential.value}" }
+        if (there) withContext(Dispatchers.IO) { jar.flush() }
+        return there
+    }
+
+    /**
+     * What a removed Space leaves: all of its profile's data. Where every Space shares the one profile, its
+     * device credential alone goes, and the others stay signed in.
+     */
+    @MainThread
+    suspend fun empty(space: URI) {
+        if (supported) return clear()
+        val jar = cookieManager()
+        suspendCancellableCoroutine { cont -> jar.setCookie(space.toString(), "${DeviceCredential.NAME}=; Path=/; Secure; HttpOnly; Max-Age=0") { cont.resume(Unit) } }
+        ConnectionRules.originHeader(space)?.let { WebStorage.getInstance().deleteOrigin(it) }
+        jar.flush()
     }
 
     companion object {

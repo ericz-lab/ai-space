@@ -8,6 +8,7 @@ import WebKit
 ///   AISPACE_DATA_DIR   keep saved Spaces and screens there instead of the app's own folders
 ///   AISPACE_NETWORK_FILE the phone's network is what this file says, read again and again: offline, or the
 ///                      name of a network, so a change of it can be tried where the Mac's cannot be taken away
+///   AISPACE_PAIR       a link to connect a phone (docs/remote.md#pairing), as if its code had been scanned
 ///   AISPACE_CONNECT    add this Space on a first launch
 ///   AISPACE_TAB        home | panel, settings for Settings over them, or web for the Space's web panel over them
 ///   AISPACE_SCROLL_Y   scroll the visible native page to this offset for safe-area checks
@@ -62,6 +63,14 @@ import WebKit
 ///   AISPACE_SNAPSHOT   write a PNG of the window there after AISPACE_SNAPSHOT_DELAY seconds, then quit
 enum DebugLaunch {
     @MainActor private static var applied = false
+
+    @MainActor private static var paired = false
+
+    /// The link of AISPACE_PAIR, once.
+    @MainActor static func pairing() -> String? {
+        defer { paired = true }
+        return paired ? nil : ProcessInfo.processInfo.environment["AISPACE_PAIR"]
+    }
 
     /// The App Store's switches: its tab, search, Batch Install, an app's details, an install.
     @MainActor private static func applyStore(_ env: [String: String], to model: AppModel) {
@@ -138,6 +147,7 @@ enum DebugLaunch {
         if let address = env["AISPACE_CONNECT"], model.store.connections.isEmpty, let url = try? ConnectionRules.normalize(address) {
             model.add(name: env["AISPACE_CONNECT_NAME"] ?? "", url: url)
         }
+        if env["AISPACE_PAIR"] != nil, !model.store.connections.isEmpty { model.showingAdd = true }
         if let screen = env["AISPACE_SCREEN"] {
             model.pagerID = screen
             if env["AISPACE_EDIT_SCREEN"] == "1" { model.editingScreen = screen }

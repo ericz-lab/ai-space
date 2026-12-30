@@ -60,6 +60,11 @@ const BEGUN_KEY = "shell.start.begun";
 export const readBegun = (kv: () => KV | null = browserStorage): boolean => storedIn(kv).get(BEGUN_KEY) !== null;
 export const writeBegun = (kv: () => KV | null = browserStorage): void => storedIn(kv).set(BEGUN_KEY, "1");
 
+/** Set once the Space said that it does not offer to connect other devices (any more): this browser need not ask again. */
+const OFFER_KEY = "shell.start.devices";
+export const readOfferOver = (kv: () => KV | null = browserStorage): boolean => storedIn(kv).get(OFFER_KEY) !== null;
+export const writeOfferOver = (kv: () => KV | null = browserStorage): void => storedIn(kv).set(OFFER_KEY, "over");
+
 // ------------------------------------------------------------------ the project a new conversation begins in
 
 /** The person's last choice in this browser: a project and its machine, or no project. */

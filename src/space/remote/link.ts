@@ -2,6 +2,7 @@ import { type KeyObject, sign } from "node:crypto";
 import { connect as connectSocket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { CONNECT_LABEL, challengeText, type RelayAddress, readLines, sendLine, SILENT_MS, spaceLabel } from "./protocol.ts";
+import { NO_CERTIFICATE } from "./trouble.ts";
 import { splice } from "./splice.ts";
 
 /**
@@ -10,7 +11,7 @@ import { splice } from "./splice.ts";
  * port; nothing the relay sends reaches anything but that socket.
  */
 
-export type LinkState = { state: "connecting" } | { state: "connected"; host: string; port: number } | { state: "refused"; reason: string };
+export type LinkState = { state: "connecting" } | { state: "connected"; host: string; port: number } | { state: "refused"; reason: string; at?: string };
 
 export type LinkOptions = {
   relay: RelayAddress;
@@ -20,6 +21,8 @@ export type LinkOptions = {
   /** The remote entry's socket, while it listens. */
   entry: () => string | undefined;
   onState: (s: LinkState) => void;
+  /** Told with every ping: until when the relay slows this Space down, undefined when it does not. */
+  onSlow?: (until: string | undefined) => void;
   log?: (line: string) => void;
   /** For tests: where the relay really is, and the authority its certificate comes from. */
   dial?: { host: string; port: number; ca?: string };
@@ -32,6 +35,12 @@ const DIAL_MS = 15_000;
 /** What this Space dials for visitors, whatever the relay asks: open at once, and not yet standing. */
 const MAX_VISITORS = 256, MAX_DIALS = 48;
 
+/** From a ping's `Use`; a relay from before it says none. */
+function slowUntil(use: unknown): string | undefined {
+  const { slow, until } = (use ?? {}) as { slow?: unknown; until?: unknown };
+  return slow === true && typeof until === "string" && Number.isFinite(Date.parse(until)) ? new Date(until).toISOString() : undefined;
+}
+
 export class RelayLink {
   private control?: TLSSocket;
   private timer?: ReturnType<typeof setTimeout>;
@@ -41,7 +50,7 @@ export class RelayLink {
   private failures = 0;
   private heardAt = 0;
   private watch?: ReturnType<typeof setInterval>;
-  private proofWaiters: (() => void)[] = [];
+  private proofWaiters: ((refused?: Error) => void)[] = [];
   private connected = false;
 
   constructor(private readonly o: LinkOptions) {}
@@ -74,7 +83,7 @@ export class RelayLink {
     if (!c || !this.connected) return Promise.reject(new Error("not connected to the relay"));
     return new Promise((done, fail) => {
       const late = setTimeout(() => fail(new Error("the relay did not take the DNS proof")), DIAL_MS);
-      this.proofWaiters.push(() => { clearTimeout(late); done(); });
+      this.proofWaiters.push((refused) => { clearTimeout(late); if (refused) fail(refused); else done(); });
       sendLine(c, { txt: values });
     });
   }
@@ -109,9 +118,10 @@ export class RelayLink {
         if (m.host !== mine || !Number.isInteger(m.port) || m.port < 1 || m.port > 65_535) return void c.destroy();
         this.connected = true; this.failures = 0;
         this.o.onState({ state: "connected", host: m.host, port: m.port });
-      } else if (typeof m.error === "string") { refused = m.error.slice(0, 80); this.o.onState({ state: "refused", reason: refused }); }
-      else if (m.ping) sendLine(c, { pong: 1 });
+      } else if (typeof m.error === "string") { refused = m.error.slice(0, 80); this.o.onState({ state: "refused", reason: refused, ...(typeof m.at === "string" && Number.isFinite(Date.parse(m.at)) ? { at: new Date(m.at).toISOString() } : {}) }); }
+      else if (m.ping) { sendLine(c, { pong: 1 }); this.o.onSlow?.(slowUntil(m.use)); }
       else if (m.txt === "ok") { for (const done of this.proofWaiters.splice(0)) done(); }
+      else if (m.txt === "wait") { for (const done of this.proofWaiters.splice(0)) done(new Error(NO_CERTIFICATE)); }
       else if (typeof m.open === "string") this.visitor(m.open);
     });
     c.once("close", () => {

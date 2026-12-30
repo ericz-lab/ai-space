@@ -99,6 +99,11 @@ fun RootView(model: AppModel) {
             } else {
                 ConnectView(model, isFirst = true)
             }
+            var lastPairing by remember { mutableStateOf(model.pairing) }
+            model.pairing?.let { if (lastPairing !== it) lastPairing = it }
+            AnimatedVisibility(model.pairing != null, enter = coverIn(), exit = coverOut()) {
+                lastPairing?.let { PairingScreen(model, it) }
+            }
             // A screenshot's offer and card, over every page and cover.
             ScreenshotOverlay(model.capture)
         }
