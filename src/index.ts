@@ -201,10 +201,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   const packageRuntime = new PackageRuntime({ envFor: packageEnvFor, logDir: ws.logs, standalone, settings: { get: (app) => packageStore.runtimeSetting(app), set: (app, setting) => packageStore.setRuntimeSetting(app, setting) } });
   let registerPackage: ((dir: string) => Promise<void>) | undefined;
-  const activatePackage = async (app: string) => {
+  const activatePackage = async (app: string, failed?: (error: Error) => void) => {
     const installed = await packageInstaller.load(app);
     await storage.syncApp(app, parseStorageSpec(installed.manifest.storage));
-    await packageRuntime.register(installed);
+    await packageRuntime.register(installed, failed);
     await registerPackage?.(installed.dir);
   };
   const microphones = new MicStore(store.db);
@@ -229,7 +229,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     console.error(`[packages] ${change.app}: interrupted ${change.kind} ${change.id} could not be recovered and the app stays off: ${error}`);
   }
   for (const operation of packageStore.installed().filter((o) => !blockedPackages.has(o.app))) {
-    await activatePackage(operation.app).catch((e) => console.error(`[packages] ${operation.app}: ${(e as Error).message}`));
+    // Not waited for: an app that never becomes ready would keep the Server from listening for 30 s.
+    const failed = (e: Error) => console.error(`[packages] ${operation.app}: ${e.message}`);
+    await activatePackage(operation.app, failed).catch(failed);
   }
   const studioDeps = { ws, installer: packageInstaller, lifecycle: packageLifecycle, store: packageStore, activate: activatePackage, log: (l: string) => console.error(`[studio] ${l}`) };
   const appCatalog = new AppCatalog({ db: store.db, sources: config.appCatalogs, studio: studioDeps, trustedKeys: packageTrustKeys });

@@ -56,6 +56,32 @@ test("background app survives idle and restarts after a crash with backoff", asy
   await expect(f.runtime.acquire("demo")).rejects.toThrow(/paused/);
 });
 
+test("a registration that does not wait lets a visitor wait for the same start, and reports one that fails", async () => {
+  let healthy = false, starts = 0;
+  const make = (startTimeoutMs?: number) => {
+    const runtime = new PackageRuntime({ logDir: "/unused", envFor: async () => ({}), port: () => 1234, startTimeoutMs, probe: async () => healthy,
+      spawn: async () => { starts++; return { exited: new Promise<number>(() => {}), exitCode: null, stop: async () => {} }; } });
+    cleanups.push(() => runtime.close(0));
+    return runtime;
+  };
+  const errors: string[] = [];
+  const slow = make();
+  await slow.register(app("background"), (e) => errors.push(e.message));
+  expect(slow.status("demo")?.state).toBe("starting");
+  const visit = slow.acquire("demo");
+  healthy = true;
+  (await visit).release();
+  expect(slow.status("demo")?.state).toBe("running");
+  expect(starts).toBe(1);
+  expect(errors).toEqual([]);
+
+  healthy = false;
+  const broken = make(1);
+  await broken.register(app("background"), (e) => errors.push(e.message));
+  await expect(broken.acquire("demo")).rejects.toThrow(/health check timed out/);
+  expect(errors).toEqual(["application startup health check timed out"]);
+});
+
 test("failed health checks stop children, release leases and permit a later retry", async () => {
   let stopped = 0;
   const runtime = new PackageRuntime({ logDir: "/unused", envFor: async () => ({}), port: () => 1234, startTimeoutMs: 1, probe: async () => false,
