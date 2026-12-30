@@ -576,6 +576,12 @@ describe("the API tasks of an app that leaves", () => {
     expect(h.store.getTask(extra.id)?.state.nextRunAt).toBeUndefined();
     expect(h.store.listRuns(extra.id, 10)).toHaveLength(1);
     expect([other, loose].map((t) => h.store.getTask(t.id)?.orphaned)).toEqual([false, false]);
+    // Nor by hand: without its app's directory a command would run in the Server's own.
+    h.calls.length = 0;
+    expect(() => h.s.runNow(extra.id)).toThrow("demo/extra is orphaned: its app was uninstalled");
+    expect(() => h.s.runNow(h.store.findTask("demo", "job")!.id)).toThrow("demo/job is orphaned");
+    await h.s.idle();
+    expect(h.calls).toEqual([]);
     expect(h.s.removeTask(extra.id)).toBe(true);
   });
 

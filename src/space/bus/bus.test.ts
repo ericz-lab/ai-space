@@ -148,6 +148,57 @@ describe("bus deliveries", () => {
     expect(h.calls.filter((c) => c.url.endsWith("/cal")).map((c) => c.body?.event.name)).toEqual(["a/first", "a/first", "a/second", "a/third"]);
     expect(h.store.nextDueAt()).toBeUndefined();
   });
+
+  test("a slow app holds back only itself, and stopping waits for what is in flight", async () => {
+    const events = new Store(":memory:"), store = new BusStore(":memory:");
+    const sent: string[] = [];
+    const answer: (() => void)[] = [];
+    const next = () => Bun.sleep(5);
+    const bus = new Bus({
+      store,
+      events,
+      servicePort: (app) => (app === "slow" ? 1 : 2),
+      log: () => {},
+      fetch: async (url, init) => {
+        sent.push(`${url.endsWith("/slow") ? "slow" : "quick"}:${JSON.parse(String(init.body)).event.data.n}`);
+        if (url.endsWith("/slow")) await new Promise<void>((r) => answer.push(r));
+        return new Response("ok");
+      },
+    });
+    for (const app of ["slow", "quick"]) bus.syncApp(app, { events: { publishes: [], consumes: [{ event: `a/${app}`, kind: "http", method: "POST", path: `/${app}` }] } });
+    const publish = (name: string, n: number) => bus.onEvent(events.addEvent({ app: "a", name, data: { n } }, Date.now()));
+    bus.start();
+    publish("slow", 1);
+    publish("slow", 2);
+    await next();
+    // Published while the slow app has not answered: it goes at once, and the slow app's later one waits its turn.
+    publish("quick", 3);
+    publish("slow", 4);
+    await next();
+    expect(sent).toEqual(["slow:1", "quick:3"]);
+    answer.shift()!();
+    await next();
+    expect(sent).toEqual(["slow:1", "quick:3", "slow:2"]);
+
+    bus.stop();
+    let idle = false;
+    const stopped = bus.idle().then(() => { idle = true; });
+    await next();
+    expect(idle).toBe(false);
+    answer.shift()!();
+    await stopped;
+    // What had not begun stays pending for the next start.
+    expect(store.listDeliveries({ app: "slow" }).map((d) => d.status)).toEqual(["pending", "ok", "ok"]);
+    expect(sent).toHaveLength(3);
+    bus.start();
+    await next();
+    expect(sent.at(-1)).toBe("slow:4");
+    answer.shift()!();
+    await bus.idle();
+    bus.stop();
+    store.close();
+    events.close();
+  });
 });
 
 describe("bus streams", () => {

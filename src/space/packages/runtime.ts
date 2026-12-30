@@ -118,7 +118,12 @@ export class PackageRuntime {
     return rotated;
   }
 
-  async register(app: RuntimeApp): Promise<void> {
+  /**
+   * Resolves once an app that is kept running answers its health check, and rejects when it does not.
+   * With `failed` it does not wait: the app starts behind (whoever needs it meanwhile waits for that
+   * start, `ensure`), and a start that fails is told there and tried again by the sweep.
+   */
+  async register(app: RuntimeApp, failed?: (error: Error) => void): Promise<void> {
     if (this.closing) throw new Error("application runtime is shutting down");
     const name = app.manifest.app;
     const old = this.apps.get(name);
@@ -127,7 +132,11 @@ export class PackageRuntime {
     if (old) await this.stop(old);
     const state: State = { app, leases: 0, streams: new Set(), lastUsed: this.now(), failures: 0, retryAt: 0, setting: this.opts.settings?.get(name) ?? old?.setting ?? {} };
     this.apps.set(name, state);
-    if (app.manifest.status === "active" && this.keptRunning(state) && !state.setting.stopped) await this.ensure(state);
+    if (app.manifest.status === "active" && this.keptRunning(state) && !state.setting.stopped) {
+      const start = this.ensure(state);
+      if (failed) start.catch(failed);
+      else await start;
+    }
   }
 
   /** Background and standalone apps run without a visitor and come back after a crash. */

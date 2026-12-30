@@ -46,8 +46,10 @@ import {
  * app answered, and recorded.
  *
  * Like the scheduler, the worker is one timer aimed at the earliest due row,
- * clamped so it recovers after a suspend; a tick delivers to different apps in
- * parallel and to one app in order.
+ * clamped so it recovers after a suspend. Each app has a queue of its own: a
+ * tick starts one for every app with something due and none running, which
+ * delivers to it one at a time, in order, until nothing is due. A slow app
+ * holds back only itself.
  */
 
 const MAX_TIMER_DELAY_MS = 60_000;
@@ -119,7 +121,10 @@ export class Bus {
   private readonly consumers = new Map<string, ConsumerSubscription[]>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
-  private ticking: Promise<void> | null = null;
+  /** Set by `stop`: an app's queue ends after the attempt it is on. */
+  private stopped = false;
+  /** The apps' queues that are running. */
+  private readonly sending = new Map<string, Promise<void>>();
 
   constructor(opts: BusOptions) {
     this.store = opts.store;
@@ -138,18 +143,20 @@ export class Bus {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.stopped = false;
     void this.tick();
   }
 
   stop(): void {
     this.started = false;
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
 
-  /** Resolves once no tick is in flight. */
+  /** Resolves once no delivery to any app is in flight. */
   async idle(): Promise<void> {
-    while (this.ticking) await this.ticking.catch(() => {});
+    while (this.sending.size) await Promise.all(this.sending.values());
   }
 
   // ---------------------------------------------------------------- manifests
@@ -357,16 +364,9 @@ export class Bus {
 
   // ---------------------------------------------------------------- worker
 
+  /** Start what is due; resolves once the apps' queues running by then are through. */
   async tick(): Promise<void> {
-    if (this.ticking) return this.ticking;
-    this.ticking = this.runTick().finally(() => {
-      this.ticking = null;
-      this.armTimer();
-    });
-    return this.ticking;
-  }
-
-  private async runTick(): Promise<void> {
+    if (this.stopped) return;
     const now = this.now();
     // Stream deliveries nobody acked go back to the queue, and out again if a consumer is there.
     for (const d of this.store.unacked(now)) {
@@ -377,30 +377,45 @@ export class Bus {
         if (again) this.push(again);
       }
     }
-    const due = this.store.dueHttp(now);
-    const byApp = new Map<string, Delivery[]>();
-    for (const d of due) byApp.set(d.app, [...(byApp.get(d.app) ?? []), d]);
-    await Promise.all(
-      [...byApp.values()].map(async (list) => {
-        // A delivery waiting for its retry holds back the app's later ones: order per app is guaranteed.
-        for (const d of list) if (!(await this.deliver(d))) break;
-      }),
-    );
+    for (const app of this.store.dueHttpApps(now)) {
+      if (this.sending.has(app)) continue;
+      // Noted before it begins: an event published from within its first delivery finds it running.
+      const queue = Promise.resolve()
+        .then(() => this.sendDue(app))
+        .catch((e) => this.log(`deliveries to ${app} failed: ${String(e)}`))
+        .finally(() => {
+          this.sending.delete(app);
+          this.armTimer();
+        });
+      this.sending.set(app, queue);
+    }
+    this.armTimer();
+    await Promise.all(this.sending.values());
+  }
+
+  /** One app's queue: its oldest delivery, then the next, until none is due or one waits for its retry. */
+  private async sendDue(app: string): Promise<void> {
+    while (!this.stopped) {
+      const d = this.store.oldestHttp(app);
+      // A delivery waiting for its retry holds back the app's later ones: order per app is guaranteed.
+      if (!d || (d.nextAt ?? 0) > this.now()) return;
+      await this.deliver(d);
+    }
   }
 
   private armTimer(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (!this.started) return;
-    const next = this.store.nextDueAt();
+    const next = this.store.nextDueAt([...this.sending.keys()]);
     if (next === undefined) return;
     const delay = Math.min(Math.max(next - this.now(), 0), MAX_TIMER_DELAY_MS);
     this.timer = setTimeout(() => void this.tick().catch((e) => this.log(`tick failed: ${String(e)}`)), delay);
     if (typeof this.timer === "object" && "unref" in this.timer) this.timer.unref();
   }
 
-  /** One attempt; false when the delivery is still pending (a retry is scheduled). */
-  private async deliver(d: Delivery): Promise<boolean> {
+  /** One attempt: the delivery ends, or its retry is scheduled. */
+  private async deliver(d: Delivery): Promise<void> {
     const now = this.now();
     const e = this.events.getEvent(d.eventId);
     if (!e) return this.skip(d, "event pruned before delivery", now);
@@ -427,30 +442,28 @@ export class Bus {
       if (res.ok) {
         await res.body?.cancel();
         this.store.patchDelivery(d.id, { status: "ok", attempts, lastStatus: res.status, lastError: undefined, endedAt: ended, nextAt: undefined });
-        return true;
+        return;
       }
       const text = (await res.text().catch(() => "")).slice(0, 300);
       const error = `${res.status}${text ? ` ${text}` : ""}`;
       if (retryable(res.status)) return this.fail(d, attempts, error, res.status, ended);
       this.store.patchDelivery(d.id, { status: "dead", attempts, lastStatus: res.status, lastError: error, endedAt: ended, nextAt: undefined });
       this.dead(d, attempts, error, e);
-      return true;
     } catch (err) {
       return this.fail(d, attempts, (err as Error).message ?? String(err), undefined, this.now());
     }
   }
 
-  /** Schedule the retry, or end the delivery as dead; false while it is still pending. */
-  private fail(d: Delivery, attempts: number, error: string, status: number | undefined, now: number): boolean {
+  /** Schedule the retry, or end the delivery as dead. */
+  private fail(d: Delivery, attempts: number, error: string, status: number | undefined, now: number): void {
     if (attempts >= MAX_ATTEMPTS) {
       this.store.patchDelivery(d.id, { status: "dead", attempts, lastStatus: status, lastError: error, endedAt: now, nextAt: undefined });
       this.dead(d, attempts, error, this.events.getEvent(d.eventId));
-      return true;
+      return;
     }
     const delay = RETRY_DELAYS_MS[attempts - 1] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] ?? 0;
     this.store.patchDelivery(d.id, { status: "pending", attempts, lastStatus: status, lastError: error, nextAt: now + delay });
     this.log(`delivery #${d.id} ${d.event} → ${d.app}: attempt ${attempts} failed (${error}); next in ${Math.round(delay / 1000)}s`);
-    return false;
   }
 
   private giveUp(d: Delivery, error: string, now: number): void {
@@ -469,10 +482,9 @@ export class Bus {
     }
   }
 
-  private skip(d: Delivery, reason: string, now: number): true {
+  private skip(d: Delivery, reason: string, now: number): void {
     this.store.patchDelivery(d.id, { status: "skipped", lastError: reason, endedAt: now, nextAt: undefined });
     this.log(`delivery #${d.id} ${d.event} → ${d.app}: skipped (${reason})`);
-    return true;
   }
 
   /** Operator: queue a dead or skipped delivery again, from attempt zero. Any other status is returned unchanged. */

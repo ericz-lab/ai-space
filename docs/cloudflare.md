@@ -19,7 +19,8 @@ ai-space itself never calls Cloudflare's API. It spawns no Cloudflare tool at ru
 | Reading and writing blobs, backups | `src/space/storage/`, `src/space/storage/backup/target.ts` | Bun `S3Client` against `https://<account>.r2.cloudflarestorage.com` | the same | kept |
 | Routing a hostname to an app | `src/space/router/` | Caddy on loopback, config written by ai-space | the same | kept |
 | Who is logged in (`X-Space-User` from `Cf-Access-Authenticated-User-Email`) | `src/space/router/caddyfile.ts` | header set by the edge | the same | kept |
-| Workers, Pages, KV, D1 (Wrangler's domain) | nowhere | not used | not used | none: no app or script in ai-space or on the deployed machine uses Wrangler |
+| The Feishu login bridge, a Worker with its secrets, and the Access identity provider that points at it: optional, only for a space whose people sign in with Feishu | `deploy/feishu-oidc/`, [Feishu login](#feishu-login) | none | its own `deploy.ts`, over Cloudflare's API | separate from the space: nothing in ai-space calls it |
+| Any other Worker, Pages, KV, D1 (Wrangler's domain) | nowhere | not used | not used | none: no app or script in ai-space or on the deployed machine uses Wrangler |
 
 The single list of these objects in code is `src/cli/setup/cloudflare.ts`: the ingress, DNS and Access bodies, and the `cf` commands that create them, in order. `setup` prints them for the machine it runs on; this page and install.md show the same commands.
 

@@ -41,7 +41,6 @@ import { bodyFields } from "../decode.ts";
  *   GET    /api/pets/mood                the Space's mood for the panel's own pet and the clients' (docs/app-spec.md#space-mood)
  *   GET    /api/panel/layout             order + hidden
  *   PUT    /api/panel/layout             { order?: { apps?, agents?, widgets? }, hidden?, sizes?, hiddenWidgets?, screens?, frames?, widgetAlign? }
- *   GET    /api/panel/appcolor?app=      <meta name="theme-color"> of the app's entry page
  *   GET    /api/panel/icons              { active, packs: [{ name, icons }] } (docs/panel.md#icon-packs)
  *   PUT    /api/panel/icons              { active: "<pack>" | null }
  *   GET    /api/panel/icons/:pack/:kind?id=   one icon file (kind: app | agent)
@@ -151,7 +150,6 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
   const NONE: Overrides = { app: new Map(), agent: new Map() };
   const overridesFor = async (req: Request): Promise<Overrides> => (icons && new URL(req.url).searchParams.get("icons") !== "manifest" ? icons.overrides() : NONE);
   const tier = (v: { peer?: string }) => (v.peer ? 1 : 0);
-  const colorCache = new Map<string, { at: number; color: string }>();
 
   const wrap =
     (h: Handler): Handler =>
@@ -427,29 +425,6 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     },
 
     ...(icons ? iconRoutes(icons, wrap) : {}),
-
-    "/api/panel/appcolor": {
-      GET: wrap(async (req) => {
-        const n = name(new URL(req.url).searchParams.get("app") ?? "");
-        const m = entryOf(n).manifest;
-        if (!m.url) throw new NotFound("app has no url");
-        const hit = colorCache.get(n);
-        if (hit && Date.now() - hit.at < 3_600_000) return json({ ok: true, color: hit.color });
-        // The public entry may sit behind an access layer; a local service is probed on loopback instead.
-        const probe = m.service ? `http://127.0.0.1:${m.service.port}/` : m.url;
-        let color = "";
-        try {
-          const r = await (opts.fetch ?? fetch)(probe, { signal: AbortSignal.timeout(5_000) });
-          const html = (await r.text()).slice(0, 65_536);
-          const mm = html.match(/<meta[^>]+name=["']theme-color["'][^>]*content=["']([^"']+)["']/i) ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*name=["']theme-color["']/i);
-          if (mm?.[1]) color = mm[1].trim().slice(0, 32);
-        } catch {
-          /* unreachable: report no color rather than a guess */
-        }
-        colorCache.set(n, { at: Date.now(), color });
-        return json({ ok: true, color });
-      }),
-    },
   };
 }
 

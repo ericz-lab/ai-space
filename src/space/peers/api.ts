@@ -38,9 +38,8 @@ import { newSession, takenOnce, takenRun } from "./sent.ts";
  *   GET   /api/peers/:peer/pages/sites[/:name/(versions|chat|view|live)]  the peer's W-Pages, read only (forwarded)
  *   GET   /api/peers/:peer/apps/:app/icon               forwarded like the routes below, but read whole first
  *   GET   /api/peers/:peer/agents/:app/:agent/avatar    (`picture`): a cut-short image is a 502, never a 200
- *   GET   /api/peers/:peer/apps/:app/appcolor           ┐ forwarded to the peer's /api/peer/... with
- *   GET   /api/peers/:peer/widgets/:app/:name/embed     │ the token and extra headers added, the
- *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ answer streamed back as is
+ *   GET   /api/peers/:peer/widgets/:app/:name/embed     ┐ forwarded to the peer's /api/peer/... with the token and
+ *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ extra headers added, the answer streamed back as is
  *   POST  /api/peers/:peer/agents/:app/:agent/warm      │
  *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image|/file]] │
  *   GET   /api/peers/:peer/agents/runs                  │
@@ -359,7 +358,6 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     "/api/peers/:peer/pages/sites/:name/view": { GET: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/pages/sites/:name/live": { GET: proxy() },
     "/api/peers/:peer/apps/:app/icon": { GET: picture(FORWARD_TIMEOUT_MS) },
-    "/api/peers/:peer/apps/:app/appcolor": { GET: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/avatar": { GET: picture(FORWARD_TIMEOUT_MS) },
     // The peer's embed page arrives on this panel's origin: it keeps the sandbox the peer gave it.
     "/api/peers/:peer/widgets/:app/:name/embed": {

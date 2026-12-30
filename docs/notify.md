@@ -73,7 +73,7 @@ Levels map to the leading emoji the existing apps already use by convention, so 
 | level | emoji | meaning |
 | --- | --- | --- |
 | `alert` | 🚨 | act now |
-| `warn` | ⚠️ | worth knowing, no action |
+| `warn` | ⚠️ | something to look into, not urgent: the [inbox](#inbox) keeps it under "to handle" until it is done |
 | `success` | ✅ | something finished |
 | `report` | 📊 | periodic digest |
 | `info` | none | everything else |

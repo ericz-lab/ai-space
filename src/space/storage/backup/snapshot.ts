@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Database } from "bun:sqlite";
 import { hashFile } from "./archive.ts";
@@ -61,7 +61,18 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
     }
   };
 
-  const walk = async (dir: string, rel: string): Promise<void> => {
+  /**
+   * The folders a walk is in, with the one it is about to enter; undefined, with a note, for a link
+   * back to one of them: followed, it would be copied again and again until the path is too long.
+   */
+  const enter = async (path: string, within: string[], shown: string): Promise<string[] | undefined> => {
+    const real = await realpath(path).catch(() => path);
+    if (!within.includes(real)) return [...within, real];
+    manifest.skipped.push(`${shown}: a link back to a folder it is in`);
+    return undefined;
+  };
+
+  const walk = async (dir: string, rel: string, within: string[]): Promise<void> => {
     let names: string[];
     try {
       names = (await readdir(dir)).sort();
@@ -75,7 +86,8 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
       if (!s) continue;
       if (s.isDirectory()) {
         if (input.shallow || matcher(relPath, true)) continue;
-        await walk(path, relPath);
+        const inside = await enter(path, within, relPath);
+        if (inside) await walk(path, relPath, inside);
         continue;
       }
       if (!s.isFile() || matcher(relPath, false)) continue;
@@ -104,7 +116,7 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
       await copy("file", path, join(stageDir, STAGE_FILES, relPath), `${STAGE_FILES}/${relPath}`, relPath);
     }
   };
-  await walk(dataDir, "");
+  await walk(dataDir, "", await enter(dataDir, [], "") ?? []);
 
   // A directory outside the data dir, whole (its git history too), as plain files; links are not followed.
   for (const extra of input.extra ?? []) {
@@ -140,16 +152,18 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
   const blobDir = join(dataDir, STAGE_BLOBS);
   if (wantBlobs && !input.shallow) {
     if (await isDir(blobDir)) {
-      const copyTree = async (dir: string, rel: string) => {
+      const copyTree = async (dir: string, rel: string, within: string[]) => {
         for (const name of (await readdir(dir)).sort()) {
           const path = join(dir, name);
           const relPath = rel ? `${rel}/${name}` : name;
           const s = await stat(path).catch(() => undefined);
-          if (s?.isDirectory()) await copyTree(path, relPath);
-          else if (s?.isFile()) await copy("blob", path, join(stageDir, STAGE_BLOBS, relPath), `${STAGE_BLOBS}/${relPath}`, `${STAGE_BLOBS}/${relPath}`);
+          if (s?.isDirectory()) {
+            const inside = await enter(path, within, `${STAGE_BLOBS}/${relPath}`);
+            if (inside) await copyTree(path, relPath, inside);
+          } else if (s?.isFile()) await copy("blob", path, join(stageDir, STAGE_BLOBS, relPath), `${STAGE_BLOBS}/${relPath}`, `${STAGE_BLOBS}/${relPath}`);
         }
       };
-      await copyTree(blobDir, "");
+      await copyTree(blobDir, "", await enter(blobDir, [], "") ?? []);
     } else manifest.skipped.push("blobs: no filesystem blob store");
   } else if (!wantBlobs && (await isDir(blobDir))) manifest.skipped.push("blobs/: not in backup.include");
   if (input.blobUrl?.startsWith("s3://")) manifest.skipped.push(`blob store ${input.blobUrl} is on S3 and is not copied`);

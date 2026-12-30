@@ -42,7 +42,6 @@ import type { OpsView } from "../ops/types.ts";
  *   DELETE /api/peer/memory/:file?base             ┘
  *   GET  /api/peer/pages/sites[/:name/(versions|chat|view|live)]   = /api/pages/sites…: this space's pages, read only
  *   GET  /api/peer/pages/preview/*                 a page's files for a hub's viewer (pages/peers.ts)
- *   GET  /api/peer/apps/:app/appcolor              = /api/panel/appcolor?app=
  *   GET  /api/peer/agents/:app/:agent/avatar       = /api/agents/:app/:agent/avatar
  *   GET  /api/peer/widgets/:app/:name/embed        = /api/widgets/:app/:name/embed
  *   GET  /api/peer/apps/:app/proxy/api/*           GET http://127.0.0.1:<service.port>/api/* on the app itself (a WebSocket
@@ -322,13 +321,6 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     },
     "/api/peer/apps/:app": { DELETE: guard(mirror(opts.panel, "/api/apps/:app", "DELETE")) },
     "/api/peer/apps/:app/icon": { GET: guard(mirror(opts.panel, "/api/apps/:app/icon", "GET")) },
-    "/api/peer/apps/:app/appcolor": {
-      GET: guard((req) => {
-        const url = new URL("/api/panel/appcolor", req.url);
-        url.searchParams.set("app", req.params.app ?? "");
-        return handlerOf(opts.panel, "/api/panel/appcolor", "GET")(Object.assign(new Request(url), { params: {} }), undefined as unknown as Bun.Server<unknown>);
-      }),
-    },
     "/api/peer/agents/:app/:agent/avatar": { GET: guard(mirror(opts.panel, "/api/agents/:app/:agent/avatar", "GET")) },
     "/api/peer/apps/:app/proxy/*": {
       GET: guard(async (req, server) => {
