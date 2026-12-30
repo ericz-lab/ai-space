@@ -12,7 +12,7 @@ import { RemoteDoor, serveEntry } from "./entry.ts";
 import { type LinkOptions, type LinkState, RelayLink } from "./link.ts";
 import { PairingBook, type PairingView } from "./pairing.ts";
 import { PAIR_PATH } from "./page.ts";
-import { DEFAULT_RELAY, type RelayAddress } from "./protocol.ts";
+import { DEFAULT_RELAY, type RelayAddress, spaceLabel } from "./protocol.ts";
 
 /**
  * Remote access (docs/remote.md): off until the person turns it on. On, the Space dials the relay, gets a certificate
@@ -162,6 +162,8 @@ export class RemoteAccess {
     await chmod(this.dir, 0o700);
     const key = await this.identity();
     const publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
+    // Known before the relay says it: a relay with a list is given this name first.
+    this.label = spaceLabel(publicDer);
     this.live = new Set(this.o.auth.devices().map((d) => d.id));
     this.at = { state: "connecting" }; this.problem = undefined; this.failures = 0;
     this.link = new RelayLink({
@@ -192,7 +194,7 @@ export class RemoteAccess {
   private moved(s: LinkState): void {
     if (s.state === "refused" && this.at.state !== "refused") this.o.log?.(`[remote] the relay ${this.relay.zone} does not take this space: ${s.reason}`);
     this.at = s;
-    if (s.state === "connected") { this.label = s.host.slice(0, s.host.indexOf(".")); void this.stand(); }
+    if (s.state === "connected") void this.stand();
   }
 
   private async stand(): Promise<void> {

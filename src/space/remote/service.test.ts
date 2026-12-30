@@ -25,8 +25,8 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<v
 }
 
 /** A Space behind a relay, as a phone meets it; `reached` counts what got past the door. */
-async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}) {
-  const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows: () => true, limits: { arrivals: [9999, 9999], visits: [9999, 9999], visitsPerSpace: [9999, 9999], ...limits } });
+async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}, allows: (label: string) => boolean = () => true) {
+  const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows, limits: { arrivals: [9999, 9999], visits: [9999, 9999], visitsPerSpace: [9999, 9999], ...limits } });
   await relay.start(); ends.push(() => relay.close());
   const home = await mkdtemp(join(tmpdir(), "r-"));
   const auth = new AuthService(new AuthStore(new Database(":memory:")));
@@ -188,6 +188,19 @@ test("a phone reads which machines and models there are, and changes neither", a
   s.reached.length = 0;
   for (const [m, p] of [["PUT", "/api/model/gateway/providers/x/key"], ["POST", "/api/peers"], ["POST", "/api/peers/box/migrate"], ["POST", "/api/peers/box/rename"], ["POST", "/api/panel/connections"], ["DELETE", "/api/panel/connections/x"], ["POST", "/api/tasks"], ["POST", "/api/packages"], ["POST", "/api/panel/packages"], ["GET", "/api/service-tokens"]]) expect(`${p} ${await status(m!, p!)}`).toBe(`${p} 403`);
   expect(s.reached).toEqual([]);
+});
+
+test("a Space the relay does not take says so, with the name to put on its list", async () => {
+  let listed = "";
+  const s = await setup({}, {}, (label) => label === listed);
+  await s.remote.set({ enabled: true });
+  await until(() => s.remote.view().state === "refused");
+  const { label, url } = s.remote.view();
+  expect([label?.length, url]).toEqual([20, undefined]);
+  listed = label!;
+  await s.remote.set({ enabled: false });
+  await on(s);
+  expect(s.remote.view().label).toBe(listed);
 });
 
 test("a damaged certificate is asked for anew and takes nothing down", async () => {
