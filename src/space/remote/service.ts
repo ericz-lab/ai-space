@@ -43,6 +43,8 @@ export type RemoteView = {
   apart?: Apart;
   /** When a certificate that was not given is asked for again. */
   retryAt?: string;
+  /** The month's amount at the relay is used up: until then what passes is slow. */
+  slowUntil?: string;
   url?: string;
   /** The name this Space has at the relay, for a relay that asks for a list. */
   label?: string;
@@ -86,6 +88,7 @@ export class RemoteAccess {
   private failures = 0;
   private notBefore = 0;
   private awaySince?: number;
+  private slowUntil?: string;
   private apart?: Apart;
   private lookLater?: ReturnType<typeof setTimeout>;
   private retry?: ReturnType<typeof setTimeout>;
@@ -124,6 +127,7 @@ export class RemoteAccess {
       ...this.settings, state: shown, relay: `${this.relay.zone}:${this.relay.port}`,
       ...(this.at.state === "refused" ? { problem: this.at.reason, refusal: this.at.reason, ...(this.at.at ? { refusalAt: this.at.at } : {}) } : this.problem ? { problem: this.problem } : {}),
       ...(shown === "connecting" && this.apart ? { apart: this.apart } : {}), ...(shown === "certificate" && this.problem && this.notBefore > Date.now() ? { retryAt: iso(this.notBefore) } : {}),
+      ...(shown === "ready" && this.slowUntil ? { slowUntil: this.slowUntil } : {}),
       ...(this.entry ? { url: this.entry.door.origin } : {}), ...(this.label ? { label: this.label } : {}),
       devices: this.o.auth.devices().map((d) => ({ id: d.id, name: d.name, createdAt: iso(d.createdAt), lastSeenAt: d.lastSeenAt === null ? null : iso(d.lastSeenAt) })),
     };
@@ -178,10 +182,10 @@ export class RemoteAccess {
     // Known before the relay says it: a relay with a list is given this name first.
     this.label = spaceLabel(publicDer);
     this.live = new Set(this.o.auth.devices().map((d) => d.id));
-    this.at = { state: "connecting" }; this.problem = undefined; this.failures = 0; this.near();
+    this.at = { state: "connecting" }; this.problem = undefined; this.slowUntil = undefined; this.failures = 0; this.near();
     this.link = new RelayLink({
       relay: this.relay, key, publicDer, entry: () => this.entry?.path,
-      onState: (s) => this.moved(s),
+      onState: (s) => this.moved(s), onSlow: (until) => { this.slowUntil = until; },
       ...(this.o.log ? { log: this.o.log } : {}), ...(this.o.dial ? { dial: this.o.dial } : {}), ...(this.o.retryMs ? { retryMs: this.o.retryMs } : {}),
     });
     this.link.start();

@@ -29,6 +29,12 @@ test("every state that is not ready says what to do, and that it is tried again"
   for (const words of ["gives out no more certificates", "asks again in 30 min", "too many certificates (50)"]) expect(limit).toContain(words);
 });
 
+test("a Space that is slowed down is ready, and says why it is slow and until when", () => {
+  const url = "https://a.relay.test", slow = standing({ state: "ready", url, slowUntil: new Date(Date.now() + 72 * 3600_000).toISOString() });
+  for (const words of ["Ready.", "traffic through the relay is used up", "in 3 d"]) expect(slow).toContain(words);
+  expect(standing({ state: "ready", url })).not.toContain("used up");
+});
+
 test("a refusal this version does not know is told with the relay's own word, in both languages", () => {
   expect(standing({ state: "refused", refusal: "sleeping" })).toContain("(sleeping)");
   expect(standing({ state: "refused", refusal: "sleeping" }, "zh")).toContain("（sleeping）");

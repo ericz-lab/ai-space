@@ -117,6 +117,7 @@ const status = async (ctx: Ctx, argv: string[]) => {
   ctx.print.kv([["remote access", STATE[v.state]], ["address", v.url], ["relay", v.enabled ? v.relay : ""], ["terminal", v.enabled ? (v.terminal ? "open to connected devices" : "closed to connected devices") : ""]]);
   const trouble = troubleOf(v);
   if (trouble) ctx.print.line(TROUBLE[trouble](v));
+  if (v.slowUntil) ctx.print.line(`This month's traffic through the relay is used up, so connected devices are slow until ${new Date(v.slowUntil).toLocaleDateString()}.`);
   const now = Date.now();
   ctx.print.table(v.devices, [{ title: "id", get: (d) => d.id }, { title: "device", get: (d) => d.name }, { title: "last used", get: (d) => (d.lastSeenAt ? ago(d.lastSeenAt, now) : "never") }], "no device is connected (space remote pair)");
   return 0;

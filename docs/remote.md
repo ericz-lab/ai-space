@@ -46,7 +46,7 @@ A refusal is `{error, label, at?}` (`Refusal` in `protocol.ts`), and Settings sh
 
 ### How much a Space may use
 
-10 GB a month for each Space, counted once for what passes in either direction, and 1000 GB for the relay. That is about 330 MB a day, which should be far above what a person's panel, chats and pictures take (an estimate, not measured), and far below what a tunnel for films needs. A Space that used its amount up is slowed down, not cut off: 64 KB a second in place of 2 MB, and 24 visitors' connections in place of 192, until the first of the next month (UTC). A chat still works then; a page that is not in the phone's cache takes long. When the relay's own amount is used up, every Space is slowed down so. Each ping tells the Space what it used: `use: {bytes, of, slow, until}`.
+10 GB a month for each Space, counted once for what passes in either direction, and 1000 GB for the relay. That is about 330 MB a day, which should be far above what a person's panel, chats and pictures take (an estimate, not measured), and far below what a tunnel for films needs. A Space that used its amount up is slowed down, not cut off: 64 KB a second in place of 2 MB, and 24 visitors' connections in place of 192, until the first of the next month (UTC). A chat still works then; a page that is not in the phone's cache takes long. When the relay's own amount is used up, every Space is slowed down so. Each ping tells the Space what it used: `use: {bytes, of, slow, until}`. Settings and `space remote` say so while it is slowed down, and until when.
 
 Slowed down is no hard end: 64 KB a second for a whole month is another 160 GB. What the relay's owner pays for traffic is bounded by the provider's own alarm, not by this.
 

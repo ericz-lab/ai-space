@@ -379,6 +379,17 @@ test("a relay that does not answer for a while is told with its reason, and forg
   expect(s.remote.view()).not.toHaveProperty("apart");
 });
 
+test("a Space whose month at the relay is used up says until when it is slow, and stops saying it", async () => {
+  const s = await setup();
+  await on(s);
+  const { limits, ping } = s.relay as unknown as { limits: { bytesPerMonth: number }; ping(): void }, most = limits.bytesPerMonth;
+  limits.bytesPerMonth = 0; ping.call(s.relay);
+  await until(() => s.remote.view().slowUntil !== undefined);
+  expect(s.remote.view()).toMatchObject({ state: "ready", slowUntil: expect.stringMatching(/-01T00:00:00\.000Z$/) });
+  limits.bytesPerMonth = most; ping.call(s.relay);
+  await until(() => s.remote.view().slowUntil === undefined);
+});
+
 test("a certificate that was refused is told with the authority's words and the next try", async () => {
   const s = await setup({ acme: { directory: "https://ca.test/directory", fetch: async () => new Response('{"detail":"too many"}', { status: 429 }) } });
   await s.remote.set({ enabled: true });

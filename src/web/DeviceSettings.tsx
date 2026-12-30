@@ -37,7 +37,7 @@ export function Standing({ view, busy, onAgain }: { view: View; busy: boolean; o
   const { lang, t } = useLang();
   const { copied, copy } = useCopied(2000);
   const trouble = troubleOf(view), state = STATE[view.state];
-  if (!trouble) return state ? <p className="setnote" role="status">{t(state)}</p> : null;
+  if (!trouble) return state ? <p className="setnote" role="status">{t(state)}{view.slowUntil && <> {t("devices.slow", { when: untilTime(view.slowUntil, lang) })}</>}</p> : null;
   const relayRefused = view.state === "refused";
   // A turn and a day's count are only waited for.
   const askable = relayRefused && trouble !== "wait" && trouble !== "address";
