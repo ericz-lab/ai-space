@@ -1,7 +1,7 @@
 import { splitChoices } from "../space/agents/choices.ts";
 
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
-const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
+const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
 // It ends where bold or struck text around it does (`**https://…**, next`).
 export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>　-〿一-鿿＀-￯])+/g;
 // Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
@@ -51,6 +51,16 @@ const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").
 /** Code between backticks, and a character kept from being markup. */
 const CODE = /(`+)([\s\S]*?[^`])\1(?!`)/g;
 const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~-])/g;
+/**
+ * A path on Windows up to its last backslash, `C:\Users\me\` or `\\server\share\`, a folder's name of a few words too. Its
+ * backslashes are no escapes (`\.codex`), save two for one, as a careful agent writes them.
+ */
+const WINDOWS_PATH = /(^|[^A-Za-z0-9\\])((?:[A-Za-z]:|\\\\(?:\\\\)?[A-Za-z0-9][\w.$-]*)\\(?:(?:\*{1,2}|[^\\\s:*?|\x00]*(?: [^\\\s:*?|[\]\x00]+){0,3})\\)*)/g;
+/** The backslashes of such a path as `mark`, out of the way of `ESCAPED`. */
+const keepPaths = (s: string, mark: string) => s.replace(WINDOWS_PATH, (_, before: string, path: string) => before + path.replace(/^\\{2,4}/, mark + mark).replace(/\\{1,2}/g, mark));
+/** Stands for such a backslash until the text is drawn; `escape` takes it out of what a reply says. */
+const BACKSLASH = "\x01";
+const backslashes = (s: string) => s.replaceAll(BACKSLASH, "\\");
 // Where a link or a picture leads: in angle brackets anything, spaces too; else up to the parenthesis that closes it, holding pairs of them (`app/(auth)/page.tsx`).
 const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
 const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))\)`;
@@ -60,15 +70,15 @@ const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
 const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))\)`, "g");
 
 /** `__bold__`, not a name that holds or touches the marks: `mcp__github__search`, `src/__tests__/a.ts`, `__init__.py`. */
-const UNDERSCORED = /(^|[^A-Za-z0-9/])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/]|\.[A-Za-z0-9])/g;
+const UNDERSCORED = /(^|[^A-Za-z0-9/\x01])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/\x01]|\.[A-Za-z0-9])/g;
 /** `*italic*`, not the stars of `src/*.ts, test/*.ts`. */
-const STARRED = /(^|[^*/])\*(?!\.[A-Za-z])(?=\S)([^*]*[^*\s/])\*(?!\*)/g;
+const STARRED = /(^|[^*/\x01])\*(?!\.[A-Za-z])(?=\S)([^*]*[^*\s/\x01])\*(?!\*)/g;
 
 /** Whether a `**` or `~~` between two pieces of text may open and close: not between two slashes, nor where a path's stars begin or end it (`**` + `/*.ts`, `src/**`). */
 function flanks(before: string, after: string): { opens: boolean; closes: boolean } {
-  const slash = before.endsWith("/");
-  if (slash && after.startsWith("/")) return { opens: false, closes: false };
-  return { opens: /^\S/.test(after) && !after.startsWith("/*") && !(slash && /^[.,;:)\]|，。、；：）]/.test(after)), closes: /\S/.test(before.at(-1) ?? "") };
+  const slash = /[/\x01]/.test(before.at(-1) ?? "");
+  if (slash && /^[/\x01]/.test(after)) return { opens: false, closes: false };
+  return { opens: /^\S/.test(after) && !/^[/\x01]\*/.test(after) && !(slash && /^[.,;:)\]|，。、；：）]/.test(after)), closes: /\S/.test(before.at(-1) ?? "") };
 }
 
 /** Text between two `mark`s in `tag`: one opens before a character and closes after one, so `2 ** 3 ** 4` stays as written. */
@@ -96,7 +106,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
   /** A target as written, its escaped characters read; null when it holds markup already made, which has no place in an attribute. */
   const target = (raw: string): string | null => {
-    const said = raw.replace(/\x00(\d+)\x00/g, (_, index: string) => slots[Number(index)] ?? "");
+    const said = backslashes(raw.replace(/\x00(\d+)\x00/g, (_, index: string) => slots[Number(index)] ?? ""));
     return said.includes("<") ? null : said;
   };
   /** Where markup already made begins in an address, which ends there; its length without any. */
@@ -112,8 +122,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
-  const text = escape(source)
-    .replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`))
+  const text = keepPaths(escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`)), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -141,10 +150,10 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     })
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
 ;
-  return restore(between(between(text, "**", "strong"), "~~", "del")
+  return backslashes(restore(between(between(text, "**", "strong"), "~~", "del")
     .replace(UNDERSCORED, "$1<strong>$2</strong>")
     .replace(STARRED, "$1<em>$2</em>")
-    .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>"));
+    .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>")));
 }
 function cells(line: string): string[] {
   const parts = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
@@ -196,7 +205,7 @@ function separatorsOf(header: string, line = ""): string[] | null {
 
 /** What a line does with bold text: whether some is open at its end, and whether it closes what a line before it opened (`within`). */
 function boldOf(line: string, within: boolean): { open: boolean; closes: boolean } {
-  const parts = line.trim().replace(CODE, "x").replace(ESCAPED, "x").replace(BARE_URL, "x").split("**");
+  const parts = keepPaths(line.trim().replace(CODE, "x"), BACKSLASH).replace(ESCAPED, "x").replace(BARE_URL, "x").split("**");
   let open = within;
   let closes = false;
   for (let i = 1; i < parts.length; i++) {

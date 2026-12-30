@@ -137,7 +137,7 @@ test("the wider targets and marks stay inert and quick", () => {
   expect(mdHtml("[x](https://e.com/`a`)")).not.toContain('href="https://e.com/<');
   expect(mdHtml("[x](src/a\\_b.ts)")).toBe('<p><span class="md-file" title="src/a_b.ts">x</span></p>');
   const began = performance.now();
-  for (const s of ["[x](", "[x](a(", "(((", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x](("]) mdHtml(s.repeat(3000));
+  for (const s of ["[x](", "[x](a(", "(((", "C:\\a b c d ", " \\\\a\\b c", "/**", "__a", "*a/", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x](("]) mdHtml(s.repeat(3000));
   mdHtml(`https://e.com/${")".repeat(20_000)}`);
   mdHtml(`[x](${"(a)".repeat(10_000)}`);
   expect(performance.now() - began).toBeLessThan(3000);
@@ -180,4 +180,15 @@ test("the underscores and stars of names and paths stay", () => {
   expect(mdHtml("___x___ *a* *b* 中*文*字")).toBe("<p><em><strong>x</strong></em> <em>a</em> <em>b</em> 中<em>文</em>字</p>");
   expect(mdHtml("**src/** **/etc/hosts** **A**/**B** `a`**`b`**")).toBe("<p><strong>src/</strong> <strong>/etc/hosts</strong> <strong>A</strong>/<strong>B</strong> <code>a</code><strong><code>b</code></strong></p>");
   expect(mdHtml("**see src/**/*.ts\nnow**")).toBe("<p><strong>see src/**/*.ts</strong></p><p><strong>now</strong></p>");
+});
+
+test("a Windows path keeps its backslashes, written once or twice", () => {
+  const kept = String.raw`C:\Users\dana\.codex\config.toml`;
+  expect(mdHtml(kept)).toBe(`<p>${kept}</p>`);
+  expect(mdHtml(kept.replaceAll("\\", "\\\\"))).toBe(`<p>${kept}</p>`);
+  for (const s of [String.raw`\\server\share\_new\#a`, String.raw`见 D:\work\src\__tests__\total.test.ts。`, String.raw`(C:\Program Files (x86)\.bin\_x)`, String.raw`C:\Users\Dana Smith\.codex`, String.raw`C:\src\**\*.ts and D:\src\**\*.ts`, String.raw`C:\a\*.ts and C:\b\*.ts`]) expect(mdHtml(s)).toBe(`<p>${s}</p>`);
+  expect(mdHtml(String.raw`\\\\server\\share\\_new`)).toBe(String.raw`<p>\\server\share\_new</p>`);
+  expect(mdHtml(String.raw`**C:\a\.b** and \*literal\* \_x\_`)).toBe(String.raw`<p><strong>C:\a\.b</strong> and *literal* _x_</p>`);
+  // The mark that stands for one is not a reply's to write.
+  expect(mdHtml("a\x01b \x000\x00 `c`")).toBe("<p>ab 0 <code>c</code></p>");
 });
