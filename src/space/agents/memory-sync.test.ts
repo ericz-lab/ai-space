@@ -318,7 +318,8 @@ test("a peer without the scope, an older peer and a peer that is down are listed
   const closed = await machine("beta", { scopes: ["panel"] });
   const old = await machine("gamma", { noRoutes: true });
   const down = await machine("delta");
-  const h = await hub([ok.peer, closed.peer, old.peer, down.peer]);
+  const peers = [ok.peer, closed.peer, old.peer, down.peer];
+  const h = await hub(peers);
   await h.write("zh.md", fact("Zh", "Chinese"));
   const s = await h.sync.sync();
   expect(Object.fromEntries(s.peers.map((p) => [p.name, p.state]))).toEqual({ alpha: "ok", beta: "not-granted", gamma: "unsupported", delta: "ok" });
@@ -332,6 +333,9 @@ test("a peer without the scope, an older peer and a peer that is down are listed
   expect(s2.peers.find((p) => p.name === "delta")!.at).toBe(before);
   expect(await down.has("more.md")).toBe(false);
   expect(down.calls.filter((c) => c.includes("more.md"))).toEqual([]);
+  // Taken out of the peers it is listed no more.
+  peers.pop();
+  expect((await h.sync.sync()).peers.map((p) => p.name)).toEqual(["alpha", "beta", "gamma"]);
 });
 
 test("a file that changes on the peer between the list and the write is left for the next round", async () => {
