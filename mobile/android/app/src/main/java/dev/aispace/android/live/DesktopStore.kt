@@ -388,7 +388,12 @@ class DesktopStore(
     /** Input reaches the host now: the host takes it and the viewer has not turned it off. */
     val inputOn: Boolean get() = usable
 
+    /** The buttons the machine holds, as last sent. */
+    var buttons = 0
+        private set
+
     fun pointer(x: Double, y: Double, buttons: Int) {
+        this.buttons = buttons
         if (usable) link?.send(DeskSend.pointer(x, y, buttons))
     }
 

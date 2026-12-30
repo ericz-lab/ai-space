@@ -386,7 +386,8 @@ private fun mouse(store: DesktopStore, view: DeskView, type: PointerEventType, a
         store.wheel(scroll.x * 40.0, scroll.y * 40.0)
         return
     }
-    if (!view.contains(at.x, at.y) && buttons == 0) return
+    // Outside the picture only a drag goes on, and its release, or the machine keeps the button down.
+    if (!view.contains(at.x, at.y) && buttons == 0 && store.buttons == 0) return
     val (fx, fy) = view.fraction(at.x, at.y)
     store.pointer(fx, fy, buttons)
 }
