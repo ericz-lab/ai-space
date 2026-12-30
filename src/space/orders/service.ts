@@ -4,6 +4,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { clip } from "../text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
@@ -160,7 +161,6 @@ export type Lead = { agent: string; member: TeamMember | undefined; director: bo
 export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: "ask" | "edit" | "full" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 /** A message on its way into a running turn, and the orders in it. */
 type Given = { text: string; orders: number[]; read: boolean };

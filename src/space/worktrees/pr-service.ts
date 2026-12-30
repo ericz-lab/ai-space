@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { cutText } from "../text.ts";
 import { type ChecksState, type GhRunner, type PrCheck, type PrChecks, type PrFound, type PrLookup, type PrState, type PrSubject, checksState, failingChecks, failingChecksMessage, lookupPr, prCommits, reviewComments, reviewCommentsMessage, runGh, summarize } from "./pr.ts";
 import { git, gitError } from "./git.ts";
 import { WorktreeError } from "./service.ts";
@@ -371,12 +372,12 @@ export class WorktreePrs {
       const names = pr.checks.filter((c) => c.bucket === "fail").map((c) => c.name);
       const shown = names.slice(0, 5).join(", ") + (names.length > 5 ? `, and ${names.length - 5} more` : "");
       void this.opts
-        .notify?.({ level: "warn", title: `Checks failing: #${pr.number} ${pr.title}`.slice(0, 120), text: `${names.length} failing on ${w.branch}: ${shown}.${w.topicId !== null ? " Reply here to tell the agent, or press Send failing checks on the topic's worktree." : ""}`, url: pr.url, key: `worktree-pr:${w.id}:failing`, ...topic })
+        .notify?.({ level: "warn", title: cutText(`Checks failing: #${pr.number} ${pr.title}`, 120), text: `${names.length} failing on ${w.branch}: ${shown}.${w.topicId !== null ? " Reply here to tell the agent, or press Send failing checks on the topic's worktree." : ""}`, url: pr.url, key: `worktree-pr:${w.id}:failing`, ...topic })
         .catch(() => {});
     }
     if (pr.state === "merged" && (was?.state === "open" || was?.state === "draft")) {
       void this.opts
-        .notify?.({ level: "info", title: `Merged: #${pr.number} ${pr.title}`.slice(0, 120), text: mergedWhole(next) ? `The branch ${w.branch} is merged. Its worktree #${w.id} can be removed (space worktree rm ${w.id}).` : `The branch ${w.branch} in worktree #${w.id} has commits this pull request does not hold: keep it until they are merged too.`, url: pr.url, key: `worktree-pr:${w.id}:merged`, ...topic })
+        .notify?.({ level: "info", title: cutText(`Merged: #${pr.number} ${pr.title}`, 120), text: mergedWhole(next) ? `The branch ${w.branch} is merged. Its worktree #${w.id} can be removed (space worktree rm ${w.id}).` : `The branch ${w.branch} in worktree #${w.id} has commits this pull request does not hold: keep it until they are merged too.`, url: pr.url, key: `worktree-pr:${w.id}:merged`, ...topic })
         .catch(() => {});
     }
   }

@@ -1,6 +1,7 @@
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
+import { clip } from "../text.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./group-store.ts";
 import { endsWithQuestion, lastWords, stripStatus } from "./status.ts";
@@ -104,7 +105,6 @@ export function handovers(text: string, members: Named[], self: string): string[
 
 export type TurnLine = { who: string; text: string; mark?: boolean };
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
  * The message of a member's turn: the preface (the group, its members, how to hand over), what was

@@ -4,7 +4,8 @@ import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts"
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
-import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
+import { type TurnWords, endWords, needsWords } from "../notify/turn.ts";
+import { clip } from "../text.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
 

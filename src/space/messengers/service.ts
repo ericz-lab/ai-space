@@ -7,6 +7,7 @@ import { finalText } from "../feedback/prompt.ts";
 import type { Handler } from "../http.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import type { PermissionService } from "../permissions/service.ts";
+import { cutText } from "../text.ts";
 import { LEVEL_MODE, narrower } from "../permissions/types.ts";
 import type { MessageRow, MessengerStore, PersonRow } from "./store.ts";
 import { APPROVAL_CODE, BIND_CODE, type Lang, type Said, bindCodeOf, commandOf, decisionOf, framed, langOf, newCode, say, split, visible } from "./text.ts";
@@ -309,7 +310,7 @@ export class MessengerService {
     let id = p.conversation;
     if (id && !this.o.conversations.local().some((c) => c.id === id && c.agent === p.agent)) id = null;
     const made = id === null;
-    if (id === null) id = this.o.conversations.create(p.agent, `${p.name}: ${m.text.replace(/\s+/g, " ").trim().slice(0, 60)}`);
+    if (id === null) id = this.o.conversations.create(p.agent, `${p.name}: ${cutText(m.text.replace(/\s+/g, " ").trim(), 60)}`);
     // Never above "ask first", whatever the owner set for the agent: this is not the owner speaking.
     const level = narrower(this.o.permissions.resolve({ agent: p.agent }).level, "ask");
     let turn: TurnStart;

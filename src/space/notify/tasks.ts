@@ -1,4 +1,5 @@
 import type { Run, Task, TaskState } from "../scheduler/types.ts";
+import { clip } from "../text.ts";
 import type { NotifyService } from "./engine.ts";
 import type { NotificationInput } from "./types.ts";
 
@@ -76,6 +77,5 @@ export function createTaskNotifier(opts: TaskNotifierOptions): (event: TaskEvent
 }
 
 function errorText(run: Run): string {
-  const text = (run.error ?? "no error text").trim();
-  return text.length > ERROR_TEXT_MAX ? `${text.slice(0, ERROR_TEXT_MAX - 1)}…` : text;
+  return clip((run.error ?? "no error text").trim(), ERROR_TEXT_MAX);
 }

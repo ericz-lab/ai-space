@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
-import { DINGTALK_MARKDOWN, DISCORD_MARKDOWN, HTML, PLAIN, SLACK_MRKDWN, escapeHtml, renderFields, renderText, splitParts, splitText, truncate } from "./render.ts";
+import { DINGTALK_MARKDOWN, DISCORD_MARKDOWN, HTML, PLAIN, SLACK_MRKDWN, escapeHtml, renderFields, renderText, splitParts, splitText } from "./render.ts";
+import { clip } from "../text.ts";
 import type { Channel, Level, Notification } from "./types.ts";
 
 /**
@@ -87,8 +88,8 @@ export const TRANSPORTS: Record<Channel["kind"], Transport> = {
 
 /** Plain text as an HTML caption of at most `max` characters once escaped: the headline is sent with `parse_mode: HTML`. */
 export function htmlCaption(plain: string, max: number): string {
-  let cut = truncate(plain, max);
-  while (escapeHtml(cut).length > max) cut = truncate(cut, cut.length - (escapeHtml(cut).length - max));
+  let cut = clip(plain, max);
+  while (escapeHtml(cut).length > max) cut = clip(cut, cut.length - (escapeHtml(cut).length - max));
   return escapeHtml(cut);
 }
 
@@ -369,7 +370,7 @@ async function post(fetch: Fetch, url: string, body: string | FormData, timeoutM
 
 async function expectOk(res: Response, what: string): Promise<void> {
   if (res.ok) return;
-  const text = truncate((await res.text().catch(() => "")).trim(), 300);
+  const text = clip((await res.text().catch(() => "")).trim(), 300);
   if (res.status === 429) throw new TransportError(`${what}: 429 ${text}`.trim(), { retryAfterMs: retryAfterHeader(res) });
   throw new TransportError(`${what}: ${res.status} ${text}`.trim(), { final: res.status < 500 });
 }

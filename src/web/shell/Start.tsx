@@ -7,6 +7,7 @@ import { DEVELOPER, type Permission, type ProjectView, type SessionKey, type Tur
 import { type PlainBar, moveBox } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
+import { cutText } from "../../space/text.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
@@ -208,7 +209,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const begins = (row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, r: { run: string | null; conversation: string | null }, turn: Turn): string => {
     const id = r.conversation ?? `${STAND_IN}${r.run}`;
     const now = Date.now();
-    setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: ownWords(turn.message).split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now }, !forkOf);
+    setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: cutText(ownWords(turn.message).split("\n")[0]!, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now }, !forkOf);
     if (r.run) {
       started(id, r.run, null);
       setSaying(id, turn);
