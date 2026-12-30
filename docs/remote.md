@@ -19,7 +19,94 @@ No account, no Cloudflare and no client on the phone but a browser are needed; t
 
 A Space keeps one control connection open. It names its key, signs a challenge and is told its host. For each visitor the relay sends a token over it, and the Space dials a second connection that brings the token and then carries the visitor's bytes. Both ends ping every 25 seconds and give the connection up after 70 seconds of silence; the Space dials again by itself, slower each time.
 
-`RELAY_LIMITS` bounds what one Space or one address can take: Spaces, connections at once and a second, bytes a second, idle time. One address gets a share of a Space's connections, never all of them, and a visitor that says nothing after its first message loses its place. The Space bounds what it dials by itself too.
+`RELAY_LIMITS` (`relay.ts`) bounds what one Space, one address and everybody together can take. One address gets a share of a Space's connections, never all of them, and a visitor that says nothing after its first message loses its place. The Space bounds what it dials by itself too.
+
+### Who gets a place
+
+A relay may take a list of Spaces, or everybody (`--open`). Either way a Space that came in once has a **place** (`register.ts`) and always gets in again, whatever the relay is short of: only new ones are counted. There is no account and no e-mail address; the person turns one switch on.
+
+A new Space is let in while there is
+
+- a place: 500 of them. When all are taken, the Space that was away longest gives its place up, if that is 30 days or more. It comes back as a new one, with the same name;
+- a share for its address: 3 new Spaces a day, and none for an address that has 10 connected. An IPv6 line (/64) counts as one address;
+- a share of the day: 20 new Spaces;
+- a certificate for it in this week ([below](#certificates-a-week)).
+
+For the last two it waits in a queue, first come first served, and is told about when its turn is. A Space on a relay's own list is not counted by address or day. One that came in and never asked for a certificate is forgotten after a day, any other after 180 days away. An address that keeps knocking with new keys is not even answered (60 at once, then one every two seconds).
+
+A refusal is `{error, label, at?}` (`Refusal` in `protocol.ts`), and Settings shows it as a sentence. The Space asks again by itself every ten minutes or so:
+
+| `error` | What it means |
+|---|---|
+| `not-allowed` | the relay has a list, and this Space is not on it |
+| `blocked` | the relay's owner blocked it; also said to one that is connected, which is cut with its visitors |
+| `full` | no place is left |
+| `address` | too many new Spaces from this network |
+| `wait` | in the queue; `at` is about when it comes in |
+
+### How much a Space may use
+
+10 GB a month for each Space, counted once for what passes in either direction, and 1000 GB for the relay. That is about 330 MB a day, which should be far above what a person's panel, chats and pictures take (an estimate, not measured), and far below what a tunnel for films needs. A Space that used its amount up is slowed down, not cut off: 64 KB a second in place of 2 MB, and 24 visitors' connections in place of 192, until the first of the next month (UTC). A chat still works then; a page that is not in the phone's cache takes long. When the relay's own amount is used up, every Space is slowed down so. Each ping tells the Space what it used: `use: {bytes, of, slow, until}`.
+
+Slowed down is no hard end: 64 KB a second for a whole month is another 160 GB. What the relay's owner pays for traffic is bounded by the provider's own alarm, not by this.
+
+### Certificates a week
+
+Every Space has a certificate of its own, and all are under the relay's one registered domain. What Let's Encrypt allows, read on 2026-12-29:
+
+- 50 new certificates for a registered domain in 7 days, for all accounts together; one comes back every 202 minutes ([rate limits](https://letsencrypt.org/docs/rate-limits/), of 2026-08-05).
+- A renewal, the same names again, does not count there, with or without ARI. So the number bounds how many Spaces a week can be new, not how many there are.
+- A name and its `*.` are one certificate. The same names get 5 a week.
+- A higher number for a domain can be asked for with a form. It takes a few weeks. It is meant for hosting providers and large integrations.
+- The other way is the [Public Suffix List](https://github.com/publicsuffix/list/wiki/Guidelines): on it, each Space's name would be a registered domain of its own. The list takes no entry whose only purpose is a rate limit, and generally none for small projects; it wants the request from the domain's owner and a registration that runs for more than two years.
+
+The relay hands out **40 a week**, one back every 4.2 hours, and leaves 10 to whatever else has a certificate under the domain. A Space is let in only when one can be promised to it, so its request does not run into the limit: the Space waits in the queue before it asks the authority for anything. The promise holds for a day; after that it goes to the next, and a Space that asks late takes one that is free, or is told that there is none. The count is kept over a restart. After a yes from Let's Encrypt, `--limit certificatesPerWeek=N` raises it, and `newPerDay` with it.
+
+### What one machine holds
+
+Measured with `bun scripts/relay-load.ts` on 2026-12-29, on an Apple M-series Mac with Bun 1.4.5. **Not measured on Linux**, where the process itself and the kernel's part of each connection will differ.
+
+| | |
+|---|---|
+| the relay alone | 14 MB (40 MB with the shared pages of its program) |
+| a Space that is connected and idle | 64 KB, 3 open files |
+| a visitor's connection | 25 KB, 4 open files, 0.4 ms of processor to open |
+| 1 GB passed | 0.8 s of processor |
+| a visitor that does not read | up to 1.3 MB, which is why these have a limit together |
+
+For a machine with 2 GB that other services share, the relay gets 300 MB. 500 idle Spaces are 32 MB, 2000 visitors' connections 50 MB. What stands still gets 64 MB: past it the one that stood still longest is closed, as is one that does not move for a minute. 300 visitors that begin not to read in the same moment were seen to take 207 MB in all before that caught up. Above 300 MB no visitor gets in, while Spaces still do, and `MemoryMax` in the unit is above that again.
+
+Memory would hold about 1000 connected Spaces, open files (16,384) about 2800. 500 is what this machine is given, because the line is shared and because at 40 a week it takes three months to get there. The line is held to 10 MB a second for all (`lineBytesPerSecond`), to be set below what the machine really has.
+
+### What the relay's owner sees and keeps
+
+The relay cannot read what passes. What it learns, and where that goes:
+
+| | In memory | On disk |
+|---|---|---|
+| A Space's name, since when, last seen, whether it asked for a certificate, bytes this month | yes | `spaces.json` |
+| Addresses of Spaces and visitors | while connected, and up to a day to count them; the networks (/24, /48) that visited a Space, until midnight UTC | never |
+| The host name a visitor asks for, which names the app when an app page is opened | while the connection is set up | never |
+| Questions to the name server | no | no |
+| How often somebody was turned away, by reason | since the start | no |
+
+`space relay status` shows this without any address, app or time of a visit. The log says when a Space gets a place, gives it up or is blocked. Whoever runs the machine could of course watch its network, and see which address visits which Space and app, and when. A Space's name says nothing about its owner, but it is public in the certificate logs.
+
+### Abuse
+
+An open relay gives strangers a name under its domain and a way out of a closed network. An unchanged Space shows a stranger `/pair` and nothing else, but a relay cannot tell a changed one apart: it sees only encrypted bytes. What is done:
+
+- It is no open proxy: it dials nowhere, and passes bytes only to a Space that dialled in.
+- As a tunnel it is a poor one, by the amounts and rates above.
+- A page for many visitors, such as a phishing page, ends at 300 networks a day for each Space; `status` shows how many there were. A person's phones stay far below, but anybody who visits from 300 networks can shut a Space's new networks out for that day.
+- `--block FILE` cuts a Space off within five seconds. That is how a complaint is answered.
+
+What is not solved:
+
+- Nobody notices a bad page before somebody complains or the numbers stand out. A look from outside would not find it either: a page can hide behind a path.
+- A blocked person makes a new key. What stops them is 3 new Spaces a day for an address, and the queue. Somebody with many addresses can take the week's certificates, and new people wait meanwhile.
+- One bad page can bring the whole registered domain into the browsers' warning lists, with everything else under it. An open relay is therefore better off under a domain used for nothing else.
+- Somebody with many addresses can fill the relay's connections and keep phones out while they go on.
 
 ## Names and certificates
 
@@ -106,10 +193,20 @@ A relay needs a machine with a public IPv4 address, TCP 8443 and UDP and TCP 53 
 With these the relay answers for `relay.example.com` and everything below it, and the rest of the domain stays where it is.
 
 ```bash
-space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --allow spaces.txt
+space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --allow allowed.txt
 ```
 
-`--allow` names a file of the Spaces that may connect, one name a line, read each time one connects; `--open` lets everybody in. A Space that is not on the list shows its name in Settings. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate. It needs no workspace and no running ai-space.
+`--allow` names a file of the Spaces that may connect, one name a line; `--open` takes everybody, within [the limits](#who-gets-a-place). A Space that is not on the list shows its name in Settings. `--block` names a file of those that may not, in either case. A change to a file counts within five seconds, also for a Space that is connected; while an allow file cannot be read, nobody comes in and nobody who is in is sent away.
+
+`--limit NAME=N`, as often as needed, changes one of `RELAY_LIMITS`: `--limit bytesPerMonth=20gb --limit spaces=200`. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate, the places (`spaces.json`) and the socket of its status. It needs no workspace and no running ai-space. A `spaces.json` that cannot be read stops the relay from starting: without it every known Space would have to queue again.
+
+```bash
+space relay status --dir /var/lib/ai-space-relay
+```
+
+shows the Spaces, their use, whom the relay turned away, the certificates left and the memory; `--json` gives it to a script. It reads a socket file that only the relay's user and root can open, so there is no port for it, and none of it on Windows. The log is held to 60 lines at once and one a minute after that.
+
+Before a relay is opened to everybody, go through [dev/open-relay.md](dev/open-relay.md).
 
 `deploy/relay/ai-space-relay.service` is a systemd unit. It runs one file, built on any machine:
 

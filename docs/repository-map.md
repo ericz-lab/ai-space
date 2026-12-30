@@ -146,7 +146,8 @@ Engineering notes on work done: what was measured, what was changed and why.
 
 - `ios-scroll-performance.md` (the iPhone launcher's dropped frames on widget cards)
 - `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel)
-- `mutation-testing.md` (how to run `bun run mutate` and read its output).
+- `mutation-testing.md` (how to run `bun run mutate` and read its output)
+- `open-relay.md` (opening the relay at relay.ai-space.me to everybody: what to decide, the steps, the checks, the way back).
 
 ### release/
 
