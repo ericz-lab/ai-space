@@ -3785,6 +3785,13 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .memory-when { flex: none; }
 .memory-editor .memory-area { width: 100%; min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
 
+/* Settings, Connect a phone: the code is black on white in both themes, or a camera does not read it. */
+.phone-code { display: block; width: min(240px, 70%); margin: 20px auto 8px; border-radius: 8px; background: #fff; }
+.phone-pair .setnote { text-align: center; text-wrap: pretty; }
+.phone-ask { margin: 18px 16px 0; text-align: center; font-weight: 500; overflow-wrap: anywhere; }
+.phone-number { display: block; margin: 10px 0 6px; text-align: center; font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: .12em; text-indent: .12em; font-variant-numeric: tabular-nums; }
+.phone-pair .setbtns { justify-content: center; }
+
 /* ==========================================================================================
    Develop (docs/develop.md#the-page): a built-in page for working in a repository with a coding
    agent. Three regions in a row: the sessions on the left (`.develop-side`), the conversation

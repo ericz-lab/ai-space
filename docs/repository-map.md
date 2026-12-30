@@ -43,6 +43,10 @@ Runtime data (SQLite), ignored by git.
 
 **Checks.** A change to `deploy/install.sh` is a change to the Server archive: run the checks in the `release/` section.
 
+### deploy/relay/
+
+`ai-space-relay.service`: the systemd unit of a relay (docs/remote.md#running-a-relay).
+
 ### deploy/feishu-oidc/
 
 Cloudflare Access's Feishu authorization-code bridge, isolated from the Space runtime: Worker, Bun tests, and deployment/rollback script.
@@ -85,6 +89,7 @@ Platform services, one doc each:
 - `mesh.md` (a self-hosted private network for the hub and its peers)
 - `cross-machine.md` (proposal: one gateway for every package's page and API from another machine, the roads to it, service tokens, and the staged retirement of the spec-1 paths)
 - `auth.md` (built-in sign-in: modes, sessions, the access policy of every route)
+- `remote.md` (remote access from a phone: the relay, names and certificates, pairing, the remote entry, running a relay)
 - `terminal.md` (the web terminal and its trust boundary)
 - `browser.md` (agents' browser: accounts, tasks, the person taking a page over from a phone)
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)
@@ -207,7 +212,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
+- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `relay.ts` and `relay-main.ts` (the command without the panel, for a machine that is only a relay; docs/remote.md#running-a-relay), `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `app-catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`app-new-space.yaml`, `app-new-files.txt`).
 
@@ -758,6 +763,19 @@ Every price ai-space uses, from one place (docs/prices.md):
 
 A price literal anywhere else fails `one-place.test.ts`.
 
+### src/space/remote/
+
+Remote access (docs/remote.md):
+
+- `service.ts` (`RemoteAccess`: on or off, the link, the certificate and its renewal, the entry, revocation; the files in `<workspace>/remote/`)
+- `api.ts` (`/api/remote`)
+- `entry.ts` (the listener for what comes through the relay: `RemoteDoor`, which decides who gets in, and `remoteRoutes`, which puts it before every route), `through.ts` (`isRemote`: whether a request came that way)
+- `pairing.ts` (`PairingBook`: codes, claims, the answer), `page.ts` (`/pair`, what the phone shows)
+- `link.ts` (the Space's connection to the relay), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
+- `acme.ts`, `csr.ts` (a certificate by DNS proofs)
+- `relay.ts` (the relay), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`)
+- `testing.ts` (a certificate authority for tests).
+
 ### src/space/router/
 
 A hostname for every app without a per-app registration (docs/router.md):
@@ -1076,7 +1094,7 @@ The web UI, bundled by Bun as the Server starts:
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
 - `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
 - `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, and its direct check, docs/panel.md#settings-of-the-host)
-- `ModelPreference.tsx` (the Space's default model), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
+- `ModelPreference.tsx` (the Space's default model), `PhoneSettings.tsx` (Connect a phone, docs/remote.md), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
 - `OpsStatus.tsx` (the top of the status page: every machine's problems, resources and inspections, docs/ops.md)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)
 - `Packages.tsx` (package installation, version changes and directional sharing)

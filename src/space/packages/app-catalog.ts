@@ -16,6 +16,7 @@ import { spawnCollect } from "../runtimes/process.ts";
 import { newerVersion } from "../version-compare.ts";
 import { placeSource, replacePristine, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
+import { isRemote } from "../remote/through.ts";
 
 /**
  * The app catalog (docs/app-catalog.md): apps someone published for any Space, listed in a
@@ -620,6 +621,7 @@ export function createAppCatalogRoutes(catalog: AppCatalog, token: string) {
   const body = async (req: Request): Promise<InstallRequest> => {
     const b = (await bodyFields(req)) ?? {};
     if (b.from !== undefined && b.from !== "package" && b.from !== "source") throw new CatalogError("from is package or source");
+    if (b.trust === true && isRemote(req)) throw new CatalogError("a new publisher is trusted on the computer, not over remote access", 403);
     if (b.ref !== undefined && typeof b.ref !== "string") throw new CatalogError("ref must be a string");
     return { ...(b.from ? { from: b.from as "package" | "source" } : {}), ...(typeof b.withSource === "boolean" ? { withSource: b.withSource } : {}), ...(b.replaceSource === true ? { replaceSource: true } : {}), ...(b.replaceApp === true ? { replaceApp: true } : {}), ...(typeof b.ref === "string" ? { ref: b.ref } : {}), trust: b.trust === true };
   };

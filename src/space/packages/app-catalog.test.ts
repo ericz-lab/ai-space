@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workspacePaths } from "../workspace.ts";
+import { markRemote } from "../remote/through.ts";
 import { AppCatalog, CatalogError, createAppCatalogRoutes } from "./app-catalog.ts";
 import { catalogSources, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { PackageInstaller } from "./install.ts";
@@ -351,6 +352,10 @@ describe("app catalog", () => {
     const refused = await call("/api/app-catalog/:app/install", "POST", { headers: auth, body: "{}" }, { app: "other" });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ ok: false, code: "trust-required", publisher: { id: "theirs" } });
+    // From a phone (docs/remote.md) nobody new is trusted.
+    const away = Object.assign(new Request("http://x/api/app-catalog/other/install", { method: "POST", headers: auth, body: JSON.stringify({ trust: true }) }), { params: { app: "other" } });
+    markRemote(away);
+    expect((await routes["/api/app-catalog/:app/install"].POST(away)).status).toBe(403);
     const missing = await call("/api/app-catalog/:app/install", "POST", { headers: auth, body: "{}" }, { app: "nope" });
     expect(missing.status).toBe(404);
     expect((await call("/api/app-catalog/updates", "GET")).status).toBe(401);

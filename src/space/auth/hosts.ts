@@ -1,5 +1,5 @@
 import type { Policy } from "./gate.ts";
-import { bearer } from "./caller.ts";
+import { bearer, isOwner } from "./caller.ts";
 
 /**
  * Which `Host` names the Space API answers (docs/auth.md#host-names).
@@ -79,11 +79,12 @@ function hostRefusal(name: string): Response {
 
 /**
  * For a `self` route that takes a request without a token as the owner: the 421 `guardHosts` gives when such a
- * request comes for a name this space does not know (a rebinding page), else undefined.
+ * request comes for a name this space does not know (a rebinding page), else undefined. A request already let in as the
+ * owner (a paired device at the remote entry, docs/remote.md) proved itself.
  */
 export function unknownHost(req: Request, rules: HostRules): Response | undefined {
   const host = req.headers.get("host");
-  return bearer(req) || hostAllowed(host, rules) ? undefined : hostRefusal(hostName(host ?? ""));
+  return bearer(req) || isOwner(req) || hostAllowed(host, rules) ? undefined : hostRefusal(hostName(host ?? ""));
 }
 
 type AnyHandler = (req: any, server: any) => unknown;
