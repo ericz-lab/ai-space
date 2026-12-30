@@ -56,7 +56,7 @@ type Turn = { turn: ChatTurn; cb: ChatCallbacks; steered: SteerInput[]; end: (re
 /** The chat models a topic may take in the harness: two runtimes, as the team route offers them. */
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 
-function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string; sessionRuntimes?: Record<string, string> } = {}) {
+function harness(opts: { decide?: (prompt: string) => Promise<string | undefined> | string | undefined; noSteer?: boolean; steer?: (turn: Turn, input: SteerInput) => void; sortTimeoutMs?: number; db?: Database; data?: string; sessionRuntimes?: Record<string, string>; anotherWaitsMs?: number } = {}) {
   const db = opts.db ?? new Database(":memory:");
   const data = opts.data ?? tempDir();
   const store = new OrdersStore(db, { dataDir: data });
@@ -95,6 +95,7 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
     // The chat sessions' record of a session's runtime; a test names the ones it needs.
     sessionRuntime: (sid) => opts.sessionRuntimes?.[sid],
     sortTimeoutMs: opts.sortTimeoutMs ?? 1000,
+    ...(opts.anotherWaitsMs !== undefined ? { anotherWaitsMs: opts.anotherWaitsMs } : {}),
     log: () => {},
   });
   service.start();
@@ -588,6 +589,28 @@ describe("state, events and the notification", () => {
     const all = JSON.stringify(h.events);
     expect(all).not.toContain(Buffer.from(PNG).toString("base64"));
     expect(all).not.toContain(h.data);
+  });
+
+  test("a request that came while another waited is announced once that one is answered, unless it is answered soon too", async () => {
+    const h = harness({ anotherWaitsMs: 20 });
+    await h.service.submit({ text: "clean up" });
+    await h.service.idle();
+    const { cb } = h.turns[0]!;
+    const asks = (id: string) => cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash", title: `rm ${id}` }));
+    const answered = (id: string) => cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision: "allow" }));
+    const told = async () => { await Bun.sleep(60); return h.notes.map((n) => n.text); };
+    for (const id of ["a", "b", "c"]) asks(id);
+    expect(await told()).toEqual(["rm a"]);
+    // One the person was not told of: the one they were told of still waits.
+    answered("b");
+    expect(await told()).toEqual(["rm a"]);
+    answered("a");
+    expect(await told()).toEqual(["rm a", "rm c"]);
+    asks("d");
+    answered("c");
+    answered("d");
+    expect(await told()).toEqual(["rm a", "rm c"]);
+    expect(h.store.topic(1)!.state).toBe("working");
   });
 
   test("from the inbox: the topic's approvals and questions with their run, answered there; a reply is an order in the topic", async () => {

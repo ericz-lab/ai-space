@@ -318,10 +318,10 @@ export class DelegationService {
   }
 
   /** Whether anything a session started runs now, at any depth, and whether some of it waits for the person. */
-  activity(session: string): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
+  activity(session: string): { running: boolean; waiting: boolean; asking: string[]; requests: { id: string; words: string }[]; full: boolean } {
     const ds = this.store.under(session).filter((d) => d.state === "running" || d.state === "waiting");
-    const asking = ds.flatMap((d) => this.askingOf(d.id).map((a) => `${d.toTitle || d.toRole}: ${a}`));
-    return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking, full: ds.some((d) => d.permission === "full") };
+    const requests = ds.flatMap((d) => [...(this.followed.get(d.id)?.asking ?? [])].map(([id, a]) => ({ id: `${d.id}/${id}`, words: `${d.toTitle || d.toRole}: ${a}` })));
+    return { running: ds.length > 0, waiting: ds.some((d) => d.state === "waiting"), asking: requests.map((r) => r.words), requests, full: ds.some((d) => d.permission === "full") };
   }
 
   /**
