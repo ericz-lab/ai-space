@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { captureProcessor } from "../../../../../src/web/voice.ts";
+import { microphone } from "../mic.ts";
 import { elapsedLabel, METER_BARS, type OverlayView, timerWarns } from "../../shared/dictation.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";
@@ -28,61 +28,8 @@ const api = window.voiceOverlay;
 
 // ---------------------------------------------------------------- the microphone
 
-let rec: { stream: MediaStream; ctx: AudioContext; node: AudioWorkletNode } | null = null;
-let wanted = false;
-
-async function startMic(): Promise<void> {
-  wanted = true;
-  if (rec) return;
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) {
-    const name = (e as DOMException).name;
-    api.mic({ kind: name === "NotAllowedError" || name === "SecurityError" ? "denied" : name === "NotFoundError" || name === "OverconstrainedError" ? "missing" : "failed", detail: (e as Error).message || name });
-    return;
-  }
-  if (!wanted) return stream.getTracks().forEach((t) => t.stop());
-  try {
-    const ctx = new AudioContext({ sampleRate: 16000 });
-    const url = URL.createObjectURL(new Blob([captureProcessor], { type: "text/javascript" }));
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    const node = new AudioWorkletNode(ctx, "space-voice", { channelCount: 1, channelCountMode: "explicit" });
-    node.port.onmessage = (ev) => {
-      if (ev.data instanceof ArrayBuffer) api.audio(ev.data);
-    };
-    ctx.createMediaStreamSource(stream).connect(node);
-    rec = { stream, ctx, node };
-    if (!wanted) return stopMic();
-    api.mic({ kind: "open" });
-  } catch (e) {
-    stream.getTracks().forEach((t) => t.stop());
-    api.mic({ kind: "failed", detail: (e as Error).message });
-  }
-}
-
-function stopMic(): void {
-  wanted = false;
-  const r = rec;
-  rec = null;
-  if (!r) return;
-  // The worklet hands over what it holds, then everything is let go.
-  r.node.port.onmessage = (ev) => {
-    if (ev.data instanceof ArrayBuffer) api.audio(ev.data);
-    if (ev.data === "stopped") {
-      r.stream.getTracks().forEach((t) => t.stop());
-      void r.ctx.close();
-    }
-  };
-  r.node.port.postMessage("stop");
-  setTimeout(() => {
-    r.stream.getTracks().forEach((t) => t.stop());
-    void r.ctx.close().catch(() => {});
-  }, 500);
-}
-
-api.onMic((cmd) => void (cmd === "start" ? startMic() : stopMic()));
+const mic = microphone(api, true);
+api.onMic((cmd) => void (cmd === "start" ? mic.start() : mic.stop()));
 
 // ---------------------------------------------------------------- the card
 
