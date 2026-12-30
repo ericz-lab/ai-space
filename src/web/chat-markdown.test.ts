@@ -192,3 +192,14 @@ test("a Windows path keeps its backslashes, written once or twice", () => {
   // The mark that stands for one is not a reply's to write.
   expect(mdHtml("a\x01b \x000\x00 `c`")).toBe("<p>ab 0 <code>c</code></p>");
 });
+
+test("a file or a picture on a Windows machine opens like any other", () => {
+  const button = (path: string, label: string, line = "") => `<button type="button" class="md-file" title="${path}" data-file="${path}"${line}>${label}</button>`;
+  const opts: MdOptions = { opensFile: () => true, localImage: (path) => `/image?path=${encodeURIComponent(path)}` };
+  expect(mdHtml("[app.ts](C:/Users/me/app.ts:12)", opts)).toBe(`<p>${button("C:/Users/me/app.ts", "app.ts", ' data-line="12"')}</p>`);
+  expect(mdHtml(String.raw`[app.ts](C:\Users\me\.config\app.ts)`, opts)).toBe(`<p>${button(String.raw`C:\Users\me\.config\app.ts`, "app.ts")}</p>`);
+  for (const s of ["file:///C:/Users/me/a%20b.ts", "file://C:/Users/me/a%20b.ts", "file://localhost/C:/Users/me/a%20b.ts"]) expect(mdHtml(`[x](${s})`, opts)).toBe(`<p>${button("C:/Users/me/a b.ts", "x")}</p>`);
+  expect(mdHtml(String.raw`![shot](C:\Users\me\.x\a.png)`, opts)).toContain(`<img src="/image?path=${encodeURIComponent(String.raw`C:\Users\me\.x\a.png`)}" alt="shot"`);
+  expect(mdHtml("[shot](C:/Users/me/a.png)", opts)).toContain('<img src="/image?path=C%3A%2FUsers%2Fme%2Fa.png"');
+  for (const raw of ["c:alert.x", "data:/a.b", "ab:/c.d"]) expect(fileTarget(raw)).toBeNull();
+});

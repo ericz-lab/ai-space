@@ -82,7 +82,7 @@ export function sessionPath(cwd: string, path: string): string {
 }
 
 /** Whether a file a reply names is one of the session's own, so the Files panel can open it. */
-export const inSession = (cwd: string, path: string): boolean => !!cwd && !/^(?:$|\/|~|\.\.(?:\/|$))/.test(sessionPath(cwd, path));
+export const inSession = (cwd: string, path: string): boolean => !!cwd && !/^(?:$|[\\/]|[a-z]:|~|\.\.(?:[\\/]|$))/i.test(sessionPath(cwd, path));
 
 /**
  * The turn snapshot (`refs/space/develop/<s>/<n>`, docs/develop.md#turn-snapshots) a transcript turn's

@@ -28,14 +28,15 @@ export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile };
 /** A link's target that is a file on the agent's machine, `:12` or `#L12` its line; null for an address, an anchor or anything else. */
 export function fileTarget(raw: string): { path: string; line?: number } | null {
   const [, path = "", colon, hash] = /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(raw) ?? [];
-  if (!path || /^(?:[a-z][a-z\d+.-]*:|\/\/|[#?])/i.test(path) || !/[/.]/.test(path)) return null;
+  // `C:\` and `C:/` begin a path on Windows, any other word and colon an address.
+  if (!path || /^(?:(?![a-z]:[\\/])[a-z][a-z\d+.-]*:|\/\/|[#?])/i.test(path) || !/[\\/.]/.test(path)) return null;
   const line = Number(colon ?? hash);
   return line ? { path, line } : { path };
 }
 
 /** The path a `file:` address names on the agent's machine; anything else as it is. */
 export function filePath(raw: string): string {
-  const path = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(raw)?.[1];
+  const path = /^file:\/\/(?:(?:localhost)?\/(?=[a-z]:[\\/])|(?=[a-z]:[\\/])|(?:localhost)?(?=\/))(.*)$/i.exec(raw)?.[1];
   if (path === undefined) return raw;
   try {
     return decodeURIComponent(path);
@@ -44,7 +45,7 @@ export function filePath(raw: string): string {
   }
 }
 
-const IMAGE_PATH = /^\/[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
+const IMAGE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
@@ -136,7 +137,7 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
       if (!raw) return whole;
       if (/^https?:/.test(raw)) return stash(link(raw, label));
       const named = filePath(unescape(raw));
-      const src = named.startsWith("/") ? imageSrc(raw) : null;
+      const src = IMAGE_PATH.test(named) ? imageSrc(raw) : null;
       if (src) {
         const draw = drawn && !drawn.has(named);
         drawn?.add(named);
