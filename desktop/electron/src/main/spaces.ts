@@ -7,7 +7,7 @@
  * The session's user agent carries `AISpaceDesktop/<v>` (src/shared/user-agent.ts). Permissions:
  * the microphone for a page of the Space's own origin once the system allows it, writing to the
  * clipboard, nothing else. Downloads are src/main/features/downloads.ts's (it takes each session's
- * `will-download`). Sign Out clears the partition.
+ * `will-download`). Sign Out clears the partition, and so does removing the Space.
  */
 import { session as electronSession, type Session, type WebContents } from "electron";
 import { join } from "node:path";
@@ -111,9 +111,12 @@ export class Spaces {
     });
     // The bundled panel's writes go through the client (src/main/proxy.ts `onWrite`); a page's own are heard here.
     const at = origin(conn.url);
-    if (at && this.o.onWrite)
+    if (at)
       ses.webRequest.onCompleted({ urls: [`${at}/api/*`] }, (d) => {
-        if (d.webContentsId !== undefined && d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
+        if (d.webContentsId === undefined) return;
+        // Not known there any more (a device removed on the computer): the next look says so.
+        if (d.statusCode === 401 && this.get(conn.id)?.conn.paired) this.get(conn.id)?.monitor.nudge();
+        if (d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
       });
     const steady = new SteadyFetch({ fetch: sessionFetch(ses), on: () => !!this.get(conn.id)?.conn.paired, renew: () => ses.closeAllConnections(), onLost: () => this.o.onLost?.(conn.id) });
     const fetchImpl = steady.fetch;
@@ -130,7 +133,7 @@ export class Spaces {
     for (const k of [...this.spaces.keys()]) if (!keep.has(k)) this.spaces.delete(k);
   }
 
-  /** Sign Out: the partition's cookies, storage and cache, and the panel's last answers, are removed. */
+  /** Sign Out, or the Space removed (also once it is let go of): the partition's cookies, storage and cache, and the panel's last answers, are removed. */
   async signOut(connId: string): Promise<void> {
     const ses = this.get(connId)?.session ?? electronSession.fromPartition(partitionOf(connId));
     await ses.clearStorageData();

@@ -545,7 +545,9 @@ export class Views {
       if (tab.problem) {
         tab.problem = null;
         this.layout();
-        this.load(tab, wc.getURL() || tab.home);
+        // Turned away to `/pair`: its own address, not that one.
+        const at = wc.getURL();
+        this.load(tab, at && responseProblem(at, 200, tab.space) !== "unpaired" ? at : tab.home);
       } else if (tab.steady) tab.steady.start(wc.getURL() || tab.home, () => wc.reload());
       else wc.reload();
     } else if (c === "browser") this.o.openExternal(browserUrl(wc.getURL() || undefined, tab.home));
@@ -914,7 +916,7 @@ export class Views {
     });
     wc.on("did-redirect-navigation", (e) => {
       if (!e.isMainFrame) return;
-      const own = redirectOrigin(from, e.url, tab.origins);
+      const own = redirectOrigin(from, e.url, tab.origins, space.conn.paired ? space.conn.url : undefined);
       if (own) {
         tab.origins = [...tab.origins, own];
         this.o.log(`view: ${t.id} the app's own origin ${own} (redirected from ${origin(from) ?? "?"})`);

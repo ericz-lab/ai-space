@@ -3,12 +3,15 @@
  * first and opens the Space it finds, so this page asks nothing it can find out: while that goes on
  * it says what happens; with no Space here it has one button, which installs the one the client
  * carries. On every page, also while something is under way, a link opens the form for a Space on another computer, by its address (checked before it
- * is saved). What each state shows is `welcomeScreen` (src/shared/welcome.ts).
+ * is saved), or by the link that connects a device. What each state shows is `welcomeScreen` (src/shared/welcome.ts).
  */
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import type { Key } from "../../shared/i18n.ts";
 import { welcomeScreen } from "../../shared/welcome.ts";
+import { meantAsPairing } from "../../core/pairing.ts";
 import { space, useShell } from "./bridge.ts";
+import { PairingSteps, usePairing } from "./Pairing.tsx";
+import { Progress } from "./Progress.tsx";
 
 export function Welcome() {
   const { s, w } = useShell();
@@ -102,25 +105,26 @@ export function Welcome() {
   );
 }
 
-/** The bar: at a value, or going back and forth while there is none. */
-export function Progress({ value }: { value?: number | undefined }) {
-  return (
-    <div className={`dk-progress${value === undefined ? " busy" : ""}`}>
-      <i style={value === undefined ? {} : { width: `${Math.round(Math.max(0.03, Math.min(1, value)) * 100)}%` }} />
-    </div>
-  );
-}
-
-/** A Space by its address: checked (an ai-space, or one behind a sign-in), then saved and shown. */
+/**
+ * A Space by its address: checked (an ai-space, or one behind a sign-in), then saved and shown. The link of
+ * its Settings › Connect a phone goes into the same field: it is recognised, and the card shows its steps
+ * (Pairing.tsx).
+ */
 export function RemoteForm({ onBack, onDone, initial, id }: { onBack: () => void; onDone?: () => void; initial?: { name: string; url: string }; id?: string }) {
   const { w } = useShell();
   const [url, setUrl] = useState(initial?.url ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const pairing = usePairing();
+  const paired = pairing.view?.state.kind === "done";
+  useEffect(() => {
+    if (paired) onDone?.();
+  }, [paired]);
   const explain = (e: string) => {
     if (e.startsWith("url.")) return w.t(e as Key);
     if (e.startsWith("unreachable: ")) return w.t("cannotReach", { detail: e.slice(13) });
+    if (e.startsWith("unpaired: ")) return w.t("pair.needed");
     if (e.startsWith("incompatible: ")) return w.t("notASpace", { detail: e.slice(14) });
     return e;
   };
@@ -128,6 +132,12 @@ export function RemoteForm({ onBack, onDone, initial, id }: { onBack: () => void
     e.preventDefault();
     setBusy(true);
     setErr(null);
+    if (meantAsPairing(url)) {
+      // The name filled in is the edited Space's own: kept, unless another was typed.
+      const why = await pairing.start(url, { ...(name.trim() && name !== initial?.name ? { name } : {}), ...(id ? { id } : {}) });
+      setBusy(false);
+      return setErr(why && w.t(why));
+    }
     const check = await space.invoke("connections.check", url);
     if (!check.ok) {
       setBusy(false);
@@ -139,6 +149,16 @@ export function RemoteForm({ onBack, onDone, initial, id }: { onBack: () => void
     if (!r.ok) return setErr(explain(r.error));
     onDone?.();
   };
+  if (pairing.view)
+    return (
+      <PairingSteps
+        view={pairing.view}
+        onBack={() => {
+          setUrl("");
+          pairing.stop();
+        }}
+      />
+    );
   return (
     <form className="setcard dk-welcome-card dk-form" onSubmit={(e) => void submit(e)}>
       <div className="dk-welcome-msg">
@@ -146,7 +166,7 @@ export function RemoteForm({ onBack, onDone, initial, id }: { onBack: () => void
         <p className="setnote">{w.t("remoteBody")}</p>
         <div className="field">
           <label htmlFor="dk-url">{w.t("spaceUrl")}</label>
-          <input id="dk-url" autoFocus value={url} placeholder={w.t("remotePlaceholder")} onChange={(e) => setUrl(e.target.value)} spellCheck={false} autoCapitalize="off" />
+          <input id="dk-url" autoFocus value={url} placeholder={w.t("remotePlaceholder")} onChange={(e) => setUrl(e.target.value)} spellCheck={false} autoCapitalize="off" autoComplete="off" />
         </div>
         <div className="field">
           <label htmlFor="dk-name">{w.t("spaceName")}</label>

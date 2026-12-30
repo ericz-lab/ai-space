@@ -100,7 +100,7 @@ export function fitQuickOrder(current: Rect, height: number, work: Rect): Rect {
 // ---------------------------------------------------------------- the Space
 
 /** Whether the box can send: the Space on show, connected, and offering a target (`orderTargets`). */
-export type OrderStatus = "checking" | "ready" | "no-space" | "signin" | "offline" | "no-orders";
+export type OrderStatus = "checking" | "ready" | "no-space" | "signin" | "unpaired" | "offline" | "no-orders";
 
 /**
  * Whom the box can be sent to, from `GET /api/capture`'s answer: the Space's own Orders first, then
@@ -141,13 +141,13 @@ export const choiceKeyText = (n: number, platform: Platform) => (n > 8 ? "" : pl
 /** The box's status before asking the Space, from the client's state of it (`monitor.status.kind`); `checking` means ask. */
 export function statusOf(space: { status: string } | undefined): OrderStatus {
   if (!space) return "no-space";
-  if (space.status === "signin") return "signin";
+  if (space.status === "signin" || space.status === "unpaired") return space.status;
   if (space.status !== "ready") return "offline";
   return "checking";
 }
 
 /** The status after `GET /api/capture` failed. */
-export const statusOfFailure = (e: unknown): OrderStatus => (e instanceof SpaceError && e.kind === "signin" ? "signin" : "offline");
+export const statusOfFailure = (e: unknown): OrderStatus => (e instanceof SpaceError && (e.kind === "signin" || e.kind === "unpaired") ? e.kind : "offline");
 
 // ---------------------------------------------------------------- the request
 

@@ -33,6 +33,10 @@
 .sethost .dk-welcome-msg > b { font-size: 14px; font-weight: 600; }
 .dk-form .field input { width: 100%; }
 
+/* Connecting by a link (Pairing.tsx): the number to compare with the one on the Space's computer. */
+.dk-pair-number { display: block; margin: 12px 0 4px; font-size: 40px; font-weight: 650; line-height: 1.2; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; color: var(--text); user-select: text; }
+.dk-pair-host { overflow-wrap: anywhere; }
+
 /* This Computer's Space (LocalSpacePrefs.tsx). */
 .dk-local-icon { display: flex; color: var(--muted); flex: none; }
 .dk-local-on { background: color-mix(in srgb, var(--success) 18%, transparent); color: color-mix(in srgb, var(--success) 70%, var(--text)); }

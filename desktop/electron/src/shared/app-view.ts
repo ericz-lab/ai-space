@@ -24,7 +24,7 @@ export function viewRect(r: Rect | null | undefined, content: { width: number; h
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export type LoadProblem = "offline" | "signin" | "error" | "crashed" | "empty" | "hung";
+export type LoadProblem = "offline" | "signin" | "unpaired" | "error" | "crashed" | "empty" | "hung";
 
 /** What a finished page shows, as the tab looks at it (src/main/views.ts `watchBlank`): its text and its visible things, or no answer in time. */
 export type PageProbe = { answered: false } | { answered: true; text: number; things: number };
@@ -44,7 +44,7 @@ export function blankProblem(looks: PageProbe[]): LoadProblem | null {
 }
 
 /** Chromium's net errors meaning "could not reach it" (net_error_list.h). */
-const UNREACHABLE = new Set([-7, -15, -21, -100, -101, -102, -103, -104, -105, -106, -108, -109, -118, -137, -324]);
+const UNREACHABLE = new Set([-7, -15, -21, -100, -101, -102, -103, -104, -105, -106, -108, -109, -118, -137, -324, -331]);
 
 /** A failed main-frame load (`did-fail-load`): what to show instead of the page. -3 is an aborted load (a refused navigation, a new one). */
 export function failProblem(errorCode: number): LoadProblem | null {
@@ -52,8 +52,9 @@ export function failProblem(errorCode: number): LoadProblem | null {
   return UNREACHABLE.has(errorCode) ? "offline" : "error";
 }
 
-/** A finished main-frame navigation: on the Space's origin a 401 or 403 means a sign-in; a 5xx anywhere is an error. */
+/** A finished main-frame navigation: on the Space's origin a 401 or 403 means a sign-in, its `/pair` that it does not know this computer (docs/remote.md#the-remote-entry); a 5xx anywhere is an error. */
 export function responseProblem(url: string, status: number, space: string): LoadProblem | null {
+  if (sameOrigin(url, space) && parseUrl(url)?.path === "/pair") return "unpaired";
   if (sameOrigin(url, space) && (status === 401 || status === 403)) return "signin";
   if (status >= 500) return "error";
   return null;
@@ -143,8 +144,20 @@ export function tabOrigins(opened: string): string[] {
   return o ? [o] : [];
 }
 
-/** A main-frame server redirect `from` → `to`: the origin it adds to the tab's own (`tabOrigins`), or null. */
-export function redirectOrigin(from: string, to: string, origins: readonly string[]): string | null {
+/**
+ * An app page of a Space reached through its remote entry (docs/remote.md#app-pages): https, one name
+ * more before the Space's own, on its port. Nothing the Space says makes another address one of its own.
+ */
+export function isRelayApp(url: string, space: string): boolean {
+  const u = parseUrl(url);
+  const s = parseUrl(space);
+  if (!u || !s || u.userinfo !== undefined || u.scheme !== "https" || s.scheme !== "https" || (u.port ?? 443) !== (s.port ?? 443) || !u.host.endsWith(`.${s.host}`)) return false;
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(u.host.slice(0, -s.host.length - 1));
+}
+
+/** A main-frame server redirect `from` → `to`: the origin it adds to the tab's own (`tabOrigins`), or null. `paired`: the address of a paired Space, whose apps are where `isRelayApp` says only. */
+export function redirectOrigin(from: string, to: string, origins: readonly string[], paired?: string): string | null {
+  if (paired !== undefined && !isRelayApp(to, paired)) return null;
   const u = parseUrl(to);
   if (!u || (u.scheme !== "http" && u.scheme !== "https") || (u.path !== PACKAGE_SESSION_PATH && u.path !== ASSISTANT_SESSION_PATH)) return null;
   if (!isOwnPage(from, origins) || isOwnPage(to, origins)) return null;

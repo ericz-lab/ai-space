@@ -6,11 +6,11 @@
  */
 // First: on Linux in a Wayland session this starts again through XWayland, before Electron opens a display.
 import "./linux/ozone.ts";
-import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, session, shell } from "electron";
+import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, powerMonitor, session, shell } from "electron";
 import { lookup } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import type { Back } from "../core/update.ts";
 import { resolveUrl } from "../core/url.ts";
@@ -22,6 +22,7 @@ import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { appHome, builtinOf, builtinPage, type OpenAction, type OpenContext, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
 import { clientKey, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
+import { responseProblem } from "../shared/app-view.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -45,6 +46,7 @@ import { selftest } from "./drive/selftest.ts";
 import { screenshot } from "./drive/screenshot.ts";
 import { within } from "./drive/helpers.ts";
 import { followMicrophone, MIC_BLOCKED, sayBlocked, useFakeMicrophone } from "./microphone.ts";
+import { watchNetworks } from "./network-watch.ts";
 import { guardPermissions, type Space, Spaces } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { pastAccess } from "./monitor.ts";
@@ -119,6 +121,7 @@ const commands = new Map<string, Command>();
 const extraMenu: Record<string, { id: string; label: () => string; shortcut?: string }[]> = {};
 const spaceListeners = new Set<(id: string) => void>();
 const busy: (() => boolean)[] = [];
+const networkBack: (() => void)[] = [];
 let pendingLinks: string[] = [];
 let shotReady: (() => void) | null = null;
 
@@ -165,6 +168,7 @@ const spaces: Spaces = new Spaces({
   tabOrigins: (wc) => views.originsOf(wc),
   shellById: (connId, id) => views.shellById(connId, id),
   onFrames: (connId) => views.shellFrames(connId),
+  onLost: (connId) => views.revive(connId),
 });
 /** The Space's apps on other sites, which its shell shows in frames this client signs in. */
 function takeFrames(id: string): void {
@@ -296,6 +300,8 @@ const views: Views = new Views({
   shellFrames: (connId) => spaces.get(connId)?.frames.state ?? { open: [], signIn: [] },
   // An app the shell could not sign in was opened in its tab for that: it goes back into the shell.
   onPage: (connId, id, url, status) => {
+    const at = spaces.get(connId);
+    if (at && responseProblem(url, status, at.conn.url) === "unpaired") void at.monitor.fresh();
     if (!spaces.get(connId)?.frames.shown(url, status) || !id.startsWith("app:")) return;
     views.close(connId, id);
     leaveTab(connId, id);
@@ -318,7 +324,7 @@ function shellTop(connId: string): ShellWindow | null {
   const status = s.status[connId];
   const page = views.shellView(connId);
   if (drawn !== "darwin" || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId) || views.list(connId).length) return null;
-  if (!status || status.kind === "unreachable" || status.kind === "incompatible" || (status.kind === "signin" && status.via === "access")) return null;
+  if (!status || status.kind === "unreachable" || status.kind === "incompatible" || status.kind === "unpaired" || (status.kind === "signin" && status.via === "access")) return null;
   if ((s.features.downloads as DownloadsView | undefined)?.items.length) return null;
   const say = status.kind === "ready" ? (["ok", "statusConnected"] as const) : status.kind === "signin" ? (["warn", "statusSignedOut"] as const) : (["wait", "statusConnecting"] as const);
   const room = s.window.fullScreen ? 10 : LIGHTS.room / views.shellZoom(connId);
@@ -433,11 +439,16 @@ function inShell(connId: string | null | undefined): Space | undefined {
   return sp?.monitor.front === "shell" ? sp : undefined;
 }
 
+/** The Space's shell is there (views.ts `openShell`); not where the Space does not know this computer any more: the card that says so is shown instead. */
+function openShell(sp: Space, hash?: string | null): void {
+  if (sp.monitor.status.kind !== "unpaired") views.openShell(sp, hash);
+}
+
 /** The Space's shell in front, at a fragment when one is given (`page=inbox`, `/app/notes`). */
 function showShell(sp: Space, hash?: string | null): void {
   const back = cameBack?.space === sp.conn.id ? cameBack.hash : undefined;
   if (back !== undefined) cameBack = null;
-  views.openShell(sp, hash ?? back);
+  openShell(sp, hash ?? back);
   views.select(sp.conn.id, SHELL_TAB);
 }
 
@@ -455,7 +466,7 @@ function comeBack(to: Back): void {
 /** The same, asked for from anywhere: that Space chosen, the window shown. */
 function goShell(sp: Space, hash?: string | null): void {
   if (sp.conn.id !== selected) select(sp.conn.id);
-  if (hash) views.openShell(sp, hash);
+  if (hash) openShell(sp, hash);
   go("/");
   showWindow();
 }
@@ -470,6 +481,7 @@ const settled = new Map<string, Front>();
 function settlePanel(connId: string): void {
   const sp = spaces.get(connId);
   const front = sp?.monitor.front;
+  if (sp?.monitor.status.kind === "unpaired") return turnedAway(sp);
   if (!sp || !front) return;
   const key = sp.conn.id.toLowerCase();
   const was = settled.get(key);
@@ -482,9 +494,31 @@ function settlePanel(connId: string): void {
     const ahead = sp.conn.id === selected ? views.list(key).find((x) => x.page && route === `/app/${encodeURIComponent(x.id)}`) : undefined;
     views.setPages(key, [], () => ({ title: "", url: "" }));
     pageFront.delete(key);
-    if (ahead) views.openShell(sp, tabFragment(ahead.id));
+    if (ahead) openShell(sp, tabFragment(ahead.id));
     if (sp.conn.id === selected && (ahead || route === "/")) show("/");
-  } else if (pastAccess(sp.monitor.status) && ["offline", "error"].includes(views.shellView(key)?.problem ?? "")) views.command(key, SHELL_TAB, "reload");
+  } else if (!views.shellView(key)) {
+    // Connected again (`turnedAway` took its pages).
+    if (sp.conn.id === selected && hub.get().route === "/") show("/");
+  } else if (pastAccess(sp.monitor.status) && ["offline", "error", "unpaired"].includes(views.shellView(key)?.problem ?? "")) views.command(key, SHELL_TAB, "reload");
+}
+
+/** The Space does not know this computer any more (docs/electron-desktop.md#a-paired-space): what is open of it goes, and the window shows the card that asks for a new link. */
+function turnedAway(sp: Space): void {
+  if (!views.shellView(sp.conn.id) && !views.list(sp.conn.id).length) return;
+  sockets.closeSpace(sp.conn.id);
+  views.forget(sp.conn.id);
+  const route = hub.get().route;
+  if (sp.conn.id === selected && (route === "/" || route.startsWith("/app/"))) show("/");
+}
+
+/** Its connections are likely dead: the computer woke, or is on another network. What waits is asked again, and what is open looks at its own. */
+async function revive(sp: Space): Promise<void> {
+  if (sp.conn.paired) {
+    await sp.steady.renew();
+    sp.steady.again();
+  }
+  views.revive(sp.conn.id);
+  await sp.monitor.fresh();
 }
 
 /** A Space's panel as a document to run a script in: the shell's page where it stands, or the panel's frame; undefined while it is not there. */
@@ -569,7 +603,7 @@ function openSettings(section: ClientSection | null = null, tries = 0): void {
   const shell = inShell(selected);
   const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind, shell && settingsView.hosts(views.shellPage(shell.conn.id))) : "window";
   if (place === "wait" && tries < 50) {
-    if (shell) views.openShell(shell);
+    if (shell) openShell(shell);
     setTimeout(() => openSettings(section, tries + 1), 100);
     return;
   }
@@ -669,7 +703,7 @@ function openUrl(url: string, connId = selected, fromPage = false): void {
 }
 
 /** What the opening rules know of a Space (src/shared/open.ts). */
-const openContext = (sp: Space): OpenContext => ({ space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), frames: sp.frames.state.open, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
+const openContext = (sp: Space): OpenContext => ({ space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), frames: sp.frames.state.open, paired: !!sp.conn.paired, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
 
 /** A link or popup of the shell page or a panel frame: an address of the panel's origin is the same path of its Space. */
 function openWindow(url: string, frameUrl: string | undefined): void {
@@ -728,7 +762,7 @@ function runPanel(cmd?: PanelCommand): void {
   if (!cmd) return;
   const conn = selected;
   // A key goes to the shell itself, also where its page shows the classic panel or could not load.
-  if (sp && !views.shellPage(conn)) views.openShell(sp, "screen");
+  if (sp && !views.shellPage(conn)) openShell(sp, "screen");
   const attempt = (left: number) => {
     const frame = panelDoc(conn);
     if (!frame) {
@@ -1003,6 +1037,7 @@ const ctx: Ctx = {
   ipc: { handle: (channel, fn) => ipc.handle(channel, fn) },
   state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value), onChange: (fn) => hub.onChange(fn) },
   links: { onLink: (fn) => takeLink(fn) },
+  network: { onBack: (fn) => void networkBack.push(fn) },
   busy: { add: (under) => void busy.push(under), now: () => busy.some((under) => under()) },
   commands: { register, run: runCommand },
   menu: {
@@ -1247,6 +1282,14 @@ async function start(): Promise<void> {
     pet = now;
     views.shellTake();
   });
+
+  const back = (why: string) => {
+    say(`network: ${why}`);
+    for (const sp of spaces.all()) void revive(sp).catch((e) => say(`network: ${(e as Error).message}`));
+    for (const fn of networkBack) fn();
+  };
+  powerMonitor.on("resume", () => back("the computer woke"));
+  watchNetworks(networkInterfaces, () => back("another network"));
 
   publish();
   // With no Space saved, the first launch; a start on the client's settings still opens them (the window's own page).

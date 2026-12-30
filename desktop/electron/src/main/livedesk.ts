@@ -25,7 +25,7 @@ import { CONFIRM_MS, NOTICE_MS } from "../shared/livedesk-view.ts";
 import type { en } from "../shared/strings/livedesk.ts";
 import type { MicEvents, SocketLike } from "./voice-flow.ts";
 
-export type LiveDeskKey = keyof typeof en;
+export type LiveDeskKey = keyof typeof en | "unpairedFirst";
 
 /** The Space on show, as the session needs it: `local` when its address is this computer's. */
 export type DeskSpace = { id: string; name: string; status: string; local: boolean };
@@ -107,6 +107,7 @@ export class LiveDesk {
     if (!sp) return this.notice(this.d.say("liveDeskNoSpace"));
     if (!sp.local) return this.notice(this.d.say("liveDeskRemote", { space: sp.name }));
     if (sp.status === "signin") return this.notice(this.d.say("liveDeskSignIn", { space: sp.name }));
+    if (sp.status === "unpaired") return this.notice(this.d.say("unpairedFirst", { space: sp.name }));
     if (sp.status !== "ready") return this.notice(this.d.say("liveDeskOffline", { space: sp.name }));
     const seq = ++this.seq;
     this.phase = "checking";
@@ -124,7 +125,7 @@ export class LiveDesk {
       const err = e instanceof SpaceError ? e : null;
       this.d.log(`livedesk: status: ${(e as Error).message}`);
       return this.finish(
-        err?.kind === "signin" ? this.d.say("liveDeskSignIn", { space: sp.name }) : err?.kind === "http" && err.status === 404 ? this.d.say("liveDeskMissing", { space: sp.name }) : this.d.say("liveDeskOffline", { space: sp.name }),
+        err?.kind === "signin" ? this.d.say("liveDeskSignIn", { space: sp.name }) : err?.kind === "unpaired" ? this.d.say("unpairedFirst", { space: sp.name }) : err?.kind === "http" && err.status === 404 ? this.d.say("liveDeskMissing", { space: sp.name }) : this.d.say("liveDeskOffline", { space: sp.name }),
       );
     }
     if (seq !== this.seq) return;

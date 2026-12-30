@@ -122,6 +122,9 @@ export type Ctx = {
   /** `aispace://` links (those that came before the app was ready are handed over first). One taker. */
   links: { onLink(fn: (link: string) => void): void };
 
+  /** The computer woke, or is on another network: connections of before are likely dead. */
+  network: { onBack(fn: () => void): void };
+
   /** What a restart of the client would cut off (a dictation, a Live Desk session): each feature says when it is under way. */
   busy: { add(under: () => boolean): void; now(): boolean };
 

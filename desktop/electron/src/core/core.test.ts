@@ -149,6 +149,22 @@ describe("connection checks", () => {
   });
 });
 
+test("a Space that does not know this computer any more is not one that wants a sign-in", () => {
+  const body = '{"ok":false,"error":"this device is not paired","auth":"unpaired"}';
+  expect(classifyIdentity(401, body)).toEqual({ state: { kind: "unpaired" } });
+  expect(classifyLayout(401, "application/json", body)).toEqual({ kind: "unpaired" });
+  const kind = (status: number, b: string) => {
+    try {
+      checkResponse(status, b);
+    } catch (e) {
+      return e instanceof SpaceError ? e.kind : "?";
+    }
+  };
+  expect(kind(401, body)).toBe("unpaired");
+  expect(kind(401, '{"ok":false,"auth":"expired"}')).toBe("signin");
+  expect(kind(403, body)).not.toBe("unpaired");
+});
+
 describe("desktop rules", () => {
   test("the first look at the inbox only records it", () => {
     const seen = new InboxSeen();

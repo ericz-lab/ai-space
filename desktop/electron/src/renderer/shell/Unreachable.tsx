@@ -9,7 +9,7 @@ import { type LocalSpaceView, type OwnDown, ownDown, startByHand } from "../../s
 import type { Connection } from "../../shared/state.ts";
 import { space, useShell, type Words } from "./bridge.ts";
 import { Card } from "./Panels.tsx";
-import { Progress } from "./Welcome.tsx";
+import { Progress } from "./Progress.tsx";
 
 const startOwn = () => void space.invoke("localSpace.start");
 

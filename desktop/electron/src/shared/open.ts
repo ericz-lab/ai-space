@@ -20,6 +20,7 @@ import { LOOPBACK, siteOf } from "../../../../src/space/app-bar.ts";
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
 import { hostOf, parseUrl, sameOrigin } from "../core/url.ts";
+import { isRelayApp } from "./app-view.ts";
 import type { Key } from "./i18n.ts";
 
 /** The built-ins that have a page of their own: every one of src/web/panel-link.ts `WINDOWS` (open.test.ts compares). */
@@ -82,6 +83,8 @@ export type OpenContext = {
   sites?: readonly DirectSite[];
   /** The origins on other sites whose frames the client signs in (app-frames.ts). */
   frames?: readonly string[];
+  /** This computer was paired with the Space (docs/electron-desktop.md#a-paired-space): only its app pages on the relay are its own beside itself. */
+  paired?: boolean;
 };
 
 /**
@@ -99,9 +102,10 @@ export function isDirectUrl(url: string, sites: readonly DirectSite[] | undefine
   return sites.some((s) => s.port === port && u.host.endsWith(`.${s.domain}`));
 }
 
-/** The Space's own origin, an app host under the domain its router serves, or a name of a direct site confirmed through it. */
-export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain" | "sites">): boolean {
+/** The Space's own origin, an app host under the domain its router serves, or a name of a direct site confirmed through it; of a paired Space its own origin and its app pages on the relay, whatever it says. */
+export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain" | "sites" | "paired">): boolean {
   if (sameOrigin(url, ctx.space)) return true;
+  if (ctx.paired) return isRelayApp(url, ctx.space);
   const host = hostOf(url);
   if (ctx.domain && host && (host === ctx.domain || host.endsWith(`.${ctx.domain}`))) return true;
   return isDirectUrl(url, ctx.sites);
