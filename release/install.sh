@@ -35,10 +35,20 @@ mkdir -p "$PREFIX/releases"
 # One installer at a time in a program directory: AI Space Desktop and `space upgrade` (or the
 # one-command install) run this same script and may meet. A lock left by a process that is gone is
 # taken over.
+# Whether process $1 runs and is the one that wrote $2: after a crash or a restart of the machine its
+# number may belong to another process, which then started after $2 was written.
+holds() {
+  kill -0 "$1" 2>/dev/null || return 1
+  local ran written
+  # [[days-]hours:]minutes:seconds. Without an answer (a ps that takes no -p), the running process counts.
+  ran="$(ps -o etime= -p "$1" 2>/dev/null | awk '{ n = split($1, t, /[-:]/); print t[n] + 60 * t[n-1] + 3600 * t[n-2] + 86400 * t[n-3] }')" || ran=""
+  written="$(stat -c %Y "$2" 2>/dev/null || stat -f %m "$2" 2>/dev/null)" || written=""
+  [ -z "$ran" ] || [ -z "$written" ] || [ "$((ran + 5))" -ge "$(($(date +%s) - written))" ]
+}
 LOCK="$PREFIX/install.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
   holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+  if [ -n "$holder" ] && holds "$holder" "$LOCK/pid"; then
     echo "another ai-space installer (pid $holder) is installing into $PREFIX; nothing was changed, try again when it is done" >&2
     exit 1
   fi
