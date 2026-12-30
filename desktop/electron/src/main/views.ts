@@ -45,6 +45,7 @@ const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
+import type { Leave, LeavePage } from "./leave.ts";
 import { PageLoad } from "./page-load.ts";
 import { panelScript } from "./panel-commands.ts";
 import { type Followed, followShell, type FollowOptions } from "./shell-page.ts";
@@ -52,6 +53,9 @@ import type { SettingsView } from "./settings-view.ts";
 import type { Space } from "./spaces.ts";
 
 export const SIGNIN_TAB = "signin";
+
+/** A window a tab's page opened; `free`: it closes without its page being asked (again). */
+type Popup = { win: BrowserWindow; name: string; committed?: boolean; free?: boolean };
 
 type Tab = {
   id: string;
@@ -75,7 +79,9 @@ type Tab = {
   /** Its loads of a paired Space's pages, which are begun again when nothing comes (page-load.ts). */
   steady?: PageLoad;
   /** Windows its pages opened on the app's own origin (`decidePopup`), with their names, and whether each has shown a page yet. */
-  popups: { win: BrowserWindow; name: string; committed?: boolean }[];
+  popups: Popup[];
+  /** Its page objected to being left and the person let it go: a load begun again (page-load.ts) does not ask again. */
+  left?: boolean;
   /** When it was opened: the bar lists app and page tabs in that order. */
   order: number;
   /** Its view has shown a page (a main-frame navigation committed): a first load that became a download did not. */
@@ -112,6 +118,8 @@ export type ViewsOptions = {
   quiet: boolean;
   background: () => string;
   log: (line: string) => void;
+  /** "Leave without saving?" */
+  leave: Leave<BrowserWindow>;
   /** A link leaving a page: an app's tab, or the system browser. */
   openLink: (connId: string, url: string) => void;
   /**
@@ -155,6 +163,12 @@ export type ViewsOptions = {
    */
   reveal?: () => Promise<void>;
 };
+
+/** The name a page of the shell gives itself, "" while it has none. */
+function ownTitle(wc: WebContents): string {
+  const own = wc.getTitle().replace(/ · ai-space$/, "");
+  return own === "ai-space" || /^https?:/.test(own) ? "" : own;
+}
 
 export class Views {
   private readonly tabs = new Map<string, Tab[]>();
@@ -301,8 +315,8 @@ export class Views {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
     // A page of the shell names itself (src/web/shell/Shell.tsx: "<title> · ai-space").
-    const own = t.shell && t.id !== SHELL_TAB && this.alive(t) ? t.view.webContents.getTitle().replace(/ · ai-space$/, "") : "";
-    return { id: t.id, title: own && own !== "ai-space" && !/^https?:/.test(own) ? own : t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
+    const own = t.shell && t.id !== SHELL_TAB && this.alive(t) ? ownTitle(t.view.webContents) : "";
+    return { id: t.id, title: own || t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
   }
 
   /** A Space's page tab by id. */
@@ -392,7 +406,7 @@ export class Views {
         if (p) {
           if (carrierAction({ kind: "window", committed: !!p.committed }) !== "close-window") return null;
           this.o.log(`view: ${t.id} a window carried a download only; closed`);
-          setTimeout(() => !p.win.isDestroyed() && p.win.close(), 0);
+          setTimeout(() => this.closeWindow(p), 0);
           return "window";
         }
       }
@@ -491,6 +505,42 @@ export class Views {
     this.layout();
   }
 
+  /** The person closes a tab: false when a page of it, or of a window it opened, objects and they stay. The tab is in the bar until then. */
+  async leave(connId: string, id: string): Promise<boolean> {
+    const tab = this.tab(connId, id);
+    if (tab && !(await this.o.leave.may(tab, () => this.pagesOf(tab), () => this.win))) return false;
+    // Opened afresh meanwhile: that one was not asked.
+    if (this.tab(connId, id) === tab) this.close(connId, id);
+    return true;
+  }
+
+  /** The pages of every Space that a quit would end. */
+  pages(): LeavePage[] {
+    return [...this.all()].flatMap((t) => this.pagesOf(t));
+  }
+
+  /** The client quits, its pages having been asked: none is asked again. */
+  letGo(): void {
+    this.gone = true;
+  }
+
+  private gone = false;
+
+  /** A tab's page and those of its windows; one that hangs, crashed or never came has no frame to ask. */
+  private pagesOf(t: Tab): LeavePage[] {
+    const page = (name: string, wc: WebContents): LeavePage => ({ name, frames: () => (wc.isDestroyed() || wc.isCrashed() ? [] : wc.mainFrame.framesInSubtree) });
+    return [
+      ...(this.alive(t) && t.committed && t.problem !== "hung" && t.problem !== "crashed" ? [page(this.nameOf(t), t.view.webContents)] : []),
+      ...t.popups.filter((p) => !p.win.isDestroyed()).map((p) => page(p.win.getTitle() || t.title, p.win.webContents)),
+    ];
+  }
+
+  /** A tab as the person knows it: the shell by what it shows. */
+  private nameOf(t: Tab): string {
+    return (t.shell && this.alive(t) && ownTitle(t.view.webContents)) || t.title;
+  }
+
+  /** Closes a tab without asking its page: the client's own doing (a Space signed out or removed, a tab that only carried a download), or asked already (`leave`). */
   close(connId: string, id: string): void {
     const key = connId.toLowerCase();
     const pages = this.pageTabs.get(key) ?? [];
@@ -525,19 +575,16 @@ export class Views {
     this.pageTabs.delete(connId.toLowerCase());
   }
 
-  command(connId: string, id: string, c: TabCommand): void {
+  command(connId: string, id: string, c: Exclude<TabCommand, "close">): void {
     const page = this.page(connId, id);
     if (page) {
       // Back and Forward are off (the page keeps one entry); Reload mounts that page afresh; the browser gets its address on the Space.
-      if (c === "close") return this.close(connId, id);
       if (c === "reload") this.o.onPageCommand?.(connId, id, "reload");
       if (c === "browser" && page.url) this.o.openExternal(page.url);
       return;
     }
     const tab = this.tab(connId, id);
-    if (!tab) return;
-    if (c === "close") return this.close(connId, id);
-    if (!this.alive(tab)) return;
+    if (!tab || !this.alive(tab)) return;
     const wc = tab.view.webContents;
     if (c === "back" && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
     else if (c === "forward" && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
@@ -711,12 +758,20 @@ export class Views {
     });
     wc.on("did-create-window", (child, d) => {
       const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
-      const entry: Tab["popups"][number] = { win: child, name };
+      const entry: Popup = { win: child, name };
       tab.popups.push(entry);
       child.on("closed", () => {
         tab.popups = tab.popups.filter((p) => p.win !== child);
       });
       const cwc = child.webContents;
+      child.on("close", (e) => {
+        if (this.gone || entry.free) return;
+        e.preventDefault();
+        void this.o.leave.may(entry, () => this.pagesOf({ ...tab, committed: false, popups: [entry] }), () => child).then((ok) => ok && this.closeWindow(entry));
+      });
+      cwc.on("will-prevent-unload", (e) => {
+        if (this.gone || entry.free || this.o.leave.now(child.getTitle() || tab.title, child)) e.preventDefault();
+      });
       cwc.on("did-navigate", () => {
         entry.committed = true;
       });
@@ -771,7 +826,7 @@ export class Views {
   }
 
   private destroy(t: Tab): void {
-    for (const p of t.popups.splice(0)) if (!p.win.isDestroyed()) p.win.close();
+    for (const p of t.popups.splice(0)) this.closeWindow(p);
     // In front: it stays there until what replaces it has drawn (`settle` closes it).
     if (this.attached === t.view && this.win && !this.win.isDestroyed()) {
       this.retired.push(t);
@@ -783,6 +838,11 @@ export class Views {
       } catch {}
     }
     this.closePage(t);
+  }
+
+  private closeWindow(p: Popup): void {
+    p.free = true;
+    if (!p.win.isDestroyed()) p.win.close();
   }
 
   private closePage(t: Tab): void {
@@ -852,6 +912,7 @@ export class Views {
         this.o.log(`view: ${tab.id} nothing came`);
         tab.problem = "offline";
         tab.loading = false;
+        tab.left = false;
         this.layout();
         this.o.onChange();
       },
@@ -972,6 +1033,13 @@ export class Views {
       this.o.onChange();
       this.watchBlank(tab);
     });
+    // Reload, Back, a link, another address for the tab: the page objects, and the event waits for the answer.
+    wc.on("will-prevent-unload", (e) => {
+      if (!this.gone && !tab.left && !this.o.leave.now(this.nameOf(tab), this.win)) return tab.steady?.over();
+      e.preventDefault();
+      tab.left = !!tab.steady?.under;
+      tab.steady?.asked();
+    });
     // A page stuck in a script: shown as such (with Reload) until it answers again.
     wc.on("unresponsive", () => {
       if (tab.problem) return;
@@ -988,6 +1056,7 @@ export class Views {
     wc.on("page-title-updated", () => this.o.onChange());
     wc.on("did-navigate", (_e, url, status) => {
       tab.committed = true;
+      tab.left = false;
       tab.problem = t.id === SIGNIN_TAB ? null : responseProblem(url, status, space.conn.url);
       if (t.id === SIGNIN_TAB && sameOrigin(url, space.conn.url) && status >= 200 && status < 300) this.o.onSignInPage?.(space.conn.id);
       this.layout();

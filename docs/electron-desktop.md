@@ -456,6 +456,35 @@ tokens.
   does removing a Space.
 - A page whose process ends is loaded again after a wait, as core's `crashReload` decides.
 
+### Pages with unsaved changes
+
+A page may object to being left (`beforeunload`: text not saved, a recording under way), once the
+person has clicked or typed in it. Electron shows nothing for it: left alone, a navigation is dropped
+without a word, and a closed view's page is never asked. So the client asks, in a dialog of the
+system's that names the page, with **Leave** and **Stay** in the client's language; Enter and Escape
+both stay (`src/main/leave.ts`, `src/main/leave-dialog.ts`, words in `src/shared/leave.ts`).
+
+- **Closing a tab** asks its page and those of the windows it opened, in one question. The tab stays
+  in the bar until the answer; Stay leaves all of it as it was. A window an app opened asks for itself.
+- **Reload, Back, a link, another address for the tab** ask for the page left. The page's own answer
+  is due before the event returns, so this dialog holds the main process, and with it the client's
+  sockets, until it is answered.
+- **Quitting** asks once for every page of every Space that objects, the apps inside a shell and hidden
+  tabs too; more than five are counted. This is the one way out for the menu, the tray, the system, a
+  restart for an update or for a permission, and closing the window where that ends the client. Stay
+  also drops the restart: the next quit is an ordinary one. Closing the window where it only hides
+  asks nothing: the pages go on.
+- To close or quit, the client finds out with nothing closed yet: it sends each frame a `beforeunload`
+  and looks whether the page objects (`OBJECTS_SCRIPT`), so a page that is then left gets a second,
+  real one. A page that does not answer within 1.5 s hangs and is closed unasked (the log says so), as is a crashed one.
+- **The client's own closing asks nothing**: a Space signed out, removed, moved to another address or
+  that no longer knows this computer (its pages could not save there any more, and must not stay on
+  show), a tab or window that only carried a download, a tab that was opened only to sign an app in.
+- The client's own settings view never objects, so it is never asked about. A page of the
+  Develop preview asks when it is navigated, not when its preview goes. The panel of a Space from
+  before the shell asks at a quit, not when one of its built-in pages is closed or reloaded.
+- When Windows ends the session, Electron sends no quit, and nothing is asked.
+
 ### Apps of this computer
 
 A hub's panel shows this computer's apps when this computer's Space dials the hub. With the direct
@@ -817,7 +846,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   caption's Restore glyph; Magpie keeps its 96 px inset in full screen, this bar does not.
 - **Window.** Closing the window hides it (the client keeps running while the tray icon is on, and
   always on macOS; on Windows and Linux with the icon off, closing it quits the client, whatever
-  else of it is open). The Dock or taskbar opens it again. There is a single instance.
+  else of it is open, after [asking](#pages-with-unsaved-changes) for pages with unsaved changes). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
   - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)
@@ -1855,6 +1884,9 @@ self-test, which checks that it gets the keyboard, and the floating ball in its 
   - `voice` (with `--fake-media`, Chromium's made-up microphone): the message field's mic button
     records and the transcript comes back;
   - `direct-local`: a Space on this computer, its app on loopback, in a tab, its microphone;
+  - `leave`: a page that objects to being left, in a tab, a window of it and inside the shell: the ✕,
+    Reload, a link, a window closed and a quit, with Stay and with Leave; a page that hangs, and one
+    with nothing to lose. A hidden run answers for the dialog (`leaveAsked`);
   - `popups` (the fake Space's Slides app): a script's `window.open` without a click opens nothing,
     a link to another site goes to the browser (recorded, not opened, in a test run), Present opens
     a window of the client whose page has its opener, the presenter's Audience opens a second
@@ -2060,7 +2092,8 @@ the page the old one was on. Left alone, it is put in place when the client is n
 a dictation or a Live Desk session is under way, a press asks once, in the same place. The client never
 restarts by itself. Settings › Desktop Client › General has its version, what is going on or why it
 came to nothing, the one thing to do about it, and **Download updates automatically** (on by
-default; off, it still looks, and Download fetches). There are no dialogs.
+default; off, it still looks, and Download fetches). There are no dialogs but the one for
+[pages with unsaved changes](#pages-with-unsaved-changes).
 
 **Looking.** Fifteen seconds after the client came up, then every four hours, half an hour after a
 look that failed, and on Check Now. It reads `releases/latest/manifest.json` on the mirror, then
