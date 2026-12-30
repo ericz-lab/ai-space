@@ -1,5 +1,5 @@
 import { array, decode, decodeValue, fields, fieldsOrNull, lenient, nullable, object, string, unknown } from "../decode.ts";
-import { finalText } from "../feedback/prompt.ts";
+import { answersOf, finalText } from "../feedback/prompt.ts";
 import type { Level } from "../permissions/types.ts";
 import { DIRECTOR_AGENT } from "./builtin.ts";
 import { type ChildPermissions, type ChildTarget, DEFAULT_RESOLVED, MAX_DEPTH, MAX_RUNNING, SWITCH_WORDS, childLevel, notStarted } from "./children.ts";
@@ -912,7 +912,7 @@ export class DelegationService {
         if (sid) this.store.patch(id, { toSession: sid });
         const status = (ENDED_STATES as readonly string[]).includes(run.status) ? (run.status as DelegationState) : "error";
         this.followed.delete(id);
-        this.finish(id, status, run.error ?? "", finalText(entry.lines));
+        this.finish(id, status, run.error ?? "", answersOf(entry.lines).join("\n\n"));
       },
     });
     if (!off) {
@@ -945,7 +945,7 @@ export class DelegationService {
     let failures = 0;
     const end = (state: DelegationState, error: string) => {
       this.followed.delete(id);
-      this.finish(id, state, error, finalText(entry.lines));
+      this.finish(id, state, error, answersOf(entry.lines).join("\n\n"));
     };
     while (!signal.aborted) {
       const d = this.store.get(id);
@@ -1097,11 +1097,11 @@ export class DelegationService {
     return this.store.openChildren(id).map((c) => delegationLabel(c.id)).join(", ");
   }
 
-  /** A local delegate's final reply, from its run's kept steps. */
+  /** A local delegate's reply, from its run's kept steps. */
   private lastReply(d: Delegation): string {
     const lines: string[] = [];
     if (d.runId) this.runs.subscribe(d.runId, 0, { onEvent: (e) => lines.push(e.line), onEnd: () => {} })?.();
-    return finalText(lines);
+    return answersOf(lines).join("\n\n");
   }
 
   /**

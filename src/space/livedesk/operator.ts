@@ -1,10 +1,12 @@
 import { isFields } from "../decode.ts";
 import { OPERATOR_SHOT_QUALITY, OPERATOR_SHOT_WIDTH } from "./config.ts";
+import { readUsage } from "../gateway/forward.ts";
 import type { GatewayLink } from "../gateway/types.ts";
+import type { Usage } from "../runtimes/types.ts";
 import type { Outcome } from "./queue.ts";
 import { redact } from "./trace.ts";
 import { IRREVERSIBLE_RE, publishVerb } from "./tools/guard.ts";
-import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutcome, type OperatorReply, type OperatorReport, type Tool, type ToolCall, type ToolDecl } from "./types.ts";
+import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutcome, type OperatorReply, type OperatorReport, type TokenCounts, type Tool, type ToolCall, type ToolDecl } from "./types.ts";
 
 /**
  * The Operator (docs/livedesk.md#the-operator): a plain request/response vision model that does one task the
@@ -442,7 +444,7 @@ export class OperatorRun {
           return end("failed", `The Operator's model failed: ${error.slice(0, 200)}`);
         }
         if (this.stopped) return stoppedReport();
-        d.trace("operator.model", { ms: reply.ms, calls: reply.calls.map((c) => c.name), ...(reply.usage ? { inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens } : {}) });
+        d.trace("operator.model", { ms: reply.ms, calls: reply.calls.map((c) => c.name), ...(reply.usage ? { inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens, ...(reply.usage.cacheReadTokens ? { cacheReadTokens: reply.usage.cacheReadTokens } : {}) } : {}) });
         assistant = assistantMessage(reply);
         call = reply.calls[0];
         batch = { calls: reply.calls, next: 1, reply, assistant, lines: [] };
@@ -833,6 +835,9 @@ function errorText(text: string): string {
   return text.slice(0, 300);
 }
 
+/** A chat answer's counts, the cache's only when it was used. */
+export const tokensOf = (u: Usage): TokenCounts => ({ inputTokens: u.inputTokens, outputTokens: u.outputTokens, ...(u.cacheReadTokens ? { cacheReadTokens: u.cacheReadTokens } : {}) });
+
 /**
  * An OpenAI Chat Completions answer: the first choice's words and tool calls. The assistant message is kept as
  * it came (`raw`) to go back into the conversation: Gemini puts each call's thought signature in fields of its
@@ -866,12 +871,11 @@ export function parseChat(text: string): OperatorReply & { raw: OperatorMessage 
     rawCalls.push({ ...c, id, type: "function", function: { ...c.function, name: c.function.name, arguments: argText } });
   }
   const words = typeof msg.content === "string" && msg.content.trim() ? msg.content : undefined;
-  const usage = isFields(v) && isFields(v.usage) ? v.usage : undefined;
-  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const usage = isFields(v) ? readUsage(v.usage) : undefined;
   return {
     calls,
     ...(words ? { text: words } : {}),
-    ...(usage ? { usage: { inputTokens: n(usage.prompt_tokens), outputTokens: n(usage.completion_tokens) } } : {}),
+    ...(usage ? { usage: tokensOf(usage) } : {}),
     ms: 0,
     raw: { ...msg, role: "assistant", content: words ?? null, ...(rawCalls.length ? { tool_calls: rawCalls } : {}) },
   };

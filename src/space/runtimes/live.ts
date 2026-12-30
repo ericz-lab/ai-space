@@ -16,6 +16,8 @@ import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTu
  * A question the agent asks (`tool` "AskUserQuestion") is an approval request with `questions`;
  * the person answers it with `allow` and `answers` (question id → chosen labels or typed text).
  *   {"type":"steer","text"}  the agent has read a message the person added to the turn
+ *   {"type":"answered","text"}  the runtime answered in full while a message added to the turn waited; the
+ *                               turn goes on with that message, and its own answer follows
  *   {"type":"notice","kind":"limit","text"}  the agent's turns of its own after background reports
  *                                            are no longer shown (docs/runtimes.md#background-work)
  *   {"type":"notice","kind":"restart","text"}  the process was started again for the turn's settings

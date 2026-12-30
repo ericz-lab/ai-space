@@ -31,7 +31,7 @@ import { LIMITS, MessengerService } from "./service.ts";
 import { FeishuSettings } from "./settings.ts";
 import { MessengerStore } from "./store.ts";
 import { fakeFeishu, received } from "./testing-feishu.ts";
-import type { MessengersView } from "./types.ts";
+import { type Messenger, type MessengersView, SendLater } from "./types.ts";
 
 /**
  * Agents talked to from Feishu (docs/messengers.md): above all who is not heard, that a chat never raises what an agent
@@ -48,7 +48,7 @@ const APP = "cli_a1b2c3d4e5f60718", SECRET = "feishu-app-s3cret";
 const ANN = "ou_ann";
 const BOT = "todo/bot";
 
-async function space(o: { connected?: boolean } = {}) {
+async function space(o: { connected?: boolean; againMs?: number } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "space-messengers-")));
   cleanups.push(() => removeTemp(home));
   const ws = workspacePaths(home);
@@ -83,7 +83,7 @@ async function space(o: { connected?: boolean } = {}) {
   const log: string[] = [];
   const agents = () => [{ id: ASSISTANT_AGENT, title: "Assistant" }, { id: BOT, title: "Bot" }];
   const make = () => {
-    const service: MessengerService = new MessengerService({ platform: "feishu", title: "Feishu", store: new MessengerStore(db, "feishu"), runs, conversations, permissions, chat, agents, secrets: () => settings.secrets(), now: () => clock, log: (l) => void log.push(l) });
+    const service: MessengerService = new MessengerService({ platform: "feishu", title: "Feishu", store: new MessengerStore(db, "feishu"), runs, conversations, permissions, chat, agents, secrets: () => settings.secrets(), now: () => clock, log: (l) => void log.push(l), ...(o.againMs ? { againMs: o.againMs } : {}) });
     const settings: FeishuSettings = new FeishuSettings({ service, env, envFile });
     settings.start();
     cleanups.push(() => service.close());
@@ -338,6 +338,18 @@ test("a message during a turn of the chat's joins it, never one of the owner's",
   expect(s.fake.texts(ANN).join()).not.toContain("my own words");
 });
 
+test("a message added as the agent finishes: both answers are sent, in order and once", async () => {
+  const s = await space();
+  await s.bind();
+  await s.write("take your time\nlate");
+  const run = await s.running();
+  expect(await eventually(() => s.runs.steerable(run.id))).toBe(true);
+  await s.write("one more question");
+  await s.says("heard: ");
+  expect(s.turns).toHaveLength(1);
+  expect(s.fake.texts(ANN)).toEqual(["the first answer", expect.stringContaining("one more question")]);
+});
+
 test("/stop ends the turn and what waited behind it", async () => {
   const s = await space();
   await s.bind();
@@ -368,6 +380,91 @@ test("a restart takes up what waited, and tells of a turn it cut off", async () 
   await s.restart();
   await Bun.sleep(50);
   expect(s.fake.sent).toHaveLength(2);
+});
+
+/** What was asked, without what the stand-in runtime adds. */
+const lastLine = (t: string) => t.split("\n").at(-1)!.replace(/ \[pid .*/, "");
+
+/** A platform that takes messages in only while `up`; else it fails as told. */
+function platform() {
+  const arrived: string[] = [];
+  const state = { up: true, unsure: false, tries: 0, ready: () => {} };
+  const messenger: Messenger = {
+    platform: "feishu", maxText: 4000, onceMs: 55 * 60_000,
+    connection: () => ({ state: "ready" }),
+    start: (on) => { state.ready = on.changed; },
+    stop: () => {},
+    send: async (user, text) => {
+      state.tries++;
+      if (!state.up) throw new SendLater("no way through", state.unsure);
+      arrived.push(`${user}: ${lastLine(text)}`);
+    },
+  };
+  return { messenger, arrived, state };
+}
+const hears = (s: Awaited<ReturnType<typeof space>>, id: string, text: string, user = ANN) => s.service().receive({ id, user, tenant: "ten", direct: true, person: true, text });
+const turnsOver = (s: Awaited<ReturnType<typeof space>>, n: number) => eventually(() => s.turns.length === n && s.runs.running().length === 0);
+
+test("answers that could not be sent go out when the connection is back, in order and once", async () => {
+  const s = await space();
+  await s.bind();
+  const p = platform();
+  s.service().use(p.messenger, APP);
+  p.state.up = false;
+  hears(s, "om_a", "the first");
+  expect(await turnsOver(s, 1)).toBe(true);
+  hears(s, "om_b", "the second");
+  expect(await turnsOver(s, 2)).toBe(true);
+  expect(p.arrived).toEqual([]);
+  p.state.up = true;
+  p.state.ready();
+  expect(await eventually(() => p.arrived.length === 2)).toBe(true);
+  p.state.ready();
+  await Bun.sleep(30);
+  expect(p.arrived).toEqual([`${ANN}: the first`, `${ANN}: the second`]);
+});
+
+test("they are tried again by themselves too, for the connection may never have broken", async () => {
+  const s = await space({ againMs: 20 });
+  await s.bind();
+  const p = platform();
+  s.service().use(p.messenger, APP);
+  p.state.up = false;
+  hears(s, "om_a", "the first");
+  expect(await eventually(() => p.state.tries >= 3)).toBe(true);
+  p.state.up = true;
+  expect(await eventually(() => p.arrived.length === 1)).toBe(true);
+  await Bun.sleep(60);
+  expect(p.arrived).toEqual([`${ANN}: the first`]);
+});
+
+test("an answer not sent yet outlives a restart, but not a day, nor the time in which it could arrive twice", async () => {
+  const s = await space();
+  await s.bind();
+  const p = platform();
+  const lost = async (id: string, text: string, unsure: boolean) => {
+    p.state.unsure = unsure;
+    p.state.up = false;
+    s.service().use(p.messenger, APP);
+    const n = s.turns.length, tries = p.state.tries;
+    hears(s, id, text);
+    expect(await turnsOver(s, n + 1)).toBe(true);
+    expect(await eventually(() => p.state.tries > tries)).toBe(true);
+  };
+  const HOUR = 3_600_000;
+  await lost("om_a", "kept for hours", false);
+  await s.restart(() => s.tick(5 * HOUR));
+  await s.says("echo: kept for hours");
+  await lost("om_b", "too old by then", false);
+  await s.restart(() => s.tick(25 * HOUR));
+  await lost("om_c", "may be there soon", true);
+  await s.restart(() => s.tick(HOUR / 2));
+  await s.says("echo: may be there soon");
+  await lost("om_d", "may be there already", true);
+  await s.restart(() => s.tick(2 * HOUR));
+  await Bun.sleep(50);
+  expect(s.fake.texts(ANN).map(lastLine)).toEqual(["kept for hours", "may be there soon"]);
+  expect(s.db.query("SELECT count(*) AS n FROM messenger_answers WHERE sent = 0 OR text != ''").get()).toEqual({ n: 0 });
 });
 
 test("a person unbound is gone at once: what runs is stopped, what waits is dropped, nothing more is sent", async () => {

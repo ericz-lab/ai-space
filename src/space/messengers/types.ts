@@ -25,11 +25,20 @@ export type Incoming = {
   text: string | null;
 };
 
+/** A send that failed for now: worth another try later. `unsure`: the platform may have the message all the same. */
+export class SendLater extends Error {
+  constructor(message: string, readonly unsure: boolean) {
+    super(message);
+  }
+}
+
 /** A chat platform: everything that differs between Feishu and the next one is behind this. */
 export interface Messenger {
   readonly platform: Platform;
   /** The longest text one message takes. */
   readonly maxText: number;
+  /** How long the platform knows a `key` again: past that, the same key could send a second message. */
+  readonly onceMs: number;
   connection(): Connection;
   /**
    * Connects, and stays connected. `onMessage` returns once the message is kept and only then is it acknowledged; when it
@@ -37,7 +46,7 @@ export interface Messenger {
    */
   start(on: { message: (m: Incoming) => void; changed: () => void }): void;
   stop(): void;
-  /** Sends Markdown to a person. `key` names the message: the same key again sends nothing twice. Throws when it cannot. */
+  /** Sends Markdown to a person. `key` names the message: the same key again sends nothing twice. Throws when it cannot: `SendLater` when it may work later. */
   send(user: string, markdown: string, key: string): Promise<void>;
 }
 

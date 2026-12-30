@@ -39,7 +39,7 @@ import { OperatorRun, type OperatorShot, type OperatorStep, taskRelation, taskTe
 import { livedeskPrompt, operatorPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperateKept, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, TargetWindow, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperateKept, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, TargetWindow, TokenCounts, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -86,7 +86,7 @@ export type SessionRow = {
   /** Characters the person typed (`text` messages). */
   typedChars: number;
   /** Summed from the adapter's `usage` events; absent when it reported none. */
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: TokenCounts;
 };
 
 export type SessionOptions = {
@@ -500,7 +500,7 @@ export class LiveSession {
 
   private startedAt = 0;
   private lastActivity = 0;
-  private usage: { inputTokens: number; outputTokens: number } | undefined;
+  private usage: TokenCounts | undefined;
   private micBytes = 0;
   private typedChars = 0;
   private modelError: string | undefined;
@@ -927,6 +927,7 @@ export class LiveSession {
         const u = (this.usage ??= { inputTokens: 0, outputTokens: 0 });
         u.inputTokens += e.inputTokens ?? 0;
         u.outputTokens += e.outputTokens ?? 0;
+        if (e.cacheReadTokens) u.cacheReadTokens = (u.cacheReadTokens ?? 0) + e.cacheReadTokens;
         return;
       }
       case "error":
@@ -1838,7 +1839,7 @@ export class LiveSession {
       case "toolCancel":
         return this.trace.add("model.toolCancel", { ids: e.ids });
       case "usage":
-        return this.trace.add("model.usage", { inputTokens: e.inputTokens ?? 0, outputTokens: e.outputTokens ?? 0 });
+        return this.trace.add("model.usage", { inputTokens: e.inputTokens ?? 0, outputTokens: e.outputTokens ?? 0, ...(e.cacheReadTokens ? { cacheReadTokens: e.cacheReadTokens } : {}) });
       case "error":
         return this.trace.add("model.error", { message: e.message, retryable: e.retryable });
       case "closed":

@@ -1,3 +1,4 @@
+import { isFields } from "../decode.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { GatewayAuth } from "./types.ts";
 
@@ -42,20 +43,30 @@ export function downstreamHeaders(upstream: Headers, served: string): Headers {
 type RawUsage = {
   input_tokens?: unknown; output_tokens?: unknown; cache_creation_input_tokens?: unknown; cache_read_input_tokens?: unknown;
   prompt_tokens?: unknown; completion_tokens?: unknown;
+  prompt_tokens_details?: unknown; input_tokens_details?: unknown; prompt_cache_hit_tokens?: unknown;
 };
 
 const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
-/** An answer's `usage` in either protocol's names (Anthropic's, OpenAI's), or undefined. */
+const cachedOf = (details: unknown) => (isFields(details) ? n(details.cached_tokens) : 0);
+
+/**
+ * An answer's `usage` in either protocol's names (Anthropic's, OpenAI's), or undefined. Anthropic counts what it read
+ * from its cache beside the input, OpenAI within it: there it is taken off the input, so that each token is counted
+ * (and priced) once. DeepSeek has a name of its own for it in OpenAI's shape.
+ */
 export function readUsage(raw: unknown): Usage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const u = raw as RawUsage;
   const known = ["input_tokens", "output_tokens", "prompt_tokens", "completion_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].some((k) => k in u);
   if (!known) return undefined;
+  const input = n(u.input_tokens) || n(u.prompt_tokens);
+  const beside = n(u.cache_read_input_tokens);
+  const within = beside ? 0 : Math.min(input, n(u.input_tokens) ? cachedOf(u.input_tokens_details) : cachedOf(u.prompt_tokens_details) || n(u.prompt_cache_hit_tokens));
   return {
-    inputTokens: n(u.input_tokens) || n(u.prompt_tokens),
+    inputTokens: input - within,
     cacheWriteTokens: n(u.cache_creation_input_tokens),
-    cacheReadTokens: n(u.cache_read_input_tokens),
+    cacheReadTokens: beside + within,
     outputTokens: n(u.output_tokens) || n(u.completion_tokens),
   };
 }

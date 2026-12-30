@@ -1,13 +1,14 @@
 import { type Fields, isFields } from "../decode.ts";
+import { readUsage } from "../gateway/forward.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { type LiveClient, openLive } from "../speech/live.ts";
 import type { SpeechService } from "../speech/service.ts";
 import { languageHint, type SpeechCaller, tidyTranscript } from "../speech/types.ts";
 import { pcm16Wav, wavLayout } from "../speech/wav.ts";
-import { chatFailure, OperatorModelError, parseChat, postGatewayChat } from "./operator.ts";
+import { chatFailure, OperatorModelError, parseChat, postGatewayChat, tokensOf } from "./operator.ts";
 import { cascadeLines } from "./prompt.ts";
 import { type Clock, realClock } from "./session.ts";
-import type { OperatorMessage, RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Scheduling, ToolCall } from "./types.ts";
+import type { OperatorMessage, RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Scheduling, TokenCounts, ToolCall } from "./types.ts";
 import { Endpointer, VAD_TUNING, type VadEvent } from "./vad.ts";
 
 /**
@@ -183,7 +184,7 @@ type StreamCall = { id?: string; name: string; args: string; extra: Fields };
  */
 export class ChatStream {
   text = "";
-  usage: { inputTokens: number; outputTokens: number } | undefined;
+  usage: TokenCounts | undefined;
   private buf = "";
   private data: string[] = [];
   private calls: StreamCall[] = [];
@@ -207,7 +208,7 @@ export class ChatStream {
   }
 
   /** The body ended: the reply as `parseChat` gives one. */
-  end(): { text?: string; calls: ToolCall[]; raw: OperatorMessage; usage?: { inputTokens: number; outputTokens: number } } {
+  end(): { text?: string; calls: ToolCall[]; raw: OperatorMessage; usage?: TokenCounts } {
     if (this.buf) this.feed("\n");
     this.flush();
     const calls: ToolCall[] = [];
@@ -246,10 +247,8 @@ export class ChatStream {
     }
     if (!isFields(v)) return false;
     if (isFields(v.error)) throw new OperatorModelError(`the model's stream failed: ${typeof v.error.message === "string" ? v.error.message.slice(0, 300) : "an error"}`);
-    if (isFields(v.usage)) {
-      const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
-      this.usage = { inputTokens: n(v.usage.prompt_tokens), outputTokens: n(v.usage.completion_tokens) };
-    }
+    const usage = readUsage(v.usage);
+    if (usage) this.usage = tokensOf(usage);
     const choice = Array.isArray(v.choices) ? v.choices[0] : undefined;
     const delta = isFields(choice) ? choice.delta : undefined;
     if (!isFields(delta)) return false;
@@ -685,7 +684,7 @@ class CascadeSession implements RealtimeSession {
       this.open = reply.calls.map((c) => ({ id: c.id, name: c.name }));
       this.emit({ type: "toolCall", calls: reply.calls });
     }
-    if (reply.usage) this.emit({ type: "usage", inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens });
+    if (reply.usage) this.emit({ type: "usage", ...reply.usage });
     this.answerDone = true;
     this.maybeTurnComplete();
   }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createClaudeCode } from "./claude-code.ts";
+import { answersOf } from "../feedback/prompt.ts";
 import { ClaudeLive, jobKind, reportedCommands } from "./claude-live.ts";
 import { backgroundMs, liveFingerprint, LivePool, type LiveProcess } from "./live.ts";
 import { fakeLiveBin } from "./testing-live.ts";
@@ -126,6 +127,18 @@ describe("Claude Code background work", () => {
     await next.seen.done;
     await c.settled(3);
     expect(texts(c.wakes[2]!.events)).toEqual(["woke 1"]);
+  });
+
+  test("a message read after the turn's answer: that answer is said apart, and the turn goes on to the next", async () => {
+    const live = new ClaudeLive(fakeLiveBin("claude"), base, []);
+    cleanup.push(() => live.close());
+    const w = watcher();
+    const h = live.turn({ ...base, message: "late" }, w.cb());
+    await h.steer!({ message: "also this" });
+    await w.seen.done;
+    expect(texts(w.seen.events)).toEqual(["the first answer", "heard: also this"]);
+    expect(w.seen.events.flatMap((e) => (["answered", "steer", "result"].includes(String(e.type)) ? [e.type] : []))).toEqual(["answered", "steer", "result"]);
+    expect(answersOf(w.seen.events.map((e) => JSON.stringify(e)))).toEqual(["the first answer", "heard: also this"]);
   });
 
   test("a turn of the process's own can be stopped and steered like the person's", async () => {
