@@ -425,7 +425,7 @@ export class Scheduler {
     if (!interrupted) s.consecutiveErrors = result.status === "error" ? s.consecutiveErrors + 1 : 0;
 
     const schedule = effectiveSchedule(task);
-    const natural = effectiveEnabled(task) ? nextRunAt(schedule, endedAt) : undefined;
+    const natural = effectiveEnabled(task) ? slotMissed(before.nextRunAt, schedule, startedAt, endedAt) ?? nextRunAt(schedule, endedAt) : undefined;
     const backoff = interrupted ? 0 : ERROR_BACKOFF_MS[Math.min(s.consecutiveErrors - 1, ERROR_BACKOFF_MS.length - 1)] ?? 0;
     if (interrupted) {
       // Like a crash: the slot this run was serving stays (launch does not advance it), so the task is due again at boot.
@@ -692,6 +692,16 @@ function sleep(ms: number): Promise<void> {
 /** When the task next wants to run: its clock or its pending events, whichever is earlier. */
 function dueAt(task: Task): number {
   return Math.min(task.state.nextRunAt ?? Number.POSITIVE_INFINITY, task.state.pending?.dueAt ?? Number.POSITIVE_INFINITY);
+}
+
+/**
+ * The slot that came due while a run it did not start was going (Run now, an event): still owed, so the
+ * next run is that one and not the slot after it. A run started when the slot was already due served it,
+ * and so did any run a one-shot's retry was waiting for.
+ */
+function slotMissed(slot: number | undefined, schedule: Schedule, startedAt: number, endedAt: number): number | undefined {
+  if (slot === undefined || slot <= startedAt || slot > endedAt) return undefined;
+  return schedule.kind === "at" && slot !== Date.parse(schedule.at) ? undefined : slot;
 }
 
 function assertTriggers(triggers: EventTrigger[] | undefined): void {

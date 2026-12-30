@@ -247,6 +247,38 @@ describe("tick and run", () => {
     expect(h.s.removeTask(task.id)).toBe(true);
   });
 
+  test("a slot that comes due during a run started by hand or by an event still runs, once", async () => {
+    let end: () => void = () => {};
+    const triggers: string[] = [];
+    const h = harness({ runner: (task, ctx) => { triggers.push(`${task.name} ${ctx.trigger}`); return new Promise((resolve) => { end = () => resolve({ status: "ok" }); }); } });
+    const nine = h.at() + 9 * 3_600_000;
+    const daily = h.s.addTask({ app: "demo", name: "daily", schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" }, target: cmd("true"), triggers: [{ event: "feed/item" }] });
+    const once = h.s.addTask({ app: "demo", name: "once", schedule: { kind: "at", at: new Date(nine).toISOString() }, target: cmd("true") });
+    const spans = async (start: () => void, id: string) => {
+      start();
+      await Bun.sleep(0);
+      h.advance(6 * 60_000);
+      end();
+      await Bun.sleep(0);
+      expect(h.store.getTask(id)!.state.runningTrigger).toBe("schedule");
+      end();
+      await h.s.idle();
+    };
+    h.advance(9 * 3_600_000 - 5 * 60_000);
+    h.s.patchTask(once.id, { enabled: false });
+    await spans(() => h.s.runNow(daily.id), daily.id);
+    expect(h.store.getTask(daily.id)!.state.nextRunAt).toBe(nine + 86_400_000);
+
+    h.advance(86_400_000 - 6 * 60_000);
+    await spans(() => h.s.publish({ app: "feed", name: "item" }), daily.id);
+    expect(h.store.getTask(daily.id)!.state.nextRunAt).toBe(nine + 2 * 86_400_000);
+
+    h.s.patchTask(once.id, { enabled: true, schedule: { kind: "at", at: new Date(h.at() + 5 * 60_000).toISOString() } });
+    await spans(() => h.s.runNow(once.id), once.id);
+    expect(h.store.getTask(once.id)!.state.nextRunAt).toBeUndefined();
+    expect(triggers).toEqual(["daily manual", "daily schedule", "daily event", "daily schedule", "once manual", "once schedule"]);
+  });
+
   test("manifest tasks cannot be removed through the API unless orphaned", () => {
     const h = harness();
     h.s.syncManifest(h.manifest([mt("m")]));
