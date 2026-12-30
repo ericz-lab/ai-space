@@ -111,7 +111,11 @@
   .wb-tools { bottom: 56px; }
   .wb-map { bottom: 104px; }
 }
+/* Too narrow for one row: two of seven, so that no tool is out of sight. */
 @media (max-width: 520px) {
+  .wb-strip { display: grid; grid-template-columns: repeat(7, 32px); }
+  .wb-strip .wb-sep { display: none; }
+  .wb-map { bottom: 138px; }
   .wb-name { width: 104px; }
   .wb-clash { flex-wrap: wrap; }
   .wb-clash-text { flex: 1 0 100%; }

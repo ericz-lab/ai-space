@@ -215,7 +215,7 @@ export class Chrome {
     const r = this.shapeBtn.getBoundingClientRect();
     const w = this.shapes.offsetWidth;
     this.shapes.style.left = `${Math.max(8, Math.min(host.width - w - 8, r.left - host.left + r.width / 2 - w / 2))}px`;
-    this.shapes.style.bottom = `${host.bottom - r.top + 10}px`;
+    this.shapes.style.bottom = `${host.bottom - this.tools.getBoundingClientRect().top + 6}px`;
   }
 
   private buildLook() {
