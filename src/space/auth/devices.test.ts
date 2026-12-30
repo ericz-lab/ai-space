@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { isOperator } from "./caller.ts";
 import { createAuthRoutes } from "./api.ts";
 import { SESSION_COOKIE, composeRoutes, gateRoutes } from "./gate.ts";
@@ -70,4 +70,22 @@ test("the owner lists and revokes devices over the API", async () => {
   expect(list.devices.map((d) => d.name)).toEqual(["a", "b"]);
   expect((await call(`/api/auth/devices/${a.device.id}`, "DELETE", { authorization: "Bearer op" })).status).toBe(200);
   expect(auth.devices().map((d) => d.name)).toEqual(["b"]);
+});
+
+test("ended sessions are dropped now and then also when only devices sign in", () => {
+  const { auth, tick } = setup();
+  const { device } = auth.addDevice("This Mac");
+  const rows = () => auth.store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM auth_sessions").get()!.n;
+  const random = spyOn(Math, "random").mockReturnValue(0.5);
+  try {
+    for (let i = 0; i < 3; i++) auth.deviceSession(device, "test");
+    tick(400 * 86_400_000);
+    auth.deviceSession(device, "test");
+    expect(rows()).toBe(4);
+    random.mockReturnValue(0);
+    auth.deviceSession(device, "test");
+    expect(rows()).toBe(2);
+  } finally {
+    random.mockRestore();
+  }
 });

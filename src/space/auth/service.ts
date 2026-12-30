@@ -191,6 +191,9 @@ export class AuthService {
   deviceSession(d: Device, userAgent: string): { token: string; session: Session } {
     const now = this.now();
     const token = randomBytes(32).toString("base64url");
-    return { token, session: this.store.addSession(hashToken(token), now, now + this.ttl, `device ${d.name}: ${userAgent}`) };
+    const session = this.store.addSession(hashToken(token), now, now + this.ttl, `device ${d.name}: ${userAgent}`);
+    // As at a password sign-in: a Space only its devices sign in to would keep every ended session.
+    if (Math.random() < 0.05) this.store.prune(now);
+    return { token, session };
   }
 }
