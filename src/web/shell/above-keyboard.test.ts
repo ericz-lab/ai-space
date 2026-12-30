@@ -18,3 +18,10 @@ test("a phone on its side keeps no room, and a height that cannot be a keyboard'
   expect(heightAbove(402, 0, 0)).toBeNull();
   expect(heightAbove(874, 62, 800)).toBe(heightAbove(874, 62, 0));
 });
+
+test("in Safari the keyboard and the bar on it take more of a lower page", () => {
+  // iPhone 16 Pro: 714 of page, 384 of them left over an English keyboard, about 45 less over a nine-key Pinyin one.
+  expect(keyboardOf(384, 714)).toBe(330);
+  expect(heightAbove(714, 0, 0, 0.53)!).toBeLessThanOrEqual(384 - 45);
+  expect(heightAbove(714, 0, 330, 0.53)).toBe(384);
+});
