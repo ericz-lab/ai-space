@@ -57,6 +57,16 @@ export function personWords(text: string): string {
   return rest.trim() ? rest : "";
 }
 
+/**
+ * Whether an assistant message is the line Claude Code writes itself, in no model's name, to close
+ * a turn that asked for no answer. Its other lines of that kind carry API errors, which are shown.
+ */
+export function isNoReply(message: { model?: unknown; content?: unknown } | undefined): boolean {
+  if (message?.model !== "<synthetic>" || !Array.isArray(message.content)) return false;
+  const [only, ...more] = message.content as { type?: unknown; text?: unknown }[];
+  return !more.length && only?.type === "text" && only.text === "No response requested.";
+}
+
 /** A message as it is sent: without white space around it, but where it has several lines the first keeps its indentation (pasted code). A command stays its first word. */
 export function sentWords(text: string): string {
   const bare = text.trim();

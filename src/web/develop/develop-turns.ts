@@ -16,7 +16,7 @@ import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { delegationStarted, toolVariant } from "../../space/agents/steps.ts";
 import { type TodoItem, readTodos } from "../../space/agents/todos.ts";
-import { OUTPUT_MAX, clipOutput, personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
+import { OUTPUT_MAX, clipOutput, isNoReply, personWords, taskNotice, toolErrorText } from "../../space/runtimes/tool-text.ts";
 
 // ------------------------------------------------------------------ reading unknown values
 
@@ -327,6 +327,7 @@ export class TurnBuilder {
     }
 
     if (type === "assistant") {
+      if (isNoReply(message)) return;
       if (!parent) this.betweenCalls = false;
       const turn = this.current(at);
       this.stamp(turn, at);

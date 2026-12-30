@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
-import { OUTPUT_MAX as STEP_MAX, clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { OUTPUT_MAX as STEP_MAX, clipOutput, isNoReply, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 
 /**
  * Past chat sessions, read back from each runtime's own records so restoring
@@ -61,7 +61,7 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
   const msgs: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
   for (const line of jsonl.split("\n")) {
-    let ev: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
+    let ev: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { model?: unknown; content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
     try {
       ev = JSON.parse(line);
     } catch {
@@ -83,6 +83,7 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
       addCompact(msgs);
       continue;
     }
+    if (ev.type === "assistant" && isNoReply(ev.message)) continue;
     // The summary a compaction leaves is written to the model, in the person's name.
     if (ev.type === "user" && ev.isCompactSummary) continue;
     if (ev.type === "user" && !ev.isMeta) {

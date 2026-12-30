@@ -16,7 +16,7 @@
  * same id replaces what it shows. A restored transcript has no such event: a `space delegate start`
  * call whose output names the delegation becomes its step (`delegationId`, no `delegation` yet).
  */
-import { OUTPUT_MAX, clipOutput, monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
+import { OUTPUT_MAX, clipOutput, isNoReply, monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
 import { startedId, type DelegationView } from "./delegation-view.ts";
 
 export type ChatQuestion = { id: string; header: string; question: string; options: { label: string; description: string }[]; multiSelect: boolean };
@@ -43,7 +43,7 @@ type Block = { type: string; id?: string; name?: string; text?: string; input?: 
 type Event = {
   type: string;
   subtype?: string;
-  message?: { content?: Block[] | string };
+  message?: { model?: string; content?: Block[] | string };
   event?: { delta?: { type?: string; text?: string } };
   id?: string;
   tool?: string;
@@ -95,6 +95,7 @@ export class ChatSteps {
   }
 
   apply(event: Event) {
+    if (event.type === "assistant" && isNoReply(event.message)) return;
     if (event.type === "approval_request" && event.id) {
       if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}), ...(event.zh ? { zh: event.zh } : {}), ...(event.scopes?.includes("always") ? { always: true } : {}) });
     }
