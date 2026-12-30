@@ -14,7 +14,7 @@ import { newConnectionId } from "../connections.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { Pairing, type PairingAsk } from "../pairing.ts";
 import type { ProxyFetch } from "../proxy.ts";
-import { sessionFetch } from "../session-fetch.ts";
+import { sessionFetch, writeFetch } from "../session-fetch.ts";
 import { SpaceClient } from "../space-client.ts";
 import { partitionOf } from "../spaces.ts";
 import { SteadyFetch } from "../steady-fetch.ts";
@@ -40,7 +40,7 @@ function requests(ctx: Ctx, space: string): PairingAsk {
 /** What the Space calls itself, asked with the credential it just gave. */
 async function nameOf(id: string, space: string): Promise<string> {
   const ses = session.fromPartition(partitionOf(id));
-  const own: ProxyFetch = new SteadyFetch({ fetch: sessionFetch(ses), on: () => true, renew: () => ses.closeAllConnections() }).fetch;
+  const own: ProxyFetch = new SteadyFetch({ fetch: sessionFetch(ses), write: writeFetch(ses), on: () => true, renew: () => ses.closeAllConnections() }).fetch;
   const said = await new SpaceClient(space, own).get("/api/space").catch(() => null);
   return typeof said === "object" && said !== null && "name" in said && typeof said.name === "string" ? said.name.trim().slice(0, 200) : "";
 }

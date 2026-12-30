@@ -10,7 +10,8 @@
  *   the first may have arrived.
  *
  * No Electron here: `renew` is the session's `closeAllConnections`, which lets go of the kept
- * connections and takes no further request on those in use (it does not end what waits on them).
+ * connections, ends those just being made and takes no further request on those in use (it does not end
+ * what waits on them); `write` is session-fetch.ts's `writeFetch`.
  */
 import type { ProxyFetch } from "./proxy.ts";
 
@@ -19,6 +20,8 @@ export const GET_ENDS_MS = [4_000, 5_000];
 
 type Options = {
   fetch: ProxyFetch;
+  /** Sends once, over a new connection. */
+  write: ProxyFetch;
   on: () => boolean;
   renew: () => Promise<void>;
   /** A connection died: an answer came only over a new one. */
@@ -56,10 +59,7 @@ export class SteadyFetch {
   readonly fetch: ProxyFetch = async (url, init) => {
     if (!this.o.on()) return this.o.fetch(url, init);
     const method = (init.method ?? "GET").toUpperCase();
-    if (method !== "GET" && method !== "HEAD") {
-      await this.renew();
-      return this.o.fetch(url, init);
-    }
+    if (method !== "GET" && method !== "HEAD") return this.o.write(url, init);
     const ends = this.o.endsMs ?? GET_ENDS_MS;
     for (let i = 0, lost = false; ; i++) {
       const signal = init.signal ?? undefined;

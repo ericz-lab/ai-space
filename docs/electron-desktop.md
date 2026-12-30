@@ -597,8 +597,9 @@ clipboard. It goes into the field of a Space's address, on the first launch and 
   computer woke, and when its network changed, the Space's pages get the event `online`, on which the shell
   looks at its streams (`src/web/live-stream.ts`).
 - **A write is sent once.** Chromium by itself sends a request again, a POST too, when the kept connection it
-  went out on closes without an answer. So each write of the client's own goes out right after the session's
-  connections were let go of, on one nothing was sent on before, and is never tried again. A page's writes are
+  went out on closes without an answer. So each write of the client's own goes out on a connection nothing was sent on
+  before (`writeFetch` in `src/main/session-fetch.ts`: a pool of its own in memory, with the Space's cookie on the
+  request), and is never tried again. A page's writes are
   the browser's: there the shell's `requestId` keeps one from being done twice, as in any browser.
 - **Removing it** empties its session. The Space keeps the device in its list until it is removed there.
 

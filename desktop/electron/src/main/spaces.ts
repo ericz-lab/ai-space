@@ -22,7 +22,7 @@ import { FileCache } from "./files.ts";
 import { microphoneAllowed } from "./microphone.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import type { ProxyFetch } from "./proxy.ts";
-import { sessionFetch, streamFetch } from "./session-fetch.ts";
+import { sessionFetch, streamFetch, writeFetch } from "./session-fetch.ts";
 import { SteadyFetch } from "./steady-fetch.ts";
 import { SpaceClient } from "./space-client.ts";
 
@@ -118,7 +118,7 @@ export class Spaces {
         if (d.statusCode === 401 && this.get(conn.id)?.conn.paired) this.get(conn.id)?.monitor.nudge();
         if (d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
       });
-    const steady = new SteadyFetch({ fetch: sessionFetch(ses), on: () => !!this.get(conn.id)?.conn.paired, renew: () => ses.closeAllConnections(), onLost: () => this.o.onLost?.(conn.id) });
+    const steady = new SteadyFetch({ fetch: sessionFetch(ses), write: writeFetch(ses), on: () => !!this.get(conn.id)?.conn.paired, renew: () => ses.closeAllConnections(), onLost: () => this.o.onLost?.(conn.id) });
     const fetchImpl = steady.fetch;
     const client = new SpaceClient(conn.url, fetchImpl);
     const cache = this.cacheOf(key);

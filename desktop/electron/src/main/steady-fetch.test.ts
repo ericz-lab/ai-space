@@ -16,7 +16,7 @@ function bench(dead: number, o: { on?: boolean; endsMs?: number[] } = {}) {
     log.push(init.method ?? "GET");
     return dead-- > 0 ? hang(init.signal) : new Response("here");
   };
-  const s = new SteadyFetch({ fetch, on: () => o.on ?? true, renew: async () => void log.push("new"), onLost: () => lost++, endsMs: o.endsMs ?? [10, 10] });
+  const s = new SteadyFetch({ fetch, write: async (u, init) => (log.push("own"), fetch(u, init)), on: () => o.on ?? true, renew: async () => void log.push("new"), onLost: () => lost++, endsMs: o.endsMs ?? [10, 10] });
   return { s, log, lost: () => lost };
 }
 
@@ -28,7 +28,7 @@ describe("a request to a paired Space", () => {
     expect(b.lost()).toBe(1);
   });
 
-  test("a write goes out once, over a new connection, answered or not", async () => {
+  test("a write goes out once, by its own way, answered or not", async () => {
     const b = bench(1);
     const stop = new AbortController();
     const sent = b.s.fetch("u", { method: "POST", signal: stop.signal });
@@ -36,7 +36,7 @@ describe("a request to a paired Space", () => {
     // Neither a late answer nor a new network sends it again.
     b.s.again();
     await Bun.sleep(5);
-    expect(b.log).toEqual(["new", "POST"]);
+    expect(b.log).toEqual(["own", "POST"]);
     stop.abort(new Error("given up"));
     expect(sent).rejects.toThrow("given up");
   });
@@ -63,7 +63,7 @@ describe("a request to a paired Space", () => {
     stop.abort(new Error("left"));
     expect(got).rejects.toThrow("left");
     let n = 0;
-    const s = new SteadyFetch({ fetch: async () => (n++, Promise.reject(new Error("refused"))), on: () => true, renew: async () => {} });
+    const s = new SteadyFetch({ fetch: async () => (n++, Promise.reject(new Error("refused"))), write: async () => new Response(), on: () => true, renew: async () => {} });
     expect(s.fetch("u", {})).rejects.toThrow("refused");
     expect(n).toBe(1);
   });
