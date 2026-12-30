@@ -12,14 +12,14 @@ import { useShell } from "./context.ts";
  */
 export default function ComponentFrame({ id, onHeight }: { id: string; /** The height its content wants, in px. */ onHeight?: (px: number) => void }) {
   const { t, lang } = useLang();
-  const { putDraft } = useShell();
+  const { putDraft, pressKey } = useShell();
   const { data, error } = useComponents();
   const c = data?.find((x) => x.id === id);
   const { saved, scheme, look: over } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
   const [unsaved, setUnsaved] = useState<string | null>(null);
-  const on = useRef({ onHeight, putDraft, conversation: c?.conversationId ?? null });
-  on.current = { onHeight, putDraft, conversation: c?.conversationId ?? null };
+  const on = useRef({ onHeight, putDraft, pressKey, conversation: c?.conversationId ?? null });
+  on.current = { onHeight, putDraft, pressKey, conversation: c?.conversationId ?? null };
   const shown = c !== undefined;
 
   useEffect(() => {
@@ -41,6 +41,7 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
       else if (m?.type === "height") on.current.onHeight?.(m.height);
       // A draft only while the person is in the frame: a component never writes by itself.
       else if (m?.type === "send" && document.activeElement === frame.current) on.current.putDraft?.(m.text, on.current.conversation);
+      else if (m?.type === "key" && document.activeElement === frame.current) on.current.pressKey?.(m.key);
     };
     addEventListener("message", hear);
     return () => {

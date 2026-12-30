@@ -101,10 +101,11 @@ describe("components", () => {
 });
 
 describe("the bridge's shapes", () => {
-  test("only the four messages pass, with their limits", () => {
+  test("only the known messages pass, with their limits", () => {
     expect(readFrameMessage({ space: 1, type: "send", text: " Add these " })).toEqual({ type: "send", text: "Add these" });
     expect(readFrameMessage({ space: 1, type: "state" })).toEqual({ type: "state", state: null });
-    for (const bad of [null, "x", { type: "state", state: 1 }, { space: 1, type: "open", url: "x" }, { space: 1, type: "send", text: "" }, { space: 1, type: "send", text: "x".repeat(4001) }, { space: 1, type: "height", height: "9" }, { space: 1, type: "height", height: -1 }]) expect(readFrameMessage(bad)).toBeNull();
+    expect(readFrameMessage({ space: 1, type: "key", key: "k", code: "KeyQ" })).toEqual({ type: "key", key: "k" });
+    for (const bad of [null, "x", { space: 1, type: "key", key: "j" }, { space: 1, type: "key" }, { type: "state", state: 1 }, { space: 1, type: "open", url: "x" }, { space: 1, type: "send", text: "" }, { space: 1, type: "send", text: "x".repeat(4001) }, { space: 1, type: "height", height: "9" }, { space: 1, type: "height", height: -1 }]) expect(readFrameMessage(bad)).toBeNull();
   });
 
   test("the look survives the address, and what is not a colour does not", () => {

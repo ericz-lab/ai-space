@@ -6,6 +6,8 @@
  *
  * The page writes this script into its <head> only in a frame named for it, so it runs before the first paint.
  */
+import { letterOf } from "../../space/letter-key.ts";
+import { passShellKeys } from "../../space/shell-keys.ts";
 import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, type MicLending, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
 const OFF = ':disabled, [aria-disabled="true"]';
@@ -380,6 +382,11 @@ addEventListener("change", soon);
 addEventListener("pagehide", () => shell && parent.postMessage(pageMessage({ type: "bye" }), shell));
 // Kept in the back/forward cache: the shell was told goodbye.
 addEventListener("pageshow", (e: PageTransitionEvent) => e.persisted && parent.postMessage(pageMessage({ type: "hello" }), "*"));
+
+passShellKeys((key) => {
+  ask({ type: "key", key });
+  return !!shell;
+}, letterOf);
 
 const wait = setTimeout(() => delete root.dataset.bar, WAIT_MS);
 if (parent !== self) parent.postMessage(pageMessage({ type: "hello" }), "*");

@@ -2,6 +2,7 @@
 import { createContext, useContext } from "react";
 import type { ConversationMachine, ConversationView } from "../../space/conversations/types.ts";
 import type { DashboardView } from "../../space/dashboards/types.ts";
+import type { ShellKey } from "../../space/shell-keys.ts";
 import type { AgentInfo, AppInfo } from "../api.ts";
 import type { PaneTab, Route } from "./route.ts";
 
@@ -38,6 +39,8 @@ export type ShellApi = {
    * null: the one that is open, else a new one. Absent: a component's `space.send` does nothing.
    */
   putDraft?: (text: string, conversation: string | null) => void;
+  /** One of the shell's shortcuts, pressed in a page of a frame: does what it does here. */
+  pressKey?: (key: ShellKey) => void;
 };
 
 export const ShellContext = createContext<ShellApi | null>(null);

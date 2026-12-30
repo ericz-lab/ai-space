@@ -57,3 +57,8 @@ test("the microphone: a page's wish and its refusal, the shell's answer, and whe
   for (const m of [{ type: "mic" as const, id: "m1" }, { type: "mic" as const, id: "m1", frame: "space-mic-1" }]) expect(readShell(shellMessage(m))).toEqual(m);
   expect(readShell(shellMessage({ type: "welcome", lang: "en", theme: "light", mic: "ask" }))).toEqual({ type: "welcome", lang: "en", theme: "light", mic: "ask" });
 });
+
+test("a page passes on the shell's two shortcuts and no other key", () => {
+  for (const key of ["k", "b"] as const) expect(readPage(pageMessage({ type: "key", key }))).toEqual({ type: "key", key });
+  for (const key of ["j", "K", undefined]) expect(readPage({ tag: "space-bar", type: "key", key })).toBeNull();
+});
