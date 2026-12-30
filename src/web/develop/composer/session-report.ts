@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type SessionKey, developerBase } from "../develop-api.ts";
-import { type SessionReport, decodeReport, readEvent, reportKey } from "../develop-composer-rules.ts";
+import { type SessionReport, readEvent } from "../develop-composer-rules.ts";
 import { followRun } from "../../run-follow.ts";
 import { TAIL } from "../transcript/run-copy.ts";
-import { stored } from "../../storage.ts";
+import { boxStore } from "./box-store.ts";
 
 /** What the page passes on of the run it follows for the transcript, so the report opens no second stream. */
 export type RunTap = { event: (ev: Record<string, unknown>) => void; whole: (runId: string) => void };
@@ -12,7 +12,7 @@ export type RunTap = { event: (ev: Record<string, unknown>) => void; whole: (run
  * What a session's runs reported that the composer shows (docs/develop.md#composer): the runtime's
  * slash commands and skills, and the context report for the ring. Read from the newest run's own
  * events: a running one's as the page follows it (`tap`), a run that ended is replayed while the
- * Space keeps it (10 minutes) unless the page saw it whole. Kept in `localStorage` per session so
+ * Space keeps it (10 minutes) unless the page saw it whole. Kept in `localStorage` per session (box-store.ts) so
  * a reload, or a run the Space no longer holds, still shows the last report. Nothing here is
  * estimated: an event that says nothing leaves the report as it was. `base` is the routes of the
  * agent that answers, the Developer's unless given.
@@ -51,9 +51,9 @@ export function useSessionReport(session: SessionKey | null, runId: string | nul
 }
 
 function load(session: SessionKey | null): SessionReport {
-  return decodeReport(session === null ? null : stored.get(reportKey(session)));
+  return session === null ? { commands: null } : boxStore.report(session);
 }
 
 function save(session: SessionKey, r: SessionReport): void {
-  stored.setJson(reportKey(session), r);
+  boxStore.keepReport(session, r);
 }

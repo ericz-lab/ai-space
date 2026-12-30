@@ -325,8 +325,9 @@ What each runtime reports, found in the adapters and, for Claude Code 2.1.340, w
   group is empty and nothing is invented; the project's skills are offered as sentences naming their file.
 
 The composer reads the commands event from the session's newest run (the stream the
-transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
-list survives a reload; before the first turn of a session only the page's commands and the
+transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage`, so the
+list survives a reload: the context per session (`develop.report.<id>`), a list once for all sessions that
+have the same (`develop.commands`, the eight newest; `composer/box-store.ts`); before the first turn of a session only the page's commands and the
 project's skills show.
 
 ### Compact
@@ -372,7 +373,9 @@ being read sends the message with it.
 
 The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
-draft says how many to attach again. It is written 250 ms after the last change and removed when the
+draft says how many to attach again. When the browser's storage is full, the drafts come first: the reports and
+command lists go, then the draft's pictures, then what was sent from other sessions, and if there is no room
+even for the words the box says so. It is written 250 ms after the last change and removed when the
 message goes.
 
 ### Voice

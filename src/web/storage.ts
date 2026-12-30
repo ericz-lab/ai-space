@@ -28,13 +28,17 @@ export function storedIn(kv: () => KV | null) {
       return null;
     }
   };
-  const set = (key: string, value: string): void => {
+  /** Whether it was kept: refused or full storage keeps nothing, and the value lasts for this page only. */
+  const keep = (key: string, value: string): boolean => {
     try {
-      kv()?.setItem(key, value);
+      const to = kv();
+      to?.setItem(key, value);
+      return !!to;
     } catch {
-      // Refused or full storage: the value lasts for this page only.
+      return false;
     }
   };
+  const set = (key: string, value: string): void => void keep(key, value);
   const remove = (key: string): void => {
     try {
       kv()?.removeItem(key);
@@ -45,6 +49,7 @@ export function storedIn(kv: () => KV | null) {
   return {
     get,
     set,
+    keep,
     remove,
     /** The value parsed as JSON, unchecked (decode it): undefined when absent or not JSON. */
     getJson: (key: string): unknown => {
