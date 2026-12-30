@@ -591,7 +591,7 @@ One line in the person's words goes to `POST /api/orders/schedules/propose` with
 
 #### Keys
 
-Ctrl/⌘+K search; Alt+N New order; Alt+A the next topic that needs you; Alt+↑/↓ the topic above or below; Alt+1/2/3 the views; `/` focuses the box; `?` (or /help) opens the sheet of keys. None acts during IME composition; the bare keys (`/`, `?`) also wait while the person types in a field, the Ctrl/⌘ and Alt ones do not.
+Ctrl/⌘+K search; Alt+N New order; Alt+A the next topic that needs you; Alt+↑/↓ the topic above or below; Alt+1/2/3 the views; `/` focuses the box; `?` (or /help) opens the sheet of keys. The letters are those [printed on the keys](develop.md#keys). None acts during IME composition; the bare keys (`/`, `?`) also wait while the person types in a field, the Ctrl/⌘ and Alt ones do not.
 
 #### Look
 

@@ -40,7 +40,7 @@ const show = async (ctx: Ctx, argv: string[]) => {
     ["task", taskRef(task)],
     ["id", task.id],
     ["description", task.description],
-    ["source", task.source + (task.orphaned ? " (orphaned: no longer in the manifest)" : "")],
+    ["source", task.source + (!task.orphaned ? "" : task.source === "api" ? " (orphaned: its app was uninstalled)" : " (orphaned: no longer in the manifest)")],
     ["enabled", task.enabled],
     ["schedule", scheduleText(task.schedule)],
     ["triggers", task.triggers.map((t) => t.event).join(", ")],

@@ -8,6 +8,7 @@
  * message only from its own frame and draws what it says as text and masks, never as markup.
  */
 import { type Decoded, type Decoder, array, boolean, fail, lenient, object, oneOf, optional, refine, string } from "./decode.ts";
+import { SHELL_KEYS, type ShellKey } from "./shell-keys.ts";
 
 export const BAR_PATH = "/_space/bar.js";
 /**
@@ -64,7 +65,7 @@ const item = object({
 export type BarOption = Decoded<typeof option>;
 export type BarItem = Decoded<typeof item>;
 
-const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "focus", "pick", "copy", "open", "mic", "refused"]), reason: optional(string), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
+const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "focus", "pick", "copy", "open", "mic", "refused", "key"]), key: optional(oneOf(SHELL_KEYS)), reason: optional(string), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
 export type PageMessage =
   | { type: "hello" | "bye" }
   /** A press put the caret in the page: the keys belong there now. */
@@ -78,7 +79,9 @@ export type PageMessage =
   /** The page wants the microphone, which its frame was not given; answered by `mic` once the person did. */
   | { type: "mic"; id: string }
   /** The browser or the system refused the microphone, in the browser's own words: the shell says where the switch is. */
-  | { type: "refused"; reason: string };
+  | { type: "refused"; reason: string }
+  /** The person pressed one of the shell's shortcuts in the page, which had no use for it. */
+  | { type: "key"; key: ShellKey };
 export const pageMessage = (m: PageMessage) => ({ tag: TAG, ...m });
 /** What a frame's page said, or null for anything else; an item that does not read is left out. */
 export function readPage(raw: unknown): PageMessage | null {
@@ -87,6 +90,7 @@ export function readPage(raw: unknown): PageMessage | null {
   if (m.type === "pick") return m.id === undefined ? null : { type: m.type, id: m.id, accept: m.accept ?? "", multiple: m.multiple ?? false };
   if (m.type === "copy") return m.id === undefined || m.text === undefined ? null : { type: m.type, id: m.id, text: m.text };
   if (m.type === "mic") return m.id === undefined ? null : { type: m.type, id: m.id };
+  if (m.type === "key") return m.key === undefined ? null : { type: m.type, key: m.key };
   if (m.type === "refused") return { type: m.type, reason: (m.reason ?? "").slice(0, BAR_LIMITS.reason) };
   // An address of the web and nothing else: it is opened by the shell's own page.
   if (m.type === "open") return m.href && /^https?:\/\//.test(m.href) ? { type: m.type, href: m.href } : null;

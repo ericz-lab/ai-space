@@ -130,7 +130,7 @@ export default function BoardCard({ item, cell, thing, ready, flow, live, onLive
             <span className="bd-title">{agent ? localized(lang, agent).title : c.agent}</span>
             <StateMark c={c} />
           </span>
-          <span className="bd-talk-title" title={c.title}>{thing.title}</span>
+          <span className="bd-talk-title" dir="auto" title={c.title}>{thing.title}</span>
           <span className="bd-quiet">{[c.machine, relTime(c.lastActiveAt, lang)].filter(Boolean).join(" · ")}</span>
         </button>
       );

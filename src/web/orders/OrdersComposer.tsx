@@ -6,6 +6,7 @@ import { type ModelChoice, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { reasonKey, savedModel } from "../model-choices.tsx";
 import { Avatar, type MenuItem, PillMenu } from "../OrdersBits.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
@@ -225,7 +226,7 @@ export function Composer(p: ComposerProps) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (imeKey(e)) return;
     if (listOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -384,6 +385,7 @@ export function Composer(p: ComposerProps) {
           </div>
         )}
         <textarea
+          dir="auto"
           ref={(el) => {
             (own as { current: HTMLTextAreaElement | null }).current = el;
             if (p.inputRef) (p.inputRef as { current: HTMLTextAreaElement | null }).current = el;
@@ -514,7 +516,7 @@ export function SayBox({ base, runId }: { base: string; runId: string }) {
           aria-label={t("orders.say")}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !imeKey(e)) {
               e.preventDefault();
               void send();
             }

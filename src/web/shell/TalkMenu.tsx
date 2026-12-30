@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
+import { imeKey } from "../ime-keys.ts";
 import { pageZoom } from "../zoom.ts";
 
 /** One line of a menu; `sub` opens in the menu's place, with a way back. */
@@ -125,7 +126,7 @@ export function TalkMenu({ label, button, items, first, search, tail = [], foot,
     </button>
   );
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!open || e.nativeEvent.isComposing) return;
+    if (!open || imeKey(e)) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

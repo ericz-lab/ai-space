@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { copiedClock, copyText } from "./clipboard.ts";
+import { copiedClock } from "./clipboard.ts";
+import { copyText } from "./copy-text.ts";
 
 // No DOM in the tests: just enough of window, navigator and document for copyText's two paths.
 type Fake = { written: string[]; execs: string[]; appended: { value: string; removed: boolean }[] };
@@ -84,4 +85,14 @@ test("copiedClock: stop drops a pending clear (the button went away)", async () 
   clock.stop();
   await Bun.sleep(60);
   expect(seen).toEqual(["a"]);
+});
+
+test("what the panel copies is copied over plain http too: every writeText has the other way beside it", async () => {
+  const alone: string[] = [];
+  for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(import.meta.dir)) {
+    if (file.includes(".test.")) continue;
+    const text = await Bun.file(`${import.meta.dir}/${file}`).text();
+    if (/clipboard\??\.writeText\(/.test(text) && !text.includes('execCommand("copy")')) alone.push(file);
+  }
+  expect(alone).toEqual([]);
 });

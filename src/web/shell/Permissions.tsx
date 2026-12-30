@@ -9,6 +9,7 @@ import { type Key, type Lang, localized, searchText, useLang } from "../i18n.ts"
 import { Loading, Notice } from "../States.tsx";
 import { Icon } from "../Tiles.tsx";
 import { ConfirmDialog } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { ShellContext } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
 import { micGrants, setMicGrant } from "./mic-grants.ts";
@@ -439,7 +440,7 @@ function Adding({ choices, onPick, onClose }: { choices: PolicySubject[]; onPick
       className="pm-adding"
       ref={box}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (imeKey(e)) return;
         if (e.key === "ArrowDown") step(e, 1);
         else if (e.key === "ArrowUp") step(e, -1);
         else if (e.key === "Escape" && !e.defaultPrevented) {
@@ -450,7 +451,7 @@ function Adding({ choices, onPick, onClose }: { choices: PolicySubject[]; onPick
       }}
     >
       <div className="pm-find">
-        <SearchField autoFocus value={text} onChange={setText} label={t("perms.find")} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && found[0]) { e.preventDefault(); onPick(found[0]); } }} />
+        <SearchField autoFocus value={text} onChange={setText} label={t("perms.find")} onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && found[0]) { e.preventDefault(); onPick(found[0]); } }} />
         <button type="button" className="btn2 sm" onClick={onClose}>{t("common.cancel")}</button>
       </div>
       {found.length > 0 ? (

@@ -41,6 +41,8 @@ g.case("show: by id, running, failing, no runs", ["task", "show", "22222222-2222
   t.scripted.reply({ status: 200, body: { task: { ...tasks[1], timeoutMs: undefined, description: undefined, state: { ...tasks[1]!.state, runningAt: before(10_000) } } } }, { status: 200, body: { runs: [] } }),
 );
 g.case("show: an orphaned task", ["task", "show", "gone/old"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
+g.case("show: an API task whose app was uninstalled", ["task", "show", "gone/old"], (t) =>
+  t.scripted.reply({ status: 200, body: { tasks: [{ ...tasks[3], source: "api" }] } }, { status: 200, body: { runs: [] } }));
 g.case("show --json", ["task", "show", "sync", "--json"], (t) => t.scripted.reply(list, { status: 200, body: { runs: [] } }));
 g.case("show: a bare name two apps have", ["task", "show", "digest"], (t) => t.scripted.reply(list));
 g.case("show: an unknown task", ["task", "show", "notes/nope"], (t) => t.scripted.reply(list));

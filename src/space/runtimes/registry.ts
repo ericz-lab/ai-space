@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import type { ClaudeSettingsFiles } from "./claude-settings.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { createAcp } from "./acp.ts";
 import { createAgyCli } from "./agy-cli.ts";
@@ -25,6 +26,8 @@ export type RegistryDeps = {
   fetch?: typeof fetch;
   /** The built-in model gateway, for runtimes with `gateway: space` (docs/model-gateway.md). */
   gateway?: GatewayLink;
+  /** Where its processes' settings files go; the caller sweeps it at boot. */
+  claudeSettings?: ClaudeSettingsFiles;
 };
 
 /** Runtimes on other spaces (the peers): an adapter for `machine:runtime`, or why there is none. */
@@ -208,7 +211,7 @@ export class RuntimeRegistry {
     const key = JSON.stringify([bin, own?.chatArgs, own?.claudeAiPages, own?.transcriptHome]);
     let adapter = this.ofGateway.get(key);
     if (!adapter) {
-      adapter = createClaudeCode({ name: GATEWAY_RUNTIME, kind: "claude-code", bin, chatArgs: own?.chatArgs ?? [], ...(own?.claudeAiPages ? { claudeAiPages: true } : {}), ...(own?.transcriptHome ? { transcriptHome: own.transcriptHome } : {}), gateway: "space" }, { gateway, own: true });
+      adapter = createClaudeCode({ name: GATEWAY_RUNTIME, kind: "claude-code", bin, chatArgs: own?.chatArgs ?? [], ...(own?.claudeAiPages ? { claudeAiPages: true } : {}), ...(own?.transcriptHome ? { transcriptHome: own.transcriptHome } : {}), gateway: "space" }, { gateway, own: true, settings: this.deps.claudeSettings });
       this.ofGateway.set(key, adapter);
     }
     return adapter;
@@ -407,7 +410,7 @@ function createAdapter(spec: RuntimeSpec, deps: RegistryDeps): RuntimeAdapter {
     case "codex-cli":
       return createCodexCli(spec);
     case "claude-code":
-      return createClaudeCode(spec, deps.gateway ? { gateway: deps.gateway } : {});
+      return createClaudeCode(spec, deps.gateway ? { gateway: deps.gateway, settings: deps.claudeSettings } : {});
     case "anthropic-api":
       return createAnthropicApi(spec, deps);
     case "deepseek-harness":

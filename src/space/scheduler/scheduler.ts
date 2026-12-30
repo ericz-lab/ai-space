@@ -243,15 +243,17 @@ export class Scheduler {
   }
 
   /**
-   * Apps the store still runs manifest tasks for although no sync in this
-   * process has seen them: their directory disappeared while ai-space was
-   * down, so boot never registered them and their tasks kept firing. Boot
-   * and the workspace sync forget them.
+   * Apps the store still runs tasks for although no sync in this process has
+   * seen them: their directory disappeared while ai-space was down, so boot
+   * never registered them and their tasks kept firing. Boot and the workspace
+   * sync forget them. A manifest task, orphaned or not, is what tells an app
+   * from a name an API task was merely given: the latter was never an app and
+   * its tasks keep running.
    */
   leftovers(): string[] {
-    const out = new Set<string>();
-    for (const t of this.store.listTasks()) if (t.source === "manifest" && !t.orphaned && !this.appDirs.has(t.app) && !this.builtin.has(t.app)) out.add(t.app);
-    return [...out].sort();
+    const unseen = this.store.listTasks().filter((t) => !this.appDirs.has(t.app) && !this.builtin.has(t.app));
+    const apps = new Set(unseen.filter((t) => t.source === "manifest").map((t) => t.app));
+    return [...new Set(unseen.filter((t) => !t.orphaned && apps.has(t.app)).map((t) => t.app))].sort();
   }
 
   /** Sync a manifest ai-space itself owns; `forget` ignores the app from then on. */
@@ -265,8 +267,9 @@ export class Scheduler {
   }
 
   /**
-   * Drop an app whose directory is gone: its manifest tasks become orphaned (kept in
-   * the store with their run history) and the per-app sync route stops knowing it.
+   * Drop an app whose directory is gone: its tasks, the ones made through the API too,
+   * become orphaned (kept in the store with their run history) and the per-app sync route
+   * stops knowing it. When the app is back, `syncManifest` takes them up again.
    */
   forget(app: string): SyncSummary | undefined {
     if (this.builtin.has(app)) return undefined;
@@ -274,9 +277,24 @@ export class Scheduler {
     const dir = this.appDirs.get(app);
     if (dir === undefined && !this.leftovers().includes(app)) return undefined;
     const summary = this.syncManifest({ app, dir: dir ?? "", spec: 1, status: "archived", agents: [], widgets: [], tasks: [] });
+    for (const t of this.store.listTasks()) {
+      if (t.app !== app || t.orphaned) continue;
+      this.orphan(t);
+      summary.orphaned.push(t.name);
+    }
     this.appDirs.delete(app);
     this.appPorts.delete(app);
+    this.armTimer();
     return summary;
+  }
+
+  /** The task stays with its history and does not run while it is orphaned. */
+  private orphan(task: Task): void {
+    task.orphaned = true;
+    task.state.nextRunAt = undefined;
+    task.state.pending = undefined;
+    task.updatedAt = this.now();
+    this.store.saveTask(task);
   }
 
   // ---------------------------------------------------------------- tick
@@ -594,7 +612,8 @@ export class Scheduler {
   /**
    * Idempotent upsert of an app's manifest tasks; unlisted manifest tasks become orphaned.
    * `extra` are tasks other services contribute for the app (the backup task); they are
-   * treated exactly like manifest tasks.
+   * treated exactly like manifest tasks. API tasks are left alone, except that those `forget`
+   * orphaned run again once their app is back and active.
    */
   syncManifest(manifest: Manifest, extra: ManifestTask[] = []): SyncSummary {
     const now = this.now();
@@ -644,13 +663,17 @@ export class Scheduler {
     }
 
     for (const t of this.store.listTasks()) {
-      if (t.app !== manifest.app || t.source !== "manifest" || seen.has(t.name) || t.orphaned) continue;
-      t.orphaned = true;
-      t.state.nextRunAt = undefined;
-      t.state.pending = undefined;
-      t.updatedAt = now;
-      this.store.saveTask(t);
-      summary.orphaned.push(t.name);
+      if (t.app !== manifest.app || seen.has(t.name)) continue;
+      if (t.source === "manifest" && !t.orphaned) {
+        this.orphan(t);
+        summary.orphaned.push(t.name);
+      } else if (t.source === "api" && t.orphaned && manifest.status === "active") {
+        t.orphaned = false;
+        this.fillNextRun(t, now);
+        t.updatedAt = now;
+        this.store.saveTask(t);
+        summary.updated.push(t.name);
+      }
     }
 
     this.log(`synced ${manifest.app}: +${summary.created.length} ~${summary.updated.length} -${summary.orphaned.length}`);

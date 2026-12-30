@@ -143,11 +143,20 @@ main() {
   AI_SPACE_INSTALLED_BY=script bash "$dir/install.sh"
 
   port="${SPACE_PORT:-}"
+  local env_file="${SPACE_HOME:-$HOME/.ai-space}/.env" host="${SPACE_HOST:-}"
   if [ -z "$port" ]; then
-    local env_file="${SPACE_HOME:-$HOME/.ai-space}/.env"
     [ -f "$env_file" ] && port="$(sed -n 's/^SPACE_PORT=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
   fi
-  url="http://127.0.0.1:${port:-8700}/"
+  # Bound to every address it answers on loopback, to one alone only there (as deploy/install.sh).
+  if [ -z "$host" ]; then
+    [ -f "$env_file" ] && host="$(sed -n 's/^SPACE_HOST=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
+  fi
+  case "$host" in
+    "" | 0.0.0.0 | :: | "[::]") host=127.0.0.1 ;;
+    "["*) ;;
+    *:*) host="[$host]" ;;
+  esac
+  url="http://$host:${port:-8700}/"
 
   say ""
   say "ai-space is running. Open the panel: $url"
@@ -158,16 +167,16 @@ main() {
     say "  Codex:        install the Codex CLI, then run: codex login"
     say "The panel finds it once it is installed (Settings, Models)."
   fi
-  if [ -n "${SSH_CONNECTION:-}" ]; then
+  if [ -n "${SSH_CONNECTION:-}" ] && [ "$host" = 127.0.0.1 ]; then
     say ""
     say "You are on SSH, and the panel listens on this machine only. To open it on your phone or your"
     say "own computer, from anywhere, with no account and no domain:"
     say "  space remote pair"
     say "Or forward the port. From your own computer:"
     say "  ssh -L ${port:-8700}:127.0.0.1:${port:-8700} ${USER:-$(id -un)}@<this machine>   then open $url"
-  elif [ -z "${AI_SPACE_NO_OPEN:-}" ] && [ "$plat" = macos ]; then
+  elif [ -z "${SSH_CONNECTION:-}${AI_SPACE_NO_OPEN:-}" ] && [ "$plat" = macos ]; then
     open "$url" >/dev/null 2>&1 || true
-  elif [ -z "${AI_SPACE_NO_OPEN:-}" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && command -v xdg-open >/dev/null 2>&1; then
+  elif [ -z "${SSH_CONNECTION:-}${AI_SPACE_NO_OPEN:-}" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && command -v xdg-open >/dev/null 2>&1; then
     xdg-open "$url" >/dev/null 2>&1 || true
   fi
   if [ "$plat" = macos ]; then

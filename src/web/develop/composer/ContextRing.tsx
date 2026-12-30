@@ -11,11 +11,13 @@ import { LOCALE, useLang } from "../../i18n.ts";
 
 const R = 7;
 
-export default function ContextRing({ tokens, window, costUsd, onCompact, compactNote, from = 0, initialOpen = false }: {
+export default function ContextRing({ tokens, window, costUsd, estimated, onCompact, compactNote, from = 0, initialOpen = false }: {
   tokens?: number;
   window?: number;
   /** The session's cost so far, from the shell's totals; absent when not known. */
   costUsd?: number | null;
+  /** Some of the cost is worked out at list prices. */
+  estimated?: boolean;
   /** Compact now; absent when the runtime cannot. */
   onCompact?: () => void;
   /** When it will act, if not at once (a message). */
@@ -60,7 +62,7 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
           </div>
           <p>{t("develop.ring.used", { used: fmt(fill.used), window: fmt(fill.window) })}</p>
           <p>{t("develop.ring.left", { left: shortCount(fill.left) })}</p>
-          {typeof costUsd === "number" && <p>{t("develop.ring.cost", { cost: `$${costUsd.toFixed(costUsd < 1 ? 3 : 2)}` })}</p>}
+          {typeof costUsd === "number" && <p>{t("develop.ring.cost", { cost: `${estimated ? "≈ " : ""}$${costUsd.toFixed(costUsd < 1 ? 3 : 2)}` })}</p>}
           <p className="develop-ring-note">{t("develop.ring.asOf")}</p>
           {onCompact ? (
             <button

@@ -47,7 +47,7 @@ describe("the command line", () => {
     expect(c.env).toEqual(env);
   });
 
-  test("through another gateway and through the built-in one: the gateway's address and token reach the CLI as for chat", () => {
+  test("through another gateway and through the built-in one: the gateway's address and token reach the CLI as for chat", async () => {
     const other = createClaudeCode({ name: "claude", kind: "claude-code", bin: ["claude"], chatArgs: [], gatewayUrl: "http://127.0.0.1:4000" });
     const m = launch(other.interactiveCli!({ cwd: "/w", sessionId: SID, env: { PATH: "/bin", ANTHROPIC_API_KEY: "sk-ant-should-go" } }));
     expect(m.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4000");
@@ -71,8 +71,12 @@ describe("the command line", () => {
     const s = launch(space.interactiveCli!({ cwd: "/w", sessionId: SID, env: { PATH: "/bin" } }));
     expect(s.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:9/api/model-gateway");
     expect(s.env.ANTHROPIC_AUTH_TOKEN).toBe("sgw_run1.secretmac0123456789");
-    // The token also travels in --settings, as for chat: which is why the command is never shown as it is.
-    expect(s.argv.join(" ")).toContain("sgw_run1.secretmac0123456789");
+    // The token also travels in --settings, as for chat: a file, there until the CLI ended.
+    expect(s.argv.join(" ")).not.toContain("sgw_run1.secretmac0123456789");
+    const file = s.argv[s.argv.indexOf("--settings") + 1]!;
+    expect((await Bun.file(file).json()).env.ANTHROPIC_AUTH_TOKEN).toBe("sgw_run1.secretmac0123456789");
+    s.done!();
+    expect(await Bun.file(file).exists()).toBe(false);
     const off = createClaudeCode({ name: "claude", kind: "claude-code", bin: ["claude"], chatArgs: [], gateway: "space" }, {});
     expect("error" in off.interactiveCli!({ cwd: "/w", env: {} })).toBe(true);
   });

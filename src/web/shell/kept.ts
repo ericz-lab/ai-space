@@ -3,7 +3,7 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { getJson } from "../api.ts";
 import type { Turn } from "../develop/develop-api.ts";
 import { AnswerLost, type Post, type SendOptions, pause, sendOnce, taken } from "../send-once.ts";
-import { type Going, type OneGoing, STAND_IN, goes, goingBy, keepIn, knownOf, put, setQueue } from "./talk-state.ts";
+import { type Going, type OneGoing, STAND_IN, goes, goingBy, keepIn, knownOf, put, setAdded, setQueue } from "./talk-state.ts";
 import { type Unsent, UnsentBook } from "./unsent.ts";
 
 /**
@@ -20,11 +20,13 @@ const LOOKS = 60;
 
 /** Take the messages of pages that are gone as this page's, and look for each whether the Space has it; `onTaken` when it does. */
 export function restore(talks: Record<string, Unsent>, onTaken: () => void, waitMs = LOOK_AGAIN_MS): void {
-  for (const [from, { queue, going, lostImages = 0 }] of Object.entries(talks)) {
+  for (const [from, { queue, added = [], going, lostImages = 0 }] of Object.entries(talks)) {
     // A stand-in's conversation has another name by now, which only the page that is gone would have learned.
     const nameless = from.startsWith(STAND_IN), key = nameless ? startKey() : from;
     const now = knownOf(key);
     if (queue.length && !nameless) put(key, { queue: [...queue, ...now.queue], held: { lostImages: lostImages + (now.held?.lostImages ?? 0) } });
+    // What the transcript has by now is left out where the conversation is shown.
+    if (added.length && !nameless) setAdded(key, (now) => [...added, ...now]);
     for (const { turn, post, lostImages: n } of [...going, ...(nameless ? queue.map((turn) => ({ turn, post: undefined, lostImages })) : [])]) {
       const g = goes(key, { turn, asking: false, stop: () => g.change(null), kept: { arrived: post ? "looking" : "no" }, ...(post ? { post } : {}), ...(n ? { lostImages: n } : {}) });
       if (post) void look(g, post, onTaken, waitMs);

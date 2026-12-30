@@ -8,6 +8,7 @@ import { stepGroups, type ChatQuestion, type ChatStep } from "../space/agents/st
 import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
+import { imeKey } from "./ime-keys.ts";
 import { chatHref } from "./panel-link.ts";
 
 /**
@@ -97,7 +98,7 @@ export function QuestionStep({ step, onAnswer }: { step: ChatStep; onAnswer?: (a
         </div>}
         <input className="field sm chat-question-own" value={typed[q.id] ?? ""} disabled={sending} placeholder={t(q.options.length ? "chat.question.other" : "chat.question.type")} aria-label={t("chat.question.type")}
           onChange={(e) => setTyped({ ...typed, [q.id]: e.target.value })}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && ready) { e.preventDefault(); void reply(all(picked, typed)); } }} />
+          onKeyDown={(e) => { if (e.key === "Enter" && !imeKey(e) && ready) { e.preventDefault(); void reply(all(picked, typed)); } }} />
       </> : shown[q.id]?.length ? <p className="chat-question-answer">→ {shown[q.id]!.join(", ")}</p> : null}
     </div>)}
     {waiting && <div className="chat-approval-actions">

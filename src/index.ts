@@ -28,6 +28,7 @@ import { CliInstalls, createCliInstallRoutes } from "./space/runtimes/install.ts
 import { CliLogins, createCliLoginRoutes } from "./space/runtimes/login.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
+import { ClaudeSettingsFiles } from "./space/runtimes/claude-settings.ts";
 import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
@@ -131,7 +132,7 @@ import { type Config, backupTaskDefaults, openBackups, openStorage } from "./spa
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
 import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
-import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
+import { guardHosts, hostRules, localViewer, openBind, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { createRemoteRoutes } from "./space/remote/api.ts";
 import { createHookReceiverRoutes, createHookRoutes } from "./space/hooks/api.ts";
@@ -149,6 +150,7 @@ import { createLinkOf } from "./space/mesh/link.ts";
 import { managerGuard } from "./space/auth/manager.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
+import { reachHost } from "./space/port.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
 
 // Before anything is served: the panel's asset addresses depend on it (host-fs.ts).
@@ -175,6 +177,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const store = new Store(config.dbPath, { eventRetentionMs: config.eventRetentionMs });
   const auth = new AuthService(new AuthStore(store.db));
   if (config.auth === "builtin" && !auth.initialized()) console.error("[auth] SPACE_AUTH=builtin and no owner yet: every management route refuses until `space auth init` sets the password on this machine");
+  const exposed = openBind(config.host, config.auth);
+  if (exposed) console.error(`[auth] WARNING: ${exposed}`);
   const packageStore = new PackageStore(store.db);
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
@@ -282,7 +286,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Service tokens (docs/cross-machine.md#service-tokens): this Space as the owner of an app, and as the Space an app asks.
   const serviceTokens = new ServiceTokens({ connections: packageConnections, local: localCounterparts, forward: (meta, body, signal, extra) => packageGateway.local(meta, body, signal, false, extra) });
   packageLinks.service = serviceTokens;
-  const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${config.host}:${config.port}` });
+  const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${reachHost(config.host)}:${config.port}` });
   const backups = await openBackups(config);
   // No target means backups are off: no task is registered, so none fails or shows as stale.
   const backupsOn = Boolean(config.backupUrl);
@@ -311,7 +315,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const modelGateway = new ModelGateway({ ...(gatewayLoaded.loaded ? { config: gatewayLoaded.loaded.config } : {}), ...(gatewayLoaded.error ? { error: gatewayLoaded.error } : {}), prices: gatewayPrices });
   for (const w of loaded.warnings) console.warn(`[runtimes] ${w}`);
   for (const r of loaded.config.runtimes) if ("gateway" in r && r.gateway === "space" && !gatewayLoaded.loaded) console.error(`[runtimes] runtime ${r.name} answers through the built-in model gateway, but ${gatewayLoaded.error ?? "there is no gateway.yaml in the workspace"}`);
-  const runtimes = new RuntimeRegistry(loaded.config, { gateway: modelGateway.link });
+  const claudeSettings = new ClaudeSettingsFiles(join(ws.run, "claude-settings"));
+  claudeSettings.sweep();
+  const runtimes = new RuntimeRegistry(loaded.config, { gateway: modelGateway.link, claudeSettings });
   // Codex tiers from the installed CLI's catalogue, in the background: the built-in names serve until it answers.
   void refreshCodexTiers(runtimes, loaded.config.runtimes, (l) => console.log(`[runtimes] ${l}`), undefined, (loaded.config.machines ?? []).map((m) => m.ssh));
   // The bus (docs/events.md): http and stream deliveries of every stored event, and calls between apps.
@@ -516,7 +522,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const cliHere = (kind: string) => machineRow(runtimeHealth, runtimes, "", "local").clis.find((c) => c.kind === kind);
   const cliLogins = new CliLogins({ pathOf: (kind) => cliHere(kind)?.path, signedIn: async (kind, path) => {
     const r = await prober({ machine: "", spec: { name: kind, kind, bin: [path] } as RuntimeSpec });
-    return r.probeTimedOut ? undefined : r.signedIn === true;
+    return r.probeTimedOut || r.probeOffline ? undefined : r.signedIn === true;
   }, onSignedIn: probeAll, env });
   // And installing one that is missing (docs/runtimes.md#installing).
   const cliInstalls = new CliInstalls({ installed: (kind) => cliHere(kind)?.installed, onInstalled: probeAll, env });
@@ -919,7 +925,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
-    runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
+    runTokens, apiUrl: `http://${reachHost(config.host)}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
     // Search over every agent's sessions (docs/sessions.md#search).
     index: sessionIndex,
     // Chat cards read and act on their app as the operator (docs/chat-cards.md).
@@ -1144,7 +1150,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     snapshot: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
     record: (sid, prev, title, runtime, model, cwd) => sessions.record(DEVELOPER_AGENT, sid, prev, title, runtime, model, undefined, undefined, cwd),
     index: (sid, messages) => sessionIndex.available && sessionIndex.put(DEVELOPER_AGENT, sid, messages),
-    changed: (id) => developStatus.changed(id, {}),
+    changed: (id) => {
+      developStatus.cliUsed(id);
+      developStatus.changed(id, {});
+    },
   });
   // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
   const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
@@ -1839,6 +1848,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     modelStore.close();
     chatStore.close();
     await backups.db.close();
+    claudeSettings.sweep(); // their tokens end with this process
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown());

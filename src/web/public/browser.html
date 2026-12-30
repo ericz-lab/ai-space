@@ -217,7 +217,14 @@ canvas.onwheel = (e) => { e.preventDefault(); send({ t: "scroll", ...at(e), dy: 
 
 let composing = false;
 $("text").addEventListener("compositionstart", () => { composing = true; });
-$("text").addEventListener("compositionend", () => { composing = false; });
+let ended = null;
+$("text").addEventListener("compositionend", (e) => { composing = false; ended = e.timeStamp; });
+// The Enter that picks a word is the input method's; Safari sends it after the end it caused, with 229 or only an earlier time (src/web/ime-keys.ts).
+const picks = (e) => {
+  const late = ended === null || !navigator.vendor.startsWith("Apple") ? -1 : ended - e.timeStamp;
+  ended = null;
+  return e.isComposing || e.keyCode === 229 || (late >= 0 && late < 1000);
+};
 const type = () => {
   // An input method still choosing words would put them back after the line is cleared; leaving the line ends that.
   if (composing) $("text").blur();
@@ -226,7 +233,7 @@ const type = () => {
   $("text").value = "";
 };
 $("type").onclick = () => { type(); $("text").focus(); };
-$("text").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { type(); send({ t: "key", key: "Enter" }); } };
+$("text").onkeydown = (e) => { if (!picks(e) && e.key === "Enter") { type(); send({ t: "key", key: "Enter" }); } };
 $("back").onclick = () => send({ t: "back" });
 $("erase").onclick = () => send({ t: "key", key: "Backspace" });
 $("enter").onclick = () => { type(); send({ t: "key", key: "Enter" }); };

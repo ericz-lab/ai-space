@@ -213,6 +213,7 @@ Whiteboard app did, without its Rust: the board is SVG in the page, and only wha
 - **Where.** The current version of a page of this machine. An old version, another machine's page and
   the public page (`/p/<name>/`) only show it. A board opens with the select tool when it is placed by
   hand, and with the hand on touch screens and on an agent's board, so looking does not move things.
+  In a narrow pane or on a phone the tools stand in two rows.
 - **One format.** `board.json` with `"canvas": true` is placed by hand: exact places and sizes, list order
   as drawing order, and it may be empty. The first edit of an agent's laid-out board writes it that way where
   everything stood; ids stay, so comments keep their pins.

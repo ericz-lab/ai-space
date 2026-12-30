@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalcError, evaluate, format } from "../space/shortcuts/calc.ts";
 import ActionRunner, { ValueCard } from "./ActionRunner.tsx";
 import { getJson, recordOpen, sendJson } from "./api.ts";
-import { copyText } from "./clipboard.ts";
+import { copyText } from "./copy-text.ts";
 import { useLang } from "./i18n.ts";
 import type { Entry } from "./Library.tsx";
 import { opensByDefault, rank } from "../space/shortcuts/ranking.ts";
@@ -13,6 +13,7 @@ import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceState } from "./
 import { wantsInterpretation } from "../space/shortcuts/interpret.ts";
 import type { Action } from "../space/shortcuts/types.ts";
 import { Icon } from "./Tiles.tsx";
+import { imeKey } from "./ime-keys.ts";
 
 // The home screen's command box (docs/panel.md#omnibox): one field that finds an app, agent, widget
 // or built-in tile by name, and hands anything else to Space Assistant as a new conversation. Enter
@@ -200,7 +201,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
 
   const onKey = (e: React.KeyboardEvent) => {
     if (recorder.current) { if (e.key === "Escape") recorder.current.stop(); if (e.key === "Enter") e.preventDefault(); return; }
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (imeKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (e.metaKey || e.ctrlKey) ask();

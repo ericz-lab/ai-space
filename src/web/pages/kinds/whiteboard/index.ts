@@ -4,6 +4,7 @@
  * image or pen stroke by its id, or a point on the board. The current version of a page of this
  * machine is edited by hand (editor.ts, `ctx.edit`); an old one or another machine's is shown.
  */
+import { copyText } from "../../../copy-text.ts";
 import type { PItem, Placed } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { boardText, Whiteboard } from "./board.ts";
 import { findAnchor, itemAnchor, pointAnchor } from "./anchor.ts";
@@ -60,7 +61,7 @@ export const whiteboard: WebKind = {
       onHover: (it) => {
         if (commenting) board.mark("hover", it, accent);
       },
-      onLink: (it) => void navigator.clipboard?.writeText(`${ctx.site.url}#item-${it.id}`),
+      onLink: (it) => void copyText(`${ctx.site.url}#item-${it.id}`),
       onError: ctx.onError,
     });
     if (ctx.edit) {

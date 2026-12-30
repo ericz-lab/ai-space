@@ -10,6 +10,7 @@ import { IN_PHONE_APP } from "../front.ts";
 import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
 import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
@@ -413,7 +414,7 @@ function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renam
     <li style={indent} aria-level={depth + 1} className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
       <a ref={row} className={`sh-row-main talk${mark === "new" || mark === "failed" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
         {depth > 0 && <span className="sh-branch" aria-hidden="true" />}
-        <span className="sh-label">{title}</span>
+        <span className="sh-label" dir="auto">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}
         {unsent ? <span className="sh-mark needs-you" role="img" aria-label={t("talk.kept.mark")} title={t("talk.kept.mark")} /> : <StateMark mark={mark} />}
       </a>
@@ -435,6 +436,7 @@ function RenameBox({ title, onDone }: { title: string; onDone: (title: string | 
   return (
     <input
       className="field sm sh-rename"
+      dir="auto"
       autoFocus
       value={value}
       maxLength={200}
@@ -443,7 +445,7 @@ function RenameBox({ title, onDone }: { title: string; onDone: (title: string | 
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => finish(value.trim())}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (imeKey(e)) return;
         if (e.key === "Enter") finish(value.trim());
         else if (e.key === "Escape") {
           e.stopPropagation();

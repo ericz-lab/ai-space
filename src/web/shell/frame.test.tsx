@@ -48,6 +48,7 @@ test("the rail starts with as many conversations as the interface says and offer
   const html = draw(rail(), shell({ conversations: many }));
   expect(html.match(/class="sh-row"/g)).toHaveLength(recent);
   expect(html).toContain(more);
+  expect(html.match(/class="sh-label" dir="auto"/g)).toHaveLength(recent);
   expect(draw(rail(), shell({ conversations: many.slice(1) }))).not.toContain(more);
   expect(draw(rail({ layout: { ...DEFAULT_INTERFACE.layout, recent: 3 } }), shell({ conversations: many })).match(/class="sh-row"/g)).toHaveLength(3);
 });

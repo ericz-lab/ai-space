@@ -47,6 +47,8 @@ export type HealthCell = {
    * sign-in failure, and it does not put the cell last.
    */
   probeTimedOut?: boolean;
+  /** The last probe could not reach the network, which is no sign-out; the other fields are the earlier answers. */
+  probeOffline?: boolean;
   checkedAt?: string;
   /** Resting until then: calls that fall back put it last (docs/model-machines.md#fallback). */
   limitedUntil?: string;
@@ -77,7 +79,7 @@ export type LastLimit = { kind: "credit" | "quota" | "rate"; at: string; until: 
 
 const isLimit = (k: FailureKind): k is LastLimit["kind"] => k === "credit" || k === "quota" || k === "rate";
 
-export type ProbeResult = { reachable?: false; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; probeTimedOut?: true };
+export type ProbeResult = { reachable?: false; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; probeTimedOut?: true; probeOffline?: true };
 /** `discover`: the CLI is looked for by name (and in its usual places), not only on the service's PATH. */
 export type ProbeTarget = { machine: string; spec: RuntimeSpec; ssh?: string; discover?: boolean };
 export type Prober = (target: ProbeTarget) => Promise<ProbeResult>;
@@ -298,9 +300,9 @@ export function availabilityOf(c: Pick<HealthCell, "reachable" | "installed" | "
 
 function apply(c: HealthCell, r: ProbeResult, now: number): void {
   for (const k of ["reachable", "installed", "signedIn", "version", "path", "detail"] as const) {
-    // A probe that timed out learned nothing: what it did not say keeps its earlier answer.
+    // A probe that timed out or had no network learned nothing: what it did not say keeps its earlier answer.
     if (r[k] === undefined || r[k] === "") {
-      if (!r.probeTimedOut || k === "detail") delete c[k];
+      if (!(r.probeTimedOut || r.probeOffline) || k === "detail") delete c[k];
     } else (c as Record<string, unknown>)[k] = r[k];
   }
   if (r.signedIn === true) delete c.answered;
@@ -308,8 +310,10 @@ function apply(c: HealthCell, r: ProbeResult, now: number): void {
     delete c.signedIn;
     c.detail = `${c.detail ? `${c.detail}; ` : ""}it has answered all the same`;
   }
-  if (r.probeTimedOut) c.probeTimedOut = true;
-  else delete c.probeTimedOut;
+  for (const k of ["probeTimedOut", "probeOffline"] as const) {
+    if (r[k]) c[k] = true;
+    else delete c[k];
+  }
   c.checkedAt = new Date(now).toISOString();
 }
 
@@ -362,7 +366,7 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
     const r = await spawn([...bin, ...statusArgs(spec.kind)], { timeoutMs: PROBE_TIMEOUT_MS, env });
     if (r.timedOut) return { installed: true, ...extra, ...timedOut(`${bin[0]} ${statusArgs(spec.kind).join(" ")}`) };
     const status = readStatus(spec.kind, r.code, r.stdout, r.stderr);
-    if (!status.signedIn && (await hasOwnAccess(spec.kind, [local, ...bin.slice(1)], env, home))) return { installed: true, ...extra, ...OWN_ACCESS };
+    if (status.signedIn === false && (await hasOwnAccess(spec.kind, [local, ...bin.slice(1)], env, home))) return { installed: true, ...extra, ...OWN_ACCESS };
     return { installed: true, ...extra, ...status };
   };
 }
@@ -415,8 +419,17 @@ function statusArgs(kind: (typeof CLI_KINDS)[number]): readonly string[] {
   return KIND_TRAITS[kind].cli.statusArgs ?? [];
 }
 
-/** `claude auth status` prints JSON with `loggedIn`; `codex login status` and `agy models` exit 0 when signed in. */
-export function readStatus(kind: RuntimeSpec["kind"], code: number | null, stdout: string, stderr: string): { signedIn: boolean; detail?: string } {
+/**
+ * `claude auth status` prints JSON with `loggedIn`; `codex login status` and `agy models` exit 0 when
+ * signed in. A command that failed for the network (`agy models` asks Google) says nothing of the sign-in.
+ */
+export function readStatus(kind: RuntimeSpec["kind"], code: number | null, stdout: string, stderr: string): Pick<ProbeResult, "signedIn" | "detail" | "probeOffline"> {
+  const status = saidStatus(kind, code, stdout, stderr);
+  if (status.signedIn || stdout.includes('"loggedIn"') || classifyFailure(`${stdout}\n${stderr}`).kind !== "transport") return status;
+  return { probeOffline: true, ...(status.detail ? { detail: status.detail } : {}) };
+}
+
+function saidStatus(kind: RuntimeSpec["kind"], code: number | null, stdout: string, stderr: string): { signedIn: boolean; detail?: string } {
   const line = (stdout.trim() || stderr.trim()).split("\n")[0]?.slice(0, 200);
   if (kind === "claude-code") {
     try {
@@ -485,7 +498,7 @@ async function probeRemote(spawn: Spawn, host: string, spec: RuntimeSpec, bin: s
   const v = version ? { version } : {};
   if (spec.kind === "deepseek-harness") return { installed: true, ...v, signedIn: r.code === 0, ...(r.code === 0 ? {} : { detail: "no DeepSeek key or account on that machine" }) };
   const status = readStatus(spec.kind, r.code, rest, r.stderr);
-  return { installed: true, ...v, ...(own && !status.signedIn ? OWN_ACCESS : status) };
+  return { installed: true, ...v, ...(own && status.signedIn === false ? OWN_ACCESS : status) };
 }
 
 /** The version marker line out of a remote probe's output, and the rest for the status reader. */

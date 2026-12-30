@@ -89,7 +89,11 @@ One HTML document of at most 1 MiB per version; the last twenty versions stay. O
 
 The theme's colours are there as custom properties: `--text`, `--muted`, `--accent`, `--on-accent`, `--link`, `--success`, `--warning`, `--danger`, `--hairline`, `--solid`, `--code-bg`. A change of theme or language draws the frame again. The body has the card's padding and a transparent ground; the document's own styles win.
 
+⌘K and ⌘B (Ctrl on Windows and Linux) pressed in a component are the shell's search and rail, unless the component calls `preventDefault()` on them. No other key leaves the frame, and the shell takes the two only while the person is in it.
+
 The page takes a message only from the component's own window and only in the shapes of `src/space/components/bridge.ts`.
+
+**Links.** A component cannot leave its frame, so its bridge takes every click on a link (an `<a href>`, with or without `target`, or an `<area>`). An `http` or `https` address goes to the page, which shows the person the whole of it and opens it in a new tab when they agree: an address is a way to carry data out, so a component never opens one by itself, and may only ask just after the person pressed something in it. An address over 2000 characters and any other scheme do nothing; `#part` scrolls. A handler of the component that calls `preventDefault()` keeps the click for itself. `window.open` and `location` stay refused.
 
 ## A card in a conversation
 

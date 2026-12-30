@@ -43,6 +43,25 @@ test("each cause has its words and the one thing that helps", () => {
   expect(failureWords(`Claude AI usage limit reached|${Math.floor(back / 1000)}`, claude)).toMatchObject({ says: "talk.fail.quotaUntil", act: "model" });
 });
 
+test("a conversation that no longer fits: a larger model or a new one, never just the same again", () => {
+  for (const e of [
+    "Prompt is too long",
+    "API Error: 400 prompt is too long: 214000 tokens > 200000 maximum",
+    "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+    "This model's maximum context length is 128000 tokens. However, your messages resulted in 130000 tokens.",
+    "context_length_exceeded",
+    "input length and `max_tokens` exceed context limit: 190000 + 21333 > 200000",
+  ]) expect(failureWords(e, claude)).toMatchObject({ says: "talk.fail.tooLong", act: "model" });
+  expect(failureWords("the conversation could not be compacted: Conversation too long to summarize", claude)).toMatchObject({ says: "talk.fail.compact", act: "model" });
+  expect(failureWords("the conversation could not be compacted", claude)).toMatchObject({ says: "talk.fail.compact", act: "model" });
+  expect(failureWords("the conversation could not be compacted: Not enough messages to compact.", claude).says).toBe("talk.fail.compactEarly");
+  // One that failed for another reason says that one.
+  expect(failureWords("the conversation could not be compacted: API Error: 402 Insufficient Balance", claude).says).toBe("talk.fail.credit");
+  expect(failureWords("the request took too long", claude).says).toBe("talk.fail.other");
+  expect(errorSaid("Prompt is too long")).not.toBe("");
+  expect(words("Prompt is too long")).toBe("这个对话太长，模型装不下了。换一个上下文更大的模型，或者开始一个新对话。 换一个模型 再试一次 查看原始信息 Prompt is too long");
+});
+
 test("an answer that is only the error is one", () => {
   expect(repeatsError("API Error: 402 Insufficient Balance\n", "API Error: 402 Insufficient Balance")).toBe(true);
   expect(repeatsError("It says API Error: 402", "API Error: 402")).toBe(false);

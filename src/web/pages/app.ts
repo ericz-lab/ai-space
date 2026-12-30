@@ -1,6 +1,7 @@
 // The app page: home (every page as a card), new page, and the viewer (a page shown like a browser,
 // with its address and versions). The shown version is mounted by its kind (web/kinds); comments
 // are web/threads.ts. Relative URLs only.
+import { imeKey } from "../ime-keys.ts";
 import type { Key, Lang } from "./i18n.ts";
 import { WEB_KINDS, webKind } from "./kinds/index.ts";
 import type { MountContext, WebKind } from "./kinds/types.ts";
@@ -745,7 +746,7 @@ document.addEventListener("keydown", (e) => {
   setSelecting(!S.selecting);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") escape();
+  if (e.key === "Escape" && !imeKey(e)) escape();
 });
 
 const drop = $("drop");

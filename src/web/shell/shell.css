@@ -299,7 +299,7 @@
 .phone .sh-all-body { padding: 12px 12px 48px; }
 .phone .sh-group { padding: 12px 8px; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--sh-safe-bottom) env(safe-area-inset-left); background: var(--bg); animation: fadeIn var(--dur-1) ease; }
 .phone .sh-pane-edge, .phone .sh-pane::before { display: none; }
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
@@ -325,7 +325,7 @@
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: block; }
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-label { flex: none; max-width: 100%; }
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) b { position: absolute; top: 4px; left: calc(50% + 11px); font-size: 11px; line-height: 14px; }
-@media (prefers-reduced-motion: reduce) { .phone .sh-drawer { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .phone :is(.sh-pane, .sh-drawer) { animation: none; } }
 
 /*
  * In the desktop client the page has the window's top (docs/electron-desktop.md#one-head): the window's buttons,

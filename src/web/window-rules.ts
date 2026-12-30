@@ -3,6 +3,7 @@
  * key goes to, what Escape does there, whether a click on the scrim closes, and where Tab moves the
  * focus inside a window. docs/design-guidelines.md, "Windows".
  */
+import { imeKey } from "./ime-keys.ts";
 
 /** An open window or dialog, in the order it opened. Dialogs stand above every window. */
 export type Layer = { kind: "window" | "dialog"; order: number };
@@ -24,7 +25,7 @@ export type KeyLike = { key: string; defaultPrevented: boolean; isComposing?: bo
  * Whether the shell reacts to this key as Escape: not when something inside took it already (a menu
  * that closed on it), and not while an input method composes (the key ends the composition there).
  */
-export const acceptsEscape = (e: KeyLike) => e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229;
+export const acceptsEscape = (e: KeyLike) => e.key === "Escape" && !e.defaultPrevented && !imeKey(e);
 
 /**
  * What Escape does on the top layer, in order:

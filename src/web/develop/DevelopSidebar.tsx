@@ -16,6 +16,7 @@ import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./Devel
 import { Loading } from "../States.tsx";
 import { stored } from "../storage.ts";
 import { Dialog, IconButton } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 
 /**
  * The Develop page's left column (docs/develop.md#the-page): pinned sessions, then each project with
@@ -136,7 +137,8 @@ function InlineTitle({ current, onSave, onDone }: { current: string; onSave: (ti
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), finish(true));
+        if (imeKey(e)) return;
+        if (e.key === "Enter") (e.preventDefault(), finish(true));
         else if (e.key === "Escape") (e.preventDefault(), finish(false));
       }}
     />
@@ -224,7 +226,7 @@ function ViewOptions({ archived, onArchived, sort, onSort }: { archived: boolean
   }, [open]);
   return (
     <div className="develop-viewwrap" ref={wrap} onKeyDown={(e) => {
-      if (open && e.key === "Escape") {
+      if (open && e.key === "Escape" && !imeKey(e)) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
@@ -392,7 +394,7 @@ function RenameDialog({ current, onSave, onCancel }: { current: string; onSave: 
     <Dialog kind="form" title={t("develop.rename")} onCancel={onCancel} holding={name !== current}>
       <div className="field">
         <label htmlFor="develop-rename">{t("develop.renameAsk")}</label>
-        <input id="develop-rename" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && save()} />
+        <input id="develop-rename" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !imeKey(e) && save()} />
       </div>
       <div className="actions">
         <button type="button" className="btn2" data-cancel="" onClick={onCancel}>{t("common.cancel")}</button>

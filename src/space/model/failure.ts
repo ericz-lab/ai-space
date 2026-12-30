@@ -56,12 +56,21 @@ const MINUTE = /per.?(?:second|minute|sec|min)\b|\b[rt]p[ms]\b|(?:token|call|req
 /** A window longer than a minute, or a plan's own limit: what MINUTE is not. */
 const LONG = /usage.?limit|hit your|limit.{0,24}resets|per.?(?:hour|day|week|month)|\bhours?\b|-hour\b|hourly|daily|weekly|monthly|\b[rt]pd\b|小时|每天|每日|每周|每月/i;
 const RATE = /rate.?limit|too many requests|\b429\b|overloaded|at capacity|\b529\b|频率|太频繁|请求过多/i;
-const AUTH = /not logged in|please (?:run )?\/?login|log ?in again|unauthori[sz]ed|\b401\b|invalid (?:x-)?api.?key|invalid_api_key|invalid bearer|authentication(?:_error| failed| required)|oauth token|token (?:has )?(?:expired|been revoked|is invalid)|\bforbidden\b|\b403\b|permission denied \(publickey|rejected the token|no DEEPSEEK_API_KEY|no signed-in account/i;
+const AUTH = /not logged in|please (?:run )?\/?login|log ?in again|unauthori[sz]ed|\b401\b|invalid (?:x-)?api.?key|invalid_api_key|invalid bearer|authentication(?:_error| failed| required)|please sign in|not signed in|token (?:has )?(?:expired|been revoked|is invalid)|\bforbidden\b|\b403\b|permission denied \(publickey|rejected the token|no DEEPSEEK_API_KEY|no signed-in account/i;
+/** An error on the way to a sign-in: refused, unless the link failed ("OAuth token refresh failed: fetch failed"). */
+const SIGN_IN = /oauth token/i;
 const TRANSPORT =
-  /broken pipe|connection (?:reset|closed|refused|timed out|lost)|connection to \S+ closed|network is unreachable|no route to host|could not resolve (?:hostname|host)|name or service not known|temporary failure in name resolution|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|EPIPE|socket hang up|fetch failed|unable to connect|stream disconnected|error sending request|kex_exchange_identification|ssh_exchange_identification|^ssh: |the link dropped|peer stream:|operation timed out|\b(?:API|HTTP)(?: Error)?:? (?:50[0234]|52\d|530)\b|internal server error|bad gateway|service unavailable|gateway time-?out/i;
+  /broken pipe|connection (?:reset|closed|refused|timed out|lost)|connection to \S+ closed|network is unreachable|no route to host|could not resolve (?:hostname|host)|name or service not known|temporary failure in name resolution|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|EPIPE|network error|no such host|dial tcp|i\/o timeout|TLS handshake timeout|socket hang up|fetch failed|unable to connect|stream disconnected|error sending request|kex_exchange_identification|ssh_exchange_identification|^ssh: |the link dropped|peer stream:|operation timed out|\b(?:API|HTTP)(?: Error)?:? (?:50[0234]|52\d|530)\b|internal server error|bad gateway|service unavailable|gateway time-?out/i;
 
 /** How the model gateway says a provider refused its key (gateway/service.ts), before the provider's own words. */
 export const KEY_REFUSED = "the provider refused its key";
+
+/** How a turn's error begins when its conversation could not be compacted (runtimes/live.ts), before the runtime's reason. */
+export const COMPACTION_FAILED = "the conversation could not be compacted";
+
+/** What was sent does not fit the model's context window, as the CLIs and vendors say it. */
+const TOO_LONG = /prompt is too long|(?:conversation|input|request|context) (?:is )?too long|context.?(?:length|window)[\w ]{0,20}exceed|exceed\w* (?:the |its |your )?(?:[\w']+ )?(?:maximum |max )?context|maximum context length|out of room in the model's context|上下文.{0,10}(?:过长|超出|超过)/i;
+export const tooLong = (error: string): boolean => TOO_LONG.test(error);
 
 /** Why a call failed, and when the account is back if the error said so. */
 export function classifyFailure(error: string, now = Date.now()): Failure {
@@ -82,6 +91,7 @@ function kindOf(text: string): FailureKind {
   if (RATE.test(words) || minuteOnly) return "rate";
   if (AUTH.test(words)) return "auth";
   if (TRANSPORT.test(text)) return "transport";
+  if (SIGN_IN.test(words)) return "auth";
   return "other";
 }
 

@@ -834,7 +834,7 @@ the session) gets a row with what the usage part read from it. The transcript ro
 the message that started the run as `turn`, by the mapping it uses for snapshots: the turn
 snapshot whose run id is the run's, else the first person line from the run's start to its end.
 The footer draws them as for a live turn. A turn with no row (run from the CLI, or before this)
-shows the duration its lines give and no numbers; nothing is estimated. For Codex, whose record
+shows the duration its lines give and no numbers. For Codex, whose record
 the page reads through the agent's route, the route returns `marks` by Codex's turn id instead
 (below).
 
@@ -958,20 +958,42 @@ When a Developer turn's run ends, `DevelopStatus` replays the run's lines and wr
 row** ([model.md](model.md#budgets)): app `space`, tag `develop.turn`, the runtime, the model the
 runtime named (else the session's), backend `agent:<runtime>`, origin `run`, status `ok` or
 `error`, and the four token kinds. The cost is the runtime's own figure for the turn, else the
-tokens at the model's list price (`src/space/prices/`), else none. A fork of the conversation gets
+tokens at the model's list price (`src/space/prices/`), else none. A cost at list prices is marked
+`≈` in the turn's footer and, once one is in it, in the session's cost. A fork of the conversation gets
 its row too; a stopped turn gets one with what it had used.
 
 What each runtime gives:
 
 | Runtime | Tokens | Cost | Context | Limits |
 | --- | --- | --- | --- | --- |
-| Claude Code | the result line's `usage` (the turn's own) | `total_cost_usd`, a running total of the CLI process: the turn's share is the growth since the last result line of that conversation, or the whole when the process started with the turn; unknown otherwise, then the list price. Through the built-in model gateway the line says the turn's own cost instead (`turn_cost_usd`, [model-gateway.md](model-gateway.md#in-a-conversation)) | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
+| Claude Code | what `modelUsage` grew by with the turn, its subagents included; where that cannot be told, the result line's `usage`, which leaves them out | what `total_cost_usd` grew by with the turn ([below](#a-turns-share-of-claude-codes-totals)); where that cannot be told, the list price. Through the built-in model gateway the line says the turn's own cost instead (`turn_cost_usd`, [model-gateway.md](model-gateway.md#in-a-conversation)) | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
 | Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live) | none; the list price | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
 | DeepSeek Harness, agy | none | none | none | a failed turn's error |
 
 The session row keeps running totals (`usage`): the four kinds, the cost and how many turns had
-none (`unpriced`), the turns, the context after the last turn and its window, the model, and the
+none (`unpriced`) or one at list prices (`estimated`), the turns, the context after the last turn and its window, the model, and the
 last turn alone (tokens, cost, duration). `usage` is `null` before the first turn ends.
+
+#### A turn's share of Claude Code's totals
+
+`usage` on Claude Code's `result` line is the turn's main conversation alone. `total_cost_usd` and
+`modelUsage` count its subagents too, but they are running totals of the CLI process, and since
+Claude Code 2.1.277 they go on from what a resumed (or forked) conversation had spent before
+([cost tracking](https://code.claude.com/docs/en/agent-sdk/cost-tracking)). So the share is taken
+where the process is known (`runtimes/claude-figures.ts`), which adds `turn_cost_usd` and
+`turn_usage` to the line:
+
+- a process of a new conversation starts at zero: its first turn's share is the whole;
+- a later turn of a process: the growth since the result line before it, also what background work
+  spent in between; totals that went down (`/clear`) start again;
+- the first turn of a process that resumed a conversation: the whole when the CLI is older than
+  2.1.277 or the totals are the turn's own tokens. Otherwise `DevelopStatus` compares with the
+  conversation's totals it last saw, kept on the session's row over a restart: the growth is the
+  turn's when it is exactly the main conversation's tokens, or more in a turn that ran subagents.
+
+Anything else is unknown (a fork's first turn, a conversation its own CLI went on with, a turn whose
+process was killed): the turn's `usage` at the list price then, marked `≈`. The model on the row is
+the conversation's own, also when a subagent ran on another one; a turn is one row.
 
 ### Budget and limits
 
@@ -1272,8 +1294,9 @@ variables the CLI's environment has that the terminal's does not (and unsets the
 and tier pins (`gatewayClaudeEnv`), the same values `--settings` carries. The terminal session runs
 `/bin/sh <launcher>`; the browser names only the Develop session. The launcher and its pid file are
 removed when the CLI ends whatever way, and any left by a Server that stopped are removed at boot.
-The gateway token is in the CLI's arguments as it is in a chat process's (`ps` shows it to the same
-user); never in the terminal's text or the page.
+The gateway token is in the CLI's environment and in a 0600 settings file removed when the CLI ends,
+as for a chat process ([model-gateway.md](model-gateway.md#claude-code-gateway)); never in its
+arguments, the terminal's text or the page.
 
 ### One writer at a time
 
@@ -1764,9 +1787,11 @@ letters where the two share an action):
 | ? | the keys sheet (outside a text field) |
 
 Orca's own (⌘N, ⌘T, ⌘W, ⌘L, ⌘1–9) are the browser's in a web page, so the page keeps off ⌘ except
-for ⌘K, which the panel already gives to search. Alt is read by its physical key (`code`), so a
-layout's Option characters do not matter; on a Mac, Option with a letter types a character, which
-the page takes instead while a key of its own is pressed. None fires while an IME composes.
+for ⌘K, which the panel already gives to search. A letter is the one printed on the
+key (`src/web/letter-key.ts`), so on AZERTY Alt A is the key that says A, and where the layout prints no
+Latin letter (Russian) it is the key at that place of a US keyboard. On a Mac, Option with a letter types a character,
+which the page takes instead while a key of its own is pressed; Chrome says what the layout prints there, and
+in Safari and Firefox the place decides. Digits and arrows go by their place. None fires while an IME composes.
 
 ## Integration pass
 

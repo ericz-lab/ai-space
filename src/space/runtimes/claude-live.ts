@@ -1,4 +1,5 @@
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { TurnShares } from "./claude-figures.ts";
+import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
@@ -120,6 +121,8 @@ type Turn = {
   steers: number;
   /** The CLI's own command (`/compact`): what is said meanwhile is the next turn. */
   command?: boolean;
+  /** Why the context could not be compacted in this turn, as the CLI said it. */
+  uncompacted?: string;
   stopping: boolean;
   sessionSeen: boolean;
   stopTimer?: ReturnType<typeof setTimeout>;
@@ -161,6 +164,8 @@ export class ClaudeLive implements LiveProcess {
   /** Develop composer: the `initialize` request's id and the commands its answer named. */
   private readonly initId: string;
   private commands: RuntimeCommand[] | null = null;
+  /** Each turn's share of the process's running totals (claude-figures.ts). */
+  private readonly shares: TurnShares;
 
   constructor(
     bin: string[],
@@ -174,6 +179,7 @@ export class ClaudeLive implements LiveProcess {
     this.fingerprint = fingerprint(first);
     // A fork's session is the new one the CLI reports, never the one it copied.
     this.sid = first.fork ? null : first.sessionId ?? null;
+    this.shares = new TurnShares(!!first.sessionId);
     this.model = first.model;
     this.mode = modeOf(first);
     this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -302,9 +308,11 @@ export class ClaudeLive implements LiveProcess {
       return void this.approvals?.take(String(ev.request_id), "cancelled");
     }
     if (ev.type === "control_response") return this.controlResponse(ev);
-    if (ev.type === "result" && this.priced) line = this.priced(line);
     if (ev.type === "assistant") this.toolCalls(ev);
-    if (ev.type === "system") this.track(ev);
+    if (ev.type === "system") {
+      this.shares.init(ev);
+      this.track(ev);
+    }
     const t = this.current;
     if (t) this.inTurn(t, line, ev);
     else this.between(line, ev);
@@ -336,16 +344,26 @@ export class ClaudeLive implements LiveProcess {
       }
       return;
     }
+    // Asked to compact, the CLI says that it could not in a status line only: its result is a success with nothing in it.
+    if (ev.type === "system" && ev.subtype === "status" && typeof ev.compact_result === "string") {
+      t.uncompacted = ev.compact_result === "failed" ? String(ev.compact_error ?? "").trim() : undefined;
+    }
     if (ev.type === "result") {
       // A message added at the end of the turn starts the CLI's next one: the run goes on with it.
       if (t.steers > 0 && !t.stopping) return;
       // The CLI answered a background report before reading this turn's message: the turn goes on.
-      if (t.ownPending && fromNotice(ev) && !t.stopping) return t.cb.onEvent(line);
-      t.cb.onEvent(line);
-      const error = t.stopping ? "stopped" : ev.is_error ? String(ev.result || ev.subtype || "the runtime reported an error") : null;
+      if (t.ownPending && fromNotice(ev) && !t.stopping) return t.cb.onEvent(this.figured(line, ev));
+      t.cb.onEvent(this.figured(line, ev));
+      const error = t.stopping ? "stopped" : ev.is_error ? String(ev.result || ev.subtype || "the runtime reported an error") : t.uncompacted !== undefined && (t.command || !ev.result) ? compactionFailed(t.uncompacted) : null;
       return this.endTurn(error);
     }
     t.cb.onEvent(line);
+  }
+
+  /** A result line as it is handed on, with what its turn used and cost: what a line left out had spent counts with the next. */
+  private figured(line: string, ev: Event): string {
+    const own = this.shares.result(line, ev);
+    return this.priced ? this.priced(own) : own;
   }
 
   /**

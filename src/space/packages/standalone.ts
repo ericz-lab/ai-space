@@ -1,5 +1,6 @@
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { bypassLoopback } from "../proxy-env.ts";
 import type { ServiceManager } from "../services/manager.ts";
 import { renderPlist } from "../services/plist.ts";
 import { renderUnit } from "../services/unit.ts";
@@ -57,7 +58,7 @@ export class StandaloneServices implements StandaloneHost {
     const command = (launch.runtime === "bun" ? [this.opts.bun ?? process.execPath, entry, ...launch.args] : [entry, ...launch.args]).map(shellWord).join(" ");
     const envFile = this.envFile(name);
     const logFile = join(this.opts.logDir, name, "package.log");
-    const vars = { PATH: this.opts.path ?? process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: name, SPACE_APP_DIR: app.dir };
+    const vars = bypassLoopback({ PATH: this.opts.path ?? process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: name, SPACE_APP_DIR: app.dir });
     const rendered = this.opts.manager.renderEnv(vars);
     const unit = this.opts.manager.kind === "launchd"
       ? renderPlist({ app: this.key(name), dir: app.dir, command, envFile, logFile })

@@ -6,10 +6,12 @@
  * Used by the pages port's viewer (public.ts) and the app's viewer (index.ts), which adds comments
  * through `commenting` and `onPick`.
  */
+import { copyText } from "../../../copy-text.ts";
 import { showTab } from "../../shared/strip.ts";
 import { type Box, boxName, colName } from "../../../../space/pages/kinds/sheets/a1.ts";
 import type { Workbook } from "../../../../space/pages/kinds/sheets/format.ts";
 import { displayValue, general } from "../../../../space/pages/kinds/sheets/numfmt.ts";
+import { imeKey } from "../../../ime-keys.ts";
 import { type CellLook, SheetModel } from "./model.ts";
 import "./sheets.css";
 
@@ -797,8 +799,7 @@ export class Grid {
 
   private copyLink() {
     const url = this.o.linkFor(this.sheetId, this.box());
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(() => this.toast(this.o.t("sheets.linkCopied")), () => this.toast(url));
-    else this.toast(url);
+    void copyText(url).then((ok) => this.toast(ok ? this.o.t("sheets.linkCopied") : url));
   }
 
   // ---------------------------------------------------------------- the column menu: sort and filter
@@ -927,7 +928,7 @@ export class Grid {
     else menu.append(foot);
     draw();
     menu.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !imeKey(e)) {
         e.stopPropagation();
         this.closeMenu();
         this.scroller.focus({ preventScroll: true });

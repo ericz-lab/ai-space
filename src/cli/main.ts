@@ -1,4 +1,5 @@
 import { loadConfig, type Config } from "../space/config.ts";
+import { bypassLoopback } from "../space/proxy-env.ts";
 import { authNoun } from "./auth.ts";
 import { readOperatorToken } from "../space/auth/operator-token.ts";
 import { type Workspace, ensureWorkspace, loadWorkspaceEnv, readWorkspaceEnv, resolveHome, workspacePaths } from "../space/workspace.ts";
@@ -86,6 +87,8 @@ export type RunOptions = {
 
 export async function run(argv: string[], options: RunOptions = {}): Promise<number> {
   const io: Io = { ...realIo(), ...options.io };
+  // Before the first request: the Server, the tasks and an app are on this machine.
+  bypassLoopback(io.env);
   // Global flags may sit anywhere; everything else stays in order for the verb.
   const { global, rest } = splitGlobal(argv);
   let flags: GlobalFlags;

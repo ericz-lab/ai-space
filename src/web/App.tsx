@@ -35,6 +35,8 @@ import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, mesh
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./widgets/WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
+import { imeKey } from "./ime-keys.ts";
+import { letterKey } from "./letter-key.ts";
 import { type Align, type LayoutWrite, applyWrite } from "./widgets/widget-layout.ts";
 import { stored } from "./storage.ts";
 import { useLauncherBadges } from "./launcher-badges.ts";
@@ -683,11 +685,12 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
     const onKey = (e: KeyboardEvent) => {
       const k = keyState.current;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && letterKey(e) === "k") {
         e.preventDefault();
         if (!k.floating) k.focusOmnibox();
         return;
       }
+      if (imeKey(e)) return;
       // Escape in the library's empty search field leaves the library too.
       const emptySearch = e.target instanceof HTMLInputElement && !!e.target.closest(".lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.

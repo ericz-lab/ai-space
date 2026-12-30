@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type LimitView, type NotifySetting, type SearchHit, type SessionView, loadSettings, saveSettings, searchSessions } from "./develop-api.ts";
 import { type Announcement, type SideFilter, announcements, limitLevel, shownLimits, untilText, windowKey } from "./develop-status.ts";
 import { useLang } from "../i18n.ts";
+import { imeKey } from "../ime-keys.ts";
 
 /**
  * Usage and status on the Develop page (docs/develop.md#usage-and-status), the pieces the sidebar and
@@ -52,11 +53,12 @@ export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: numbe
   return (
     <div className="develop-search" role="search">
       <input ref={box} type="search" value={q} placeholder={t("develop.search")} aria-label={t("develop.search")} spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+        if (imeKey(e)) return;
         if (e.key === "Escape" && q) {
           e.stopPropagation();
           setQ("");
         }
-        if (e.key === "Enter" && !e.nativeEvent.isComposing && hits?.[0]) pick(hits[0]);
+        if (e.key === "Enter" && hits?.[0]) pick(hits[0]);
         if (e.key === "ArrowDown" && hits?.length) {
           e.preventDefault();
           e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".develop-search-hits button")?.focus();

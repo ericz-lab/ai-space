@@ -320,6 +320,23 @@ describe("status table", () => {
     expect(readStatus("codex-cli", 1, "", "Not logged in")).toEqual({ signedIn: false, detail: "Not logged in" });
   });
 
+  test("a status command that found no network does not mean signed out", async () => {
+    expect(readStatus("agy-cli", 1, "", "Fetching available models...\nFailed to fetch models: network error")).toEqual({ probeOffline: true, detail: "Failed to fetch models: network error" });
+    // The CLI's own word stands, whatever else it printed.
+    expect(readStatus("claude-code", 1, '{"loggedIn": false}', "network error")).toMatchObject({ signedIn: false });
+    let answer: ProbeResult = { installed: true, signedIn: true };
+    const health = new RuntimeHealth({ prober: async () => answer });
+    const target = { machine: "", spec: { name: "agy", kind: "agy-cli", bin: ["agy"], chatArgs: [] } as RuntimeSpec };
+    await health.probe([target]);
+    answer = { installed: true, ...readStatus("agy-cli", 1, "", "network error") };
+    await health.probe([target]);
+    expect(health.get("", "agy")).toMatchObject({ signedIn: true, probeOffline: true });
+    answer = { installed: true, ...readStatus("agy-cli", 1, "", "Error: Please sign in to view available models.") };
+    await health.probe([target]);
+    expect(health.get("", "agy")).toMatchObject({ signedIn: false });
+    expect(health.get("", "agy")!.probeOffline).toBeUndefined();
+  });
+
   test("installed means on the service's own PATH, not the login shell's", async () => {
     const calls: string[][] = [];
     const spawn = (async (cmd: string[]) => {

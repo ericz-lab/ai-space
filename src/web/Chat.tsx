@@ -1,7 +1,7 @@
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
 import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
-import { submitsChat } from "./chat-keys.ts";
+import { submitsChat } from "./ime-keys.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
@@ -220,7 +220,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   }, [convs]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const composingRef = useRef(false);
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input || !open) return;
@@ -1069,7 +1068,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
             <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
           ) : (
-            <div key={i} data-msg={i} className={`msg ${m.role}`}>
+            <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}
                 {m.steps?.length ? stepGroups(m.steps).map((step) => Array.isArray(step) ?
@@ -1122,6 +1121,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" multiple onChange={(e) => { void addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <button className="chat-attach" title={t("chat.addImages")} aria-label={t("chat.addImages")} disabled={readingImages || images.length >= 4} onClick={() => fileRef.current?.click()}><Glyph name="attach" size={18} weight={1.3} /></button>
           <textarea
+            dir="auto"
             ref={inputRef}
             rows={1}
             value={input}
@@ -1133,10 +1133,8 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
               const files = Array.from(e.clipboardData.items).filter((item) => item.type.startsWith("image/")).flatMap((item) => { const file = item.getAsFile(); return file ? [file] : []; });
               if (files.length) { e.preventDefault(); void addImages(files); }
             }}
-            onCompositionStart={() => { composingRef.current = true; }}
-            onCompositionEnd={() => { composingRef.current = false; }}
             onKeyDown={(e) => {
-              if (submitsChat(e.key, e.shiftKey, composingRef.current || e.nativeEvent.isComposing, e.nativeEvent.keyCode)) {
+              if (submitsChat(e)) {
                 e.preventDefault();
                 submit();
               }

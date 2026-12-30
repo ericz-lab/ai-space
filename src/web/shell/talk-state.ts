@@ -65,6 +65,8 @@ type Known = {
   /** Runs that ended here while the list may still call them working. */
   over: ReadonlySet<string>;
   queue: Turn[];
+  /** Words added to a running turn, until the agent has read them. */
+  added: Added[];
   /** Why the queue did not go; it waits for the person then. */
   refused?: string;
   /** The queue is from a page that is gone: it waits for the person's tap (kept.ts). `lostImages`: pictures the browser had no room for. */
@@ -78,6 +80,8 @@ type Known = {
   /** The question asked beside it, until it is closed. */
   aside?: Aside;
 };
+/** Words the Space gave to run `run` while it went; `since`: when that turn began, by the Space's clock. */
+export type Added = { text: string; run: string; since?: number | undefined };
 /** A message on its way. */
 export type Going = {
   id: number;
@@ -95,7 +99,7 @@ export type Going = {
 };
 /** Whether the Space has a kept message: not known yet, no, or nobody can say; `error`: why it was refused since. */
 export type KeptState = { arrived: "looking" | "no" | "unknown"; error?: string };
-const EMPTY: Known = { ended: [], over: new Set(), queue: [], going: [] };
+const EMPTY: Known = { ended: [], over: new Set(), queue: [], added: [], going: [] };
 const known = new Map<string, Known>();
 const listeners = new Set<() => void>();
 let book: UnsentBook | null = null;
@@ -108,15 +112,15 @@ export function keepIn(b: UnsentBook | null): void {
   keep();
 }
 function keep(): void {
-  const talks = Object.fromEntries([...known].flatMap(([key, { queue, going, held }]) =>
-    queue.length || going.length ? [[key, { queue, going: going.map(({ turn, post, lostImages }) => ({ turn, ...(post ? { post } : {}), ...(lostImages ? { lostImages } : {}) })), ...(held?.lostImages ? { lostImages: held.lostImages } : {}) }]] : []));
+  const talks = Object.fromEntries([...known].flatMap(([key, { queue, added, going, held }]) =>
+    queue.length || added.length || going.length ? [[key, { queue, ...(added.length ? { added } : {}), going: going.map(({ turn, post, lostImages }) => ({ turn, ...(post ? { post } : {}), ...(lostImages ? { lostImages } : {}) })), ...(held?.lostImages ? { lostImages: held.lostImages } : {}) }]] : []));
   losesSome = book ? !book.write(talks) : Object.keys(talks).length > 0;
 }
 
 export const knownOf = (key: string): Known => known.get(key) ?? EMPTY;
 export function put(key: string, patch: Partial<Known>): void {
   known.set(key, { ...knownOf(key), ...patch });
-  if ("queue" in patch || "going" in patch) keep();
+  if ("queue" in patch || "added" in patch || "going" in patch) keep();
   for (const l of listeners) l();
 }
 const subscribe = (l: () => void) => {
@@ -165,6 +169,12 @@ export const dropFresh = (key: string) => put(key, { fresh: undefined });
 export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])): void {
   const k = knownOf(key), queue = typeof next === "function" ? next(k.queue) : next;
   put(key, { queue, refused: undefined, ...(queue.length ? {} : { held: undefined }) });
+}
+export const setAdded = (key: string, next: (now: Added[]) => Added[]) => put(key, { added: next(knownOf(key).added) });
+/** What of `added` none of `turns` tells: a turn over before it was given is not asked, one without a time counts among the last few. */
+export function unreadIn(added: Added[], turns: DevTurn[]): Added[] {
+  const says = (turn: DevTurn, text: string) => turn.person?.trim() === text || turn.steps.some((s) => s.kind === "steer" && s.text.trim() === text);
+  return added.filter(({ text, since }) => !turns.some((turn, i) => (i >= turns.length - 3 || (since !== undefined && (turn.endedAt ?? turn.startedAt ?? 0) >= since)) && says(turn, text.trim())));
 }
 /** A message into the queue again: before those that were written after it. */
 export function requeue(key: string, turn: Turn): void {

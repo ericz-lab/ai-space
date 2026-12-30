@@ -189,6 +189,12 @@ describe("replies", () => {
   });
 });
 
+test("a turn too long for the model says what helps before the error; another error stands alone", () => {
+  const failed = (error: string) => text(render(h(AgentTurn, { turn: { ...live(claudeLive, "done"), end: "failed" as const, error }, last: true })));
+  expect(failed("Prompt is too long")).toContain("start a new conversation. Prompt is too long");
+  expect(failed("exit code 1")).not.toContain("start a new conversation");
+});
+
 describe("a past turn's footer", () => {
   const lines = (turn?: Record<string, unknown>) => [
     { type: "user", uuid: "u1", timestamp: "2026-12-09T10:00:00.000Z", message: { content: "Fix it" }, ...(turn ? { turn } : {}) },
@@ -200,6 +206,10 @@ describe("a past turn's footer", () => {
     expect(foot).toContain("8s · claude-sonnet-5-5");
     expect(foot).toMatch(/31k in · 200 out/);
     expect(foot).toContain("$0.04");
+  });
+  test("a cost worked out at list prices says so", () => {
+    const [turn] = buildTurns(lines({ durationMs: 8_000, status: "done", costUsd: 0.0421, estimated: true }));
+    expect(text(render(h(AgentTurn, { turn: turn!, last: true })))).toContain("≈ $0.04");
   });
   test("nothing logged: the duration its lines give and no numbers, never an estimate", () => {
     const [turn] = buildTurns(lines());

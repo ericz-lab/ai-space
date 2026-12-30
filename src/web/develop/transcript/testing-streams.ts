@@ -8,7 +8,7 @@
  *   `compact_boundary` with `compactMetadata` and the summary message after it, an interrupted turn.
  * - `claudeLive`: Claude Code's `stream-json` as a live turn streams it (`system` init, text deltas,
  *   a sub-agent's lines with `parent_tool_use_id`, ai-space's `approval_request` with the scopes the
- *   request offered, the `result` with `usage` and `total_cost_usd`).
+ *   request offered, the `result` with `usage`, `total_cost_usd` and the turn's own `turn_cost_usd`).
  * - `codexLive`: the Codex adapter's translation of `codex app-server` items (codex-live.ts): a
  *   command, a file change with its per-file diffs, the plan, a reasoning summary, an approval.
  */
@@ -96,7 +96,7 @@ export const claudeLiveEnd: unknown[] = [
   { type: "approval_resolved", id: "req-1", decision: "allow" },
   { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bash9", content: "To origin\n * [new tag] v1.5.0 -> v1.5.0" }] } },
   { type: "assistant", message: { content: [{ type: "text", text: "Pushed v1.5.0." }] } },
-  { type: "result", subtype: "success", is_error: false, duration_ms: 42_000, total_cost_usd: 0.4213, usage: { input_tokens: 12, cache_read_input_tokens: 40_100, cache_creation_input_tokens: 2_300, output_tokens: 1_250 }, modelUsage: { "claude-sonnet-4-5": {} } },
+  { type: "result", subtype: "success", is_error: false, duration_ms: 42_000, total_cost_usd: 1.9, turn_cost_usd: 0.4213, usage: { input_tokens: 12, cache_read_input_tokens: 40_100, cache_creation_input_tokens: 2_300, output_tokens: 1_250 }, modelUsage: { "claude-sonnet-4-5": {} } },
 ];
 
 export const codexLive: unknown[] = [

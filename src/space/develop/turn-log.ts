@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { decode, lenient, number, object } from "../decode.ts";
 import type { Usage } from "../runtimes/types.ts";
+import { addMissingColumns } from "../sqlite.ts";
 import { type RestorePoint, isPersonLine, snapshotsOfLines } from "./rewind.ts";
 
 /**
@@ -23,6 +24,8 @@ export type TurnFigures = {
   model?: string;
   usage?: Usage;
   costUsd?: number;
+  /** The cost is worked out at list prices: the runtime did not say the turn's own. */
+  estimated?: boolean;
 };
 
 export type LoggedTurn = TurnFigures & {
@@ -53,7 +56,7 @@ CREATE TRIGGER IF NOT EXISTS develop_turns_gone AFTER DELETE ON develop_sessions
 /** The newest turns a session keeps; older ones go (their turns then show their duration only). */
 export const TURNS_KEPT = 2_000;
 
-type Row = { run_id: string; session_id: number; started_at: number; ended_at: number; status: string; model: string | null; usage: string | null; cost_usd: number | null; runtime_turn: string | null };
+type Row = { run_id: string; session_id: number; started_at: number; ended_at: number; status: string; model: string | null; usage: string | null; cost_usd: number | null; runtime_turn: string | null; estimated: number };
 
 const usageDecoder = object({ inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number });
 
@@ -77,7 +80,7 @@ const turnOf = (r: Row): LoggedTurn => {
     status: r.status,
     ...(r.model ? { model: r.model } : {}),
     ...(usage ? { usage } : {}),
-    ...(r.cost_usd !== null ? { costUsd: r.cost_usd } : {}),
+    ...(r.cost_usd !== null ? { costUsd: r.cost_usd, ...(r.estimated ? { estimated: true } : {}) } : {}),
     ...(r.runtime_turn ? { runtimeTurn: r.runtime_turn } : {}),
   };
 };
@@ -86,12 +89,13 @@ const turnOf = (r: Row): LoggedTurn => {
 export class TurnLog {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA);
+    addMissingColumns(db, "develop_turns", { estimated: "INTEGER NOT NULL DEFAULT 0" });
   }
 
   add(t: Omit<LoggedTurn, "durationMs">): void {
     this.db
-      .query("INSERT INTO develop_turns (run_id, session_id, started_at, ended_at, status, model, usage, cost_usd, runtime_turn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET ended_at = excluded.ended_at, status = excluded.status, model = excluded.model, usage = excluded.usage, cost_usd = excluded.cost_usd, runtime_turn = excluded.runtime_turn")
-      .run(t.runId, t.sessionId, t.startedAt, Math.max(t.startedAt, t.endedAt), t.status, t.model ?? null, t.usage ? JSON.stringify(t.usage) : null, t.costUsd ?? null, t.runtimeTurn ?? null);
+      .query("INSERT INTO develop_turns (run_id, session_id, started_at, ended_at, status, model, usage, cost_usd, runtime_turn, estimated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET ended_at = excluded.ended_at, status = excluded.status, model = excluded.model, usage = excluded.usage, cost_usd = excluded.cost_usd, runtime_turn = excluded.runtime_turn, estimated = excluded.estimated")
+      .run(t.runId, t.sessionId, t.startedAt, Math.max(t.startedAt, t.endedAt), t.status, t.model ?? null, t.usage ? JSON.stringify(t.usage) : null, t.costUsd ?? null, t.runtimeTurn ?? null, t.estimated ? 1 : 0);
     this.db.query("DELETE FROM develop_turns WHERE session_id = ? AND run_id NOT IN (SELECT run_id FROM develop_turns WHERE session_id = ? ORDER BY started_at DESC LIMIT ?)").run(t.sessionId, t.sessionId, TURNS_KEPT);
   }
 
@@ -102,7 +106,7 @@ export class TurnLog {
 }
 
 /** What a turn's footer shows, as the transcript route puts it on the turn's message (`turn`). */
-export const figuresOf = (t: LoggedTurn): TurnFigures => ({ durationMs: t.durationMs, status: t.status, ...(t.model ? { model: t.model } : {}), ...(t.usage ? { usage: t.usage } : {}), ...(t.costUsd !== undefined ? { costUsd: t.costUsd } : {}) });
+export const figuresOf = (t: LoggedTurn): TurnFigures => ({ durationMs: t.durationMs, status: t.status, ...(t.model ? { model: t.model } : {}), ...(t.usage ? { usage: t.usage } : {}), ...(t.costUsd !== undefined ? { costUsd: t.costUsd, ...(t.estimated ? { estimated: true } : {}) } : {}) });
 
 /**
  * Which line of a transcript starts which logged turn, and which lines are messages added to a turn

@@ -263,7 +263,7 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
-`app-bar.ts` is the system bar's messages and script response (docs/app-spec.md#the-system-bar). `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
+`app-bar.ts` is the system bar's messages and script response (docs/app-spec.md#the-system-bar). `letter-key.ts` is the letter of a key press for a shortcut, on any keyboard layout; `shell-keys.ts` passes the shell's ⌘K and ⌘B on from an app's page and a component's frame. `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
 
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
@@ -848,6 +848,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `process.ts` (spawn and collect with process-group kill)
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
+- `claude-figures.ts` (a turn's own share of the running totals on Claude Code's result lines, docs/develop.md#a-turns-share-of-claude-codes-totals)
 - `claude-live.ts` / `codex-live.ts` / `deepseek-live.ts` / `agy-live.ts` (live chat over each runtime's protocol; DeepSeek Harness and Antigravity CLI use ACP: approvals, resume, cancel, no steering)
 - `acp-peer.ts` (the Agent Client Protocol's transport, shared by all that speak it), `acp.ts` / `acp-live.ts` / `acp-presets.ts` (any ACP agent declared as `kind: acp`, docs/runtimes.md#acp-agents)
 - `codex-cli.ts` (text completions, local or SSH; local agent runs, persistent chat, and images through its image tool)
@@ -855,6 +856,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
 - `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)
+- `claude-settings.ts` (the `--settings` files that keep the gateway token of a Claude Code process out of its arguments)
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
 - `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
@@ -1058,6 +1060,10 @@ The workspace `.env`, read and changed in one place: `parseEnvText` (what `works
 
 Loopback ports nothing listens on: `freePort` (one the system picks) for a package's process, the package pilot and a new workspace's package gateway, and `portFree` (whether one given port can be bound) for that gateway's preferred port.
 
+### src/space/extra-ca.ts
+
+`NODE_EXTRA_CA_CERTS` of the workspace `.env`: the Server starts again in place with it, since Bun reads it only as a process starts (docs/install.md#a-certificate-authority-of-your-own).
+
 ### src/space/host-fs.ts
 
 File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), moving one whose files may still be open for a moment (`renameDirectory`: an app's version switched right after its program stopped), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), a directory only this user opens (`privateDirectory`: the mode, on Windows an access list; remote access's keys and socket), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
@@ -1082,7 +1088,11 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/port.ts
 
-`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+`reachHost`: where a process of this machine reaches a Server bound to `SPACE_HOST` (loopback for a wildcard). `SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+
+### src/space/proxy-env.ts
+
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy).
 
 ### src/space/release-names.ts
 
@@ -1149,7 +1159,8 @@ The web UI, bundled by Bun as the Server starts:
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
-- `chat-keys.ts` (whether a key press sends a message, IME-safe)
+- `letter-key.ts` (the letter of a shortcut's key press on this person's keyboard; over `src/space/letter-key.ts`)
+- `ime-keys.ts` (which key presses are an input method's, and whether one sends a message; every Enter and Escape of a text field asks it)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
 - `live-stream.ts` (an event stream followed over a poor network: its silence noticed, had again for as long as it is wanted; `testing-net.ts` is the tests' scripted network and page), `connection.ts` (whether what the page wants of its Space comes, which leg is down when not, and when that is worth a word)
@@ -1195,7 +1206,7 @@ The web UI, bundled by Bun as the Server starts:
 - `PetField.tsx` (pet picker)
 - `Pet.tsx` (desk pet; the bundled pets, Claude at present)
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
-- `clipboard.ts` (`copyText`, with its plain-http fallback, and `useCopied`, a copy button's timed "copied" state)
+- `copy-text.ts` (`copyText`, which also copies over plain http, where `navigator.clipboard` is missing; W-Pages' and the chat widget's bundles share it), `clipboard.ts` (`useCopied`, a copy button's timed "copied" state)
 - `send-once.ts` (a person's message sent with one id and asked about until the Space answers; docs/panel.md#a-message-is-taken-once)
 - `request-id.ts` (`requestId`, the UUID that names one submission, also where `crypto.randomUUID` is missing: plain http; the chat widget's bundle shares it)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)

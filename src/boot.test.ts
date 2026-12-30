@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { testCertificate } from "./space/remote/testing.ts";
 import { removeTemp, WINDOWS } from "./space/testing.ts";
 
 // The whole boot, as the service unit runs it: `bun src/index.ts` on an empty workspace, then a
@@ -98,6 +99,36 @@ describe("boot, external sign-in (the default)", () => {
       expect(b.output()).toMatch(/\[space\] drained in \d+ms/);
     }
   });
+});
+
+// openssl makes the certificate, and Windows cannot replace a process (src/space/extra-ca.ts).
+test.skipIf(WINDOWS)("NODE_EXTRA_CA_CERTS in the workspace .env is trusted by the Server's own calls and handed to what it starts", async () => {
+  const { key, cert } = await testCertificate(["localhost"]);
+  let asked = 0;
+  const catalog = Bun.serve({ hostname: "127.0.0.1", port: 0, tls: { key, cert }, fetch: () => (asked++, Response.json({ format: 1, apps: [] })) });
+  try {
+    const b = await boot({ SPACE_APP_CATALOG: `https://localhost:${catalog.port}/index.json` }, async (home) => {
+      await mkdir(join(home, "ws"));
+      await writeFile(join(home, "ca.pem"), cert);
+      await writeFile(join(home, "ws", ".env"), `NODE_EXTRA_CA_CERTS=${join(home, "ca.pem")}\n`);
+    });
+    await fetch(`${b.base}/api/app-catalog`);
+    expect(asked).toBeGreaterThan(0);
+    expect(b.output().match(/starting again with NODE_EXTRA_CA_CERTS/g)).toHaveLength(1);
+
+    const headers = { "content-type": "application/json" };
+    const made = (await (await fetch(`${b.base}/api/tasks`, { method: "POST", headers, body: JSON.stringify({ app: "probe", name: "env", schedule: { kind: "every", everyMs: 3_600_000 }, target: { kind: "command", command: "echo ca=$NODE_EXTRA_CA_CERTS", cwd: b.home } }) })).json()) as { task: { id: string } };
+    let output = "";
+    for (let i = 0; i < 100 && !output; i++) {
+      await Bun.sleep(50);
+      output = ((await (await fetch(`${b.base}/api/tasks/${made.task.id}/runs`)).json()) as { runs: { output?: string }[] }).runs[0]?.output ?? "";
+    }
+    expect(output).toContain(`ca=${join(b.home, "ca.pem")}`);
+    // The process that was started is the one that serves, and it stops as ever.
+    expect(await stop(b)).toBe(0);
+  } finally {
+    catalog.stop(true);
+  }
 });
 
 describe("boot, built-in sign-in", () => {

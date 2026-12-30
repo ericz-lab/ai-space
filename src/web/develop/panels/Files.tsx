@@ -5,6 +5,7 @@ import { useLang } from "../../i18n.ts";
 import { IconButton } from "../../Window.tsx";
 import { type FileView, type TreeListing, grepFiles, loadFile, loadTree, rawUrl } from "./api.ts";
 import type { GrepResult } from "../../../space/develop/files-search.ts";
+import { imeKey } from "../../ime-keys.ts";
 import { changedMarks, sizeWords } from "./rules.ts";
 import { stored } from "../../storage.ts";
 
@@ -127,7 +128,7 @@ export default function FilesPanel({ session, facts, request }: PanelProps) {
     <div className="dp-files-tab" data-tab="files">
       <p className="develop-panel-where dp-pad-x" title={session.cwd}>{session.cwd}</p>
       <div className="dp-grep" role="search">
-        <input type="search" value={query} placeholder={t("develop.p.grep")} aria-label={t("develop.p.grep")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))} />
+        <input type="search" value={query} placeholder={t("develop.p.grep")} aria-label={t("develop.p.grep")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && !imeKey(e) && query && (e.stopPropagation(), setQuery(""))} />
       </div>
       {searching ? <GrepHits t={t} found={found} onOpen={(path, line) => setFile({ path, line })} /> : (
         <ul className="dp-tree" aria-label={t("develop.tab.files")}>

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { fieldsOrNull } from "../space/decode.ts";
 import { getJson, sendJson } from "./api.ts";
 import { fetchEarly } from "./early.ts";
 import { gate, gated } from "./gate.ts";
 import { LOCALE, useLang } from "./i18n.ts";
+import type { Key } from "./messages.ts";
 import { Dialog } from "./Window.tsx";
 
 /**
@@ -41,6 +43,16 @@ export function safeNext(search: string): string | undefined {
   }
 }
 
+/** What the card says of a sign-in the Space did not take (docs/auth.md#behind-a-reverse-proxy). */
+export function signInFailure(status: number, body: unknown): Key {
+  if (status === 401) return "auth.wrong";
+  // The Space's own refusal (`guardBrowserWrites`), not one of a layer before it.
+  if (status === 403 && fieldsOrNull(body)?.error === "cross-origin request refused") return "auth.crossOrigin";
+  if (status === 409) return "auth.uninitialized";
+  if (status === 429) return "auth.limited";
+  return "auth.failed";
+}
+
 export function SignIn({ state, onSignedIn }: { state: AuthState; onSignedIn: () => void }) {
   const { t } = useLang();
   const [password, setPassword] = useState("");
@@ -53,7 +65,7 @@ export function SignIn({ state, onSignedIn }: { state: AuthState; onSignedIn: ()
     try {
       const r = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
       if (r.ok) return onSignedIn();
-      setErr(r.status === 429 ? t("auth.limited") : r.status === 409 ? t("auth.uninitialized") : t("auth.wrong"));
+      setErr(t(signInFailure(r.status, await r.json().catch(() => null)), { status: r.status, host: location.host }));
     } catch {
       setErr(t("auth.network"));
     } finally {

@@ -84,7 +84,7 @@ export function OrdersScroll({ resetKey, colRef, children }: { resetKey: string;
  * brief in the delegate's conversation), that someone named above them.
  */
 const PersonBubble = ({ text, note, added, from, fate }: { text: string; note?: string; added?: boolean; from?: string; fate?: ReactNode }) => (
-  <div className={`orders-msg person${from ? " from" : note ? (added ? " added" : " waiting") : ""}`}>
+  <div dir="auto" className={`orders-msg person${from ? " from" : note ? (added ? " added" : " waiting") : ""}`}>
     {from && <small>{from}</small>}
     {text}
     {note && <small>{note}{fate}</small>}

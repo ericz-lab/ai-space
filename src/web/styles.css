@@ -1272,6 +1272,8 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
   font-size: 13px; font-weight: 400; line-height: 1.65; word-break: break-word;
 }
 .msg.user { align-self: flex-end; background: color-mix(in srgb, var(--link) 14%, transparent); border: 1px solid color-mix(in srgb, var(--link) 20%, transparent); border-bottom-right-radius: 4px; white-space: pre-wrap; }
+/* Each line of the person's words in its own direction. */
+.msg.user[dir="auto"], .orders-msg[dir="auto"] { unicode-bidi: plaintext; }
 .msg.ai { align-self: flex-start; width: 88%; background: none; border: 0; padding: 8px 4px; display: flex; flex-direction: column; gap: 14px; }
 .msg.ai .chat-work { margin: 0; background: var(--glass); border: 0; border-radius: var(--radius-sm); padding: 12px; min-width: 0; }
 .chat-work-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
@@ -1547,7 +1549,11 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md p + p, .md ul + p, .md .tblwrap + p, .md pre + p, .md h4 + p { margin-top: 8px; }
 .md :is(h1, h2, h3, h4, h5, h6) { font-size: 14px; margin: 10px 0 4px; }
 .md :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-.md ul, .md ol { margin: 4px 0; padding-left: 18px; }
+/* A block's `dir="auto"` gives it the direction of its first words. An item or a cell of another direction reads in its
+   own, and stands where the list's or the table's are. */
+.md ul, .md ol { margin: 4px 0; padding-inline-start: 18px; }
+.md :is(ul, ol, .tblwrap) { text-align: start; }
+.md :is(li, th, td) { unicode-bidi: plaintext; text-align: -webkit-match-parent; text-align: match-parent; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
 /* A file a reply links to: its name, the path its title; pressable where it can be opened. */
@@ -1567,8 +1573,8 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
   white-space: pre;
 }
 .md blockquote {
-  margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--link);
-  background: color-mix(in srgb, var(--link) 8%, transparent); border-radius: 0 8px 8px 0; color: var(--muted);
+  margin: 6px 0; padding: 4px 10px; border-inline-start: 3px solid var(--link);
+  background: color-mix(in srgb, var(--link) 8%, transparent); border-start-end-radius: 8px; border-end-end-radius: 8px; color: var(--muted);
 }
 .md hr { border: 0; border-top: 1px solid var(--glass-border); margin: 10px 0; }
 /* A table fits the reply's width and its cells wrap: words stay whole, code and links (paths,
@@ -1576,7 +1582,7 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
    (the longest word, or the minimum width) do not fit. */
 .md .tblwrap { overflow-x: auto; margin: 8px 0; }
 .md table { border-collapse: collapse; font-size: 12px; min-width: 60%; }
-.md th, .md td { border: 1px solid var(--glass-border); padding: 4px 8px; text-align: left; vertical-align: top; min-width: 4.5em; word-break: normal; overflow-wrap: break-word; }
+.md th, .md td { border: 1px solid var(--glass-border); padding: 4px 8px; vertical-align: top; min-width: 4.5em; word-break: normal; overflow-wrap: break-word; }
 .md :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
 .md th { background: color-mix(in srgb, var(--link) 8%, transparent); }
 
@@ -1586,7 +1592,7 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
 .md.live > :is(ol, ul):last-child > li:last-child::after,
 .md.live > div:last-child > :is(p, h1, h2, h3, h4):last-child::after,
 .md.live > div:last-child > :is(ol, ul):last-child > li:last-child::after {
-  content: "▍"; position: absolute; margin-left: 1px; color: var(--link); animation: var(--caret, pulse 0.9s ease-in-out infinite);
+  content: "▍"; position: absolute; margin-inline-start: 1px; color: var(--link); animation: var(--caret, pulse 0.9s ease-in-out infinite);
 }
 .chat-down {
   position: absolute; right: 16px; bottom: 72px; z-index: 3;
@@ -1777,7 +1783,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
   font-size: 13px;
 }
 .win-dialog-title { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.win-dialog-body { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text); }
+.win-dialog-body { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .win-dialog .actions { margin-top: 20px; }
 .win-dialog .modal-list { font-size: 13px; }
 .modal {
@@ -4137,7 +4143,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 6px; border-radius: 10px; font-size: 12px;
   background: color-mix(in srgb, var(--text) 5%, transparent); border: 1px dashed color-mix(in srgb, var(--text) 20%, transparent);
 }
-.develop-queued-text { flex: 1; min-width: 0; padding: 3px 4px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 6px; }
+.develop-queued-text { flex: 1; min-width: 0; padding: 3px 4px; border: 0; background: none; color: var(--text); font: inherit; text-align: start; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 6px; }
 .develop-queued-text:hover { background: var(--fill-hover); }
 .develop-queued-text small { color: var(--muted); }
 .develop-queued-edit { flex: 1; min-width: 0; resize: none; padding: 4px 6px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--solid); color: var(--text); font: inherit; }

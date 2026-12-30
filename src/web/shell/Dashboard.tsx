@@ -4,6 +4,7 @@ import { sendJson } from "../api.ts";
 import { LOCALE, useLang } from "../i18n.ts";
 import { EmptyState, Notice } from "../States.tsx";
 import { IconButton, useConfirm } from "../Window.tsx";
+import { imeKey } from "../ime-keys.ts";
 import BoardAdd from "./BoardAdd.tsx";
 import BoardCanvas, { type CanvasHandle } from "./BoardCanvas.tsx";
 import BoardCard, { type Thing, useThings } from "./BoardCard.tsx";
@@ -245,7 +246,7 @@ function TitleField({ title, onChange }: { title: string; onChange: (t: string) 
       onChange={(e) => setTyped(e.target.value)}
       onBlur={keep}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (imeKey(e)) return;
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") setTyped(null);
       }}

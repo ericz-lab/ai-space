@@ -226,6 +226,8 @@ export type MachineCell = {
   detail?: string;
   /** The last status probe ran out of time; the other fields are the earlier answers. */
   probeTimedOut?: boolean;
+  /** The last status probe could not reach the network. */
+  probeOffline?: boolean;
   checkedAt?: string;
   limitedUntil?: string;
   /** Why it rests (docs/model-machines.md#status); absent on an older Space's cell. */

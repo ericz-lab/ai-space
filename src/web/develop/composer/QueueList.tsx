@@ -3,6 +3,7 @@ import { Glyph } from "../../Glyph.tsx";
 import type { Turn } from "../develop-api.ts";
 import { commandOf, editItem, moveItem, removeItem } from "../develop-composer-rules.ts";
 import { useLang } from "../../i18n.ts";
+import { imeKey } from "../../ime-keys.ts";
 
 /**
  * The queued messages above the composer (docs/develop.md#composer): each on one line, with Send
@@ -30,6 +31,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
             {editing?.i === i ? (
               <textarea
                 className="develop-queued-edit"
+                dir="auto"
                 aria-label={t("develop.queue.edit")}
                 value={editing.text}
                 rows={Math.min(5, editing.text.split("\n").length)}
@@ -37,7 +39,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
                 onChange={(e) => setEditing({ i, text: e.target.value })}
                 onBlur={save}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
+                  if (imeKey(e)) return;
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
                     save();
@@ -50,7 +52,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
                 }}
               />
             ) : (
-              <button type="button" className="develop-queued-text" title={t("develop.queue.edit")} onClick={() => setEditing({ i, text: q.message })}>
+              <button type="button" className="develop-queued-text" dir="auto" title={t("develop.queue.edit")} onClick={() => setEditing({ i, text: q.message })}>
                 {q.message || "…"}
                 {q.images.length > 0 && <small> · {t("develop.queue.images", { n: q.images.length })}</small>}
               </button>

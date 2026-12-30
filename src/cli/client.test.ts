@@ -12,6 +12,22 @@ describe("resolveTarget", () => {
     expect((await resolveTarget({ url: "https://space.example.com" }, {}, none, local)).token).toBe("");
   });
 
+  test("a space bound to every address is reached on loopback, one bound to an address of this machine there, both with the local token", async () => {
+    const local = async () => "from-file";
+    const at = (host: string, addresses: string[] = [], flags: { url?: string } = {}) => resolveTarget(flags, {}, async () => ({ SPACE_HOST: host, SPACE_PORT: "9000" }), local, () => addresses);
+    for (const host of ["0.0.0.0", "::", "[::]", ""]) expect(await at(host)).toMatchObject({ url: "http://127.0.0.1:9000", token: "from-file" });
+    expect(await at("192.168.4.131", ["127.0.0.1", "192.168.4.131"])).toMatchObject({ url: "http://192.168.4.131:9000", token: "from-file" });
+    expect(await at("fd00::7", ["fd00::7"])).toMatchObject({ url: "http://[fd00::7]:9000", token: "from-file" });
+    // The address went to another machine, or the call names another one: the token stays here.
+    expect((await at("192.168.4.131", ["192.168.4.9"])).token).toBe("");
+    expect((await at("192.168.4.131", ["192.168.4.131"], { url: "http://192.168.4.50:9000" })).token).toBe("");
+    expect((await at("0.0.0.0", ["192.168.4.131"], { url: "http://192.168.4.50:9000" })).token).toBe("");
+    // A task's command, which is given the address.
+    const inTask = (url: string) => resolveTarget({}, { SPACE_API_URL: url }, async () => ({}), local, () => ["192.168.4.131"]);
+    expect((await inTask("http://192.168.4.131:9000")).token).toBe("from-file");
+    expect((await inTask("http://10.0.0.9:9000")).token).toBe("");
+  });
+
   test("flags win, then the environment, then the workspace .env, then loopback", async () => {
     const file = async () => ({ SPACE_HOST: "10.0.0.1", SPACE_PORT: "9000", SPACE_API_TOKEN: "file-token" });
     expect(await resolveTarget({ url: "http://x:1/", token: "t" }, {}, file)).toMatchObject({ url: "http://x:1", token: "t" });

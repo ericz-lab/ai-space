@@ -3,6 +3,7 @@
  * through src/shell.ts). `#item-<id>` shows that item or frame; a tap on an item selects it and puts
  * its link in the address bar. Export downloads `_k/board.svg` (or a PNG drawn from it).
  */
+import { copyText } from "../../../copy-text.ts";
 import type { Placed } from "../../../../space/pages/kinds/whiteboard/layout.ts";
 import { publicLang, readData, setHead, toast } from "../../shared/public.ts";
 import { boardText, Whiteboard } from "./board.ts";
@@ -31,7 +32,7 @@ const board = new Whiteboard({
   onLink: (it) => {
     const url = `${location.href.split("#")[0]}#item-${it.id}`;
     history.replaceState(null, "", `#item-${it.id}`);
-    navigator.clipboard?.writeText(url).then(() => toast(t("whiteboard.copied")), () => toast(url));
+    void copyText(url).then((ok) => toast(ok ? t("whiteboard.copied") : url));
   },
   onError: toast,
 });

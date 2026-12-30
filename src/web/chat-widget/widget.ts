@@ -14,8 +14,10 @@
  * checks `view`, the count of such turns of the widget, before it touches
  * the page, so a late response never lands in a thread it was not asked for.
  */
+import { copyText } from "../copy-text.ts";
+import { imeKey, submitsChat } from "../ime-keys.ts";
 import css from "./widget.css" with { type: "text" };
-import { Drafts, giveBack, isSendKey, type DraftStorage } from "./compose.ts";
+import { Drafts, giveBack, type DraftStorage } from "./compose.ts";
 import { strings, type Strings } from "./i18n.ts";
 import { esc, renderMd } from "./md.ts";
 import { requestId } from "../request-id.ts";
@@ -320,7 +322,7 @@ function mount(host: HTMLElement, opts: Options): Widget {
       const copy = document.createElement("button");
       copy.type = "button";
       copy.textContent = t.copy;
-      copy.onclick = () => void navigator.clipboard?.writeText(m.content).then(() => toast(t.copied), () => {});
+      copy.onclick = () => void copyText(m.content).then((ok) => ok && toast(t.copied));
       acts.appendChild(copy);
       // The thread the answer is rendered in: a click can only come from this rendering, so it is the answer's own.
       const own = thread;
@@ -892,10 +894,10 @@ function mount(host: HTMLElement, opts: Options): Widget {
     }
   });
   els.input.addEventListener("keydown", (e) => {
-    if (isSendKey(e)) {
+    if (submitsChat(e)) {
       e.preventDefault();
       void send(els.input.value);
-    } else if (e.key === "Escape" && busy()) stop();
+    } else if (e.key === "Escape" && !imeKey(e) && busy()) stop();
   });
   els.select.addEventListener("change", () => {
     const id = Number(els.select.value);

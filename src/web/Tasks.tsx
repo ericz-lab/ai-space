@@ -194,6 +194,7 @@ function TaskRow({ t, peer, open, onToggle, onSaved }: { t: TaskInfo; peer?: str
       {open && (
         <div className="task-detail">
           {t.description && <p className="task-desc">{t.description}</p>}
+          {t.orphaned && <p className="task-note">{tr("tasks.orphanedNote")}</p>}
           <ModelPicker task={t} peer={peer} onSaved={onSaved} />
           <Runs taskId={t.id} peer={peer} />
         </div>

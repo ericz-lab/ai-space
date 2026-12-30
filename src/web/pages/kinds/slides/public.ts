@@ -3,6 +3,7 @@
  * through src/shell.ts). Slides load from their own files beside it, same origin, so builds play;
  * `#slide-<id>` (or `#slide-<n>`, 1-based) opens that slide, and `#print` opens the print dialog.
  */
+import { copyText } from "../../../copy-text.ts";
 import type { Deck } from "../../../../space/pages/kinds/slides/format.ts";
 import { publicLang, readData, toast } from "../../shared/public.ts";
 import { DeckView } from "./deck.ts";
@@ -32,7 +33,7 @@ const view = new DeckView({
   start: fromHash(),
   onLink: (x) => {
     const url = `${location.href.split("#")[0]}#slide-${x.id}`;
-    navigator.clipboard?.writeText(url).then(() => toast(s["slides.copied"]!), () => toast(url));
+    void copyText(url).then((ok) => toast(ok ? s["slides.copied"]! : url));
   },
   onSlide: (x) => {
     if (location.hash !== "#print") history.replaceState(null, "", `#slide-${x.id}`);

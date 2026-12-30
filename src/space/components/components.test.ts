@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { BoardNews } from "../dashboards/types.ts";
 import { createComponentRoutes } from "./api.ts";
 import { lookQuery, readFrameMessage, readLook } from "./bridge.ts";
+import { frameDocument } from "./frame.ts";
 import { ComponentService, MAX_BYTES } from "./service.ts";
 import { ComponentStore } from "./store.ts";
 import { type ComponentView, SHOW_RE, showLine } from "./types.ts";
@@ -101,10 +102,13 @@ describe("components", () => {
 });
 
 describe("the bridge's shapes", () => {
-  test("only the four messages pass, with their limits", () => {
+  test("only the known messages pass, with their limits", () => {
     expect(readFrameMessage({ space: 1, type: "send", text: " Add these " })).toEqual({ type: "send", text: "Add these" });
     expect(readFrameMessage({ space: 1, type: "state" })).toEqual({ type: "state", state: null });
-    for (const bad of [null, "x", { type: "state", state: 1 }, { space: 1, type: "open", url: "x" }, { space: 1, type: "send", text: "" }, { space: 1, type: "send", text: "x".repeat(4001) }, { space: 1, type: "height", height: "9" }, { space: 1, type: "height", height: -1 }]) expect(readFrameMessage(bad)).toBeNull();
+    expect(readFrameMessage({ space: 1, type: "key", key: "k", code: "KeyQ" })).toEqual({ type: "key", key: "k" });
+    expect(readFrameMessage({ space: 1, type: "open", url: "https://example.com" })).toEqual({ type: "open", url: "https://example.com/" });
+    for (const url of ["/#/all", "javascript:alert(1)", "mailto:a@b.c", "file:///etc/hosts", `https://example.com/${"x".repeat(2000)}`]) expect(readFrameMessage({ space: 1, type: "open", url })).toBeNull();
+    for (const bad of [null, "x", { space: 1, type: "key", key: "j" }, { space: 1, type: "key" }, { type: "state", state: 1 }, { space: 1, type: "open", url: "x" }, { space: 1, type: "send", text: "" }, { space: 1, type: "send", text: "x".repeat(4001) }, { space: 1, type: "height", height: "9" }, { space: 1, type: "height", height: -1 }]) expect(readFrameMessage(bad)).toBeNull();
   });
 
   test("the look survives the address, and what is not a colour does not", () => {
@@ -116,5 +120,45 @@ describe("the bridge's shapes", () => {
   test("a printed line is what the conversation looks for", () => {
     expect([showLine("component", "a1b2"), showLine("widget", "mac/todo/today")].map((l) => SHOW_RE.exec(l)?.slice(1))).toEqual([["component", "a1b2"], ["widget", "mac/todo/today"]]);
     expect(SHOW_RE.test(`ok ${showLine("component", "a1b2")}`)).toBe(false);
+  });
+});
+
+describe("a link in a component", () => {
+  /** Runs the frame's own script on stand-ins, and clicks a link as a browser does: every handler, then what the script put off. */
+  async function click(href: string, over: { taken?: boolean; button?: number } = {}) {
+    const srcdoc = /srcdoc="([^"]*)"/.exec(frameDocument({ html: "", state: "null", rev: 0 }, { lang: "en", scheme: "light", vars: {} }))![1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&");
+    const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)![1]!;
+    class Element {
+      target = "";
+      matches = (selector: string) => selector.split(", ").includes("a");
+      getAttribute = (name: string) => (name === "href" ? href : null);
+      setAttribute = (name: "target", value: string) => void (this[name] = value);
+    }
+    const told: { type: string; url?: string }[] = [];
+    const heard: [string, (e: unknown) => void, unknown][] = [];
+    const window = { parent: { parent: { postMessage: (m: { type: string }) => told.push(m) } }, addEventListener() {} };
+    const document = { baseURI: "https://space.test/api/components/a1/frame", documentElement: { getBoundingClientRect: () => ({ height: 1 }) } };
+    const location = { hash: "" };
+    new Function("window", "document", "location", "Element", "ResizeObserver", "addEventListener", script)(window, document, location, Element, class { observe() {} }, (type: string, fn: (e: unknown) => void, capture: unknown) => heard.push([type, fn, capture]));
+    const link = new Element();
+    const e = { button: over.button ?? 0, defaultPrevented: false, composedPath: () => [{}, link] };
+    // Before the component's own handlers, which may stop the event on its way.
+    for (const [type, fn, capture] of heard) if (type === "click" && capture === true) fn(e);
+    e.defaultPrevented = !!over.taken;
+    await Bun.sleep(2);
+    return { target: link.target, asked: told.filter((m) => m.type === "open").map((m) => m.url), hash: location.hash };
+  }
+
+  test("is asked of the page and never followed, so the component stays", async () => {
+    expect(await click("https://example.com/a?b=1")).toEqual({ target: "_blank", asked: ["https://example.com/a?b=1"], hash: "" });
+    expect(await click("/p/report/")).toEqual({ target: "_blank", asked: ["https://space.test/p/report/"], hash: "" });
+  });
+
+  test("to a part of the component shows the part", async () => {
+    expect(await click("#end")).toEqual({ target: "_blank", asked: [], hash: "#end" });
+  });
+
+  test("whose click the component took is the component's", async () => {
+    expect(await click("https://example.com/", { taken: true })).toEqual({ target: "_blank", asked: [], hash: "" });
   });
 });

@@ -462,6 +462,66 @@ describe("built-in apps", () => {
   });
 });
 
+describe("the API tasks of an app that leaves", () => {
+  const api = (h: ReturnType<typeof harness>, app: string, name = "extra", over: Partial<Parameters<Scheduler["addTask"]>[0]> = {}) => h.s.addTask({ app, name, schedule: every(60_000), target: cmd("true"), ...over });
+
+  test("they stop with the app's own tasks, keep their history, and leave other apps' alone", async () => {
+    const h = harness();
+    h.s.syncManifest(h.manifest([mt("job")]));
+    h.s.syncManifest(h.manifest([], "kept"));
+    const extra = api(h, "demo", "extra", { triggers: [{ event: "kept/news" }] });
+    const other = api(h, "kept", "other"), loose = api(h, "reminders", "loose");
+    await h.s.tick();
+    await h.s.idle();
+    expect(h.store.listRuns(extra.id, 10)).toHaveLength(1);
+
+    expect(h.s.forget("demo")?.orphaned).toEqual(["job", "extra"]);
+    h.calls.length = 0;
+    h.advance(3_600_000);
+    expect(h.s.publish({ app: "kept", name: "kept/news" }).matched).toEqual([]);
+    await h.s.tick();
+    await h.s.idle();
+    expect([...new Set(h.calls)].sort()).toEqual(["loose", "other"]);
+    expect(h.store.getTask(extra.id)).toMatchObject({ orphaned: true, source: "api" });
+    expect(h.store.getTask(extra.id)?.state.nextRunAt).toBeUndefined();
+    expect(h.store.listRuns(extra.id, 10)).toHaveLength(1);
+    expect([other, loose].map((t) => h.store.getTask(t.id)?.orphaned)).toEqual([false, false]);
+    expect(h.s.removeTask(extra.id)).toBe(true);
+  });
+
+  test("they run again when the app is back, as they were; not while it is paused", () => {
+    const h = harness();
+    h.s.syncManifest(h.manifest([mt("job")]));
+    const on = api(h, "demo", "on"), off = api(h, "demo", "off", { enabled: false });
+    const once = api(h, "demo", "once", { schedule: { kind: "at", at: new Date(h.at() + 60_000).toISOString() } });
+    h.s.forget("demo");
+    h.advance(3_600_000);
+    h.s.syncManifest(Scheduler.schedulable({ ...h.manifest([mt("job")]), status: "paused" }));
+    expect(h.store.getTask(on.id)?.orphaned).toBe(true);
+
+    expect(h.s.syncManifest(h.manifest([mt("job")])).updated).toEqual(["job", "off", "on", "once"]);
+    expect(h.store.getTask(on.id)?.state.nextRunAt).toBeDefined();
+    expect(h.store.getTask(off.id)).toMatchObject({ orphaned: false, enabled: false });
+    // A one-shot whose moment passed meanwhile is not made up for.
+    expect(h.store.getTask(once.id)?.state.nextRunAt).toBeUndefined();
+    expect(h.s.syncManifest(h.manifest([mt("job")])).updated).toEqual([]);
+  });
+
+  test("after a restart: an app that left is told from a name that was never an app", () => {
+    const h = harness();
+    h.s.syncManifest(h.manifest([mt("job")], "ghost"));
+    const extra = api(h, "ghost"), loose = api(h, "reminders", "loose");
+    // As an uninstall left it before API tasks stopped too: only the manifest task is orphaned.
+    h.s.syncManifest(h.manifest([], "ghost"));
+    const again = new Scheduler({ store: h.store, now: h.at, runner: async () => ({ status: "ok" }), log: () => {} });
+    expect(again.leftovers()).toEqual(["ghost"]);
+    expect(again.forget("ghost")?.orphaned).toEqual(["extra"]);
+    expect(h.store.getTask(extra.id)?.orphaned).toBe(true);
+    expect(h.store.getTask(loose.id)?.orphaned).toBe(false);
+    expect(again.leftovers()).toEqual([]);
+  });
+});
+
 describe("event redelivery", () => {
   test("a failed run's events are queued again after the backoff, ahead of newer ones, then dropped after too many failures", async () => {
     let fail = true;

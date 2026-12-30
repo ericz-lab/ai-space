@@ -7,6 +7,7 @@ import type { ChatStep } from "../space/agents/steps.ts";
 import { ApprovalStep, QuestionStep } from "./ChatWork.tsx";
 import { useDirectHref } from "./direct.ts";
 import { type Key, useLang } from "./i18n.ts";
+import { submitsChat } from "./ime-keys.ts";
 import { pollWhileVisible } from "./poll.ts";
 
 /**
@@ -156,7 +157,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
             aria-label={t("inbox.reply.label")}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (submitsChat(e)) {
                 e.preventDefault();
                 void send();
               }
