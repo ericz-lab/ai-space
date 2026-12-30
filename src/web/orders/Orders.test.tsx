@@ -410,11 +410,11 @@ test("the board: the team strip, the counts and the three columns of cards; Stop
 
 const schedule: ScheduleView = { id: 1, title: "Morning digest", text: "Sum up yesterday", to: null, model: null, schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "Asia/Seoul" }, into: "new", topicId: null, enabled: true, createdAt: "2026-12-01T00:00:00Z", lastAt: null, nextAt: "2026-12-08T00:00:00Z", lastOrderId: null };
 
-test("scheduled: a row says why its order was not given", () => {
+test("scheduled: a row says why its order was not given or failed", () => {
   const failed = { lastError: "Engineer (engineer) is disabled on the team", errorAt: "2026-12-07T00:00:00Z" };
   const html = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [{ ...schedule, ...failed }, { ...schedule, ...failed, id: 2, enabled: false, nextAt: null, schedule: { kind: "at", at: "2026-12-07T00:00:00Z" } }] }, zone: "UTC" }));
   expect(html.match(/orders-warn-line/g)).toHaveLength(2);
-  expect(html).toMatch(/Not given [^:]*: Engineer \(engineer\) is disabled on the team</);
+  expect(html).toMatch(/Failed [^:]*: Engineer \(engineer\) is disabled on the team</);
   expect(html).toContain("switch it on to give it at once");
 });
 

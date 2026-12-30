@@ -2,7 +2,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { nextRunAt } from "../scheduler/schedule.ts";
 import { isTimezone } from "../shortcuts/time.ts";
 import type { TeamStore } from "../team/store.ts";
-import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
+import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle, tellsDone } from "./schedules.ts";
 import type { OrdersStore } from "./store.ts";
 import { type Order, OrdersError, type Topic, runtimeOf } from "./types.ts";
 
@@ -27,13 +27,18 @@ export type ScheduledOrdersOptions = {
   /** The proposal call of a scheduled order (`orders.schedule`): the model's answer, or undefined when it failed. */
   propose?: (prompt: string, system: string, signal: AbortSignal) => Promise<string | undefined>;
   proposeTimeoutMs?: number;
-  /** Tell the person that a schedule's order could not be given. */
-  notify?: (s: OrderSchedule, reason: string) => Promise<void>;
+  /** Tell the person that a schedule's order could not be given, or (`topic`) that its turn there failed. */
+  notify?: (s: OrderSchedule, reason: string, topic?: number) => Promise<void>;
+  /** Tell the person that a schedule's order is done in `topic`, with the start of the answer. */
+  notifyDone?: (s: OrderSchedule, answer: string, topic: number) => Promise<void>;
   /** The schedules' ticker (every 30 s and once at start); false in tests that tick by hand. */
   scheduleTicker?: boolean;
   log: (line: string) => void;
   now: () => number;
 };
+
+/** How a topic's turn ended for a scheduled order: well, failed (`started` false: the turn never began), or the person stopped it or closed the topic. */
+export type ScheduledEnd = { as: "done"; answer: string } | { as: "failed"; reason: string; started: boolean } | { as: "closed" };
 
 export class ScheduledOrders {
   private readonly store: OrdersStore;
@@ -66,7 +71,7 @@ export class ScheduledOrders {
     return this.store.schedules.list();
   }
 
-  /** A new scheduled order: `{ title, text, to?, model?, schedule, into?, enabled? }`, checked as a typed order is. */
+  /** A new scheduled order: `{ title, text, to?, model?, schedule, into?, enabled?, tellDone? }`, checked as a typed order is. */
   async createSchedule(raw: unknown): Promise<OrderSchedule> {
     const b = scheduleBody(raw, ["title", "text", "schedule"]);
     if (this.store.schedules.list().length >= MAX_SCHEDULES) throw new OrdersError(409, `at most ${MAX_SCHEDULES} scheduled orders`);
@@ -79,7 +84,7 @@ export class ScheduledOrders {
     const enabled = b.enabled !== false;
     const nextAt = nextRunAt(schedule, this.now());
     if (nextAt === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
-    return this.store.schedules.add({ title, text, to, model, schedule, into, enabled, nextAt: enabled ? nextAt : null });
+    return this.store.schedules.add({ title, text, to, model, schedule, into, enabled, nextAt: enabled ? nextAt : null, tellDone: scheduleTellDone(b.tellDone) });
   }
 
   /**
@@ -109,6 +114,7 @@ export class ScheduledOrders {
       if (typeof b.enabled !== "boolean") throw new OrdersError(400, "enabled must be true or false");
       patch.enabled = b.enabled;
     }
+    if (b.tellDone !== undefined) patch.tellDone = scheduleTellDone(b.tellDone);
     const enabled = patch.enabled ?? cur.enabled;
     if (patch.schedule !== undefined || patch.enabled !== undefined) {
       const owed = cur.lastError !== null && cur.schedule.kind === "at" && (patch.schedule === undefined || Bun.deepEquals(patch.schedule, cur.schedule));
@@ -117,7 +123,7 @@ export class ScheduledOrders {
       patch.nextAt = next ?? null;
     }
     // What failed may be put right by this: the next failure is news again. One that is off keeps its reason.
-    if (enabled) Object.assign(patch, { lastError: null, errorAt: null });
+    if (enabled) Object.assign(patch, { lastError: null, errorAt: null, failing: false });
     return this.store.schedules.patch(id, patch)!;
   }
 
@@ -129,9 +135,7 @@ export class ScheduledOrders {
   async runSchedule(id: number): Promise<Order> {
     const s = this.store.schedules.get(id);
     if (!s) throw new OrdersError(404, `unknown schedule ${id}`);
-    const order = await this.runScheduled(s, crypto.randomUUID(), this.now());
-    this.store.schedules.patch(id, { lastAt: this.now(), lastError: null, errorAt: null });
-    return order;
+    return this.runScheduled(s, crypto.randomUUID(), this.now());
   }
 
   /**
@@ -160,9 +164,9 @@ export class ScheduledOrders {
           this.log(`schedule ${s.id} (${s.title}): the order was not given: ${reason}`);
         }
         const next = s.schedule.kind === "at" ? undefined : nextRunAt(s.schedule, now);
-        const kept = this.store.schedules.patch(s.id, { ...(reason === null ? { lastAt: now, lastError: null, errorAt: null } : { lastError: reason, errorAt: now }), nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
+        const kept = this.store.schedules.patch(s.id, { ...(reason === null ? {} : { lastError: reason, errorAt: now }), nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
         // Deleted meanwhile: nobody waits for it.
-        if (reason !== null && s.lastError === null && kept) await this.opts.notify?.(kept, reason);
+        if (reason !== null && s.lastError === null && !s.failing && kept) await this.opts.notify?.(kept, reason);
       }
     })()
       .catch((e) => this.log(`schedules: ${(e as Error).message}`))
@@ -170,6 +174,30 @@ export class ScheduledOrders {
         this.ticking = null;
       });
     return this.ticking;
+  }
+
+  /**
+   * A topic's turn ended, or did not start, or the person closed the topic: what it says about the
+   * schedule whose last order it worked on. A failure leaves its reason in `lastError`, and the person
+   * is told of the first one, not of each one after it until a turn went well. One that went well is
+   * told of when the schedule says so (`tellsDone`). An order still waiting
+   * for a turn is in none that ended. After the order's work is over (it went well, or the person
+   * stopped or closed it) the topic's further turns are the person's own.
+   */
+  turnEnded(topicId: number, end: ScheduledEnd): void {
+    for (const s of this.store.schedules.ofTopic(topicId)) {
+      const order = this.store.get(s.lastOrderId!)!;
+      if (s.overOrderId === order.id) continue;
+      if (end.as === "failed") {
+        if (end.started ? order.runId === null || order.given !== null : order.runId !== null) continue;
+        const kept = this.store.schedules.patch(s.id, { lastError: end.reason, errorAt: this.now(), failing: true })!;
+        if (!s.failing) void this.opts.notify?.(kept, end.reason, topicId);
+      } else if (end.as === "closed") this.store.schedules.patch(s.id, { overOrderId: order.id });
+      else if (order.runId !== null && order.given === null) {
+        const kept = this.store.schedules.patch(s.id, { overOrderId: order.id, lastError: null, errorAt: null, failing: false })!;
+        if (tellsDone(kept)) void this.opts.notifyDone?.(kept, end.answer, topicId);
+      }
+    }
   }
 
   /** The topic a schedule adds to: of `same`, while it is there, open and led by the same lead. */
@@ -210,7 +238,8 @@ export class ScheduledOrders {
       ...(topic ? { topicId: topic.id } : { newTopic: { title: scheduleTopicTitle(s, at), by: "schedule" } }),
     });
     const filed = this.store.get(order.id) ?? order;
-    this.store.schedules.patch(s.id, { lastOrderId: filed.id, ...(s.into === "same" && filed.topicId !== null ? { topicId: filed.topicId } : {}) });
+    // In one step with the order's id: a turn that is refused at once writes its reason after this, not before.
+    this.store.schedules.patch(s.id, { lastOrderId: filed.id, lastAt: at, lastError: null, errorAt: null, ...(s.into === "same" && filed.topicId !== null ? { topicId: filed.topicId } : {}) });
     return filed;
   }
 
@@ -263,10 +292,10 @@ export class ScheduledOrders {
   }
 }
 
-const SCHEDULE_FIELDS = ["title", "text", "to", "model", "schedule", "into", "enabled"];
+const SCHEDULE_FIELDS = ["title", "text", "to", "model", "schedule", "into", "enabled", "tellDone"];
 
 function scheduleBody(raw: unknown, required: string[]): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new OrdersError(400, "the body must be JSON { title, text, to?, model?, schedule, into?, enabled? }");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new OrdersError(400, "the body must be JSON { title, text, to?, model?, schedule, into?, enabled?, tellDone? }");
   const b = raw as Record<string, unknown>;
   const extra = Object.keys(b).filter((k) => !SCHEDULE_FIELDS.includes(k));
   if (extra.length) throw new OrdersError(400, `unknown field ${extra.join(", ")}`);
@@ -279,6 +308,12 @@ function scheduleInto(raw: unknown): ScheduleInto {
   if (raw === undefined) return "new";
   if (!(SCHEDULE_INTO as readonly unknown[]).includes(raw)) throw new OrdersError(400, "into must be new or same");
   return raw as ScheduleInto;
+}
+
+function scheduleTellDone(raw: unknown): boolean | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "boolean") throw new OrdersError(400, "tellDone must be true, false or null");
+  return raw;
 }
 
 function checked<T>(fn: () => T): T {

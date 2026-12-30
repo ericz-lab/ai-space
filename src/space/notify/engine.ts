@@ -25,7 +25,7 @@ import {
  * `send` validates, resolves channels, applies dedup and the per-app cap,
  * writes the notification with one delivery per channel and returns. Workers
  * drain each channel's queue in order, keep the channel's minimum gap between
- * sends, retry transient errors, wait out 429s, and record every attempt.
+ * sends, retry transient errors, wait out 429s and lost connections, and record every attempt.
  *
  * Rules:
  * - the app is never blocked: the default call returns before any network
@@ -34,6 +34,9 @@ import {
  * - past CAP notifications per app and channel in CAP_WINDOW_MS, the rest are
  *   skipped and one notice goes out;
  * - queued deliveries older than STALE_MS are skipped instead of arriving late;
+ * - while the provider cannot be reached (this machine is offline) the channel's
+ *   first delivery is tried again until it is that old, the others behind it in
+ *   order; it stays queued, so a restart goes on with it, and `wait` returns;
  * - an app may name a channel its manifest declares or the operator opened
  *   to it (`SPACE_NOTIFY_<NAME>_APPS`);
  * - a disabled or unconfigured channel records `skipped`; enabling it later
@@ -48,6 +51,8 @@ export const STALE_MS = 60 * 60_000;
 export const CAP = 30;
 export const CAP_WINDOW_MS = 10 * 60_000;
 const RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
+/** Between tries once those are used up and still no connection was made. */
+const UNREACHED_DELAYS_MS = [30_000, 60_000];
 const MAX_RATE_WAITS = 5;
 const MAX_RATE_WAIT_MS = 60_000;
 
@@ -87,7 +92,11 @@ export class NotifyService {
   private readonly specs = new Map<string, NotifySpec>();
   private readonly workers = new Map<string, Promise<void>>();
   private readonly waiters = new Map<number, (() => void)[]>();
+  /** Channels whose provider cannot be reached now, with the last error. */
+  private readonly unreached = new Map<string, string>();
   private stopped = false;
+  /** Ends the wait for a connection when the service stops. */
+  private stopping = Promise.withResolvers<void>();
 
   constructor(opts: NotifyOptions) {
     this.store = opts.store;
@@ -106,6 +115,7 @@ export class NotifyService {
 
   /** Skip what is too old to still be useful, then resume every channel with queued work. */
   start(): void {
+    if (this.stopped) this.stopping = Promise.withResolvers<void>();
     this.stopped = false;
     const now = this.now();
     const stale = this.store.skipStale(now - STALE_MS, now);
@@ -122,9 +132,10 @@ export class NotifyService {
     }
   }
 
-  /** Stop taking new queue items; the item in flight finishes. */
+  /** Stop taking new queue items; the item in flight finishes, one that waits for a connection stays queued. */
   stop(): void {
     this.stopped = true;
+    this.stopping.resolve();
   }
 
   /** Resolves once every worker has drained or stopped. */
@@ -251,7 +262,7 @@ export class NotifyService {
     // Once stopped no worker sends: the delivery stays queued for the next start, and waiting would never end.
     if (input.wait && !this.stopped) {
       await this.waitFor(deliveries.filter((d) => d.status === "queued").map((d) => d.id));
-      return { notification, deliveries: this.store.listDeliveries(notification.id) };
+      return { notification, deliveries: this.store.listDeliveries(notification.id).map((d) => (d.status === "queued" && !d.lastError && this.unreached.has(d.channel) ? { ...d, lastError: this.unreached.get(d.channel)! } : d)) };
     }
     return { notification, deliveries };
   }
@@ -279,7 +290,10 @@ export class NotifyService {
   /** Send a test message to one channel, bypassing app rules. Resolves with the delivery result. */
   async testChannel(name: string): Promise<SendResult> {
     if (!this.channels.has(name)) throw new Error(this.channelErrors.get(name) ?? `unknown channel: ${name}`);
-    return this.send(SPACE_APP, { level: "info", title: "Test", text: `Channel "${name}" is reachable from ai-space.`, channels: [name], wait: true }, { internal: true });
+    const result = await this.send(SPACE_APP, { level: "info", title: "Test", text: `Channel "${name}" is reachable from ai-space.`, channels: [name], wait: true }, { internal: true });
+    // Not reached: that is the test's answer. It does not go on trying, to say an hour later that all is well.
+    for (const d of result.deliveries) if (d.status === "queued" && this.unreached.has(name)) this.store.updateDelivery(d.id, { status: "error", lastError: d.lastError }, this.now());
+    return { ...result, deliveries: this.store.listDeliveries(result.notification.id) };
   }
 
   channelViews(): ChannelView[] {
@@ -317,7 +331,7 @@ export class NotifyService {
   private async drain(name: string): Promise<void> {
     while (!this.stopped) {
       const d = this.store.nextQueued(name);
-      if (!d) return;
+      if (!d) return void this.unreached.delete(name);
       const now = this.now();
       const n = this.store.getNotification(d.notificationId);
       const channel = this.channels.get(name);
@@ -338,6 +352,9 @@ export class NotifyService {
 
   private async attempt(channel: Channel, n: Notification, d: Delivery): Promise<void> {
     let attempts = d.attempts;
+    // Of this process: what a restart goes on with is not given up at once for the tries before it.
+    let tries = 0;
+    let failures = 0;
     let rateWaits = 0;
     const image = n.imagePath ? await this.readImage(n) : undefined;
     // What went through survives the retries below: a retry sends only the rest of the message.
@@ -346,10 +363,12 @@ export class NotifyService {
       try {
         const result = await TRANSPORTS[channel.kind]({ channel, notification: n, appTitle: this.appTitle(n.app), progress, ...(image ? { image } : {}) }, this.fetch, this.log);
         this.store.updateDelivery(d.id, { status: "sent", attempts: attempts + 1, providerId: result.providerId, sentAt: this.now(), lastError: result.degraded }, this.now());
+        this.unreached.delete(channel.name);
         if (result.degraded) this.log(`${n.app} → ${channel.name}: sent, ${result.degraded}`);
         return;
       } catch (e) {
         const err = e instanceof TransportError ? e : new TransportError((e as Error).message ?? String(e));
+        if (!err.unreached) this.unreached.delete(channel.name);
         if (err.retryAfterMs !== undefined && rateWaits < MAX_RATE_WAITS) {
           rateWaits++;
           const wait = Math.min(err.retryAfterMs, MAX_RATE_WAIT_MS);
@@ -359,13 +378,24 @@ export class NotifyService {
           continue;
         }
         attempts++;
-        const giveUp = err.final || attempts > RETRY_DELAYS_MS.length;
+        tries++;
+        if (!err.unreached) failures++;
+        const delay = RETRY_DELAYS_MS[tries - 1] ?? UNREACHED_DELAYS_MS[Math.min(tries - 1 - RETRY_DELAYS_MS.length, UNREACHED_DELAYS_MS.length - 1)]!;
+        // A failure after a connection was made may have delivered the message: tried again a few times only.
+        const giveUp = err.final || failures > RETRY_DELAYS_MS.length || (err.unreached && this.now() + delay - n.createdAt > STALE_MS);
         this.store.updateDelivery(d.id, { ...(giveUp ? { status: "error" } : {}), attempts, lastError: err.message }, this.now());
         if (giveUp) {
           this.log(`${n.app} → ${channel.name}: failed after ${attempts} attempt(s): ${err.message}`);
           return;
         }
-        await this.sleep(RETRY_DELAYS_MS[attempts - 1]!);
+        if (err.unreached && tries > RETRY_DELAYS_MS.length) {
+          if (!this.unreached.has(channel.name)) this.log(`${n.app} → ${channel.name}: not reachable (${err.message}); trying again until it is an hour old`);
+          this.unreached.set(channel.name, err.message);
+          this.releaseWaiters(channel.name);
+          await Promise.race([this.sleep(delay), this.stopping.promise]);
+          // Stopped: it stays queued for the next start. A test that gave up on it is over.
+          if (this.stopped || this.store.getDelivery(d.id)?.status !== "queued") return;
+        } else await this.sleep(delay);
       }
     }
   }
@@ -393,11 +423,16 @@ export class NotifyService {
         (id) =>
           new Promise<void>((resolve) => {
             const d = this.store.getDelivery(id);
-            if (!d || FINAL_STATUSES.includes(d.status)) return resolve();
+            if (!d || FINAL_STATUSES.includes(d.status) || this.unreached.has(d.channel)) return resolve();
             this.waiters.set(id, [...(this.waiters.get(id) ?? []), resolve]);
           }),
       ),
     ).then(() => undefined);
+  }
+
+  /** Nobody who waits for a delivery waits for the network to come back: they are answered with `queued` and why. */
+  private releaseWaiters(channel: string): void {
+    for (const id of [...this.waiters.keys()]) if (this.store.getDelivery(id)?.channel === channel) this.settle(id);
   }
 
   private settle(id: number): void {

@@ -69,6 +69,8 @@ const SHUTDOWN = new Error("ai-space is shutting down");
 export const MAX_EVENT_REDELIVERIES = 5;
 /** Failed runs in a row after which a one-shot (`at`) task is given up. */
 const MAX_ONE_SHOT_TRIES = 5;
+/** Cut off this often in a row, a slot's run is taken for what stops the process: a failure, no more the next start's first job. */
+const MAX_INTERRUPTIONS = 3;
 
 export type Runner = (task: Task, ctx: RunContext) => Promise<RunResult>;
 
@@ -181,7 +183,8 @@ export class Scheduler {
   /**
    * A run whose process went away: `finish` never ran, so without this the run leaves
    * no record at all and the task simply runs again. Recorded as a failure, but without
-   * the error backoff - the run did not fail, it was cut off.
+   * the error backoff - the run did not fail, it was cut off - unless it was cut off again
+   * and again (`cutOff`).
    */
   private recordInterrupted(task: Task, now: number): void {
     const startedAt = task.state.runningAt ?? now;
@@ -193,9 +196,12 @@ export class Scheduler {
     state.lastError = INTERRUPTED;
     state.lastDurationMs = Math.max(0, now - startedAt);
     const carried = state.runningEvents?.eventIds ?? [];
-    const run = this.store.addRun({ taskId: task.id, startedAt, endedAt: now, status: "error", error: INTERRUPTED, trigger: state.runningTrigger ?? "schedule", ...(carried.length ? { eventIds: carried } : {}) });
+    const trigger = state.runningTrigger ?? "schedule";
+    const again = this.cutOff(task, trigger, before.nextRunAt);
+    if (!again) state.nextRunAt = this.afterError(task, before.nextRunAt, startedAt, now);
+    const run = this.store.addRun({ taskId: task.id, startedAt, endedAt: now, status: "error", error: INTERRUPTED, trigger, ...(carried.length ? { eventIds: carried } : {}) });
     state.runningTrigger = undefined;
-    this.requeueRunningEvents(task, now);
+    this.requeueRunningEvents(task, now, again ? 0 : errorBackoff(state));
     this.log(`task ${task.app}/${task.name}: interrupted after ${state.lastDurationMs}ms`);
     if (this.onFinish) {
       try {
@@ -207,11 +213,40 @@ export class Scheduler {
   }
 
   /**
-   * Put the events a vanished run carried back in front of the queue, due now. Like a run the drain
-   * aborts, the cut-off delivery counts as an attempt (so an event can never loop forever) but adds
-   * no backoff. A task that is no longer enabled drops them, like any pending.
+   * Count a run cut off with the process, by a crash or at the drain's end. True: as after any restart,
+   * the slot it was serving stays and is due again at the next start. A run that is cut off every time
+   * may be what takes the process down, and would do so for ever: at the third time in a row in one
+   * slot (MAX_INTERRUPTIONS) it counts as a streak of failures, which backs off and is told of as one,
+   * and the answer is false. A run by hand or by an event serves no slot (its events count their own attempts).
    */
-  private requeueRunningEvents(task: Task, now: number): void {
+  private cutOff(task: Task, trigger: RunTrigger, slot: number | undefined): boolean {
+    const s = task.state;
+    if (trigger !== "schedule" || slot === undefined) return true;
+    const times = (s.interrupted?.slot === slot ? s.interrupted.times : 0) + 1;
+    s.interrupted = times < MAX_INTERRUPTIONS ? { slot, times } : undefined;
+    if (times < MAX_INTERRUPTIONS) return true;
+    s.consecutiveErrors = Math.max(s.consecutiveErrors + 1, MAX_INTERRUPTIONS);
+    this.log(`task ${task.app}/${task.name}: cut off ${times} times in a row; it counts as failed`);
+    return false;
+  }
+
+  /** The next run after one that failed (already in `consecutiveErrors`): the schedule's own next slot, no earlier than the backoff. */
+  private afterError(task: Task, slot: number | undefined, startedAt: number, endedAt: number): number | undefined {
+    if (!effectiveEnabled(task)) return undefined;
+    const schedule = effectiveSchedule(task);
+    const retryAt = endedAt + errorBackoff(task.state);
+    const natural = slotMissed(slot, schedule, startedAt, endedAt) ?? nextRunAt(schedule, endedAt);
+    if (natural !== undefined) return Math.max(natural, retryAt);
+    // A one-shot has no next slot to make up for a failure: what it was made for is still owed.
+    return schedule.kind === "at" && slot !== undefined && task.state.consecutiveErrors < MAX_ONE_SHOT_TRIES ? retryAt : undefined;
+  }
+
+  /**
+   * Put the events a vanished run carried back in front of the queue, due now (or after `backoff`, for a
+   * run that counts as failed). Like a run the drain aborts, the cut-off delivery counts as an attempt
+   * (so an event can never loop forever) but adds no backoff of its own. A task that is no longer enabled drops them, like any pending.
+   */
+  private requeueRunningEvents(task: Task, now: number, backoff = 0): void {
     const state = task.state;
     const carried = state.runningEvents;
     state.runningEvents = undefined;
@@ -222,7 +257,7 @@ export class Scheduler {
       return;
     }
     const later = state.pending?.eventIds.filter((id) => !carried.eventIds.includes(id)) ?? [];
-    state.pending = { eventIds: [...carried.eventIds, ...later], dueAt: now, deadlineAt: Math.max(state.pending?.deadlineAt ?? now, now), attempt };
+    state.pending = { eventIds: [...carried.eventIds, ...later], dueAt: now + backoff, deadlineAt: Math.max(state.pending?.deadlineAt ?? now, now + backoff), attempt };
     this.log(`task ${task.app}/${task.name}: ${carried.eventIds.length} event(s) of the interrupted run queued again`);
   }
 
@@ -423,21 +458,21 @@ export class Scheduler {
     s.lastStatus = result.status;
     s.lastError = result.error;
     s.lastDurationMs = Math.max(0, endedAt - startedAt);
-    // Like recordInterrupted: a run cut off by shutdown neither counts as a failure nor backs off.
-    const interrupted = result.error === INTERRUPTED;
-    if (!interrupted) s.consecutiveErrors = result.status === "error" ? s.consecutiveErrors + 1 : 0;
+    // Like recordInterrupted: a run cut off by shutdown neither counts as a failure nor backs off, up to a point.
+    const interrupted = result.error === INTERRUPTED && this.cutOff(task, trigger, before.nextRunAt);
+    if (result.error !== INTERRUPTED) {
+      s.interrupted = undefined;
+      s.consecutiveErrors = result.status === "error" ? s.consecutiveErrors + 1 : 0;
+    }
 
     const schedule = effectiveSchedule(task);
     const natural = effectiveEnabled(task) ? slotMissed(before.nextRunAt, schedule, startedAt, endedAt) ?? nextRunAt(schedule, endedAt) : undefined;
-    const backoff = interrupted ? 0 : ERROR_BACKOFF_MS[Math.min(s.consecutiveErrors - 1, ERROR_BACKOFF_MS.length - 1)] ?? 0;
+    const backoff = interrupted ? 0 : errorBackoff(s);
     if (interrupted) {
       // Like a crash: the slot this run was serving stays (launch does not advance it), so the task is due again at boot.
       s.nextRunAt = effectiveEnabled(task) ? (before.nextRunAt ?? natural) : undefined;
-    } else if (result.status === "error" && natural !== undefined) {
-      s.nextRunAt = Math.max(natural, endedAt + backoff);
-    } else if (result.status === "error" && schedule.kind === "at" && effectiveEnabled(task) && before.nextRunAt !== undefined && s.consecutiveErrors < MAX_ONE_SHOT_TRIES) {
-      // A one-shot has no next slot to make up for a failure: what it was made for is still owed.
-      s.nextRunAt = endedAt + backoff;
+    } else if (result.status === "error") {
+      s.nextRunAt = this.afterError(task, before.nextRunAt, startedAt, endedAt);
     } else {
       s.nextRunAt = natural;
     }
@@ -710,6 +745,9 @@ function sleep(ms: number): Promise<void> {
 function dueAt(task: Task): number {
   return Math.min(task.state.nextRunAt ?? Number.POSITIVE_INFINITY, task.state.pending?.dueAt ?? Number.POSITIVE_INFINITY);
 }
+
+/** How long a task waits after the failures it has in a row; 0 without one. */
+const errorBackoff = (s: TaskState): number => ERROR_BACKOFF_MS[Math.min(s.consecutiveErrors - 1, ERROR_BACKOFF_MS.length - 1)] ?? 0;
 
 /**
  * The slot that came due while a run it did not start was going (Run now, an event): still owed, so the

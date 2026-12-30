@@ -58,10 +58,10 @@ export type RunNews = { type: "run"; run: RunInfo } | { type: "jobs"; agent: str
 
 /**
  * What changes in a running run between its start and its end, for a service in this process that keeps a
- * conversation's state: the runtime reported its session (`session`), or it began or ceased to wait for an answer
- * of the person's (`asking`). Not in `RunNews`, whose shape the clients of the watch route read.
+ * conversation's state: the runtime reported its session (`session`), it began or ceased to wait for an answer
+ * of the person's (`asking`), or one of several requests was answered and the rest still wait (`answered`). Not in `RunNews`, whose shape the clients of the watch route read.
  */
-export type RunChange = "session" | "asking";
+export type RunChange = "session" | "asking" | "answered";
 
 export type RunListener = {
   /** Only the newest events follow (`tail`): the ones left out end at seq `to`. */
@@ -653,6 +653,7 @@ export class RunRegistry {
     if (run.bytes > this.opts.maxEventBytes) this.compact(run);
     for (const l of run.listeners) l.onEvent({ seq: ev.seq, line });
     if (waited !== run.asking.size > 0) this.changed("asking", run);
+    else if (waited && ev.kind === "approval_resolved") this.changed("answered", run);
   }
 
   /** A side question may do nothing that needs a yes, and there is no place that would show what it asks. */

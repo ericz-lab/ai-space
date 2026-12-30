@@ -57,10 +57,13 @@ function resultOf(p: Progress, extra: SendResult = {}): SendResult {
 export class TransportError extends Error {
   readonly retryAfterMs?: number;
   readonly final: boolean;
-  constructor(message: string, opts: { retryAfterMs?: number; final?: boolean } = {}) {
+  /** No connection was made, so nothing arrived: trying again cannot send it twice. */
+  readonly unreached: boolean;
+  constructor(message: string, opts: { retryAfterMs?: number; final?: boolean; unreached?: boolean } = {}) {
     super(message);
     this.retryAfterMs = opts.retryAfterMs;
     this.final = opts.final ?? false;
+    this.unreached = opts.unreached ?? false;
   }
 }
 
@@ -117,7 +120,7 @@ async function sendTelegram(out: Outgoing, fetch: Fetch): Promise<SendResult> {
           p.providerId ||= String(body.result?.message_id ?? "");
           return "sent";
         } catch (e) {
-          if (e instanceof TransportError && e.retryAfterMs !== undefined) throw e;
+          if (e instanceof TransportError && (e.retryAfterMs !== undefined || e.unreached)) throw e;
           p.degraded = `image dropped: ${(e as Error).message}`;
           return "dropped";
         }
@@ -269,7 +272,7 @@ async function sendWecom(out: Outgoing, fetch: Fetch): Promise<SendResult> {
         try {
           await call({ msgtype: "image", image: { base64, md5 } });
         } catch (e) {
-          if (e instanceof TransportError && e.retryAfterMs !== undefined) throw e;
+          if (e instanceof TransportError && (e.retryAfterMs !== undefined || e.unreached)) throw e;
           p.degraded = `image dropped: ${(e as Error).message}`;
           return "dropped";
         }
@@ -360,11 +363,17 @@ async function sendStdout(out: Outgoing, _fetch: Fetch, log: (m: string) => void
 
 // ---------------------------------------------------------------- helpers
 
+/**
+ * What `fetch` fails with when it made no connection: this machine is offline, or the provider's address
+ * does not resolve or answer. Not a timeout or a reset, after which the message may have arrived.
+ */
+const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ENETDOWN", "ConnectionRefused", "FailedToOpenSocket"]);
+
 async function post(fetch: Fetch, url: string, body: string | FormData, timeoutMs: number, headers: Record<string, string> = {}): Promise<Response> {
   try {
     return await fetch(url, { method: "POST", body, headers: { "user-agent": "ai-space-notify/1", ...headers }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
-    throw new TransportError(`network: ${(e as Error).message ?? String(e)}`);
+    throw new TransportError(`network: ${(e as Error).message ?? String(e)}`, { unreached: UNREACHED.has(String((e as { code?: unknown }).code)) });
   }
 }
 

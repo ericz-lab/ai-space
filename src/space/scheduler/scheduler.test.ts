@@ -779,6 +779,75 @@ describe("shutdown", () => {
     expect(after.state.consecutiveErrors).toBe(0);
   });
 
+  test("a run cut off by restart after restart counts as failed at the third time: it backs off and is told of", async () => {
+    for (const how of ["killed", "drained"] as const) {
+      const h = harness();
+      const four = { schedule: { kind: "cron", expr: "0 4 * * *", tz: "UTC" } } as const;
+      h.s.syncManifest(h.manifest([mt("a", four)]));
+      const slot = Date.parse("2026-09-04T04:00:00Z");
+      h.advance(4 * 3_600_000);
+      let runs = 0;
+      const errors: number[] = [];
+      let hang = true;
+      const process = async () => {
+        const s = new Scheduler({
+          store: h.store, now: h.at, log: () => {}, onFinish: ({ task }) => void errors.push(task.state.consecutiveErrors),
+          runner: (_t, ctx) => (runs++, hang ? new Promise((resolve) => ctx.signal.addEventListener("abort", () => resolve({ status: "error", error: "aborted" }))) : Promise.resolve({ status: "ok" })),
+        });
+        s.syncManifest(h.manifest([mt("a", four)]));
+        await s.start();
+        await Bun.sleep(0);
+        return s;
+      };
+      const state = () => h.store.findTask("demo", "a")!.state;
+      const restart = async () => {
+        const s = await process();
+        h.advance(1_000);
+        if (how === "drained") await s.drain(0);
+        else s.stop();
+      };
+      // Once or twice: at once again, as after any deploy.
+      await restart();
+      await restart();
+      await restart();
+      expect([runs, state().nextRunAt]).toEqual(how === "drained" ? [3, Date.parse("2026-09-05T04:00:00Z")] : [3, slot]);
+      // The third time it is a failure like others: the next start leaves it until its next slot, the streak is 3 and is told of.
+      const last = await process();
+      expect([runs, state().nextRunAt, state().consecutiveErrors]).toEqual([3, Date.parse("2026-09-05T04:00:00Z"), 3]);
+      expect(errors).toEqual([0, 0, 3]);
+      last.stop();
+      // The next slot starts a new count, and a run that went well clears the streak.
+      h.advance(24 * 3_600_000);
+      await restart();
+      hang = false;
+      const well = await process();
+      await well.idle();
+      expect([runs, state().consecutiveErrors, state().interrupted]).toEqual([5, 0, undefined]);
+      well.stop();
+    }
+  });
+
+  test("a one-shot cut off again and again is tried after the backoff; a run by hand is not counted", async () => {
+    const h = harness();
+    h.s.syncManifest(h.manifest([mt("once", { schedule: { kind: "at", at: "2026-09-04T01:00:00Z" } }), mt("day", { schedule: { kind: "cron", expr: "0 4 * * *", tz: "UTC" } })]));
+    h.advance(3_600_000);
+    const day = () => h.store.findTask("demo", "day")!;
+    const start = async () => {
+      const s = new Scheduler({ store: h.store, now: h.at, log: () => {}, runner: () => new Promise(() => {}) });
+      await s.start();
+      return s;
+    };
+    for (let i = 0; i < 3; i++) {
+      const s = await start();
+      s.runNow(day().id);
+      s.stop();
+    }
+    (await start()).stop();
+    const once = h.store.findTask("demo", "once")!.state;
+    expect([once.consecutiveErrors, once.nextRunAt, once.runningAt]).toEqual([3, h.at() + 5 * 60_000, undefined]);
+    expect([day().state.consecutiveErrors, day().state.nextRunAt]).toEqual([0, Date.parse("2026-09-04T04:00:00Z")]);
+  });
+
   test("events a killed run carried are delivered again by the next process, ahead of newer ones", async () => {
     // The first process starts the run and dies without finishing it.
     const h = harness({ runner: () => new Promise(() => {}) });

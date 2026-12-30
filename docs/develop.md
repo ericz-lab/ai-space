@@ -1068,10 +1068,11 @@ starts with `(n)` while the page is open.
 
 ### Notifications
 
-Sent with `notify` as app `space`, at most once per session and kind (keys `develop:<id>:needs`
+Sent with `notify` as app `space`, one inbox thread per session and kind (keys `develop:<id>:needs`
 and `develop:<id>:end`):
 
-- when a session starts to need the person: level `warn`, the tool and its command;
+- when a session starts to need the person: level `warn`, the tool and its command; with several requests open the first is named, and
+  once that one is answered and another still waits, that one 20 seconds later;
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
