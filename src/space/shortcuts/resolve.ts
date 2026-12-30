@@ -82,6 +82,8 @@ export function extractWhen(text: string, inputs: ActionInput[], tz: string, now
   }
   if (date) {
     const today = dateIn(now, tz);
+    // 今晚8点 is 今天晚上8点; without an hour the word stays in the text
+    if (time) rest = rest.replace(/([今明后])晚上?(?=\s*(?:1?\d|2[0-3])(?::\d{2}|点|\s*pm\b))/i, "$1天晚上");
     for (const [re, value] of DAY_WORDS) {
       if (re.test(rest)) {
         args[date.name] = value(today);
@@ -98,17 +100,21 @@ export function extractWhen(text: string, inputs: ActionInput[], tz: string, now
   if (time && date) {
     // 15:00, 9:30, 15点, 下午3点, 3pm; am and pm are whole words, so "5 amazing things" is no time, and the
     // hour is a whole number, so "100点" is none (by the character before it: no lookbehind, old Safari has none)
-    const m = /(上午|下午|晚上|\D)\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)(?:\s*(am|pm)\b)?|\D(\d{1,2})\s*(am|pm)\b/i.exec(rest);
+    const m = /(上午|下午|晚上|凌晨|\D)\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)(?:\s*(am|pm)\b)?|\D(\d{1,2})\s*(am|pm)\b/i.exec(rest);
     if (m) {
       let h = Number(m[2] ?? m[6]);
       const min = m[3] ? Number(m[3]) : m[4] ? Number(m[4]) : /点半/.test(m[0]) ? 30 : 0;
       const pm = /下午|晚上/.test(m[1] ?? "") || /pm/i.test(m[5] ?? m[7] ?? "");
-      if (pm && h < 12) h += 12;
-      if (/am/i.test(m[5] ?? m[7] ?? "") && h === 12) h = 0;
+      // twelve at night is the midnight that ends the day named: 00:00 of the day after
+      const midnight = m[1] === "晚上" && (h === 0 || h === 12);
+      if (midnight) h = 0;
+      else if (pm && h < 12) h += 12;
+      if ((m[1] === "凌晨" || /am/i.test(m[5] ?? m[7] ?? "")) && h === 12) h = 0;
       if (h <= 23 && min <= 59) {
         args[time.name] = `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
-        rest = rest.replace(m[0], /^[上下晚]/.test(m[0]) ? " " : `${m[0][0]} `);
+        rest = rest.replace(m[0], /^[上下晚凌]/.test(m[0]) ? " " : `${m[0][0]} `);
         if (!args[date.name]) args[date.name] = "today";
+        if (midnight) args[date.name] = args[date.name] === "today" ? "tomorrow" : addDays(resolveDate(args[date.name]!, tz, now), 1);
       }
     }
   }
@@ -222,7 +228,10 @@ export function captureInput(a: Action, name: string, text: string, tz: string, 
   if (input.type === "time") {
     if (isTime(text)) return text;
     const extracted = extractWhen(text, [{ name: "__date", type: "date", label: "Date" }, input], tz, now);
-    return !extracted.text ? extracted.args[name] : undefined;
+    if (extracted.text) return undefined;
+    // "晚上12点" is 00:00 of the day after, which a time on its own cannot tell an action that also takes a date.
+    if (/晚上?\s*(?:0|00|12)(?::|点)/.test(text) && a.inputs.some((i) => i.type === "date")) return undefined;
+    return extracted.args[name];
   }
   const extracted = extractWhen(text, [input], tz, now);
   const value = !extracted.text ? extracted.args[name] ?? text : text;
