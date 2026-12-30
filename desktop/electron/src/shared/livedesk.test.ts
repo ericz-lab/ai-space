@@ -296,9 +296,10 @@ describe("the overlay's view", () => {
       expect(en[key(a)]).toBeTruthy();
       expect(zh[key(a)]).toBeTruthy();
     }
-    const reasons = { stop: "", idle: zh.liveDeskReasonIdle };
+    const reasons = { stop: "", idle: zh.liveDeskReasonIdle, "screen locked": zh.liveDeskReasonLocked };
     expect(closedText("stop", reasons)).toBe("");
     expect(closedText("idle", reasons)).toBe("一段时间没有动静");
+    expect(closedText("screen closed: screen locked", reasons)).toBe("屏幕已锁定");
     expect(closedText("helper exited (1)", reasons)).toBe("helper exited (1)");
   });
 });

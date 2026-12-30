@@ -216,11 +216,13 @@ export function actionText(label: string, verbs: Partial<Record<ActionVerb, stri
 }
 
 /** The Server's reasons for an end (src/space/livedesk/session.ts, host.ts) that the page says in its own words; "" says none. */
-export const CLOSED_REASONS = ["stop", "client left", "closed", "idle", "max", "screen locked"] as const;
+export const CLOSED_REASONS = ["stop", "client left", "closed", "idle", "max", "screen locked", "server stopping"] as const;
 
 /** The end's reason as the pill says it: a known one in the client's words ("" for none), another as the Server gave it. */
 export function closedText(reason: string, reasons: Partial<Record<(typeof CLOSED_REASONS)[number], string>>): string {
-  const known = (CLOSED_REASONS as readonly string[]).includes(reason) ? reasons[reason as (typeof CLOSED_REASONS)[number]] : undefined;
+  // The host's own reason comes behind this prefix (session.ts).
+  const why = reason.replace(/^screen closed: /, "");
+  const known = (CLOSED_REASONS as readonly string[]).includes(why) ? reasons[why as (typeof CLOSED_REASONS)[number]] : undefined;
   return known ?? reason;
 }
 
