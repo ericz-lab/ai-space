@@ -245,6 +245,8 @@ Optional (`space setup ingress`). Without steps 5 and 6 the panel stays on loopb
 
 ai-space binds loopback on purpose. The tunnel publishes chosen ports on hostnames of your domain, TLS included, with nothing listening on the public IP.
 
+A reverse proxy of your own instead of a tunnel must pass on the original `Host` or `X-Forwarded-Host`: [auth.md](auth.md#behind-a-reverse-proxy).
+
 Prerequisites: the domain is on Cloudflare (nameservers switched, zone active) and you have a Zero Trust account (free tier is enough). Which Cloudflare objects a space uses and which tool manages each is in [cloudflare.md](cloudflare.md).
 
 **Create the tunnel (dashboard-managed, recommended)**

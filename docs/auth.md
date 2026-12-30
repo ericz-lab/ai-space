@@ -72,6 +72,25 @@ In both modes, the Space API answers only names it knows (`src/space/auth/hosts.
 
 Known names are: any IP address, `localhost` and `*.localhost`, `SPACE_PANEL_HOST`, `SPACE_DOMAIN` with its subdomains, and each entry of `SPACE_ALLOWED_HOSTS` (comma or space separated; `*.example.com` covers subdomains). A name under `SPACE_DIRECT_DOMAIN` or `SPACE_MESH_DOMAIN` never is, even when one of those covers it: the direct and mesh sites have no access layer in front ([router.md](router.md#the-direct-origin), [router.md](router.md#the-mesh-origin)). Routes whose policy is `public` or `self` (`/healthz`, sign-in, `/api/peer/*`, package connections) are not checked: they need no secret, or check their own. The delegation and worktree routes are `self` routes that take a request without a token as the owner; they refuse such a request for an unknown name with the same 421. A refused name is logged once, so a space reached through a tunnel hostname that is not set as `SPACE_PANEL_HOST` shows what to add. Over the private network ([mesh.md](mesh.md#a-second-listener)) a connection's channel arrives for a mesh address or name; it is a `self` route, which the check does not apply to, so no mesh name needs listing, and the second listener serves nothing else. A userspace mesh client hands its inbound connections to loopback, where under `external` with no `SPACE_API_TOKEN` a caller without a token is the operator: run such a client only with `builtin`.
 
+## Behind a reverse proxy
+
+A proxy of your own (nginx, Caddy, Traefik) in front of ai-space must pass on the name the browser asked for: either the original `Host` header, or that name in `X-Forwarded-Host`. Every write of the panel, the sign-in first, is compared with it (`sameOrigin`, `src/space/auth/caller.ts`), so a proxy that puts its upstream's address into `Host` and sends nothing else has them all refused with 403; the sign-in card says so. Caddy and Cloudflare Tunnel keep `Host` by themselves. In nginx:
+
+```nginx
+location / {
+  proxy_pass http://127.0.0.1:8700;
+  proxy_http_version 1.1;
+  proxy_set_header Host $http_host;              # with the port, as the browser sends it
+  proxy_set_header X-Forwarded-Proto $scheme;    # https: the session cookie is marked Secure
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header Upgrade $http_upgrade;        # the terminal's socket
+  proxy_set_header Connection "upgrade";
+  proxy_buffering off;                           # answers and lists are streamed
+}
+```
+
+With `Host` kept, the name must also be one this space knows ([Host names](#host-names)): set it as `SPACE_PANEL_HOST` or in `SPACE_ALLOWED_HOSTS`. The panel is served at the root of a name; a path prefix (`example.com/space/`) does not work.
+
 ## The panel
 
 `src/web/Auth.tsx`. When `GET /api/auth/session` says `builtin` and not signed in, the panel shows only the sign-in card. When a session ends while the page is open, the next API call's 401 opens the card over the page: what was open stays open, and the page carries on after signing in ([below](#a-sign-in-that-expired)). Settings has an Account section under `builtin`: change password, the live sessions with their last activity, sign out one, sign out.
