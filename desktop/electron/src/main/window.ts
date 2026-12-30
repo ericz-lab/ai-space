@@ -9,6 +9,7 @@
 import { BrowserWindow, nativeTheme } from "electron";
 import { join } from "node:path";
 import { BRAND } from "../brand.ts";
+import { WINDOW_MIN, WINDOW_SIZE, type WindowPlace } from "../shared/window-state.ts";
 import { isShellUrl, SCHEME, SHELL_URL } from "../shared/scheme.ts";
 import { linuxWindowIcon } from "./linux/window-icon.ts";
 import { outOfSight } from "./out-of-sight.ts";
@@ -19,8 +20,7 @@ export const background = () => (nativeTheme.shouldUseDarkColors ? BG.dark : BG.
 
 export type WindowOptions = {
   distDir: string;
-  width?: number;
-  height?: number;
+  place?: WindowPlace;
   devTools: boolean;
   quiet: boolean;
   /** A test run's window: made beside the displays (src/main/out-of-sight.ts). */
@@ -34,13 +34,13 @@ export type WindowOptions = {
 export function createMainWindow(o: WindowOptions): BrowserWindow {
   const mac = process.platform === "darwin";
   const icon = linuxWindowIcon(process.platform, process.execPath);
-  const size = { width: o.width ?? 1280, height: o.height ?? 820 };
+  const place = o.place ?? WINDOW_SIZE;
   const win = new BrowserWindow({
     ...(icon ? { icon } : {}),
-    ...size,
-    ...(o.apart ? { ...outOfSight(size), enableLargerThanScreen: true } : {}),
-    minWidth: 820,
-    minHeight: 540,
+    ...place,
+    ...(o.apart ? { ...outOfSight(place), enableLargerThanScreen: true } : {}),
+    minWidth: WINDOW_MIN.width,
+    minHeight: WINDOW_MIN.height,
     title: BRAND.name,
     show: false,
     paintWhenInitiallyHidden: true,

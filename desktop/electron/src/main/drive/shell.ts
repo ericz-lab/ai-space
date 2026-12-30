@@ -375,6 +375,11 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   page()!.setZoomFactor(1);
   page()!.emit("zoom-changed", {}, "out");
   await until(() => Math.abs(view()!.getZoomFactor() - 1) < 0.01);
+  const zoomed = async (id: string, factor: number) => {
+    d.runCommand(id);
+    return (await until(() => Math.abs(page()!.getZoomFactor() - factor) < 0.01 && Math.abs(view()!.getZoomFactor() - factor) < 0.01)) && (await until(fits, 2000));
+  };
+  check("the View menu's zoom, the page and the view over it", (await zoomed("zoom-in", 1.2 ** 0.5)) && (await zoomed("zoom-in", 1.2)) && (await zoomed("zoom-out", 1.2 ** 0.5)) && (await zoomed("actual-size", 1)), `${page()!.getZoomFactor()} ${view()!.getZoomFactor()} ${JSON.stringify(bounds())}`);
 
   // The keyboard goes in at one end of the view and out at the other.
   const tab = async (wc: WebContents, back = false) => {

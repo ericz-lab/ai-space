@@ -89,6 +89,17 @@ describe("a lost connection", () => {
     expect(s.row(id)).toMatchObject({ reason: "exit", exitCode: 3, drops: 1, resumes: 1, resumedAt: 1_005_000 });
   });
 
+  test.skipIf(WINDOWS)("a page with an empty screen is not asked again what the one before it answered, and copies nothing again", async () => {
+    const s = space();
+    const { c, id, key } = await open(s);
+    c.send("printf '\\033[6n\\033]52;c;aGk=\\007'; echo asked-$((6*7))\n");
+    await c.waitFor(/\x1b\[6n\x1b\]52;c;aGk=\x07asked-42/);
+    c.cut();
+    await kept(s, id);
+    const d = await again(s, id, key);
+    expect(await d.waitFor(/\0{16}asked-42/)).not.toContain("\x1b[6n");
+  });
+
   test("a page with an empty screen, or one too far back, gets the recent output from a clean start, and the program is told to draw", async () => {
     const s = space();
     const { c, id, key } = await open(s);

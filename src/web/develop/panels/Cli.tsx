@@ -3,6 +3,7 @@ import { getJson } from "../../api.ts";
 import type { SessionView } from "../develop-api.ts";
 import { useLang } from "../../i18n.ts";
 import TerminalKeyRow from "../../TerminalKeyRow.tsx";
+import TerminalNotice from "../../TerminalNotice.tsx";
 import type { TerminalKey } from "../../terminal-keys.ts";
 import { cliBlocked } from "./cli-rules.ts";
 import { type Live, closedNote, xtermLives } from "./xterm-live.ts";
@@ -156,7 +157,9 @@ export function CliPane({ session, start, onEnded }: { session: SessionView; sta
       {body}
       {l?.state === "lost" && <p className="develop-quiet dcli-pad-x" role="status">{t("develop.cli.lost")}</p>}
       {l?.state === "closed" && <p className="develop-quiet dcli-pad-x">{closedNote(l.note, t) || t("develop.cli.catchingUp")}</p>}
-      <div className="dcli-term-box" ref={box} hidden={!ready} />
+      <div className="dcli-term-box" ref={box} hidden={!ready}>
+        <TerminalNotice say={l?.say} onDone={() => l && cli.say(l, undefined)} t={t} />
+      </div>
       {ready && <TerminalKeyRow mods={m} onKey={pressKey} t={t} />}
     </section>
   );

@@ -2,6 +2,7 @@ package dev.aispace.android.web
 
 import android.net.Uri
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
 import dev.aispace.android.core.SpaceApi
@@ -48,6 +49,14 @@ internal object WebDownloads {
         return File(dir, clean)
     }
 
+    /** The name the header or the page gives, with the type's ending when it has none; else the system's guess from the address. */
+    private fun nameOf(url: String, disposition: String?, mimeType: String?, given: String? = null): String {
+        val name = DownloadName.of(disposition) ?: DownloadName.clean(given) ?: return URLUtil.guessFileName(url, disposition, mimeType)
+        if ('.' in name) return name
+        val ending = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType?.substringBefore(';')?.trim()) ?: return name
+        return "$name.$ending"
+    }
+
     suspend fun saveHttp(url: String, disposition: String?, mimeType: String?, userAgent: String, profile: SpaceProfile, isRemote: Boolean = false): File =
         withContext(Dispatchers.IO) {
             // Each hop of a redirect carries the cookies the profile has for it, as the web view's own would.
@@ -64,7 +73,7 @@ internal object WebDownloads {
             withCookies.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code} ${SpaceApi.reason(response.code)}")
                 val body = response.body ?: throw IOException("empty answer")
-                val name = URLUtil.guessFileName(
+                val name = nameOf(
                     response.request.url.toString(),
                     disposition?.takeIf { it.isNotEmpty() } ?: response.header("Content-Disposition"),
                     mimeType?.takeIf { it.isNotEmpty() } ?: body.contentType()?.toString(),
@@ -75,9 +84,9 @@ internal object WebDownloads {
             }
         }
 
-    suspend fun saveData(url: String, disposition: String?, mimeType: String?): File = withContext(Dispatchers.IO) {
+    suspend fun saveData(url: String, disposition: String?, mimeType: String?, given: String? = null): File = withContext(Dispatchers.IO) {
         val (type, bytes) = decodeDataUrl(url) ?: throw IOException("unreadable data address")
-        val file = target(URLUtil.guessFileName("data:", disposition, mimeType ?: type))
+        val file = target(nameOf("data:", disposition, mimeType ?: type, given))
         file.writeBytes(bytes)
         file
     }
@@ -103,9 +112,10 @@ internal object WebDownloads {
         val id = UUID.randomUUID().toString().replace("-", "")
         val quoted = JSONObject.quote(url)
         val start = "(function(){var k='__aispaceBlob';window[k]=window[k]||{};var put=function(v){window[k]['$id']=v};" +
+            "var n=window.__aispaceNamed;n=n&&n.url===$quoted?n.name:'';" +
             "fetch($quoted).then(function(r){return r.blob()}).then(function(b){" +
             "if(b.size>$BLOB_LIMIT){put({error:'too large'});return}" +
-            "var f=new FileReader();f.onload=function(){put({type:b.type,data:f.result})};" +
+            "var f=new FileReader();f.onload=function(){put({type:b.type,data:f.result,name:n})};" +
             "f.onerror=function(){put({error:String(f.error)})};f.readAsDataURL(b)})" +
             ".catch(function(e){put({error:String(e)})})})()"
         val take = "(function(){var k=window.__aispaceBlob;var v=k&&k['$id'];if(!v)return null;delete k['$id'];return JSON.stringify(v)})()"
@@ -120,7 +130,7 @@ internal object WebDownloads {
                 if (o.has("error")) throw IOException(o.optString("error"))
                 val data = o.optString("data")
                 val type = o.optString("type").takeIf { it.isNotEmpty() }
-                return saveData(data, disposition, mimeType?.takeIf { it.isNotEmpty() } ?: type)
+                return saveData(data, disposition, mimeType?.takeIf { it.isNotEmpty() } ?: type, o.optString("name"))
             }
         }
         throw IOException("the page did not hand over the file")
