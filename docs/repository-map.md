@@ -1235,6 +1235,7 @@ The web UI, bundled by Bun as the Server starts:
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
 - `copy-text.ts` (`copyText`, which also copies over plain http, where `navigator.clipboard` is missing; W-Pages' and the chat widget's bundles share it), `clipboard.ts` (`useCopied`, a copy button's timed "copied" state)
 - `send-once.ts` (a person's message sent with one id and asked about until the Space answers; docs/panel.md#a-message-is-taken-once)
+- `latest.ts` (`Latest`: which of several slow answers in one place still counts, for the chat's past sessions)
 - `request-id.ts` (`requestId`, the UUID that names one submission, also where `crypto.randomUUID` is missing: plain http; the chat widget's bundle shares it)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
 - `unsaved-layout.ts` (what of the layout is still to be saved after another save went through)
