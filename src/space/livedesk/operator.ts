@@ -5,6 +5,7 @@ import type { GatewayLink } from "../gateway/types.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { Outcome } from "./queue.ts";
 import { redact } from "./trace.ts";
+import { parseCommands } from "./tools/computer.ts";
 import { IRREVERSIBLE_RE, publishVerb } from "./tools/guard.ts";
 import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutcome, type OperatorReply, type OperatorReport, type TokenCounts, type Tool, type ToolCall, type ToolDecl } from "./types.ts";
 
@@ -82,8 +83,11 @@ export function gateLook(call: ToolCall, task: string, typedBefore = false): Gat
   for (const raw of call.args.commands.split("\n")) {
     const line = raw.trim();
     const click = /^(click|double|right)\s+\S+\s+\S+(?:\s+(.*))?$/i.exec(line);
-    if (click) {
-      const name = nameOf(click[2]);
+    // Read as the tool reads it (`click 470 175"Post"` has a name); a line the tool refuses is read loosely.
+    const parsed = parseCommands(line);
+    const read = parsed.ok ? parsed.lines[0] : undefined;
+    if (click || read?.op === "click" || read?.op === "double" || read?.op === "right") {
+      const name = read && "name" in read ? read.name : nameOf(click?.[2]);
       const verb = name ? publishVerb(name) : undefined;
       if (flagged) return { ...out, needs: flagged };
       if (verb) return { ...out, needs: `a click on ${JSON.stringify(name)}`, byRole: true };

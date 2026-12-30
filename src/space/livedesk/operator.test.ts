@@ -283,6 +283,7 @@ describe("OperatorRun", () => {
 
     test("gateLook: a named click, Enter or a typed newline in such a task, the flag, ui_act press", () => {
       expect(gateLook(c('click 500 500 "Post"'), "open X")).toMatchObject({ needs: 'a click on "Post"' });
+      expect(gateLook(c('click 500 500"Post"'), "open X")).toMatchObject({ needs: 'a click on "Post"' });
       expect(gateLook(c('click 500 500 "Home"'), "post hello on X")).toEqual({ content: false, typed: [] });
       expect(gateLook(c("click 500 500"), "post hello on X")).toEqual({ content: false, typed: [] });
       expect(gateLook(c("click 500 500"), "post hello on X", true)).toMatchObject({ unnamed: expect.stringContaining("no name") });
