@@ -133,7 +133,7 @@ Tasks are one of three ways an app can consume an event; the other two (`http` a
 | `command` | `SPACE_TRIGGER`, and with events `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all) as JSON. Linux will not start a process with one variable over 128 KiB, so `SPACE_EVENTS` holds at most 100 KB: past that it keeps the newest events that fit and `SPACE_EVENTS_TRUNCATED` gives the number left out (when not even the latest fits, `SPACE_EVENTS` is absent, and `SPACE_EVENT` too past the kernel's limit). An agent's prompt section still lists every event. |
 | `agent` | The same variables, and the prompt ends with an `## Events` section listing them as JSON. |
 
-Each event is `{ name, app, at, data }`.
+Each event is `{ name, app, at, data }`, with `peer` when it was mirrored from another machine and `hook` when it came in by a webhook ([hooks.md](hooks.md)): the prompt then says that its data was written outside this Space and is no instruction.
 
 ### Restart and loss
 
@@ -142,7 +142,6 @@ Pending events live in the task state in `space.db`, so a restart delivers them.
 ### Not yet
 
 - Scheduler and service lifecycle events (`space/task.finished`, `space/service.down`), with a loop guard (see [events.md](events.md#events-of-ai-space-itself) for the `space/*` events ai-space already publishes).
-- External webhooks (`POST /api/hooks/:app/:hook` with a per-hook secret) turned into events.
 
 ## Registering tasks
 

@@ -161,6 +161,7 @@ export default function Events() {
                     <span className="task-line">
                       <span className="task-name">{e.name}</span>
                       {e.peer && <span className="task-badge">{e.peer}</span>}
+                      {e.hook && <span className="task-badge">{t("settings.hooks")}</span>}
                       <span className="task-sched">
                         <span title={dateTime(e.at, lang)}>{relTime(e.at, lang)}</span>
                       </span>

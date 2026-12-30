@@ -457,7 +457,7 @@ export type InboxThreadView = {
   replies: InboxReplyView[];
 };
 export type InboxReplyView = { id: number; kind: "text" | "action" | "answer"; text: string; ok: boolean; result: string; how?: "order" | "steer" | "turn" | "event" | "answer"; order?: number; url?: string; at: string };
-export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
+export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string; hook?: string };
 export type CapabilityApp = {
   app: string;
   peer?: string;

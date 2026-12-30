@@ -55,6 +55,7 @@ const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "runs", column: "trigger", ddl: "TEXT" },
   { table: "runs", column: "events", ddl: "TEXT" },
   { table: "events", column: "peer", ddl: "TEXT" },
+  { table: "events", column: "hook", ddl: "TEXT" },
 ];
 
 type TaskRow = {
@@ -88,7 +89,7 @@ type RunRow = {
   events: string | null;
 };
 
-type EventRow = { id: number; name: string; app: string; data: string; at: number; peer: string | null };
+type EventRow = { id: number; name: string; app: string; data: string; at: number; peer: string | null; hook: string | null };
 
 const MAX_RUNS_PER_TASK = 500;
 /** Events older than this are dropped on insert (`SPACE_EVENTS_RETENTION_DAYS`, days). */
@@ -227,9 +228,9 @@ export class Store {
   addEvent(input: EventInput, at: number): SpaceEvent {
     const name = `${input.app}/${input.name}`;
     const data = input.data ?? {};
-    const r = this.db.query("INSERT INTO events (name, app, data, at, peer) VALUES (?, ?, ?, ?, ?)").run(name, input.app, JSON.stringify(data), at, input.peer ?? null);
+    const r = this.db.query("INSERT INTO events (name, app, data, at, peer, hook) VALUES (?, ?, ?, ?, ?, ?)").run(name, input.app, JSON.stringify(data), at, input.peer ?? null, input.hook ?? null);
     this.db.query("DELETE FROM events WHERE at < ? OR id <= (SELECT MAX(id) FROM events) - ?").run(at - this.eventRetentionMs, MAX_EVENTS);
-    return { id: Number(r.lastInsertRowid), name, app: input.app, data, at, ...(input.peer ? { peer: input.peer } : {}) };
+    return { id: Number(r.lastInsertRowid), name, app: input.app, data, at, ...(input.peer ? { peer: input.peer } : {}), ...(input.hook ? { hook: input.hook } : {}) };
   }
 
   /** Events after an id, oldest first; `localOnly` leaves out the ones mirrored from peers (what a peer exports). */
@@ -278,7 +279,7 @@ export class Store {
 }
 
 function rowToEvent(r: EventRow): SpaceEvent {
-  return { id: r.id, name: r.name, app: r.app, data: JSON.parse(r.data), at: r.at, ...(r.peer ? { peer: r.peer } : {}) };
+  return { id: r.id, name: r.name, app: r.app, data: JSON.parse(r.data), at: r.at, ...(r.peer ? { peer: r.peer } : {}), ...(r.hook ? { hook: r.hook } : {}) };
 }
 
 function rowToTask(r: TaskRow): Task {
