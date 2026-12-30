@@ -4,6 +4,7 @@ import { Glyph } from "../../Glyph.tsx";
 import type { PanelProps } from "../DevelopPanels.tsx";
 import { type Key, useLang } from "../../i18n.ts";
 import { type SessionPr, loadPr, prMessage, refreshPr } from "./api.ts";
+import HandIn from "./HandIn.tsx";
 import { checkKey, picksOf, stillTicked, wantsLookup } from "./pr-rules.ts";
 
 /**
@@ -13,7 +14,8 @@ import { checkKey, picksOf, stillTicked, wantsLookup } from "./pr-rules.ts";
  * checks (all, or the ones ticked, with their logs' ends) or the unresolved review comments into THIS
  * session as one message. A worktree session reads the worktrees' tracker; a checkout session's branch
  * is looked up the same way. The list is read when the tab opens (unless read in the last minute) and
- * on refresh, never by a timer. There is no merge button.
+ * on refresh, never by a timer. A branch without an open one gets the form that creates it (HandIn.tsx).
+ * There is no merge button.
  */
 
 type Pr = NonNullable<SessionPr["pr"]>;
@@ -23,7 +25,7 @@ const STATE_KEY: Record<NonNullable<Pr["state"]>, Key> = { open: "orders.pr.open
 const CHECK_KEY: Record<Check["state"], Key> = { failing: "develop.p.check.failing", pending: "develop.p.check.pending", passing: "develop.p.check.passing", skipped: "develop.p.check.skipped" };
 const CHECK_MARK: Record<Check["state"], string> = { failing: "✕", pending: "•", passing: "✓", skipped: "–" };
 
-export default function PullRequestPanel({ session, onSend, reloadFacts }: PanelProps) {
+export default function PullRequestPanel({ session, facts, onSend, reloadFacts }: PanelProps) {
   const { lang, t } = useLang();
   const [view, setView] = useState<SessionPr | null>(null);
   const [busy, setBusy] = useState("");
@@ -155,6 +157,8 @@ export default function PullRequestPanel({ session, onSend, reloadFacts }: Panel
         </div>
       )}
       {note && <p className={`chg-note${note.ok ? "" : " err"}`} role={note.ok ? "status" : "alert"}>{note.text}</p>}
+      {/* Once the lookup says there is none (or could not look: creating says why), or only a closed or merged one. */}
+      {view.branch && pr && !live && !busy && <HandIn session={session} facts={facts} reloadFacts={reloadFacts} only="pr" onMoved={() => void loadPr(session.id).then(setView, fail)} />}
     </div>
   );
 }

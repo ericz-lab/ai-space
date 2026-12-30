@@ -4198,6 +4198,43 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px 6px; font-size: 12px; }
 .dp-pr .dp-head { padding: 0 0 10px; }
 .dp-ab { font-variant-numeric: tabular-nums; }
+/* Handing in: commit, push, create the pull request (develop/panels/HandIn.tsx) */
+.dp-hand { padding: 2px 14px 10px; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
+.dp-pr .dp-hand { padding: 10px 0 0; border: 0; margin: 0; }
+.dp-hand-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dp-hand-pr { color: var(--link); font-size: 12px; padding: 4px 6px; }
+.dp-hand-where { margin: 6px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.dp-hand-warn { color: var(--tone-warning); }
+p.dp-hand-warn { margin: 6px 0; }
+.dp-hand .chg-note, .dp-changes .dp-hand .chg-note { padding: 8px 0; border: 0; }
+.dp-hand-op { margin-top: 8px; padding: 6px 6px 6px 12px; border-radius: var(--radius-sm); background: var(--fill-hover); font-size: 12px; }
+.dp-hand-op.failed { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.dp-hand-op.failed b { color: var(--tone-negative); }
+.dp-hand-op-head { display: flex; align-items: flex-start; gap: 6px; }
+.dp-hand-op-head p { flex: 1; min-width: 0; margin: 0; padding: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.dp-hand-op a { color: var(--link); }
+.dp-hand-op > p { margin: 0 6px 6px 0; }
+.dp-hand-op > .btn2 { margin: 2px 0 6px; }
+.dp-hand-op summary { padding: 2px 0 6px; color: var(--muted); cursor: pointer; }
+.dp-hand-out { max-height: 240px; margin: 0 6px 6px 0; padding: 8px 10px; overflow: auto; border-radius: var(--radius-xs); background: var(--solid); color: var(--text); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dp-hand-form { margin-top: 10px; }
+.dp-hand-form .field { width: 100%; }
+.dp-hand-form textarea.field { padding-block: 8px; line-height: 1.45; }
+.dp-hand-files { min-width: 0; margin: 0; padding: 0; border: 1px solid var(--hairline); border-radius: var(--radius-xs); }
+.dp-hand-files ul { max-height: calc(32vh / var(--sh-zoom)); margin: 0; padding: 4px 0; overflow: hidden auto; list-style: none; }
+.dp-hand-files > p { padding: 0 10px; }
+.dp-hand-file { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.dp-hand-files .dp-hand-file:hover { background: var(--fill-hover); }
+.dp-hand-file.all { border-bottom: 1px solid var(--hairline); color: var(--muted); }
+/* The whole name, wrapped: nothing is committed that was not readable in the list. */
+.dp-hand-file .chg-fname { flex: 1; min-width: 0; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.dp-hand-file input { flex: none; width: 15px; height: 15px; margin: 0; }
+.dp-hand-form > .dp-hand-file { padding: 6px 0 0; }
+.dp-hand-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 8px 0 4px; font-size: 12px; font-weight: 600; }
+.dp-hand-into { display: flex; align-items: center; gap: 10px; }
+.dp-hand-into select.field { width: auto; min-width: 0; max-width: 60%; }
+.dp-hand-into span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { .dp-hand-file { min-height: 40px; } .dp-hand-bar .btn2 { min-height: 40px; } }
 .dp-scopes { display: flex; align-items: center; gap: 4px; padding: 4px 14px 8px; flex-wrap: wrap; }
 .dp-scope { height: 28px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .dp-scope:hover { color: var(--text); background: var(--fill-hover); }
