@@ -282,6 +282,7 @@ export function Assistant(props: {
     setHistoryError("");
     try {
       const r = await fetch(routeAt(conv.base, "/sessions"));
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const raw: unknown = await r.json();
       setHistory(parseSessions(raw));
     } catch (e) {
@@ -290,11 +291,13 @@ export function Assistant(props: {
     }
   };
   const openSession = async (s: Session) => {
+    setHistoryError("");
+    // The list stays until the conversation is there: it says why when it could not be loaded.
+    try { await conv.restore(s.sid); } catch (e) { setHistoryError(t("loadFailed", { msg: (e as Error).message })); return; }
     setHistory(null);
     setCurrentPage(null);
     setPendingAttach(null);
     setNoContext(false);
-    try { await conv.restore(s.sid); } catch (e) { setHistoryError(t("loadFailed", { msg: (e as Error).message })); }
   };
 
   // ---- keyboard, focus, scroll

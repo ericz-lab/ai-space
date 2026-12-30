@@ -19,8 +19,21 @@ function start(): void {
   w.__spaceAssistantMain = true;
 
   const listeners = new Set<(ev: BusEvent) => void>();
-  const bus: Bus = { on: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } };
-  const emit = (ev: BusEvent) => { for (const fn of [...listeners]) fn(ev); };
+  /** The last selection offered while the assistant was never drawn: the first listener gets it. */
+  let offered: BusEvent | undefined;
+  const bus: Bus = {
+    on: (fn) => {
+      listeners.add(fn);
+      const early = offered;
+      offered = undefined;
+      if (early) fn(early);
+      return () => listeners.delete(fn);
+    },
+  };
+  const emit = (ev: BusEvent) => {
+    if (!listeners.size && ev.type === "selection") offered = ev;
+    for (const fn of [...listeners]) fn(ev);
+  };
 
   let open = false;
   let mode: "drawer" | "inline" = "drawer";

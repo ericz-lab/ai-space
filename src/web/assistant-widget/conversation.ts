@@ -17,7 +17,8 @@ import { type Anchor, type ChatImage, carriedParts, chatBody, parseAnchor, parse
 
 export type StatusLine = { key: string; vars?: Record<string, string> } | null;
 export type UserMsg = { role: "user"; text: string; images?: ChatImage[]; carried: ReturnType<typeof carriedParts>; queued?: boolean };
-export type AiMsg = { role: "ai"; steps: ChatStep[]; cards: ShownCard[]; live: boolean; status: StatusLine; note?: string; failed?: boolean; retry?: Turn; historic?: boolean; pending?: string[] };
+/** `id`: of a reply made here, which a running turn writes to wherever it stands by then. */
+export type AiMsg = { role: "ai"; id?: number; steps: ChatStep[]; cards: ShownCard[]; live: boolean; status: StatusLine; note?: string; failed?: boolean; retry?: Turn; historic?: boolean; pending?: string[] };
 export type Msg = UserMsg | AiMsg;
 
 export type ConvState = {
@@ -64,6 +65,9 @@ export class Conversation {
   private stopAsked = false;
   /** Bumped on every reset: a turn of an earlier conversation no longer writes into this one. */
   private epoch = 0;
+  /** Bumped when another conversation is asked for: only the last one asked for is opened. */
+  private opening = 0;
+  private replies = 0;
 
   /** `base`: the routes' base (rules.ts `baseFor`); `model`: what a new turn names; `t`: a panel string in the page's language. */
   constructor(readonly base: string, private model: () => string, private t: (key: string) => string, private onSettled?: () => void) {}
@@ -76,8 +80,9 @@ export class Conversation {
     this.state = { ...this.state, ...patch };
     for (const fn of [...this.listeners]) fn();
   }
-  private updateAi(index: number, epoch: number, fn: (m: AiMsg) => AiMsg) {
-    if (epoch !== this.epoch) return;
+  private updateAi(id: number | undefined, epoch: number, fn: (m: AiMsg) => AiMsg) {
+    if (epoch !== this.epoch || id === undefined) return;
+    const index = this.state.msgs.findLastIndex((m) => m.role === "ai" && m.id === id);
     const cur = this.state.msgs[index];
     if (!cur || cur.role !== "ai") return;
     const msgs = this.state.msgs.slice();
@@ -100,8 +105,8 @@ export class Conversation {
       if (!failed) {
         // Shown in the running reply only, as the panel does: waiting until the agent reads it, then as the
         // reply's own steer step. A bubble of its own would repeat it, below the reply it went into.
-        const at = this.state.msgs.findLastIndex((m) => m.role === "ai" && m.live);
-        if (at >= 0) this.updateAi(at, this.epoch, (m) => ({ ...m, pending: [...(m.pending ?? []), turn.message || `🖼 ×${turn.images?.length ?? 0}`] }));
+        const live = this.state.msgs.findLast((m) => m.role === "ai" && m.live);
+        if (live?.role === "ai") this.updateAi(live.id, this.epoch, (m) => ({ ...m, pending: [...(m.pending ?? []), turn.message || `🖼 ×${turn.images?.length ?? 0}`] }));
         return;
       }
       if (epoch !== this.epoch) return;
@@ -150,15 +155,10 @@ export class Conversation {
     return next;
   }
 
-  private async runTurn(turn: Turn, epoch: number) {
-    const index = this.state.msgs.length;
-    this.set({ msgs: [...this.state.msgs, { role: "ai", steps: [], cards: [], live: true, status: { key: "chat.starting" } }] });
-    const steps = new ChatSteps();
+  /** What a run's events do to its reply, for a turn sent here and for one followed; `failed`: the run ended in an error. */
+  private reader(id: number, epoch: number, steps: ChatSteps) {
     const activity = new ReplyActivity();
-    const ctrl = (this.ctrl = new AbortController());
-    this.runId = null;
-    this.stopAsked = false;
-    const upd = (fn: (m: AiMsg) => AiMsg) => this.updateAi(index, epoch, fn);
+    const upd = (fn: (m: AiMsg) => AiMsg) => this.updateAi(id, epoch, fn);
     let failed = false;
     const handle = (ev: Record<string, unknown>) => {
       steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
@@ -187,17 +187,30 @@ export class Conversation {
         else { failed = true; upd((m) => ({ ...m, note: `⚠️ ${text(ev.error)}` })); }
       }
     };
+    return { handle, failed: () => failed };
+  }
+
+  private async runTurn(turn: Turn, epoch: number) {
+    const id = ++this.replies;
+    this.set({ msgs: [...this.state.msgs, { role: "ai", id, steps: [], cards: [], live: true, status: { key: "chat.starting" } }] });
+    const steps = new ChatSteps();
+    const ctrl = (this.ctrl = new AbortController());
+    this.runId = null;
+    this.stopAsked = false;
+    const upd = (fn: (m: AiMsg) => AiMsg) => this.updateAi(id, epoch, fn);
+    const { handle, failed } = this.reader(id, epoch, steps);
+    let broken = false;
     const reconnecting = () => upd((m) => ({ ...m, status: { key: "chat.reconnecting" } }));
     // Asked for again after its answer was lost, it is the same message still.
-    const id = turn.requestId ?? requestId();
+    const request = turn.requestId ?? requestId();
     let again = turn;
     try {
       await followRun(this.base, null, handle, {
         signal: ctrl.signal,
         start: (signal) =>
-          sendOnce(postOf(routeAt(this.base, "/chat"), chatBody(turn, this.state.sid, this.model()), id), { signal, onLost: reconnecting }),
-        onResponse: (id) => {
-          this.runId ||= id;
+          sendOnce(postOf(routeAt(this.base, "/chat"), chatBody(turn, this.state.sid, this.model()), request), { signal, onLost: reconnecting }),
+        onResponse: (run) => {
+          this.runId ||= run;
           if (this.stopAsked && this.runId) void stopRunAt(this.base, this.runId).catch(() => {});
         },
         onRetry: reconnecting,
@@ -207,15 +220,15 @@ export class Conversation {
       const err = e as Error;
       if (err.name === "AbortError") upd((m) => ({ ...m, note: "chat.detached" }));
       else {
-        failed = true;
+        broken = true;
         const unknown = err instanceof AnswerLost;
-        again = { ...turn, requestId: unknown ? id : undefined };
+        again = { ...turn, requestId: unknown ? request : undefined };
         upd((m) => ({ ...m, note: `⚠️ ${unknown ? this.t("chat.mayHave") : err.message || String(err)}` }));
       }
     }
     steps.finish();
     const snapshot = steps.snapshot();
-    upd((m) => ({ ...m, steps: snapshot, live: false, status: null, pending: [], ...(failed ? { failed: true, retry: again } : {}) }));
+    upd((m) => ({ ...m, steps: snapshot, live: false, status: null, pending: [], ...(broken || failed() ? { failed: true, retry: again } : {}) }));
     if (this.ctrl === ctrl) this.ctrl = null;
     this.runId = null;
   }
@@ -236,14 +249,15 @@ export class Conversation {
 
   /** Opens a past conversation: its transcript and the anchor it began with; a turn running on it is followed. */
   async restore(sid: string): Promise<void> {
-    this.detach();
-    const epoch = this.epoch;
+    // What is open now stays, its running turn too, until the other one has come.
+    const mine = ++this.opening;
     const r = await fetch(routeAt(this.base, `/sessions/${encodeURIComponent(sid)}`));
     const raw: unknown = await r.json().catch(() => null);
     // A new conversation, or another past one, was opened meanwhile.
-    if (epoch !== this.epoch) return;
+    if (mine !== this.opening) return;
     if (!r.ok) throw new Error((isFields(raw) && typeof raw.error === "string" && raw.error) || `HTTP ${r.status}`);
     const { msgs, anchor } = fromTranscript(raw);
+    this.detach();
     this.set({ sid, msgs, anchor, started: true, busy: false, stopping: false });
     void this.followRunning(sid);
   }
@@ -265,19 +279,17 @@ export class Conversation {
     const cut = at >= 0 ? this.state.msgs[at] : undefined;
     const mine: UserMsg = cut?.role === "user" ? { ...cut, text: message } : { role: "user", text: message, carried: [] };
     this.set({ msgs: message ? [...msgs, mine] : msgs, busy: true });
-    const index = this.state.msgs.length;
-    this.set({ msgs: [...this.state.msgs, { role: "ai", steps: [], cards: [], live: true, status: { key: "chat.reconnecting" } }] });
+    const id = ++this.replies;
+    this.set({ msgs: [...this.state.msgs, { role: "ai", id, steps: [], cards: [], live: true, status: { key: "chat.reconnecting" } }] });
     const steps = new ChatSteps();
+    const { handle, failed } = this.reader(id, epoch, steps);
     const ctrl = (this.ctrl = new AbortController());
     this.runId = run.id;
     try {
-      await followRun(this.base, run.id, (ev) => {
-        steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
-        this.updateAi(index, epoch, (m) => ({ ...m, steps: steps.snapshot(), status: null }));
-      }, { signal: ctrl.signal });
+      await followRun(this.base, run.id, handle, { signal: ctrl.signal });
     } catch { /* left or lost: what came is shown */ }
     steps.finish();
-    this.updateAi(index, epoch, (m) => ({ ...m, steps: steps.snapshot(), live: false, status: null }));
+    this.updateAi(id, epoch, (m) => ({ ...m, steps: steps.snapshot(), live: false, status: null, pending: [], ...(failed() ? { failed: true } : {}) }));
     if (epoch !== this.epoch) return;
     this.runId = null;
     const next = this.nextQueued();
@@ -288,6 +300,7 @@ export class Conversation {
   /** Lets go of the running turn's stream (the turn goes on on the Space). */
   detach() {
     this.epoch++;
+    this.opening++;
     this.ctrl?.abort();
     this.ctrl = null;
     this.runId = null;
