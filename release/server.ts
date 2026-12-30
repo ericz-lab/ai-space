@@ -55,8 +55,8 @@ export function hostTarget(): Target {
 export const runtimeBun = (platform: string = process.platform): string => join("runtime", platform === "win32" || platform === "windows" ? "bun.exe" : "bun");
 
 /**
- * Bun's release file for a target: `bun-<os>-<cpu>.zip`, with the CPU Bun builds. Bun publishes no
- * Windows arm64 build at the pinned version, so that target takes the x64 one (emulated there).
+ * Bun's release file for a target: `bun-<os>-<cpu>.zip`, with the CPU Bun builds. Windows
+ * arm64 takes the x64 one, emulated there (see the top of this file).
  */
 export function bunAsset(t: Target): { asset: string; arch: TargetArch } {
   const os = t.os === "macos" ? "darwin" : t.os;
