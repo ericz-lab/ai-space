@@ -11,7 +11,6 @@ import {
   dueQueues,
   editItem,
   encodeDraft,
-  joinTurns,
   mentionText,
   moveItem,
   nextOfQueue,
@@ -131,9 +130,14 @@ describe("the queue", () => {
     expect(dueQueues(list, queues, new Map([[1, "r0"]])).map((x) => x.id)).toEqual([1, 4]);
   });
 
-  test("the queue goes as one turn", () => {
-    const image = (name: string) => ({ name, mediaType: "image/png", data: "" }) as never;
-    expect(joinTurns([{ message: "a", images: [image("1")] }, { message: "", images: [image("2")] }, { message: "b", images: [image("3"), image("4"), image("5")] }])).toEqual({ message: "a\n\nb", images: ["1", "2", "3", "4"].map(image) });
+  test("the queue goes as one turn, as far as one message can carry its pictures; the rest waits whole", () => {
+    const image = (name: string, bytes = 3) => ({ name, mediaType: "image/png", data: "A".repeat((bytes / 3) * 4) });
+    const [a, b, c] = [{ message: "a", images: ["1", "2", "3"].map((n) => image(n)) }, { message: "", images: [image("4")] }, { message: "c", images: [image("5"), image("6")] }];
+    expect(nextOfQueue([a, b, c])).toEqual({ turn: { message: "a", images: [...a.images, ...b.images] }, rest: [c] });
+    expect(nextOfQueue([c, b, { message: "d", images: [] }])).toEqual({ turn: { message: "c\n\nd", images: [...c.images, ...b.images] }, rest: [] });
+    // Under four, but more than the 10 MB a message may weigh.
+    const big = (message: string) => ({ message, images: [image(message, 4.5 * 1024 * 1024)] });
+    expect(nextOfQueue([big("x"), big("y"), big("z")]).rest).toEqual([big("z")]);
   });
 });
 

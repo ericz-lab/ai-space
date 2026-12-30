@@ -353,7 +353,8 @@ Alt+Enter queues it; a runtime without steering queues on Enter. The queued mess
 box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
 down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
 the page (`Develop.tsx`), which sends it, joined, when the turn ends, also while another session is
-open; the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
+open (a message whose pictures would not fit with those before it, four and 10 MB together, goes with
+the turn after that); the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
 limit) comes back above the box with the reason, and waits for Send now or the end of a later turn.
 
 ### History and drafts

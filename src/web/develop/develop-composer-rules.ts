@@ -1,5 +1,6 @@
 import type { ChatCommand } from "../../space/runtimes/types.ts";
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
+import { MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "../../space/agents/images.ts";
 import type { ChatImage } from "../chat-images.ts";
 import type { SessionKey, SessionView, Turn } from "./develop-api.ts";
 import { isRunning } from "./develop-rules.ts";
@@ -133,17 +134,23 @@ export function asideOf(message: string): string | null {
   return m ? (m[1] ?? "").trim() : null;
 }
 
-/** What of a queue goes as the next turn, and what waits for that one to end: a command goes alone, messages up to it together. */
+/** Whether one message may carry these pictures (the Space's limits). */
+const carries = (images: ChatImage[]) => images.length <= MAX_CHAT_IMAGES && images.reduce((n, im) => n + (im.data.length * 3) / 4, 0) <= MAX_CHAT_IMAGES_BYTES;
+
+/**
+ * What of a queue goes as the next turn, and what waits for that one to end: a command goes alone,
+ * messages up to it together, as far as one message can carry their pictures.
+ */
 export function nextOfQueue(queue: Turn[]): { turn: Turn; rest: Turn[] } {
-  const at = queue.findIndex((x) => commandOf(x.message));
-  const n = at === 0 ? 1 : at < 0 ? queue.length : at;
+  let n = 1;
+  while (n < queue.length && !commandOf(queue[0]!.message) && !commandOf(queue[n]!.message) && carries(queue.slice(0, n + 1).flatMap((x) => x.images))) n++;
   return { turn: joinTurns(queue.slice(0, n)), rest: queue.slice(n) };
 }
 
-/** The queued messages as the one turn they go as: the words joined, four pictures at most. */
-export function joinTurns(queue: Turn[]): Turn {
+/** The queued messages as the one turn they go as: their words and pictures joined. */
+function joinTurns(queue: Turn[]): Turn {
   const attach = queue.findLast((x) => x.attach)?.attach;
-  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4), ...(attach ? { attach } : {}) };
+  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images), ...(attach ? { attach } : {}) };
 }
 
 /**
