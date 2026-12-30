@@ -75,7 +75,7 @@ For the Space's manager only ([auth.md](auth.md)): the owner's session or the op
 | `space hook rotate NAME` | a new secret; the old one ends at once | `POST /api/hooks/:name/rotate` |
 | `space hook rm NAME` | the address ends at once | `DELETE /api/hooks/:name` |
 
-The page is Settings › Webhooks.
+The page is Settings › Automation › Webhooks.
 
 The history keeps the last 200 accepted and the last 200 refused deliveries of a hook apart, so a flood of bad requests cannot push out the good ones; of badly signed ones it writes at most 30 a minute. It holds the time, size, delivery id, outcome and event, not the body, which is in the event. A request to an unknown address is not recorded.
 

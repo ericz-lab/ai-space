@@ -435,6 +435,21 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .fold-body .gw-pad { padding: 0; }
 .fold-body > .setselect { align-self: flex-start; max-width: 100%; }
 @media (prefers-reduced-motion: reduce) { .fold-mark { transition: none; } }
+/* Settings → Automation → Webhooks (HookSettings.tsx), and a value to copy, which Chat apps shows too. */
+.copyline { display: flex; align-items: center; gap: 4px 10px; min-width: 0; font-size: 13px; }
+.copyline > span { flex: none; min-width: 64px; color: var(--muted); }
+.copyline > code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; font-size: 12px; line-height: 1.5; }
+.copyline > .btn2 { flex: none; }
+.hook-made, .hook-form { display: flex; flex-direction: column; gap: 8px; padding: 6px 16px 4px; }
+.setcard :is(.hook-made, .hook-form) .setnote { margin: 0; }
+.setcard .hook-intro { margin-block: 14px; }
+.setcard .hook-form + .setbtns, .setcard .hook-made + .setbtns { padding-top: 6px; }
+.hook-rows { list-style: none; margin: 0; padding: 0; }
+.hook-rows li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--hairline); overflow-wrap: anywhere; }
+.hook-rows small { flex: none; font-size: 12px; color: var(--muted); }
+.hook-rows .refused > span { color: var(--tone-warning); }
+.setnote.warn { color: var(--tone-warning); }
+@media (max-width: 560px) { .copyline { flex-wrap: wrap; } .copyline > span { flex: 1; } .copyline > code { order: 3; flex-basis: 100%; } }
 /* Settings → Model gateway (GatewaySettings.tsx). */
 .gw-pad { padding: 0 16px 10px; }
 .gw-prov { display: flex; flex-direction: column; gap: 6px; font-size: 13px; min-width: 0; }
@@ -1847,7 +1862,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .btn2.sm { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 /* Dense rows take the small size without each button saying so: Settings' button rows and table
    cells (gateway, CLIs, packages), the library's and widgets' tools. */
-:is(.cli-cell, .gw-actions, .gw-order, .gw-models, .gw-typed, .gw-prov-head, .gw-offer, .gw-tests-row, .setbtns, .setline, .widget-extra, .package-settings, .task-model-controls) .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
+:is(.cli-cell, .copyline, .gw-actions, .gw-order, .gw-models, .gw-typed, .gw-prov-head, .gw-offer, .gw-tests-row, .setbtns, .setline, .widget-extra, .package-settings, .task-model-controls) .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .btn2:hover:not(:disabled) { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--glass-strong); }
 .btn2:active:not(:disabled) { transform: scale(0.97); background: linear-gradient(var(--fill-press), var(--fill-press)), var(--glass-strong); }
 .btn2.primary { background: var(--text); color: var(--inverse); border-color: transparent; }

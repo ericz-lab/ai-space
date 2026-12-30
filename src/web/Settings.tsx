@@ -28,6 +28,7 @@ import PhoneSettings from "./PhoneSettings.tsx";
 import Permissions from "./shell/Permissions.tsx";
 import { previewAppearance } from "./theme.ts";
 import { hostDirect, saveDirectOpen, saveMeshOpen } from "./direct.ts";
+import HookSettings from "./HookSettings.tsx";
 import ThemeSettings from "./ThemeSettings.tsx";
 
 // The Settings window (docs/panel.md#settings): the section list on the left, one section's cards
@@ -41,7 +42,7 @@ export type Prefs = { noPop?: boolean; noPet?: boolean; noWidget?: boolean; petB
 /** How long the section before stays when the client has not drawn its own: longer than its first load. */
 const CLIENT_LATE_MS = 1_500;
 
-type SettingsPage = "appModels" | "tasks" | "events" | "usage" | "activity";
+type SettingsPage = "appModels" | "tasks" | "events" | "hooks" | "usage" | "activity";
 
 /**
  * A section a host draws (settings-host.ts): an empty element handed to the host while it is
@@ -197,6 +198,7 @@ export default function Settings(props: {
             {s.page === "appModels" && <AppModels selected={s.appModelsApp} onSelect={s.openAppModel} />}
             {s.page === "tasks" && <Tasks open embedded onClose={onClose} selected={s.tasksApp} onSelect={s.setTasksApp} />}
             {s.page === "events" && <Events />}
+            {s.page === "hooks" && <><h3 className="setpage-title">{t("settings.hooks")}</h3><HookSettings /></>}
           </> : <>
           <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
           {hostShown && <HostSection key={section} section={section} asked={s.picked} />}
@@ -303,6 +305,10 @@ export default function Settings(props: {
               </button>
               <button className="setrow setlink" onClick={() => s.setPage("events")}>
                 {t("settings.events")}
+                <span>›</span>
+              </button>
+              <button className="setrow setlink" onClick={() => s.setPage("hooks")}>
+                {t("settings.hooks")}
                 <span>›</span>
               </button>
             </div>
