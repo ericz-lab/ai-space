@@ -560,6 +560,34 @@ describe("director turns", () => {
   });
 });
 
+test("the person's order or message brings an archived topic back; a turn they did not start does not", async () => {
+  const h = harness();
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  h.turns[0]!.end("ok");
+  const archive = () => h.service.renameTopic(1, { archived: true });
+  const archived = () => h.store.topic(1)!.archived;
+  const inChat = (trigger?: "delegation") => {
+    const person = scripted();
+    h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "go on", sessionId: "sid-1", cwd: "/" }, ...(trigger ? { trigger } : {}) });
+    const was = archived();
+    person.turns[0]!.end("ok");
+    return was;
+  };
+  archive();
+  expect(inChat("delegation")).toBe(true);
+  expect(inChat()).toBe(false);
+  archive();
+  await h.service.submit({ text: "second", topicId: 1 });
+  expect(archived()).toBe(false);
+  await h.service.idle();
+  h.turns[1]!.end("ok");
+  archive();
+  h.service.resend(2);
+  expect(archived()).toBe(false);
+  await h.service.idle();
+});
+
 describe("state, events and the notification", () => {
   test("approvals and the status line make needs-you, notified once per wait; events carry no picture", async () => {
     const h = harness({ decide: () => '{"new": "Clean up"}' });

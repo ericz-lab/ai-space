@@ -308,10 +308,16 @@ export class OrdersService {
     this.scheduled.stop();
   }
 
-  /** A turn on a topic's session that this service did not start: the person's own takes the topic's goal up as an order of theirs does. */
+  /** A turn on a topic's session that this service did not start: the person's own brings an archived topic back and takes its goal up, as an order of theirs does. */
   private personTurn(topicId: number, run: RunInfo): void {
     if (run.trigger !== "user" || this.runs.unattended(run.id)) return;
+    this.bringBack(topicId);
     this.goals.personOrder(topicId);
+  }
+
+  /** The person goes on in an archived topic: it is among the others again, as an archived chat is when they write in it. */
+  private bringBack(topicId: number): void {
+    if (this.store.topic(topicId)?.archived) this.store.patchTopic(topicId, { archived: false });
   }
 
   // ---------------------------------------------------------------- the lead
@@ -533,6 +539,7 @@ export class OrdersService {
     if (order.given === "unread") this.store.taken([order.id], null);
     else if (order.runId !== null) throw new OrdersError(409, `${orderLabelOf(order.id)} is not waiting: a turn took it`);
     else this.store.unqueue(order.id);
+    this.bringBack(order.topicId);
     void this.dispatch(order.topicId);
   }
 
@@ -561,6 +568,7 @@ export class OrdersService {
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
     if (order.given === "sent") throw new OrdersError(409, `${orderLabelOf(order.id)} is in the running turn, which reads it at its next step`);
     this.store.taken([order.id], null);
+    this.bringBack(order.topicId);
     void this.dispatch(order.topicId);
   }
 
@@ -731,6 +739,8 @@ export class OrdersService {
   private file(order: Order, topic: Topic, created: boolean, by: RoutedBy): void {
     this.store.sort(order.id, topic.id, by);
     this.store.touch(topic.id);
+    // One a turn took already is only put there.
+    if (order.runId === null && order.via !== "goal") this.bringBack(topic.id);
     // The model chosen with the order becomes its topic's; a topic whose conversation runs on another
     // runtime keeps its own (the sorting put the order there, and the session cannot switch runtime).
     if (order.model && order.model !== topic.model) {
