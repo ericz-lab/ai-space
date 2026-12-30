@@ -5,6 +5,7 @@ import { FullMark, isEnded } from "../ChatWork.tsx";
 import { type ModelChoice, getJson, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { imeKey } from "../ime-keys.ts";
+import { letterKey } from "../letter-key.ts";
 import { TeamContext } from "../OrdersBits.tsx";
 import { ConfirmButton } from "../Controls.tsx";
 import { Loading } from "../States.tsx";
@@ -436,7 +437,7 @@ export default function Orders({ open, onClose, focus, onKeep }: { open: boolean
       e.preventDefault();
       e.stopPropagation();
     };
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && letterKey(e) === "k") {
       stopIt();
       setShowSettings(false);
       if (size === "phone") {
@@ -449,8 +450,9 @@ export default function Orders({ open, onClose, focus, onKeep }: { open: boolean
     if (e.altKey && !e.metaKey && !e.ctrlKey) {
       const go = (id: number | null) => id !== null && select({ kind: "topic", topic: id });
       const current = topic?.id ?? null;
-      if (e.code === "KeyN") return (stopIt(), newOrderTo(newTo));
-      if (e.code === "KeyA") return (stopIt(), go(nextNeedsYou(topics, current)));
+      const letter = letterKey(e);
+      if (letter === "n") return (stopIt(), newOrderTo(newTo));
+      if (letter === "a") return (stopIt(), go(nextNeedsYou(topics, current)));
       if (e.code === "ArrowUp" || e.code === "ArrowDown") return (stopIt(), go(neighbourTopic(topics, current, e.code === "ArrowDown" ? 1 : -1)));
       if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") return (stopIt(), setView(e.code === "Digit1" ? "topics" : e.code === "Digit2" ? "board" : "scheduled"));
       return;

@@ -117,6 +117,10 @@ test("the page's keys: Alt with a letter, a digit or an arrow; ⌘/Ctrl K; ? out
   expect(developKey(key("KeyN", { altKey: true, ctrlKey: true }), true)).toBeNull();
   expect(developKey(key("KeyN", { altKey: true, isComposing: true }), true)).toBeNull();
   expect(developKey(key("KeyN", { metaKey: true, key: "n" }), true)).toBeNull();
+  // The printed letter: AZERTY has A where a US keyboard has Q; a Russian layout prints none.
+  expect(developKey(key("KeyQ", { altKey: true, key: "a" }), true)).toEqual({ kind: "needs" });
+  expect(developKey(key("KeyA", { altKey: true, key: "q" }), true)).toBeNull();
+  expect(developKey(key("KeyK", { ctrlKey: true, key: "л" }), true)).toEqual({ kind: "search" });
 });
 
 test("moving between sessions wraps; the next one that needs you", () => {

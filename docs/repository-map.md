@@ -260,7 +260,7 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
 
-`app-bar.ts` is the system bar's messages and script response (docs/app-spec.md#the-system-bar). `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
+`app-bar.ts` is the system bar's messages and script response (docs/app-spec.md#the-system-bar). `letter-key.ts` is the letter of a key press for a shortcut, on any keyboard layout. `decode.ts` is the decoder kit for data that crosses a trust boundary (request bodies, other machines' answers, files people edit, CLI output): composable decoders that take `unknown`, return typed values and throw a `DecodeError` naming the source and the path; `decode(json, decoder, source)` parses and decodes in one step, `bodyFields` reads a JSON body's fields, `isFields` is the one test for a plain mapping the hand-written parsers use. Pure, so the panel may import it.
 
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
@@ -1145,6 +1145,7 @@ The web UI, bundled by Bun as the Server starts:
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
+- `letter-key.ts` (the letter of a shortcut's key press on this person's keyboard; over `src/space/letter-key.ts`)
 - `ime-keys.ts` (which key presses are an input method's, and whether one sends a message; every Enter and Escape of a text field asks it)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
 - `chat-images.ts` (pictures read for a message, under the server's limits)
