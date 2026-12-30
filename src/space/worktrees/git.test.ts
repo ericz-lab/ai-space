@@ -66,3 +66,14 @@ test.skipIf(WINDOWS)("git stopped at the limit takes its lock files with it", as
   expect(await git(repo, ["add", "a.slow"], 1_000)).toMatchObject({ timedOut: true });
   expect((await readdir(join(repo, ".git"))).filter((f) => f.endsWith(".lock"))).toEqual([]);
 });
+
+test("gitError names the cause, not the progress before it", () => {
+  const of = (err: string, more = {}) => gitError({ code: 128, out: "", err, ...more });
+  expect(of("Preparing worktree (new branch 'fix')\nfatal: cannot lock ref 'refs/heads/fix': 'refs/heads/fix/one' exists")).toBe("cannot lock ref 'refs/heads/fix': 'refs/heads/fix/one' exists");
+  expect(of("warning: something old\nerror: pathspec 'x' did not match")).toBe("pathspec 'x' did not match");
+  // Git's own last line says less than ssh's before it.
+  expect(of("ssh: Could not resolve hostname example.invalid\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights")).toBe("ssh: Could not resolve hostname example.invalid");
+  expect(of("fatal: Could not read from remote repository.")).toBe("Could not read from remote repository.");
+  expect(of("Preparing worktree (new branch 'x')")).toBe("Preparing worktree (new branch 'x')");
+  expect(of("")).toBe("git exited with 128");
+});

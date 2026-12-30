@@ -22,6 +22,9 @@ async function client(ctx: Ctx): Promise<Client> {
   return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
 }
 
+/** Making or removing a worktree waits for a big checkout, the repository's hook and what is before it in the queue; the Server has git's own limits. */
+const LONG_MS = 30 * 60_000;
+
 const idOf = (raw: string): number => {
   const id = Number(raw.replace(/^#/, ""));
   if (!Number.isInteger(id) || id <= 0) throw new UsageError(`${raw} is not a worktree's number`);
@@ -59,7 +62,7 @@ const add = async (ctx: Ctx, argv: string[]) => {
   if (topic !== undefined && (!Number.isInteger(topic) || topic <= 0)) throw new UsageError(`--topic takes a topic's number, not ${flags.topic}`);
   if (topic !== undefined && ctx.io.env.SPACE_RUN_TOKEN?.trim()) throw new UsageError("--topic is the person's: a turn's worktree belongs to its own topic");
   const c = await client(ctx);
-  const r = await c.post<{ worktree: WorktreeView; fetched: boolean | null; warning?: string }>("/api/worktrees", { repo, ...(flags.name ? { name: flags.name } : {}), ...(flags.base ? { base: flags.base } : {}), ...(topic !== undefined ? { topic } : {}) });
+  const r = await c.post<{ worktree: WorktreeView; fetched: boolean | null; warning?: string }>("/api/worktrees", { repo, ...(flags.name ? { name: flags.name } : {}), ...(flags.base ? { base: flags.base } : {}), ...(topic !== undefined ? { topic } : {}) }, { timeoutMs: LONG_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const w = r.worktree;
   if (r.warning) ctx.io.err(`space: ${r.warning}`);
@@ -116,7 +119,7 @@ const rm = async (ctx: Ctx, argv: string[]) => {
   const id = idOf(need(positional, 0, "ID"));
   noMore(positional, 1);
   const c = await client(ctx);
-  const r = await c.delete<{ worktree: WorktreeView }>(`/api/worktrees/${id}${flags.force ? "?force=1" : ""}`);
+  const r = await c.delete<{ worktree: WorktreeView }>(`/api/worktrees/${id}${flags.force ? "?force=1" : ""}`, { timeoutMs: LONG_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   ctx.print.line(`Worktree #${id} removed: ${r.worktree.path}. Its branch ${r.worktree.branch} stays.`);
   return 0;

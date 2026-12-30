@@ -13,6 +13,8 @@ export type GitResult = { code: number; out: string; err: string; timedOut?: tru
 
 /** A fetch that would hang on a dead network gives up after this. */
 export const FETCH_TIMEOUT_MS = 60_000;
+/** Making or removing a worktree writes or deletes every file, may download them (LFS) and runs the repository's hook, which may install its packages. */
+export const CHECKOUT_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** How long git has at the limit to take away its lock files and what it had half made. */
 const TERM_MS = 5_000;
@@ -34,5 +36,14 @@ export async function git(cwd: string, args: string[], timeoutMs = DEFAULT_TIMEO
   return { code: r.code ?? 1, out, err };
 }
 
-/** The first line of git's complaint, for an error the caller shows. */
-export const gitError = (r: GitResult): string => (r.err || r.out).split("\n").find((l) => l.trim())?.replace(/^(fatal|error): /, "") ?? `git exited with ${r.code}`;
+/** What git says while it works, before what went wrong. */
+const PROGRESS = /^(Preparing worktree|HEAD is now at|Updating files|Filtering content|Checking out files|Switched to|warning:|hint:)/;
+/** Git's last word after ssh or the server gave the cause. */
+const VAGUE = /^fatal: Could not read from remote repository/;
+
+/** The line of git's complaint that names the cause, for an error the caller shows: its `fatal:` or `error:` line, else the first that is not progress. */
+export function gitError(r: GitResult): string {
+  const lines = (r.err || r.out).split("\n").map((l) => l.trim()).filter(Boolean);
+  const line = r.timedOut ? lines[0] : (lines.find((l) => /^(fatal|error): /.test(l) && !VAGUE.test(l)) ?? lines.find((l) => !PROGRESS.test(l)) ?? lines[0]);
+  return line?.replace(/^(fatal|error): /, "") ?? `git exited with ${r.code}`;
+}

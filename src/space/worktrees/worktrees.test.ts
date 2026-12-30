@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -137,6 +137,19 @@ describe("add", () => {
     expect(r.fetched).toBe(false);
     expect(r.warning).toContain("git fetch origin failed");
     expect(r.worktree.baseRef).toBe("origin/main");
+  });
+
+  test("a failure says its cause: git's own, or what the repository's hook said; nothing is left behind", async () => {
+    const refused = (name: string) => service.add({ repo: local, name }, binding()).then(() => "", (e: Error) => e.message);
+    await git(local, "branch", "area/one");
+    expect(await refused("area")).toMatch(/^git worktree add failed: .*refs\/heads\/area\/one/);
+    const hook = join(local, ".git", "hooks", "post-checkout");
+    await Bun.write(hook, "#!/bin/sh\necho installing >&2\necho 'no network for the packages' >&2\nexit 3\n");
+    await chmod(hook, 0o755);
+    expect(await refused("hooked")).toBe("git worktree add failed: the repository's post-checkout hook ended with 3: no network for the packages");
+    await rm(hook);
+    expect(await git(local, "branch", "--list", "area", "hooked")).toBe("");
+    expect(await git(local, "worktree", "list")).not.toContain("hooked");
   });
 });
 
