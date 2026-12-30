@@ -138,7 +138,8 @@ function cells(line: string): string[] {
   return parts.map((s) => s.trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
-const FENCE = /^(`{3,}|~{3,})(.*)$/;
+/** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */
+const FENCE = /^(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
 const HEADING = /^(#{1,6})\s+(.+)$/;
 const isSeparators = (row: string[]) => row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c));

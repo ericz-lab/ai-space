@@ -150,3 +150,8 @@ test("each block takes its direction from its words; code reads from the left an
   expect(directed("| ستون | b | c |\n| --- | :--- | ---: |\n| x | y | z |")).toBe('<div class="tblwrap" dir="auto"><table><thead><tr><th>ستون</th><th style="text-align:left">b</th><th style="text-align:right">c</th></tr></thead><tbody><tr><td>x</td><td style="text-align:left">y</td><td style="text-align:right">z</td></tr></tbody></table></div>');
   expect(directed("```\nسلام\n```")).toBe("<pre>سلام</pre>");
 });
+
+test("a command between three backticks on one line is code, and what follows it is not", () => {
+  expect(mdHtml("Run:\n```npm install```\nThen open **the page**.")).toBe("<p>Run:</p><p><code>npm install</code></p><p>Then open <strong>the page</strong>.</p>");
+  expect(mdHtml("```sh\nls\n```\nafter")).toBe("<pre>ls</pre><p>after</p>");
+});
