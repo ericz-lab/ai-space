@@ -296,7 +296,7 @@ test("Claude Code live arguments: approvals and questions over stdio, the tier a
   expect(fork.slice(fork.indexOf("--resume"), fork.indexOf("--resume") + 3)).toEqual(["--resume", "s1", "--fork-session"]);
 });
 
-test("Claude Code live chat starts at the turn's effort and restarts the conversation's process when it changes", async () => {
+test("Claude Code live chat starts at the turn's effort and changes it in place, back to the model's own too", async () => {
   const rt = make("claude");
   const first = turn(rt, { message: "one", effort: "high" });
   await first.done;
@@ -307,8 +307,12 @@ test("Claude Code live chat starts at the turn's effort and restarts the convers
   const other = turn(rt, { message: "three", effort: "low", sessionId: first.sid });
   await other.done;
   expect(other.sid).toBe(first.sid!);
-  expect(pidOf(other)).not.toBe(pidOf(first)!);
+  expect(pidOf(other)).toBe(pidOf(first)!);
   expect(texts(other).join(" ")).toContain("[effort low]");
+  const own = turn(rt, { message: "four", sessionId: first.sid });
+  await own.done;
+  expect(pidOf(own)).toBe(pidOf(first)!);
+  expect(texts(own).join(" ")).toContain("[effort default]");
 });
 
 test("Codex live policy: the default asks in a read-only sandbox; all permissions never asks", () => {
@@ -368,6 +372,32 @@ test("Codex: ai-space's own commands pass without a question, and the run token 
   const env = turn(rt, { message: "config", env: { ...process.env, SPACE_RUN_TOKEN: "srt_x" } });
   await env.done;
   expect(texts(env).at(-1)).toBe('{"shell_environment_policy":{"set":{"SPACE_RUN_TOKEN":"srt_x"}}}');
+});
+
+test("Codex: a connector's tool that needs approval asks the person; what a connector asks by itself is declined, and the turn says so", async () => {
+  const rt = make("codex");
+  const ask = async (message: string, decision: "allow" | "deny", scope?: "session") => {
+    const t = turn(rt, { message }, (ev, h) => {
+      if (ev.type === "approval_request") h.respond!(String(ev.id), decision, undefined, scope);
+    });
+    await t.done;
+    expect(t.error).toBeNull();
+    return t;
+  };
+  const once = await ask("connector:update_page", "allow");
+  expect(ofType(once, "approval_request")).toMatchObject([{ tool: "update_page", title: "pages: Update page", detail: "page: Plan", input: { page: "Plan" }, scopes: ["session"] }]);
+  expect(texts(once).at(-1)).toBe('connector {"action":"accept","content":{},"_meta":null}');
+  expect(texts(await ask("connector:update_page", "allow", "session")).at(-1)).toBe('connector {"action":"accept","content":{},"_meta":{"persist":"session"}}');
+  expect(texts(await ask("connector:update_page", "deny")).at(-1)).toBe('connector {"action":"decline","content":null,"_meta":null}');
+  const form = await ask("connector-form:Which workspace?", "allow");
+  expect(ofType(form, "approval_request")).toEqual([]);
+  expect(ofType(form, "notice")).toMatchObject([{ kind: "declined", text: expect.stringContaining("Which workspace?") }]);
+  expect(texts(form).at(-1)).toContain('"action":"decline"');
+});
+
+for (const which of ["claude", "codex"] as const) test(`${which}: a working folder that is gone is named, not the CLI`, () => {
+  const rt = make(which);
+  expect(() => turn(rt, { cwd: "/no/such/folder" })).toThrow("the folder /no/such/folder no longer exists");
 });
 
 test("Codex's token counts reach the turn's result line: each turn's own, and how full the context is", async () => {

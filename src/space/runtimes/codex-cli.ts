@@ -9,6 +9,7 @@ import { CodexLive } from "./codex-live.ts";
 import { LivePool, runApart } from "./live.ts";
 import { codexCliArgs, codexConversation } from "./cli-handoff.ts";
 import { isArchivedRollout } from "./codex-rollouts.ts";
+import { pastNpmShim } from "./npm-shim.ts";
 import { readCodexTranscript, SESSION_ID_RE } from "./transcripts.ts";
 import { ustar } from "./tar.ts";
 import { assertCompletionMode, SSH_HOST_PATTERN, type AgentRun, type ChatTurn, type ChatCallbacks, type Backend, type CodexCliSpec, type CompleteInput, type GeneratedImage, type ImageInput, type RuntimeAdapter, type Usage } from "./types.ts";
@@ -137,7 +138,7 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     archived: (sid) => isArchivedRollout(sid),
     // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
     interactiveCli: (s) => ({
-      argv: [...bin, ...codexCliArgs(s)],
+      argv: pastNpmShim([...bin, ...codexCliArgs(s)], s.env),
       env: s.env,
       conversation: (since, exclude) => codexConversation(s.cwd, s.sessionId, since, exclude, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
     }),

@@ -11,7 +11,9 @@
  */
 
 import { access, constants, stat } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { win32 } from "node:path";
+import { pastNpmShim } from "./npm-shim.ts";
 
 export type SpawnOptions = {
   cwd?: string;
@@ -61,14 +63,21 @@ export function sendInput(stdin: Pick<Bun.FileSink, "write" | "end">, input: str
   }
 }
 
-/** Throws only when the process cannot be started (no such binary). */
+/** A process's working folder, checked before the start: without it the system's error names the program instead (`ENOENT … posix_spawn 'claude'`). */
+export function folderThere<T extends string | undefined>(cwd: T): T {
+  if (cwd !== undefined && !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`the folder ${cwd} no longer exists`);
+  return cwd;
+}
+
+/** Throws only when the process cannot be started (no such binary, no such folder). */
 export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Promise<SpawnResult> {
   // Through setsid a missing binary would only show as setsid's own failure, so look first.
   const bin = cmd[0] ?? "";
   if (!(await startable(bin, (opts.env ?? process.env).PATH))) throw new Error(`${bin}: not found or not executable`);
   const setsid = Bun.which("setsid");
-  const proc = Bun.spawn(setsid ? [setsid, ...cmd] : cmd, {
-    cwd: opts.cwd,
+  const start = pastNpmShim(cmd, opts.env);
+  const proc = Bun.spawn(setsid ? [setsid, ...start] : start, {
+    cwd: folderThere(opts.cwd),
     env: opts.env ?? process.env,
     stdin: opts.stdin !== undefined || opts.onStdin ? "pipe" : "ignore",
     stdout: "pipe",

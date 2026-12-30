@@ -2,15 +2,16 @@ import { randomBytes } from "node:crypto";
 import { apiCost } from "./anthropic-api.ts";
 import { TurnShares } from "./claude-figures.ts";
 import { ClaudeSettingsFiles } from "./claude-settings.ts";
-import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
+import { ClaudeLive, addDirArgs } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
-import { LivePool } from "./live.ts";
+import { liveFingerprint, LivePool } from "./live.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
 import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
-import { pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { pastNpmShim } from "./npm-shim.ts";
+import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
 import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES, SSH_HOST_PATTERN, type AgentRun, type Backend, type ChatCallbacks, type ChatTurn, type ClaudeCodeSpec, type CompleteFile, type CompleteInput, type CompleteOutcome, type OnDelta, type RuntimeAdapter, type TierModels, type Usage } from "./types.ts";
@@ -68,7 +69,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
   // Through the built-in model gateway the CLI's own token does not name the process: a new one is
   // issued per process, so a conversation's live process is matched without it.
   // The pool and the process must name a conversation the same way, or no turn ever finds its process.
-  const fingerprint = space ? (t: ChatTurn) => claudeLiveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : claudeLiveFingerprint;
+  const fingerprint = space ? (t: ChatTurn) => liveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : liveFingerprint;
   const live = new LivePool({ fingerprint });
   const settingsFiles = deps.settings ?? new ClaudeSettingsFiles();
 
@@ -204,7 +205,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const sid = s.sessionId ?? s.newSessionId;
       const cmd = r.open();
       return {
-        argv: [...cmd.bin, ...claudeCliArgs(s)],
+        argv: pastNpmShim([...cmd.bin, ...claudeCliArgs(s)], s.env),
         done: cmd.done,
         env: (spec.gatewayUrl || space ? r.env(s.env) : s.env) ?? s.env,
         conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
@@ -544,7 +545,7 @@ function withShare(shares: TurnShares, line: string): string {
 function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () => void } {
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(cmd, { cwd: t.cwd, env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(pastNpmShim(cmd, t.env), { cwd: folderThere(t.cwd), env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     sendInput(proc.stdin, chatInput(t));
   } catch (e) {
     queueMicrotask(() => cb.onFinish(`could not start the runtime: ${(e as Error).message}`));

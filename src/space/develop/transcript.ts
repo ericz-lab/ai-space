@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
+import { abandonedLines, claudeTranscriptPath } from "../runtimes/transcripts.ts";
 
 /**
  * A Develop session's history as the page draws it (docs/develop.md#transcript): Claude Code's own
@@ -103,15 +103,18 @@ export function pageLine(raw: unknown): Rec | null {
 /** A Claude Code transcript's lines as the page reads them, the newest `max` of them. */
 export function pageLines(jsonl: string, max = LINES_MAX): Rec[] {
   const out: Rec[] = [];
+  const events: unknown[] = [];
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
-    let parsed: unknown;
     try {
-      parsed = JSON.parse(line);
+      events.push(JSON.parse(line));
     } catch {
-      continue; // a torn last line while the CLI writes
+      /* a torn last line while the CLI writes */
     }
-    const kept = pageLine(parsed);
+  }
+  const abandoned = abandonedLines(events);
+  for (const ev of events) {
+    const kept = abandoned.has(ev) ? null : pageLine(ev);
     if (kept) out.push(kept);
   }
   return out.length > max ? out.slice(-max) : out;

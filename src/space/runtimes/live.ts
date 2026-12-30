@@ -55,7 +55,7 @@ export interface LiveProcess {
   /** When the process last said anything (ms); the idle time counts from it when given. */
   readonly lastActive?: number;
   /**
-   * Put the process on the turn's model and permission before `turn` is called: null when it is on them,
+   * Put the process on the turn's model, permission and effort before `turn` is called: null when it is on them,
    * else why the runtime refused, once it answered. A process that refused must not run the turn: it is
    * still on the settings of before. Absent: the runtime takes them with the turn.
    */
@@ -95,7 +95,7 @@ export function runApart(turn: ChatTurn, cb: ChatCallbacks, proc: LiveProcess): 
 
 /** One runtime's live processes: reuse by conversation, close when idle, close all on shutdown. */
 export class LivePool {
-  private readonly procs = new Map<LiveProcess, { timer?: ReturnType<typeof setTimeout>; idleSince: number; /** Opened before its first turn, and not taken yet. */ warm?: { model?: string; fresh: boolean } }>();
+  private readonly procs = new Map<LiveProcess, { /** The fingerprint of its first turn without the system prompt. */ identity: string; timer?: ReturnType<typeof setTimeout>; idleSince: number; /** Opened before its first turn, and not taken yet. */ warm?: { model?: string; fresh: boolean } }>();
   /** Every process opened here that has not exited yet, kept or not: what `closeAll` waits for. */
   private readonly exiting = new Set<Promise<unknown>>();
   /** Nothing new comes here any more: a process ends with the turn it runs. */
@@ -125,7 +125,7 @@ export class LivePool {
       if (p.fingerprint === fingerprint && entry.warm.model === turn.model) return this.arm(p, ms, true);
       this.drop(p, true);
     }
-    const p = this.add(open());
+    const p = this.add(open(), turn);
     const entry = this.procs.get(p)!;
     entry.warm = { ...(turn.model ? { model: turn.model } : {}), fresh: !turn.sessionId };
     entry.idleSince = Date.now();
@@ -139,7 +139,9 @@ export class LivePool {
 
   /**
    * A turn on this pool: the idle process holding the turn's session when it matches, else a new
-   * one from `open`. A process whose conversation does not match is never reused.
+   * one from `open`. A process whose conversation does not match is never reused. One whose background
+   * jobs still run is kept when only the system prompt changed (the memory index in it, after the agent
+   * saved a memory): the jobs would end with it. The first turn after they ended starts it with the new prompt.
    */
   run(turn: ChatTurn, cb: ChatCallbacks, open: () => LiveProcess): ChatHandle {
     const fingerprint = (this.opts.fingerprint ?? liveFingerprint)(turn);
@@ -148,7 +150,7 @@ export class LivePool {
     if (turn.sessionId && !turn.fork) {
       for (const p of this.procs.keys()) {
         if (p.alive && !p.busy && p.sid === turn.sessionId) {
-          if (p.fingerprint === fingerprint) proc = p;
+          if (p.fingerprint === fingerprint || (p.background && this.procs.get(p)?.identity === this.identity(turn))) proc = p;
           else this.drop(p, true); // same conversation, other identity: start it again with the new one
           break;
         }
@@ -163,7 +165,7 @@ export class LivePool {
     }
     const switching = proc?.switchTo?.(turn);
     if (proc && switching) return this.runSwitched(proc, switching, turn, cb, open);
-    return this.runOn(proc ?? this.add(open()), turn, cb);
+    return this.runOn(proc ?? this.add(open(), turn), turn, cb);
   }
 
   private runOn(p: LiveProcess, turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
@@ -177,7 +179,7 @@ export class LivePool {
   }
 
   /**
-   * A turn whose process is first put on another model or permission. When the runtime refuses, the
+   * A turn whose process is first put on another model, permission or effort. When the runtime refuses, the
    * turn runs on a new process, started with those on the same conversation: never on the old settings
    * under the new ones' name. What the runtime refuses there too ends the turn with its reason.
    */
@@ -190,9 +192,9 @@ export class LivePool {
       if (!this.procs.has(p)) return cb.onFinish("stopped");
       try {
         if (refused === null) return void (handle = this.runOn(p, turn, cb));
-        if (p.background) cb.onEvent(JSON.stringify({ type: "notice", kind: "restart", text: "The agent was started again to change its model or permission, which ended its background jobs." }));
+        if (p.background) cb.onEvent(JSON.stringify({ type: "notice", kind: "restart", text: "The agent was started again to change its model, permission or effort, which ended its background jobs." }));
         this.drop(p, true);
-        handle = this.runOn(this.add(open()), turn, cb);
+        handle = this.runOn(this.add(open(), turn), turn, cb);
       } catch (e) {
         cb.onFinish((e as Error).message);
       }
@@ -213,8 +215,12 @@ export class LivePool {
     };
   }
 
-  private add(p: LiveProcess): LiveProcess {
-    this.procs.set(p, { idleSince: 0 });
+  private identity(turn: ChatTurn): string {
+    return (this.opts.fingerprint ?? liveFingerprint)({ ...turn, systemPrompt: undefined });
+  }
+
+  private add(p: LiveProcess, turn: ChatTurn): LiveProcess {
+    this.procs.set(p, { identity: this.identity(turn), idleSince: 0 });
     const exited = p.whenExited?.catch(() => {});
     if (exited) {
       this.exiting.add(exited);

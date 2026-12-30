@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { buildTurns, messagesToEvents } from "../../web/develop/develop-turns.ts";
+import { pageLines } from "../develop/transcript.ts";
 import { readTodos } from "../agents/todos.ts";
 import { parseClaudeTranscript, parseCodexTranscript, scriptPlans } from "./transcripts.ts";
 
@@ -49,6 +50,26 @@ test("Codex: a message that begins with a tag is kept in either form, what Codex
   const messages = parseCodexTranscript(lines.map((l) => JSON.stringify(l)).join("\n"), "/w", "s-0000001")!;
   expect(messages).toEqual([{ role: "user", text: "<p>why?" }]);
   expect(buildTurns(messagesToEvents(messages)).map((t) => t.person)).toEqual(["<p>why?"]);
+});
+
+test("messages the person went back from in the CLI are left out, with all that followed them; calls made side by side stay", () => {
+  const at = (uuid: string, parentUuid: string | null, line: object) => ({ ...line, uuid, parentUuid });
+  const ask = (text: string) => ({ type: "user", message: { content: text } });
+  const use = (id: string) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: id } }] } });
+  const result = (id: string) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: `ran ${id}` }] } });
+  const lines = [
+    at("1", null, ask("A")), at("2", "1", says("a")),
+    at("3", "2", ask("B, taken back")), at("4", "3", use("gone")), at("5", "4", result("gone")), at("6", "5", says("b")),
+    { type: "attachment", uuid: "7", parentUuid: "6", attachment: { type: "queued_command", prompt: "and b2", commandMode: "prompt" } },
+    { type: "system", subtype: "compact_boundary", uuid: "8", parentUuid: null, logicalParentUuid: "7" },
+    // Two calls of one answer, each with its result: the second call and the first result share a parent.
+    at("9", "2", ask("C")), at("10", "9", use("x")), at("11", "10", use("y")), at("12", "10", result("x")), at("13", "11", result("y")), at("14", "13", says("c")),
+  ];
+  const messages = parsed(...lines);
+  expect(messages.map((m) => m.text)).toEqual(["A", "a", "C", "c"]);
+  expect(messages.at(-1)).toMatchObject({ steps: [{ kind: "tool", output: "ran x" }, { kind: "tool", output: "ran y" }, { kind: "text" }] });
+  // The lines a Develop session is drawn from.
+  expect(pageLines(lines.map((l) => JSON.stringify(l)).join("\n")).map((l) => l.uuid)).toEqual(["1", "2", "9", "10", "11", "12", "13", "14"]);
 });
 
 const listed = (messages: Parameters<typeof messagesToEvents>[0]) => [...readTodos(buildTurns(messagesToEvents(messages))).lists.values()].map((items) => items.map((i) => `${i.text} ${i.status}`));

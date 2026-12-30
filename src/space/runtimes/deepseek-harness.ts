@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { remoteDeadline } from "./claude-code.ts";
 import { DshLive } from "./deepseek-live.ts";
 import { LivePool } from "./live.ts";
-import { pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { readDshTranscript } from "./transcripts.ts";
 import { SSH_HOST_PATTERN, type AgentOutcome, type Backend, type ChatCallbacks, type ChatTurn, type CompleteInput, type CompleteOutcome, type DeepseekHarnessSpec, type RuntimeAdapter, type Usage } from "./types.ts";
 
@@ -358,7 +358,7 @@ function chatStream(bin: string[], profile: string, patch: string, t: ChatTurn, 
       }
       // The message goes on stdin (`-`): as an argument, one starting with `-` would be read as an option.
       const args = [...bin, "--profile", profile, "--patch", file, "--json", ...(t.sessionId ? ["--session-id", t.sessionId] : []), "-"];
-      proc = Bun.spawn(args, { cwd: t.cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      proc = Bun.spawn(args, { cwd: folderThere(t.cwd), env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       sendInput(proc.stdin, t.message);
     } catch (e) {
       await cleanup();

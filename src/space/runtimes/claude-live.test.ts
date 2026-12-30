@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createClaudeCode } from "./claude-code.ts";
 import { ClaudeLive, jobKind, reportedCommands } from "./claude-live.ts";
-import { backgroundMs, LivePool, type LiveProcess } from "./live.ts";
+import { backgroundMs, liveFingerprint, LivePool, type LiveProcess } from "./live.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
 
@@ -208,6 +208,25 @@ describe("live pool and background work", () => {
     await run(pool, p);
     await Bun.sleep(200);
     expect(p.closed).toBe(true);
+  });
+
+  test("a changed system prompt keeps the process while its jobs run, and starts it again once they ended; another identity never keeps it", async () => {
+    const pool = new LivePool({ idleMs: 10_000 });
+    const opened: ReturnType<typeof fake>[] = [];
+    const say = (turn: Partial<ChatTurn>) =>
+      new Promise<void>((r) => pool.run({ ...base, sessionId: "s1", ...turn }, { onEvent() {}, onFinish: () => r() }, () => {
+        opened.push(fake({ background: true, fingerprint: liveFingerprint({ ...base, ...turn }) }));
+        return opened.at(-1)!;
+      }));
+    await say({ systemPrompt: "memory: a" });
+    await say({ systemPrompt: "memory: a, b" });
+    expect(opened.map((p) => p.closed)).toEqual([false]);
+    opened[0]!.background = false;
+    await say({ systemPrompt: "memory: a, b" });
+    expect(opened.map((p) => p.closed)).toEqual([true, false]);
+    await say({ systemPrompt: "memory: a, b", allowedTools: ["Read"] });
+    expect(opened.map((p) => p.closed)).toEqual([true, true, false]);
+    await pool.closeAll();
   });
 
   test("closeAll settles once every process opened has exited, a dropped one too", async () => {

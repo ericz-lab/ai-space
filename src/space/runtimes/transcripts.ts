@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
 import { clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 
@@ -57,16 +58,52 @@ export async function readClaudeTranscript(cwd: string, sid: string, home = home
   return parseClaudeTranscript(await file.text());
 }
 
+/**
+ * The lines of a Claude Code transcript that were left behind when the person went back to an earlier message in
+ * the CLI and wrote another (`/rewind`, or a message stopped and sent again). The CLI keeps them in the file: the two
+ * messages name the same `parentUuid`, and it goes on from the newest one only. Each left message goes with every line
+ * that descends from it. Only a person's message counts: calls made side by side share a parent too, and both belong.
+ */
+export function abandonedLines(events: readonly unknown[]): Set<unknown> {
+  const newest = new Map<string, string>();
+  const parentOf = (ev: Fields) => (typeof ev.parentUuid === "string" ? ev.parentUuid : typeof ev.logicalParentUuid === "string" ? ev.logicalParentUuid : undefined);
+  const lines = events.map((raw) => {
+    const ev = fieldsOrNull(raw);
+    const parent = ev && parentOf(ev);
+    const uuid = typeof ev?.uuid === "string" ? ev.uuid : undefined;
+    const asked = !!ev && !!parent && !!uuid && personsMessage(ev);
+    if (asked) newest.set(parent, uuid);
+    return { raw, uuid, parent, asked };
+  });
+  const left = new Set<string>();
+  const out = new Set<unknown>();
+  for (const { raw, uuid, parent, asked } of lines) {
+    if (!parent || !(left.has(parent) || (asked && newest.get(parent) !== uuid))) continue;
+    if (uuid) left.add(uuid);
+    out.add(raw);
+  }
+  return out;
+}
+
+function personsMessage(ev: Fields): boolean {
+  if (ev.type !== "user" || ev.isMeta === true || ev.isSidechain === true || ev.isCompactSummary === true) return false;
+  if (fieldsOrNull(ev.origin)?.kind === "task-notification") return false;
+  const content = fieldsOrNull(ev.message)?.content;
+  if (typeof content === "string") return !content.startsWith("<task-notification>");
+  const kinds = Array.isArray(content) ? content.map((b) => fieldsOrNull(b)?.type) : [];
+  return kinds.includes("text") && !kinds.includes("tool_result");
+}
+
 export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
   const msgs: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
+  const events: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } }[] = [];
   for (const line of jsonl.split("\n")) {
-    let ev: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      continue;
-    }
+    try { events.push(JSON.parse(line)); } catch { /* skip a torn line */ }
+  }
+  const abandoned = abandonedLines(events);
+  for (const ev of events) {
+    if (abandoned.has(ev)) continue;
     const content = ev?.message?.content;
     // What a turn took in while it ran is kept as the queued command it was: a background job's report, or a message added to it.
     if (ev.type === "attachment" && ev.attachment?.type === "queued_command") {
@@ -289,8 +326,8 @@ export function toolHint(input: unknown): string {
  */
 export async function readCodexTranscript(cwd: string, sid: string, home = codexHome()): Promise<TranscriptMessage[] | null> {
   if (!SESSION_ID_RE.test(sid)) throw new Error("invalid session id");
-  for (const { path } of await findRollouts(sid, home)) {
-    const jsonl = await rolloutText(path);
+  for (const rollout of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(rollout);
     const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
     if (messages) return messages;
   }
@@ -307,8 +344,8 @@ export const CODEX_TURN_RE = /^[A-Za-z0-9._:-]{1,100}$/;
  */
 export async function readCodexTurns(cwd: string, sid: string, home = codexHome()): Promise<{ id: string; text: string }[] | null> {
   if (!SESSION_ID_RE.test(sid)) return null;
-  for (const { path } of await findRollouts(sid, home)) {
-    const jsonl = await rolloutText(path);
+  for (const rollout of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(rollout);
     const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
     if (jsonl === null || !messages) continue;
     const turns: { id: string; text: string }[] = [];
