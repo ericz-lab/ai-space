@@ -1980,7 +1980,7 @@ struct AxFail: Error {
 
 /// Every call to one app waits at most this long (AXUIElementSetMessagingTimeout, set per element).
 let axMessagingTimeout: Float = 1.5
-/// A whole snapshot takes at most about this long, then answers TIMEOUT.
+/// A whole snapshot takes at most about this long: then it answers what it has read, or TIMEOUT when that is nothing.
 let axDeadline = 4.0
 let axMaxDepth = 60
 let axTextMax = 200

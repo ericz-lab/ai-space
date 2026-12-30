@@ -369,7 +369,7 @@ Through a hub nothing changes for the hub: the offer, the answer and `via` are t
 
 ### Not built
 
-A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the mobile clients.
+A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the Android app.
 
 ## Configuration
 
@@ -414,7 +414,7 @@ What the desktop adds:
 - **A window source shows what the screen may not.** A window covered by another, or on another Space, can be captured; titles of every window are listed to the viewer that asks. Both go only to a viewer the host already lets see its screen, and never into a log or the audit row; `SPACE_DESKTOP_SOURCES` narrows them ([Sources](#sources)).
 - **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop. A paste is typed as keys into whatever has focus, as hands would type it; the host's clipboard is never read or written.
 - **Unlocking is the operator's choice, per machine.** Off by default. With `SPACE_DESKTOP_UNLOCK=1` a session unlocks a locked screen without its password and locks it again when the last session ends, after the relock grace when that session dropped ([A locked screen](#a-locked-screen)); the passphrase is then the gate the lock screen was. A machine that leaves it off is never unlocked by ai-space. Any viewer allowed input can lock the screen.
-- **The UDP path is set up only through the session's socket** and carries only frames and acknowledgements; its trust rules are in [The UDP path](#trust).
+- **The UDP path is set up only through the session's socket** and carries only frames, acknowledgements and the viewer's input; its trust rules are in [The UDP path](#trust).
 - **A virtual desktop is a desktop running as the Server's user.** Whoever may open a session (the same gates as any: the panel's sign-in or a hub's `desktop` scope, same origin, ticket, passphrase) gets a graphical session as that user, with that user's files and programs: the same power the [terminal](terminal.md) gives, through a screen. It has no lock screen to stand in the way, so `SPACE_DESKTOP_PASSPHRASE` is the gate there too. Nobody at the machine sees it: it is not on any physical screen, and GNOME's sharing indicator is drawn only on the virtual one. Its apps keep running between sessions until the unit is stopped.
 - **The `desktop` scope is its own.** [peers.md](peers.md#trust-boundary) says the hub holds a shell on every peer; with this it also holds every screen whose machine enables one.
 
@@ -481,7 +481,7 @@ src/web/remote-desktop/desktop-preview*.ts(x)   the viewer's local review page o
 
 - **Machines without ai-space.** The host side is part of ai-space; a machine that does not run it is reached with an ordinary remote-desktop client, outside the panel.
 - **A TURN relay and a WebRTC media track** for the UDP path ([Not built](#not-built)).
-- **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors at once** (one source at a time is built, [Sources](#sources)), **sources on Linux**, **the phone layout** and **native viewers**: each a later addition on the same socket.
+- **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors at once** (one source at a time is built, [Sources](#sources)), **sources on Linux** and **the phone layout**: each a later addition on the same socket.
 
 ### A virtual display on a Mac (not built)
 
