@@ -17,6 +17,17 @@ describe("space delegate", () => {
     expect(r.out[0]).toStartWith("Delegation #3 started: Engineer (space/engineer), permission edit.");
   });
 
+  test("another Space is asked for by the turn's own Space and never gets the turn's token", async () => {
+    const r = await runCli(["delegate", "start", "engineer", "--brief", "x", "--url", "http://other:8700"], (t) => {
+      t.scripted.reply({ status: 200, body: { ok: true } });
+      t.scripted.reply({ status: 201, body: { ok: true, delegation } });
+    }, { env: { ...env, SPACE_API_TOKEN: "op" } });
+    expect(r.calls.map((c) => [c.url, c.headers.authorization])).toEqual([
+      ["http://127.0.0.1:8711/api/permissions/elsewhere", "Bearer srt_turn"],
+      ["http://other:8700/api/delegations", "Bearer op"],
+    ]);
+  });
+
   test("a start the other machine never confirmed says so, and not to start it again", async () => {
     const lost = { ...delegation, unreachableSince: new Date().toISOString(), to: { ...delegation.to, machine: "david", runId: null } };
     const r = await runCli(["delegate", "start", "far", "--brief", "x"], (t) => t.scripted.reply({ status: 201, body: { ok: true, delegation: lost } }), { env });

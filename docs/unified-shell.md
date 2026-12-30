@@ -248,7 +248,7 @@ One table, `conversations`, in `space.db`, owned by a new service in `src/space/
 
 A conversation an app started ([talks.md](talks.md)) also has `from`: the app and the thing it is about. Its head says so and leads back to the app.
 
-**Retention.** Conversations are archived by the person, not dropped after ten. The transcript itself belongs to the runtime, and a runtime may delete old ones on its own schedule. When it is gone, the conversation opens read-only from the text the search index already holds (`session_messages`), and says so.
+**Retention.** Conversations are archived by the person, not dropped after ten. Going on in an archived chat or topic (a message, or an order in it) brings it back; a turn the person did not start leaves it where it is, and an archived group takes no message. The transcript itself belongs to the runtime, and a runtime may delete old ones on its own schedule. When it is gone, the conversation opens read-only from the text the search index already holds (`session_messages`), and says so.
 
 ### As built: the record beside the stores
 

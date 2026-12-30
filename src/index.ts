@@ -211,15 +211,24 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // The conversations apps start (docs/talks.md); the service is made with the conversations below.
   const talkStore = new TalkStore(store.db);
   let talks: TalkService | undefined;
-  const forgetTalks = (app: string) => (talks ? talks.forget(app) : talkStore.forget(app));
+  /** The app was removed: what the person let it and its agents do was not said to a later app of its name. An installed package that is off, or changes its version, keeps it. */
+  const forgetRights = (app: string) => {
+    if (packageStore.installed(app)) return;
+    if (talks) talks.forget(app);
+    else talkStore.forget(app);
+    permissions.forget(app); microphones.forget(app);
+  };
   const packageLifecycle = new PackageLifecycle(packageInstaller, {
     suspend: (app) => packageRuntime.suspend(app),
     activate: activatePackage,
     verify: (app) => packageRuntime.verify(app),
-    forget: (app) => packageRuntime.forget(app),
+    forget: async (app) => {
+      await packageRuntime.forget(app);
+      forgetRights(app);
+    },
     remove: async (app) => {
       await packageRuntime.remove(app);
-      scheduler.forget(app); registry.remove(app); bus.forget(app); forgetTalks(app); microphones.forget(app);
+      scheduler.forget(app); registry.remove(app); bus.forget(app);
       await discover();
     },
   });
@@ -799,6 +808,16 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   }
   // ai-space's own tasks: the space.db snapshot and the weekly verification of every app's newest snapshot.
   scheduler.syncBuiltin(spaceManifest(taskDefaults, undefined, { backups: Boolean(backupUrl) }));
+  // The team (docs/orders.md#team): the built-in Director and Engineer and the members the person adds.
+  const team = new TeamStore(store.db);
+  // What an agent may do (docs/permissions.md): the person's levels and switches, beside the team's rows.
+  const permissions = new PermissionService({
+    store: new PermissionStore(store.db, (agent) => team.byAgent(agent)?.permission),
+    team,
+    subjects: async () => policySubjects({ apps: registry.list(), projects: developStore.projects(), icons: await icons.overrides() }),
+    machines: () => peers.names(),
+    runs: agentRuns,
+  });
   // After the built-in: tasks of an app whose directory disappeared while ai-space was down: no sync registered
   // it, so nothing would ever forget it. A skipped directory of that name is not gone, only broken.
   for (const app of scheduler.leftovers()) {
@@ -806,7 +825,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const s = scheduler.forget(app);
     if (!s) continue;
     bus.forget(app);
-    forgetTalks(app);
+    forgetRights(app);
     console.error(`[space] ${app}: no directory in the workspace, ${s.orphaned.length} task(s) orphaned`);
   }
   // The units of apps that left while the space was down; a skipped directory still owns its unit.
@@ -887,7 +906,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     onRemove: async (app) => {
       scheduler.forget(app);
       bus.forget(app);
-      forgetTalks(app);
+      forgetRights(app);
       void router.sync();
     },
     supervision: { mode: supervisor.mode, lastOf: (app) => (supervisor.mode === "space" ? supervisor.lastOf(app) : undefined) },
@@ -905,16 +924,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       : config.serviceStop
         ? { stopService: (app: string) => runStopCommand(config.serviceStop, app) }
         : {}),
-  });
-  // The team (docs/orders.md#team): the built-in Director and Engineer and the members the person adds.
-  const team = new TeamStore(store.db);
-  // What an agent may do (docs/permissions.md): the person's levels and switches, beside the team's rows.
-  const permissions = new PermissionService({
-    store: new PermissionStore(store.db, (agent) => team.byAgent(agent)?.permission),
-    team,
-    subjects: async () => policySubjects({ apps: registry.list(), projects: developStore.projects(), icons: await icons.overrides() }),
-    machines: () => peers.names(),
-    runs: agentRuns,
   });
   /** An event of ai-space itself (docs/events.md#events-of-ai-space-itself), published as the app `space`. */
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
@@ -1505,7 +1514,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           await supervisor.remove(app).catch((e) => console.error(`[services] ${app}: unit not removed: ${(e as Error).message}`));
           registry.remove(app);
           bus.forget(app);
-          forgetTalks(app);
+          forgetRights(app);
           void router.sync();
           console.log(`[space] ${app}: directory gone, deregistered`);
         },

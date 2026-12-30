@@ -309,7 +309,9 @@ describe("topic decision", () => {
     answer('{"new": "Lamp"}');
     await h.service.idle();
     expect(h.store.topics().map((t) => t.title)).toEqual(["Kitchen"]);
-    expect(h.store.get(moved.id)!.topicId).toBe(1);
+    // The moved one is not left lying there: a turn took it.
+    expect(h.store.get(moved.id)).toMatchObject({ topicId: 1, runId: h.store.topic(1)!.runId });
+    expect(h.turns).toHaveLength(2);
   });
 
   test("only topics active within the look-back window are offered", async () => {
@@ -417,6 +419,40 @@ describe("director turns", () => {
     expect(messages[1]).toEndWith(`〕\n${a}`);
     expect(messages[2]).toEndWith(`〕\n${b}`);
     expect(messages[3]).toBe(c!);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
+  test("orders whose pictures do not fit in one message wait for the next, with their picture", async () => {
+    const h = harness({ noSteer: true });
+    await h.service.submit({ text: "start" });
+    await h.service.idle();
+    for (let i = 1; i <= 5; i++) await h.service.submit({ text: `picture ${i}`, topicId: 1, image: { bytes: PNG } });
+    // By their size, too: the chat takes 10 MB in all.
+    for (const words of ["big a", "big b", "big c"]) await h.service.submit({ text: words, topicId: 1, image: { bytes: Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024 - PNG.length)]) } });
+    await h.service.idle();
+    for (let i = 0; i < 3; i++) {
+      h.turns[i]!.end("ok");
+      await h.service.idle();
+    }
+    const given = h.turns.slice(1).map((t) => [t.turn.message.match(/picture \d|big \w/g), t.turn.images!.length]);
+    expect(given).toEqual([[["picture 1", "picture 2", "picture 3", "picture 4"], 4], [["picture 5", "big a", "big b"], 3], [["big c"], 1]]);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
+  test("into a running turn, orders whose pictures do not fit go in a second message", async () => {
+    const h = harness();
+    // Waiting together, as after a restart.
+    for (let i = 1; i <= 5; i++) {
+      const { order } = await h.store.add({ clientId: uuid(), text: `picture ${i}`, image: { bytes: PNG, mime: "image/png" } });
+      if (i === 1) h.store.addTopic("Pictures");
+      h.store.sort(order.id, 1, "person");
+    }
+    h.store.patchTopic(1, { sessionId: "sid-1" });
+    const person = scripted();
+    h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-1", cwd: "/" } });
+    h.service.releaseNow(1);
+    await h.service.idle();
+    expect(person.turns[0]!.steered.map((s) => s.images!.length)).toEqual([4, 1]);
     expect(h.store.waiting(1)).toEqual([]);
   });
 
@@ -558,6 +594,74 @@ describe("director turns", () => {
     expect(h.turns).toHaveLength(1);
     expect(h.store.topic(1)!.state).toBe("working");
   });
+});
+
+test("a waiting order the person moves starts where it was put; one a turn took is only put there", async () => {
+  const h = harness({ noSteer: true });
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  await h.service.submit({ text: "behind it", topicId: 1 });
+  await h.service.submit({ text: "queued", topicId: 1, when: "queue" });
+  await h.service.submit({ text: "queued, to a busy one", topicId: 1, when: "queue" });
+  await h.service.idle();
+  h.service.move(2, { title: "Behind" });
+  h.service.move(3, { title: "Queued" });
+  await h.service.idle();
+  h.service.move(4, { topicId: 2 });
+  await h.service.idle();
+  expect(h.bodies.slice(1).map((b) => [String(b.message).split("\n")[1], b.sessionId])).toEqual([["behind it", undefined], ["queued", undefined]]);
+  expect([2, 3].map((id) => h.store.topic(id)!.state)).toEqual(["working", "working"]);
+  expect(h.store.get(4)).toMatchObject({ topicId: 2, runId: null, queued: true });
+  h.turns[1]!.end("ok", "sid-2");
+  await h.service.idle();
+  expect(h.store.get(4)).toMatchObject({ runId: h.store.topic(2)!.runId });
+  // The first one ran already: a new topic for it starts nothing.
+  h.service.move(1, { title: "Only put" });
+  await h.service.idle();
+  expect(h.turns).toHaveLength(4);
+  expect(h.store.topic(4)!.state).toBe("done");
+});
+
+test("an order moved while its old topic gives it to a turn runs once", async () => {
+  const h = harness();
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  h.turns[0]!.end("ok");
+  await h.service.submit({ text: "second", topicId: 1 });
+  h.service.move(2, { title: "Moved" });
+  await h.service.idle();
+  expect(h.turns).toHaveLength(2);
+  expect(h.store.get(2)!.topicId).toBe(2);
+  // The old topic's turn has it, so nothing works in the new one.
+  expect([h.store.get(2)!.runId, h.store.topic(2)!.state]).toEqual([h.store.topic(1)!.runId, "done"]);
+});
+
+test("the person's order or message brings an archived topic back; a turn they did not start does not", async () => {
+  const h = harness();
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  h.turns[0]!.end("ok");
+  const archive = () => h.service.renameTopic(1, { archived: true });
+  const archived = () => h.store.topic(1)!.archived;
+  const inChat = (trigger?: "delegation") => {
+    const person = scripted();
+    h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "go on", sessionId: "sid-1", cwd: "/" }, ...(trigger ? { trigger } : {}) });
+    const was = archived();
+    person.turns[0]!.end("ok");
+    return was;
+  };
+  archive();
+  expect(inChat("delegation")).toBe(true);
+  expect(inChat()).toBe(false);
+  archive();
+  await h.service.submit({ text: "second", topicId: 1 });
+  expect(archived()).toBe(false);
+  await h.service.idle();
+  h.turns[1]!.end("ok");
+  archive();
+  h.service.resend(2);
+  expect(archived()).toBe(false);
+  await h.service.idle();
 });
 
 describe("state, events and the notification", () => {

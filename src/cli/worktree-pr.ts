@@ -1,6 +1,6 @@
 import type { PrView } from "../space/worktrees/pr-service.ts";
 import { need, noMore, parseArgs } from "./args.ts";
-import { Client } from "./client.ts";
+import { turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 import { type Ctx, UsageError } from "./types.ts";
 
@@ -31,13 +31,6 @@ export function prLine(pr: PrView): string {
   return parts.join(" · ");
 }
 
-/** The turn's run token when there is one (it may refresh its own topic's), else the operator's. */
-async function client(ctx: Ctx): Promise<Client> {
-  const base = await ctx.client();
-  const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
-}
-
 export const pr = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { send: { kind: "value" } });
   const raw = need(positional, 0, "ID");
@@ -46,7 +39,7 @@ export const pr = async (ctx: Ctx, argv: string[]) => {
   noMore(positional, 1);
   if (flags.send !== undefined && flags.send !== "checks" && flags.send !== "comments") throw new UsageError(`--send takes checks or comments, not ${flags.send}`);
   if (flags.send !== undefined && ctx.io.env.SPACE_RUN_TOKEN?.trim()) throw new UsageError("--send is the person's: a turn does not send its pull request to itself");
-  const c = await client(ctx);
+  const c = await turnClient(ctx);
   if (flags.send) {
     const r = await c.post<{ order: number; checks?: string[]; comments?: number }>(`/api/worktrees/${id}/pr/send`, { what: flags.send });
     if (ctx.flags.json) return ctx.print.data(r), 0;

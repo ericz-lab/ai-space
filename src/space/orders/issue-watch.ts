@@ -51,8 +51,9 @@ export const MIN_EVERY_MINUTES = 5;
 export const MAX_EVERY_MINUTES = 1440;
 /** New topics one poll of one repository opens at most; the rest wait for the next poll. */
 export const MAX_NEW_PER_POLL = 3;
-/** Open labelled issues one poll reads, newest first. */
+/** Open labelled issues one poll reads, newest first; when those are all seen and there are more, up to `LIST_ALL`. */
 export const LIST_LIMIT = 50;
+export const LIST_ALL = 1_000;
 export const MAX_WATCHES = 20;
 /** How often the ticker looks for a repository whose poll is due. */
 export const WATCH_TICK_MS = 60_000;
@@ -327,6 +328,8 @@ export class IssueService {
     let listed;
     try {
       listed = await listLabelled(this.gh, w.repo, w.label, LIST_LIMIT);
+      // The newest are all taken and stay open: older ones wait behind them.
+      if (listed.length >= LIST_LIMIT && listed.filter((i) => !this.watches.seen(w.repo, i.number)).length < MAX_NEW_PER_POLL) listed = await listLabelled(this.gh, w.repo, w.label, LIST_ALL);
       this.noteGh("ok", "");
     } catch (e) {
       const err = e instanceof IssueError ? e : new IssueError(502, (e as Error).message, "error");
