@@ -1,16 +1,17 @@
 import { afterEach, expect, test as always } from "bun:test";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { createServer as createSocketServer } from "node:net";
+import { connect as connectSocket, createServer as createSocketServer } from "node:net";
 import { connect as connectTls } from "node:tls";
 import { dnsAnswer, serveDns } from "./dns.ts";
 import { type LinkState, RelayLink } from "./link.ts";
 import { parseRelay, spaceLabel } from "./protocol.ts";
 import { Relay, type RelayOptions } from "./relay.ts";
 import { serverName } from "./sni.ts";
-import { Meter } from "./splice.ts";
+import { Bucket, Meter, splice } from "./splice.ts";
 import { testCertificate } from "./testing.ts";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { duplexPair } from "node:stream";
 import { join } from "node:path";
 
 // Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
@@ -28,9 +29,9 @@ async function relay(over: Partial<RelayOptions> = {}): Promise<Relay> {
 }
 
 /** A Space whose entry says back what it hears. */
-async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey) {
+async function space(r: Relay, key = generateKeyPairSync("ed25519").privateKey, mute = false) {
   const path = join(await mkdtemp(join(tmpdir(), "e-")), "s");
-  const entry = createSocketServer({ allowHalfOpen: true }, (c) => { c.on("error", () => c.destroy()); c.pipe(c); });
+  const entry = createSocketServer({ allowHalfOpen: !mute }, (c) => { c.on("error", () => c.destroy()); if (mute) c.resume(); else c.pipe(c); });
   await new Promise<void>((done) => entry.listen(path, done));
   const states: LinkState[] = [];
   const publicDer = createPublicKey(key).export({ format: "der", type: "spki" });
@@ -168,4 +169,64 @@ test("a relay's address is a domain, with a port or 443", () => {
   expect(parseRelay("Relay.Example.com:8443")).toEqual({ zone: "relay.example.com", port: 8443 });
   expect(parseRelay("relay.example.com")).toEqual({ zone: "relay.example.com", port: 443 });
   for (const bad of ["", "localhost", "https://relay.example.com", "a..b", "a.b:0", "a.b:99999", "a.b/x"]) expect(parseRelay(bad)).toBeUndefined();
+});
+
+/** Opens `n` visitors that say their first message and then nothing; how many the relay still holds is `held()`. */
+async function knock(r: Relay, name: string, n: number) {
+  const bytes = await hello(name); let left = n;
+  const all = Array.from({ length: n }, () => { const c = connectSocket({ host: "127.0.0.1", port: r.port() }, () => c.write(bytes)); c.on("error", () => {}); c.on("close", () => { left--; }); c.resume(); return c; });
+  ends.push(() => { for (const c of all) c.destroy(); });
+  return { all, held: () => left };
+}
+
+test("one address holds only its share of a Space, and a visitor that stays silent loses its place", async () => {
+  const r = await relay({ openMs: 200, limits: { streamsPerVisitor: 5 } }), a = await space(r, undefined, true);
+  const k = await knock(r, `x.${a.label}.${ZONE}`, 12);
+  await until(() => k.held() === 5);
+  expect(a.link.open()).toBeLessThanOrEqual(5);
+  await until(() => k.held() === 0);
+  await until(() => a.link.open() === 0);
+});
+
+test("knocking and running does not make the Space dial without end", async () => {
+  const r = await relay({ limits: { visits: [0, 20] } }), a = await space(r);
+  const bytes = await hello(`${a.label}.${ZONE}`);
+  let most = 0; const look = setInterval(() => { most = Math.max(most, a.link.open()); }, 1); ends.push(() => clearInterval(look));
+  await Promise.all(Array.from({ length: 200 }, () => new Promise<void>((done) => { const c = connectSocket({ host: "127.0.0.1", port: r.port() }, () => c.write(bytes, () => c.destroy())); c.on("error", () => {}); c.on("close", () => done()); })));
+  await Bun.sleep(100);
+  expect(most).toBeLessThanOrEqual(20);
+  await until(() => a.link.open() === 0);
+  expect((r as unknown as { waiting: Map<string, unknown> }).waiting.size).toBe(0);
+});
+
+test("a bucket lets a burst through and then its rate", () => {
+  let now = 0;
+  const b = new Bucket(2, 3, () => now);
+  expect([b.take(), b.take(), b.take(), b.take(), b.full]).toEqual([true, true, true, false, false]);
+  now = 500; expect([b.take(), b.take()]).toEqual([true, false]);
+  now = 9000; expect(b.full).toBe(true);
+});
+
+test("the name server ends a caller that asks on and on, and answers \"anything\" with little", async () => {
+  const zone = { zone: ZONE, address: "192.0.2.1", nameServer: "ns.test", proofs: () => ["p".repeat(43), "q".repeat(43)] };
+  const q = Buffer.concat([Buffer.from([0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]), ...ZONE.split(".").flatMap((l) => [Buffer.from([l.length]), Buffer.from(l)]), Buffer.from([0, 0, 255, 0, 1])]);
+  expect(dnsAnswer(q, zone)!.length).toBeLessThan(q.length * 5);
+  const s = await serveDns(zone, { host: "127.0.0.1", port: 0 }); ends.push(s.close);
+  let got = 0;
+  await new Promise<void>((done) => {
+    const c = connectSocket({ host: "127.0.0.1", port: s.port }, () => { const one = Buffer.concat([Buffer.from([0, q.length]), q]); const timer = setInterval(() => c.write(one), 1); c.on("close", () => { clearInterval(timer); done(); }); });
+    c.on("error", () => {}); c.on("data", (d) => { got += d.length; });
+  });
+  expect(got).toBeLessThanOrEqual(16 * 300);
+});
+
+test("a side that ended may still read, until nothing comes any more", async () => {
+  const [far, a] = duplexPair({ allowHalfOpen: true }), [near, b] = duplexPair({ allowHalfOpen: true });
+  let over = false, got = "";
+  splice(a, b, undefined, () => { over = true; }, 80);
+  far.on("data", (d) => { got += d; }); far.on("error", () => {}); near.on("error", () => {}); near.resume();
+  far.end();
+  for (let i = 0; i < 5; i++) { await Bun.sleep(30); near.write("x"); }
+  expect([over, got]).toEqual([false, "xxxx".padEnd(got.length, "x")]);
+  await until(() => over, 1000);
 });

@@ -53,20 +53,25 @@ export function dnsAnswer(query: Uint8Array, z: DnsZone): Buffer | undefined {
   if (!inside || cls !== 1) return reply(5, []);
   const soa = () => record(labels(z.zone), SOA, TTL, Buffer.concat([labels(z.nameServer), labels(`hostmaster.${z.zone}`), ...[1, 3600, 600, 86_400, PROOF_TTL].map(u32)]));
   const out: Buffer[] = [];
+  // "Anything you have" gets one small record: a forged sender makes a name server a weapon by large answers.
   if (name === z.zone && (type === SOA || type === ANY)) out.push(soa());
-  if (name === z.zone && (type === NS || type === ANY)) out.push(record(asked, NS, TTL, labels(z.nameServer)));
-  if (type === TXT || type === ANY) for (const v of z.proofs(name)) out.push(record(asked, TXT, PROOF_TTL, Buffer.concat([Buffer.from([v.length]), Buffer.from(v, "latin1")])));
-  if ((type === A || type === ANY) && !name.startsWith("_")) out.push(record(asked, A, TTL, Buffer.from(z.address.split(".").map(Number))));
+  if (name === z.zone && type === NS) out.push(record(asked, NS, TTL, labels(z.nameServer)));
+  if (type === TXT) for (const v of z.proofs(name)) out.push(record(asked, TXT, PROOF_TTL, Buffer.concat([Buffer.from([v.length]), Buffer.from(v, "latin1")])));
+  if (type === A && !name.startsWith("_")) out.push(record(asked, A, TTL, Buffer.from(z.address.split(".").map(Number))));
   // Every name exists, so one without the kind asked for is an empty answer, not "no such name".
   return reply(0, out, out.length ? [] : [soa()]);
 }
+
+const TCP_MS = 5000, TCP_QUESTIONS = 16;
 
 /** Answers on UDP and TCP at `host:port` until closed. */
 export async function serveDns(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
   const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (a) socket.send(a, port, address); } } });
   const tcp: TcpServer = createServer((c) => {
-    let held = Buffer.alloc(0);
-    c.setTimeout(5000, () => c.destroy());
+    let held = Buffer.alloc(0), asked = 0;
+    // A resolver asks once or twice and goes. One that keeps asking, or does not read, is ended.
+    const late = setTimeout(() => c.destroy(), TCP_MS);
+    c.on("close", () => clearTimeout(late));
     c.on("error", () => c.destroy());
     c.on("data", (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
@@ -74,8 +79,8 @@ export async function serveDns(zone: DnsZone, at: { host: string; port: number }
       while (held.length >= 2 && held.length >= 2 + held.readUInt16BE(0)) {
         const size = held.readUInt16BE(0), a = dnsAnswer(held.subarray(2, 2 + size), zone);
         held = held.subarray(2 + size);
-        if (!a) return c.destroy();
-        c.write(Buffer.concat([u16(a.length), a]));
+        if (!a || ++asked > TCP_QUESTIONS) return c.destroy();
+        if (!c.write(Buffer.concat([u16(a.length), a]))) return c.destroy();
       }
     });
   });

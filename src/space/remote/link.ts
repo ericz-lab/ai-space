@@ -1,7 +1,7 @@
 import { type KeyObject, sign } from "node:crypto";
 import { connect as connectSocket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
-import { CONNECT_LABEL, challengeText, type RelayAddress, readLines, sendLine, SILENT_MS } from "./protocol.ts";
+import { CONNECT_LABEL, challengeText, type RelayAddress, readLines, sendLine, SILENT_MS, spaceLabel } from "./protocol.ts";
 import { splice } from "./splice.ts";
 
 /**
@@ -29,11 +29,14 @@ export type LinkOptions = {
 /** A refusal the Space cannot mend by asking again soon. */
 const REFUSED_RETRY_MS = 10 * 60_000;
 const DIAL_MS = 15_000;
+/** What this Space dials for visitors, whatever the relay asks: open at once, and not yet standing. */
+const MAX_VISITORS = 256, MAX_DIALS = 48;
 
 export class RelayLink {
   private control?: TLSSocket;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly visitors = new Set<TLSSocket>();
+  private dials = 0;
   private stopped = true;
   private failures = 0;
   private heardAt = 0;
@@ -101,8 +104,9 @@ export class RelayLink {
       this.heardAt = Date.now();
       if (typeof m.challenge === "string") sendLine(c, { sig: sign(null, challengeText(this.connectHost, m.challenge), this.o.key).toString("base64url") });
       else if (m.ok === true && typeof m.host === "string" && typeof m.port === "number") {
-        // The relay may only give a name under its own zone.
-        if (!m.host.endsWith(`.${this.o.relay.zone}`)) return void c.destroy();
+        // The name is this key's own; the relay has none to give.
+        const mine = `${spaceLabel(this.o.publicDer)}.${this.o.relay.zone}`;
+        if (m.host !== mine || !Number.isInteger(m.port) || m.port < 1 || m.port > 65_535) return void c.destroy();
         this.connected = true; this.failures = 0;
         this.o.onState({ state: "connected", host: m.host, port: m.port });
       } else if (typeof m.error === "string") { refused = m.error.slice(0, 80); this.o.onState({ state: "refused", reason: refused }); }
@@ -123,11 +127,14 @@ export class RelayLink {
 
   private visitor(token: string): void {
     const path = this.o.entry();
-    if (!path) return;
+    if (!path || this.visitors.size >= MAX_VISITORS || this.dials >= MAX_DIALS) return;
     const s = this.tls();
-    this.visitors.add(s);
-    s.once("close", () => this.visitors.delete(s));
+    this.visitors.add(s); this.dials++;
+    let dialling = true;
+    const dialled = () => { if (dialling) { dialling = false; this.dials--; } };
+    s.once("close", () => { this.visitors.delete(s); dialled(); });
     s.once("secureConnect", () => {
+      dialled();
       sendLine(s, { hello: "data", token });
       splice(s, connectSocket({ path, allowHalfOpen: true }));
     });

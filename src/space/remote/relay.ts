@@ -3,7 +3,7 @@ import { type AddressInfo, connect, createServer, type Server, type Socket } fro
 import { createServer as createTlsServer, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { CONNECT_LABEL, helloKey, isSpaceLabel, PING_EVERY_MS, readLines, sendLine, SILENT_MS, signedChallenge, spaceLabel } from "./protocol.ts";
 import { serverName } from "./sni.ts";
-import { Meter, splice } from "./splice.ts";
+import { Bucket, Meter, splice } from "./splice.ts";
 
 /**
  * The relay (docs/remote.md#the-relay): one public port where Spaces wait and visitors arrive. It reads the name a
@@ -13,16 +13,21 @@ import { Meter, splice } from "./splice.ts";
 
 export type RelayLimits = {
   spaces: number;
-  /** Visitors' connections to one Space at a time, and from one address over all Spaces. */
+  /** Visitors' connections to one Space at a time, how many of them from one address, and all connections of one address. */
   streamsPerSpace: number;
+  streamsPerVisitor: number;
   streamsPerAddress: number;
+  /** New connections, as [a second, at once]: of one address, of one address as a visitor, and for one Space. */
+  arrivals: [number, number];
+  visits: [number, number];
+  visitsPerSpace: [number, number];
   /** Bytes a second for one Space, both ways together, and what may pass at once. */
   bytesPerSecond: number;
   burstBytes: number;
   /** A connection where nothing moves for this long is closed. */
   idleMs: number;
 };
-export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 96, streamsPerAddress: 256, bytesPerSecond: 2_000_000, burstBytes: 8_000_000, idleMs: 5 * 60_000 };
+export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 192, streamsPerVisitor: 40, streamsPerAddress: 256, arrivals: [50, 250], visits: [10, 120], visitsPerSpace: [30, 200], bytesPerSecond: 2_000_000, burstBytes: 8_000_000, idleMs: 5 * 60_000 };
 
 export type RelayOptions = {
   zone: string;
@@ -40,7 +45,7 @@ export type RelayOptions = {
   openMs?: number;
 };
 
-type Space = { label: string; control: TLSSocket; meter: Meter; streams: number; heardAt: number; proofs: string[] };
+type Space = { label: string; control: TLSSocket; meter: Meter; visits: Bucket; streams: number; from: Map<string, number>; heardAt: number; proofs: string[] };
 type Waiting = { visitor: Socket; label: string; timer: ReturnType<typeof setTimeout> };
 
 export class Relay {
@@ -49,6 +54,8 @@ export class Relay {
   private readonly spaces = new Map<string, Space>();
   private readonly waiting = new Map<string, Waiting>();
   private readonly addresses = new Map<string, number>();
+  private readonly arrivals = new Map<string, Bucket>();
+  private readonly visits = new Map<string, Bucket>();
   private readonly open = new Set<Socket>();
   private front?: Server;
   private inner?: TlsServer;
@@ -97,6 +104,7 @@ export class Relay {
   }
 
   private ping(): void {
+    for (const buckets of [this.arrivals, this.visits]) for (const [from, b] of buckets) if (b.full) buckets.delete(from);
     for (const s of this.spaces.values()) {
       if (Date.now() - s.heardAt > SILENT_MS) s.control.destroy();
       else sendLine(s.control, { ping: 1 });
@@ -107,7 +115,8 @@ export class Relay {
   private arrive(socket: Socket): void {
     const from = socket.remoteAddress ?? "";
     const count = this.addresses.get(from) ?? 0;
-    if (count >= this.limits.streamsPerAddress) { socket.destroy(); return; }
+    socket.on("error", () => socket.destroy());
+    if (count >= this.limits.streamsPerAddress || !this.may(this.arrivals, from, this.limits.arrivals)) { socket.destroy(); return; }
     this.addresses.set(from, count + 1);
     this.open.add(socket);
     socket.on("close", () => {
@@ -115,7 +124,6 @@ export class Relay {
       const n = (this.addresses.get(from) ?? 1) - 1;
       if (n > 0) this.addresses.set(from, n); else this.addresses.delete(from);
     });
-    socket.on("error", () => socket.destroy());
     socket.setTimeout(this.o.helloMs ?? 5000, () => socket.destroy());
     let held: Buffer = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
@@ -128,20 +136,37 @@ export class Relay {
       if (name === this.connectHost) {
         socket.setTimeout(this.limits.idleMs);
         splice(socket, connect({ host: "127.0.0.1", port: this.innerPort, allowHalfOpen: true, noDelay: true }));
-      } else this.visitor(socket, name);
+      } else this.visitor(socket, name, from);
     };
     socket.on("data", onData);
   }
 
-  private visitor(socket: Socket, name: string): void {
+  private may(buckets: Map<string, Bucket>, from: string, [rate, burst]: [number, number]): boolean {
+    let b = buckets.get(from);
+    if (!b) buckets.set(from, (b = new Bucket(rate, burst)));
+    return b.take();
+  }
+
+  private visitor(socket: Socket, name: string, from: string): void {
     const tail = `.${this.o.zone}`;
     const label = name.endsWith(tail) ? name.slice(0, -tail.length).split(".").at(-1)! : "";
     const space = this.spaces.get(label);
-    if (!space || space.streams >= this.limits.streamsPerSpace) { socket.destroy(); return; }
-    space.streams++;
-    socket.on("close", () => { space.streams--; });
-    const token = randomBytes(24).toString("base64url");
-    const timer = setTimeout(() => { this.waiting.delete(token); socket.destroy(); }, this.o.openMs ?? 10_000);
+    const mine = space?.from.get(from) ?? 0;
+    // The address before the Space: one that knocks too often must not use up what the Space takes from everybody.
+    if (!space || space.streams >= this.limits.streamsPerSpace || mine >= this.limits.streamsPerVisitor || !this.may(this.visits, from, this.limits.visits) || !space.visits.take()) { socket.destroy(); return; }
+    space.streams++; space.from.set(from, mine + 1);
+    const token = randomBytes(24).toString("base64url"), openMs = this.o.openMs ?? 10_000;
+    const timer = setTimeout(() => { this.waiting.delete(token); socket.destroy(); }, openMs);
+    // A visitor that says nothing after its first message never finished the handshake and only holds a place.
+    const hello = socket.bytesRead;
+    const silent = setTimeout(() => { if (socket.bytesRead <= hello) socket.destroy(); }, openMs * 1.5);
+    socket.on("close", () => {
+      clearTimeout(timer); clearTimeout(silent);
+      this.waiting.delete(token);
+      space.streams--;
+      const n = (space.from.get(from) ?? 1) - 1;
+      if (n > 0) space.from.set(from, n); else space.from.delete(from);
+    });
     this.waiting.set(token, { visitor: socket, label, timer });
     socket.setTimeout(this.limits.idleMs);
     sendLine(space.control, { open: token });
@@ -187,7 +212,7 @@ export class Relay {
     const refusal = !isSpaceLabel(label) || !this.o.allows(label) ? "not-allowed" : !before && this.spaces.size >= this.limits.spaces ? "full" : undefined;
     if (refusal) { sendLine(control, { error: refusal, label }); control.end(); return undefined; }
     before?.control.destroy();
-    const me: Space = { label, control, meter: before?.meter ?? new Meter(this.limits.bytesPerSecond, this.limits.burstBytes), streams: 0, heardAt: Date.now(), proofs: [] };
+    const me: Space = { label, control, meter: before?.meter ?? new Meter(this.limits.bytesPerSecond, this.limits.burstBytes), visits: before?.visits ?? new Bucket(...this.limits.visitsPerSpace), streams: 0, from: new Map(), heardAt: Date.now(), proofs: [] };
     this.spaces.set(label, me);
     control.on("end", () => control.destroy());
     control.on("close", () => { if (this.spaces.get(label) === me) { this.spaces.delete(label); this.o.log?.(`[relay] ${label} left`); } });
