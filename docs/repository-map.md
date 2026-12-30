@@ -1105,6 +1105,10 @@ Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) a
 
 `SPACE_APP` (`space`), the app name ai-space itself acts under and the one place it is defined: the operator's bus caller, the app of its own notifications, model calls, backups and logs, the app of the built-in agents. Reserved for it; a leaf with no imports, so the panel's bundles may read it.
 
+### src/space/text.ts
+
+`cutText(s, max)` and `clip(s, max)` (with an ellipsis) shorten a text by whole characters, so that no title or notification ends in half an emoji. Pure, shared with the panel.
+
 ### src/space/ui-kit.ts
 
 Serves Space Tiles, the built-in apps' stylesheet `src/web/ui-kit/kit.css`, at `/_space/ui.css` (docs/ui-kit.md): the router sends every app hostname's `/_space/*` here, so a page links it on its own origin; read once, on every request under `dev`.

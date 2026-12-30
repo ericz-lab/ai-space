@@ -23,9 +23,9 @@ test("declared actions are buttons in the reader's language; a notification with
 });
 
 test("a thread with a reply target names it before it is read; one with actions only has no target line", () => {
-  expect(render(h(InboxThread, { item: item({ reply: { kind: "topic", topic: 1 } }), appTitle: "Space", onChange: () => {} }))).toContain("Topic: #1");
-  expect(render(h(InboxThread, { item: item({ reply: { kind: "session", agent: "my-app/helper", session: "sess-0001" } }), appTitle: "Space", onChange: () => {} }), "zh")).toContain("对话：my-app/helper");
-  expect(render(h(InboxThread, { item: item({ actions: [{ id: "retry", label: "Retry" }] }), appTitle: "Space", onChange: () => {} }))).toBe(`<div class="inbox-thread"></div>`);
+  expect(render(h(InboxThread, { item: item({ reply: { kind: "topic", topic: 1 } }), appTitle: "Space", onChange: () => {}, draft: "", onDraft: () => {} }))).toContain("Topic: #1");
+  expect(render(h(InboxThread, { item: item({ reply: { kind: "session", agent: "my-app/helper", session: "sess-0001" } }), appTitle: "Space", onChange: () => {}, draft: "", onDraft: () => {} }), "zh")).toContain("对话：my-app/helper");
+  expect(render(h(InboxThread, { item: item({ actions: [{ id: "retry", label: "Retry" }] }), appTitle: "Space", onChange: () => {}, draft: "", onDraft: () => {} }))).toBe(`<div class="inbox-thread"></div>`);
 });
 
 test("a waiting request is drawn as the chat's approval or question card", () => {

@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
+import { cutText } from "../text.ts";
 import { PathError, newDirectory, realDirectory } from "./paths.ts";
 import type { CliView } from "./cli.ts";
 import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
@@ -105,7 +106,7 @@ const TITLE_MAX = 80;
 export function titleFrom(message: string, max = 60): string {
   const line = message.trim().split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   if (line.length <= max) return line;
-  const cut = line.slice(0, max);
+  const cut = cutText(line, max);
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
@@ -279,7 +280,7 @@ export class DevelopService {
         throw new DevelopError(status, (e as Error).message);
       }
     }
-    const made = this.store.addSession({ projectId: p.id, cwd, worktreeId, title: input.title?.trim().slice(0, TITLE_MAX) ?? "", model: input.model ?? null, permission: input.permission ?? "ask", effort: input.effort ?? null });
+    const made = this.store.addSession({ projectId: p.id, cwd, worktreeId, title: cutText(input.title?.trim() ?? "", TITLE_MAX), model: input.model ?? null, permission: input.permission ?? "ask", effort: input.effort ?? null });
     if (made.title) this.opts.hooks?.changed(made.id, { title: made.title });
     return made;
   }
@@ -288,7 +289,7 @@ export class DevelopService {
   updateSession(id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }): DevelopSession {
     this.session(id);
     const updated = this.store.updateSession(id, {
-      ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, TITLE_MAX) } : {}),
+      ...(patch.title !== undefined ? { title: cutText(patch.title.trim(), TITLE_MAX) } : {}),
       ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
       ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
       ...(patch.read !== undefined ? { unread: !patch.read } : {}),
@@ -311,7 +312,7 @@ export class DevelopService {
   fork(id: number): DevelopSession {
     const s = this.session(id);
     if (!s.sid) throw new DevelopError(409, `develop session #${id} has no conversation to fork yet`);
-    const title = `${s.title || "Session"} (fork)`.slice(0, TITLE_MAX);
+    const title = cutText(`${s.title || "Session"} (fork)`, TITLE_MAX);
     return this.store.addSession({ projectId: s.projectId, cwd: s.cwd, worktreeId: s.worktreeId, title, model: s.model, permission: s.permission, effort: s.effort, runtime: s.runtime, forkSid: s.sid });
   }
 

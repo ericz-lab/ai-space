@@ -8,6 +8,9 @@
  *   ko  an error, `LATE_MS` after the stop
  *   ja  nothing, ever
  *   en  as zh, and the person goes on speaking: a longer draft that revises the first comes `MORE_FRAMES` later
+ *   auto  the link drops after the draft
+ *
+ * A clip is heard whole, in every language but `ko`, which fails there too.
  */
 import { identityProof } from "../../../../src/space/speech/speech-server.ts";
 import { fieldsOrNull } from "../../../../src/space/decode.ts";
@@ -28,10 +31,14 @@ export function startSpeech(): { url: string; stop(): void } {
   const server = Bun.serve<Hears>({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(req, srv) {
+    async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/api/identity") return Response.json({ ok: true, app: "e2e-speech", proof: identityProof(SPEECH_TOKEN, url.searchParams.get("nonce") ?? "") });
       if (url.pathname === "/api/voices") return Response.json({ voices: [] });
+      if (url.pathname === "/api/asr") {
+        const language = String((await req.formData()).get("language") ?? "");
+        return language === "ko" ? Response.json({ error: "the model stopped" }, { status: 500 }) : Response.json({ text: WHOLE, language: "zh", segments: [] });
+      }
       if (url.pathname === "/api/asr/realtime" && srv.upgrade(req, { data: { language: "", frames: 0 } })) return undefined;
       return new Response("not found", { status: 404 });
     },
@@ -40,6 +47,7 @@ export function startSpeech(): { url: string; stop(): void } {
         const say = (event: Record<string, unknown>) => void ws.send(JSON.stringify(event));
         if (typeof m !== "string") {
           if (++ws.data.frames === 3) say({ type: "partial", segment_id: 0, text: DRAFT });
+          if (ws.data.frames === 5 && !ws.data.language) return ws.close(1011, "gone");
           if (ws.data.frames === 3 + MORE_FRAMES && ws.data.language === "en") say({ type: "partial", segment_id: 0, text: MORE });
           return;
         }

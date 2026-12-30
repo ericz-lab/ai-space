@@ -9,7 +9,7 @@ import { imeKey, submitsChat } from "../ime-keys.ts";
 import { relTime } from "../format.ts";
 import { LangContext, translate, type Key as PanelKey } from "../i18n.ts";
 import { routeAt } from "../run-follow.ts";
-import type { VoiceState } from "../voice.ts";
+import type { VoiceNote, VoiceState } from "../voice.ts";
 import { Conversation, type AiMsg, type Msg } from "./conversation.ts";
 import { browserDictation, Dictation, dictationMode } from "./dictation.ts";
 import { type Key, type Lang, tr } from "./i18n.ts";
@@ -171,6 +171,7 @@ export function Assistant(props: {
   const micMode = useMemo(() => dictationMode(speech, browserDictation()), [speech]);
   const [voice, setVoice] = useState<VoiceState>("idle");
   const [voiceError, setVoiceError] = useState("");
+  const [voiceNote, setVoiceNote] = useState<VoiceNote | null>(null);
   const dictation = useRef<Dictation | null>(null);
   const caret = useRef<number | null>(null);
   const voiceBusy = voice !== "idle";
@@ -184,6 +185,7 @@ export function Assistant(props: {
     const before = value.slice(0, start);
     const after = value.slice(end);
     setVoiceError("");
+    setVoiceNote(null);
     const d = (dictation.current = new Dictation(micMode, lang, (said) => {
       const r = spliceDictation(before, said, after);
       caret.current = r.caret;
@@ -195,7 +197,7 @@ export function Assistant(props: {
         const at = caret.current;
         requestAnimationFrame(() => { const box = inputRef.current; if (box) { box.focus(); if (at !== null) box.setSelectionRange(at, at); } });
       }
-    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg }))));
+    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg })), setVoiceNote));
     void d.start();
   };
   useEffect(() => () => dictation.current?.dispose(), []);
@@ -435,6 +437,7 @@ export function Assistant(props: {
             </div>
           )}
           {(contextError || imageError || voiceError || choiceError || stopError) && <p className="err" role="alert">{contextError || imageError || voiceError || choiceError || stopError}</p>}
+          {voiceNote && !voiceError && <p className="note" role="status">{t(`note.${voiceNote.kind}`, voiceNote)}</p>}
           <div className="box">
             <textarea
               dir="auto"

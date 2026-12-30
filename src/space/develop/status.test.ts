@@ -170,6 +170,8 @@ describe("a session that waits, in front of the person or not", () => {
     const run = { id: "r1", status: "running", runtime: "claude" };
     const open = new OpenConversations();
     const sent: DevelopNotification[] = [];
+    /** The keys the inbox still has to handle. */
+    const toHandle = new Set<string>();
     const now = { setting, state: "idle", asks: [] as string[] };
     let listener: RunListener | undefined;
     const status = new DevelopStatus({
@@ -179,7 +181,8 @@ describe("a session that waits, in front of the person or not", () => {
       shown: () => open.has(PAGE),
       onLeave: (fn: () => void) => open.onLeave(fn),
       unansweredMs: WAIT,
-      notify: async (n: DevelopNotification) => void sent.push(n),
+      notify: async (n: DevelopNotification) => void (sent.push(n), toHandle.add(n.key)),
+      settled: (key: string) => void toHandle.delete(key),
     } as unknown as ConstructorParameters<typeof DevelopStatus>[0]);
     status.started(ID, run);
     const said = (asks: string[], type: string) => {
@@ -187,7 +190,7 @@ describe("a session that waits, in front of the person or not", () => {
       listener!.onEvent({ line: JSON.stringify({ type, id: "a" }) } as Parameters<RunListener["onEvent"]>[0]);
     };
     return {
-      status, sent, now,
+      status, sent, now, toHandle,
       ask: (title = "rm -rf build") => said([JSON.stringify({ type: "approval_request", id: "a", tool: "Bash", title })], "approval_request"),
       answer: () => said([], "approval_resolved"),
       /** A device shows it, as a conversation, until the returned function is called. */
@@ -209,7 +212,10 @@ describe("a session that waits, in front of the person or not", () => {
     s.look()();
     await later();
     expect(s.sent).toHaveLength(1);
+    // Looked at is not answered: the inbox has it until then.
+    expect([...s.toHandle]).toEqual([`develop:${ID}:needs`]);
     s.answer();
+    expect([...s.toHandle]).toEqual([]);
     s.ask("ls");
     expect(s.sent.map((n) => n.text)).toEqual(["Bash: rm -rf build", "Bash: ls"]);
     s.status.close();

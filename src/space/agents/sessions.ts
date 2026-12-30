@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { addMissingColumns } from "../sqlite.ts";
+import { cutText } from "../text.ts";
 
 /**
  * Recent chat sessions per agent, so the panel can list and resume them.
@@ -107,7 +108,7 @@ export class SessionStore {
       }
       this.db
         .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid, cwd, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid), cwd = COALESCE(excluded.cwd, cwd), context = COALESCE(context, excluded.context)")
-        .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null, pageContext);
+        .run(agent, sid, prev?.title || cutText(title, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null, pageContext);
     });
     tx();
   }

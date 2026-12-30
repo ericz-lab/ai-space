@@ -16,7 +16,7 @@ import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { onLeaving } from "../leaving.ts";
-import { LiveVoice, loadVoiceLanguage, voiceLanguage } from "../voice.ts";
+import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote } from "../voice.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
@@ -201,6 +201,9 @@ export default function DevelopComposer({
   // What is being said into this box; `waits`: Enter was pressed, and it goes with the last words.
   const voice = useDictation(session.id);
   const waits = !!voice?.sends;
+  /** How the last one ended, when it was not the person who ended it. */
+  const [voiceNote, setVoiceNote] = useState<VoiceNote | null>(null);
+  const note = voice ? voice.note : voiceNote;
   // A Develop session's own lists, by its number; another conversation brings what its agent has.
   const own = typeof session.id === "number" ? session.id : null;
   const findFiles = tools ? tools.files : own !== null ? (q: string) => searchFiles(own, q) : null;
@@ -375,6 +378,7 @@ export default function DevelopComposer({
   }, [plain?.prefill, loadedFor]);
   useEffect(() => setErr(""), [plain?.heldBy]);
   useEffect(() => {
+    setVoiceNote(null);
     const trouble = troubles.get(session.id);
     if (trouble) tell(trouble);
     troubles.delete(session.id);
@@ -515,6 +519,7 @@ export default function DevelopComposer({
     }
     const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
+    setVoiceNote(null);
     // The box is empty from the press: what is written while the answer is on its way is the next message.
     remember(message);
     setPicks(session.id, []);
@@ -539,7 +544,7 @@ export default function DevelopComposer({
   };
   latest.current = submit;
   /** Why the words said are not on their way; they are in the box. */
-  const tell = (x: Trouble) => setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
+  const tell = (x: Trouble) => "note" in x ? setVoiceNote(x.note) : setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
   // As it was last drawn for this session, so that the message goes there with what is attached, whichever is shown by then.
   useEffect(() => {
     if (loadedFor !== session.id) return;
@@ -552,7 +557,8 @@ export default function DevelopComposer({
     const spoken = dictationAt(session.id);
     if (spoken) return spoken.stop();
     setErr("");
-    const begun = dictate(session.id, text, (onText, onState, onError) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang)));
+    setVoiceNote(null);
+    const begun = dictate(session.id, text, (onText, onState, onError, onNote) => new LiveVoice("", onText, onState, onError, voiceLanguage(loadVoiceLanguage(), lang), undefined, onNote));
     if (composing.current) begun.compose(true);
     begun.start();
   };
@@ -782,6 +788,7 @@ export default function DevelopComposer({
           </button>
         </p>
       )}
+      {note && <p className="develop-hint" role="status">{t(`mic.note.${note.kind}`, note)}</p>}
       {err && <p className="develop-err" role="alert">{err}</p>}
     </div>
   );

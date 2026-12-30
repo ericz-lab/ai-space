@@ -1,10 +1,10 @@
+import { clip } from "../text.ts";
 import { pendingOf } from "./reply.ts";
 import type { Level } from "./types.ts";
 
 /** What a conversation's notification says, a Develop session's and any other's alike (docs/notify.md#conversations). */
 export type TurnWords = { level: Level; title: string; text: string };
 
-export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_TEXT = 300;
 
 /** A turn waits for the person: what the first of its open requests (`RunRegistry.openRequests`) asks. */

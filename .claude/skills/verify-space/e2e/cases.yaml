@@ -175,6 +175,35 @@ cases:
       - click: role=button[name="Mark all read"]
       - text: 0 unread
 
+  - id: inbox-reply-draft
+    title: A reply being typed in a thread is still there after another row was opened, and gone once it is sent
+    tags: [inbox, shell]
+    timeout: 15000
+    steps:
+      - goto: /
+      - type: { into: main textarea, text: "reply to this one" }
+      - press: Enter
+      - text: "echo: reply to this one"
+      - js: |-
+          (async () => {
+            const { conversations } = await (await fetch("/api/conversations")).json();
+            const c = conversations.find((x) => x.title.includes("reply to this one"));
+            if (!c?.sid) return false;
+            const say = (title, more) => fetch("/api/notify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: "space", level: "warn", title, text: "e2e", ...more }) });
+            await say("E2E another row");
+            return (await say("E2E takes a reply", { reply: { agent: c.agent, session: c.sid } })).ok;
+          })()
+      - goto: /#/inbox
+      - click: text="E2E takes a reply"
+      - type: { into: .inbox-reply textarea, text: "half a reply" }
+      - click: text="E2E another row"
+      - gone: .inbox-reply textarea
+      - click: text="E2E takes a reply"
+      - js: 'document.querySelector(".inbox-reply textarea")?.value === "half a reply"'
+      - shot: kept
+      - click: .inbox-reply button
+      - js: 'document.querySelector(".inbox-reply textarea")?.value === "" && document.querySelector(".inbox-replies")?.innerText.includes("half a reply")'
+
   - id: orders-window
     title: The Orders window opens with the new-order composer
     tags: [orders]
@@ -621,6 +650,8 @@ cases:
     title: When the last words cannot be transcribed nothing goes, and the box keeps what was heard and says so
     tags: [shell, chat, dictation]
     speech: true
+    # The recording is tried once more as a clip, which fails too.
+    allow: ["/api/voice/transcribe"]
     timeout: 15000
     steps:
       - goto: /
@@ -634,6 +665,46 @@ cases:
       - text: "Not sent: the end of what you said could not be transcribed"
       - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后" && document.querySelectorAll(".develop-person").length === 1'
       - shot: failed
+
+  - id: shell-dictate-link-lost
+    title: The link drops while the person speaks; the recording goes on and says so, and Stop brings all of it
+    tags: [shell, phone, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'auto'), true)"
+      - click: .develop-mic
+      - text: "The connection dropped. Still recording"
+      - see: .develop-mic.recording
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+      - shot: dropped
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。"'
+      - noText: "The connection dropped"
+      - noText: "Voice input failed"
+
+  - id: shell-dictate-limit
+    title: Ten seconds before a dictation's 90 are up the box says so; then it ends by itself, says why and keeps every word
+    tags: [shell, phone, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      # The 80 and the 10 seconds pass in two each.
+      - js: "(window.setTimeout = ((real) => (f, ms, ...a) => real(f, ms === 80000 || ms === 10000 ? 2000 : ms, ...a))(window.setTimeout.bind(window)), true)"
+      - click: .develop-mic
+      - text: "10 seconds left. Dictation runs 90 seconds at a time"
+      - see: .develop-mic.recording
+      - text: "Dictation stopped at 90 seconds. What you said is kept: press the microphone to go on"
+      - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。"'
+      - noText: "10 seconds left"
+      - js: document.documentElement.scrollWidth <= window.innerWidth && document.querySelectorAll(".develop-person").length === 0
+      - shot: stopped
 
   - id: shell-dictate-elsewhere
     title: The conversation is left while the last words come; the message goes to it and not to the one shown

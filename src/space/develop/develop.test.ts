@@ -63,6 +63,7 @@ describe("rules", () => {
     expect(long.length).toBeLessThanOrEqual(61);
     expect(long.endsWith("…")).toBe(true);
     expect(titleFrom("修复登录按钮".repeat(20)).endsWith("…")).toBe(true);
+    expect(titleFrom("😀".repeat(40), 61)).toBe(`${"😀".repeat(30)}…`);
   });
 });
 

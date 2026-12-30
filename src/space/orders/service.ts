@@ -4,6 +4,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { clip } from "../text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
@@ -76,6 +77,8 @@ export type OrdersServiceOptions = {
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
+  /** The `needs-you` notice with this key was answered, or the topic went on: it asks for nothing any more. */
+  settled?: (key: string) => void;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
   panelBase?: string;
   /** The notify channels that exist, for the setting's check. */
@@ -162,7 +165,6 @@ export type Lead = { agent: string; member: TeamMember | undefined; director: bo
 export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: "ask" | "edit" | "full" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 /** A message on its way into a running turn, and the orders in it. */
 type Given = { text: string; orders: number[]; read: boolean };
@@ -1068,6 +1070,7 @@ export class OrdersService {
     const last = this.store.ofTopic(topicId).pop();
     this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state, ...(last ? { order: last.id } : {}), ...(topic.summary && state !== "working" ? { summary: clip(topic.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary);
+    else if (state !== "failed") this.opts.settled?.(`orders:${topicId}`);
   }
 
   private async notifyWaiting(topic: Topic, asked: string): Promise<void> {

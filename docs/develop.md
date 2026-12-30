@@ -400,6 +400,9 @@ it sends its words:
 - **Words heard while the person types wait** until they have paused for a second, and while an input method
   (Pinyin) composes until it is done, so none lands inside a word. Enter does not wait for the pause. The caret
   stays where the person put it; at the end of the box it stays at the end.
+- **When the connection drops or the microphone goes off** nothing said is lost: the recorder goes on without
+  live words and transcribes the whole recording at the end, or ends as with Stop, as it does at its 90 seconds
+  ([panel.md](panel.md#omnibox)). A line under the box says which.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the

@@ -7,6 +7,7 @@ import type { DevelopSession, DevelopStore } from "../develop/store.ts";
 import type { OrdersStore } from "../orders/store.ts";
 import type { Topic } from "../orders/types.ts";
 import { SPACE_APP } from "../space-app.ts";
+import { cutText } from "../text.ts";
 import { ConversationNames } from "./names.ts";
 import { OpenConversations } from "./open.ts";
 import type { PeerConversations } from "./peers.ts";
@@ -270,7 +271,7 @@ export class ConversationService {
     const row = this.store.get(id);
     if (!row) throw new ConversationError(404, "no such conversation");
     const { pinned, archived } = patch;
-    const title = patch.title === undefined ? undefined : patch.title.trim().slice(0, TITLE_MAX);
+    const title = patch.title === undefined ? undefined : cutText(patch.title.trim(), TITLE_MAX);
     const own = { ...(pinned !== undefined ? { pinned } : {}), ...(patch.read ? { unread: false } : {}) };
     if (row.source === "develop") {
       if (!this.opts.develop.session(row.ref!)) throw new ConversationError(404, "no such conversation");
@@ -307,7 +308,7 @@ export class ConversationService {
 
   /** A conversation made before its first turn, with the title it keeps. */
   create(agent: string, title: string): string {
-    const { id } = this.store.add({ source: "chat", agent, title: title.slice(0, TITLE_MAX), createdAt: this.now() });
+    const { id } = this.store.add({ source: "chat", agent, title: cutText(title, TITLE_MAX), createdAt: this.now() });
     this.store.patch(id, { titled: true });
     this.nudge();
     return id;

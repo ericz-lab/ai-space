@@ -4,7 +4,8 @@ import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts"
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
-import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
+import { type TurnWords, endWords, needsWords } from "../notify/turn.ts";
+import { clip } from "../text.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
 
@@ -34,6 +35,8 @@ export type ConversationNoticesOptions = {
   isTalk: (id: string) => boolean;
   setting: () => NotifySetting;
   notify: (n: ConversationNotice) => Promise<void>;
+  /** The notice with this key was answered: it asks for nothing any more. */
+  settled: (key: string) => void;
   /** The panel's address; "" for a relative link. */
   panelBase: string;
   /** How long a request waits before it is told of. */
@@ -49,7 +52,7 @@ const UNANSWERED_MS = 20_000;
 
 /** What waits: where it shows (any of `at` open: seen), and what to send. */
 type Need = { at: string[]; notice: () => ConversationNotice };
-type Wait = { need: () => Need | undefined; timer?: ReturnType<typeof setTimeout>; told: boolean };
+type Wait = { need: () => Need | undefined; timer?: ReturnType<typeof setTimeout>; /** The key of the notice that told of it. */ told?: string };
 
 export class ConversationNotices {
   /** Each run (and each delegation on another machine) that waits for the person. */
@@ -62,10 +65,12 @@ export class ConversationNotices {
         if (change === "asking") this.follow(run.id, opts.runs.askingOf(run.id).length > 0, () => this.needOf(run));
       }),
       opts.runs.watch((news) => {
-        if (news.type === "run" && news.run.status !== "running") this.ended(news.run);
+        if (news.type !== "run") return;
+        if (news.run.status !== "running") this.ended(news.run);
+        else if (news.run.trigger === "user") this.wentOn(news.run);
       }),
       opts.onDelegation?.((d) => {
-        if (d.to.machine) this.follow(`delegation:${d.id}`, d.state === "waiting", () => this.needThere(d));
+        if (d.to.machine) this.follow(`delegation:${d.id}`, d.state === "waiting", () => this.needThere(d), d.state === "running" || d.state === "done" || d.state === "stopped");
       }) ?? (() => {}),
       // Left without an answer: what was seen and not told of has its time again.
       opts.open.onLeave(() => {
@@ -81,18 +86,28 @@ export class ConversationNotices {
 
   // ------------------------------------------------------------------ waiting
 
-  private follow(key: string, waiting: boolean, need: Wait["need"]): void {
+  /** `answered`: how a wait that is over ended; one nobody answered (the turn failed or timed out) stays for the person to see. */
+  private follow(key: string, waiting: boolean, need: Wait["need"], answered = true): void {
     const now = this.waits.get(key);
-    if (!waiting) return this.over(key);
+    if (!waiting) return this.over(key, answered);
     if (now) return void (now.need = need);
-    const w: Wait = { need, told: false };
+    const w: Wait = { need };
     this.waits.set(key, w);
     this.arm(key, w);
   }
 
-  private over(key: string): void {
-    clearTimeout(this.waits.get(key)?.timer);
+  private over(key: string, answered = false): void {
+    const w = this.waits.get(key);
+    clearTimeout(w?.timer);
     this.waits.delete(key);
+    // A conversation's delegates on other machines share its notice: done once none of them waits.
+    if (answered && w?.told && ![...this.waits.values()].some((x) => x.told === w.told)) this.opts.settled(w.told);
+  }
+
+  /** The person writes in a conversation that asked them something before, also before a restart: that is dealt with. */
+  private wentOn(run: RunInfo): void {
+    const row = this.opts.conversations.rowOf(run);
+    if (row?.source === "chat") this.opts.settled(needsKey(row.id));
   }
 
   private arm(key: string, w: Wait): void {
@@ -100,8 +115,9 @@ export class ConversationNotices {
       w.timer = undefined;
       const need = this.waits.get(key) === w && this.opts.setting() !== "off" ? w.need() : undefined;
       if (!need || this.seen(need.at)) return;
-      w.told = true;
-      this.send(need.notice());
+      const notice = need.notice();
+      w.told = notice.key;
+      this.send(notice);
     }, this.opts.unansweredMs ?? UNANSWERED_MS);
     w.timer.unref?.();
   }
@@ -122,14 +138,14 @@ export class ConversationNotices {
     const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
     if (!row || row.source === "topic") return undefined;
     const text = clip(`${d.to.title || d.to.role} on ${d.to.machine}: ${d.asking[0] ?? "asks you something"}`, 300);
-    return { at: [row.id], notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: `conversation:${row.id}:needs` }) };
+    return { at: [row.id], notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: needsKey(row.id) }) };
   }
 
   // ------------------------------------------------------------------ ends
 
   private ended(run: RunInfo): void {
     const { opts } = this;
-    this.over(run.id);
+    this.over(run.id, run.status === "done" || run.status === "stopped");
     if (opts.setting() !== "all" || run.status === "stopped" || run.runtime === NO_RUNTIME || opts.runs.unattended(run.id) || opts.delegationOf(run.id)) return;
     const row = opts.conversations.rowOf(run);
     if (row?.source !== "chat" || this.seen([row.id])) return;
@@ -150,7 +166,7 @@ export class ConversationNotices {
 
   private noticeOf(row: ConversationRow, run: RunInfo, kind: "needs" | "end", words: TurnWords): ConversationNotice {
     const session = run.sid ?? run.sessionId ?? row.sid;
-    return { ...words, url: this.url(row.id), key: `conversation:${row.id}:${kind}`, ...(session ? { reply: { kind: "session", agent: row.agent, session } } : {}) };
+    return { ...words, url: this.url(row.id), key: kind === "needs" ? needsKey(row.id) : `conversation:${row.id}:end`, ...(session ? { reply: { kind: "session", agent: row.agent, session } } : {}) };
   }
 
   private url(id: string): string {
@@ -162,4 +178,5 @@ export class ConversationNotices {
   }
 }
 
+const needsKey = (id: string) => `conversation:${id}:needs`;
 const nameOf = (row: ConversationRow) => clip(row.title.replace(/\s+/g, " ").trim() || row.agent, 80);
