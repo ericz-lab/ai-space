@@ -3,7 +3,7 @@ import { apiCost } from "./anthropic-api.ts";
 import { TurnShares } from "./claude-figures.ts";
 import { ClaudeSettingsFiles } from "./claude-settings.ts";
 import { ClaudeLive, addDirArgs } from "./claude-live.ts";
-import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
+import { claudeCliArgs, claudeConversation, claudeHeld } from "./cli-handoff.ts";
 import { liveFingerprint, LivePool } from "./live.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
@@ -208,7 +208,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
         argv: pastNpmShim([...cmd.bin, ...claudeCliArgs(s)], s.env),
         done: cmd.done,
         env: (spec.gatewayUrl || space ? r.env(s.env) : s.env) ?? s.env,
-        conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
+        held: (pid, since) => claudeHeld(pid, since, spec.transcriptHome),
+        conversation: (since, known) => claudeConversation(s.cwd, since, { ...known, expected: sid }, spec.transcriptHome),
       };
     },
     closeLiveSession: (sid) => live.closeSession(sid),

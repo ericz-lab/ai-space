@@ -1318,14 +1318,24 @@ prompt for the directory. Checked against the installed CLIs' `--help` (Claude C
 | Runtime | Command | A conversation with none yet |
 | --- | --- | --- |
 | Claude Code | `<bin> --resume <sid> [--model m] [--permission-mode acceptEdits\|plan\|bypassPermissions] [--effort e] --append-system-prompt <prompt>`; through a model gateway, `<bin>` carries its `--settings` as for chat | `--session-id <uuid>` instead of `--resume`: the Server picks the id, and adopts it once the CLI wrote that record |
-| Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is read afterwards from the `session_meta` of the rollout it wrote in this directory since the CLI opened |
+| Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is found afterwards among the rollouts begun in this directory since the CLI opened ([below](#the-command)) |
 | DeepSeek Harness, Antigravity | none: their adapters talk ACP (`dsh --profile acp`, `agy acp`) and use no interactive resume; the switch says the runtime cannot | |
 
 `--resume` keeps the conversation's id in Claude Code 2.1.340 ("`--fork-session`: when resuming,
-create a new session ID instead of reusing the original"). A CLI that names it anew anyway is
-handled as the chat route handles a new id: the session takes the id of the record the CLI wrote
-(the expected one if it changed, else the newest of the directory since the CLI opened that is no
-other session's), and the chat sessions' row is renamed to it.
+create a new session ID instead of reusing the original"). The person can still leave it inside the
+CLI (`/clear`, `/new`, `/resume`), and other programs write conversations of the same directory
+meanwhile: a CLI in another terminal, the runtime's desktop app. So the session takes another id only
+when the CLI's own process was seen in that conversation. While the CLI is open, and once more before
+Back to chat ends it, the Server asks every 5 s which one it is in (`CliLaunch.held`, by the
+launcher's process id): Claude Code notes it in `~/.claude/sessions/<pid>.json`, Codex has its rollout
+open (`/proc` on Linux, `lsof` on a Mac). Then the chat sessions' row is renamed to the new id, as the
+chat route does. Otherwise the session keeps its own conversation, and the Server's log says that
+another one was written meanwhile. A conversation the CLI did write to stays the session's even when
+the person went on in another one after it.
+
+A fresh Codex conversation without such a sign (Codex's shared background server writes the rollout
+for the CLI) is the only one an interactive Codex began in the directory since the CLI opened, by its
+`session_meta`; with two, neither is taken and the log says so.
 
 ### The environment, unseen
 
@@ -1416,16 +1426,16 @@ Verified:
 - `bun test src/space/runtimes/cli-handoff.test.ts`: the command per runtime from a configuration
   (bin, resume or a given id, model, permission, effort, prompt; Codex's sandbox and approval per
   permission); a model gateway's address and token in the CLI's environment; the
-  conversation found in Claude Code's and Codex's records (expected, renamed, another session's left
-  out); the live pool closing an idle process and refusing a busy one.
+  conversation found in Claude Code's and Codex's records (expected, another one its process held,
+  another session's and another program's left out); the live pool closing an idle process and refusing a busy one.
 - `bun test src/space/develop/cli.test.ts`: the visible command without `--settings`, the prompt or a
   credential's value; the launcher 0600 in a 0700 directory, removing itself, its pid the CLI's, the
   environment set and unset; through the terminal's route and a real pseudo-terminal with the
   stand-in CLI (`testing-cli.ts`): the 409 on the chat side while open and on a second open, the
   snapshot, the probe credential reaching the CLI and not its screen, Back to chat by Ctrl-C, by
   SIGTERM to the process group for a CLI that ignores Ctrl-C, and by the CLI's own exit; the record
-  re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, Codex's
-  id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
+  re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, another
+  program's in the folder not, Codex's id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
   process stopped by `closeLiveSession`; why the switch cannot open (terminal off, DeepSeek Harness,
   Antigravity, Windows). `develop/panels/cli-rules.test.ts`: the switch's reasons, where a stretch is
   marked, its clock, the mark in both languages.
@@ -1440,7 +1450,8 @@ Verified:
 Not verified:
 
 - The real Claude Code and Codex in the terminal (no sign-in, no model turn): that their own exit is
-  Ctrl-C twice at their prompt as documented, `--session-id` writing the record under that id, and
+  Ctrl-C twice at their prompt as documented, `--session-id` writing the record under that id, Claude
+  Code's note following a `/clear` (undocumented, read from 2.1.358's files), and
   Codex's rollout of a TUI session; the gateway's environment reaching a real CLI (unit tests only).
 - The terminal-off, no-resume and Windows reasons in a browser (route and rule tests only); the
   passphrase form on the CLI's screen; a CLI opened in one tab seen from another; macOS.

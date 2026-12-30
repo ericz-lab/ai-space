@@ -1,9 +1,10 @@
 import { realpathSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readlink, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fieldsOrNull } from "../decode.ts";
 import { codexHome, findRollouts, isRollout, rolloutFirstLine } from "./codex-rollouts.ts";
+import { descendants, spawnCollect } from "./process.ts";
 import { claudeProjectDir, SESSION_ID_RE } from "./transcripts.ts";
 import { CHAT_EFFORTS, type CliStart, PERMISSION_MODES } from "./types.ts";
 
@@ -64,33 +65,73 @@ const real = (cwd: string) => {
 };
 
 /**
- * The Claude Code conversation the CLI wrote in `cwd` since `since`: the expected one when its record
- * changed, else the newest record of that directory changed since then that is not one of `exclude`
- * (another session's conversation in the same directory); null when none changed.
+ * What a stretch in the CLI left, by the runtime's own records. `sid`: the conversation shown to be
+ * the CLI's, null when none is. `unclear`: others of the directory changed meanwhile that nothing
+ * shows to be the CLI's; a second CLI, the runtime's desktop app or another tool writes there too.
  */
-export async function claudeConversation(cwd: string, expected: string | undefined, since: number, exclude: string[] = [], home = homedir()): Promise<string | null> {
-  const dir = join(home, ".claude", "projects", claudeProjectDir(real(cwd)));
-  const names = await readdir(dir).catch(() => [] as string[]);
-  let best: { sid: string; at: number } | null = null;
-  for (const name of names) {
-    if (!name.endsWith(".jsonl")) continue;
-    const sid = name.slice(0, -6);
-    if (!SESSION_ID_RE.test(sid) || (exclude.includes(sid) && sid !== expected)) continue;
-    const at = await mtime(join(dir, name));
-    if (at === null || at < since - SLACK_MS) continue;
-    if (sid === expected) return sid;
-    if (!best || at > best.at) best = { sid, at };
-  }
-  return best?.sid ?? null;
+export type CliConversation = { sid: string | null; unclear: boolean };
+
+/** Whose conversations are not the CLI's (`exclude`), and the one its process was seen in (`held`, from `claudeHeld` or `codexHeld`). */
+type Known = { expected?: string; held?: string | null; exclude?: string[] };
+
+/** The one expected when its record changed, else the one the process held, when that did; never a guess. */
+function ofTheCli(changed: string[], k: Known): CliConversation {
+  const mine = k.expected && changed.includes(k.expected) ? k.expected : undefined;
+  const others = changed.filter((sid) => sid !== k.expected && !k.exclude?.includes(sid));
+  const sid = mine ?? (k.held && others.includes(k.held) ? k.held : null);
+  return { sid, unclear: sid === null && others.length > 0 };
 }
 
-/** The first line of a rollout: its conversation's id and directory. */
-async function rolloutMeta(path: string): Promise<{ id: string; cwd: string } | null> {
+/**
+ * The Claude Code conversation the CLI wrote in `cwd` since `since`. Its id is always known up front
+ * (`--resume` or `--session-id`), so another one (`/clear`, `/resume`) counts only when the process held it.
+ */
+export async function claudeConversation(cwd: string, since: number, known: Known, home = homedir()): Promise<CliConversation> {
+  const dir = join(home, ".claude", "projects", claudeProjectDir(real(cwd)));
+  const changed: string[] = [];
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    const sid = name.slice(0, -6);
+    if (!name.endsWith(".jsonl") || !SESSION_ID_RE.test(sid)) continue;
+    const at = await mtime(join(dir, name));
+    if (at !== null && at >= since - SLACK_MS) changed.push(sid);
+  }
+  return ofTheCli(changed, known);
+}
+
+/**
+ * The conversation a running Claude Code is in, by its own note of each process
+ * (`~/.claude/sessions/<pid>.json`, there while it runs); null without one. `since` tells the note of
+ * an earlier process that had the same id.
+ */
+export async function claudeHeld(pid: number, since: number, home = homedir()): Promise<string | null> {
+  for (const p of [pid, ...descendants(pid)]) {
+    try {
+      const note = fieldsOrNull(JSON.parse(await Bun.file(join(home, ".claude", "sessions", `${p}.json`)).text()));
+      if (note?.pid === p && typeof note.startedAt === "number" && note.startedAt >= since - SLACK_MS && typeof note.sessionId === "string" && SESSION_ID_RE.test(note.sessionId)) return note.sessionId;
+    } catch {
+      /* no note, or half written */
+    }
+  }
+  return null;
+}
+
+type RolloutMeta = { id: string; cwd: string; startedAt: number; byTui: boolean; child: boolean };
+
+/** The first line of a rollout: its conversation's id and directory, when it began, and what began it. */
+async function rolloutMeta(path: string): Promise<RolloutMeta | null> {
   try {
     const first = fieldsOrNull(JSON.parse(await rolloutFirstLine(path)));
     const payload = fieldsOrNull(first?.payload);
-    if (first?.type !== "session_meta" || typeof payload?.id !== "string" || typeof payload.cwd !== "string") return null;
-    return { id: payload.id, cwd: payload.cwd };
+    if (first?.type !== "session_meta" || typeof payload?.id !== "string" || !SESSION_ID_RE.test(payload.id) || typeof payload.cwd !== "string") return null;
+    const { originator, source } = payload;
+    return {
+      id: payload.id,
+      cwd: payload.cwd,
+      startedAt: Date.parse(String(payload.timestamp ?? first.timestamp)),
+      // `codex-tui`, `codex_cli_rs` before it; the desktop app, `codex exec` and other clients of the app-server name themselves.
+      byTui: originator === undefined || (typeof originator === "string" && /^codex[-_](tui|cli)/.test(originator)),
+      child: fieldsOrNull(source) !== null,
+    };
   } catch {
     return null;
   }
@@ -108,30 +149,62 @@ function dayDirs(since: number, now = Date.now()): string[] {
 }
 
 /**
- * The Codex conversation the CLI wrote in `cwd` since `since`: the expected one when one of its
- * rollouts changed, else the newest rollout of that directory changed since then that is not one of
- * `exclude`; null when none changed.
+ * The Codex conversation the CLI wrote in `cwd` since `since`: the expected one or the one its process
+ * held. Codex picks a fresh conversation's id itself, so without either it is the only one an
+ * interactive Codex began in the directory since then; two of them cannot be told apart.
  */
-export async function codexConversation(cwd: string, expected: string | undefined, since: number, exclude: string[] = [], home = codexHome()): Promise<string | null> {
+export async function codexConversation(cwd: string, since: number, known: Known, home = codexHome()): Promise<CliConversation> {
   const want = real(cwd);
-  if (expected && SESSION_ID_RE.test(expected)) {
-    for (const { path } of await findRollouts(expected, home)) {
-      const at = await mtime(path);
-      if (at !== null && at >= since - SLACK_MS) return expected;
+  const { expected, held } = known;
+  const changedSince = async (path: string) => ((await mtime(path)) ?? 0) >= since - SLACK_MS;
+  const changed = new Set<string>();
+  // Filed under the day they began, which may be long before `since`.
+  for (const sid of [expected, held]) {
+    if (!sid || !SESSION_ID_RE.test(sid)) continue;
+    for (const { path } of await findRollouts(sid, home)) if (await changedSince(path)) changed.add(sid);
+  }
+  const fresh = new Set<string>();
+  for (const day of dayDirs(since)) {
+    for (const name of await readdir(join(home, day)).catch(() => [] as string[])) {
+      const path = join(home, day, name);
+      if (!isRollout(name) || !(await changedSince(path))) continue;
+      const meta = await rolloutMeta(path);
+      if (!meta || meta.child || (meta.cwd !== want && meta.cwd !== cwd)) continue;
+      changed.add(meta.id);
+      if (meta.byTui && meta.startedAt >= since - SLACK_MS && !known.exclude?.includes(meta.id)) fresh.add(meta.id);
     }
   }
+  const found = ofTheCli([...changed], known);
+  if (found.sid || expected) return found;
+  const [only, second] = fresh;
+  return only && !second ? { sid: only, unclear: false } : found;
+}
+
+/**
+ * The conversation a running Codex is in: the rollout its process has open, the one written last of
+ * several. Null when it has none: before the first message, or when Codex's shared background server
+ * writes for it.
+ */
+export async function codexHeld(pid: number): Promise<string | null> {
   let best: { sid: string; at: number } | null = null;
-  for (const day of dayDirs(since)) {
-    const names = await readdir(join(home, day)).catch(() => [] as string[]);
-    for (const name of names) {
-      if (!isRollout(name)) continue;
-      const path = join(home, day, name);
-      const at = await mtime(path);
-      if (at === null || at < since - SLACK_MS) continue;
-      const meta = await rolloutMeta(path);
-      if (!meta || !SESSION_ID_RE.test(meta.id) || (meta.cwd !== want && meta.cwd !== cwd) || exclude.includes(meta.id)) continue;
-      if (!best || at > best.at) best = { sid: meta.id, at };
-    }
+  for (const path of await openFiles([pid, ...descendants(pid)])) {
+    if (!isRollout(basename(path))) continue;
+    const [meta, at] = await Promise.all([rolloutMeta(path), mtime(path)]);
+    if (meta && !meta.child && at !== null && (!best || at > best.at)) best = { sid: meta.id, at };
   }
   return best?.sid ?? null;
+}
+
+/** The files the processes have open: `/proc` on Linux, `lsof` elsewhere; none when they cannot be read. */
+async function openFiles(pids: number[]): Promise<string[]> {
+  if (process.platform === "linux") {
+    const of = async (pid: number) => {
+      const dir = `/proc/${pid}/fd`;
+      const fds = await readdir(dir).catch(() => [] as string[]);
+      return Promise.all(fds.map((fd) => readlink(join(dir, fd)).catch(() => "")));
+    };
+    return (await Promise.all(pids.map(of))).flat();
+  }
+  const r = await spawnCollect(["lsof", "-w", "-n", "-P", "-p", pids.join(","), "-Fn"], { timeoutMs: 5_000 }).catch(() => null);
+  return (r?.stdout ?? "").split("\n").flatMap((l) => (l.startsWith("n/") ? [l.slice(1)] : []));
 }
