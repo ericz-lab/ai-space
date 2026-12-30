@@ -288,6 +288,26 @@ describe("topic decision", () => {
     expect(h.store.topic(fallbacks[0]!.topicId!)!.title).toBe("Order the printer paper");
   }, 10_000);
 
+  test("an order moved or deleted while the model decides opens no topic", async () => {
+    let answer: (words: string) => void = () => {};
+    const h = harness({ decide: () => (h.prompts.length === 1 ? '{"new": "Kitchen"}' : new Promise((resolve) => { answer = resolve; })) });
+    await h.service.submit({ text: "Plan the kitchen" });
+    await h.service.idle();
+    h.turns[0]!.end("Done.");
+    const { order: moved } = await h.service.submit({ text: "Also the sink" });
+    await Bun.sleep(1);
+    h.service.move(moved.id, { topicId: 1 });
+    answer('{"new": "Sink"}');
+    await h.service.idle();
+    const { order: gone } = await h.service.submit({ text: "And the lamp" });
+    await Bun.sleep(1);
+    await h.store.remove(gone.id);
+    answer('{"new": "Lamp"}');
+    await h.service.idle();
+    expect(h.store.topics().map((t) => t.title)).toEqual(["Kitchen"]);
+    expect(h.store.get(moved.id)!.topicId).toBe(1);
+  });
+
   test("only topics active within the look-back window are offered", async () => {
     const h = harness({ decide: () => '{"new": "fresh"}' });
     const old = h.store.addTopic("Long ago");

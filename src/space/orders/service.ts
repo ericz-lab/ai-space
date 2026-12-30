@@ -657,9 +657,11 @@ export class OrdersService {
 
   private async sortAll(): Promise<void> {
     for (const order of this.store.unsorted()) {
-      const { topic, created, by } = await this.decide(order);
-      // Moved by the person while the model was deciding: theirs stands.
+      const { into, by } = await this.decide(order);
+      // Moved or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
       if (this.store.get(order.id)?.topicId !== null) continue;
+      const created = typeof into === "string";
+      const topic = created ? this.store.addTopic(into) : this.store.topic(into)!;
       this.file(order, topic, created, by);
       // A new topic starts working at once: say so, as for any later change.
       if (created) this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state: "working", order: order.id });
@@ -688,8 +690,8 @@ export class OrdersService {
     this.publish("order.sorted", { id: order.id, topic: { id: topic.id, title: topic.title, new: created }, by });
   }
 
-  /** The topic for an order: the model's choice among the recent topics, else a new one. */
-  private async decide(order: Order): Promise<{ topic: Topic; created: boolean; by: RoutedBy }> {
+  /** Where an order goes: the id of the topic the model chose among the recent ones, else the title of a new one. */
+  private async decide(order: Order): Promise<{ into: number | string; by: RoutedBy }> {
     const since = this.now() - this.settings().topicDays * 86_400_000;
     // Only the Director's topics: a member's topic is the person's own line to that member.
     const topics = this.store.topics({ since, limit: MAX_CANDIDATES, director: true });
@@ -716,10 +718,10 @@ export class OrdersService {
       clearTimeout(timer);
     }
     const decision = answer === undefined ? undefined : parseDecision(answer, candidates.map((c) => c.id));
-    if (decision?.kind === "continue") return { topic: this.store.topic(decision.topicId)!, created: false, by: "model" };
-    if (decision?.kind === "new") return { topic: this.store.addTopic(decision.title), created: true, by: "model" };
+    if (decision?.kind === "continue") return { into: decision.topicId, by: "model" };
+    if (decision?.kind === "new") return { into: decision.title, by: "model" };
     this.log(`order #${order.id}: no usable topic decision (${answer === undefined ? "no answer" : JSON.stringify(clip(answer, 120))}); a new topic`);
-    return { topic: this.store.addTopic(fallbackTitle(order.text)), created: true, by: "fallback" };
+    return { into: fallbackTitle(order.text), by: "fallback" };
   }
 
   private async recentMessages(t: Topic): Promise<string[]> {
