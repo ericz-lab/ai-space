@@ -283,6 +283,8 @@ a private key, ...; `left-out.ts`) are not published. The command does not send 
 them out of every upload, a zip and the view's included; both name them (`left_out`). A file named by itself
 is published. Versions stored before are served as they are, and a hand edit keeps their files.
 
+**Chinese Windows.** The names in a zip are read as UTF-8, or as GBK when they do not say and are that.
+
 The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
 example of each but the design in `examples/`; `kinds/design.md` holds a whole `canvas.json`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` and `.agents/skills/` on boot; an
 app's agent lists it as `space:publish-page`.
@@ -326,7 +328,7 @@ arrowheads, and a note takes the nearest of the pages' eight papers.
 - `src/space/pages/`: `index.ts` (`Pages`: config, store, conversation, routes, the listener),
   `store.ts`, `objects.ts`, `sites.ts` (the listener's handler), `shell.ts`, `overlay.ts`,
   `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `left-out.ts`, `export.ts`, `import.ts`, `import-boards.ts`, `config.ts`,
-  `origin.ts`, `zip.ts`, `errors.ts`, `kinds/` (one folder per kind).
+  `origin.ts`, `zip.ts` (names by `../encoding.ts`), `errors.ts`, `kinds/` (one folder per kind).
 - `src/web/pages/`: the view (`index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts`, `styles.css`
   on the Space Tiles kit) and each kind's viewer and public page (`kinds/<kind>/`).
 - `src/web/Pages.tsx`: the panel's window; `src/cli/pages.ts`: the command.

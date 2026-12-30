@@ -2,6 +2,7 @@ import { lstat, readdir, stat } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
 import { cleanEnv } from "../deploy/deploy.ts";
 import { quiet } from "../runtimes/process.ts";
+import { looksChinese, strictText } from "../encoding.ts";
 import { fileDownload } from "../file-download.ts";
 import { json } from "../http.ts";
 import { git } from "../worktrees/git.ts";
@@ -101,29 +102,9 @@ export async function listTree(root: string, rel: string): Promise<TreeListing> 
   return { path: base, entries, truncated };
 }
 
-/** Whether most characters beyond ASCII are pairs as GB2312 has them: a text in a one-byte Western encoding has its accented letters alone. */
-function looksChinese(bytes: Uint8Array): boolean {
-  let pairs = 0;
-  let others = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    if (bytes[i]! < 0x80) continue;
-    if (bytes[i]! >= 0xa1 && bytes[i + 1]! >= 0xa1) (pairs++, i++);
-    else others++;
-  }
-  return pairs > others;
-}
-
 /** A file's bytes as text: UTF-8, else GBK (GB18030, which holds GBK and GB2312) when they are that. */
 function textOf(bytes: Uint8Array, truncated: boolean): string {
-  // `stream`: a cut through a character drops its first bytes rather than failing on them.
-  const strict = (encoding: "utf-8" | "gb18030") => {
-    try {
-      return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: truncated });
-    } catch {
-      return null;
-    }
-  };
-  const text = strict("utf-8") ?? (looksChinese(bytes) ? strict("gb18030") : null);
+  const text = strictText(bytes, "utf-8", truncated) ?? (looksChinese(bytes) ? strictText(bytes, "gb18030", truncated) : null);
   if (text !== null) return text;
   const lossy = new TextDecoder().decode(bytes);
   return truncated ? lossy.replace(/�+$/, "") : lossy;
