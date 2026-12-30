@@ -363,7 +363,8 @@ test("a restart takes up what waited, and tells of a turn it cut off", async () 
   });
   await s.says("restarted before the answer");
   await s.says("echo: kept while away");
-  expect(s.db.query("SELECT count(*) AS n FROM messenger_messages WHERE state != 'done' OR text != ''").get()).toEqual({ n: 0 });
+  // A message is done once Feishu has answered that it took the reply, a moment after the reply is there.
+  expect(await eventually(() => s.db.query<{ n: number }, []>("SELECT count(*) AS n FROM messenger_messages WHERE state != 'done' OR text != ''").get()?.n === 0)).toBe(true);
   await s.restart();
   await Bun.sleep(50);
   expect(s.fake.sent).toHaveLength(2);
