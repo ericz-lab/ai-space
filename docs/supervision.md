@@ -92,9 +92,10 @@ code, as [app-spec.md](app-spec.md#service) states it, lowest first:
 5. what the space sets: `PORT`, `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`,
    `SPACE_NAME`.
 
-It is written to `<workspace>/run/env/<app>.env` with mode 0600, as `KEY="value"` lines. A variable
-whose name systemd would not accept or whose value holds a line break is left out, logged and shown
-in `space app service <app>`.
+It is written to `<workspace>/run/env/<app>.env` with mode 0600, as `KEY="value"` lines; a line break
+in a value (a PEM key) stays a line break inside the quotes. A variable whose name systemd would not
+accept or whose value holds a carriage return is left out, logged and shown in
+`space app service <app>`.
 
 The file is a snapshot. **An edit to the app's `.env` or to a `${VAR}` in the workspace `.env` takes
 effect at the next sync of the app** (`space app sync <app>`), which rewrites the file and restarts

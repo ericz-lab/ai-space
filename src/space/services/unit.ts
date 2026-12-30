@@ -100,15 +100,16 @@ const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
  * An `EnvironmentFile=` for the variables: one `KEY="value"` line each, with
- * `\` and `"` escaped. A name systemd would not accept, or a value with a
- * line break (which the format cannot hold), is left out and reported in
- * `skipped` rather than written half-way.
+ * `\` and `"` escaped; a line break stays as it is, which systemd takes inside
+ * double quotes. A name systemd would not accept, or a value with a carriage
+ * return (which it refuses), is left out and reported in `skipped` rather
+ * than written half-way.
  */
 export function renderEnvFile(vars: Record<string, string>): { text: string; skipped: string[] } {
   const lines = ["# Written by ai-space for the unit of this app; regenerated on every app sync."];
   const skipped: string[] = [];
   for (const [k, v] of Object.entries(vars)) {
-    if (!ENV_KEY_RE.test(k) || /[\r\n]/.test(v)) {
+    if (!ENV_KEY_RE.test(k) || v.includes("\r")) {
       skipped.push(k);
       continue;
     }

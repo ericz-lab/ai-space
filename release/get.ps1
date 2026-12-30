@@ -131,14 +131,14 @@ function Install-AISpace {
   $envFile = Join-Path $workspace '.env'
   if (-not $port -and (Test-Path -LiteralPath $envFile)) {
     $portLine = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_PORT=' } | Select-Object -First 1
-    if ($portLine) { $port = ($portLine -replace '^SPACE_PORT=', '').Trim(" `t`"'") }
+    if ($portLine) { $port = ($portLine -replace '^SPACE_PORT=', '' -replace '\s#.*$', '').Trim(" `t`"'") }
   }
   if (-not $port) { $port = '8700' }
   # Bound to every address it answers on loopback, to one alone only there (as install.ps1).
   $address = $env:SPACE_HOST
   if (-not $address -and (Test-Path -LiteralPath $envFile)) {
     $hostLine = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_HOST=' } | Select-Object -First 1
-    if ($hostLine) { $address = ($hostLine -replace '^SPACE_HOST=', '').Trim(" `t`"'") }
+    if ($hostLine) { $address = ($hostLine -replace '^SPACE_HOST=', '' -replace '\s#.*$', '').Trim(" `t`"'") }
   }
   if (-not $address -or @('0.0.0.0', '::', '[::]') -contains $address) { $address = '127.0.0.1' }
   elseif ($address.Contains(':') -and -not $address.StartsWith('[')) { $address = "[$address]" }

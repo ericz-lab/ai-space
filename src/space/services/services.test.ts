@@ -72,9 +72,9 @@ describe("unit", () => {
   });
 
   test("env file quotes values and leaves out what it cannot hold", () => {
-    const r = renderEnvFile({ A: 'say "hi" \\ bye', "BAD-NAME": "x", MULTI: "a\nb", EMPTY: "" });
-    expect(r.text).toBe(`# Written by ai-space for the unit of this app; regenerated on every app sync.\nA="say \\"hi\\" \\\\ bye"\nEMPTY=""\n`);
-    expect(r.skipped).toEqual(["BAD-NAME", "MULTI"]);
+    const r = renderEnvFile({ A: 'say "hi" \\ bye', "BAD-NAME": "x", MULTI: "a\nb", CR: "a\rb", EMPTY: "" });
+    expect(r.text).toBe(`# Written by ai-space for the unit of this app; regenerated on every app sync.\nA="say \\"hi\\" \\\\ bye"\nMULTI="a\nb"\nEMPTY=""\n`);
+    expect(r.skipped).toEqual(["BAD-NAME", "CR"]);
   });
 });
 

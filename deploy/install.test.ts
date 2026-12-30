@@ -21,7 +21,7 @@ async function install(hostname: string, spaceHost: string): Promise<{ code: num
     await cp(join(import.meta.dir, "install.sh"), join(dir, "deploy", "install.sh"));
     await Bun.write(join(dir, "RELEASE.json"), "{}");
     await mkdir(join(dir, "home"));
-    await Bun.write(join(dir, "ws", ".env"), `SPACE_HOST=${spaceHost}\nSPACE_PORT=${server.port}\nSPACE_API_TOKEN=\n`);
+    await Bun.write(join(dir, "ws", ".env"), `SPACE_HOST=${spaceHost}\nSPACE_PORT=${server.port} # moved\nSPACE_API_TOKEN=\n`);
     await Bun.write(join(dir, "bun"), `#!/bin/sh\n[ "$2 $3" = "service workspace" ] && echo "$SPACE_HOME"\nexit 0\n`);
     await Bun.$`chmod +x ${join(dir, "bun")}`.quiet();
     const p = Bun.spawn(["bash", join(dir, "deploy", "install.sh")], { cwd: dir, env: { PATH: process.env.PATH, HOME: join(dir, "home"), SPACE_HOME: join(dir, "ws"), BUN: join(dir, "bun") }, stdout: "pipe", stderr: "ignore" });
