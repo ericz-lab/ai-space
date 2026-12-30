@@ -3,6 +3,7 @@ import type { DelegationView } from "../agents/delegation-view.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
+import { redact } from "../feedback/context.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
 import { type TurnWords, askedWords, endWords, needsWords, nextUntold, requestIds } from "../notify/turn.ts";
 import { clip } from "../text.ts";
@@ -176,7 +177,7 @@ export class ConversationNotices {
     const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
     // A topic's: Orders tells of it.
     if (!row || row.source === "topic" || this.opts.setting() === "off" || this.seen([row.id])) return;
-    const text = clip(`${d.label} (${d.to.title || d.to.role}) came back and the agent has not read it${why ? `: ${why}` : ""}. Write in the conversation to go on.`, 400);
+    const text = clip(`${d.label} (${d.to.title || d.to.role}) came back and the agent has not read it${why ? `: ${redact(why)}` : ""}. Write in the conversation to go on.`, 400);
     this.send({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: heldKey(row.id), ...(row.source === "chat" ? { reply: { kind: "session", agent: root.agent, session: root.session! } } : {}) });
   }
 
