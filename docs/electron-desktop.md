@@ -796,6 +796,12 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 
 ## The shell
 
+- **The window's place.** Its size and place, maximized and full screen are kept in
+  `desktop-window.json` beside the settings (`src/main/window-memory.ts`, the rules in
+  `src/shared/window-state.ts`) and taken again at the next start, a restart for an update too. When
+  the display it stood on is gone, or its top would be out of reach, it opens in the middle of the
+  main display, as large as before as far as there is room. Full screen waits until the screen is
+  unlocked. A start with `--size` and the test runs neither read nor write it.
 - **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Library, Screens, New Screen, Settings, Previous and Next Page, Inbox, Chat,
   Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. The commands act
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
@@ -1798,8 +1804,7 @@ The native Mac client had these, and this client does not (yet):
 - **Native chat, inbox and terminal** (the terminal on SwiftTerm): here they are the panel's.
 - **The Dock menu**, **an app's tab moved to a window of its own** (⌥⌘T), and **the apps in the
   menu bar icon's menu**.
-- **Screens kept per computer** and **the main window's size and place remembered**: here the
-  screens are the Space's, and the window opens at 1280 × 820 each time.
+- **Screens kept per computer**: here the screens are the Space's.
 
 The native Linux and Windows clients also had Mark as Read and Done buttons on notifications, the
 Windows jump list, and on Linux Settings › Peer (a hub token and an SSH reverse tunnel).

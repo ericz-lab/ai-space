@@ -58,6 +58,7 @@ import { shellUpdate, updateLink } from "../shared/update.ts";
 import { beginUpdate } from "./update/begin.ts";
 import { answerProbe } from "./update/probe.ts";
 import { SIGNIN_TAB, Views } from "./views.ts";
+import { WindowMemory } from "./window-memory.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
 
@@ -839,9 +840,14 @@ function showWindow(route?: string): void {
   }
 }
 
+let windowMemory: WindowMemory | undefined;
 function openMainWindow(): void {
-  win = createMainWindow({ distDir: DIST, ...(flags.size ?? {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
+  // A test run's window and one of a given size leave the person's alone.
+  const memory = apart || flags.size ? null : (windowMemory ??= new WindowMemory(join(dirs.config, FILES.window), say));
+  const place = flags.size ?? memory?.place();
+  win = createMainWindow({ distDir: DIST, ...(place ? { place } : {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
   views.attach(win);
+  memory?.follow(win);
   win.on("close", (e) => {
     if (quiet) return;
     const does = windowClose({ platform, menuBar: settings.menuBar, quitting });
