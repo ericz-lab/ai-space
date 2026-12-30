@@ -258,12 +258,19 @@ for (const machine of [null, "box"]) {
       expect(last).toMatchObject({ person: "/compact the plan", end: "done" });
       expect(last!.steps.some((x) => x.kind === "notice")).toBe(true);
       expect(at.asked.filter((a) => a.path.endsWith("/chat")).at(-1)!.body.command).toBe("compact");
-      await rm(at.path, { recursive: true });
-      const why = await s.send("still there?").then(() => "", (e: Error) => e.message);
-      expect(why).toContain(at.path);
-      expect(why).not.toMatch(/^\d/);
+      const long = await s.send("x".repeat(20_001)).then(() => "", (e: Error) => e.message);
+      expect(long).toContain("20000");
+      expect(long).not.toMatch(/^\d/);
       expect(people(s.view())).toEqual(["hello", "/compact the plan"]);
-      await expect(at.code.start({ machine, path: at.path })).rejects.toThrow("no such directory");
+
+      // A directory that is gone by the first message: one nothing runs in yet, since Windows keeps a process's own.
+      const gone = join(at.path, "gone");
+      await mkdir(gone);
+      const other = await at.code.start({ machine, path: gone });
+      await rm(gone, { recursive: true });
+      expect(await other.send("still there?").then(() => "", (e: Error) => e.message)).toContain("gone");
+      expect(other.view().turns).toEqual([]);
+      await expect(at.code.start({ machine, path: gone })).rejects.toThrow("no such directory");
     });
 
     test("two conversations at once hear nothing of each other: not a turn, not a job", async () => {

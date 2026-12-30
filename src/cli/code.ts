@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { expandHome } from "../space/host-fs.ts";
 import { LEVELS, type Level } from "../space/permissions/types.ts";
 import { CHAT_EFFORTS, type ChatEffort } from "../space/runtimes/types.ts";
@@ -251,8 +252,8 @@ const isAbsolutePath = (path: string): boolean => /^(?:\/|~(?:[/\\]|$)|[A-Za-z]:
 
 /** A directory of this machine, absolute from where it was typed. */
 function localDir(ctx: Ctx, typed: string): string {
-  const expanded = expandHome(typed, ctx.io.env.HOME ?? "");
-  const path = isAbsolute(expanded) ? expanded : resolve(ctx.io.cwd, expanded);
+  const expanded = expandHome(typed, ctx.io.env.HOME || homedir());
+  const path = resolve(ctx.io.cwd, expanded);
   const stat = statSync(path, { throwIfNoEntry: false });
   if (!stat) throw new UsageError(`no such directory: ${path}`);
   if (!stat.isDirectory()) throw new UsageError(`${path} is a file, not a directory`);
