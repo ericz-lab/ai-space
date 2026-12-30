@@ -88,18 +88,40 @@ export const CARD_LINE_PREFIX = "::space-card ";
 export const CARD_LINE_MAX = 16 * 1024;
 export const CARDS_PER_REPLY = 4;
 
+/** The longest output a step keeps, live and restored. */
+export const OUTPUT_MAX = 12_000;
+/** The line that stands in an output for what was cut from its middle; a client may say it in its own language. */
+export const LEFT_OUT = /^… (\d+) characters left out …$/m;
+
+/** `text` without its middle, `max` characters with the line that says so: a command's outcome is at its end. Cut between lines where there are any near. */
+function withoutMiddle(text: string, max: number): string {
+  const room = max - 40;
+  let head = Math.floor(room / 3);
+  let tail = text.length - (room - head);
+  const before = text.lastIndexOf("\n", head);
+  if (before > head / 2) head = before;
+  const after = text.indexOf("\n", tail);
+  if (after >= 0 && after - tail < room / 3) tail = after + 1;
+  // Never half of a character of two units.
+  if (/[\ud800-\udbff]/.test(text[head - 1]!)) head--;
+  if (/[\udc00-\udfff]/.test(text[tail]!)) tail++;
+  return `${text.slice(0, head)}\n… ${tail - head} characters left out …\n${text.slice(tail)}`;
+}
+
 /**
- * A tool's output cut to `max` characters, its card lines kept whole after the cut: the cards of a
- * long output (a batch add that printed a page first) still reach the chat.
+ * A tool's output cut to `max` characters, its beginning and its end kept, and its card lines whole
+ * after them: the cards of a long output (a batch add that printed a page first) still reach the
+ * chat. What was cut once is not cut again.
  */
 export function clipOutput(text: string, max: number): string {
   if (text.length <= max) return text;
-  if (!text.includes(CARD_LINE_PREFIX)) return text.slice(0, max);
+  if (!text.includes(CARD_LINE_PREFIX)) return withoutMiddle(text, max);
   const cards: string[] = [];
   const rest: string[] = [];
   for (const line of text.split("\n")) {
     if (line.startsWith(CARD_LINE_PREFIX) && line.length <= CARD_LINE_MAX && cards.length < CARDS_PER_REPLY) cards.push(line);
     else rest.push(line);
   }
-  return [rest.join("\n").slice(0, max), ...cards].join("\n");
+  const words = rest.join("\n");
+  return [words.length > max ? withoutMiddle(words, max) : words, ...cards].join("\n");
 }

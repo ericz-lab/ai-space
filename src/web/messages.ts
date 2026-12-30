@@ -1526,7 +1526,7 @@ const en = {
   "chat.jobs.status.stopped": "Stopped",
   "chat.tools.commands": "Ran commands",
   "chat.tools.called": "Called tools",
-  "chat.step.truncated": "Output limited to 12,000 characters.",
+  "chat.step.leftOut": "… {n} characters left out …",
 
   "chat.permRead": "🔒 ask before changes",
   "chat.permEdit": "✏️ edit files",
@@ -4408,7 +4408,7 @@ const zh: Record<Key, string> = {
   "chat.jobs.status.stopped": "已停止",
   "chat.tools.commands": "执行了命令",
   "chat.tools.called": "调用了工具",
-  "chat.step.truncated": "输出最多显示 12,000 个字符。",
+  "chat.step.leftOut": "… 省略了 {n} 个字符 …",
 
   "chat.permRead": "🔒 改动前询问",
   "chat.permEdit": "✏️ 可改文件",

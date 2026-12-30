@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { LEFT_OUT, clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 import { parseClaudeTranscript } from "./transcripts.ts";
 
 /** What Claude Code answers when a model calls Monitor before loading its schema. */
@@ -80,5 +80,32 @@ describe("what the person wrote of a user message", () => {
 
   test("the words after an injected block are kept, the block is not", () => {
     expect(personWords("<system-reminder>\none\n</system-reminder>\n<system-reminder>two</system-reminder>\n\n<b>bold</b> is not bold")).toBe("<b>bold</b> is not bold");
+  });
+});
+
+describe("a long output", () => {
+  const log = `${Array.from({ length: 2000 }, (_, i) => `line ${i}`).join("\n")}\n3 tests FAILED`;
+
+  test("keeps its beginning and its end, and says what was left out between them", () => {
+    const cut = clipOutput(log, 12_000);
+    expect(cut.length).toBeLessThanOrEqual(12_000);
+    expect(cut.startsWith("line 0\nline 1\n")).toBe(true);
+    expect(cut.endsWith("\nline 1999\n3 tests FAILED")).toBe(true);
+    const lines = cut.split("\n");
+    const at = lines.findIndex((l) => LEFT_OUT.test(l));
+    // Whole lines around the gap, and the count is that of the gap.
+    const [last, next] = [lines[at - 1]!, lines[at + 1]!];
+    expect(log.split("\n")).toContain(last);
+    expect(log.split("\n")).toContain(next);
+    expect(Number(LEFT_OUT.exec(cut)![1])).toBe(log.indexOf(`\n${next}\n`) + 1 - (log.indexOf(`\n${last}\n`) + last.length + 1));
+    // Cut by the runtime, then read again by the page.
+    expect(clipOutput(cut, 12_000)).toBe(cut);
+  });
+
+  test("without lines it is cut anywhere, but not inside a character", () => {
+    const cut = clipOutput("😀".repeat(9_001), 12_000);
+    expect(cut.length).toBeLessThanOrEqual(12_000);
+    expect(cut.isWellFormed()).toBe(true);
+    expect(clipOutput(`x${"😀".repeat(9_001)}`, 12_000).isWellFormed()).toBe(true);
   });
 });

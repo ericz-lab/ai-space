@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
-import { clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { OUTPUT_MAX as STEP_MAX, clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 
 /**
  * Past chat sessions, read back from each runtime's own records so restoring
@@ -207,7 +207,6 @@ export function parseDshTranscript(jsonl: string): TranscriptMessage[] {
 // ---------------------------------------------------------------- shared
 
 type ToolStep = Extract<TranscriptStep, { kind: "tool" }>;
-const STEP_MAX = 12000;
 const clip = (text: string) => text.slice(0, STEP_MAX);
 
 function lastAi(msgs: TranscriptMessage[]): Extract<TranscriptMessage, { role: "ai" }> {
