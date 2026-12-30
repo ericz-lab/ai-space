@@ -23,7 +23,8 @@ import { type LimitReport, type TurnReport, tokensOf, turnReport, turnShare } fr
  *   session's row, and tells the page's watch streams;
  * - remembers the limit windows the runtimes reported, for the sidebar's meter;
  * - sends a notification when a session needs the person (and, set so, when a turn ends) while the
- *   session is not open in a page someone is looking at;
+ *   session is not open in a page someone is looking at; one that was open and is left without an
+ *   answer is told of a little later;
  * - asks a basic-tier model for a title once the first turn ended.
  *
  * The Space's budget is asked before a Developer turn starts (`gate`); a turn that runs is never cut
@@ -79,6 +80,10 @@ export type DevelopStatusOptions = {
   title?: (message: string) => Promise<string | undefined>;
   /** Whether the session is open in the shell, as a conversation (conversations/open.ts). */
   shown?: (session: number) => boolean;
+  /** Told when a page of the shell stopped showing something (conversations/open.ts `onLeave`). */
+  onLeave?: (fn: () => void) => () => void;
+  /** How long a session left without an answer waits before it is told of. */
+  unansweredMs?: number;
   /** The panel's address for the notification's link (`https://panel.example`); "" for a relative link. */
   panelBase?: string;
   now?: () => number;
@@ -86,6 +91,12 @@ export type DevelopStatusOptions = {
   /** Each session's turns with their figures, for the transcript's past turns (turn-log.ts); absent: not kept. */
   turns?: TurnLog;
 };
+
+/** As ordinary conversations have it (conversations/notices.ts): a reload or a page that connects again is no leaving. */
+const UNANSWERED_MS = 20_000;
+
+/** A session that waits for the person: whether it was told of, and the time it has left since it was last looked at. */
+type Need = { told: boolean; timer?: ReturnType<typeof setTimeout> };
 
 const LIMITS_KEY = "limits";
 const NOTIFY_KEY = "notify";
@@ -130,12 +141,16 @@ export class DevelopStatus implements DevelopHooks {
   private readonly watchers = new Set<(news: StatusNews) => void>();
   /** The sessions open in a page someone looks at now, one entry per watch stream. */
   private readonly open = new Map<symbol, number | null>();
+  /** Each session that waits for the person now. */
+  private readonly needs = new Map<number, Need>();
+  private readonly offLeave: () => void;
   private limitsSeen = new Map<string, LimitReport & { runtime: string; at: number }>();
   /** Each conversation's running totals at its last result line, for the turn that resumes it (usage.ts `turnShare`); a session's are on its row too. */
   private readonly totals = new Map<string, Totals>();
 
   constructor(private readonly opts: DevelopStatusOptions) {
     this.limitsSeen = this.readLimits();
+    this.offLeave = opts.onLeave?.(() => this.left()) ?? (() => {});
     // The status column after a restart: the runs that were running ended with the process.
     for (const s of opts.store.sessions()) this.refresh(s.id, false);
   }
@@ -194,7 +209,7 @@ export class DevelopStatus implements DevelopHooks {
     this.watchers.add(listener);
     return () => {
       this.watchers.delete(listener);
-      this.open.delete(key);
+      if (this.open.delete(key) && openSession !== null) this.left();
     };
   }
 
@@ -233,6 +248,8 @@ export class DevelopStatus implements DevelopHooks {
   }
 
   close(): void {
+    this.offLeave();
+    for (const id of [...this.needs.keys()]) this.answered(id);
     for (const stop of this.following.values()) stop();
     this.following.clear();
     this.watchers.clear();
@@ -278,7 +295,12 @@ export class DevelopStatus implements DevelopHooks {
     const waiting = !!run && run.status === "running" && this.opts.runs.waiting().some((r) => r.id === run.id);
     const state = sessionState(s.state, s.unread, run, waiting);
     const changed = this.opts.status.setStatus(id, state);
-    if (changed && state === "needs-you" && run) this.notifyNeeds(id, s.title, run.id);
+    if (state !== "needs-you") this.answered(id);
+    else if (changed) {
+      this.answered(id);
+      this.needs.set(id, { told: false });
+      this.notifyNeeds(id);
+    }
     if (tell) this.emit(id);
   }
 
@@ -385,11 +407,33 @@ export class DevelopStatus implements DevelopHooks {
     this.opts.notify(n).catch((e: Error) => this.log(`session ${n.session}: notification not sent: ${e.message}`));
   }
 
-  private notifyNeeds(id: number, title: string, runId: string): void {
-    if (this.notifySetting() === "off" || this.isOpen(id)) return;
-    this.send({ ...needsWords(title || `Develop session #${id}`, this.opts.runs.openRequests(runId), "The Developer asks you something."), url: this.url(id), key: `develop:${id}:needs`, session: id });
+  /** Tell of a session that waits, unless it was told of or someone looks at it: then once it was left (`left`). */
+  private notifyNeeds(id: number): void {
+    const need = this.needs.get(id);
+    const s = this.opts.store.session(id);
+    if (!need || need.told || !s?.runId || this.notifySetting() === "off" || this.isOpen(id)) return;
+    need.told = true;
+    this.send({ ...needsWords(s.title || `Develop session #${id}`, this.opts.runs.openRequests(s.runId), "The Developer asks you something."), url: this.url(id), key: `develop:${id}:needs`, session: id });
   }
 
+  /** A page stopped showing something: what waits and was not told of has its time from now, and is told of unless a page shows it then. */
+  private left(): void {
+    for (const [id, need] of this.needs) {
+      if (need.told || need.timer) continue;
+      need.timer = setTimeout(() => {
+        need.timer = undefined;
+        this.notifyNeeds(id);
+      }, this.opts.unansweredMs ?? UNANSWERED_MS);
+      need.timer.unref?.();
+    }
+  }
+
+  private answered(id: number): void {
+    clearTimeout(this.needs.get(id)?.timer);
+    this.needs.delete(id);
+  }
+
+  /** A turn that ended in front of the person asks nothing more of them: unlike a wait, it is not told of when they leave. */
   private notifyEnded(id: number, title: string, run: RunInfo, limit: SessionNotice | null): void {
     if (this.notifySetting() !== "all" || this.isOpen(id)) return;
     this.send({ ...endWords(title || `Develop session #${id}`, run, "The Developer's turn ended.", limit !== null), url: this.url(id), key: `develop:${id}:end`, session: id });

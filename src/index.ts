@@ -1121,6 +1121,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: spaceModel(DEVELOP_TITLE_TAG), mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
     shown: (session) => conversations !== undefined && openConversations.has(conversations.ofSession(session)),
+    onLeave: (fn) => openConversations.onLeave(fn),
     panelBase,
     turns: developTurnLog,
   });

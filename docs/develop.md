@@ -1030,7 +1030,11 @@ and `develop:<id>:end`):
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
-as a conversation). The setting is in the sidebar's view options and in Settings › Notifications:
+as a conversation). A session that waits and was not told of, because a page showed it, is told of
+once it is left: 20 seconds after the page went away (closed, hidden, the phone locked), if the
+request still waits, no other device shows the session and the setting is not off. The 20 seconds are
+those of every conversation, so that a reload or a page that connects again is no leaving. A turn that
+ended in front of the person is not told of afterwards: they saw it, and nothing waits for them. The setting is in the sidebar's view options and in Settings › Notifications:
 all, needs-you (default), off; it is the one of every conversation ([notify.md](notify.md#conversations)). The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
@@ -1091,7 +1095,9 @@ Verified:
   through the chat route with the stand-in Claude Code: the ledger row, the session's totals and
   limit windows, the model title and the person's title kept, a limit notice with its reset, the
   states with an approval waiting, the watch stream's news, the needs-you notification once with
-  its reply target, an answer and a reply from the inbox port, no notification while open, the
+  its reply target, an answer and a reply from the inbox port, no notification while open, one once
+  the last page that showed the session is left without an answer (none when it was answered, looked at
+  again or set off meanwhile), the
   `all` setting, the budget's `429` and notice with the Space Assistant unchecked and unrecorded,
   title search, recreating a removed worktree, and the lists the Developer is left out of.
   `live.test.ts`: Codex's counts on its result line; `agents.test.ts`, `peers.test.ts`.

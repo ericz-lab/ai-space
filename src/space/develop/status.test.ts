@@ -4,13 +4,14 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
-import { RunRegistry } from "../agents/runs.ts";
+import { type RunListener, RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
 import { createTeamRoutes } from "../team/api.ts";
+import { OpenConversations } from "../conversations/open.ts";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import { TeamStore, delegable, memberable } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
@@ -130,6 +131,123 @@ describe("what the runtimes report", () => {
     expect(cleanTitle('"Fix the cart total."\nsecond line')).toBe("Fix the cart total");
     expect(cleanTitle("Title: 修复购物车")).toBe("修复购物车");
     expect(cleanTitle("   ")).toBe("");
+  });
+});
+
+describe("a session that waits, in front of the person or not", () => {
+  const WAIT = 25;
+  const later = () => Bun.sleep(WAIT * 3);
+  const ID = 1;
+  const PAGE = `develop:${ID}`;
+
+  /** One running session over the real status, whose run asks and is answered by hand. */
+  function waiting(setting = "needs-you") {
+    const session = { id: ID, title: "Fix login", runId: "r1", state: "idle", unread: false };
+    const run = { id: "r1", status: "running", runtime: "claude" };
+    const open = new OpenConversations();
+    const sent: DevelopNotification[] = [];
+    const now = { setting, state: "idle", asks: [] as string[] };
+    let listener: RunListener | undefined;
+    const status = new DevelopStatus({
+      store: { session: () => session, sessions: () => [] },
+      status: { setStatus: (_: number, v: string) => v !== now.state && ((now.state = v), true), setting: () => now.setting, setNotice: () => {}, counts: () => ({}) },
+      runs: { get: () => run, waiting: () => (now.asks.length ? [run] : []), openRequests: () => now.asks, subscribe: (_: string, __: number, l: RunListener) => ((listener = l), () => {}) },
+      shown: () => open.has(PAGE),
+      onLeave: (fn: () => void) => open.onLeave(fn),
+      unansweredMs: WAIT,
+      notify: async (n: DevelopNotification) => void sent.push(n),
+    } as unknown as ConstructorParameters<typeof DevelopStatus>[0]);
+    status.started(ID, run);
+    const said = (asks: string[], type: string) => {
+      now.asks = asks;
+      listener!.onEvent({ line: JSON.stringify({ type, id: "a" }) } as Parameters<RunListener["onEvent"]>[0]);
+    };
+    return {
+      status, sent, now,
+      ask: (title = "rm -rf build") => said([JSON.stringify({ type: "approval_request", id: "a", tool: "Bash", title })], "approval_request"),
+      answer: () => said([], "approval_resolved"),
+      /** A device shows it, as a conversation, until the returned function is called. */
+      look: () => open.look([PAGE]),
+    };
+  }
+
+  test("left without an answer: told of a little later, once", async () => {
+    const s = waiting();
+    const leave = s.look();
+    s.ask();
+    await later();
+    expect(s.sent).toEqual([]);
+    leave();
+    expect(s.sent).toEqual([]);
+    await later();
+    expect(s.sent).toEqual([expect.objectContaining({ title: "Waiting for you: Fix login", text: "Bash: rm -rf build", key: `develop:${ID}:needs`, session: ID })]);
+    // Looked at and left again: it was said already. A later wait is another one.
+    s.look()();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.answer();
+    s.ask("ls");
+    expect(s.sent.map((n) => n.text)).toEqual(["Bash: rm -rf build", "Bash: ls"]);
+    s.status.close();
+  });
+
+  test("the old page's own stream counts the same", async () => {
+    const s = waiting();
+    const leave = s.status.watch(() => {}, ID);
+    s.ask();
+    leave();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
+  });
+
+  test("told of while nobody looked: not again when a page that showed it since is left", async () => {
+    const s = waiting();
+    s.ask();
+    expect(s.sent).toHaveLength(1);
+    s.look()();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
+  });
+
+  test("answered meanwhile, back on the page in time, notifications off, or stopped: nothing", async () => {
+    const answered = waiting();
+    let leave = answered.look();
+    answered.ask();
+    leave();
+    answered.answer();
+    const back = waiting();
+    leave = back.look();
+    back.ask();
+    leave();
+    back.look();
+    const off = waiting("off");
+    leave = off.look();
+    off.ask();
+    leave();
+    const closed = waiting();
+    leave = closed.look();
+    closed.ask();
+    leave();
+    closed.status.close();
+    await later();
+    expect([answered, back, off, closed].map((s) => s.sent.length)).toEqual([0, 0, 0, 0]);
+    for (const s of [answered, back, off]) s.status.close();
+  });
+
+  test("two devices show it: told of once the last one is left", async () => {
+    const s = waiting();
+    const phone = s.look();
+    const computer = s.look();
+    s.ask();
+    phone();
+    await later();
+    expect(s.sent).toEqual([]);
+    computer();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
   });
 });
 
