@@ -11,6 +11,7 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *
  * What a user message asks for (both):
  *   `approve:<command>`  the agent wants to run the command: an approval request, then the outcome
+ *   `file:<text>`        the agent wants to write the text (`\n` in it: a new line) to notes.txt: an approval request, then the outcome
  *   `connector:<tool>`   Codex: a connector's tool that needs approval, as 0.175 asks (an elicitation);
  *                        `connector-form:<question>` is one the connector asks by itself
  *   `ask:<question>`     the agent asks the question with the options `A` and `B`, then says
@@ -399,6 +400,11 @@ async function claude(args: string[]): Promise<void> {
       turn = { waiting: "approval", command };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command } }] }, session_id: sid });
       out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command }, description: "Run it", permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: command }], behavior: "allow", destination: "localSettings" }] } });
+    } else if (asks.startsWith("file:")) {
+      const input = { file_path: "notes.txt", content: asks.slice("file:".length).replaceAll("\\n", "\n") };
+      turn = { waiting: "approval", command: input.content };
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Write", input }] }, session_id: sid });
+      out({ type: "control_request", request_id: "perm-1", request: { subtype: "can_use_tool", tool_name: "Write", input } });
     } else if (asks.startsWith("ask:")) {
       turn = { waiting: "question" };
       const input = { questions: [{ question: asks.slice("ask:".length), header: "Pick", options: [{ label: "A", description: "the first" }, { label: "B", description: "" }], multiSelect: false }] };
@@ -596,6 +602,10 @@ async function codex(args: string[]): Promise<void> {
         const command = said.slice("approve:".length);
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command, status: "inProgress" } });
         out({ id: 100, method: "item/commandExecution/requestApproval", params: { threadId: thread, turnId: turn.id, itemId: "cmd-1", command, reason: "Run it" } });
+      } else if (said.startsWith("file:")) {
+        turn.waiting = "approval";
+        note("item/started", { item: { type: "fileChange", id: "edit-1", changes: [{ path: "notes.txt", kind: { type: "add" }, diff: said.slice("file:".length).replaceAll("\\n", "\n") }], status: "inProgress" } });
+        out({ id: 100, method: "item/fileChange/requestApproval", params: { threadId: thread, turnId: turn.id, itemId: "edit-1", reason: null } });
       } else if (said.startsWith("connector:") || said.startsWith("connector-form:")) {
         turn.waiting = "approval";
         const name = said.slice(said.indexOf(":") + 1);

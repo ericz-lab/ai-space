@@ -32,6 +32,12 @@ test("a request: the question, the file as the project names it, two answers; ho
   expect(render(h(Ask, { step: ask({ scopes: ["session"] }), onAnswer: async () => null }))).toContain('aria-label="Allow for longer"');
 });
 
+test("a request shows the whole of what it asks: a long command, what is written to a file", () => {
+  const command = `echo hi\n${"# x\n".repeat(3000)}rm -rf ~/important`;
+  expect(render(h(Ask, { step: ask({ name: "Bash", title: command, detail: "" }), onAnswer: async () => null }))).toContain("rm -rf ~/important</pre>");
+  expect(render(h(Ask, { step: ask({ name: "Write", body: "first\nsecond" }), onAnswer: async () => null }))).toContain("first\nsecond</pre>");
+});
+
 test("a child is one block with who works on it and how it stands, in the person's language", () => {
   const html = render(h(Child, { parent: { ...conv, id: "p" }, conversation: conv }), "zh");
   expect(words(html)).toBe("工 工程师 The week view");

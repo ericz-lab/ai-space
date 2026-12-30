@@ -48,10 +48,12 @@ export class ApprovalPrompt implements Prompt {
     const said = this.lang === "zh" && step.zh ? step.zh : { title: step.text, detail: step.output };
     // In full, and behind a bar of its own: nothing in it can pass for a line of this prompt.
     const what = clean(said.title).trimEnd().split("\n").flatMap((line) => hang(dim("│ "), dim("│ "), line || " ", width, 2));
+    const body = step.body ? clean(step.body).trimEnd().split("\n").flatMap((line) => hang(dim("│ "), dim("│   "), line ? `  ${line}` : " ", width, 4)) : [];
     const why = clean(said.detail ?? "").trim();
     return [
       ...hang(`${warn("?")} `, "  ", bold(t.approve(oneLine(step.name))), width, 2),
       ...what,
+      ...body,
       ...(why ? why.split("\n").flatMap((line, i) => hang(dim("│ "), dim("│ "), dim(i ? line || " " : t.pair(t.why, line)), width, 2)) : []),
       ...this.choices.render(width, this.focused),
       ...wrapTextWithAnsi(dim(`  ${this.focused ? t.approvalKeys : t.writingKeys}`), width),

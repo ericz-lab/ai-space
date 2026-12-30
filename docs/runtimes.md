@@ -362,7 +362,7 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 
 | event | meaning |
 | --- | --- |
-| `{"type":"approval_request","id","tool","title","detail"?,"input"?,"questions"?}` | the turn waits for an answer: `title` is what the agent wants to do (the command, the file), `detail` why. A question has `tool` `AskUserQuestion`, `title` the question text and `questions`: `[{id, header, question, options: [{label, description}], multiSelect}]` |
+| `{"type":"approval_request","id","tool","title","body"?,"detail"?,"input"?,"questions"?}` | the turn waits for an answer: `title` is what the agent wants to do (the command, the file), `body` the rest of it (the text a file is given, an edit's old and new lines, other parameters), `detail` why. All three are whole, so nobody allows what they were not shown: past 200,000 characters the text ends with how many are missing. A question has `tool` `AskUserQuestion`, `title` the question text and `questions`: `[{id, header, question, options: [{label, description}], multiSelect}]` |
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
 | `{"type":"notice","kind":"limit","text"}` | the agent's turns of its own after background reports are no longer shown ([Background work](#background-work)) |

@@ -1,5 +1,5 @@
 import { TurnShares } from "./claude-figures.ts";
-import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, askedText, bodyOf, approvalBody, type LiveProcess } from "./live.ts";
 import { pastNpmShim } from "./npm-shim.ts";
 import { folderThere, quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
@@ -460,7 +460,7 @@ export class ClaudeLive implements LiveProcess {
     if (req.subtype === "can_use_tool" && req.tool_name === "AskUserQuestion" && this.current && !this.current.stopping && this.approvals) {
       const questions = agentQuestions((req.input as { questions?: unknown } | undefined)?.questions);
       this.questionsOf.set(ev.request_id, questions);
-      this.approvals.add(ev.request_id, { input: req.input, questions }, { tool: "AskUserQuestion", title: questions.map((q) => q.question).join("\n").slice(0, 2000), questions });
+      this.approvals.add(ev.request_id, { input: req.input, questions }, { tool: "AskUserQuestion", title: askedText(questions.map((q) => q.question).join("\n")), questions });
       return;
     }
     if (req.subtype === "can_use_tool" && this.current && !this.current.stopping && this.approvals) {
@@ -470,7 +470,8 @@ export class ClaudeLive implements LiveProcess {
       this.approvals.add(ev.request_id, { input: req.input, ...(suggestions.length ? { suggestions } : {}) }, {
         tool: req.tool_name ?? "tool",
         title: approvalTitle(req.input),
-        ...(req.description || req.decision_reason ? { detail: String(req.description || req.decision_reason).slice(0, 2000) } : {}),
+        ...bodyOf(approvalBody(req.input)),
+        ...(req.description || req.decision_reason ? { detail: askedText(String(req.description || req.decision_reason)) } : {}),
         input: req.input,
         ...(suggestions.length ? { scopes: ["session"] } : {}),
       });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AskedText } from "../../AskedText.tsx";
 import { Glyph } from "../../Glyph.tsx";
 import type { ApprovalScope } from "../../../space/runtimes/types.ts";
 import type { ChatStep } from "../../../space/agents/steps.ts";
@@ -49,7 +50,8 @@ export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAns
         <strong>{step.name}</strong>
         <span className="chat-work-state">{t(`chat.step.${step.state}`)}</span>
       </div>
-      {said.title && <pre className="chat-work-input">{said.title}</pre>}
+      {said.title && <AskedText className="chat-work-input" text={said.title} />}
+      {step.body && <AskedText text={step.body} />}
       {said.detail && <p className="chat-approval-why">{said.detail}</p>}
       {waiting && (
         <div className="chat-approval-actions">

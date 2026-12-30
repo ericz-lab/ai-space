@@ -147,6 +147,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-ask-words strong { font-weight: 600; overflow-wrap: anywhere; }
 .tk-ask-words p { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .tk-ask-words pre { margin: 0; max-height: 120px; overflow: auto; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-ask-words .tk-ask-body { max-height: 240px; }
+.tk-ask-words .chat-asked-more { font-size: 12px; color: var(--muted); }
 .tk-ask-answers { flex: none; display: flex; align-items: center; gap: 8px; }
 .tk-question { min-width: 0; padding: 2px 16px 12px; }
 .tk .tk-question .chat-work-head { display: none; }

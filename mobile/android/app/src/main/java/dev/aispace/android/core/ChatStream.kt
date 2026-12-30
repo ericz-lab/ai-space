@@ -368,7 +368,7 @@ data class ChatReply(
                         id = ChatStep.APPROVAL + id,
                         kind = ChatStepKind.Approval,
                         title = ev.str("tool") ?: "tool",
-                        text = ev.str("title") ?: "",
+                        text = listOfNotNull(ev.str("title"), ev.str("body")).filter { it.isNotEmpty() }.joinToString("\n\n"),
                         output = ev.str("detail") ?: "",
                         state = ChatStepState.Waiting,
                         questions = Json.lossy(ev.arr("questions"), ChatQuestion),

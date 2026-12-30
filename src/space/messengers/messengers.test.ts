@@ -293,6 +293,20 @@ test("with it, a code answers that one request, this once", async () => {
   expect(await eventually(() => s.runs.running().length === 0)).toBe(true);
 });
 
+test("a yes by code is asked only for what the message shows whole: the text of a file, or not at all", async () => {
+  const s = await space();
+  await s.bind({ approve: true });
+  await s.write("save it\nfile:the new words");
+  const asked = await s.says("May it do this?");
+  expect(asked).toMatch(/notes\.txt[\s\S]*the new words/);
+  await s.write("/stop");
+  await s.says("Stopped");
+  await s.write(`save it\nfile:${"x".repeat(2000)}`);
+  await s.says("owner's answer");
+  expect(s.fake.texts(ANN).join()).not.toContain("xxxx");
+  await s.write("/stop");
+});
+
 test("ai-space's own question is never put to the chat", async () => {
   const s = await space();
   await s.bind({ approve: true });

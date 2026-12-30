@@ -3,7 +3,7 @@ import { createClaudeCode } from "./claude-code.ts";
 import { claudeLiveArgs } from "./claude-live.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { codexLivePolicy } from "./codex-live.ts";
-import { lineTooLong, readLines, rememberCall } from "./live.ts";
+import { approvalBody, approvalTitle, lineTooLong, MAX_ASKED, readLines, rememberCall } from "./live.ts";
 import { RuntimeRegistry } from "./registry.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { ChatHandle, ChatTurn, RuntimeAdapter } from "./types.ts";
@@ -99,6 +99,17 @@ for (const which of ["claude", "codex"] as const) {
       });
       await denied.done;
       expect(texts(denied).at(-1)).toBe(which === "claude" ? "done deny" : "done decline");
+    });
+
+    test("an approval says all it asks: a long command to its end, the text a file is given", async () => {
+      const rt = make(which);
+      const command = `echo start; ${"true; ".repeat(900)}rm -rf ~/important`;
+      const long = turn(rt, { message: `approve:${command}` }, (ev, h) => ev.type === "approval_request" && h.respond!(String(ev.id), "deny"));
+      await long.done;
+      expect(ofType(long, "approval_request")[0]!.title).toBe(command);
+      const write = turn(rt, { message: "file:first\\nsecond" }, (ev, h) => ev.type === "approval_request" && h.respond!(String(ev.id), "deny"));
+      await write.done;
+      expect(ofType(write, "approval_request")).toMatchObject([{ title: "notes.txt", body: "first\nsecond" }]);
     });
 
     test("an approval offers the session as its scope; allow for this session reaches the runtime as such", async () => {
@@ -372,6 +383,25 @@ test("Codex: ai-space's own commands pass without a question, and the run token 
   const env = turn(rt, { message: "config", env: { ...process.env, SPACE_RUN_TOKEN: "srt_x" } });
   await env.done;
   expect(texts(env).at(-1)).toBe('{"shell_environment_policy":{"set":{"SPACE_RUN_TOKEN":"srt_x"}}}');
+});
+
+test("a request beside its title: an edit's lines, a new file's text, every other parameter; nothing when the title is all", () => {
+  expect(approvalBody({ command: "ls", description: "List", timeout: 5 })).toBe("");
+  expect(approvalBody({ command: "ls", dangerouslyDisableSandbox: true, run_in_background: false })).toBe("dangerouslyDisableSandbox: true");
+  expect(approvalBody({ file_path: "a.ts", old_string: "one\ntwo", new_string: "three", replace_all: true })).toBe("replace_all: true\n\n- one\n- two\n+ three");
+  expect(approvalBody({ file_path: "a.ts", edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "" }] })).toBe("- a\n+ b\n\n- c");
+  expect(approvalBody({ url: "https://x.test", method: "POST", body: { a: 1 } })).toBe('method: POST\nbody: {"a":1}');
+  // Not text where text belongs, or edits of another shape: shown as they are.
+  expect(approvalBody({ path: "a", content: [1], edits: "x" })).toBe("edits: x\ncontent: [1]");
+  // The title is the whole input.
+  expect(approvalBody({ to: "ann", text: "hi" })).toBe("");
+  expect(approvalTitle({ to: "ann", text: "hi" })).toBe('{"to":"ann","text":"hi"}');
+});
+
+test("a request too long for a card says how much of it is missing", () => {
+  const title = approvalTitle({ command: "x".repeat(MAX_ASKED + 1234) });
+  expect(title.startsWith("x".repeat(MAX_ASKED))).toBe(true);
+  expect(title.endsWith("\n[1,234 more characters are not shown]")).toBe(true);
 });
 
 test("Codex: a connector's tool that needs approval asks the person; what a connector asks by itself is declined, and the turn says so", async () => {

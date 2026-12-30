@@ -66,7 +66,7 @@ export type DevStep =
   | { kind: "text"; id: string; text: string; live: boolean }
   | { kind: "thinking"; id: string; text: string; ms?: number }
   | ToolStep
-  | { kind: "approval"; id: string; name: string; title: string; detail: string; state: ApprovalState; questions?: Question[]; answers?: Record<string, string[]>; scopes: string[]; zh?: { title: string; detail?: string } }
+  | { kind: "approval"; id: string; name: string; title: string; /** The rest of what is asked: a file's text, an edit's lines, other parameters. */ body?: string; detail: string; state: ApprovalState; questions?: Question[]; answers?: Record<string, string[]>; scopes: string[]; zh?: { title: string; detail?: string } }
   | { kind: "steer"; id: string; text: string }
   | { kind: "notice"; id: string; text: string; detail: string }
   /** Work given to another agent; `view` is what the newest event said of it, absent in a restored transcript. */
@@ -424,8 +424,9 @@ export class TurnBuilder {
       const turn = this.current(at);
       if (turn.steps.some((s) => s.kind === "approval" && s.id === ev.id)) return;
       const questions = list(ev.questions).map(questionOf).filter((q): q is Question => !!q);
+      const body = str(ev.body);
       const zh = rec(ev.zh), zhTitle = str(zh?.title), zhDetail = str(zh?.detail);
-      turn.steps.push({ kind: "approval", id: ev.id, name: str(ev.tool) ?? "tool", title: str(ev.title) ?? "", detail: str(ev.detail) ?? "", state: "waiting", scopes: list(ev.scopes).filter((s): s is string => typeof s === "string"), ...(zhTitle ? { zh: { title: zhTitle, ...(zhDetail ? { detail: zhDetail } : {}) } } : {}), ...(questions.length ? { questions } : {}) });
+      turn.steps.push({ kind: "approval", id: ev.id, name: str(ev.tool) ?? "tool", title: str(ev.title) ?? "", ...(body ? { body } : {}), detail: str(ev.detail) ?? "", state: "waiting", scopes: list(ev.scopes).filter((s): s is string => typeof s === "string"), ...(zhTitle ? { zh: { title: zhTitle, ...(zhDetail ? { detail: zhDetail } : {}) } } : {}), ...(questions.length ? { questions } : {}) });
       return;
     }
     if (type === "approval_resolved" && typeof ev.id === "string") {

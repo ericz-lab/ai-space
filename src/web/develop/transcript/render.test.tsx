@@ -143,6 +143,11 @@ describe("approvals and questions", () => {
     expect(text(render(h(ApprovalCard, { step: request, onAnswer: async () => null }), "zh"))).toContain("本会话内都允许");
   });
 
+  test("what is written to a file stands under its name", () => {
+    const step = live([{ type: "approval_request", id: "w", tool: "Write", title: "notes.txt", body: "first\nsecond" }])!.steps.at(-1) as typeof request;
+    expect(render(h(ApprovalCard, { step, onAnswer: async () => null }))).toContain("<pre>first\nsecond</pre>");
+  });
+
   test("the strip names what waits, and nothing once nothing does", () => {
     expect(text(render(h(DevelopWaitingStrip, { live: live(claudeLive) })))).toBe("Waiting for you: Bash: git push origin v1.5.0");
     expect(render(h(DevelopWaitingStrip, { live: live([...claudeLive, ...claudeLiveEnd], "done") }))).toBe("");
