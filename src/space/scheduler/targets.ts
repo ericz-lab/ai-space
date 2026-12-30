@@ -1,5 +1,5 @@
 import type { PriceBasis } from "../runtimes/types.ts";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { spawnCollect } from "../runtimes/process.ts";
 import { eventEnv, eventPayload, eventPromptSection } from "./events.ts";
@@ -189,7 +189,7 @@ async function runAgent(target: Extract<Target, { kind: "agent" }>, ctx: RunCont
   if (!runtime) return { status: "error", error: `runtime ${target.runtime} is not configured` };
   if (!runtime.capabilities.agent) return { status: "error", error: `runtime ${target.runtime} does not run agent tasks` };
   const cwd = target.cwd ?? ctx.appDir ?? process.cwd();
-  const promptPath = target.prompt.startsWith("/") ? target.prompt : join(cwd, target.prompt);
+  const promptPath = isAbsolute(target.prompt) ? target.prompt : join(cwd, target.prompt);
   const promptFile = Bun.file(promptPath);
   if (!(await promptFile.exists())) return { status: "error", error: `prompt file not found: ${promptPath}` };
   const prompt = (await promptFile.text()) + (ctx.events?.length ? eventPromptSection(ctx.events) : "");
