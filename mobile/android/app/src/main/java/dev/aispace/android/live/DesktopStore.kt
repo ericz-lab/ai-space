@@ -182,8 +182,7 @@ class DesktopStore(
     private var retryJob: Job? = null
     private var toastJob: Job? = null
     private var retryN: Int? = null
-    private var slowTicks = 0
-    private var switched = false
+    private var slow = DeskRules.SlowPath()
     private var unlockedSaid = false
     private var noticeSeen = 0
     private var notes = 0
@@ -248,8 +247,7 @@ class DesktopStore(
         confirmingLeave = false
         s.needPass = null
         s.slowConnect = false
-        slowTicks = 0
-        switched = false
+        slow = DeskRules.SlowPath()
         noticeSeen = 0
         if (!keep) {
             s.reconnecting = false
@@ -545,16 +543,10 @@ class DesktopStore(
             if (n.kind == "mode") note(DeskNote.Kind.tooLargePictures)
             else if (DeskRules.sourceReason(n.reason) != null) note(DeskNote.Kind.source, n.reason)
         }
-        // A slow path in video switches to pictures once (docs/desktop.md#two-modes).
-        val m = machine(s.machine)
-        val delayMs = next.delayMs
-        if (next.mode == "video" && (m?.peer != null || next.path == "channel") && delayMs != null && !switched) {
-            slowTicks = if (delayMs > DeskRules.SLOW_MS) slowTicks + 1 else 0
-            if (slowTicks >= DeskRules.SLOW_TICKS && "pictures" in next.modes) {
-                switched = true
-                note(DeskNote.Kind.autoPictures)
-                setMode("pictures")
-            }
+        // A path too thin for video switches to pictures once (docs/desktop.md#two-modes).
+        if (slow.feed(next.mode, machine(s.machine)?.peer != null || next.path == "channel", next.held, next.targetKbps, "pictures" in next.modes)) {
+            note(DeskNote.Kind.autoPictures)
+            setMode("pictures")
         }
     }
 

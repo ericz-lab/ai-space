@@ -131,6 +131,15 @@ class RemoteDesktopRulesTests {
         assertEquals("", DeskRules.encoderName(null))
     }
 
+    @Test fun aPathTooThinForVideoSwitchesToPicturesOnce() {
+        fun DeskRules.SlowPath.runs(held: List<Double>, kbps: Double = 300.0, remote: Boolean = true) = held.map { feed("video", remote, it, kbps, true) }
+        assertEquals(listOf(false, false, false, false, true, false), DeskRules.SlowPath().runs(List(6) { 0.9 }))
+        assertFalse(true in DeskRules.SlowPath().runs(List(8) { 0.9 }, remote = false))
+        // A path that is only far keeps its video.
+        assertFalse(true in DeskRules.SlowPath().runs(List(8) { 0.3 }, kbps = 1500.0))
+        assertFalse(true in DeskRules.SlowPath().runs(listOf(0.9, 0.9, 0.9, 0.9, 0.1, 0.9)))
+    }
+
     @Test fun remembersChoicesPerMachine() {
         val p = DeskPrefs(quality = "sharp", viewOnly = true, scale = DeskScale.native, stats = true, display = 4, pointer = DeskPointer.trackpad)
         var stored = DeskPrefs.save(null, "mac", p)

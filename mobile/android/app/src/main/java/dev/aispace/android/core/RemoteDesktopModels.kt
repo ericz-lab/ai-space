@@ -338,6 +338,8 @@ data class DeskInfo(
     val kbps: Double? = null,
     val delayMs: Double? = null,
     val targetKbps: Double? = null,
+    /** How much of the last seconds the host held frames back because the path was full (0 to 1). */
+    val held: Double? = null,
     /** Pictures drawn per second here, measured between the host's stats. */
     val drawnFps: Int? = null,
     val sourceWidth: Int? = null,
@@ -379,7 +381,7 @@ data class DeskInfo(
             notice = m.reason?.let { Notice("source", it, notices + 1) } ?: notice,
         )
         is DeskHostMessage.Sources -> copy(sources = m)
-        is DeskHostMessage.Stats -> copy(fps = m.fps, kbps = m.kbps, delayMs = m.delayMs, targetKbps = m.targetKbps ?: targetKbps)
+        is DeskHostMessage.Stats -> copy(fps = m.fps, kbps = m.kbps, delayMs = m.delayMs, held = m.held, targetKbps = m.targetKbps ?: targetKbps)
         is DeskHostMessage.Closed -> copy(note = m.reason, answered = true)
         is DeskHostMessage.Error -> copy(note = m.error, answered = true)
     }

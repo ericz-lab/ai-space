@@ -116,9 +116,29 @@ object DeskRules {
         return w == DeskWhy.unknown || w == DeskWhy.dropped
     }
 
-    /** A path slower than this in video switches to pictures once, after [SLOW_TICKS] stats in a row. */
-    const val SLOW_MS = 150.0
-    const val SLOW_TICKS = 5
+    /**
+     * A path that cannot carry even the lowest video (the host at its lowest bitrate and still held for more
+     * than half the time), five stats in a row, switches to pictures once (docs/desktop.md#two-modes). A long
+     * delay alone does not: video over a far path arrives late but moves, pictures arrive as late and move less.
+     */
+    class SlowPath {
+        private var count = 0
+        private var switched = false
+
+        /** Whether to switch now. [remote]: a peer or a channel path; the phone is never the host. */
+        fun feed(mode: String?, remote: Boolean, held: Double?, targetKbps: Double?, picturesOffered: Boolean): Boolean {
+            if (switched || mode != "video" || !remote || targetKbps == null) return false
+            count = if (targetKbps <= LOWEST_KBPS && (held ?: 0.0) > HELD_TOO_MUCH) count + 1 else 0
+            if (count < 5 || !picturesOffered) return false
+            switched = true
+            return true
+        }
+
+        private companion object {
+            const val LOWEST_KBPS = 300.0
+            const val HELD_TOO_MUCH = 0.5
+        }
+    }
 
     // ------------------------------------------------------------ picture sizes
 
