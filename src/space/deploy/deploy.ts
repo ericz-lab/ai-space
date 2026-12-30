@@ -202,12 +202,27 @@ async function spawnCollect(cmd: string[], cwd: string): Promise<{ code: number;
   }
 }
 
-/** The default shell: the command's stdout and stderr, line by line, into the log. */
+/** How long a command's output may go on once it has ended: what is still in the pipes arrives well within it. */
+const OUTPUT_GRACE_MS = 2_000;
+
+/**
+ * The default shell: the command's stdout and stderr, line by line, into the log. The command's own
+ * exit ends the step: a process it left in the background may hold the output open for as long as it lives.
+ */
 export function shellStreaming(log: (line: string) => void): Shell {
   return async (command, cwd) => {
     const proc = Bun.spawn([hostShell("/bin/sh"), "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: commandEnv() });
-    await Promise.all([lines(proc.stdout, log), lines(proc.stderr, log)]);
-    return proc.exited;
+    let ended = false;
+    // Read on after the end, but not logged: closing the pipe would break the process that still writes to it.
+    const into = (line: string) => { if (!ended) log(line); };
+    const output = Promise.all([lines(proc.stdout, into), lines(proc.stderr, into)]);
+    output.catch(() => {}); // raced below
+    const code = await proc.exited;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([output, new Promise<void>((resolve) => { timer = setTimeout(resolve, OUTPUT_GRACE_MS); })]);
+    clearTimeout(timer);
+    ended = true;
+    return code;
   };
 }
 

@@ -47,7 +47,9 @@ function Enter-InstallLock {
   try { New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null; return }
   catch {
     $holder = Get-Content -LiteralPath (Join-Path $Lock 'pid') -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($holder -and (Get-Process -Id ([int]$holder) -ErrorAction SilentlyContinue)) { Fail "another ai-space installer (pid $holder) is installing into $Prefix; nothing was changed, try again when it is done" }
+    # A process that started after the lock was written has only been given the holder's number again.
+    $running = if ($holder) { Get-Process -Id ([int]$holder) -ErrorAction SilentlyContinue }
+    if ($running -and -not ($running.StartTime -gt (Get-Item -LiteralPath (Join-Path $Lock 'pid')).LastWriteTime)) { Fail "another ai-space installer (pid $holder) is installing into $Prefix; nothing was changed, try again when it is done" }
     Remove-Item -LiteralPath $Lock -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path $Lock -ErrorAction Stop | Out-Null
   }

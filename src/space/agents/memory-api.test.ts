@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, symlink } from "node:fs/promises";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -65,6 +65,36 @@ test("the memory routes list the scopes and read, write and delete files inside 
     expect((await call("GET", "/api/memory/apps/notes/missing.md")).status).toBe(404);
     expect((await call("PUT", "/api/memory/shared/a.md", { nope: 1 })).status).toBe(400);
     expect((await call("PUT", "/api/memory/shared/a.md", { text: "x".repeat(70_000) })).status).toBe(413);
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});
+
+test("a save made from an older version is refused, so what an agent wrote meanwhile stays", async () => {
+  const f = await fixture();
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createMemoryRoutes({ ws: f.ws, registry: f.registry, builtinShared: [] }) });
+  const put = (body: unknown) => fetch(new URL("/api/memory/shared/fact.md", server.url), { method: "PUT", body: JSON.stringify(body) });
+  const path = join(f.home, "memory", "fact.md");
+  try {
+    await Bun.write(path, "one\n");
+    const opened = await (await fetch(new URL("/api/memory/shared/fact.md", server.url))).json();
+    await Bun.write(path, "one\ntwo (agent)\n");
+    const refused = await put({ text: "one\nmine\n", base: opened.hash });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ ok: false, code: "changed" });
+    expect((await put({ text: "new", base: null })).status).toBe(409);
+    expect(await Bun.file(path).text()).toBe("one\ntwo (agent)\n");
+    // From the current version it is written, and answers the hash the next save starts from.
+    const now = await (await fetch(new URL("/api/memory/shared/fact.md", server.url))).json();
+    const saved = await (await put({ text: "both\n", base: now.hash })).json();
+    expect((await put({ text: "again\n", base: saved.hash })).status).toBe(200);
+    // Deleted meanwhile, and written again as a new file; no base writes it whatever it holds.
+    await rm(path);
+    expect(await (await put({ text: "x", base: saved.hash })).json()).toMatchObject({ code: "deleted" });
+    expect((await put({ text: "x", base: null })).status).toBe(200);
+    expect((await put({ text: "y" })).status).toBe(200);
+    expect((await put({ text: "y", base: 3 })).status).toBe(400);
   } finally {
     server.stop(true);
     await removeTemp(f.home);

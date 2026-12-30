@@ -90,13 +90,24 @@ short() { [ -n "$1" ] && echo "${1:0:12}" || echo "-"; }
 
 # One deploy at a time on this machine: a second push waits for the first (at most LOCK_WAIT
 # seconds), then deploys whatever main is by then. The lock is a directory holding its owner's pid;
-# one whose owner is gone is taken over.
+# one whose owner is gone is taken over, and so is one that still names no owner after a minute.
+# Whether process $1 runs and is the one that wrote $2: after a crash or a restart of the machine its
+# number may belong to another process, which then started after $2 was written.
+holds() {
+  kill -0 "$1" 2>/dev/null || return 1
+  local ran written
+  # [[days-]hours:]minutes:seconds. Without an answer (a ps that takes no -p), the running process counts.
+  ran="$(ps -o etime= -p "$1" 2>/dev/null | awk '{ n = split($1, t, /[-:]/); print t[n] + 60 * t[n-1] + 3600 * t[n-2] + 86400 * t[n-3] }')" || ran=""
+  written="$(stat -c %Y "$2" 2>/dev/null || stat -f %m "$2" 2>/dev/null)" || written=""
+  [ -z "$ran" ] || [ -z "$written" ] || [ "$((ran + 5))" -ge "$(($(date +%s) - written))" ]
+}
 LOCK="$BARE/ai-space-deploy.lock"
 waited=0
 until mkdir "$LOCK" 2>/dev/null; do
   owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    echo "  -> taking over the lock of deploy $owner, which is gone"
+  if [ -n "$owner" ]; then holds "$owner" "$LOCK/pid"; else [ -z "$(find "$LOCK" -prune -mmin +1 2>/dev/null)" ]; fi
+  if [ $? -ne 0 ]; then
+    echo "  -> taking over the lock of deploy ${owner:-?}, which is gone"
     rm -rf "$LOCK"
     continue
   fi

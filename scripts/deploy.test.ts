@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../src/space/testing.ts";
@@ -283,6 +283,31 @@ describe.skipIf(WINDOWS)("deploy/post-receive", () => {
     expect(again).toContain(`result: ok commit=${c2}`);
     // Released at the end.
     expect(await Bun.file(join(lock, "pid")).exists()).toBe(false);
+  }, SLOW);
+
+  test("a lock is taken over when its number belongs to a younger process, or when it names none", async () => {
+    const { src, commit } = await source();
+    const m = await machine("reused");
+    const lock = join(m.bare, "ai-space-deploy.lock");
+    const old = new Date(Date.now() - 3_600_000);
+    await mkdir(lock);
+    const stranger = Bun.spawn(["sleep", "60"]);
+    try {
+      await writeFile(join(lock, "pid"), String(stranger.pid));
+      await utimes(join(lock, "pid"), old, old);
+      const c1 = await commit("good");
+      const out = await push(src, m);
+      expect(out).toContain(`taking over the lock of deploy ${stranger.pid}`);
+      expect(out).toContain(`result: ok commit=${c1}`);
+    } finally {
+      stranger.kill();
+    }
+    await mkdir(lock);
+    const c2 = await commit("good");
+    expect(await push(src, m)).toContain(`result: failed commit=${c2}`); // it may be about to write its number
+    await utimes(lock, old, old);
+    const c3 = await commit("good");
+    expect(await push(src, m)).toContain(`result: ok commit=${c3}`);
   }, SLOW);
 
   test("on a Mac the checkout is the LaunchAgent's WorkingDirectory, and its SPACE_HOME the workspace", async () => {

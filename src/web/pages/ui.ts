@@ -46,7 +46,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function size(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  if (n < 1023.5 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`; // above it rounds to 1024 KB
   return `${(n / 1048576).toFixed(1)} MB`;
 }
 

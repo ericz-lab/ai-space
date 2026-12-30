@@ -34,15 +34,17 @@ serviceTest("systemd: the unit is named after the app and the Space, written onc
   const d = await scratch();
   const calls: string[] = [];
   let active = false;
+  let failing: string | undefined;
   const manager = new Systemctl({ unitDir: d.units, run: async (cmd) => {
     calls.push(cmd.slice(1).filter((a) => a !== "--user" && a !== "--").join(" "));
     if (cmd.includes("show")) return ok(`LoadState=loaded\nActiveState=${active ? "active" : "inactive"}\nSubState=${active ? "running" : "dead"}\nUnitFileState=enabled\nMainPID=${active ? 4242 : 0}\nNRestarts=0\n`);
+    if (failing && cmd.includes(failing)) return { code: 1, stdout: "", stderr: "Job failed." };
     if (cmd.includes("enable")) active = true;
     if (cmd.includes("stop") || cmd.includes("disable")) active = false;
     if (cmd.includes("is-system-running")) return ok("running\n");
     return ok();
   } });
-  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin" });
+  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin", hostEnv: {} });
   expect(host.unit("notes")).toBe("space-notes-5a37e82a.service");
   expect(await host.unavailable()).toBeUndefined();
   calls.length = 0;
@@ -80,6 +82,17 @@ serviceTest("systemd: the unit is named after the app and the Space, written onc
   await host.start(app("/apps/notes/v2", "2.0.0"), 4100, { SPACE_APP_TOKEN: "secret", SPACE_API_URL: "http://127.0.0.1:8700" });
   expect(calls.map((c) => c.split(" ")[0])).toEqual(["daemon-reload", "show", "stop", "enable"]);
 
+  // A start that fails leaves the old process: the next one stops it again, though the files are written.
+  failing = "stop";
+  await expect(host.start(app("/apps/notes/v3", "3.0.0"), 4100, {})).rejects.toThrow();
+  failing = undefined;
+  calls.length = 0;
+  await host.start(app("/apps/notes/v3", "3.0.0"), 4100, {});
+  expect(calls.map((c) => c.split(" ")[0])).toEqual(["daemon-reload", "show", "stop", "enable"]);
+  calls.length = 0;
+  await host.start(app("/apps/notes/v3", "3.0.0"), 4100, {});
+  expect(calls.map((c) => c.split(" ")[0])).toEqual(["enable"]);
+
   calls.length = 0;
   await host.stop("notes");
   expect(calls).toEqual(["disable --now space-notes-5a37e82a.service"]);
@@ -106,7 +119,7 @@ serviceTest("launchd: the LaunchAgent carries the Space's identity in its label 
     if (cmd[1] === "bootout") loaded = false;
     return ok();
   } });
-  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin" });
+  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin", hostEnv: {} });
   expect(host.unit("notes")).toBe("space.notes-5a37e82a");
   await host.start(app("/apps/notes/v1"), 4100, { SPACE_APP_TOKEN: "it's" });
   const plist = await Bun.file(join(d.units, "space.notes-5a37e82a.plist")).text();

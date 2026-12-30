@@ -120,6 +120,11 @@ with what is on disk and in systemd:
 that changes nothing never restarts an app, so `POST /api/apps/sync` stays cheap and safe to run at
 any time.
 
+The env file is written with a last comment line saying it is not in use yet, and without it once
+the restart succeeded. So a restart that failed, or a Server that stopped between the two, leaves a
+file that differs, and the next sync does it again (`enable --now` when an installation was cut
+short). A [standalone package app](app-packages.md#running-on-its-own) is started the same way.
+
 After a start or restart, when the service declares `health`, the space polls it for up to
 30 seconds in the background and records `ok` or `down`.
 

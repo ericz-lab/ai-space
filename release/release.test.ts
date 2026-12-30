@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readdir, readlink, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readlink, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
@@ -31,6 +31,36 @@ describe("the server archive", () => {
     for (const script of ["release/install.sh", "release/get.sh", "deploy/install.sh"]) {
       const p = Bun.spawn(["sh", "-n", script], { cwd: join(import.meta.dir, ".."), stderr: "pipe" });
       expect({ script, code: await p.exited }).toEqual({ script, code: 0 });
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the installer's lock", () => {
+  test("holds a second installer back, and not when its number belongs to a younger process", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ai-space-install-lock-"));
+    const lock = join(root, "prefix", "install.lock");
+    // An archive with nothing to install: past the lock, the script stops at its missing files.
+    const install = async () => {
+      const p = Bun.spawn(["bash", join(root, "src", "install.sh")], { env: { PATH: process.env.PATH, HOME: root, SPACE_HOME: join(root, "ws"), AI_SPACE_PREFIX: join(root, "prefix"), AI_SPACE_SKIP_SERVICE: "1" }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+      const err = await new Response(p.stderr).text();
+      return { code: await p.exited, err };
+    };
+    const holder = Bun.spawn(["sleep", "60"]);
+    try {
+      await mkdir(join(root, "src"));
+      await cp(join(import.meta.dir, "install.sh"), join(root, "src", "install.sh"));
+      await Bun.write(join(root, "src", "RELEASE.json"), '{ "version": "0.0.1", "commit": "abc" }');
+      await Bun.write(join(lock, "pid"), String(holder.pid));
+      const held = await install();
+      expect(held.err).toContain(`another ai-space installer (pid ${holder.pid})`);
+      expect(held.code).toBe(1);
+      const old = new Date(Date.now() - 3_600_000);
+      await utimes(join(lock, "pid"), old, old);
+      expect((await install()).err).not.toContain("another ai-space installer");
+      expect(await Bun.file(join(lock, "pid")).exists()).toBe(false); // taken over, then released
+    } finally {
+      holder.kill();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

@@ -78,7 +78,7 @@ The source database is opened read-write but never written: a read-only handle c
 
 ## Archive and upload
 
-Staging is `<workspace>/backups/<app>/<stamp>/`, on the same disk as the data on purpose: a full disk fails the snapshot before an upload starts, so no half-written object ever exists. The archive is `tar -cf - . | zstd -q -T0`, both spawned as the system binaries (GNU or BSD tar, any zstd; `setup` checks for them). The sha256 is computed by streaming the finished file. Staging and the archive are removed after the run, success or failure; a lock file keeps two runs of one app apart, and a lock left by a dead process is ignored.
+Staging is `<workspace>/backups/<app>/<stamp>/`, on the same disk as the data on purpose: a full disk fails the snapshot before an upload starts, so no half-written object ever exists. The archive is `tar -cf - . | zstd -q -T0`, both spawned as the system binaries (GNU or BSD tar, any zstd; `setup` checks for them). The sha256 is computed by streaming the finished file. Staging and the archive are removed after the run, success or failure; a lock file keeps two runs of one app apart, and a lock left by a dead process is ignored, also when its number belongs to another process by now (one younger than the lock; not told apart on Windows).
 
 Upload goes to `SPACE_BACKUP_URL`:
 
