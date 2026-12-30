@@ -48,7 +48,7 @@ final class PairingFlow: ObservableObject {
 
     static func message(_ error: Error) -> String {
         switch error as? PairingLink.Refusal {
-        case .other: return String(localized: "This is not a code that connects a device. It is on the computer, in Settings › Connect a phone.")
+        case .other: return String(localized: "This is not a code that connects a device. It is on the computer, in Settings › Connect a device.")
         case .insecure: return String(localized: "This link is not secure, so it was not opened. It must start with https://.")
         case .incomplete: return String(localized: "Part of this link is missing. Copy it again, or scan the code.")
         case nil: return error.localizedDescription
@@ -108,7 +108,7 @@ private struct ScanCode: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("On your computer, open Settings › Connect a phone and show the code.")
+                Text("On your computer, open Settings › Connect a device and show the code.")
                     .font(.body).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 finder
                     .aspectRatio(1, contentMode: .fit).frame(maxWidth: 360)
@@ -325,7 +325,7 @@ struct UnpairedView: View {
             Label(connection.isPaired ? "Scan again to use \(connection.name)" : "This device is not connected yet", systemImage: "qrcode.viewfinder")
         } description: {
             if connection.isPaired { Text("This device was removed on the computer, or signed out here.") }
-            Text("On the computer, open Settings › Connect a phone, show a new code and scan it.")
+            Text("On the computer, open Settings › Connect a device, show a new code and scan it.")
         } actions: {
             Button("Scan the code") { flow.isOpen = true }.buttonStyle(.borderedProminent)
             Button("Spaces") { model.showingSpaces = true }

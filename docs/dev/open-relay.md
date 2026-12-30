@@ -47,7 +47,7 @@ The one Space takes one certificate from the week's count when it first connects
 Check:
 
 - [ ] The known Space is back and its phone works.
-- [ ] A new Space on another network, with a fresh workspace: Settings › Connect a phone comes to "Ready" by itself, and a phone pairs.
+- [ ] A new Space on another network, with a fresh workspace: Settings › Connect a device comes to "Ready" by itself, and a phone pairs.
 - [ ] `status` shows both; `certificates` went down by one.
 - [ ] The new Space's name in `blocked.txt`: within five seconds it is cut, and its Settings say so. Take it out again; it is back within about ten minutes.
 - [ ] The website and the other services on the machine answer as before.

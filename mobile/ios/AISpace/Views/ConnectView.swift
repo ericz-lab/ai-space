@@ -52,7 +52,7 @@ struct ConnectView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
-                    Text("On the computer, it is in Settings › Connect a phone. It works from any network.")
+                    Text("On the computer, it is in Settings › Connect a device. It works from any network.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                     Divider().padding(.vertical, 6)
