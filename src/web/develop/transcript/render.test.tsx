@@ -60,6 +60,17 @@ describe("Claude Code's tools", () => {
     expect(ok).toContain("退出码 0");
   });
 
+  test("a long command shows how it ended, live and read back", () => {
+    const output = `${Array.from({ length: 3000 }, (_, i) => `line ${i}`).join("\n")}\n3 tests FAILED`;
+    const [turn] = buildTurns([
+      { type: "user", message: { content: "test" } },
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "bun test" } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "b1", content: output, is_error: true }] } },
+    ]);
+    const shown = text(render(h(BashTool, { step: tool(turn!.steps, "b1") })));
+    expect(shown).toContain("line 2999 3 tests FAILED");
+  });
+
   test("a read and a search are one line with their count", () => {
     expect(text(render(h(LookTool, { step: tool(first.steps, "toolu_read1") })))).toContain("Read · src/cli/list.ts 5 lines");
     expect(text(render(h(LookTool, { step: tool(first.steps, "toolu_grep1") })))).toContain("Search · function rows in src 2 found");

@@ -44,6 +44,15 @@ test("a message that begins with a tag stays in the conversation, and its answer
   expect(shown(lines)).toEqual(told);
 });
 
+test("the line Claude Code closes an unanswered turn with is no reply; an API error it writes the same way is shown", () => {
+  const own = (text: string) => ({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
+  const lines = [{ type: "user", message: { content: "go" } }, own("No response requested."), { type: "user", message: { content: "again" } }, own("API Error: 529"), { type: "assistant", message: { model: "claude-opus-5-6", content: [{ type: "text", text: "No response requested." }] } }];
+  const shown = (events: unknown[]) => buildTurns(events).map((t) => [t.person, ...t.steps.map((s) => (s.kind === "text" ? s.text : s.kind))]);
+  const told = [["go"], ["again", "API Error: 529", "No response requested."]];
+  expect(shown(lines)).toEqual(told);
+  expect(parsed(...lines).map((m) => m.text)).toEqual(["go", "again", "API Error: 529\n\nNo response requested."]);
+});
+
 test("Codex: a message that begins with a tag is kept in either form, what Codex put in is not", () => {
   const item = (text: string) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
   const lines = [{ type: "session_meta", payload: { id: "s-0000001", cwd: "/w" } }, item("<environment_context>x</environment_context>"), item("<turn_aborted>x</turn_aborted>"), item("<p>why?"), { type: "event_msg", payload: { type: "user_message", message: "<p>why?" } }];

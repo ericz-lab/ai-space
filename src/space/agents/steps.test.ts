@@ -33,7 +33,7 @@ test("results retain literal HTML and bound large output", () => {
   turn.apply(tool("a"));
   turn.apply({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", content: "<script>bad()</script>" + "x".repeat(20000) }] } });
   expect(turn.steps[0]!.output).toStartWith("<script>");
-  expect(turn.steps[0]!.output).toHaveLength(12000);
+  expect(turn.steps[0]!.output.length).toBeLessThanOrEqual(12_000);
 });
 test("a live turn's approvals and added messages are steps in order; an unanswered approval ends cancelled", () => {
   const steps = new ChatSteps();

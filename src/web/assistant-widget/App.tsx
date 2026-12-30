@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { splitChoices } from "../../space/agents/choices.ts";
 import { isFields } from "../../space/decode.ts";
 import type { Dock } from "../dock/core.ts";
-import { readChatImages, imageURL } from "../chat-images.ts";
+import { addChatImages, imageURL } from "../chat-images.ts";
 import { ChatCards } from "../ChatCards.tsx";
 import { RunSteps } from "../ChatWork.tsx";
 import { imeKey, submitsChat } from "../ime-keys.ts";
@@ -162,12 +162,9 @@ export function Assistant(props: {
     if (imagesOff) { setImageError(t("imagesOff", { model: imagesModel })); return; }
     const problem = checkImages(files, images);
     if (problem) { setImageError(problemText(problem)); return; }
-    try {
-      const read = await readChatImages(files, images.map(({ bytes: _b, ...img }) => img));
-      setImages([...images, ...read.slice(images.length).map((img, i) => ({ ...img, bytes: files[i]!.size }))]);
-    } catch {
-      setImageError(t("image.read"));
-    }
+    const { added, left } = await addChatImages(files, images);
+    setImages((now) => [...now, ...added.map((img) => ({ ...img, bytes: (img.data.length * 3) / 4 }))]);
+    if (left.length) setImageError(t("image.read"));
   };
 
   // ---- dictation

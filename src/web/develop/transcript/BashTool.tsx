@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { exitCode, lastLines, type ToolStep } from "../develop-turns.ts";
+import { LEFT_OUT } from "../../../space/runtimes/tool-text.ts";
 import { fmtDuration } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
 import { useKeepPlace } from "./context.ts";
@@ -38,8 +39,9 @@ export default function BashTool({ step }: { step: ToolStep }) {
 }
 
 /** An output clamped to its last lines, the rest one click away. */
-export function Clamped({ text, failed }: { text: string; failed?: boolean }) {
+export function Clamped({ text: said, failed }: { text: string; failed?: boolean }) {
   const { t } = useLang();
+  const text = said.replace(LEFT_OUT, (_, n: string) => t("chat.step.leftOut", { n }));
   const [all, setAll] = useState(false);
   const keep = useKeepPlace<HTMLButtonElement>(all);
   const { hidden, lines } = lastLines(text, BASH_TAIL);

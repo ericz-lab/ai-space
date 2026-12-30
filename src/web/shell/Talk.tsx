@@ -6,7 +6,7 @@ import { keepAsking } from "../live-stream.ts";
 import { postAnswer, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Permission, type Turn, forkSession, patchSession } from "../develop/develop-api.ts";
 import SideQuestion from "../develop/composer/SideQuestion.tsx";
-import { commandOf } from "../develop/develop-composer-rules.ts";
+import { commandOf, isEdited } from "../develop/develop-composer-rules.ts";
 import { type RewindDone, undoRewind } from "../develop/develop-rewind-api.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { toolKind } from "../develop/develop-turns.ts";
@@ -212,7 +212,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   };
   useEffect(() => {
     if (!running && k.queue.length && k.refused === undefined) void drain(reach, settings, view.runId).then(refresh);
-  }, [running, k.queue.length, k.refused, k.held, k.going.length]);
+  }, [running, k.queue.length, isEdited(k.queue), k.refused, k.held, k.going.length]);
   // Left with messages waiting: they still go when the turn ends.
   useEffect(() => {
     unwatchQueue(view.id);
@@ -220,7 +220,10 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     return () => {
       away.current = true;
       const now = latest.current;
-      if (now.running && now.runId && knownOf(view.id).queue.length) watchQueue(now.reach, now.settings, now.runId);
+      if (!knownOf(view.id).queue.length) return;
+      if (now.running && now.runId) watchQueue(now.reach, now.settings, now.runId);
+      // The turn ended while a message was being edited: only that edit, closed as this goes, held the queue.
+      else void drain(now.reach, now.settings, now.runId);
     };
   }, [view.id]);
   const waiting = unreadIn(k.added, [...(talk.history ?? []), ...(live ? [live] : [])]);

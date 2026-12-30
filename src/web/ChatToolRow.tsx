@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { allCommands, toolSummary, toolVariant, type ChatJob, type ChatStep } from "../space/agents/steps.ts";
+import { LEFT_OUT } from "../space/runtimes/tool-text.ts";
 import { LOCALE, useLang } from "./i18n.ts";
 import { Glyph } from "./Glyph.tsx";
 import { imeKey } from "./ime-keys.ts";
@@ -26,7 +27,7 @@ export function WorkStep({ step }: { step: ChatStep }) {
     </button>
     {open && <div className="chat-tool-io">
       {step.text && <div><span>{t("chat.step.in")}</span><pre>{step.text}</pre></div>}
-      {step.output && <div className={step.state === "failed" ? "failed" : ""}><span>{t("chat.step.out")}</span><pre>{step.output}{step.output.length >= 12000 && <small>{"\n"}{t("chat.step.truncated")}</small>}</pre></div>}
+      {step.output && <div className={step.state === "failed" ? "failed" : ""}><span>{t("chat.step.out")}</span><pre>{step.output.replace(LEFT_OUT, (_, n: string) => t("chat.step.leftOut", { n }))}</pre></div>}
     </div>}
   </div>;
 }

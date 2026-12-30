@@ -266,7 +266,8 @@ rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side 
 
 ### `@` files
 
-Typing `@` where a word starts opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
+Typing `@` where a word starts (also straight after Chinese, Japanese or Korean, written without
+spaces, but not after a Latin letter or a digit: an address, `react@19`) opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
 Escape closes, several mentions per message. `GET /api/develop/sessions/:id/files?q=` answers:
 
 - **The list.** In a git repository `git ls-files --cached --others --exclude-standard` (tracked,
@@ -350,9 +351,11 @@ while the page is open, so leaving and coming back finds the answer.
 While a turn runs, Enter adds the message to it where the runtime takes that (`chatFeatures.steer`),
 Alt+Enter queues it; a runtime without steering queues on Enter. The queued messages show above the
 box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
-down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
+down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. While one is edited none of
+the queue is sent, also when the turn ends meanwhile; leaving the conversation saves the edit. The queue belongs to
 the page (`Develop.tsx`), which sends it, joined, when the turn ends, also while another session is
-open; the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
+open (a message whose pictures would not fit with those before it, four and 10 MB together, goes with
+the turn after that); the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
 limit) comes back above the box with the reason, and waits for Send now or the end of a later turn.
 
 ### History and drafts
@@ -360,6 +363,12 @@ limit) comes back above the box with the reason, and waits for Send now or the e
 ↑ in an empty box (or on a prompt ↑ put there, unchanged) walks back through the session's earlier
 prompts, ↓ forward and back to what was typed. The prompts are the transcript's person messages and
 the ones sent from this page (`develop.sent.<id>`, 50 kept, a queued one included), each once.
+
+Pictures (attached, pasted or dropped) are four a message, 5 MB each and 10 MB together. One over
+that, or of a kind the Space does not take but the browser can draw (HEIC in Safari), is made smaller
+in the page first: a JPEG with a long side of 2048 at most (`chat-images.ts`, the same in the old
+chat and Orders). What still cannot go is named under the box, and the others go. Enter while one is
+being read sends the message with it.
 
 The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored

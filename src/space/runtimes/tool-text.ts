@@ -58,6 +58,22 @@ export function personWords(text: string): string {
 }
 
 /**
+ * Whether an assistant message is the line Claude Code writes itself, in no model's name, to close
+ * a turn that asked for no answer. Its other lines of that kind carry API errors, which are shown.
+ */
+export function isNoReply(message: { model?: unknown; content?: unknown } | undefined): boolean {
+  if (message?.model !== "<synthetic>" || !Array.isArray(message.content)) return false;
+  const [only, ...more] = message.content as { type?: unknown; text?: unknown }[];
+  return !more.length && only?.type === "text" && only.text === "No response requested.";
+}
+
+/** A message as it is sent: without white space around it, but where it has several lines the first keeps its indentation (pasted code). A command stays its first word. */
+export function sentWords(text: string): string {
+  const bare = text.trim();
+  return !bare.includes("\n") || bare.startsWith("/") ? bare : text.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+}
+
+/**
  * A background job's report as Claude Code hands it to the agent, a user message
  * `<task-notification><task-id>…</task-id><status>…</status><summary>…</summary><event>…</event></task-notification>`:
  * a Monitor event carries `<event>`, an ended job `<status>`. `line` is what the chat shows,
@@ -88,18 +104,57 @@ export const CARD_LINE_PREFIX = "::space-card ";
 export const CARD_LINE_MAX = 16 * 1024;
 export const CARDS_PER_REPLY = 4;
 
+/** Terminal sequences: colours and cursor moves (CSI), titles and links (OSC), a character set, a single control. */
+const SEQUENCES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78A-Z])/g;
+
+/** An output as a terminal would leave it on the screen: no colour codes, and of a line drawn again and again (a progress bar) the last drawing. */
+export function plainOutput(text: string): string {
+  if (!/[\x1b\r]/.test(text)) return text;
+  return text
+    .replace(SEQUENCES, "")
+    .split("\n")
+    .map((line) => {
+      const drawn = line.replace(/\r+$/, "");
+      return drawn.slice(drawn.lastIndexOf("\r") + 1);
+    })
+    .join("\n");
+}
+
+/** The longest output a step keeps, live and restored. */
+export const OUTPUT_MAX = 12_000;
+/** The line that stands in an output for what was cut from its middle; a client may say it in its own language. */
+export const LEFT_OUT = /^… (\d+) characters left out …$/m;
+
+/** `text` without its middle, `max` characters with the line that says so: a command's outcome is at its end. Cut between lines where there are any near. */
+function withoutMiddle(text: string, max: number): string {
+  const room = max - 40;
+  let head = Math.floor(room / 3);
+  let tail = text.length - (room - head);
+  const before = text.lastIndexOf("\n", head);
+  if (before > head / 2) head = before;
+  const after = text.indexOf("\n", tail);
+  if (after >= 0 && after - tail < room / 3) tail = after + 1;
+  // Never half of a character of two units.
+  if (/[\ud800-\udbff]/.test(text[head - 1]!)) head--;
+  if (/[\udc00-\udfff]/.test(text[tail]!)) tail++;
+  return `${text.slice(0, head)}\n… ${tail - head} characters left out …\n${text.slice(tail)}`;
+}
+
 /**
- * A tool's output cut to `max` characters, its card lines kept whole after the cut: the cards of a
- * long output (a batch add that printed a page first) still reach the chat.
+ * A tool's output as plain text (`plainOutput`), cut to `max` characters: its beginning and its end kept, its card lines whole
+ * after them: the cards of a long output (a batch add that printed a page first) still reach the
+ * chat. What was cut once is not cut again.
  */
-export function clipOutput(text: string, max: number): string {
+export function clipOutput(raw: string, max: number): string {
+  const text = plainOutput(raw);
   if (text.length <= max) return text;
-  if (!text.includes(CARD_LINE_PREFIX)) return text.slice(0, max);
+  if (!text.includes(CARD_LINE_PREFIX)) return withoutMiddle(text, max);
   const cards: string[] = [];
   const rest: string[] = [];
   for (const line of text.split("\n")) {
     if (line.startsWith(CARD_LINE_PREFIX) && line.length <= CARD_LINE_MAX && cards.length < CARDS_PER_REPLY) cards.push(line);
     else rest.push(line);
   }
-  return [rest.join("\n").slice(0, max), ...cards].join("\n");
+  const words = rest.join("\n");
+  return [words.length > max ? withoutMiddle(words, max) : words, ...cards].join("\n");
 }

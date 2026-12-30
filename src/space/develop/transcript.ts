@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { OUTPUT_MAX, clipOutput } from "../runtimes/tool-text.ts";
 import { abandonedLines, claudeTranscriptPath } from "../runtimes/transcripts.ts";
 
 /**
@@ -24,6 +25,8 @@ const rec = (v: unknown): Rec | undefined => (v && typeof v === "object" && !Arr
 
 const clipText = (v: unknown, max: number): unknown => (typeof v === "string" && v.length > max ? `${v.slice(0, max)}\n…` : v);
 
+const clipped = (v: unknown): unknown => (typeof v === "string" ? clipOutput(v, OUTPUT_MAX) : v);
+
 /** A tool's input with each long string clipped (a Write's content, an edit's old and new text). */
 function clipInput(input: unknown): unknown {
   const i = rec(input);
@@ -42,7 +45,7 @@ function clipContent(content: unknown, max = TEXT_MAX): unknown {
     if (b.type === "redacted_thinking") return [{ type: "thinking", thinking: "" }];
     if (b.type === "tool_use") return [{ type: "tool_use", id: b.id, name: b.name, input: clipInput(b.input) }];
     if (b.type === "tool_result") {
-      const c = Array.isArray(b.content) ? b.content.flatMap((x) => (rec(x)?.type === "text" ? [{ type: "text", text: clipText(rec(x)!.text, TEXT_MAX) }] : [])) : clipText(b.content, TEXT_MAX);
+      const c = Array.isArray(b.content) ? b.content.flatMap((x) => (rec(x)?.type === "text" ? [{ type: "text", text: clipped(rec(x)!.text) }] : [])) : clipped(b.content);
       return [{ type: "tool_result", tool_use_id: b.tool_use_id, content: c, ...(b.is_error === true ? { is_error: true } : {}) }];
     }
     if (b.type === "image") return [{ type: "image" }];

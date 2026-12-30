@@ -9,9 +9,9 @@ import {
   decodeReport,
   decodeSent,
   dueQueues,
+  closeEdit,
   editItem,
   encodeDraft,
-  joinTurns,
   mentionText,
   moveItem,
   nextOfQueue,
@@ -42,6 +42,15 @@ describe("the token under the caret", () => {
     expect(tokenAt("@srcXYZ rest", 4)).toEqual({ kind: "@", query: "src", start: 0, end: 7 });
   });
 
+  test("@ straight after Chinese, whose words have no spaces; a pick leaves the Chinese that goes on after it", () => {
+    const at = (text: string) => tokenAt(text, text.length)?.query;
+    expect(["看下@src/web", "（@src", "看，@src", "ファイル@a", "파일@a", "(@src"].map(at)).toEqual(["src/web", "src", "src", "a", "a", "src"]);
+    expect(["react@19", "me@host.com", "看下react@19", "看下/comp"].map(at)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(at("看@src，还有@lib")).toBe("lib");
+    expect(at("@types/react@19")).toBe("types/react@19");
+    expect(tokenAt("看下@srcXY这个文件", 6)).toEqual({ kind: "@", query: "src", start: 2, end: 8 });
+  });
+
   test("a mention: a plain relative path, a directory with /, backticks around white space", () => {
     expect(mentionText("src/api.ts", false)).toBe("src/api.ts");
     expect(mentionText("src/web", true)).toBe("src/web/");
@@ -65,6 +74,7 @@ describe("earlier prompts", () => {
     expect(promptHistory([], Array.from({ length: 5 }, (_, i) => `p${i}`), 3)).toEqual(["p2", "p3", "p4"]);
     // A prompt sent here that the transcript holds keeps the transcript's place: a review sent from
     // Changes after it is newer, though this page's sent list does not name it.
+    expect(promptHistory(["  a {\n    b\n  }\n"], ["  a {\n    b\n  }"])).toEqual(["  a {\n    b\n  }"]);
     expect(promptHistory(["work", "Review of this session's changes"], ["work"])).toEqual(["work", "Review of this session's changes"]);
   });
 
@@ -95,21 +105,25 @@ describe("earlier prompts", () => {
 });
 
 describe("the queue", () => {
-  const q = [
+  const q: { message: string; images: object[]; editing?: string }[] = [
     { message: "a", images: [] },
     { message: "b", images: [] },
     { message: "c", images: [{}] },
   ];
   test("move, clamped; remove; edit; an emptied message goes", () => {
+    const edited = (i: number, words: string, keep = true) => closeEdit(editItem(q, i, words), keep);
     expect(moveItem(q, 0, 1).map((x) => x.message)).toEqual(["b", "a", "c"]);
     expect(moveItem(q, 2, -5).map((x) => x.message)).toEqual(["c", "a", "b"]);
     expect(moveItem(q, 2, 1)).toBe(q);
     expect(moveItem(q, 7, 1)).toBe(q);
     expect(removeItem(q, 1).map((x) => x.message)).toEqual(["a", "c"]);
-    expect(editItem(q, 0, "A").map((x) => x.message)).toEqual(["A", "b", "c"]);
-    expect(editItem(q, 1, "  ").map((x) => x.message)).toEqual(["a", "c"]);
+    expect(edited(0, "A").map((x) => x.message)).toEqual(["A", "b", "c"]);
+    expect(edited(1, "  ").map((x) => x.message)).toEqual(["a", "c"]);
     // A picture keeps a message whose words were taken out.
-    expect(editItem(q, 2, "").map((x) => x.message)).toEqual(["a", "b", ""]);
+    expect(edited(2, "").map((x) => x.message)).toEqual(["a", "b", ""]);
+    expect(edited(0, "A", false)).toEqual(q);
+    // The queue moved under it: the edit is still that message's.
+    expect(closeEdit(editItem(q, 1, "B").slice(1), true).map((x) => x.message)).toEqual(["B", "c"]);
   });
 
   test("every session whose turn ended sends its queue, the open one or not; a refused one waits", () => {
@@ -120,11 +134,17 @@ describe("the queue", () => {
     // Refused after run r1: not again until another run of the session ended.
     expect(dueQueues(list, queues, new Map([[1, "r1"]])).map((x) => x.id)).toEqual([4]);
     expect(dueQueues(list, queues, new Map([[1, "r0"]])).map((x) => x.id)).toEqual([1, 4]);
+    expect(dueQueues(list, { ...queues, 1: editItem(q, 2, "") }, new Map()).map((x) => x.id)).toEqual([4]);
   });
 
-  test("the queue goes as one turn", () => {
-    const image = (name: string) => ({ name, mediaType: "image/png", data: "" }) as never;
-    expect(joinTurns([{ message: "a", images: [image("1")] }, { message: "", images: [image("2")] }, { message: "b", images: [image("3"), image("4"), image("5")] }])).toEqual({ message: "a\n\nb", images: ["1", "2", "3", "4"].map(image) });
+  test("the queue goes as one turn, as far as one message can carry its pictures; the rest waits whole", () => {
+    const image = (name: string, bytes = 3) => ({ name, mediaType: "image/png", data: "A".repeat((bytes / 3) * 4) });
+    const [a, b, c] = [{ message: "a", images: ["1", "2", "3"].map((n) => image(n)) }, { message: "", images: [image("4")] }, { message: "c", images: [image("5"), image("6")] }];
+    expect(nextOfQueue([a, b, c])).toEqual({ turn: { message: "a", images: [...a.images, ...b.images] }, rest: [c] });
+    expect(nextOfQueue([c, b, { message: "d", images: [] }])).toEqual({ turn: { message: "c\n\nd", images: [...c.images, ...b.images] }, rest: [] });
+    // Under four, but more than the 10 MB a message may weigh.
+    const big = (message: string) => ({ message, images: [image(message, 4.5 * 1024 * 1024)] });
+    expect(nextOfQueue([big("x"), big("y"), big("z")]).rest).toEqual([big("z")]);
   });
 });
 

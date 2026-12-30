@@ -101,10 +101,11 @@ export function addScreen(screens: Screen[], name: string): { screens: Screen[];
 /** The home screen cannot be deleted; deleting a screen leaves its entries in the library. */
 export const removeScreen = (screens: Screen[], id: string) => (id === HOME ? screens : screens.filter((s) => s.id !== id));
 
-/** What a library search matches: every word of the query somewhere in the entry's text, case-insensitively. */
+/** What a library search matches: every word of the query somewhere in the entry's text, case-insensitively, however its accents are stored. */
 export function matches(query: string, ...text: (string | undefined)[]): boolean {
-  const hay = text.filter(Boolean).join(" ").toLocaleLowerCase();
+  const hay = text.filter(Boolean).join(" ").normalize("NFC").toLocaleLowerCase();
   return query
+    .normalize("NFC")
     .toLocaleLowerCase()
     .split(/\s+/)
     .filter(Boolean)

@@ -1,7 +1,9 @@
+/** One spelling for words however they were typed or stored: macOS stores names decomposed ("é" as two characters). */
+const folded = (text: string) => text.normalize("NFC").toLocaleLowerCase();
+
 function matches(query: string, ...text: (string | undefined)[]): boolean {
-  const hay = text.filter(Boolean).join(" ").toLocaleLowerCase();
-  return query
-    .toLocaleLowerCase()
+  const hay = folded(text.filter(Boolean).join(" "));
+  return folded(query)
     .split(/\s+/)
     .filter(Boolean)
     .every((w) => hay.includes(w));
@@ -23,11 +25,11 @@ export const OPEN_SCORE = SCORE.inside;
 
 /** How the query fits the entry: 0 when the library search would not show it, more the better its name fits. */
 export function score(query: string, c: Candidate): number {
-  const q = query.trim().toLocaleLowerCase();
+  const q = folded(query.trim());
   if (!q || !matches(q, c.text, ...c.names, c.peer)) return 0;
   let best: number = SCORE.text;
   for (const raw of c.names) {
-    const name = raw.toLocaleLowerCase();
+    const name = folded(raw);
     if (name === q) return SCORE.exact;
     if (name.startsWith(q)) best = Math.max(best, SCORE.prefix);
     else if (name.split(/[\s\-_/·.]+/).some((w) => w.startsWith(q))) best = Math.max(best, SCORE.word);

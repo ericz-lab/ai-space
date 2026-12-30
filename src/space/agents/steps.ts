@@ -16,7 +16,7 @@
  * same id replaces what it shows. A restored transcript has no such event: a `space delegate start`
  * call whose output names the delegation becomes its step (`delegationId`, no `delegation` yet).
  */
-import { monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
+import { OUTPUT_MAX, clipOutput, isNoReply, monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
 import { startedId, type DelegationView } from "./delegation-view.ts";
 
 export type ChatQuestion = { id: string; header: string; question: string; options: { label: string; description: string }[]; multiSelect: boolean };
@@ -43,7 +43,7 @@ type Block = { type: string; id?: string; name?: string; text?: string; input?: 
 type Event = {
   type: string;
   subtype?: string;
-  message?: { content?: Block[] | string };
+  message?: { model?: string; content?: Block[] | string };
   event?: { delta?: { type?: string; text?: string } };
   id?: string;
   tool?: string;
@@ -65,15 +65,16 @@ type Event = {
 /** A job's end as a tool row's state. */
 const endState = (status: string | undefined): ChatStep["state"] | undefined =>
   status === "completed" ? "completed" : status === "failed" ? "failed" : status === "stopped" || status === "killed" ? "stopped" : undefined;
-const detail = (value: unknown): string => {
+const words = (value: unknown): string => {
   if (value == null) return "";
-  if (typeof value === "string") return value.slice(0, 12000);
+  if (typeof value === "string") return value;
   if (Array.isArray(value)) {
     const texts = value.flatMap((v) => v?.type === "text" && typeof v.text === "string" ? [v.text] : []);
-    if (texts.length) return texts.join("\n").slice(0, 12000);
+    if (texts.length) return texts.join("\n");
   }
-  return (JSON.stringify(value, null, 2) ?? "").slice(0, 12000);
+  return JSON.stringify(value, null, 2) ?? "";
 };
+const detail = (value: unknown): string => words(value).slice(0, OUTPUT_MAX);
 
 export class ChatSteps {
   steps: ChatStep[] = [];
@@ -94,6 +95,7 @@ export class ChatSteps {
   }
 
   apply(event: Event) {
+    if (event.type === "assistant" && isNoReply(event.message)) return;
     if (event.type === "approval_request" && event.id) {
       if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}), ...(event.zh ? { zh: event.zh } : {}), ...(event.scopes?.includes("always") ? { always: true } : {}) });
     }
@@ -137,7 +139,7 @@ export class ChatSteps {
       if (event.type === "user" && block.type === "tool_result") {
         const current = this.steps.find((s) => s.id === `tool:${block.tool_use_id}`);
         if (current) {
-          current.output = block.is_error ? toolErrorText(detail(block.content)) : detail(block.content);
+          current.output = clipOutput(block.is_error ? toolErrorText(words(block.content)) : words(block.content), OUTPUT_MAX);
           // A job that already reported its end keeps that state.
           const ended = this.ended.get(current.id);
           current.state = block.is_error ? "failed" : ended ?? (this.backgrounded.has(current.id) ? "background" : "completed");

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
-import { clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { OUTPUT_MAX as STEP_MAX, clipOutput, isNoReply, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 
 /**
  * Past chat sessions, read back from each runtime's own records so restoring
@@ -97,7 +97,7 @@ function personsMessage(ev: Fields): boolean {
 export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
   const msgs: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
-  const events: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } }[] = [];
+  const events: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { model?: unknown; content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } }[] = [];
   for (const line of jsonl.split("\n")) {
     try { events.push(JSON.parse(line)); } catch { /* skip a torn line */ }
   }
@@ -120,6 +120,7 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
       addCompact(msgs);
       continue;
     }
+    if (ev.type === "assistant" && isNoReply(ev.message)) continue;
     // The summary a compaction leaves is written to the model, in the person's name.
     if (ev.type === "user" && ev.isCompactSummary) continue;
     if (ev.type === "user" && !ev.isMeta) {
@@ -244,7 +245,6 @@ export function parseDshTranscript(jsonl: string): TranscriptMessage[] {
 // ---------------------------------------------------------------- shared
 
 type ToolStep = Extract<TranscriptStep, { kind: "tool" }>;
-const STEP_MAX = 12000;
 const clip = (text: string) => text.slice(0, STEP_MAX);
 
 function lastAi(msgs: TranscriptMessage[]): Extract<TranscriptMessage, { role: "ai" }> {
