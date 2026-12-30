@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { cleanEnv, commandEnv, prepareDeploy } from "./deploy.ts";
+import { cleanEnv, commandEnv, prepareDeploy, shellStreaming } from "./deploy.ts";
 
 // Real git in temporary repositories; the manifest's commands run in real shells.
 let root: string;
@@ -146,3 +146,11 @@ test("commandEnv puts the running Bun's directory first on PATH, once", () => {
   // Windows calls it Path; one of the two spellings is left.
   expect(commandEnv({ Path: "/git/cmd" }, "/opt/bun/bin/bun", "win32")).toEqual({ PATH: ["/opt/bun/bin", "/git/cmd"].join(delimiter) });
 });
+
+test("a command that leaves a process in the background ends with its own exit, its output kept", async () => {
+  const log: string[] = [];
+  const started = Date.now();
+  expect(await shellStreaming((l) => log.push(l))("sleep 8 & echo started; echo oops >&2; exit 3", root)).toBe(3);
+  expect(Date.now() - started).toBeLessThan(6_000);
+  expect(log.sort()).toEqual(["  oops", "  started"]);
+}, 15_000);

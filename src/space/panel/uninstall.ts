@@ -2,6 +2,7 @@ import { lstat, mkdir, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Workspace } from "../workspace.ts";
 import { hostShell } from "../host-tools.ts";
+import { spawnCollect } from "../runtimes/process.ts";
 
 /**
  * Uninstalling an app from the panel: stop its service, take its directory
@@ -44,15 +45,12 @@ const APP_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export async function runStopCommand(template: string, app: string, opts: { timeoutMs?: number } = {}): Promise<{ ok: boolean; error?: string }> {
   if (!APP_RE.test(app)) return { ok: false, error: "invalid app name" };
   const cmd = template.replaceAll("{app}", app);
-  const proc = Bun.spawn([hostShell("sh"), "-c", cmd], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => proc.kill(), opts.timeoutMs ?? 60_000);
-  try {
-    const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    if (code === 0) return { ok: true };
-    return { ok: false, error: `exit ${code}: ${(err || out).trim().slice(0, 500)}` };
-  } finally {
-    clearTimeout(timer);
-  }
+  // The time limit ends everything the command started, and what it leaves running does not hold the answer back.
+  const timeoutMs = opts.timeoutMs ?? 60_000;
+  const { code, stdout, stderr, timedOut } = await spawnCollect([hostShell("sh"), "-c", cmd], { timeoutMs });
+  if (code === 0) return { ok: true };
+  const said = (stderr || stdout).trim().slice(0, 500);
+  return { ok: false, error: `${timedOut ? `no end after ${timeoutMs / 1000} s` : `exit ${code}`}: ${said}` };
 }
 
 function stamp(): string {
