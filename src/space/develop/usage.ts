@@ -16,7 +16,8 @@ import type { Usage } from "../runtimes/types.ts";
  *   (`rate_limit_info`: `status`, `rateLimitType`, `resetsAt` in unix seconds, `utilization`) says how
  *   a limit window stands when one is near or hit.
  * - Codex: the `result` line ai-space writes carries `usage` in the same shape and `context`
- *   (`{ tokens, window }`) when Codex reported token counts during the turn (codex-live.ts).
+ *   (`{ tokens, window }`) when Codex reported token counts during the turn, and `requests`, what each
+ *   request used as `[input, cache read, cache write, output]` (codex-live.ts).
  * - DeepSeek Harness and Antigravity: a `result` line with no usage; nothing is known.
  *
  * Nothing is estimated: a figure the lines do not carry stays absent.
@@ -40,6 +41,8 @@ export type ResultFigures = { usage?: Usage; /** The turn's own share, subagents
 export type TurnReport = {
   /** The four token kinds, summed over the turn's result lines, with its subagents' where the runtime could tell; absent when none carried usage. */
   usage?: Usage;
+  /** What each request of the turn used, where the runtime says (Codex); they may leave out some of `usage`. */
+  requests?: Usage[];
   /** The turn ran subagents. */
   subagents?: boolean;
   /** Each result line's figures, oldest first. */
@@ -74,6 +77,13 @@ function parse(line: string): Record<string, unknown> | null {
 const addUsage = (a: Usage | undefined, b: Usage): Usage =>
   a ? { inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, cacheReadTokens: (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0), cacheWriteTokens: (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0) } : b;
 
+/** A result line's `requests`; one that does not read is left out, and so counts with the sum alone. */
+const requestsOf = (raw: unknown): Usage[] =>
+  (Array.isArray(raw) ? raw : []).flatMap((r: unknown) => {
+    const [inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens] = Array.isArray(r) ? r.map(num) : [];
+    return inputTokens === undefined || cacheReadTokens === undefined || cacheWriteTokens === undefined || outputTokens === undefined ? [] : [{ inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens }];
+  });
+
 /** A rate limit line's window, or undefined for one that does not say which. */
 export function limitOf(ev: Record<string, unknown>): LimitReport | undefined {
   const info = fieldsOrNull(ev.rate_limit_info);
@@ -91,6 +101,7 @@ export function limitOf(ev: Record<string, unknown>): LimitReport | undefined {
 export function turnReport(lines: Iterable<string>): TurnReport {
   let usage: Usage | undefined;
   const results: ResultFigures[] = [];
+  const requests: Usage[] = [];
   let lastAssistant: Record<string, unknown> | undefined;
   let byModel: Record<string, unknown> | undefined;
   let context: { tokens?: number; window?: number } = {};
@@ -113,6 +124,7 @@ export function turnReport(lines: Iterable<string>): TurnReport {
       const u = usageOf(ev.usage);
       const whole = usageOf(ev.turn_usage);
       if (whole ?? u) usage = addUsage(usage, (whole ?? u)!);
+      requests.push(...requestsOf(ev.requests));
       const m = fieldsOrNull(ev.modelUsage);
       if (m && Object.keys(m).length) byModel = m;
       const totals = totalsOf(ev);
@@ -126,6 +138,7 @@ export function turnReport(lines: Iterable<string>): TurnReport {
   }
   const report: TurnReport = { results, limits: [...limits.values()] };
   if (usage) report.usage = usage;
+  if (requests.length) report.requests = requests;
   if (subagents) report.subagents = true;
   if (outputChars !== undefined) report.outputChars = outputChars;
   if (runtimeTurn) report.runtimeTurn = runtimeTurn;

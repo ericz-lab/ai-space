@@ -9,6 +9,7 @@ import { SessionStore } from "../agents/sessions.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
+import type { Usage } from "../runtimes/types.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
 import { createTeamRoutes } from "../team/api.ts";
 import { OpenConversations } from "../conversations/open.ts";
@@ -65,6 +66,29 @@ describe("what the runtimes report", () => {
     expect(turnCost({ usage }, "m", { input: 3, output: 15 })).toBe(3);
     expect(turnCost({ usage }, "m", undefined)).toBeUndefined();
     expect(turnCost({ usage, costUsd: 0.5 }, "m", { input: 3, output: 15 })).toBe(0.5);
+  });
+
+  test("a long-context price is one request's: each request by itself, what is known only as a sum at the base rate", () => {
+    const price = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5, tiers: [{ over: 272_000, input: 4, output: 15, cacheRead: 0.4, cacheWrite: 5 }] };
+    const times = (n: number, u: Usage): Usage => ({ inputTokens: u.inputTokens * n, outputTokens: u.outputTokens * n, cacheReadTokens: u.cacheReadTokens * n, cacheWriteTokens: u.cacheWriteTokens * n });
+    const small = { inputTokens: 5000, cacheReadTokens: 55_000, cacheWriteTokens: 0, outputTokens: 800 };
+    const long = { inputTokens: 100_000, cacheReadTokens: 200_000, cacheWriteTokens: 0, outputTokens: 1000 };
+    const each = (5000 * 2 + 55_000 * 0.2 + 800 * 10) / 1e6;
+    const over = (100_000 * 4 + 200_000 * 0.4 + 1000 * 15) / 1e6;
+    // Twenty requests of 60,000 tokens: $0.58, not the $1.08 of one request of 1.2 million.
+    const twenty = { usage: times(20, small), requests: Array.from({ length: 20 }, () => small) };
+    expect(turnCost(twenty, "m", price)).toBeCloseTo(0.58, 9);
+    expect(turnCost({ usage: twenty.usage }, "m", price)).toBeCloseTo(0.58, 9);
+    // One that was over the threshold is at the long rate, alone; tokens no request covers are at the base rate.
+    const mixed = { ...long, inputTokens: 105_000, cacheReadTokens: 255_000, outputTokens: 1800 };
+    expect(turnCost({ usage: mixed, requests: [long, small] }, "m", price)).toBeCloseTo(over + each, 9);
+    expect(turnCost({ usage: mixed, requests: [long] }, "m", price)).toBeCloseTo(over + each, 9);
+    // Requests that do not fit the sum are not believed.
+    expect(turnCost({ usage: small, requests: [long] }, "m", price)).toBeCloseTo(each, 9);
+    // As Codex's result line carries them.
+    const line = turnReport([JSON.stringify({ type: "result", usage: { input_tokens: 105_000, cache_read_input_tokens: 255_000, output_tokens: 1800 }, requests: [[100_000, 200_000, 0, 1000], [5000, 55_000, 0, 800], ["x"], null] })]);
+    expect(line.requests).toEqual([long, small]);
+    expect(turnCost(line, "m", price)).toBeCloseTo(over + each, 9);
   });
 
   /** A result line: the main conversation's own tokens, and the totals with the cost. */

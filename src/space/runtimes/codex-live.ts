@@ -58,12 +58,15 @@ type Turn = {
   base?: TokenBreakdown;
   /** Codex reported token counts during the turn. */
   reported?: boolean;
+  /** What each of the turn's requests used, where Codex said so. */
+  requests: TokenBreakdown[];
   /** The turn's id was told (`system`/`runtime_turn`). */
   named?: boolean;
 };
 
 /** Codex's token counts (`thread/tokenUsage/updated`): `inputTokens` includes the cached ones. */
 type TokenBreakdown = { inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number; totalTokens: number };
+const TOKEN_KINDS = ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens"] as const;
 const NO_TOKENS: TokenBreakdown = { inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
 type Approval = { rpcId: number | string; kind: "command" | "file" | "permissions" | "question"; permissions?: unknown; questions?: AgentQuestion[] };
@@ -121,7 +124,7 @@ export class CodexLive implements LiveProcess {
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
     // A new thread starts from nothing; a resumed or forked one from what Codex reports, once it has.
     const base = this.tokens?.total ?? (this.first.sessionId ? undefined : NO_TOKENS);
-    const t: Turn = { cb, spaceCommands: turn.spaceCommands ?? [], compact: turn.command === "compact", id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
+    const t: Turn = { cb, spaceCommands: turn.spaceCommands ?? [], compact: turn.command === "compact", id: null, ownPending: true, stopping: false, requests: [], ...(base ? { base } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -389,10 +392,13 @@ export class CodexLive implements LiveProcess {
     const total = breakdown(u?.total);
     if (!total) return;
     const last = breakdown(u?.last);
+    const before = this.tokens?.total ?? this.current?.base;
     const window = typeof u?.modelContextWindow === "number" && u.modelContextWindow > 0 ? u.modelContextWindow : undefined;
     this.tokens = { total, ...(last ? { last } : {}), ...(window ? { window } : {}) };
     if (this.current) {
       this.current.reported = true;
+      // `last` is one request's, but a report may be sent again, or follow requests that had none: it counts when the total grew by it.
+      if (last && before && TOKEN_KINDS.some((k) => last[k] > 0) && TOKEN_KINDS.every((k) => total[k] - before[k] === last[k])) this.current.requests.push(last);
       // How full the context is now, for the composer's ring while the turn runs (docs/develop.md#the-context-ring).
       const context = this.context();
       if (context) this.current.cb.onEvent(JSON.stringify({ type: "system", subtype: "context_usage", ...context }));
@@ -408,7 +414,8 @@ export class CodexLive implements LiveProcess {
 
   /**
    * What the turn used, in the result line's Claude Code shape (`usage`, input without the cached
-   * tokens), and how full the context is (`context`); nothing when Codex reported nothing or the
+   * tokens), what each of its requests did (`requests`, `[input, cache read, cache write, output]`: a
+   * long-context price is one request's), and how full the context is (`context`); nothing when Codex reported nothing or the
    * thread's totals before the turn are unknown. Added fields only: the line is the same otherwise.
    */
   private turnUsage(t: Turn): Record<string, unknown> {
@@ -417,7 +424,8 @@ export class CodexLive implements LiveProcess {
     const out: Record<string, unknown> = {};
     if (t.base) {
       const d = (k: keyof TokenBreakdown) => Math.max(0, now.total[k] - t.base![k]);
-      out.usage = { input_tokens: Math.max(0, d("inputTokens") - d("cachedInputTokens") - d("cacheWriteInputTokens")), cache_read_input_tokens: d("cachedInputTokens"), cache_creation_input_tokens: d("cacheWriteInputTokens"), output_tokens: d("outputTokens") };
+      out.usage = { input_tokens: uncached(d), cache_read_input_tokens: d("cachedInputTokens"), cache_creation_input_tokens: d("cacheWriteInputTokens"), output_tokens: d("outputTokens") };
+      if (t.requests.length) out.requests = t.requests.map((r) => [uncached((k) => r[k]), r.cachedInputTokens, r.cacheWriteInputTokens, r.outputTokens]);
     }
     const context = this.context();
     if (context) out.context = context;
@@ -463,6 +471,9 @@ export class CodexLive implements LiveProcess {
     }
   }
 }
+
+/** The input that was neither read from the cache nor written to it. */
+const uncached = (of: (k: keyof TokenBreakdown) => number) => Math.max(0, of("inputTokens") - of("cachedInputTokens") - of("cacheWriteInputTokens"));
 
 /** One of Codex's token breakdowns, or undefined for anything else. */
 function breakdown(raw: unknown): TokenBreakdown | undefined {

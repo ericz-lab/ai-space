@@ -4,7 +4,7 @@ import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
-import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
+import { type Price, costOf, costOfSum, pricedAnswer } from "../prices/price.ts";
 import type { Totals } from "../runtimes/claude-figures.ts";
 import type { Usage } from "../runtimes/types.ts";
 import { type DevelopHooks, type RunsPort, type TurnDir, sessionState, titleFrom } from "./service.ts";
@@ -103,11 +103,29 @@ const NOTIFY_KEY = "notify";
 /** A window heard of longer ago than this, with no reset time, is forgotten. */
 const LIMIT_KEPT_MS = 24 * 3600_000;
 
-/** The cost of a turn: the runtime's own figure for it, else its tokens at the model's list price, else unknown. */
-export function turnCost(report: Pick<TurnReport, "usage"> & { costUsd?: number }, model: string | undefined, price: Price | undefined): number | undefined {
+const KINDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const;
+
+/**
+ * The cost of a turn: the runtime's own figure for it, else its tokens at the model's list price, else
+ * unknown. A long-context price is one request's, so each request the runtime told of is priced by
+ * itself, and the tokens known only as a sum at the base rate.
+ */
+export function turnCost(report: Pick<TurnReport, "usage" | "requests"> & { costUsd?: number }, model: string | undefined, price: Price | undefined): number | undefined {
   if (report.costUsd !== undefined) return report.costUsd;
   if (!report.usage || !model || !price) return undefined;
-  return costOf(price, pricedAnswer(model, report.usage));
+  let rest = report.usage;
+  let cost = 0;
+  for (const r of report.requests ?? []) {
+    const left = { ...rest };
+    for (const k of KINDS) left[k] -= r[k];
+    const one = costOf(price, pricedAnswer(model, r));
+    // Requests that are more than the turn's own sum are not its: the sum alone counts.
+    if (one === undefined || KINDS.some((k) => left[k] < 0)) return costOfSum(price, pricedAnswer(model, report.usage));
+    rest = left;
+    cost += one;
+  }
+  const sum = costOfSum(price, pricedAnswer(model, rest));
+  return sum === undefined ? undefined : cost + sum;
 }
 
 /** A session's totals with one more turn. */
