@@ -141,7 +141,7 @@ async function acquireLock(lock: string, app: string): Promise<void> {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       continue; // released meanwhile
     }
-    if (pid && alive(pid)) throw new Error(`backup of ${app} is already running (pid ${pid})`);
+    if (pid && alive(pid) && !(await startedAfter(pid, age))) throw new Error(`backup of ${app} is already running (pid ${pid})`);
     // An empty lock is a run between creating the file and writing its pid, unless it is old.
     if (!pid && age < 60_000) throw new Error(`backup of ${app} is already running`);
     await rm(lock, { force: true }); // left by a run that was killed
@@ -153,6 +153,25 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the process runs for less time than the lock exists: it was then only given the number of
+ * the run that made the lock, after a crash or a restart of the machine. False when `ps` does not say
+ * (Windows has none).
+ */
+async function startedAfter(pid: number, lockAgeMs: number): Promise<boolean> {
+  if (process.platform === "win32") return false;
+  try {
+    const out = await new Response(Bun.spawn(["ps", "-o", "etime=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" }).stdout).text();
+    const parts = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(out.trim()); // [[days-]hours:]minutes:seconds
+    if (!parts) return false;
+    const [days, hours, minutes, seconds] = parts.slice(1).map((n) => Number(n ?? 0)) as [number, number, number, number];
+    const ranMs = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+    return ranMs + 5_000 < lockAgeMs;
   } catch {
     return false;
   }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
@@ -247,6 +247,23 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).rejects.toThrow(/already running/);
     await Bun.write(join(stagingRoot(ws), "keep.lock"), "999999999"); // a dead pid is a stale lock
     await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).resolves.toBeDefined();
+  });
+
+  test.skipIf(WINDOWS)("a lock whose number now belongs to a younger process does not hold a run back", async () => {
+    const dataDir = await seedApp("keep");
+    await mkdir(stagingRoot(ws), { recursive: true });
+    const lock = join(stagingRoot(ws), "keep.lock");
+    const stranger = Bun.spawn(["sleep", "30"]);
+    try {
+      await Bun.write(lock, String(stranger.pid));
+      const run = () => runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
+      await expect(run()).rejects.toThrow(/already running/); // as old as its lock: it may be the run
+      const old = new Date(Date.now() - 3_600_000);
+      await utimes(lock, old, old);
+      await expect(run()).resolves.toBeDefined();
+    } finally {
+      stranger.kill();
+    }
   });
 
   test("of two runs started together, one takes the lock", async () => {
