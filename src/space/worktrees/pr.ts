@@ -46,6 +46,7 @@ export type PrChecks = { passing: number; failing: number; pending: number };
  */
 export type PrCheck = { name: string; workflow: string; bucket: "pass" | "fail" | "pending" | "skip"; conclusion: string; url: string | null; startedAt?: string; completedAt?: string };
 
+/** `checks`: the newest run of each (`latestRuns`). */
 export type PrFound = { number: number; url: string; title: string; state: PrState; /** Its head commit; null when `gh` did not say. */ head: string | null; checks: PrCheck[] };
 
 export type PrLookupResult = { lookup: "found"; pr: PrFound } | { lookup: Exclude<PrLookup, "found">; error: string };
@@ -95,6 +96,23 @@ export function checkOf(item: NonNullable<ReturnType<typeof rollupItem>>): PrChe
   const conclusion = (item.conclusion ?? "").toUpperCase();
   const bucket = status !== "COMPLETED" ? "pending" : PASSED.has(conclusion) ? "pass" : FAILED.has(conclusion) ? "fail" : SKIPPED.has(conclusion) ? "skip" : "pending";
   return { name: item.name ?? "check", workflow: item.workflowName ?? "", bucket, conclusion: status !== "COMPLETED" ? status.toLowerCase() || "pending" : conclusion.toLowerCase(), url: item.detailsUrl, ...times(item.startedAt, status === "COMPLETED" ? item.completedAt : null) };
+}
+
+/**
+ * The checks without the runs a newer one replaced: a re-run, or a new run after `cancel-in-progress`
+ * or an edit of the pull request, leaves the old run on the same commit, and GitHub goes by the newest.
+ * `gh` does not say which event a run is for, so two runs of one workflow and name are told apart from
+ * a replacement by their times: a run counts as replaced when it was cancelled or had ended before the newer
+ * one began. Two that ran side by side (`push` and `pull_request`) both count.
+ */
+function latestRuns(checks: PrCheck[]): PrCheck[] {
+  // A run without a start yet is the newest there is; an ended one that never got one is the oldest.
+  const began = (c: PrCheck) => (c.startedAt ? Date.parse(c.startedAt) : c.bucket === "pending" ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+  const byName = Map.groupBy(checks, (c) => JSON.stringify([c.workflow, c.name]));
+  const replaced = (c: PrCheck) =>
+    c.bucket !== "pending" &&
+    byName.get(JSON.stringify([c.workflow, c.name]))!.some((n) => began(n) > began(c) && (c.conclusion === "cancelled" || (c.completedAt !== undefined && Date.parse(c.completedAt) <= began(n))));
+  return checks.filter((c) => !replaced(c));
 }
 
 /** A real instant from `gh`: GitHub writes `0001-01-01T00:00:00Z` for a time it does not have. */
@@ -171,7 +189,7 @@ export async function lookupPr(gh: GhRunner, repo: string, branch: string): Prom
     return { lookup: "error", error: (e as Error).message.slice(0, 300) };
   }
   const state: PrState = raw.state === "MERGED" ? "merged" : raw.state === "CLOSED" ? "closed" : raw.isDraft ? "draft" : "open";
-  const checks = (raw.statusCheckRollup ?? []).flatMap((i) => (i ? [checkOf(i)] : []));
+  const checks = latestRuns((raw.statusCheckRollup ?? []).flatMap((i) => (i ? [checkOf(i)] : [])));
   return { lookup: "found", pr: { number: raw.number, url: raw.url, title: raw.title, state, head: raw.headRefOid ?? null, checks } };
 }
 

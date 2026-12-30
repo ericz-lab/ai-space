@@ -101,6 +101,30 @@ describe("gh's answers", () => {
     expect((await lookupPr(s.gh, "/repo", "x")).lookup).toBe("error");
   });
 
+  test("a run replaced by a newer one does not count; runs side by side both do", async () => {
+    const run = (conclusion: string, started: string, ended: string | null, more = {}) => ({ __typename: "CheckRun", name: "test", workflowName: "CI", status: ended ? "COMPLETED" : "IN_PROGRESS", conclusion, startedAt: `2026-12-30T${started}Z`, completedAt: ended ? `2026-12-30T${ended}Z` : "0001-01-01T00:00:00Z", detailsUrl: job(1, 1), ...more });
+    const buckets = async (...checks: unknown[]) => {
+      const s = standIn();
+      s.on(isView, ok(prJson({ checks })));
+      const r = await lookupPr(s.gh, "/repo", "x");
+      return r.lookup === "found" ? r.pr.checks.map((c) => c.bucket) : r;
+    };
+    // Failed, then run again; the order they are listed in does not matter.
+    const failed = run("FAILURE", "06:52:44", "06:52:50");
+    const passed = run("SUCCESS", "06:54:20", "06:54:27");
+    expect(await buckets(failed, passed)).toEqual(["pass"]);
+    expect(await buckets(passed, failed)).toEqual(["pass"]);
+    expect(await buckets(run("SUCCESS", "06:00:00", "06:01:00"), failed)).toEqual(["fail"]);
+    // Cancelled by the newer run, which began before the old one had wound down; and one not started yet.
+    expect(await buckets(run("CANCELLED", "07:00:00", "07:00:09"), run("SUCCESS", "07:00:05", "07:01:00"))).toEqual(["pass"]);
+    expect(await buckets(failed, run("", "07:00:00", null, { status: "QUEUED", startedAt: "0001-01-01T00:00:00Z" }))).toEqual(["pending"]);
+    // Nothing newer: a cancelled run still fails. Another workflow, another name: another check.
+    expect(await buckets(run("CANCELLED", "07:00:00", "07:00:09"))).toEqual(["fail"]);
+    expect(await buckets(failed, { ...passed, workflowName: "Nightly" }, { ...passed, name: "lint" })).toEqual(["fail", "pass", "pass"]);
+    // The same check for the push and for the pull request, side by side: the failing one is not hidden.
+    expect(await buckets(run("FAILURE", "08:00:00", "08:05:00"), run("SUCCESS", "08:00:02", "08:05:03"))).toEqual(["fail", "pass"]);
+  });
+
   test("every way gh fails is a state", () => {
     expect(classify({ code: 127, out: "", err: "gh could not start: ENOENT" }).lookup).toBe("gh-missing");
     expect(classify({ code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" }).lookup).toBe("signed-out");
