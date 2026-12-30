@@ -119,10 +119,10 @@ export type RunRegistryOptions = {
    */
   timeoutMs?: number;
   /**
-   * A turn nobody is in the conversation of (`StartRun.unattended`) also ends after working this many
-   * times `timeoutMs`, the time it waited for answers not counted: one that loops would never be silent (default 6).
+   * Any turn also ends after working this many times `timeoutMs`, the time it waited for answers not counted: one
+   * that loops is never silent, and nobody may be there to stop it (default 6).
    */
-  unattendedWorkTimes?: number;
+  workTimes?: number;
   /** An answer nobody who started the turn is there to give (`StartRun.unattended`) is waited for this long (default 24 hours). */
   unattendedWaitMs?: number;
   /** Event bytes kept per run; past it, text deltas an assistant message repeats go first, then the oldest events. */
@@ -199,7 +199,7 @@ type Live = {
   listeners: Set<RunListener>;
   handle: ChatHandle;
   timer?: ReturnType<typeof setTimeout>;
-  /** The end of an unattended turn's working time; none while it waits for an answer. */
+  /** The end of the turn's working time; none while it waits for an answer. */
   ceiling?: ReturnType<typeof setTimeout>;
   /** What is left of that time (ms), as of `workingSince`; null there while it does not run. */
   workLeft: number;
@@ -217,7 +217,7 @@ type Live = {
   resolveEnded: () => void;
 };
 
-const DEFAULTS = { timeoutMs: 60 * 60_000, unattendedWaitMs: 24 * 60 * 60_000, unattendedWorkTimes: 6, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
+const DEFAULTS = { timeoutMs: 60 * 60_000, unattendedWaitMs: 24 * 60 * 60_000, workTimes: 6, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
 
 export class RunRegistry {
   private readonly live = new Map<string, Live>();
@@ -560,7 +560,7 @@ export class RunRegistry {
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, aside, unattended, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), answered: new Map(), ended, resolveEnded, workLeft: this.opts.timeoutMs * this.opts.unattendedWorkTimes, workingSince: null };
+    const run: Live = { info, aside, unattended, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), answered: new Map(), ended, resolveEnded, workLeft: this.opts.timeoutMs * this.opts.workTimes, workingSince: null };
     this.live.set(info.id, run);
     if (!aside) this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
@@ -576,13 +576,13 @@ export class RunRegistry {
     clearTimeout(run.timer);
     if (this.opts.timeoutMs <= 0 || run.info.runtime === NO_RUNTIME || run.info.status !== "running" || run.ending) return;
     const waits = run.asking.size > 0;
-    if (run.unattended) this.countWork(run, !waits);
+    this.countWork(run, !waits);
     if (waits && !run.unattended) return;
     const ms = waits ? this.opts.unattendedWaitMs : this.opts.timeoutMs;
     run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(ms / 60_000)} min without ${waits ? "an answer" : "activity"}`), ms);
   }
 
-  /** Let an unattended run's working time go on, or stand still while it waits for an answer. */
+  /** Let a run's working time go on, or stand still while it waits for an answer. */
   private countWork(run: Live, works: boolean): void {
     if (works === (run.workingSince !== null)) return;
     if (!works) {
@@ -592,8 +592,8 @@ export class RunRegistry {
       return;
     }
     run.workingSince = performance.now();
-    const all = Math.round((this.opts.timeoutMs * this.opts.unattendedWorkTimes) / 60_000);
-    run.ceiling = setTimeout(() => this.end(run, "timeout", `timed out after ${all} min of work with nobody in the conversation`), Math.max(0, run.workLeft));
+    const all = Math.round((this.opts.timeoutMs * this.opts.workTimes) / 60_000);
+    run.ceiling = setTimeout(() => this.end(run, "timeout", `timed out after ${all} min of work`), Math.max(0, run.workLeft));
   }
 
   private callbacks(run: Live, onSession?: (sid: string) => void): ChatCallbacks {

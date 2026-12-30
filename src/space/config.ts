@@ -75,7 +75,7 @@ export type Config = {
    * Empty: an app reaches only its own agents. Never Space Assistant.
    */
   agentCallers: string[];
-  /** A panel chat turn without any activity for this long is stopped, unless it waits for an answer; an unattended one also after six times as long at work (SPACE_CHAT_TIMEOUT_MINUTES, 60; 0 = never). */
+  /** A panel chat turn without any activity for this long is stopped, unless it waits for an answer; any turn also after six times as long at work (SPACE_CHAT_TIMEOUT_MINUTES, 60; 0 = never). */
   chatTimeoutMs: number;
   /**
    * Who runs the apps' services (SPACE_SUPERVISOR, docs/supervision.md): `space` writes and keeps a user
