@@ -340,7 +340,7 @@ No server change was made or needed for this version; the app reads `GET /api/ap
 
 1. **This version**: connect, sign in through the web view, native launcher with search, screens of its own and honest states, app pages, the Space's pages (inbox, chat, tasks, usage, app models, events, packages, the terminal), the web panel, `aispace://` links and quick actions.
 2. **On a device**: the Xcode build, the checks listed above, then TestFlight for the owner's own phone.
-3. **Notifications** once the platform has a client session and a push transport; in chat, the model and permission pickers, attachments and restoring a run that was left running.
+3. **Notifications** once the platform has a client session and a push transport.
 4. **System image sharing**: implemented through the Share Extension and app-declared capture targets (see below). Other shared content types and quick add remain future work.
 5. **Widgets and App Intents** on the home screen and in Shortcuts, from the Space's own widgets.
 
