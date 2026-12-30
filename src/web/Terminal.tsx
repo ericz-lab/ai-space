@@ -9,7 +9,7 @@ import { type Appearance, currentAppearance, luminance, onAppearance } from "./t
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
 import TerminalNotice, { type TerminalSay, afterCopy } from "./TerminalNotice.tsx";
-import { takeCopies } from "./terminal-copy.ts";
+import { takeClipboardKeys, takeCopies } from "./terminal-copy.ts";
 import { takeCellWidths } from "./terminal-width.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
@@ -286,6 +286,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     const key = `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const tab: Tab = { key, machine: m, n: (counters.current[m.name] = (counters.current[m.name] ?? 0) + 1), term, fit, state: "connecting", started: false, slot: slot ?? SLOT + key, ...(slot ? { found: true } : {}) };
     takeCopies(term, (text) => bump(tab, { say: afterCopy(text, tab.say) }));
+    takeClipboardKeys(term, (text) => bump(tab, { say: { kind: "copy", text } }));
     setTabs((all) => [...all, tab]);
     setCur(tab.key);
   };

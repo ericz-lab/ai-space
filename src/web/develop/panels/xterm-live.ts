@@ -3,7 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { Key } from "../../i18n.ts";
 import { type TerminalSay, afterCopy } from "../../TerminalNotice.tsx";
-import { takeCopies } from "../../terminal-copy.ts";
+import { takeClipboardKeys, takeCopies } from "../../terminal-copy.ts";
 import { takeCellWidths } from "../../terminal-width.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "../../terminal-keys.ts";
 import { CLOSED_REASON, type LinkState, TerminalLink, keptSessions } from "../../terminal-link.ts";
@@ -90,6 +90,7 @@ export function xtermLives(hostClass: string, name: string) {
         l = { term, fit, host, state: "closed", note: "", typed: [], seen: new Set() };
         const live = l;
         takeCopies(term, (text) => bump(live, { say: afterCopy(text, live.say) }));
+        takeClipboardKeys(term, (text) => bump(live, { say: { kind: "copy", text } }));
         lives.set(session, l);
       }
       return l;

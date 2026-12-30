@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path";
 import { type RangeDiff, readRange } from "../worktrees/diff.ts";
 import { newerBase } from "../worktrees/base.ts";
 import { git, gitError } from "../worktrees/git.ts";
-import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
+import { type Snapshot, headOf, leftOutOf, list, topOf, treeNow } from "./snapshots.ts";
 
 /**
  * A Develop session's changes (docs/develop.md#changes), for its directory whether that is a
@@ -14,7 +14,7 @@ import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
  *   or the newer one of its base branch that the work has taken in since; else the merge-base of HEAD
  *   with the repository's default branch;
  * - `turn`: what one turn changed: its snapshot (snapshots.ts) against the next turn's, or against
- *   the files now for the newest turn.
+ *   the files now for the newest turn. An untracked file too large for a snapshot is not in it.
  *
  * The diff is read by the worktrees' `readRange`, with its caps.
  */
@@ -168,7 +168,17 @@ export type SessionDiff = RangeDiff & {
   /** For the turn scope: the turn shown, and every turn there is. */
   turn: number | null;
   turns: Snapshot[];
+  /** Turn scope: untracked files too large for a snapshot, at either end: not compared. */
+  leftOut: string[];
 };
+
+/** A diff without these files: in one of its trees only, they would read as added or deleted. */
+function without(d: RangeDiff, paths: Set<string>): RangeDiff {
+  const files = d.files.filter((f) => !paths.has(f.path));
+  if (files.length === d.files.length) return d;
+  const sum = (of: (f: RangeDiff["files"][number]) => number | null) => files.reduce((n, f) => n + (of(f) ?? 0), 0);
+  return { ...d, files, totals: { files: files.length, additions: sum((f) => f.additions), deletions: sum((f) => f.deletions) } };
+}
 
 /** The empty tree, the "before" of a repository with no commit (its name differs between SHA-1 and SHA-256 repositories). */
 async function emptyTree(top: string): Promise<string> {
@@ -187,13 +197,13 @@ export async function sessionDiff(t: ChangesTarget, scope: Scope, opts: { turn?:
   if (scope === "uncommitted") {
     const from = head ?? (await emptyTree(top));
     const d = await readRange(top, [from], { untracked: true, ...only });
-    return { ...d, scope, from: { label: head ? "HEAD" : "no commit yet", sha: from }, to: { label: "working tree", sha: null }, turn: null, turns: [] };
+    return { ...d, scope, from: { label: head ? "HEAD" : "no commit yet", sha: from }, to: { label: "working tree", sha: null }, turn: null, turns: [], leftOut: [] };
   }
   if (scope === "base") {
     const { base, note } = await baseOf(top, head, t);
     if (!base) throw new ChangesError(409, `no base to compare with: ${note}`, "no-base");
     const d = await readRange(top, [base.sha], { untracked: true, ...only });
-    return { ...d, scope, from: { label: base.ref, sha: base.sha }, to: { label: "working tree", sha: null }, turn: null, turns: [] };
+    return { ...d, scope, from: { label: base.ref, sha: base.sha }, to: { label: "working tree", sha: null }, turn: null, turns: [], leftOut: [] };
   }
   const turns = await list(top, t.id);
   if (!turns.length) throw new ChangesError(409, "no turn of this session has a snapshot yet: one is taken when a turn starts", "no-turns");
@@ -201,7 +211,8 @@ export async function sessionDiff(t: ChangesTarget, scope: Scope, opts: { turn?:
   if (at < 0) throw new ChangesError(404, `this session has no snapshot of turn ${opts.turn}`, "no-turn");
   const snap = turns[at]!;
   const next = turns[at + 1];
-  const to = next ? next.tree : await treeNow(top);
-  const d = await readRange(top, [snap.tree, to], { untracked: false, ...only });
-  return { ...d, scope, from: { label: `before turn ${snap.n}`, sha: snap.tree }, to: { label: next ? `before turn ${next.n}` : "working tree", sha: next ? next.tree : null }, turn: snap.n, turns };
+  const [then, to] = await Promise.all([leftOutOf(top, snap.commit), next ? leftOutOf(top, next.commit).then((leftOut) => ({ tree: next.tree, leftOut })) : treeNow(top)]);
+  const leftOut = [...new Set([...then, ...to.leftOut])].sort();
+  const d = without(await readRange(top, [snap.tree, to.tree], { untracked: false, ...only }), new Set(leftOut));
+  return { ...d, leftOut, scope, from: { label: `before turn ${snap.n}`, sha: snap.tree }, to: { label: next ? `before turn ${next.n}` : "working tree", sha: next ? next.tree : null }, turn: snap.n, turns };
 }

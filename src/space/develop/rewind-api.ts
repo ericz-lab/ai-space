@@ -8,7 +8,7 @@ import { json as routeJson, type Handler } from "../http.ts";
  * The routes of checkpoints and rewind (docs/develop.md#checkpoints-and-rewind), the owner's only like
  * the page's other routes: an app's token, a turn's run token or any other credential is refused (403).
  *
- *   GET  /api/develop/sessions/:id/rewind            { git, points, rewinds, open }: restore points newest first, the recent rewinds, the one Undo can take back
+ *   GET  /api/develop/sessions/:id/rewind            { git, points, rewinds, open, missed }: restore points newest first, the recent rewinds, the one Undo can take back
  *   POST /api/develop/sessions/:id/rewind/preview    { turn? | point? } → { preview }: what each choice would do, and why one cannot
  *   POST /api/develop/sessions/:id/rewind            { turn, what: files|conversation|both, expect? } → { record, exact, differ }
  *   POST /api/develop/sessions/:id/rewind/undo       → { record, exact, differ }: the last rewind, while no turn started since

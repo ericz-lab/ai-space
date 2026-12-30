@@ -494,6 +494,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                   else panelsApi.openChanges("uncommitted");
                 }}
                 rewinds={rw.state?.rewinds}
+                missed={rw.state?.missed}
                 {...(running || session.missing ? {} : { onRewind: setRewinding })}
                 onOpenFile={(path, line) => panelsApi.openFile(sessionPath(session.cwd, path), line)}
                 onFork={() => void forkSession(session.id).then((d) => (openSession(d.session.id), reload()), (e: Error) => setErr(e.message))}

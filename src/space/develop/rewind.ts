@@ -4,7 +4,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { personWords } from "../runtimes/tool-text.ts";
 import { readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
-import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, nestedRepos, snapshotTrailers, treeNow } from "./snapshots.ts";
+import { type FilesNow, RAW_FILES, SNAPSHOT_REFS, branchOf, commitTree, headOf, leftOutIn, nestedRepos, snapshotTrailers, treeNow } from "./snapshots.ts";
 
 /**
  * Putting a Develop session's files back as a snapshot has them (docs/develop.md#checkpoints-and-rewind).
@@ -20,7 +20,8 @@ import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, nestedRepos, snap
  * that differ are written as the tree has them (content and mode), files the tree lacks are removed,
  * files it has and the directory lacks are written back. What it never touches: ignored files, the
  * index (the person's staging), HEAD, branches, commits, the stash, anything outside the session's
- * directory. It is refused, with the reason, when the repository is in the middle of a merge, rebase,
+ * directory, and an untracked file too large for a snapshot (snapshots.ts), whichever side it was left
+ * out of: it stays as it is, and the plan names it. It is refused, with the reason, when the repository is in the middle of a merge, rebase,
  * cherry-pick or revert, when the index holds conflicts, when HEAD is on another branch than when the
  * snapshot was taken or the snapshot's commit is no longer under HEAD, when a submodule would change,
  * in a sparse checkout, and when an ignored file stands where a restored file must go.
@@ -49,6 +50,8 @@ export type RestorePoint = {
   atMs: number;
   /** What made an undo point: `rewind to before turn 3`, `undo`, `restore turn:2`. */
   trigger: string | null;
+  /** The untracked files too large to be in it, by their paths from the top. */
+  leftOut: string[];
 };
 
 export class RewindError extends Error {
@@ -94,6 +97,7 @@ export async function listPoints(top: string, session: number): Promise<RestoreP
       at: new Date(atMs).toISOString(),
       atMs,
       trigger: trailer(body, "Space-Trigger") ?? null,
+      leftOut: leftOutIn(body),
     });
   }
   return out.sort((a, b) => (a.kind === b.kind ? a.n - b.n : a.kind === "turn" ? -1 : 1));
@@ -156,10 +160,15 @@ export type Plan = {
   counts: Record<FileAction, number>;
   /** Paths the plan writes or removes that have changes staged in the index: they stay staged. */
   staged: string[];
+  /** Untracked files too large for a snapshot, then or now: they stay as they are; `gone`: one that was there then and is not now. */
+  leftOut: { path: string; gone: boolean }[];
   commitsAfter: number;
   /** Why it cannot be done; null when it can. */
   refusal: { reason: string; message: string } | null;
 };
+
+/** What a restore needs of the point it goes back to. */
+type Target = Pick<RestorePoint, "tree" | "head" | "branch" | "leftOut">;
 
 /** The session's directory as a pathspec under `top` (literal: no glob magic), or the whole tree. */
 const spec = (prefix: string) => (prefix ? ["--", prefix] : ["--", "."]);
@@ -199,10 +208,15 @@ async function rawDiff(top: string, from: string, to: string, prefix: string): P
  * What restoring `target` would do to the session's files now, from the tree of the files now (taken
  * the same way a snapshot is) and the same diff the Changes panel reads (for the +/- counts).
  */
-export async function plan(top: string, cwd: string, target: Pick<RestorePoint, "tree" | "head" | "branch">): Promise<Plan> {
+export async function plan(top: string, cwd: string, target: Target): Promise<Plan> {
+  return planFrom(top, cwd, await treeNow(top), target);
+}
+
+async function planFrom(top: string, cwd: string, { tree: now, leftOut }: FilesNow, target: Target): Promise<Plan> {
   const prefix = await prefixOf(top, cwd);
-  const now = await treeNow(top);
-  const raw = await rawDiff(top, now, target.tree, prefix);
+  const large = new Set([...target.leftOut, ...leftOut]);
+  // One in a single tree only (it grew over the limit, or shrank) is no file added or removed since.
+  const raw = (await rawDiff(top, now, target.tree, prefix)).filter((e) => !large.has(e.path));
   const counts: Record<FileAction, number> = { change: 0, remove: 0, restore: 0 };
   const numbers = new Map<string, { additions: number | null; deletions: number | null; binary: boolean }>();
   if (raw.length) {
@@ -223,7 +237,9 @@ export async function plan(top: string, cwd: string, target: Pick<RestorePoint, 
   if (!refusal && raw.some((e) => e.mode === GITLINK || e.oldMode === GITLINK)) refusal = { reason: "submodule", message: "a submodule would change: put it back by hand (git submodule update)" };
   if (!refusal) refusal = await inTheWay(top, files);
   const touched = new Set(files.map((f) => f.path));
-  return { top, prefix, now, target: target.tree, files, counts, staged: staged.filter((p) => touched.has(p)), commitsAfter: history.commitsAfter, refusal };
+  const left = [...large].filter((p) => !prefix || p.startsWith(`${prefix}/`)).sort();
+  const gone = await Promise.all(left.map(async (p) => !(await exists(join(top, ...p.split("/"))))));
+  return { top, prefix, now, leftOut: left.map((path, i) => ({ path, gone: gone[i]! })), target: target.tree, files, counts, staged: staged.filter((p) => touched.has(p)), commitsAfter: history.commitsAfter, refusal };
 }
 
 /** Paths with changes staged in the person's index (against HEAD, or everything staged without a commit). */
@@ -275,18 +291,18 @@ async function holdsOther(top: string, rel: string, removed: Set<string>, nested
 
 // ------------------------------------------------------------------ the undo point
 
-/** Keep `tree` (the files now) as the session's next undo point; what triggered it goes in a trailer. */
-export async function recordUndo(top: string, session: number, tree: string, trigger: string, now = Date.now): Promise<RestorePoint> {
+/** Keep the files now as the session's next undo point; what triggered it goes in a trailer. */
+export async function recordUndo(top: string, session: number, files: FilesNow, trigger: string, now = Date.now): Promise<RestorePoint> {
   const [head, branch, points] = await Promise.all([headOf(top), branchOf(top), listPoints(top, session)]);
   const k = Math.max(0, ...points.filter((p) => p.kind === "undo").map((p) => p.n)) + 1;
   const at = now();
   const ref = `${SNAPSHOT_REFS}/${session}/undo/${k}`;
-  const date = `${Math.floor(at / 1000)} +0000`;
-  const c = await git(top, ["commit-tree", "--no-gpg-sign", ...(head ? ["-p", head] : []), "-m", `space develop: session ${session}, undo ${k}`, "-m", snapshotTrailers({ at, branch }, { "Space-Trigger": trigger }), tree], 30_000, { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  const { tree, leftOut } = files;
+  const c = await commitTree(top, { tree, head, at, subject: `space develop: session ${session}, undo ${k}`, body: snapshotTrailers({ at, branch, leftOut }, { "Space-Trigger": trigger }) });
   if (c.code !== 0 || !c.out) throw new RewindError(500, `the undo point could not be written (nothing was changed): ${gitError(c)}`, "git");
   const u = await git(top, ["update-ref", "-m", "space develop undo point", ref, c.out, ""]);
   if (u.code !== 0) throw new RewindError(500, `the undo point could not be kept (nothing was changed): ${gitError(u)}`, "git");
-  return { kind: "undo", n: k, id: `undo:${k}`, ref, commit: c.out, tree, head, branch, runId: null, at: new Date(at).toISOString(), atMs: at, trigger };
+  return { kind: "undo", n: k, id: `undo:${k}`, ref, commit: c.out, tree, head, branch, runId: null, at: new Date(at).toISOString(), atMs: at, trigger, leftOut };
 }
 
 // ------------------------------------------------------------------ the restore
@@ -304,11 +320,12 @@ export type Applied = {
  * preview showed may be stale); `expect`, the preview's tree of the files then, refuses when the files
  * changed since. Throws a `RewindError` with nothing changed when refused.
  */
-export async function restore(top: string, cwd: string, session: number, target: Pick<RestorePoint, "tree" | "head" | "branch">, trigger: string, opts: { expect?: string; now?: () => number } = {}): Promise<Applied & { plan: Plan }> {
-  const p = await plan(top, cwd, target);
+export async function restore(top: string, cwd: string, session: number, target: Target, trigger: string, opts: { expect?: string; now?: () => number } = {}): Promise<Applied & { plan: Plan }> {
+  const now = await treeNow(top);
+  const p = await planFrom(top, cwd, now, target);
   if (p.refusal) throw new RewindError(409, p.refusal.message, p.refusal.reason);
   if (opts.expect && opts.expect !== p.now) throw new RewindError(409, "the files changed since the preview: look at it again", "changed");
-  const undo = await recordUndo(top, session, p.now, trigger, opts.now);
+  const undo = await recordUndo(top, session, now, trigger, opts.now);
   try {
     await removeFiles(top, p.files.filter((f) => f.action === "remove").map((f) => f.path), p.prefix);
     await writeFiles(top, p.target, p.files.filter((f) => f.action !== "remove"));
@@ -316,7 +333,8 @@ export async function restore(top: string, cwd: string, session: number, target:
     throw new RewindError(500, `the restore stopped partway: ${(e as Error).message}. Undo point ${undo.id} holds every file as it was`, "partial");
   }
   const after = await treeNow(top);
-  const differ = (await rawDiff(top, after, p.target, p.prefix)).map((e) => e.path);
+  const large = new Set([...p.leftOut.map((f) => f.path), ...after.leftOut]);
+  const differ = (await rawDiff(top, after.tree, p.target, p.prefix)).map((e) => e.path).filter((f) => !large.has(f));
   return { plan: p, undo, counts: p.counts, exact: differ.length === 0, differ };
 }
 

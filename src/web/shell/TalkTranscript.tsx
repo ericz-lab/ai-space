@@ -6,9 +6,9 @@ import { type AgentInfo, type AppInfo, getJson, peerApi } from "../api.ts";
 import { ChatCards, cardApp } from "../ChatCards.tsx";
 import { COUNT_ORDER, type DevTurn, type TurnCounts, turnChanges, turnCounts, turnDuration } from "../develop/develop-turns.ts";
 import type { SessionView } from "../develop/develop-api.ts";
-import type { RewindRecord } from "../develop/develop-rewind-api.ts";
+import type { MissedSnapshot, RewindRecord } from "../develop/develop-rewind-api.ts";
 import { inSession, sessionPath } from "../develop/develop-rules.ts";
-import { RewindMarker, placeMarkers } from "../develop/DevelopRewind.tsx";
+import { MissedNote, RewindMarker, placeMarkers, placeMissed } from "../develop/DevelopRewind.tsx";
 import type { Answer } from "../develop/transcript/ApprovalCard.tsx";
 import { TranscriptContext, noop, type TranscriptActions, useKeepPlace } from "../develop/transcript/context.ts";
 import Markdown from "../develop/transcript/Markdown.tsx";
@@ -242,7 +242,7 @@ const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 const NOTHING_KEPT: ReadonlyMap<string, Kept> = new Map();
 
-export default function TalkTranscript({ view, reach, session, talk, lists, onListSeen, agent, onAnswer, onAllow, onChoose, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
+export default function TalkTranscript({ view, reach, session, talk, lists, onListSeen, agent, onAnswer, onAllow, onChoose, onModel, onAgain, onRewind, rewinds, missed, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
   reach: Reach;
   session: SessionView | null;
@@ -261,6 +261,8 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
   onAgain: (turn: DevTurn) => void;
   onRewind?: (turn: DevTurn) => void;
   rewinds?: RewindRecord[];
+  /** Its turns that started without a snapshot of the files. */
+  missed?: MissedSnapshot[];
   /** A turn to bring into view (a search hit). */
   reveal: string | null;
   onRevealed: () => void;
@@ -333,6 +335,7 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
     if (mine.length) offers.set(x.id, mine);
   }
   const markers = useMemo(() => placeMarkers(history ?? [], rewinds), [history, rewinds]);
+  const bare = useMemo(() => placeMissed(history ?? [], missed, rewinds), [history, missed, rewinds]);
   const newest = live ?? history?.at(-1);
   const handlers = useRef({ onAnswer, onAllow, onChoose, onRewind, onModel, onAgain, newest });
   handlers.current = { onAnswer, onAllow, onChoose, onRewind, onModel, onAgain, newest };
@@ -360,6 +363,7 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
   const failed = view.state === "failed" && !talk.running ? talk.failure : null;
   const failure = failed && isTurnOf(all.at(-1), failed) ? failed : null;
   const acts = failed && !failure ? undefined : stable.acts;
+  const bareOf = (l: LaidTurn) => bare.get(l.turn.id) ?? (l === now ? bare.get("end") : undefined);
   const row = (l: LaidTurn, last: boolean) => (
     <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} source={l.turn.run?.source ?? (last ? failure?.source : undefined)}
       error={l.turn.error || (last && l.turn.end !== "running" ? (failure?.error ?? "") : "")} acts={acts}
@@ -377,9 +381,11 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
             {[...laid, ...(now ? [now] : [])].map((l, i, shown) => (
               <div key={l.turn.id} className="tk-row">
                 {(markers.get(l.turn.id) ?? (l === now ? markers.get("end") : undefined))?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === l.turn.uuid} />)}
+                {bareOf(l) && <MissedNote missed={bareOf(l)!} />}
                 {row(l, i === shown.length - 1)}
               </div>
             ))}
+            {!now && bare.has("end") && <MissedNote missed={bare.get("end")!} />}
             {!now && markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
             {after}
           </div>

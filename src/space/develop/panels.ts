@@ -10,6 +10,8 @@ import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBranch, gitFacts, sessionDiff } from "./changes.ts";
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
 import { downloadFile, FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
+import { prune } from "./rewind.ts";
+import type { MissedSnapshot } from "./rewind-service.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
 import { linesText } from "../worktrees/seen-lines.ts";
 import { forkOf } from "../worktrees/base.ts";
@@ -36,6 +38,10 @@ export type PanelServiceOptions = {
   worktree: (id: number) => Worktree | undefined;
   prs?: PrTrackerPort;
   gh?: GhRunner;
+  /** A turn started without a snapshot: kept for the page to say so. */
+  missed?: (sessionId: number, m: MissedSnapshot) => void;
+  /** How long a turn waits for its snapshot; default `SNAPSHOT_WAIT_MS`. */
+  snapshotWaitMs?: number;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -52,6 +58,8 @@ export class PanelService {
   private readonly now: () => number;
   /** The tree taken before a turn, until the turn's run is known (`started`). */
   private readonly pending = new Map<number, Prepared>();
+  /** Why the turn about to start has no snapshot. */
+  private readonly missing = new Map<number, Omit<MissedSnapshot, "runId">>();
   /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
   private readonly prs = new Map<number, { branch: string; view: PrView; held: string | null }>();
   /** The commits of ended pull requests, for `judge`. */
@@ -80,34 +88,42 @@ export class PanelService {
   /**
    * Before a turn of session `s` (DevelopService.turn): the files as they are, written as a tree; kept
    * as the session's next snapshot once the turn's run is known. Never fails the turn: an error, or a
-   * snapshot slower than `SNAPSHOT_WAIT_MS`, is logged and the turn goes on without one.
+   * snapshot slower than `SNAPSHOT_WAIT_MS`, is logged, said on the page, and the turn goes on without one.
    */
   async beforeTurn(s: Pick<DevelopSession, "id" | "cwd">): Promise<void> {
     this.pending.delete(s.id);
+    this.missing.delete(s.id);
+    const at = this.now();
+    const wait = this.opts.snapshotWaitMs ?? SNAPSHOT_WAIT_MS;
     const taking = prepare(s.cwd, this.now).then(
       (p) => p,
       (e: Error) => {
         this.log(`session ${s.id}: no snapshot before this turn: ${e.message}`);
-        return null;
+        return "failed" as const;
       },
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((res) => {
-      timer = setTimeout(() => res("late"), SNAPSHOT_WAIT_MS);
+      timer = setTimeout(() => res("late"), wait);
     });
     const p = await Promise.race([taking, late]);
     clearTimeout(timer);
-    if (p === "late") this.log(`session ${s.id}: the snapshot took longer than ${SNAPSHOT_WAIT_MS / 1000}s; this turn has none`);
+    if (p === "late") this.log(`session ${s.id}: the snapshot took longer than ${wait / 1000}s; this turn has none`);
+    if (p === "late" || p === "failed") this.missing.set(s.id, { at, why: p });
     else if (p) this.pending.set(s.id, p);
   }
 
-  /** The turn's run started: keep its snapshot under the session's next ref. A fork or a refused turn never gets here, and its tree is let go. */
+  /** The turn's run started: keep its snapshot under the session's next ref and drop the oldest beyond the cap. A fork or a refused turn never gets here, and its tree is let go. */
   async turnStarted(sessionId: number, runId: string): Promise<void> {
+    const missing = this.missing.get(sessionId);
+    this.missing.delete(sessionId);
+    if (missing) this.opts.missed?.(sessionId, { runId, ...missing });
     const p = this.pending.get(sessionId);
     if (!p) return;
     this.pending.delete(sessionId);
     try {
       await record(p, sessionId, runId);
+      await prune(p.top, sessionId);
     } catch (e) {
       this.log(`session ${sessionId}: the snapshot of run ${runId} was not kept: ${(e as Error).message}`);
     }

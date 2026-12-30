@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
@@ -240,6 +240,61 @@ describe("restoring the files", () => {
   });
 });
 
+describe("untracked files too large for a snapshot", () => {
+  const LARGE = 21 * 1024 * 1024;
+  const size = async (dir: string, f: string) => (await lstat(join(dir, f)).catch(() => null))?.size ?? null;
+
+  test("none is written to the repository; a rewind neither removes, overwrites nor claims one, whichever side of the limit it was on", async () => {
+    const dir = await repo("large");
+    await writeFile(join(dir, "always.bin"), "");
+    await truncate(join(dir, "always.bin"), LARGE);
+    await writeFile(join(dir, "shrinks.bin"), "");
+    await truncate(join(dir, "shrinks.bin"), LARGE);
+    await writeFile(join(dir, "deleted.bin"), "");
+    await truncate(join(dir, "deleted.bin"), LARGE);
+    await writeFile(join(dir, "grows.txt"), "small then\n");
+    const s1 = await snap(dir, 1);
+    expect(s1.leftOut).toEqual(["always.bin", "deleted.bin", "shrinks.bin"]);
+    expect((await git(dir, "ls-tree", "-r", "--name-only", s1.tree)).split("\n")).not.toContain("always.bin");
+
+    await truncate(join(dir, "always.bin"), LARGE + 1);
+    await writeFile(join(dir, "shrinks.bin"), "small now\n");
+    await rm(join(dir, "deleted.bin"));
+    await truncate(join(dir, "grows.txt"), LARGE);
+    await writeFile(join(dir, "new.bin"), "");
+    await truncate(join(dir, "new.bin"), LARGE);
+    await writeFile(join(dir, "a.txt"), "changed\n");
+    const large = async () => Object.fromEntries(await Promise.all(["always.bin", "shrinks.bin", "deleted.bin", "grows.txt", "new.bin"].map(async (f) => [f, await size(dir, f)])));
+    const now = await large();
+
+    const p = await plan(dir, dir, s1);
+    expect(p.files.map((f) => f.path)).toEqual(["a.txt"]);
+    expect(p.leftOut).toEqual([{ path: "always.bin", gone: false }, { path: "deleted.bin", gone: true }, { path: "grows.txt", gone: false }, { path: "new.bin", gone: false }, { path: "shrinks.bin", gone: false }]);
+    const done = await restore(dir, dir, 1, s1, "t");
+    expect(done).toMatchObject({ exact: true, differ: [] });
+    expect(await large()).toEqual(now);
+    expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("one\ntwo\nthree\n");
+    // Undo leaves them alone too.
+    const undo = (await listPoints(dir, 1)).find((x) => x.id === done.undo.id)!;
+    expect(undo.leftOut).toEqual(["always.bin", "grows.txt", "new.bin"]);
+    expect((await restore(dir, dir, 1, undo, "undo")).exact).toBe(true);
+    expect(await large()).toEqual(now);
+    expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("changed\n");
+  });
+
+  test("a large tracked file still goes back, and a name git would read as a pattern is left out as itself", async () => {
+    const dir = await repo("large-tracked");
+    await truncate(join(dir, "b.txt"), LARGE);
+    await writeFile(join(dir, "[ab].txt"), "");
+    await truncate(join(dir, "[ab].txt"), LARGE);
+    const s1 = await snap(dir, 1);
+    expect(s1.leftOut).toEqual(["[ab].txt"]);
+    await writeFile(join(dir, "b.txt"), "bee\n");
+    await restore(dir, dir, 1, s1, "t");
+    expect(await size(dir, "b.txt")).toBe(LARGE);
+  });
+});
+
 describe("refusals leave everything as it was", () => {
   const refused = async (dir: string, s: Awaited<ReturnType<typeof snap>>, reason: string) => {
     const filesBefore = await files(dir);
@@ -316,11 +371,24 @@ describe("refusals leave everything as it was", () => {
 });
 
 describe("housekeeping", () => {
+  test("a session's turns without a snapshot are kept for the page, the newest 200, and go with it", () => {
+    const db = new Database(":memory:");
+    const sessions = new DevelopStore(db);
+    const store = new RewindStore(db);
+    const project = sessions.addProject("/p", "p");
+    const s = sessions.addSession({ projectId: project.id, cwd: "/p", worktreeId: null, title: "", model: null, permission: "ask", effort: null });
+    for (let i = 1; i <= 201; i++) store.addMissed(s.id, { runId: `r${i}`, at: i, why: i % 2 ? "late" : "failed" });
+    expect(store.missed(s.id)).toHaveLength(200);
+    expect(store.missed(s.id).slice(0, 2)).toEqual([{ runId: "r201", at: 201, why: "late" }, { runId: "r200", at: 200, why: "failed" }]);
+    sessions.removeSession(s.id);
+    expect(store.missed(s.id)).toEqual([]);
+  });
+
   test("the caps drop the oldest undo points first, never the newest; a deleted session's refs all go", async () => {
     const dir = await repo("caps");
     for (let i = 0; i < 4; i++) await snap(dir, 3);
     const tree = await git(dir, "write-tree");
-    for (let i = 0; i < 5; i++) await recordUndo(dir, 3, tree, `undo ${i}`);
+    for (let i = 0; i < 5; i++) await recordUndo(dir, 3, { tree, leftOut: [] }, `undo ${i}`);
     expect(await prune(dir, 3, { undo: 2, turns: 3 })).toEqual(["undo:1", "undo:2", "undo:3", "turn:1"]);
     expect((await listPoints(dir, 3)).map((p) => p.id)).toEqual(["turn:2", "turn:3", "turn:4", "undo:4", "undo:5"]);
     // A cap of 0 still keeps the newest.
