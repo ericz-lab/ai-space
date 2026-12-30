@@ -309,7 +309,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       if (parseGatewayYaml(text, o.env).config.providers.some((p) => p.name === name)) return json({ ok: false, error: `there is already a provider ${name}` }, 409);
     }
     let variable = apiKeyEnvAsked;
-    let wrote = false;
+    // A key kept from a provider of this name removed earlier comes back when the add fails.
+    let undoKey = () => {};
     let tried: TestResult[] = [];
     if (key) {
       variable = pageKeyVar(name);
@@ -319,12 +320,14 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       const results = await triedKey({ messages: str(body.messages) || base?.messages, openai: str(body.openai) || base?.openai, auth: (auth as GatewayAuth | undefined) ?? base?.auth ?? "bearer" }, key, list[0] ?? (preset ? VENDORS[preset]?.defaults[0] : undefined));
       if (results instanceof Response) return results;
       tried = results;
-      setKey(variable, key);
-      wrote = true;
+      const before = o.env[variable];
+      const written = variable;
+      setKey(written, key);
+      undoKey = () => (before === undefined ? deleteKey(written) : setKey(written, before));
     }
     const kinds = kindsBody(body.kinds, list, preset);
     if (kinds instanceof Response) {
-      if (wrote) deleteKey(variable!);
+      undoKey();
       return kinds;
     }
     const entry: ProviderEntry = { ...(preset ? { preset } : {}), ...(str(body.messages) ? { messages: str(body.messages)!.replace(/\/+$/, "") } : {}), ...(str(body.openai) ? { openai: str(body.openai)!.replace(/\/+$/, "") } : {}), ...(auth ? { auth: auth as GatewayAuth } : {}), ...(variable ? { apiKeyEnv: variable } : {}), models: list, ...(kinds && Object.keys(kinds).length ? { kinds } : {}) };
@@ -332,7 +335,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       const next = setProviderText(text, name, entry, o.env);
       await apply(next);
     } catch (e) {
-      if (wrote) deleteKey(variable!);
+      undoKey();
       return failed(e, key);
     }
     log(`provider ${name} added from Settings${variable ? ` (key in ${variable})` : ""}`);
@@ -575,7 +578,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   async function addRuntime(req: Request): Promise<Response> {
     const body = await bodyFields(req);
     const kind = body?.kind;
-    // An app calls the gateway's models directly now: the Messages API runtime is no longer offered (docs/runtimes.md#anthropic-api).
+    // An app calls the gateway's models directly now: the Messages API runtime is no longer offered (docs/runtimes.md#model-gateways).
     if (kind === "anthropic-api") return json({ ok: false, error: "the Messages API runtime is no longer added here: an app names a gateway model (provider/model) and the call goes to the gateway directly" }, 400);
     if (kind !== "claude-code") return json({ ok: false, error: "kind must be claude-code" }, 400);
     if (o.unavailable) return json({ ok: false, error: o.unavailable }, 409);

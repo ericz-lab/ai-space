@@ -237,6 +237,17 @@ describe("providers from the page", () => {
     expect(env.SPACE_GATEWAY_ALONE_KEY).toBeUndefined();
   });
 
+  test("a key kept from an earlier provider of the name survives an add that fails", async () => {
+    const v = vendor();
+    const { call, env } = await setup();
+    const add = { name: "claude", messages: v.url, models: ["chat-a"] };
+    env.SPACE_GATEWAY_CLAUDE_KEY = KEY2;
+    await writeFile(join(home, ".env"), `SPACE_GATEWAY_CLAUDE_KEY=${KEY2}\n`);
+    expect((await call("POST", "/api/model/gateway/providers", { ...add, key: KEY })).status).toBeGreaterThanOrEqual(400);
+    expect(env.SPACE_GATEWAY_CLAUDE_KEY).toBe(KEY2);
+    expect(await Bun.file(join(home, ".env")).text()).toContain(KEY2);
+  });
+
   test("edit, turn off, groups, tiers and remove: the hand-written comments stay; removing clears what named it and deletes only the page's key", async () => {
     const v = vendor();
     const { call, env, gateway } = await setup({ env: { MINE_KEY: KEY2 } });
