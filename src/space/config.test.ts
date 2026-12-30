@@ -24,6 +24,7 @@ test("loadConfig keeps a zero drain and defaults an unset or invalid one", () =>
   expect(loadConfig(ws, { SPACE_DRAIN_SECONDS: "" }).drainMs).toBe(300_000);
   expect(loadConfig(ws, { SPACE_DRAIN_SECONDS: "soon" }).drainMs).toBe(300_000);
   expect(loadConfig(ws, { SPACE_DRAIN_SECONDS: "-5" }).drainMs).toBe(0);
+  for (const [raw, minutes] of [["0", 0], ["5", 5], ["", 60], ["60m", 60]] as const) expect(loadConfig(ws, { SPACE_CHAT_TIMEOUT_MINUTES: raw }).chatTimeoutMs).toBe(minutes * 60_000);
 });
 
 test("loadConfig reads the model service keys", () => {

@@ -176,13 +176,13 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     localOpen: !/^(0|false|no|off)$/i.test(env.SPACE_LOCAL_OPEN?.trim() ?? ""),
     directAuto: !/^(0|false|no|off)$/i.test(env.SPACE_DIRECT_AUTO?.trim() ?? ""),
     maxConcurrency: Math.max(1, Number(env.SPACE_MAX_CONCURRENCY ?? 2) || 2),
-    drainMs: drainSeconds(env.SPACE_DRAIN_SECONDS) * 1000,
+    drainMs: numberOr(env.SPACE_DRAIN_SECONDS, 300) * 1000,
     pgAdminUrl: env.SPACE_PG_ADMIN_URL?.trim() ?? "",
     notifyTasks: env.SPACE_NOTIFY_TASKS?.trim() ?? "",
     eventRetentionMs: Math.max(1, Number(env.SPACE_EVENTS_RETENTION_DAYS ?? 30) || 30) * 24 * 3600_000,
     chatModel: env.SPACE_CHAT_MODEL?.trim() ?? "sonnet",
     agentCallers: (env.SPACE_AGENT_CALLERS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
-    chatTimeoutMs: Math.max(0, Number(env.SPACE_CHAT_TIMEOUT_MINUTES ?? 60) || 0) * 60_000,
+    chatTimeoutMs: numberOr(env.SPACE_CHAT_TIMEOUT_MINUTES, 60) * 60_000,
     supervisor,
     serviceStop: env.SPACE_SERVICE_STOP?.trim() ?? "",
     serviceLogs: env.SPACE_SERVICE_LOGS?.trim() || DEFAULT_SERVICE_LOGS,
@@ -203,10 +203,10 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   };
 }
 
-/** SPACE_DRAIN_SECONDS: 0 means no drain; unset, empty or not a number falls back to 300. */
-function drainSeconds(raw: string | undefined): number {
+/** A setting where 0 means none (SPACE_DRAIN_SECONDS, SPACE_CHAT_TIMEOUT_MINUTES): unset, empty or not a number takes the default. */
+function numberOr(raw: string | undefined, fallback: number): number {
   const n = raw?.trim() ? Number(raw) : NaN;
-  return Number.isFinite(n) ? Math.max(0, n) : 300;
+  return Number.isFinite(n) ? Math.max(0, n) : fallback;
 }
 
 /**
