@@ -4,6 +4,7 @@ import { type DelegationView, parseResultHeader } from "../../space/agents/deleg
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { APPROVAL_SCOPES } from "../../space/runtimes/types.ts";
 import { type AppInfo, isImgIcon } from "../api.ts";
+import { AskedText } from "../AskedText.tsx";
 import { mdHtml } from "../chat-markdown.ts";
 import type { ChatStep } from "../../space/agents/steps.ts";
 import { DelegationStep, QuestionStep, delegateName, isEnded } from "../ChatWork.tsx";
@@ -81,7 +82,8 @@ export function Ask({ step, onAnswer }: { step: Approval; onAnswer: Answer }) {
     <section id={askId(step.id)} className="tk-ask" aria-label={head}>
       <div className="tk-ask-words">
         <strong>{head}</strong>
-        {words.what && <pre title={step.title}>{words.what}</pre>}
+        {words.what && <AskedText text={words.what} title={words.what !== step.title && step.title.length <= 300 ? step.title : undefined} />}
+        {step.body && <AskedText className="tk-ask-body" text={step.body} />}
         {words.why && <p>{words.why}</p>}
         {error && <p className="tk-error" role="alert">{error}</p>}
       </div>

@@ -1,7 +1,7 @@
 import { type Fields, isFields } from "../decode.ts";
 import { ACP_AUTH_REQUIRED, ACP_CLIENT, ACP_PROTOCOL_VERSION, AcpError, acpOptions, acpOutcome, AcpPeer, acpText, type AcpOption, type RpcId } from "./acp-peer.ts";
 import { commandsLine, type RuntimeCommand, reportedCommands } from "./claude-live.ts";
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, questionAnswers, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, questionAnswers, rememberCall, askedText, bodyOf, approvalBody, type LiveProcess } from "./live.ts";
 import { clipOutput } from "./tool-text.ts";
 import { addText, addTool, SESSION_ID_RE } from "./transcripts.ts";
 import { ACP_OWN_ASK, type AcpModes, type AgentQuestion, type ApprovalDecision, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type TranscriptMessage } from "./types.ts";
@@ -546,16 +546,22 @@ export class AcpLive implements LiveProcess {
     if (!t.interactive) return this.peer.answer(rpcId, acpOutcome(no));
     const id = `acp-${String(rpcId)}`;
     // What the call was really given (the whole of it where no name in it is known here), and the agent's own words beside it.
-    const title = approvalTitle(isFields(call.raw) && Object.keys(call.raw).length ? call.raw : input) || call.title || this.agent.label;
+    const given = isFields(call.raw) && Object.keys(call.raw).length ? call.raw : input;
+    const title = approvalTitle(given) || call.title || this.agent.label;
+    // The changes the agent told beside its input, all of them.
+    const told = given.old_string !== undefined || given.new_string !== undefined || given.content !== undefined;
+    const diffs = call.diffs.slice(told ? 1 : 0).map((d) => [...(d.path === title ? [] : [d.path]), approvalBody({ path: d.path, ...(d.before === null ? { content: d.after } : { old_string: d.before, new_string: d.after }) })].join("\n"));
+    const body = askedText([approvalBody(given), ...diffs].filter(Boolean).join("\n\n"));
     if (yes.length > 1) {
       // Several ways to go on: the agent's question, not a yes or no.
       const all = [...yes, ...(no ? [no] : [])];
       const byLabel = new Map(all.map((o) => [o.name && all.filter((x) => x.name === o.name).length === 1 ? o.name.slice(0, 200) : o.optionId, o]));
-      const questions: AgentQuestion[] = [{ id: "choice", header: "", question: call.title || title, options: [...byLabel.keys()].map((label) => ({ label, description: "" })), multiSelect: false }];
-      return this.approvals.add(id, { rpcId, ...(no ? { no } : {}), questions, byLabel }, { tool: "AskUserQuestion", title: call.title || title, input, questions });
+      const whole = [...new Set([call.title, title, body])].filter(Boolean).join("\n");
+      const questions: AgentQuestion[] = [{ id: "choice", header: "", question: whole, options: [...byLabel.keys()].map((label) => ({ label, description: "" })), multiSelect: false }];
+      return this.approvals.add(id, { rpcId, ...(no ? { no } : {}), questions, byLabel }, { tool: "AskUserQuestion", title: whole, input, questions });
     }
     const reason = [input.description, input.justification, call.title].find((v) => typeof v === "string" && v && v !== title);
-    this.approvals.add(id, { rpcId, yes: yes[0]!, ...(no ? { no } : {}) }, { tool: name, title, ...(typeof reason === "string" ? { detail: reason.slice(0, 2000) } : {}), input });
+    this.approvals.add(id, { rpcId, yes: yes[0]!, ...(no ? { no } : {}) }, { tool: name, title, ...bodyOf(body), ...(typeof reason === "string" ? { detail: askedText(reason) } : {}), input });
   }
 
   private respond(t: Turn, id: string, decision: ApprovalDecision | "cancelled", answers?: QuestionAnswers): boolean {

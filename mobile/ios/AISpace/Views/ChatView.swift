@@ -766,6 +766,11 @@ struct ChatApprovalCard: View {
         }
     }
 
+    private var asked: some View {
+        Text(verbatim: step.text).font(.caption.monospaced())
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -775,8 +780,16 @@ struct ChatApprovalCard: View {
                 Text(status).font(.caption2).foregroundStyle(stateColor)
             }
             if !step.text.isEmpty {
-                Text(verbatim: step.text).font(.caption.monospaced()).lineLimit(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if waiting {
+                    // Whole while it waits: nobody allows what they were not shown.
+                    ViewThatFits(in: .vertical) {
+                        asked
+                        ScrollView { asked }
+                    }
+                    .frame(maxHeight: 220)
+                } else {
+                    asked.lineLimit(4)
+                }
             }
             if !step.output.isEmpty {
                 Text(verbatim: step.output).font(.caption).foregroundStyle(.secondary)

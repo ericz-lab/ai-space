@@ -56,6 +56,11 @@ class ChatStepsTests {
         assertEquals("r1", r.approvals.single().id)
     }
 
+    @Test fun anApprovalSaysWhatIsWrittenToTheFile() {
+        val r = ChatReply().applying("""{"type":"approval_request","id":"r1","tool":"Write","title":"notes.txt","body":"first\nsecond"}""")
+        assertEquals("notes.txt\n\nfirst\nsecond", r.approvals.single().title)
+    }
+
     @Test fun anAgentsQuestionKeepsItsOptionsAndTheAnswers() {
         var r = ChatReply().applying(
             """{"type":"approval_request","id":"q1","tool":"AskUserQuestion","title":"Which one?","questions":[{"id":"pick","header":"Asset","question":"Which one?","options":[{"label":"Contract","description":"the signed one"}],"multiSelect":false}]}""",

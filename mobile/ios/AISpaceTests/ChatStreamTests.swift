@@ -169,6 +169,12 @@ struct ChatStreamTests {
         #expect(r.steps.allSatisfy { $0.state != .waiting })
     }
 
+    @Test func anApprovalSaysWhatIsWrittenToTheFile() {
+        var r = ChatReply()
+        r.apply(#"{"type":"approval_request","id":"req-1","tool":"Write","title":"notes.txt","body":"first\nsecond"}"#)
+        #expect(r.steps[0].text == "notes.txt\n\nfirst\nsecond")
+    }
+
     @Test func anUnansweredApprovalIsCancelledWhenTheTurnEnds() {
         var r = ChatReply()
         r.apply(#"{"type":"approval_request","id":"req-1","tool":"Bash","title":"make"}"#)

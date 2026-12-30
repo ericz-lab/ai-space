@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACP_CLIENT, ACP_PROTOCOL_VERSION, acpOptions, acpOutcome, AcpPeer, acpText, type AcpOption, type RpcId } from "./acp-peer.ts";
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, rememberCall, askedText, bodyOf, approvalBody, type LiveProcess } from "./live.ts";
 import type { ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
 
@@ -281,7 +281,8 @@ export class DshLive implements LiveProcess {
     this.approvals.add(id, { rpcId, options }, {
       tool: seen?.name ?? seen?.title ?? "Tool",
       title: approvalTitle(input) || seen?.title || "DeepSeek Harness",
-      ...(typeof reason === "string" ? { detail: reason.slice(0, 2000) } : {}),
+      ...bodyOf(approvalBody(input)),
+      ...(typeof reason === "string" ? { detail: askedText(reason) } : {}),
       input,
     });
   }

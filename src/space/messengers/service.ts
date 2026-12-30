@@ -395,7 +395,7 @@ export class MessengerService {
       if (r.questions?.length === 1 && !isOwnRequest(r.id)) {
         t.question = r;
         this.tell(t.user, questionText(r), key);
-      } else if (p.approve && !r.questions?.length && !isOwnRequest(r.id) && r.title.length + r.detail.length <= LIMITS.detail) {
+      } else if (p.approve && !r.questions?.length && !isOwnRequest(r.id) && r.title.length + (r.body?.length ?? 0) + r.detail.length <= LIMITS.detail) {
         const code = newCode(APPROVAL_CODE);
         t.codes.set(code, r.id);
         this.tell(t.user, say(lang, "approve", requestText(r), code), key);
@@ -549,10 +549,13 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /** What a request would do, whole and with nothing hidden in it, in a block of its own. */
 function requestText(r: PendingRequest): string {
-  const detail = visible(r.detail.trim());
-  // A fence longer than any in the text, so the text cannot end it.
-  const fence = "`".repeat(Math.max(3, ...[...detail.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return [visible(r.title), ...(detail ? [`${fence}\n${detail}\n${fence}`] : [])].join("\n");
+  const block = (words: string): string[] => {
+    const text = visible(words.trim());
+    // A fence longer than any in the text, so the text cannot end it.
+    const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    return text ? [`${fence}\n${text}\n${fence}`] : [];
+  };
+  return [visible(r.title), ...block(r.body ?? ""), ...block(r.detail)].join("\n");
 }
 
 function questionText(r: PendingRequest): string {

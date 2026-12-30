@@ -42,7 +42,8 @@ test("a live turn's approvals and added messages are steps in order; an unanswer
   steps.apply({ type: "approval_request", id: "r1", tool: "Bash", title: "rm a.txt" }); // replayed after a reconnect
   steps.apply({ type: "approval_resolved", id: "r1", decision: "allow" });
   steps.apply({ type: "steer", text: "also say BANANA" });
-  steps.apply({ type: "approval_request", id: "r2", tool: "Edit", title: "b.txt" });
+  steps.apply({ type: "approval_request", id: "r2", tool: "Edit", title: "b.txt", body: "+ new" });
+  expect(steps.snapshot().at(-1)).toMatchObject({ text: "b.txt", body: "+ new" });
   steps.apply({ type: "done" });
   expect(steps.snapshot().map((s) => [s.kind, s.name, s.text, s.output, s.state])).toEqual([
     ["text", "", "Removing it.", "", "completed"],

@@ -527,7 +527,9 @@ internal fun ApprovalCard(approval: ChatApproval, answer: (suspend (Boolean) -> 
     WorkCard(tone = ThemeTokens.warning, waiting = waiting, fill = 0.10f, edge = 0.40f) {
         WorkHead(Icons.Outlined.Shield, ThemeTokens.warning, approval.tool, approvalStateText(approval.state), stateColor)
         if (approval.title.isNotEmpty()) {
-            Text(approval.title, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = t.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            // Whole while it waits: nobody allows what they were not shown.
+            val box = if (waiting) Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()) else Modifier
+            Text(approval.title, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = t.text, maxLines = if (waiting) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, modifier = box)
         }
         if (approval.detail.isNotEmpty()) {
             Text(approval.detail, style = MaterialTheme.typography.bodySmall, color = t.secondaryText)

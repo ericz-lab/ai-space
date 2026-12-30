@@ -6,6 +6,7 @@ import { dateTime, relTime } from "./format.ts";
 import { mdHtml, type MdOptions } from "./chat-markdown.ts";
 import { stepGroups, type ChatQuestion, type ChatStep } from "../space/agents/steps.ts";
 import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
+import { AskedText } from "./AskedText.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { imeKey } from "./ime-keys.ts";
@@ -36,7 +37,8 @@ export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: C
   const waiting = step.state === "waiting" && !!onAnswer;
   return <section className={`chat-work chat-approval ${step.state}`} aria-label={step.name}>
     <div className="chat-work-head"><span className="chat-work-icon" aria-hidden="true"><Glyph name="shield" /></span><strong>{step.name}</strong><span className="chat-work-state">{t(`chat.step.${step.state}`)}</span></div>
-    {said.title && <pre className="chat-work-input">{said.title}</pre>}
+    {said.title && <AskedText className="chat-work-input" text={said.title} />}
+    {step.body && <AskedText text={step.body} />}
     {said.detail && <p className="chat-approval-why">{said.detail}</p>}
     {waiting && <div className="chat-approval-actions">
       <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>

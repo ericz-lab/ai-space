@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, askedText, bodyOf, type LiveProcess } from "./live.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { pastNpmShim } from "./npm-shim.ts";
 import { endProcess, folderThere } from "./process.ts";
@@ -91,7 +91,7 @@ export class CodexLive implements LiveProcess {
   private readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   private readonly ready: Promise<string>;
   private readonly calls = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
-  private readonly fileChanges = new Map<string, string>();
+  private readonly fileChanges = new Map<string, { title: string; body: string }>();
   /** Questions of the open question requests, by request id. */
   private readonly questions = new Map<string, AgentQuestion[]>();
   private current: Turn | null = null;
@@ -304,12 +304,12 @@ export class CodexLive implements LiveProcess {
       return this.write({ id: m.id, error: { code: -32601, message: `ai-space does not handle ${m.method}` } });
     }
     if (kind === "command" && isPlainCall(String(p.command ?? ""), t.spaceCommands)) return this.write({ id: m.id, result: { decision: "accept" } });
-    const reason = typeof p.reason === "string" && p.reason ? { detail: p.reason.slice(0, 2000) } : {};
+    const reason = typeof p.reason === "string" && p.reason ? { detail: askedText(p.reason) } : {};
     const id = `codex-${String(m.id)}`;
     if (kind === "question") {
       const questions = agentQuestions(p.questions);
       this.questions.set(id, questions);
-      return this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "AskUserQuestion", title: questions.map((q) => q.question).join("\n").slice(0, 2000), questions });
+      return this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "AskUserQuestion", title: askedText(questions.map((q) => q.question).join("\n")), questions });
     }
     if (kind === "connector") {
       const call = connectorCall(p);
@@ -317,11 +317,12 @@ export class CodexLive implements LiveProcess {
       t.cb.onEvent(JSON.stringify({ type: "notice", kind: "declined", text: `${connectorName(p)} asked for something ai-space cannot show here, so it was declined: ${String(p.message ?? "")}`.slice(0, 300) }));
       return this.write({ id: m.id, result: elicited(false) });
     }
+    const change = this.fileChanges.get(String(p.itemId));
     // Each of these offers the session as a scope: `acceptForSession` for a command or an edit, `scope: "session"` for permissions.
     const scopes = ["session"];
-    if (kind === "command") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Bash", title: String(p.command ?? "").slice(0, 2000), ...reason, input: { command: p.command, cwd: p.cwd }, scopes });
-    else if (kind === "file") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Edit", title: this.fileChanges.get(String(p.itemId)) ?? String(p.grantRoot ?? ""), ...reason, scopes });
-    else this.approvals.add(id, { rpcId: m.id!, kind, permissions: p.permissions }, { tool: "Permissions", title: JSON.stringify(p.permissions ?? {}).slice(0, 2000), ...reason, scopes });
+    if (kind === "command") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Bash", title: askedText(String(p.command ?? "")), ...reason, input: { command: p.command, cwd: p.cwd }, scopes });
+    else if (kind === "file") this.approvals.add(id, { rpcId: m.id!, kind }, { tool: "Edit", title: change?.title ?? String(p.grantRoot ?? ""), ...bodyOf(change?.body ?? ""), ...reason, scopes });
+    else this.approvals.add(id, { rpcId: m.id!, kind, permissions: p.permissions }, { tool: "Permissions", title: askedText(JSON.stringify(p.permissions ?? {})), ...reason, scopes });
   }
 
   private notification(method: string, p: Record<string, unknown>): void {
@@ -387,7 +388,7 @@ export class CodexLive implements LiveProcess {
       return emit({ type: "assistant", message: { content: [{ type: "text", text: item.text }] } });
     }
     if (!item.type || !TOOL_ITEMS.has(item.type) || !item.id) return;
-    if (item.type === "fileChange") rememberCall(this.fileChanges, item.id, (item.changes ?? []).map((c) => c.path).join(", "));
+    if (item.type === "fileChange") rememberCall(this.fileChanges, item.id, fileChange(item.changes ?? []));
     const name = item.type === "commandExecution" ? "Bash" : item.type === "fileChange" ? "Edit" : item.type === "webSearch" ? "WebSearch" : item.tool ?? item.type;
     // A file change carries its per-file diffs too, and an MCP call its server, for the page's renderers.
     const input = item.type === "mcpToolCall" ? item.arguments ?? {} : { command: item.command ?? item.query ?? item.changes?.map((c) => c.path).join(", ") ?? "", ...(item.type === "fileChange" && item.changes ? { changes: item.changes } : {}) };
@@ -498,15 +499,21 @@ function connectorCall(p: Record<string, unknown>): { tool: string; title: strin
   if (meta?.codex_approval_kind !== "mcp_tool_call") return null;
   const said = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   const params = fieldsOrNull(meta.tool_params);
-  const detail = Object.entries(params ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n").slice(0, 2000);
+  const detail = Object.entries(params ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
   return {
     tool: said(meta.tool_name) ?? "MCP",
-    title: `${connectorName(p)}: ${said(meta.tool_title) ?? said(meta.tool_name) ?? said(p.message) ?? ""}`.slice(0, 2000),
-    ...(detail ? { detail } : {}),
+    title: `${connectorName(p)}: ${said(meta.tool_title) ?? said(meta.tool_name) ?? said(p.message) ?? ""}`,
+    ...(detail ? { detail: askedText(detail) } : {}),
     ...(params ? { input: params } : {}),
     scopes: Array.isArray(meta.persist) && meta.persist.includes("session") ? ["session"] : [],
   };
 }
+
+/** A file change as a request says it: the files, and each one's diff (a new file's whole text), under its name when there are several. */
+const fileChange = (changes: { path?: string; diff?: string }[]) => ({
+  title: askedText(changes.map((c) => c.path).join(", ")),
+  body: askedText(changes.flatMap((c) => (c.diff ? [changes.length > 1 ? `${c.path}\n${c.diff}` : c.diff] : [])).join("\n\n")),
+});
 
 /** The input that was neither read from the cache nor written to it. */
 const uncached = (of: (k: keyof TokenBreakdown) => number) => Math.max(0, of("inputTokens") - of("cachedInputTokens") - of("cacheWriteInputTokens"));

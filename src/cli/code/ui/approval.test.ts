@@ -37,6 +37,11 @@ test("an approval takes the editor's place, says all it asks, and Enter allows i
   await terminal.until(editorShown);
 });
 
+test("an approval to write a file says what is written", async () => {
+  const { terminal } = await open([approval("1", "notes.txt", { name: "Write", body: "first\nsecond" })]);
+  expect(await terminal.until("Allow Write?")).toMatch(/│ notes\.txt\n│ {3}first\n│ {3}second\n/);
+});
+
 test("a key typed for the editor a moment earlier approves nothing, and its words stay in the draft", async () => {
   const { terminal, session } = await open([]);
   await terminal.until(editorShown);

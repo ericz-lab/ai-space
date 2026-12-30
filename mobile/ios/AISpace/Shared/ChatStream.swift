@@ -435,7 +435,7 @@ struct ChatReply: Equatable {
                 id: "approval:" + id,
                 kind: .approval,
                 title: ev["tool"] as? String ?? "tool",
-                text: ev["title"] as? String ?? "",
+                text: [ev["title"] as? String, ev["body"] as? String].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n\n"),
                 output: ev["detail"] as? String ?? "",
                 state: .waiting,
                 questions: ChatQuestion.list(ev["questions"]))

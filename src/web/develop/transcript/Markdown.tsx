@@ -2,6 +2,7 @@ import { memo, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } fro
 import { fencedAt, mdBlocks } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
+import { isMath, sameMath } from "../../math.ts";
 import { savesFile } from "../../reply-file.ts";
 import { useTranscriptActions } from "./context.ts";
 
@@ -66,8 +67,8 @@ function redraw(at: Node, next: Node, from = 0) {
   now.forEach((n, i) => {
     const o = old[i];
     if (!o) at.appendChild(n);
-    else if (o.isEqualNode(n)) return;
-    else if (n.hasChildNodes() && o.cloneNode(false).isEqualNode(n.cloneNode(false))) redraw(o, n);
+    else if (o.isEqualNode(n) || sameMath(o, n)) return;
+    else if (!isMath(n) && n.hasChildNodes() && o.cloneNode(false).isEqualNode(n.cloneNode(false))) redraw(o, n);
     else at.replaceChild(n, o);
   });
   for (const o of old.slice(now.length)) at.removeChild(o);
