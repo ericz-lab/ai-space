@@ -108,6 +108,9 @@ button that opens the new topic.
   `"archivedText": true`: words only (what the person wrote; what the agent wrote and its tools' inputs),
   to be read, not gone on with. So does a session whose agent is gone because its app was uninstalled,
   though not to a hub: the app may have been a package its channel did not share.
+- **When Codex archived a conversation** its record is read as ever, and the same route answers it with
+  `"archived": true`: Codex refuses to resume or fork it, so the page shows the command that takes it out of the
+  archive in place of the message box ([runtimes.md](runtimes.md#codex-rollouts)).
 - **Why trigram.** It matches any run of three characters, so text without spaces (Chinese) is found
   as well as English, and a word is found inside a longer one (`deploy` in `deployment`). A word of
   one or two characters (two Chinese characters are a common word) cannot use the trigram index; it

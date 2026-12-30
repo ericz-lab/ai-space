@@ -1,6 +1,7 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
 import { clipOutput, monitorInput, taskNotice, toolErrorText } from "./tool-text.ts";
 
@@ -13,7 +14,7 @@ import { clipOutput, monitorInput, taskNotice, toolErrorText } from "./tool-text
  *   Claude Code       ~/.claude/projects/<cwd encoded>/<sid>.jsonl
  *   DeepSeek Harness  $DSH_HOME/sessions/<cwd encoded>/<sid>/session.v{4,3}.jsonl (plain JSONL; the
  *                     harness must be configured with `compression: none`, see docs/runtimes.md)
- *   Codex             $CODEX_HOME/sessions/<date>/rollout-<time>-<sid>.jsonl
+ *   Codex             $CODEX_HOME/sessions/<date>/rollout-<time>-<sid>.jsonl, compressed or archived too (codex-rollouts.ts)
  */
 
 export const SESSION_ID_RE = /^[a-z0-9_-]{8,72}$/i;
@@ -285,11 +286,11 @@ export function toolHint(input: unknown): string {
  * when a rollout has no such items (older CLIs): in code mode they are one `exec` script per batch
  * of commands. A question the agent asked (`request_user_input`) is a raw call in either case.
  */
-export async function readCodexTranscript(cwd: string, sid: string, home = process.env.CODEX_HOME || join(homedir(), ".codex")): Promise<TranscriptMessage[] | null> {
+export async function readCodexTranscript(cwd: string, sid: string, home = codexHome()): Promise<TranscriptMessage[] | null> {
   if (!SESSION_ID_RE.test(sid)) throw new Error("invalid session id");
-  if (!existsSync(join(home, "sessions"))) return null;
-  for await (const path of new Bun.Glob(`sessions/**/rollout-*-${sid}.jsonl`).scan({ cwd: home, absolute: true, onlyFiles: true })) {
-    const messages = parseCodexTranscript(await Bun.file(path).text(), cwd, sid);
+  for (const { path } of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(path);
+    const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
     if (messages) return messages;
   }
   return null;
@@ -303,13 +304,12 @@ export const CODEX_TURN_RE = /^[A-Za-z0-9._:-]{1,100}$/;
  * (empty for a turn the agent started by itself): what a conversation rewind names and forks
  * through (docs/develop.md#checkpoints-and-rewind). Null when there is no rollout of it here.
  */
-export async function readCodexTurns(cwd: string, sid: string, home = process.env.CODEX_HOME || join(homedir(), ".codex")): Promise<{ id: string; text: string }[] | null> {
+export async function readCodexTurns(cwd: string, sid: string, home = codexHome()): Promise<{ id: string; text: string }[] | null> {
   if (!SESSION_ID_RE.test(sid)) return null;
-  if (!existsSync(join(home, "sessions"))) return null;
-  for await (const path of new Bun.Glob(`sessions/**/rollout-*-${sid}.jsonl`).scan({ cwd: home, absolute: true, onlyFiles: true })) {
-    const jsonl = await Bun.file(path).text();
-    const messages = parseCodexTranscript(jsonl, cwd, sid);
-    if (!messages) continue;
+  for (const { path } of await findRollouts(sid, home)) {
+    const jsonl = await rolloutText(path);
+    const messages = jsonl === null ? null : parseCodexTranscript(jsonl, cwd, sid);
+    if (jsonl === null || !messages) continue;
     const turns: { id: string; text: string }[] = [];
     for (const line of jsonl.split("\n")) {
       let ev: { type?: string; payload?: Record<string, unknown> };

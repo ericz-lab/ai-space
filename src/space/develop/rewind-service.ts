@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
+import { isArchivedRollout } from "../runtimes/codex-rollouts.ts";
 import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
@@ -357,6 +358,8 @@ export class RewindService {
       if (!uuid) return no("no-turn", "pick a message of yours to go back to");
       const turns = await this.codexTurns(s);
       if (!turns) return no("no-transcript", "the conversation's record cannot be read");
+      const sid = this.source(s)!;
+      if (await isArchivedRollout(sid, this.opts.codexHome)) return no("archived", `Codex has archived this conversation: run \`codex unarchive ${sid}\` first`);
       const i = turns.findIndex((t) => t.id === uuid);
       if (i < 0) return no("no-turn", "that turn is not in this conversation");
       const resumeAt = i > 0 ? turns[i - 1]!.id : null;

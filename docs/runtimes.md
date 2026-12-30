@@ -552,6 +552,13 @@ Execution permissions remain separate. Codex maps the read-only default (and `pl
 
 Codex JSON events are translated into the panel's text and tool events. Sessions persist in Codex's own home and resume with `codex exec resume`. The session index stores the runtime and concrete model; existing rows remain readable as legacy Claude Space Assistant sessions. Switching runtime in the menu starts a new conversation, and the API rejects cross-runtime resumes. Restoring history reads the recorded runtime's transcript, verifying the workspace for Codex rollouts. Authentication errors, incomplete output and cancellation are surfaced without falling back to another runtime.
 
+### Codex rollouts
+
+Codex compresses the rollout of a conversation idle for about a week to `rollout-….jsonl.zst`, and `codex archive` moves one to `$CODEX_HOME/archived_sessions/`. `codex-rollouts.ts` finds and reads all of these for everything here that needs a rollout (the transcript and with it search, a rewind's turns, the conversation a terminal CLI wrote): one in use before an archived one, the plain file before its compressed twin. ai-space never writes there. Checked with Codex 0.175.0 (`thread/resume`, `thread/fork`, `codex exec resume`):
+
+- **Compressed:** Codex loads it by itself, so the conversation goes on like any other.
+- **Archived:** Codex refuses until `codex unarchive <sid>`. The conversation is shown in full, the page gives that command in place of the message box, and a Develop rewind says the same.
+
 ### Per-request Codex speed tier
 
 A model run may send `serviceTier: "priority"` (Fast, higher usage) or `"default"` for an explicit standard-speed request. This is supported only for local tool-free Codex streaming completions with `streamCompletions: true`; unsupported paths fail instead of ignoring the choice. Omission preserves the existing runtime behavior. The override belongs to the ephemeral request thread, so one app can opt in without changing other apps. See [App Server turn configuration](https://learn.chatgpt.com/docs/app-server).

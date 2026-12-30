@@ -3,6 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fieldsOrNull } from "../decode.ts";
+import { codexHome, findRollouts, isRollout, rolloutFirstLine } from "./codex-rollouts.ts";
 import { claudeProjectDir, SESSION_ID_RE } from "./transcripts.ts";
 import { CHAT_EFFORTS, type CliStart, PERMISSION_MODES } from "./types.ts";
 
@@ -85,9 +86,8 @@ export async function claudeConversation(cwd: string, expected: string | undefin
 
 /** The first line of a rollout: its conversation's id and directory. */
 async function rolloutMeta(path: string): Promise<{ id: string; cwd: string } | null> {
-  const head = await Bun.file(path).slice(0, 256 * 1024).text().catch(() => "");
   try {
-    const first = fieldsOrNull(JSON.parse(head.split("\n")[0] ?? ""));
+    const first = fieldsOrNull(JSON.parse(await rolloutFirstLine(path)));
     const payload = fieldsOrNull(first?.payload);
     if (first?.type !== "session_meta" || typeof payload?.id !== "string" || typeof payload.cwd !== "string") return null;
     return { id: payload.id, cwd: payload.cwd };
@@ -112,10 +112,10 @@ function dayDirs(since: number, now = Date.now()): string[] {
  * rollouts changed, else the newest rollout of that directory changed since then that is not one of
  * `exclude`; null when none changed.
  */
-export async function codexConversation(cwd: string, expected: string | undefined, since: number, exclude: string[] = [], home = process.env.CODEX_HOME || join(homedir(), ".codex")): Promise<string | null> {
+export async function codexConversation(cwd: string, expected: string | undefined, since: number, exclude: string[] = [], home = codexHome()): Promise<string | null> {
   const want = real(cwd);
   if (expected && SESSION_ID_RE.test(expected)) {
-    for await (const path of new Bun.Glob(`sessions/**/rollout-*-${expected}.jsonl`).scan({ cwd: home, absolute: true, onlyFiles: true })) {
+    for (const { path } of await findRollouts(expected, home)) {
       const at = await mtime(path);
       if (at !== null && at >= since - SLACK_MS) return expected;
     }
@@ -124,7 +124,7 @@ export async function codexConversation(cwd: string, expected: string | undefine
   for (const day of dayDirs(since)) {
     const names = await readdir(join(home, day)).catch(() => [] as string[]);
     for (const name of names) {
-      if (!name.startsWith("rollout-") || !name.endsWith(".jsonl")) continue;
+      if (!isRollout(name)) continue;
       const path = join(home, day, name);
       const at = await mtime(path);
       if (at === null || at < since - SLACK_MS) continue;

@@ -295,6 +295,31 @@ describe("routes: fork and search", () => {
     expect(await at("gone/agent/sessions/cafe0078-0000-4000-8000-000000000000")).toMatchObject({ status: 404, body: { error: "unknown agent: gone/agent" } });
   });
 
+  test("a Codex conversation it compressed opens whole; one it archived opens whole and says it is archived", async () => {
+    const saved = process.env.CODEX_HOME;
+    const codexHome = process.env.CODEX_HOME = join(home, "codex-home");
+    const rows = new SessionStore(new Database(":memory:"));
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions: rows, runtimes: new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: ["codex-not-run"] }] }) }) });
+    try {
+      const answer = async (dir: string, sid: string) => {
+        rows.record("space/assistant", sid, undefined, "old", "codex");
+        const cwd = await realpath(home);
+        const lines = [{ type: "session_meta", payload: { id: sid, cwd } }, { type: "event_msg", payload: { type: "user_message", message: "Fix the cart" } }, { type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", command: "ls", aggregated_output: "cart.ts" } } }];
+        await Bun.write(join(codexHome, dir, `rollout-2026-12-10T10-00-00-${sid}.jsonl.zst`), await Bun.zstdCompress(lines.map((l) => JSON.stringify(l)).join("\n")));
+        return (await fetch(`http://127.0.0.1:${server.port}/api/agents/space/assistant/sessions/${sid}`)).json();
+      };
+      const compressed = await answer("sessions/2026/12/10", "cafe0101-0000-4000-8000-000000000000");
+      expect(compressed).toMatchObject({ ok: true, messages: [{ role: "user", text: "Fix the cart" }, { role: "ai", tools: [{ name: "Bash" }] }] });
+      expect(compressed).not.toHaveProperty("archived");
+      expect(compressed).not.toHaveProperty("archivedText");
+      expect(await answer("archived_sessions", "cafe0102-0000-4000-8000-000000000000")).toMatchObject({ ok: true, archived: true, messages: [{ role: "user", text: "Fix the cart" }, { role: "ai" }] });
+    } finally {
+      await server.stop(true);
+      if (saved === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = saved;
+    }
+  });
+
   test("without an index the search route says it is not available", async () => {
     const plain = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions, runtimes: new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] }] }) }) });
     try {
