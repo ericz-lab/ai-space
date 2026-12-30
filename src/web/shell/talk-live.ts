@@ -4,7 +4,7 @@ import type { RunSource } from "../../space/agents/run-source.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
 import { type AgentInfo, type ChatSession, getJson, peerApi } from "../api.ts";
-import type { ChatJob } from "../chat-steps.ts";
+import type { ChatJob } from "../../space/agents/steps.ts";
 import { DEVELOPER, type HistoryMessage, type PartQuery, type SessionView, loadDevelopTranscript, loadOpening, loadRun, loadSession, loadTranscript, openingPath } from "../develop/develop-api.ts";
 import { useSessionReport } from "../develop/composer/session-report.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";

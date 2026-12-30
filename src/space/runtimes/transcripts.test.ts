@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildTurns, messagesToEvents, readTodos } from "../../web/develop/develop-turns.ts";
+import { buildTurns, messagesToEvents } from "../../web/develop/develop-turns.ts";
+import { readTodos } from "../agents/todos.ts";
 import { parseClaudeTranscript, parseCodexTranscript, scriptPlans } from "./transcripts.ts";
 
 const queued = (prompt: unknown, over: Record<string, unknown> = {}) => ({ type: "attachment", attachment: { type: "queued_command", prompt, commandMode: "prompt", ...over } });

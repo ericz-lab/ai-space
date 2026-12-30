@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
 import { ELECTRON_ARCHS, ELECTRON_KINDS, checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
 import { SERVER_ARCHIVE, releaseOs, signedByOne } from "../src/space/release-names.ts";
-import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
+import { OPTIONAL_NATIVES, archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
   test("takes the runtime tree and leaves tests and the clients out", () => {
@@ -110,10 +110,11 @@ describe("the archive for another system or CPU", () => {
     }
   });
 
-  test("the production dependencies of this checkout are pure JavaScript", async () => {
+  test("the production dependencies of this checkout are pure JavaScript, but for the folders a release leaves out", async () => {
     const root = join(import.meta.dir, "..");
     const deps = Object.keys(((await Bun.file(join(root, "package.json")).json()) as { dependencies: Record<string, string> }).dependencies);
-    for (const d of deps) expect({ d, native: await nativeFiles(join(root, "node_modules", d)) }).toEqual({ d, native: [] });
+    const leftOut = (p: string) => OPTIONAL_NATIVES.some((dir) => p.startsWith(join(root, "node_modules", dir)));
+    for (const d of deps) expect({ d, native: (await nativeFiles(join(root, "node_modules", d))).filter((p) => !leftOut(p)) }).toEqual({ d, native: [] });
   });
 });
 
@@ -399,7 +400,7 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
         await cp(join(import.meta.dir, "install.ps1"), join(src, "install.ps1"));
         await cp(process.execPath, join(src, "runtime", "bun.exe"));
         await Bun.write(join(src, "RELEASE.json"), JSON.stringify({ version: "9.9.9", commit, os: "windows" }));
-        await Bun.write(join(src, "src", "index.ts"), `const [a, b] = process.argv.slice(2);\nif (a === "service" && b === "workspace") console.log(process.env.SPACE_HOME);\nprocess.exit(a === "init" ? ${initExit} : 0);\n`);
+        await Bun.write(join(src, "src", "index.ts"), `const [a, b] = process.argv.slice(2);\nif (a === "service" && b === "workspace") console.log(process.env.SPACE_HOME);\nelse if (a === "init") process.exit(${initExit});\nelse { console.log(JSON.stringify(process.argv.slice(2))); process.exit(7); }\n`);
         const p = Bun.spawn([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(src, "install.ps1")], {
           env: { ...process.env, AI_SPACE_PREFIX: prefix, SPACE_HOME: join(dir, "ws"), AI_SPACE_SKIP_SERVICE: "1", AI_SPACE_NO_PATH: "1" },
           stdout: "pipe",
@@ -413,10 +414,42 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
       expect(broken).toMatchObject({ code: 1, builds: ["9.9.9"], runs: "first" });
       expect(broken.err).toContain("the earlier build of 9.9.9 runs again");
       expect(await install("fixed", 0)).toEqual({ err: "", code: 0, builds: ["9.9.9"], runs: "fixed" });
+
+      // The command it wrote: every word and the exit code as they are, and an empty word for none, since
+      // `src/index.ts` without one is `start` (src/cli/main.ts).
+      const space = async (...words: string[]) => {
+        const p = Bun.spawn([join(prefix, "bin", "space.cmd"), ...words], { stdout: "pipe", stderr: "pipe" });
+        const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited, new Response(p.stderr).text()]);
+        return { got: JSON.parse(out) as unknown, code };
+      };
+      expect(await space()).toEqual({ got: [""], code: 7 });
+      expect(await space("-p", "two words", "--json")).toEqual({ got: ["-p", "two words", "--json"], code: 7 });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe("the space command the Windows installer writes", () => {
+  /** What the command file was up to 0.6.x, which had no line after its command. */
+  const OLD = '@echo off\r\nrem Written by the ai-space installer. Runs the release that current points at.\r\n"%~dp0..\\current\\runtime\\bun.exe" "%~dp0..\\current\\src\\index.ts" %*\r\n';
+
+  test("goes on where cmd.exe stopped reading the file it replaces, during an upgrade", async () => {
+    // The text as PowerShell makes it of the installer's own lines: '…' as it is, "…" with $run and `" in it.
+    const ps1 = (await Bun.file(join(import.meta.dir, "install.ps1")).text()).replace(/\r\n/g, "\n");
+    const run = /^ *\$run = '(.*)'$/m.exec(ps1)![1]!;
+    const lines = /^ *\$shim = @\(\n([\s\S]*?)\n *\) -join "`r`n"$/m.exec(ps1)![1]!.split("\n").map((l) => l.trim());
+    const shim = lines.map((l) => (l.startsWith("'") ? l.slice(1, -1) : l.slice(1, -1).replace("$run", () => run).replaceAll('`"', '"'))).join("\r\n");
+    expect(shim).toMatch(/^[\x00-\x7f]*$/); // written as ASCII: a character is a byte
+
+    const command = `${run} %*\r\n`;
+    const stopped = OLD.indexOf(command) + command.length;
+    expect(OLD).toContain(command);
+    expect(stopped).toBe(161);
+    expect(shim.slice(stopped).split("\r\n")).toEqual(["exit /b %errorlevel%", ":alone", `${run} ""`, ""]);
+    // So it does when a later version replaces this one.
+    expect(shim.indexOf(command) + command.length).toBe(stopped);
+  });
 });
 
 describe("the release's names on each system", () => {

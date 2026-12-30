@@ -3,7 +3,7 @@ import type { PendingRequest } from "../space/notify/reply.ts";
 import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { type InboxItem, type InboxReplyView, type InboxSummary, type InboxThreadView, getJson, sendJson } from "./api.ts";
 import { relTime } from "./format.ts";
-import type { ChatStep } from "./chat-steps.ts";
+import type { ChatStep } from "../space/agents/steps.ts";
 import { ApprovalStep, QuestionStep } from "./ChatWork.tsx";
 import { useDirectHref } from "./direct.ts";
 import { type Key, useLang } from "./i18n.ts";

@@ -198,7 +198,7 @@ struct ChatStep: Identifiable, Equatable {
 }
 
 /// How a tool row is drawn, after the web panel's `toolVariant` and `toolSummary`
-/// (src/web/chat-steps.ts): one kind per family of tools across runtimes, and the call's first line.
+/// (src/space/agents/steps.ts): one kind per family of tools across runtimes, and the call's first line.
 enum ChatToolKind: String, Equatable {
     case bash, read, write, edit, search, web, code, task, plan, monitor, other
 
@@ -252,14 +252,14 @@ enum ChatToolKind: String, Equatable {
     }
 
     /// Whether a run of calls is all commands, so a folded transcript's head can say what ran
-    /// (src/web/chat-steps.ts `allCommands`).
+    /// (src/space/agents/steps.ts `allCommands`).
     static func allCommands(_ steps: [ChatStep]) -> Bool {
         !steps.isEmpty && steps.allSatisfy { $0.kind == .tool && ChatToolKind(tool: $0.title) == .bash }
     }
 }
 
 /// Runs of consecutive tool calls become one group, so they stack as a tight list between
-/// paragraphs (src/web/chat-steps.ts `stepGroups`).
+/// paragraphs (src/space/agents/steps.ts `stepGroups`).
 enum ChatStepGroup: Identifiable, Equatable {
     case single(ChatStep)
     case tools([ChatStep])
@@ -311,7 +311,7 @@ struct ChatHistoryMessage: Decodable, Equatable {
 
     var isUser: Bool { role == "user" }
 
-    /// The steps drawn like a finished live turn (src/web/chat-steps.ts `historySteps`).
+    /// The steps drawn like a finished live turn (src/space/agents/steps.ts `historySteps`).
     var chatSteps: [ChatStep] {
         (steps ?? []).enumerated().compactMap { i, step in
             switch step.kind {

@@ -1,5 +1,5 @@
 import { scriptedFetch } from "../space/notify/testing.ts";
-import { run } from "./main.ts";
+import { type RunOptions, run } from "./main.ts";
 import type { Io } from "./types.ts";
 
 /**
@@ -26,6 +26,8 @@ export function testIo(overrides: Partial<Io> = {}): { io: Io; out: string[]; er
         partial = partial.slice(i + 1);
       }
     },
+    drained: async () => {},
+    closed: () => {},
     fetch: scripted.fetch as unknown as typeof fetch,
     env: { SPACE_HOME: "/nonexistent/space-cli-test", SPACE_API_TOKEN: "op-token" },
     stdin: async () => "",
@@ -37,9 +39,9 @@ export function testIo(overrides: Partial<Io> = {}): { io: Io; out: string[]; er
   return { io, out, err, scripted };
 }
 
-export async function runCli(argv: string[], setup: (t: ReturnType<typeof testIo>) => void = () => {}, overrides: Partial<Io> = {}): Promise<TestRun> {
+export async function runCli(argv: string[], setup: (t: ReturnType<typeof testIo>) => void = () => {}, overrides: Partial<Io> = {}, options: Omit<RunOptions, "io"> = {}): Promise<TestRun> {
   const t = testIo(overrides);
   setup(t);
-  const code = await run(argv, { io: t.io });
+  const code = await run(argv, { ...options, io: t.io });
   return { code, out: t.out, err: t.err, calls: t.scripted.calls };
 }

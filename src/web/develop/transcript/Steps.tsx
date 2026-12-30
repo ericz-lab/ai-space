@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { ChatStep } from "../../chat-steps.ts";
+import type { ChatStep } from "../../../space/agents/steps.ts";
 import { NoticeStep } from "../../ChatToolRow.tsx";
 import { DelegationResult, DelegationStep } from "../../ChatWork.tsx";
 import { parseResultHeader } from "../../../space/agents/delegation-view.ts";

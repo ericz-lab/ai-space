@@ -1,6 +1,6 @@
 import Foundation
 
-/// How the phone lays out one agent reply, after the panel's chat (src/web/chat-steps.ts,
+/// How the phone lays out one agent reply, after the panel's chat (src/space/agents/steps.ts,
 /// ChatToolRow.tsx): text and tool calls in the order they happened, consecutive calls stacked as
 /// one tight list, each call a single row of its kind, title and first line.
 enum ChatRows {
@@ -95,7 +95,7 @@ enum ChatRows {
             return steps.enumerated().map { i, step in
                 switch step.kind {
                 case "tool":
-                    // A restored `space delegate start` call is the delegation it started (src/web/chat-steps.ts `historySteps`).
+                    // A restored `space delegate start` call is the delegation it started (src/space/agents/steps.ts `historySteps`).
                     if let id = delegationStarted(input: step.input ?? "", output: step.output ?? "", failed: step.failed == true) {
                         return ChatStep(id: "history:\(i)", kind: .delegation, title: step.name ?? "", text: step.input ?? "", output: "", state: .succeeded, delegationID: id)
                     }

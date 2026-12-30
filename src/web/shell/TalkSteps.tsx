@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type DevTurn, readTodos, todoProgress, type TodoItem } from "../develop/develop-turns.ts";
+import { readTodos, todoProgress, type TodoItem } from "../../space/agents/todos.ts";
+import type { DevTurn } from "../develop/develop-turns.ts";
 import { useKeepPlace } from "../develop/transcript/context.ts";
 import { Checklist } from "../develop/transcript/TodoTool.tsx";
 import { Glyph } from "../Glyph.tsx";

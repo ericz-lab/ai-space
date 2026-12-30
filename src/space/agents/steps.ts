@@ -1,4 +1,5 @@
 /**
+ * A turn's ordered work, shared by the panel (src/web) and the terminal chat (src/cli/code); pure, for a browser too.
  * Ordered work shared by Claude and Codex's normalized stream events. A live turn
  * (docs/runtimes.md#live-chat) adds two kinds: an approval the agent waits for (`name` the tool,
  * `text` what it wants to do, `output` why) and a message the person added while it ran. An
@@ -15,8 +16,8 @@
  * same id replaces what it shows. A restored transcript has no such event: a `space delegate start`
  * call whose output names the delegation becomes its step (`delegationId`, no `delegation` yet).
  */
-import { monitorInput, taskNotice, toolErrorText } from "../space/runtimes/tool-text.ts";
-import { startedId, type DelegationView } from "../space/agents/delegation-view.ts";
+import { monitorInput, taskNotice, toolErrorText } from "../runtimes/tool-text.ts";
+import { startedId, type DelegationView } from "./delegation-view.ts";
 
 export type ChatQuestion = { id: string; header: string; question: string; options: { label: string; description: string }[]; multiSelect: boolean };
 export type ChatStep = {
@@ -287,6 +288,3 @@ export const stepGroups = (steps: ChatStep[]): (ChatStep | ChatStep[])[] => step
   else groups.push([step]);
   return groups;
 }, []);
-
-/** Safari can report the IME confirmation key as keyCode 229 after compositionend. */
-export const submitsChat = (key: string, shift: boolean, composing: boolean, keyCode: number) => key === "Enter" && !shift && !composing && keyCode !== 229;

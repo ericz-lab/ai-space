@@ -1,6 +1,7 @@
 import type { Config } from "../space/config.ts";
 import type { Workspace } from "../space/workspace.ts";
 import type { Client } from "./client.ts";
+import type { CodeDeps } from "./code.ts";
 import type { Printer } from "./output.ts";
 
 /**
@@ -19,12 +20,20 @@ export type Io = {
   err: (line: string) => void;
   /** Raw stdout, for streams (no newline added). */
   write: (chunk: string) => void;
+  /** Resolves once everything `write` was given has left the process: it may have to wait for a slow reader. */
+  drained?: () => Promise<void>;
+  /** Calls back when nobody reads stdout any more (`| head -1`), instead of the error that would end the process. */
+  closed?: (gone: () => void) => void;
   fetch: typeof fetch;
   env: Record<string, string | undefined>;
   /** All of stdin, once. */
   stdin: () => Promise<string>;
   /** True when stdin is a terminal (a question can be asked; a body is not piped). */
   isTTY: boolean;
+  /** True when stdout is a terminal (a screen can be drawn; the output is not piped). */
+  stdoutTTY?: boolean;
+  /** True when stderr is a terminal (progress lines have a reader). */
+  stderrTTY?: boolean;
   /** Ask one question on the terminal; the answer without its newline. */
   prompt: (question: string) => Promise<string>;
   /** Ask for a secret on the terminal without echoing it; absent where no terminal can hide input. */
@@ -50,6 +59,8 @@ export type Ctx = {
   workspace: () => Promise<{ ws: Workspace; config: Config }>;
   /** `space start`: the entry point's boot, injected so the CLI never imports it. */
   boot?: (ws: Workspace, config: Config) => Promise<unknown>;
+  /** `space code`: what a test puts in place of the Space's conversations and the screen. */
+  code?: Partial<CodeDeps>;
 };
 
 export type Verb = {
@@ -71,6 +82,8 @@ export type Noun = {
   notes?: string[];
   /** The noun alone runs its default verb although that verb takes flags (`space upgrade`); otherwise it prints the help. */
   bare?: boolean;
+  /** The noun is the whole command (`space code PATH`): no word after it but `help` is a verb, and its errors name none. */
+  self?: boolean;
 };
 
 /** The command line was wrong: exit 2, with the message and the usage. */

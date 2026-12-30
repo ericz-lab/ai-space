@@ -75,14 +75,18 @@ export function isLoopback(url: string): boolean {
 export type RequestOptions = {
   /** Present the app's own token when there is one (routes that identify the caller by app). */
   asApp?: boolean;
+  /** How long the whole answer may take; `Infinity` for a stream that `signal` ends. */
   timeoutMs?: number;
+  /** Lets go of the request, also while its answer is read. */
+  signal?: AbortSignal;
   /** Accept these statuses as answers instead of throwing. */
   accept?: number[];
   headers?: Record<string, string>;
   binary?: boolean;
 };
 
-export type SseEvent = { event: string; data: string };
+/** `id`: the event's own, where it has one. */
+export type SseEvent = { event: string; data: string; id?: string };
 
 export class Client {
   constructor(
@@ -102,17 +106,19 @@ export class Client {
   /** One request; throws `Unreachable` when nothing answers. */
   async raw(method: string, path: string, body?: unknown, opts: RequestOptions = {}): Promise<Response> {
     const url = `${this.target.url}${path.startsWith("/") ? "" : "/"}${path}`;
+    const deadline = opts.timeoutMs === Number.POSITIVE_INFINITY ? [] : [AbortSignal.timeout(opts.timeoutMs ?? 30_000)];
     try {
       return await this.fetchImpl(url, {
         method,
         headers: { ...this.headers(opts, body !== undefined), ...opts.headers },
         ...(body !== undefined ? { body: opts.binary ? body as BodyInit : typeof body === "string" ? body : JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+        signal: AbortSignal.any([...deadline, ...(opts.signal ? [opts.signal] : [])]),
         // The signal is the deadline: Bun ends a connection that is silent for five minutes, before a longer one.
         timeout: false,
       });
     } catch (e) {
-      throw new Unreachable(this.target.url, (e as Error).message ?? String(e));
+      // The cause tells a connection that was refused, where nothing was sent, from one that broke.
+      throw Object.assign(new Unreachable(this.target.url, (e as Error).message ?? String(e)), { cause: e });
     }
   }
 
@@ -147,32 +153,26 @@ export class Client {
   /** A text answer (logs). */
   async text(path: string, opts: RequestOptions = {}): Promise<string> {
     const res = await this.raw("GET", path, undefined, opts);
+    if (!res.ok) throw await this.refusal(res);
+    return res.text();
+  }
+
+  /** Why an answer of `raw` that is not ok was none, in the Space's words. */
+  async refusal(res: Response): Promise<ApiError> {
     const text = await res.text();
-    if (!res.ok) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = { error: text };
-      }
-      throw new ApiError(res.status, describe(res.status, parsed), parsed);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error: text };
     }
-    return text;
+    return new ApiError(res.status, describe(res.status, parsed), parsed);
   }
 
   /** Server-sent events, one by one, until the stream ends. A non-2xx answer throws before the first event. */
   async *events(method: string, path: string, body?: unknown, opts: RequestOptions = {}): AsyncGenerator<SseEvent> {
     const res = await this.raw(method, path, body, { timeoutMs: 24 * 3600_000, ...opts });
-    if (!res.ok) {
-      const text = await res.text();
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = { error: text };
-      }
-      throw new ApiError(res.status, describe(res.status, parsed), parsed);
-    }
+    if (!res.ok) throw await this.refusal(res);
     if (!res.body) return;
     yield* parseSse(res.body);
   }
@@ -183,10 +183,12 @@ export async function* parseSse(stream: ReadableStream<Uint8Array>): AsyncGenera
   let buffer = "";
   let event = "message";
   let data: string[] = [];
+  let id: string | undefined;
   const flush = function* () {
-    if (data.length) yield { event, data: data.join("\n") };
+    if (data.length) yield { event, data: data.join("\n"), ...(id !== undefined ? { id } : {}) };
     event = "message";
     data = [];
+    id = undefined;
   };
   for await (const chunk of chunks(stream)) {
     buffer += decoder.decode(chunk, { stream: true });
@@ -197,6 +199,7 @@ export async function* parseSse(stream: ReadableStream<Uint8Array>): AsyncGenera
       if (line === "") yield* flush();
       else if (line.startsWith(":")) continue;
       else if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("id:")) id = line.slice(3).trim();
       else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
     }
   }

@@ -12,7 +12,7 @@ import type { LeadView } from "../space/orders/service.ts";
 import { stripStatus } from "../space/orders/status.ts";
 import type { TopicIssue, TopicState } from "../space/orders/types.ts";
 import { CHAT_EFFORTS, type ChatFeatures as RuntimeChatFeatures } from "../space/runtimes/types.ts";
-import type { ChatStep, HistoryStep } from "./chat-steps.ts";
+import type { ChatStep, HistoryStep } from "../space/agents/steps.ts";
 import { type Key, type Lang, translate } from "./messages.ts";
 
 export type { LeadView, TopicState };

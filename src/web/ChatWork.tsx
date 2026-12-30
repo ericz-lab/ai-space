@@ -4,7 +4,7 @@ import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { getJson } from "./api.ts";
 import { dateTime, relTime } from "./format.ts";
 import { mdHtml, type MdOptions } from "./chat-markdown.ts";
-import { stepGroups, type ChatQuestion, type ChatStep } from "./chat-steps.ts";
+import { stepGroups, type ChatQuestion, type ChatStep } from "../space/agents/steps.ts";
 import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";

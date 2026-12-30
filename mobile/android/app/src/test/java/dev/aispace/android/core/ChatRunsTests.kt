@@ -3,7 +3,7 @@ package dev.aispace.android.core
 import org.junit.Assert.*
 import org.junit.Test
 
-/** The chat's turn picks, runs, watch news and background jobs (src/web/chat-request.test.ts, chat-steps.test.ts). */
+/** The chat's turn picks, runs, watch news and background jobs (src/web/chat-request.test.ts, src/space/agents/steps.test.ts). */
 class ChatRunsTests {
     private val options = listOf(
         ModelChoice("claude/basic", "claude", "basic", "haiku"),

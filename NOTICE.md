@@ -35,6 +35,7 @@ Fetched at build time and shipped inside the downloads:
 | Bun | the Server archives (`runtime/`) | MIT, with the components its own license file lists |
 | react, react-dom | the web panel, the Electron client | MIT |
 | @xterm/xterm, @xterm/addon-fit | the web terminal, the Electron client | MIT |
+| @earendil-works/pi-tui, with marked, marked-cjk-friendly and get-east-asian-width | the Server archives (`space` in a terminal) | MIT |
 | croner | the scheduler, the Electron client (in the panel it bundles) | MIT |
 | werift, with code ported from libwebrtc in it | the Server archives (the Remote Desktop's UDP path) | MIT, named in its `package.json` only (its source: https://github.com/shinyoshiaki/werift-webrtc); libwebrtc BSD-3-Clause (`THIRD_PARTY_LICENSES_LIBWEBRTC.txt` in the package) |
 | mediabunny, which werift depends on | the Server archives | MPL-2.0 (its source: https://github.com/Vanilagy/mediabunny) |

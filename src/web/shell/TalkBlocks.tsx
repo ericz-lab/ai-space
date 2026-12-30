@@ -5,7 +5,7 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { APPROVAL_SCOPES } from "../../space/runtimes/types.ts";
 import { type AppInfo, isImgIcon } from "../api.ts";
 import { mdHtml } from "../chat-markdown.ts";
-import type { ChatStep } from "../chat-steps.ts";
+import type { ChatStep } from "../../space/agents/steps.ts";
 import { DelegationStep, QuestionStep, delegateName, isEnded } from "../ChatWork.tsx";
 import { type DevStep, waitingFor } from "../develop/develop-turns.ts";
 import { sessionPath } from "../develop/develop-rules.ts";
