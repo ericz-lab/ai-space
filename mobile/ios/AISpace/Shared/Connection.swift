@@ -7,17 +7,31 @@ struct Connection: Codable, Identifiable, Hashable {
     var name: String
     var url: URL
     var isDefault: Bool
+    /// Reached through the Space's remote entry (docs/remote.md), which this device was let in to by a code:
+    /// it holds a device credential, and `url` is the Space's name at a relay.
+    var isPaired: Bool
 
-    init(id: UUID = UUID(), name: String, url: URL, isDefault: Bool = false) {
+    init(id: UUID = UUID(), name: String, url: URL, isDefault: Bool = false, isPaired: Bool = false) {
         self.id = id
         self.name = name
         self.url = url
         self.isDefault = isDefault
+        self.isPaired = isPaired
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        url = try c.decode(URL.self, forKey: .url)
+        isDefault = try c.decode(Bool.self, forKey: .isDefault)
+        // A file from before phones could be paired does not say.
+        isPaired = try c.decodeIfPresent(Bool.self, forKey: .isPaired) ?? false
     }
 
     // Only these keys are read and written: a file saved by the retired Local edition also has
     // `managed` (true on the Space it installed), which is ignored here and gone on the next save.
-    private enum CodingKeys: String, CodingKey { case id, name, url, isDefault }
+    private enum CodingKeys: String, CodingKey { case id, name, url, isDefault, isPaired }
 
     var isLocal: Bool { ConnectionRules.isLoopback(url.host ?? "") }
 }
@@ -104,6 +118,12 @@ enum ConnectionRules {
               let ha = a.host?.lowercased(), let hb = b.host?.lowercased(), ha == hb
         else { return false }
         return effectivePort(a) == effectivePort(b)
+    }
+
+    /// An address's origin as a browser writes it in `Origin`.
+    static func originHeader(_ url: URL) -> String {
+        let origin = (origin(of: url) ?? url).absoluteString
+        return origin.hasSuffix("/") ? String(origin.dropLast()) : origin
     }
 
     static func origin(of url: URL) -> URL? {

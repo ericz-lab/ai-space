@@ -2,8 +2,8 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executableAgrees, expandHome, renameDirectory, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory, writeFileAtomic, writeFileAtomicSync } from "./host-fs.ts";
-import { WINDOWS } from "./testing.ts";
+import { executableAgrees, expandHome, privateDirectory, renameDirectory, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory, writeFileAtomic, writeFileAtomicSync } from "./host-fs.ts";
+import { WINDOWS, whoMayOpen } from "./testing.ts";
 
 const dirs: string[] = [];
 const tmp = async () => {
@@ -179,4 +179,25 @@ test("writeFileAtomic removes its temporary file when the rename fails", async (
   await expect(writeFileAtomic(join(dir, "taken"), "data")).rejects.toThrow();
   expect(() => writeFileAtomicSync(join(dir, "taken"), "data")).toThrow();
   expect(await readdir(dir)).toEqual(["taken"]);
+});
+
+test("a private directory is this user's alone, also one that was open to others, and what is made in it", async () => {
+  const dir = join(await tmp(), "a", "secrets");
+  await mkdir(dir, { recursive: true, mode: 0o755 });
+  await privateDirectory(dir);
+  await writeFileAtomic(join(dir, "key.pem"), "k", { mode: 0o600 });
+  if (!WINDOWS) return expect((await stat(dir)).mode & 0o777).toBe(0o700);
+  for (const path of [dir, join(dir, "key.pem")]) {
+    const { others, listed } = await whoMayOpen(path);
+    expect(others, listed).toHaveLength(1); // this user; the rest are SYSTEM and the administrators
+  }
+});
+
+test("on Windows a private directory names who may open it by SID, and one that cannot be closed is an error", async () => {
+  const dir = await tmp(), asked: string[][] = [];
+  const o = (icacls: number, who = '"pc\\\\s-1-5","S-1-5-21-1-2-3-1001"') => ({ platform: "win32", system32: "C:\\Windows\\System32", run: async (argv: string[]) => { asked.push(argv); return argv[0]!.endsWith("whoami.exe") ? { code: 0, out: who } : { code: icacls, out: "no access lists here" }; } });
+  await privateDirectory(dir, o(0));
+  expect(asked[1]).toEqual(["C:\\Windows\\System32\\icacls.exe", dir, "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:(OI)(CI)F", "/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/q"]);
+  await expect(privateDirectory(dir, o(5))).rejects.toThrow("icacls answered 5: no access lists here");
+  await expect(privateDirectory(dir, o(0, "nothing"))).rejects.toThrow("whoami does not say who this is");
 });

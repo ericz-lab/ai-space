@@ -7,7 +7,9 @@ import type { Duplex } from "node:stream";
  *
  * - `{hello:"control", key}`: the Space's one lasting connection. The relay answers `{challenge}`, the Space `{sig}`, the
  *   relay `{ok:true, host, port}`. From then on both send lines: the relay `{open:token}` for each visitor and `{ping:1}`,
- *   the Space `{txt:[…]}` (its certificate's DNS proof) and `{pong:1}`.
+ *   the Space `{txt:[…]}` (its certificate's DNS proof, answered `{txt:"ok"}`, or `{txt:"wait"}` when there is no
+ *   certificate to be had now) and `{pong:1}`. A Space that may not come in is told why by a `Refusal`, at the door or
+ *   later; a ping also says what it used (`Use`).
  * - `{hello:"data", token}`: one visitor's connection, dialled by the Space for an `open`. After the line the bytes are
  *   the visitor's own TLS, which the relay passes on and cannot read.
  *
@@ -23,6 +25,16 @@ export function parseRelay(raw: string): RelayAddress | undefined {
   const port = m?.[2] === undefined ? 443 : Number(m[2]);
   return m && port > 0 && port < 65_536 ? { zone: m[1]!, port } : undefined;
 }
+
+/**
+ * Why a relay does not take a Space (docs/remote.md#who-gets-a-place): it is not on the relay's list, or on the list of
+ * the blocked; no place is left; too many new ones came from its address; or new ones are let in one by one, this one
+ * about `at` (ISO). The Space asks again by itself, whatever the reason.
+ */
+export type Refusal = { error: "not-allowed" | "blocked" | "full" | "address" | "wait"; at?: string };
+
+/** What passed for a Space this month, and whether it is slowed down for the rest of it. */
+export type Use = { bytes: number; of: number; slow: boolean; until: string };
 
 export const CONNECT_LABEL = "connect";
 /** The longest line either side takes. */

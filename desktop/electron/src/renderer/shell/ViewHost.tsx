@@ -12,9 +12,10 @@ import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
 import { useFrozenView } from "./frozen-tab.ts";
+import { UnpairedCard } from "./Pairing.tsx";
 import { ownLine, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
-const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
+const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", unpaired: "unpairedState", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
 export function ViewHost({ tab, card }: { tab?: TabView | undefined; /** In place of the tab's own card, while it has a problem. */ card?: ReactNode }) {
   const { w } = useShell();
@@ -58,7 +59,8 @@ export function ViewHost({ tab, card }: { tab?: TabView | undefined; /** In plac
 /**
  * The Space's own page, the new shell, as its panel (docs/electron-desktop.md#a-space-with-the-new-shell). A line over
  * it says what the page cannot: that the Space went out of reach (what is open stays), that its access
- * layer wants a sign-in, or whose page asks for one. One that could not load at all is a card.
+ * layer wants a sign-in, or whose page asks for one. One that could not load at all is a card, and so is a Space
+ * that does not know this computer any more.
  */
 export function ShellHost() {
   const { s, w } = useShell();
@@ -67,6 +69,14 @@ export function ShellHost() {
   const status = conn && s.status[conn.id];
   const failed = tab?.problem === "offline" || (tab?.problem === "error" && status?.kind === "unreachable");
   const own = useOwnDown(conn, failed || status?.kind === "unreachable");
+  if (conn && (status?.kind === "unpaired" || tab?.problem === "unpaired"))
+    return (
+      <div className="dk-signin">
+        <div className="dk-view problem">
+          <UnpairedCard key={conn.id} conn={conn} />
+        </div>
+      </div>
+    );
   if (!conn || !tab) return null;
   const mine = own && ownLine(w, own);
   const name = conn.name;

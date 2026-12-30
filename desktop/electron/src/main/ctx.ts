@@ -5,6 +5,7 @@
  * of the client is here, so a feature touches no other main-process file.
  */
 import type { BrowserWindow } from "electron";
+import type { Credential } from "../core/pairing.ts";
 import type { Back } from "../core/update.ts";
 import type { LiveView } from "../shared/live.ts";
 import type { Flags } from "../shared/flags.ts";
@@ -72,6 +73,10 @@ export type Ctx = {
     /** Looks at the Space again (state, apps, live counts); all of them without an id. */
     refresh(connId?: string): Promise<void>;
     signOut(connId: string): Promise<void>;
+    /** Its session emptied (sign-in, credential, storage, cache) and nothing else done: for a Space no longer saved, or about to be another one. */
+    empty(connId: string): Promise<void>;
+    /** The credential of a pairing, into the session of that Space alone (saved or about to be); false when it was not kept. */
+    keepCredential(connId: string, url: string, c: Credential): Promise<boolean>;
     /** What that Space's page, the new shell, last said of its look and choices. */
     shellSay(connId: string): ShellSay | undefined;
     live(connId: string): LiveView;
@@ -116,6 +121,9 @@ export type Ctx = {
 
   /** `aispace://` links (those that came before the app was ready are handed over first). One taker. */
   links: { onLink(fn: (link: string) => void): void };
+
+  /** The computer woke, or is on another network: connections of before are likely dead. */
+  network: { onBack(fn: () => void): void };
 
   /** What a restart of the client would cut off (a dictation, a Live Desk session): each feature says when it is under way. */
   busy: { add(under: () => boolean): void; now(): boolean };

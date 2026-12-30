@@ -8,7 +8,6 @@
     <string name="shell_not_ai_space_response">not an ai-space response</string>
 
     <string name="shell_connect_title">Connect to a Space</string>
-    <string name="shell_connect_intro">Enter the address you open your ai-space panel at. Sign-in, when your Space asks for one, happens after connecting.</string>
     <string name="shell_connect_address_label">Panel address</string>
     <string name="shell_connect_name_hint">Name (optional)</string>
     <string name="shell_connect_button">Connect</string>

@@ -112,7 +112,7 @@ function publicJwk(key: KeyObject): { crv: string; kty: string; x: string; y: st
 
 /** The authority's own words in a problem document, shortened. */
 function reason(text: string): string {
-  const found = [...text.matchAll(/"detail"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!);
+  const found = [...text.matchAll(/"detail"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]!.replace(/\\(["\\/])/g, "$1"));
   return (found.at(-1) ?? text).slice(0, 300);
 }
 

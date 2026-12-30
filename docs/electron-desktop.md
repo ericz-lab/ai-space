@@ -452,8 +452,8 @@ tokens.
 - **HTML fullscreen** (`requestFullscreen`, a slide show, a video) is allowed in tabs and these
   windows. In a tab the window goes full screen and the tab's view covers it, bar included; Escape
   returns.
-- **Sign Out** (Settings › Connections, or removing a Space with "also remove its saved
-  sign-in") clears the partition and the panel's kept answers.
+- **Sign Out** (Settings › Connections) clears the partition and the panel's kept answers, and so
+  does removing a Space.
 - A page whose process ends is loaded again after a wait, as core's `crashReload` decides.
 
 ### Apps of this computer
@@ -516,7 +516,7 @@ the app's own tab has (`src/main/app-frames.ts`, its rules in `src/shared/app-fr
 The saved Spaces are kept in the file the native clients used, so a person who used one of them
 finds their Spaces here:
 
-- **File**: `connections.json`, `[{id, name, url, isDefault}]`, with upper-case UUID ids.
+- **File**: `connections.json`, `[{id, name, url, isDefault}]`, with upper-case UUID ids, and `paired: true` on a [paired Space](#a-paired-space).
 - **Location**:
   - macOS: `~/Library/Application Support/ai-space/`
   - Windows: `%APPDATA%\ai-space\`
@@ -545,7 +545,8 @@ alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/
 
 - **A Space on another computer.** Every page has the link "Already using AI Space on another computer?
   Connect to it", also while the client looks, starts or installs, and after a failure. The address is checked before it is
-  saved. It must be an ai-space, or a Space behind an access layer's sign-in. Once one is saved, or while
+  saved. It must be an ai-space, or a Space behind an access layer's sign-in. The same field takes the link of
+  the Space's Settings › Connect a device ([A paired Space](#a-paired-space)). Once one is saved, or while
   its form is open, a look, start or install of this computer's Space that ends does not open over it:
   the Space here is then ready behind the page's button.
 - **A failure** (the installer, or the Server's start) keeps the page, with Try Again and, under Show
@@ -560,6 +561,47 @@ alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/
 
 A development run (`bun run electron:dev`) with nothing saved does the same with the Space on this
 computer; `--local-ports=1` keeps it away from it.
+
+### A paired Space
+
+A Space reached through a relay ([remote.md](remote.md)) lets a device in by a link:
+`https://<name>.<relay>[:port]/pair#<code>`, which Copy link in its Settings › Connect a device puts on the
+clipboard. It goes into the field of a Space's address, on the first launch and in Settings › Connections.
+
+- **The link** (`src/core/pairing.ts`) is read by the iPhone's rules: https, a plain host name, exactly
+  `/pair`, no account and no query, and a code of 32 to 64 characters of base64url. One over http, one whose
+  code is cut off, and one that is no such link are told apart. A Space's bare relay address is not saved: the
+  form says that it wants a link.
+- **Pairing** (`src/main/pairing.ts`, `src/main/features/pairing.ts`). The client makes up the claim, hands the
+  code in, shows the four digits and asks whether Allow was clicked. Each try ends after 4 to 6 seconds and
+  the next one has a new connection. It ends as connected, refused, over, out of reach (Try Again goes on with
+  the same code and claim), a certificate that is not the Space's, not a Space that pairs, or allowed with
+  nowhere to keep the credential. The window gets the host, the state and the digits, never the link; the code,
+  the claim and the credential are in no log.
+- **The credential** (the cookie `__Host-space_device`) goes into that Space's session,
+  `persist:space-<id>`, and nowhere else; the requests of the pairing run in a session of their own in memory,
+  emptied after each. So the pages, the client's own calls, its sockets and the app tabs all have it. It lies
+  in the profile's cookie file as every cookie of this client does, not encrypted by the client.
+- **The same Space again** keeps its place, its id, whether it is the default, and its name unless another was
+  typed. An edited Space whose address becomes a link is moved there and its old session emptied.
+- **App pages** are at `<app>-<hash>.<name>.<relay>`. A tab's origins take one in by the usual redirect, and
+  only if it is https, on the Space's port, and exactly one name before the Space's own (`isRelayApp` in
+  `src/shared/app-view.ts`). The router domain and direct sites such a Space names count for nothing.
+- **Removed on the Space's computer**: a 401 with `auth: "unpaired"`, or a page sent to `/pair`. This is the
+  state `unpaired`, not `signin`: what is open of the Space goes, and a card says so and takes a new link. Sign
+  Out here ends the same way. A 401 on a page's request makes the client look at once; else the next look
+  finds it, within 30 seconds.
+- **A connection that died** without a word ([remote.md](remote.md#a-phones-network)). The client's own GETs
+  end after 4 and 5 seconds and are asked again over a new connection (`src/main/steady-fetch.ts`), and so are
+  the pages the client loads (`src/main/page-load.ts`). When that shows that a connection had died, when the
+  computer woke, and when its network changed, the Space's pages get the event `online`, on which the shell
+  looks at its streams (`src/web/live-stream.ts`).
+- **A write is sent once.** Chromium by itself sends a request again, a POST too, when the kept connection it
+  went out on closes without an answer. So each write of the client's own goes out on a connection nothing was sent on
+  before (`writeFetch` in `src/main/session-fetch.ts`: a pool of its own in memory, with the Space's cookie on the
+  request), and is never tried again. A page's writes are
+  the browser's: there the shell's `requestId` keeps one from being done twice, as in any browser.
+- **Removing it** empties its session. The Space keeps the device in its list until it is removed there.
 
 ### When the saved Space does not answer
 
@@ -754,7 +796,9 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - the Dock badge on macOS;
   - an overlay dot on the taskbar button on Windows, with the count in its tooltip;
   - `app.setBadgeCount` on Linux launchers that support it.
-- **Refresh.** Every Space is looked at again every 30 seconds and when the computer wakes. A
+- **Refresh.** Every Space is looked at again every 30 seconds, when the computer wakes and when it
+  is on another network (its own addresses changed, `src/main/network-watch.ts`); one out of reach after
+  2, 4, 8 and 16 seconds, then every 30. A
   write of the panel's that changes the counts (marking inbox threads read or done, starting or
   stopping an agent's run, installing or removing an app, signing in or out; `src/shared/live.ts`
   `writeChangesLive`) is followed at once by a look that starts after it, so the bar's badge, the
@@ -812,8 +856,8 @@ client only. That item is one scrolling page: a note that these settings belong 
 a row of chips that jump to each part, then one headed card group per part, in this order. They are
 kept in `desktop-settings.json`. In a Space with the new shell each part is a page of its own beside
 the Space's sections: [Settings in the shell](#settings-in-the-shell).
-- **Connections**: the list, Make Default, Sign Out, Edit, Add, and Remove with "also remove its
-  saved sign-in".
+- **Connections**: the list, Make Default, Sign Out, Edit, Add (by address or by
+  [link](#a-paired-space)), and Remove, which also forgets the sign-in.
 - **This Computer's Space**: the Server on this computer
   ([This computer's Space](#settings--this-computers-space)).
 - **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
@@ -1732,6 +1776,16 @@ The native Linux and Windows clients also had Mark as Read and Done buttons on n
 Windows jump list, and on Linux Settings › Peer (a hub token and an SSH reverse tunnel).
 
 ## Testing
+
+A paired Space needs https and a relay, which `dev/fake-space.ts` has not. The rules, the states against the
+Space's own door and book (`src/space/remote`), and the retries are unit tests (`src/core/pairing.test.ts`,
+`src/main/pairing.test.ts`, `src/main/steady-fetch.test.ts`, `src/shared/app-view.test.ts`). On 2026-12-29 the
+whole way was driven by hand in a development build on macOS: an isolated Server (`control-space`), a local `Relay` with a certificate of a
+throwaway authority, and a proxy before it that swallows answers. The client trusts that certificate with
+`--ignore-certificate-errors-spki-list=<hash>` and a `--user-data-dir`, its sockets with
+`NODE_EXTRA_CA_CERTS`; without the first flag it is the case of a wrong certificate.
+`--local-ports=1` keeps such a run away from this computer's own Space, and
+`--disable-backgrounding-occluded-windows` keeps a covered window's page live.
 
 `dev/fake-space.ts` stands in for a Space. It has the new shell at `/` and `/next` and the panel before
 it at `/classic`, and answers what they read (`dev/fake-shell.ts`, `dev/fake-reads.ts`). It has an access

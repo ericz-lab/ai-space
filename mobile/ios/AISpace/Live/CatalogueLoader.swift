@@ -35,7 +35,7 @@ final class CatalogueLoader: ObservableObject {
          fetch: (@MainActor (String) async throws -> Data)? = nil) {
         self.connection = connection
         self.cache = cache
-        let api = SpaceAPI(base: connection.url, cookies: cookies)
+        let api = SpaceAPI(base: connection.url, isRemote: connection.isPaired, cookies: cookies)
         self.api = api
         self.fetch = fetch ?? { try await api.data($0) }
         if let saved = cache.load(connection.id), let c = try? Catalogue.decode(saved) {

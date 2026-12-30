@@ -142,6 +142,7 @@ import { createMessengerRoutes } from "./space/messengers/api.ts";
 import { MessengerService } from "./space/messengers/service.ts";
 import { FeishuSettings } from "./space/messengers/settings.ts";
 import { MessengerStore } from "./space/messengers/store.ts";
+import { RemoteOffer } from "./space/remote/offer.ts";
 import { RemoteAccess } from "./space/remote/service.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -900,7 +901,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Dashboards and the components agents make for them (docs/dashboards.md), and how the shell around them looks (docs/interface.md).
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any() });
+  const remoteOffer = new RemoteOffer(store.db);
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any(), onNew: () => remoteOffer.begin() });
   const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
@@ -1653,7 +1655,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createWebRoutes(web)],
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
-      ["owner", createRemoteRoutes({ remote: remoteAccess, manager: spaceManager })],
+      ["owner", createRemoteRoutes({ remote: remoteAccess, offer: remoteOffer, manager: spaceManager })],
       ["public", createHookReceiverRoutes({ hooks })],
       ["owner", createHookRoutes({ hooks, manager: spaceManager })],
       ["owner", createMessengerRoutes({ feishu, settings: feishuSettings, agents: messengerAgents, manager: spaceManager })],

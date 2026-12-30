@@ -10,11 +10,17 @@ import java.net.URI
  * that points at documentation or a repository elsewhere): it opens in the browser, where the
  * operator's own logins for that site are.
  */
-class SpaceHosts private constructor(val origins: Set<String>, val domain: String?) {
+class SpaceHosts private constructor(
+    val origins: Set<String>,
+    val domain: String?,
+    /** The Space's own address at a relay, whose apps are each one name below it on the same port. */
+    private val entry: URI? = null,
+) {
 
     fun contains(url: URI): Boolean {
         val origin = origin(url) ?: return false
         if (origin in origins) return true
+        entry?.let { return isApp(url, it) }
         val domain = domain ?: return false
         if (Urls.scheme(url) != "https") return false
         val host = Urls.host(url) ?: return false
@@ -23,7 +29,7 @@ class SpaceHosts private constructor(val origins: Set<String>, val domain: Strin
         return host == domain || host.endsWith(".$domain")
     }
 
-    override fun equals(other: Any?) = other is SpaceHosts && other.origins == origins && other.domain == domain
+    override fun equals(other: Any?) = other is SpaceHosts && other.origins == origins && other.domain == domain && other.entry == entry
     override fun hashCode() = origins.hashCode() * 31 + (domain?.hashCode() ?: 0)
     override fun toString() = "SpaceHosts(origins=$origins, domain=$domain)"
 
@@ -37,6 +43,25 @@ class SpaceHosts private constructor(val origins: Set<String>, val domain: Strin
                 (host == d || host.endsWith(".$d"))
             ) d else null
             return SpaceHosts(origins, kept)
+        }
+
+        /**
+         * A Space this device is paired with: its panel's origin, and an app's page at
+         * `https://<app>-<hash>.<name>.<relay>` on the same port (docs/remote.md#app-pages). Nothing the Space says
+         * widens that. Every Space on a relay is under the same domain, so the next one's names are not this one's.
+         */
+        fun paired(space: URI): SpaceHosts = SpaceHosts(setOfNotNull(origin(space)), null, space)
+
+        fun of(connection: Connection, catalogue: Catalogue?): SpaceHosts =
+            if (connection.isPaired) paired(connection.url) else of(connection.url, catalogue)
+
+        /** Whether an address is an app's of the Space at [entry]: one label more, the same scheme and port. */
+        private fun isApp(url: URI, entry: URI): Boolean {
+            if (Urls.scheme(url) != "https" || Urls.scheme(entry) != "https" || url.rawUserInfo != null) return false
+            if ((Urls.port(url) ?: 443) != (Urls.port(entry) ?: 443)) return false
+            val name = Urls.host(entry) ?: return false
+            val app = Urls.host(url)?.takeIf { it.endsWith(".$name") }?.removeSuffix(".$name") ?: return false
+            return app.isNotEmpty() && !app.contains('.')
         }
 
         /** The panel and the pages of the apps that run a service (not link apps), and the catalogue's domain. */

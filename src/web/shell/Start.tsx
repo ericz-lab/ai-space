@@ -24,6 +24,7 @@ import OnItsWay from "./OnItsWay.tsx";
 import Parts from "./Parts.tsx";
 import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
+import StartDevices from "./StartDevices.tsx";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
 import { EXAMPLES, type Example, agentOn, cardOpen, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
@@ -414,6 +415,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             )}
           </nav>
         )}
+        {!app && begun && !lacks && !going && <StartDevices />}
         {!app && <Parts place="start" />}
       </div>
     </div>

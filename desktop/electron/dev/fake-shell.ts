@@ -5,6 +5,7 @@
  */
 import type { ConversationView } from "../../../src/space/conversations/types.ts";
 import { DEFAULT_INTERFACE } from "../../../src/space/interface/types.ts";
+import type { ReadinessAnswer } from "../../../src/space/model/readiness.ts";
 import { FRAME_PATH, type FrameState, frameMessage } from "../../../src/space/packages/frame-protocol.ts";
 
 const talk = (id: string, agent: string, title: string, state: ConversationView["state"], minutes: number, more: Partial<ConversationView> = {}): ConversationView => ({
@@ -48,6 +49,7 @@ export function shellRoute(req: Request, path: string, on: boolean): Response | 
   if (path === "/api/dashboards" && req.method === "GET") return Response.json({ ok: true, dashboards: [], rail: ["app:notes", "app:ledger"] });
   if (path === "/api/interface" && req.method === "GET") return Response.json({ ok: true, interface: DEFAULT_INTERFACE, rail: ["app:notes", "app:ledger"], rev: 0, changes: [] });
   if (path === "/api/permissions/resolve") return Response.json({ ok: true, resolved: { level: "ask" } });
+  if (path === "/api/model/readiness") return Response.json({ ok: true, name: "Studio", machines: [{ machine: "", state: "ready", canSend: true, clis: [], refused: [] }] } satisfies ReadinessAnswer);
   if (path === "/api/components") return Response.json({ ok: true, components: [] });
   return null;
 }

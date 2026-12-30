@@ -287,6 +287,12 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-try button:hover { background: var(--fill-hover); }
 .tk-try strong { font-weight: 500; }
 .tk-try small { font-size: 12px; line-height: 1.4; color: var(--muted); }
+/* That the Space opens on other devices too: said once, in a new Space. */
+.tk-devices { display: flex; align-items: center; gap: 12px; margin: 0 28px; padding: 12px 8px 12px 16px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
+.tk-devices > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.tk-devices strong { font-size: 14px; font-weight: 500; }
+.tk-devices small { font-size: 12px; line-height: 1.4; color: var(--muted); text-wrap: pretty; }
+.tk-devices > .tk-pill { margin-right: -4px; }
 .tk.tk-start .orders-composer textarea { min-height: 72px; }
 .tk.tk-start .orders-composer .orders-pill-perm .orders-menu { left: auto; right: 0; }
 .tk .tk-begin button { height: var(--ctl-m); padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -321,6 +327,9 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-setup-run, .tk-setup-signin { padding-left: 0; }
   /* Its menus take the row's width, wherever their buttons stand. */
   .tk-try { grid-template-columns: 1fr; margin: 0 12px; }
+  .tk-devices { position: relative; flex-wrap: wrap; margin: 0 12px; padding: 12px 16px; }
+  .tk-devices > div { flex-basis: 100%; padding-right: 28px; }
+  .tk-devices > .tk-icon { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; }
   .tk-place { position: relative; margin: -4px 12px 20px; }
   .tk-place .tk-menuwrap { position: static; }
   .tk-place .tk-menu { left: 0; right: 0; width: auto; max-width: none; }

@@ -1,17 +1,18 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import type { Key } from "./i18n.ts";
-import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
+import { type HostGroup, hostKey, isSectionName, sectionNow } from "./settings-host.ts";
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "permissions" | "phone" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "chatapps" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "permissions" | "devices" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "chatapps" | "memory" | "usage" | "status" | "packages" | "account";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
   appearance: <><circle cx="8" cy="8" r="6.2" /><path d="M8 1.8V14.2" /><path d="M8 1.8A6.2 6.2 0 0 1 8 14.2Z" fill="currentColor" stroke="none" /></>,
   // A shield: what the agents may do here.
   permissions: <path d="M8 1.8L13.4 3.8V7.6C13.4 10.9 11.2 13.2 8 14.4C4.8 13.2 2.6 10.9 2.6 7.6V3.8Z" />,
-  phone: <><rect x="4.4" y="1.8" width="7.2" height="12.4" rx="1.6" /><path d="M7.2 12H8.8" /></>,
+  // A screen and a phone before it: the other devices that open this Space.
+  devices: <><path d="M7.6 11.2H2.8C2.2 11.2 1.8 10.8 1.8 10.2V3.8C1.8 3.2 2.2 2.8 2.8 2.8H12C12.6 2.8 13 3.2 13 3.8V4.6" /><path d="M4.8 13.8H7.6" /><rect x="9.6" y="6.6" width="4.8" height="7.6" rx="1.1" /></>,
   models: <><ellipse cx="8" cy="3.8" rx="5.4" ry="2" /><path d="M2.6 3.8V8C2.6 9.1 5 10 8 10S13.4 9.1 13.4 8V3.8" /><path d="M2.6 8V12.2C2.6 13.3 5 14.2 8 14.2S13.4 13.3 13.4 12.2V8" /></>,
   // Several lines entering one box and leaving as one: the gateway between runtimes and providers.
   gateway: <><rect x="5.6" y="5.2" width="4.8" height="5.6" rx="1" /><path d="M1.8 4.4H5.6M1.8 8H5.6M1.8 11.6H5.6M10.4 8H14.2" /></>,
@@ -33,7 +34,7 @@ export const SECTION_LABEL: Record<SettingsSection, Key> = {
   general: "settings.section.general",
   appearance: "settings.section.appearance",
   permissions: "perms.title",
-  phone: "settings.section.phone",
+  devices: "settings.section.devices",
   models: "settings.section.models",
   gateway: "settings.section.gateway",
   automation: "settings.section.automation",
@@ -61,7 +62,7 @@ const STORE = "settings-section";
  */
 export function savedSection(): string | null {
   const s = stored.get(STORE);
-  return isSectionName(s) ? s : null;
+  return isSectionName(s) ? sectionNow(s) : null;
 }
 export function saveSection(s: string): void {
   stored.set(STORE, s);

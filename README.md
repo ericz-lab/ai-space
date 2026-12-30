@@ -46,7 +46,7 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 | A dashboard of what Claude Code spent on every machine | The default app [ai-usage](https://github.com/ericz-lab/ai-usage), shown as a widget on the panel |
 | An agent that runs every morning and pings you on Telegram when it finds something | A `cron` task with an `agent` target in the app's `space.yaml`, plus one `POST /api/notify` |
 | One app reacting when another one changes | The app publishes an event; the other consumes it as a task trigger or an http delivery |
-| To ask any app's agent a question from your phone | The panel's chat, behind your own domain and a Cloudflare Access login |
+| To ask any app's agent a question from your phone | The panel's chat on your phone: scan a code once, with no account and no domain ([remote access](docs/remote.md)) |
 | To build a new app without writing glue | Ask your coding agent; the shared [`space-app`](skills/space-app/SKILL.md) skill scaffolds it to the [app spec](docs/app-spec.md) |
 
 ## 🌟 Key features
@@ -64,6 +64,7 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 - 🖥️ **Panel.** Conversations with agents, apps and dashboards in one page, with search, task history and an inbox, in English or Chinese; the earlier app launcher is at `/classic`; it counts how often each app and agent is opened and for how long. → [shell](docs/unified-shell.md) · [classic panel](docs/panel.md) · [usage](docs/usage.md)
 - 💻 **Desktop app.** One client for Mac, Windows and Linux: the web panel in a window of its own, with a bar for Spaces and app tabs, a tray or menu bar icon, inbox notifications, Quick Chat over any app, voice input into any app and a floating ball; at first launch it opens the AI Space on that computer without a question, or, when there is none, installs the Server it carries with one button and one progress bar (started, stopped, updated and uninstalled from Settings afterwards); a link connects to one on another machine instead. → [desktop client](docs/electron-desktop.md)
 - 🗣️ **Live Desk** (off by default). Talk to a realtime voice model that watches this computer's screen and answers aloud; it hands each task on the screen to a second model, the Operator, which works the apps one step at a time while you keep talking; it asks before anything that cannot be undone, and you can interrupt it at any time. macOS and Linux. → [Live Desk](docs/livedesk.md)
+- 📱 **From anywhere.** Your phone, tablet and other computers open the Space after one scan or link and your Allow: no account, no domain, no open port. What passes is encrypted end to end. → [remote access](docs/remote.md)
 - 🌐 **Peers.** One panel over several machines. → [peers](docs/peers.md)
 - ⌨️ **Web terminal** (off by default) and a **`space` CLI** for everything the API does; `space` alone in a terminal is a chat with your coding agent in that directory, the same conversation the panel and the phone show. → [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
@@ -108,7 +109,7 @@ git push <host> main      # checks out into ~/.ai-space/core, runs deploy/instal
 
 `deploy/install.sh` installs `deploy/ai-space.service` into `~/.config/systemd/user/`, enables linger, and restarts the service (on a Mac it writes a LaunchAgent instead; `space service` drives either). Logs: `space logs space -f`.
 
-Then run `bun run setup` in `~/.ai-space/core`. It does the basic configuration first: checks the tools the basic install needs (bun and one logged-in AI runtime; git is optional, needed only for apps from source, `space app new` and the Fix Engineer), asks for the core values, and chooses who runs the apps' services. Then it offers the optional extensions, each of which can also be run later on its own: `space setup github`, `ingress` (a domain through a tunnel, with Cloudflare's `cf` commands printed), `backup`, `notifications`, `peers`.
+Then run `bun run setup` in `~/.ai-space/core`. It does the basic configuration first: checks the tools the basic install needs (bun and one logged-in AI runtime; git is optional, needed only for apps from source, `space app new` and the Fix Engineer), asks for the core values, and chooses who runs the apps' services. Then it offers the optional extensions, each of which can also be run later on its own: `space setup github`, `ingress` (a domain of your own through a tunnel, with Cloudflare's `cf` commands printed), `backup`, `notifications`, `peers`.
 
 </details>
 
@@ -121,11 +122,21 @@ Two things are required:
 | 1 | **A coding agent** ([Claude Code](https://claude.com/claude-code), Codex, …) with its login | It installs ai-space, the panel's agents run as it, and you build apps with it |
 | 2 | **A computer to run it on**: your own (Mac, Windows or Linux) with AI Space Desktop, or a machine that stays on (Linux with systemd, a Mac or Windows) with the Server | On a server, 1 vCPU / 2 GB runs the core with swap; 2 vCPU / 4 GB is comfortable with several apps (each agent session is about 150 MB) |
 
-With only these, the basic install is complete: the panel is on loopback, opened on that computer itself or, for a remote server, from your laptop through an SSH port forward, and new apps are local git repositories. Add the rest when you need it, each with `space setup <name>`:
+With only these, the basic install is complete: the panel is on loopback, opened on that computer itself, and new apps are local git repositories.
+
+To open it on your phone or another computer, from anywhere, use **Settings › Connect a device**, or on a server without a screen:
+
+```bash
+space remote pair
+```
+
+It shows a QR code and a link, and lets the device in once you allow it. It needs no account and no domain, and it is off until you turn it on. Apps installed from source, webhooks and the remote desktop do not go this way yet. → [remote access](docs/remote.md)
+
+Add the rest when you need it, each with `space setup <name>`:
 
 | Extension | What it takes | What it gives |
 | --- | --- | --- |
-| `ingress` | A domain and a Cloudflare account (free tier), or another tunnel with an access layer | The panel and every app on a hostname, from anywhere, with a login in front and no open port |
+| `ingress` | A domain and a Cloudflare account (free tier), or another tunnel with an access layer | The panel and every app on a hostname of your own, with a login in front and no open port |
 | `github` | GitHub CLI (`gh`), logged in | Each new app gets a repository under your account; agents push with one login |
 | `backup` | An S3-compatible bucket (Cloudflare R2: 10 GB free) or a mounted directory | Daily snapshots of every app, weekly verification, restore |
 | `notifications` | A chat bot or webhook | Task failures and app messages in your chat |
@@ -187,8 +198,9 @@ Tables by default, `--json` for scripts. `space <command> help` lists the verbs;
 
 An AI system with shell access deserves a clear boundary. In short:
 
-- **No open port.** The panel and apps are published through a Cloudflare Tunnel, never by listening on the public interface. → [ingress](docs/ingress.md)
-- **A login in front.** Cloudflare Access guards the panel and every app hostname. Without it, keep the panel on loopback, or turn on the built-in sign-in (`SPACE_AUTH=builtin`, `space auth init`), which protects the panel and the Space API; app hostnames still need Access for now. → [auth](docs/auth.md)
+- **No open port.** The Space dials out, to a relay that cannot read what passes or, on a domain of your own, through a Cloudflare Tunnel; it never listens on the public interface. → [remote access](docs/remote.md) · [ingress](docs/ingress.md)
+- **Only devices you let in.** Through the relay every request needs a device you allowed on the machine itself, and you can remove it at any time.
+- **A login in front of a domain.** Cloudflare Access guards the panel and every app hostname. Without it, keep the panel on loopback, or turn on the built-in sign-in (`SPACE_AUTH=builtin`, `space auth init`), which protects the panel and the Space API; app hostnames still need Access for now. → [auth](docs/auth.md)
 - **Tokens for apps.** Every app calls the Space API with its own token; tokenless writes from another site's page are refused. → [panel trust boundary](docs/panel.md#trust-boundary)
 - **The web terminal is off by default.** When enabled it uses one-time tickets, same-origin checks, an optional passphrase, idle limits, a session cap and an audit row per session. → [terminal](docs/terminal.md)
 - **Agents act with your account.** They run as your user, with your coding agent's login. Model calls run under a concurrency cap and are recorded in the ledger, so cost stays visible.

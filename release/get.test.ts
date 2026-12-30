@@ -187,6 +187,8 @@ describe("the one-command installer", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain("Open the panel: http://127.0.0.1:18765/");
     expect(r.out).toContain("ssh -L 18765:127.0.0.1:18765 tester@<this machine>");
+    expect(r.out.indexOf("  space remote pair")).toBeGreaterThan(0);
+    expect(r.out.indexOf("  space remote pair")).toBeLessThan(r.out.indexOf("ssh -L"));
   });
 
   posixOnly("names the address the Server is bound to when that is the only one, and no SSH forward to loopback", async () => {

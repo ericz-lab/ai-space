@@ -123,7 +123,7 @@ bearer device token passes the gate as the owner, with or without an owner passw
 cookie. `space auth device-revoke <id>`, or `DELETE /api/auth/devices/:id`, ends it; the sessions it
 opened live on until they are revoked or expire, like any other.
 
-A phone paired by a QR code holds the same credential, as a cookie of the remote entry
+A device paired by a QR code or a link holds the same credential, as a cookie of the remote entry
 ([remote.md](remote.md)). There it opens no session of its own, and removing it ends all it has open.
 
 ## Clients

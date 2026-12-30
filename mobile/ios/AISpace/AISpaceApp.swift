@@ -18,9 +18,9 @@ struct AISpaceApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
                     model.screenshotTaken()
                 }
-                .onChange(of: phase) { _, now in
+                .onChange(of: phase) { before, now in
                     model.setUsageActive(now == .active)
-                    if now == .active { model.becameActive() }
+                    if now == .active { model.becameActive() } else if before == .active { model.resigned() }
                 }
                 .onAppear {
                     model.network.start()

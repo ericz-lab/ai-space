@@ -25,6 +25,9 @@ test("a Settings page's address may name its section", () => {
   expect(pageSection("?page=settings&section=client:voice")).toBe("client:voice");
   expect(pageSection("?page=settings&section=gateway")).toBe("gateway");
   expect(pageSection("?page=settings")).toBeNull();
+  // A section's earlier name.
+  expect(pageSection("?page=settings&section=phone")).toBe("devices");
+  expect(parsePanelLink("#settings=phone")).toEqual({ open: "settings", section: "devices" });
   expect(pageSection("?page=inbox&section=gateway")).toBeNull();
   expect(pageSection("?page=settings&section=javascript:alert(1)")).toBeNull();
 });

@@ -1,10 +1,7 @@
-import { expect, test as always } from "bun:test";
+import { expect, test } from "bun:test";
 import { createPublicKey, X509Certificate } from "node:crypto";
 import { newKey, requestCertificate } from "./acme.ts";
 import { testAuthority } from "./testing.ts";
-
-// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
-const test = always.skipIf(process.platform === "win32");
 
 const NAMES = ["a.relay.test", "*.a.relay.test"];
 const authority = (proofs: () => string[], opts = {}) => testAuthority(() => NAMES, proofs, opts);

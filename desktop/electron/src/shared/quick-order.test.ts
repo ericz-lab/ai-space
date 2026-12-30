@@ -100,6 +100,7 @@ describe("quick order: the Space", () => {
   test("no Space, one to sign in to, one out of reach; a connected one is asked", () => {
     expect(statusOf(undefined)).toBe("no-space");
     expect(statusOf({ status: "signin" })).toBe("signin");
+    expect(statusOf({ status: "unpaired" })).toBe("unpaired");
     expect(statusOf({ status: "unreachable" })).toBe("offline");
     expect(statusOf({ status: "connecting" })).toBe("offline");
     expect(statusOf({ status: "ready" })).toBe("checking");

@@ -2,21 +2,25 @@ package dev.aispace.android.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
@@ -121,37 +125,103 @@ class SpaceApi(
     /** Sent as `User-Agent` when set. */
     private val userAgent: String? = null,
     /** The silence an ordinary call allows (tests shorten it). */
-    quietMs: Long = 30_000,
+    private val quietMs: Long = 30_000,
+    /**
+     * The Space is reached through its remote entry, over any network a phone is on: a read that brings nothing
+     * is asked again over a new connection (see [WeakNetwork]), a write is sent once.
+     */
+    private val isRemote: Boolean = false,
+    /** How long each try of a remote read waits, in milliseconds (tests shorten it). */
+    private val readEnds: LongArray = WeakNetwork.readEnds,
 ) {
     /** The Space's origin, `scheme://host[:port]/`. */
     val base: URI = ConnectionRules.origin(base) ?: base
 
-    private val client: OkHttpClient = client.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .cookieJar(CookieJar.NO_COOKIES)
-        .cache(null)
-        .connectTimeout(30, TimeUnit.SECONDS)
-        // The request timeout counts silence, as iOS's does.
-        .readTimeout(quietMs, TimeUnit.MILLISECONDS)
-        .build()
+    /** The Space's remote entry does not let this device in (any more). Called on any thread. */
+    var onUnpaired: () -> Unit = {}
 
-    /** For event streams: a run may think for minutes between events. */
-    private val streamClient: OkHttpClient = this.client.newBuilder().readTimeout(300, TimeUnit.SECONDS).build()
+    private val first: OkHttpClient = client
+
+    /** One Space's clients over one pool of connections; [renewConnections] puts others in their place. */
+    private inner class Clients {
+        private val pool = if (isRemote) ConnectionPool() else first.connectionPool
+
+        val client: OkHttpClient = first.newBuilder()
+            .connectionPool(pool)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .cache(null)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            // The request timeout counts silence, as iOS's does.
+            .readTimeout(quietMs, TimeUnit.MILLISECONDS)
+            .build()
+
+        /** For event streams: a run may think for minutes between events. */
+        val streamClient: OkHttpClient = this.client.newBuilder().readTimeout(300, TimeUnit.SECONDS).build()
+
+        /**
+         * For a change that answers only when it is done (an app installed from the catalog, a build):
+         * the download and the build run before the first byte, for minutes.
+         */
+        val slowClient: OkHttpClient = this.client.newBuilder().readTimeout(30, TimeUnit.MINUTES).build()
+
+        /** For sockets: a shell at its prompt is silent, so silence must never end it. */
+        val socketClient: OkHttpClient = this.client.newBuilder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(0, TimeUnit.MILLISECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            // A phone's connection can die without a word, and a silent shell would never find out.
+            .pingInterval(if (isRemote) 25 else 0, TimeUnit.SECONDS)
+            .build()
+
+        /**
+         * What waits on these goes on until its own end; nothing new is sent over them. Off the caller's thread,
+         * which may be the main one: closing a secure connection says goodbye over the network.
+         */
+        fun retire() = first.dispatcher.executorService.execute { pool.evictAll() }
+    }
+
+    @Volatile private var clients = Clients()
+    private val client get() = clients.client
+    private val streamClient get() = clients.streamClient
+    private val slowClient get() = clients.slowClient
+    private val socketClient get() = clients.socketClient
 
     /**
-     * For a change that answers only when it is done (an app installed from the catalog, a build):
-     * the download and the build run before the first byte, for minutes.
+     * The next request of a remote Space goes out on a new connection: the app was away, the network changed, or
+     * a try brought nothing. One that died says nothing, so it cannot be found by looking.
      */
-    private val slowClient: OkHttpClient = this.client.newBuilder().readTimeout(30, TimeUnit.MINUTES).build()
+    fun renewConnections() = renew(clients)
 
-    /** For sockets: a shell at its prompt is silent, so silence must never end it. */
-    private val socketClient: OkHttpClient = this.client.newBuilder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(0, TimeUnit.MILLISECONDS)
-        .callTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(0, TimeUnit.MILLISECONDS)
-        .build()
+    private fun renew(old: Clients) {
+        if (!isRemote) return
+        synchronized(this) {
+            if (clients !== old) return
+            clients = Clients()
+        }
+        old.retire()
+    }
+
+    /**
+     * Where the Space stands for this device, asked over a new connection, so what became of the old ones does
+     * not matter (`GET` [SpaceCheck.path]).
+     */
+    suspend fun probe(): SpaceState {
+        var state: SpaceState = SpaceState.Unreachable("")
+        for (end in PROBE_ENDS) {
+            renewConnections()
+            state = try {
+                val quick = client.newBuilder().connectTimeout(end, TimeUnit.MILLISECONDS).readTimeout(end, TimeUnit.MILLISECONDS).build()
+                val r = fetch(quick, request("GET", SpaceCheck.path))
+                SpaceCheck.classify(r.status, r.type, String(r.body, StandardCharsets.UTF_8))
+            } catch (e: IOException) {
+                if (WeakNetwork.isUntrusted(e)) SpaceState.Untrusted else SpaceState.Unreachable(e.localizedMessage ?: e.toString())
+            }
+            if (state !is SpaceState.Unreachable) return state
+        }
+        return state
+    }
 
     /** A path (or address) resolved against the Space. */
     fun url(path: String): URI = Urls.resolve(base, path) ?: base
@@ -175,8 +245,8 @@ class SpaceApi(
 
     /** Reads a route's answer as one [T]; [SpaceApiError.InvalidResponse] when it is not one. */
     suspend fun <T> get(path: String, reader: JsonReader<T>): T {
-        val r = fetch(client, request("GET", path))
-        check(r.status, r.finalUrl, r.body, base)
+        val r = read(path)
+        check(r)
         return try {
             Json.decode(String(r.body, StandardCharsets.UTF_8), reader)
         } catch (e: DecodingException) {
@@ -191,7 +261,7 @@ class SpaceApi(
      */
     suspend fun send(method: String, path: String, json: JSONObject, slow: Boolean = false): String {
         val r = fetch(if (slow) slowClient else client, request(method, path, json))
-        check(r.status, r.finalUrl, r.body, base)
+        check(r)
         return String(r.body, StandardCharsets.UTF_8)
     }
 
@@ -255,28 +325,28 @@ class SpaceApi(
         val b = request("POST", path).newBuilder().post(body)
         ConnectionRules.originHeader(url(path))?.let { b.header("Origin", it) }
         val r = fetch(streamClient, b.build())
-        check(r.status, r.finalUrl, r.body, base)
+        check(r)
         return String(r.body, StandardCharsets.UTF_8)
     }
 
     /** Bytes of an icon or avatar, or any route's answer. */
     suspend fun data(path: String): ByteArray {
-        val r = fetch(client, request("GET", path, accept = "*/*"))
-        check(r.status, r.finalUrl, r.body, base)
+        val r = read(path, accept = "*/*")
+        check(r)
         return r.body
     }
 
     /** A read's bare answer, for a question its status answers too (whether the Space has the route). */
     suspend fun ask(path: String): Answer {
-        val r = fetch(client, request("GET", path))
+        val r = read(path)
         if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
         return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
     }
 
     /** A JSON route's answer as text, for [Hub.rows] and the other readers. */
     suspend fun text(path: String): String {
-        val r = fetch(client, request("GET", path))
-        check(r.status, r.finalUrl, r.body, base)
+        val r = read(path)
+        check(r)
         return String(r.body, StandardCharsets.UTF_8)
     }
 
@@ -286,11 +356,12 @@ class SpaceApi(
      * stream does not open.
      */
     suspend fun events(method: String, path: String, json: JSONObject? = null): EventStream {
-        val call = streamClient.newCall(request(method, path, json, accept = "text/event-stream"))
+        val call = streamClient.newCall(once(request(method, path, json, accept = "text/event-stream")))
         val response = open(call) { response ->
             if (response.code !in 200..299) {
                 val body = response.peekBody(4096).bytes()
-                check(response.code, response.request.url.toUri(), body, base)
+                hear(response.code, body)
+                check(Fetched(response.code, response.request.url.toUri(), body))
             }
             check(response.code, response.request.url.toUri(), ByteArray(0), base)
         }
@@ -335,16 +406,57 @@ class SpaceApi(
     }
 
     /**
-     * Opens a socket to the Space. No read timeout and no ping deadline: a shell at its prompt
-     * is silent, and silence must not close it. The socket starts connecting at once.
+     * Opens a socket to the Space. No read timeout and, but for a remote Space, no ping deadline: a shell at its
+     * prompt is silent, and silence must not close it. The socket starts connecting at once.
      */
     suspend fun socket(url: URI, listener: WebSocketListener): WebSocket =
         socketClient.newWebSocket(socketRequest(url), listener)
 
-    private class Fetched(val status: Int, val finalUrl: URI?, val body: ByteArray)
+    private class Fetched(val status: Int, val finalUrl: URI?, val body: ByteArray, val type: String = "")
+
+    /** A `GET`: of a remote Space it is asked again, each time over a new connection, when nothing came back. */
+    private suspend fun read(path: String, accept: String = "application/json"): Fetched {
+        if (!isRemote) return fetch(client, request("GET", path, accept = accept))
+        for ((i, end) in readEnds.withIndex()) {
+            val used = clients
+            try {
+                val c = used.client.newBuilder().connectTimeout(end, TimeUnit.MILLISECONDS).readTimeout(end, TimeUnit.MILLISECONDS).build()
+                return fetch(c, request("GET", path, accept = accept))
+            } catch (e: IOException) {
+                if (i == readEnds.lastIndex || !WeakNetwork.isLost(e)) throw e
+                renew(used)
+                delay(300)
+            }
+        }
+        throw IOException("no answer")
+    }
+
+    /** A 403 with a word of the Space's own is a route that is not open to a device; no sign-in changes that. */
+    private fun check(r: Fetched) {
+        if (isRemote && r.status == 403) {
+            Json.obj(String(r.body, StandardCharsets.UTF_8))?.str("error")?.let { throw SpaceApiError.Http(403, it) }
+        }
+        check(r.status, r.finalUrl, r.body, base)
+    }
+
+    private fun hear(status: Int, body: ByteArray) {
+        if (isRemote && status == 401 && SpaceCheck.isUnpaired(status, String(body, StandardCharsets.UTF_8))) onUnpaired()
+    }
+
+    /** OkHttp sends a request again by itself when its connection breaks; one that may have arrived must not be. */
+    private fun once(request: Request): Request {
+        val body = request.body ?: return request
+        if (!isRemote) return request
+        return request.newBuilder().method(request.method, object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        }).build()
+    }
 
     private suspend fun fetch(client: OkHttpClient, request: Request): Fetched = suspendCancellableCoroutine { cont ->
-        val call = client.newCall(request)
+        val call = client.newCall(once(request))
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -356,8 +468,9 @@ class SpaceApi(
                 // attached to the call until the complete answer has been read.
                 try {
                     val fetched = response.use {
-                        Fetched(it.code, it.request.url.toUri(), it.body?.bytes() ?: ByteArray(0))
+                        Fetched(it.code, it.request.url.toUri(), it.body?.bytes() ?: ByteArray(0), it.header("Content-Type") ?: "")
                     }
+                    hear(fetched.status, fetched.body)
                     if (cont.isActive) cont.resume(fetched)
                 } catch (e: Exception) {
                     if (cont.isActive) cont.resumeWithException(e)
@@ -390,6 +503,7 @@ class SpaceApi(
     companion object {
         private val jsonType = "application/json".toMediaType()
         private val bodyMethods = setOf("POST", "PUT", "PATCH")
+        private val PROBE_ENDS = longArrayOf(4_000, 6_000)
 
         /** One client for every Space, so they share a connection pool and threads. */
         val sharedClient: OkHttpClient by lazy { OkHttpClient() }

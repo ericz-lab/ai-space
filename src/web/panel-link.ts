@@ -1,6 +1,6 @@
 import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
-import { isSectionName } from "./settings-host.ts";
+import { isSectionName, sectionNow } from "./settings-host.ts";
 import { linkedSession } from "./develop/develop-rules.ts";
 import { CLASSIC, FRONT, PANEL_PATH } from "./front.ts";
 import { BUILTINS } from "./screens.ts";
@@ -52,7 +52,7 @@ export const pageAgent = (search: string) => (parsePanelPage(search) === "chat" 
 export const pageSection = (search: string) => {
   if (parsePanelPage(search) !== "settings") return null;
   const s = new URLSearchParams(search).get("section");
-  return isSectionName(s) ? s : null;
+  return isSectionName(s) ? sectionNow(s) : null;
 };
 /** The order or group an Orders page opens on (`/?page=orders&order=12`, `&group=3`); null for any other page, and for one that names none or a malformed one. */
 export function pageOrder(search: string): { order: number } | { group: number } | null {
@@ -98,7 +98,7 @@ export function parsePanelLink(hash: string): PanelLink | null {
   if (first === "settings") {
     const section = params.get("settings");
     if (!section) return { open: "settings" };
-    return isSectionName(section) ? { open: "settings", section } : null;
+    return isSectionName(section) ? { open: "settings", section: sectionNow(section) } : null;
   }
   // `#orders=<topic>` (a topic with no order to link to) opens Orders as `#orders` does; the topic is not opened.
   if (first === "orders") return { open: "orders" };

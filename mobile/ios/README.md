@@ -26,7 +26,7 @@ The launcher's side of this table is what an older Space gets.
 
 | Area | In this version |
 | --- | --- |
-| Spaces | Add a Space by the address of its panel, several if you have them, switch between them. HTTPS everywhere; plain HTTP only to loopback (a Space on the Mac that runs the Simulator). |
+| Spaces | Add a Space by the code its computer shows ([A paired Space](#a-paired-space)) or by the address of its panel, several if you have them, switch between them. HTTPS everywhere; plain HTTP only to loopback (a Space on the Mac that runs the Simulator). |
 | Pages | Home and each screen of the panel sit side by side and are swiped through, as on an iPhone's home screen: left of the first screen is Home. Settings is not a page among them: as on the panel it is a built-in tile. The client knows the panel's whole list of built-ins (`store, orders, inbox, shortcuts, terminal, desktop, settings`, `Screens.builtins`) and keeps every one when the panel's screens are copied; it draws those it has a native page for (`Screens.drawnBuiltins`: App Store, Orders, Inbox, Shortcuts, Terminal, Remote Desktop, Settings) in the library's Apps section after the apps, with the Space's own icon from `/api/apps` `builtins` or an SF Symbol, pinned to screens like any tile (`builtin:<id>`). Settings opens over the pages with a close button, the others as the Space's pages (`AppModel.openBuiltin`); a built-in the client has no page for yet is recognised but not drawn (add the id to `drawnBuiltins` and a case to `openBuiltin`). A `builtin:<id>` link (`aispace://open?app=orders` too) opens the built-in before any app of that name is looked up. The app opens on the first screen, and so does switching to another Space. |
 | Home | The library, drawn natively: every app, agent and widget of the Space, with one search. An app's icon is a rounded square, an agent's a circle; only what is wrong is marked on a tile (not answering, paused, its machine offline). Entries are keyed by the panel's own entry keys (`app:<id>`, `agent:<id>`, `widget:<id>`), titles in English or Chinese as the manifests provide, icons from the Space (emoji, bitmap or SVG). Downloaded icons and rendered SVGs are cached locally per saved Space, so reopening the app can display them immediately. Chips under the search filter the library by kind (All, Apps with the built-in pages, Agents, Widgets), each with the count the search leaves; the section titles show under All only (`Core/LibraryKinds.swift`). On a screen, a local agent's tile carries its state as a ring around the avatar (docs/panel.md#agent-state): an orbiting arc of the accent while one of its turns runs, a still dashed amber ring while one waits for the person, also said in the tile's accessible name; read from `agents` of `/api/pets/mood` every 4 seconds while such a screen is on show and the app is in front (`Live/AgentRingStore.swift`). Library tiles and a peer's agents have none. |
 | Panel | The screens, drawn natively with universal search above the first screen: the main screen, then your own. **Kept on the phone, per Space.** The first catalogue of a Space copies the panel's screens once (its built-in tiles kept, as under Pages); after that the phone's layout is its own and nothing is written to the Space, so a phone and a browser can be laid out differently. Touch and hold an entry on Home and choose Add to Panel (with several screens, which one); touch and hold one on a screen to take it off. Touch and hold an app's tile for Uninstall (not on an app a connected Space shares), which says what happens to it and then asks the Space; a package app the apps route refuses goes through the package lifecycle route. Touch and hold the empty part of a screen for the screen's own actions: Add App, a new screen, a list to drag its entries into order or delete them, deleting it, and replacing the phone's layout with a fresh copy of the panel's. |
@@ -57,6 +57,27 @@ One `NWPathMonitor` watches the phone's network for the whole app (`Live/Network
 - has every terminal look at its connection at once, or go back for its shell;
 - reads the catalogue again when the Space could not be reached.
 
+## A paired Space
+
+A Space can be reached from any network through a relay ([docs/remote.md](../../docs/remote.md)); what lets this device in is a credential the owner's click on the computer gave it.
+
+**Pairing** (`Views/PairingViews.swift`, `Live/PairingSession.swift`, `Core/Pairing.swift`). Add a Space › Scan the code opens the camera, which looks for QR codes and keeps no picture; the link can be pasted there, or typed as the address. Only `https://<host>/pair#<code>` is taken: that path exactly, no query, no user, a plain host name, a code of 32 to 64 base64url characters. Anything else is refused with a sentence. The app makes its own claim (33 bytes of the system's random source), hands the code in, shows the four digits and asks every 1.5 seconds whether Allow was clicked. Refused, expired, out of reach, a certificate that is not the Space's, and a host that pairs nobody each have their own words; out of reach goes on with the same code. Neither the code nor the claim is written to a log. The routes a paired device may read do not say the Space's name, so it is called "My computer" unless a name was typed.
+
+**The credential** is the cookie `__Host-space_device`. It is taken from the answer only if it is for that host alone, secure and out of a script's reach, and is kept in the Space's own WebKit store, where the shell, the native requests, the terminal and the app pages find it. Removing the Space takes it away at once with everything else the store holds; the computer lists the device until it is removed there. When the computer does not know the device any more, the main screen asks for a new code in place of the sign-in: on a visit sent to `/pair`, and on a 401 with `auth: "unpaired"` to any request of the app or of a page. A page that is only looked at finds out within 30 seconds. Scanning again keeps the Space's place in the list.
+
+**Over a network that swallows answers** ([docs/remote.md](../../docs/remote.md#a-phones-network)); all of this is for paired Spaces only:
+
+| What | How |
+| --- | --- |
+| Pairing, native reads | Tries of 4 to 6 seconds without a byte, each on a new `URLSession`, since a session hands out its old connections. The last try of a read has 30 seconds. Writes are sent once (`Core/WeakNetwork.swift`, `Shared/SpaceAPI.swift`). |
+| The shell's page | Six tries, about 45 seconds in all, each byte putting the end off (`PageTries`). From the second one on the screen says that it is connecting again and why. After that "Can't reach your computer", tried again as any failure is. |
+| WebKit's old connections | WebKit keeps six to a host, and there is no way to close them but to use them. A hidden empty page of the Space sends six small requests at once and gives up those that bring nothing in 2.5 seconds, each with its connection (`Web/OldConnections.swift`). |
+| Back in front, or another network | The page stays and is asked whether the Space answers it, while the app asks over a connection of its own. If only the app is answered, the page's requests are stopped, which lets go of their connections, and the page is told `online`, on which it opens its streams again. |
+| What a page reads | A GET to its own address without an answer in 5, then 8 seconds is asked again (`WeakNetwork.script`, in the shell and the apps framed in it). |
+| A page iOS ended | The shell as it was last seen stands there as a picture, under a line that says it is connecting again, until the new one has something to read. The picture is in memory only. |
+
+Measured in the Simulator with a relay on this Mac, connections silenced while the app was behind: the page that is still there answered 2.5 seconds after the app came back (14.6 before the app let go of its connections), a page iOS had ended after 5.6. Five silent connections at launch: 8 seconds.
+
 ## Layout
 
 
@@ -78,7 +99,8 @@ mobile/ios/
                          Orders' (OrdersModels, OrdersRules, OrdersSchedule: the desk's shapes and rules),
                          Settings' (GatewayModels: the gateway's shapes and rules; StatusModels: uptime,
                          mesh, runtimes, speech, service controls, peer reach; AccountModels; ThemePrefs:
-                         the panel's theme file; PackageRules: package and connection management)
+                         the panel's theme file; PackageRules: package and connection management),
+                         Pairing (the link, the claim, the answers) and WeakNetwork (ends and tries)
     Live/                CatalogueLoader (the Space's routes), SpaceFronts (shell or launcher), SettingsLoader, HubStores (one store
                          per page of the Space, and the chat), TerminalSession and TerminalStore (a shell's
                          ticket and socket, the open tabs), DesktopSession and DesktopStore (a remote
@@ -88,14 +110,15 @@ mobile/ios/
                          list, topics, delegations, composer, schedules, settings and team), RunFollow
                          (a running agent turn followed, shared with the chat), GatewayStore (the
                          gateway and its speech), StatusStore, AccountStore,
+                         PairingSession (one phone's pairing),
                          DesktopDecoder (VideoToolbox and ImageIO), IconStore (icons, SVG drawing),
                          BackdropStore (a theme's artwork), paths
     Shared/              Foundation and WebKit code the app, the share extension and the tests compile:
                          connections and their store, SpaceCheck, SpaceAPI (with its cookie rules and
                          the device usage reporter), SpaceModels, the chat's stream, pictures and
                          Markdown, OmniboxRules, DesktopRules (inbox and `aispace://` links), PetRules,
-                         NavigationPolicy, WebCookieSession
-    Web/                 WebSession (WKWebView and its delegates), WebContainer
+                         NavigationPolicy, WebCookieSession, DeviceCredential
+    Web/                 WebSession (WKWebView and its delegates), OldConnections (dead ones out of the way), WebContainer
     Views/               ShellView (the main screen) and SpacesSheet over it, Home (library, screens, screen bar and editor), tiles, widget cards and
                          their blocks, app page, panel, settings, the Space's pages (Hub*Views,
                          ChatView), the terminal (TerminalViews, TerminalSurface around SwiftTerm, and
@@ -103,7 +126,7 @@ mobile/ios/
                          (DesktopViews, DesktopStage: the picture, its gestures and key row), the App Store
                          (StoreViews, with Add App and Uninstall), Shortcuts (ShortcutsViews), Orders
                          (OrdersViews, OrdersConversationViews, OrdersComposerView, OrdersPanelsViews),
-                         connect, theme
+                         connect, PairingViews (camera, digits, a new code), theme
     Resources/           the mark, the app icon, English and Chinese strings
   AISpaceTests/          swift-testing tests of Core/, Shared/ and the stores, against scripted answers
   ShareExtension/        the system share-sheet extension for saving images to capture targets
@@ -213,14 +236,14 @@ To confirm on a real iPhone, in this order:
 
 ## The host list
 
-`Core/SpaceHosts.swift` decides what loads in the app: the panel's origin, the page origin of every app that runs a service on the Space or on a peer, and, when the Space routes hostnames itself (`GET /api/router` names its domain), every HTTPS host under that domain. `MobileNavigation` applies `Shared/NavigationPolicy.swift` with that list:
+`Core/SpaceHosts.swift` decides what loads in the app: the panel's origin, the page origin of every app that runs a service on the Space or on a peer, and, when the Space routes hostnames itself (`GET /api/router` names its domain), every HTTPS host under that domain. A paired Space has its own origin and the names exactly one label below it on the same port, whatever its catalogue says: every other Space on the relay is a neighbour under the same domain. `MobileNavigation` applies `Shared/NavigationPolicy.swift` with that list:
 
 - a page on the list loads; a new window for one loads in the same view;
 - a link tapped on a Space page to any other site goes to Safari, and so does a link app's page (documentation, a repository elsewhere), where your own logins for that site are;
 - a redirect off the list that nobody tapped stays in the view: that is the access layer's sign-in, and it has to finish in the Space's session;
 - other schemes (`mailto:`, `tel:`) leave only on a tap; frames are left alone.
 
-Camera and microphone prompts are offered to pages on the list only. Web content has no bridge and no script message handler.
+Camera and microphone prompts are offered to pages on the list only. Web content has no bridge. A page of a paired Space can say one thing to the app, that it was answered 401, on which the app asks the Space itself.
 
 ## What has been checked
 
@@ -237,6 +260,7 @@ On macOS 27, Command Line Tools 27.0, Swift 6.4 (language mode 5), against a scr
 - Settings parity (2026-12-08), against a scratch Server (`control-space up`: temporary HOME and workspace, external sign-in): through the client's own stores, a gateway provider added with a fake key (its key never returned by `GET /api/model/gateway`), the basic tier set and cleared, the provider removed with its key; a connection added (its token shown once), renamed, given a scope, turned off and removed; Status, Account, Tasks and Packages read; a theme file exported and imported back equal. In the iPhone 18 Pro Simulator, with screenshots read back: Gateway (English light, Chinese dark), Status with uptime, mesh and runtimes (English light), Packages (Chinese dark), Appearance (Chinese light), Account and General (English dark). Not checked live: changing the password and sessions (the scratch Server signs in externally, so the section is hidden as it should be), installing, rolling back or removing a package (no package file), a service control (no supervised unit), peers' tasks (no peer), the share sheet and document picker, and any tap in the Simulator (no tap tool): those are covered by the tests against scripted answers.
 
 - The shell as the main screen (2026-12-25), against a scratch Server (`control-space up`) with one app: the UIKit suite in the iPhone 18 Pro Simulator (links, tabs, `window.open`, the older Space), the start page there, and as the Catalyst app with captures read back the start page, an inbox link, an app tab from a new window, the Spaces sheet in English and Chinese, the native Terminal from its link, an unreachable Space, and a Space answering 404, which kept the launcher. The page at phone sizes, upright and on its side, was read in Chrome with this app's user agent and safe areas.
+- A paired Space (2026-12-29), in the iPhone 17 and iPad mini Simulators (iOS 27) against a scratch Server (`control-space up`) with remote access on, through a relay on this Mac behind a proxy that swallows answers, with screenshots read back in English and Chinese, light and dark. **Verified:** pairing by a pasted link, Allow, the shell; a new launch without a new code; pairing while the network swallows answers, before and after Allow; refused, used and unreachable codes, and links that are none; silent connections at launch, all of them silent while the app is behind, everything silent for ten seconds after it is back, connections that each went silent after their first 4 KB, a page process that ended, a relay that refuses; an app page at its own host; a shell in the terminal, which went back to its shell after 20 seconds of silence; the device removed on the computer and paired again; the Space removed, with its cookie gone from the store; no code or cookie in the system log. `ios:test:sim` on the iPhone (610 tests), among them pages of a stand-in Space whose connections go silent. **Not verified:** the camera (the Simulator has none: the permission question, reading a code off a screen, the picture's direction on an iPad), a real phone, a real mobile network, `relay.ai-space.me`, iOS suspending the app for long, the share sheet of a paired Space, an app page's own streams over a dead connection.
 - The app over a connection that comes and goes (2026-12-28): `ios:test:sim` on the iPhone 17 Simulator, and the Catalyst app against a scratch Server (`control-space up --env SPACE_TERMINAL_ENABLED=1`) behind a proxy that cuts, swallows or answers 502, with captures read back in English and Chinese: a 502 to the check over a page that stays; the Space away at launch and back; no network (`AISPACE_NETWORK_FILE`); a page that takes long; a counting command in the terminal over a cut connection, a silent one, a process standing still for 20 seconds and a new launch, with no number missing. The remote desktop against a stand-in host: silence, and a cut of 35 seconds. Not checked: a real phone, a real handover from Wi-Fi to the mobile network, iOS suspending the app, a Space through a hub or an access layer.
 - The shell in the iPhone 18 Pro Simulator (iOS 27, Chinese) on 2026-12-25: the start page, the rail as a drawer, the Spaces sheet, a conversation with the keyboard up (the message box stands above it; in landscape the keyboard covers its send button), and an app in its own tab. Over plain http an app cannot be framed, since WebKit drops its secure cookie, so the shell offers the tab at once. Not seen yet: an app framed over https, a real sign-in, dictation.
 - The shell's height as the keyboard comes and goes, in the iPhone 18 Pro Simulator (iOS 27) on 2026-12-27, with the page's `innerHeight` read out: the shell's web view has no bar over the keyboard (`ShellWebView`), so closing the keyboard takes the page from 546 straight to its whole 874 pt; with the bar it stood at 806 for about half a second, an empty band under the page. A tap beside the message box closes the keyboard. Not seen on a real iPhone yet.

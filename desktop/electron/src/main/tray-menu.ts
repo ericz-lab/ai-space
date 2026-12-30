@@ -72,7 +72,7 @@ export type TrayActions = {
 
 const LOCAL_STATUS = { running: "localTrayRunning", silent: "localTraySilent", stopped: "localTrayStopped", updating: "localTrayUpdating" } as const satisfies Record<string, Key>;
 
-const STATUS: Record<string, Key> = { connecting: "statusConnecting", unreachable: "trayOffline", incompatible: "statusIncompatible" };
+const STATUS: Record<string, Key> = { connecting: "statusConnecting", unreachable: "trayOffline", incompatible: "statusIncompatible", unpaired: "unpairedState" };
 
 /** What the tray shows of one Space. */
 export function traySpace(t: (key: Key, vars?: Vars) => string, sp: Pick<Space, "conn" | "monitor">, selected: boolean): TraySpace {

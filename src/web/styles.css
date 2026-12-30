@@ -3809,9 +3809,18 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .memory-when { flex: none; }
 .memory-editor .memory-area { width: 100%; min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; }
 
-/* Settings, Connect a phone: the code is black on white in both themes, or a camera does not read it. */
+/* Settings, Connect a device: the code is black on white in both themes, or a camera does not read it. */
 .phone-code { display: block; width: min(240px, 70%); margin: 20px auto 8px; border-radius: 8px; background: #fff; }
 .phone-pair .setnote { text-align: center; text-wrap: pretty; }
+/* The code for a phone, and beside it what each kind of device does with it. */
+.device-ways { display: flex; align-items: center; justify-content: center; gap: 8px 32px; flex-wrap: wrap; margin: 20px 16px 16px; }
+.device-ways > .phone-code { flex: none; width: 200px; margin: 0; }
+.device-ways > dl { flex: 1 1 240px; max-width: 340px; margin: 0; font-size: 13px; line-height: 1.5; }
+.device-ways dt { font-size: 14px; font-weight: 500; }
+.device-ways dt:not(:first-child) { margin-top: 16px; }
+.device-ways dd { margin: 2px 0 0; color: var(--muted); text-wrap: pretty; }
+.device-ways dd > .btn2 { margin-top: 8px; }
+.device-label > code { flex: 0 1 auto; }
 .phone-ask { margin: 18px 16px 0; text-align: center; font-weight: 500; overflow-wrap: anywhere; }
 .phone-number { display: block; margin: 10px 0 6px; text-align: center; font-size: 34px; line-height: 1.2; font-weight: 600; letter-spacing: .12em; text-indent: .12em; font-variant-numeric: tabular-nums; }
 .phone-pair .setbtns { justify-content: center; }

@@ -13,6 +13,11 @@ data class Connection(
     val name: String,
     val url: URI,
     val isDefault: Boolean = false,
+    /**
+     * Reached through the Space's remote entry (docs/remote.md), which this device was let in to by a code:
+     * it holds a device credential, and [url] is the Space's name at a relay.
+     */
+    val isPaired: Boolean = false,
 ) {
     val isLocal: Boolean get() = ConnectionRules.isLoopback(Urls.host(url) ?: "")
 }
@@ -27,6 +32,10 @@ class ConnectionUrlException(val error: ConnectionUrlError) : Exception(error.na
  * emulator's alias of its host's loopback (as `res/xml/network_security_config.xml`).
  */
 object ConnectionRules {
+    /** [name], or with the first number none of [taken] has: "My computer", "My computer 2". */
+    fun freeName(name: String, taken: List<String>): String =
+        if (name !in taken) name else generateSequence(2) { it + 1 }.map { "$name $it" }.first { it !in taken }
+
     /** The default `SPACE_PORT` in src/space/config.ts. */
     const val localDefault = "http://127.0.0.1:8700"
     /** The Android emulator's address of the machine it runs on. */

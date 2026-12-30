@@ -44,7 +44,7 @@ struct SpacesSheet: View {
                         .confirmationDialog(Text("Sign out of \(connection.name)?"), isPresented: $model.confirmingSignOut, titleVisibility: .visible) {
                             Button("Sign Out", role: .destructive) { model.signOut(connection) }
                         } message: {
-                            Text("This clears the Space's cookies and saved pages from this iPhone.")
+                            Text(connection.isPaired ? "This takes this device's access and its saved pages away. To use the Space again, scan a new code on the computer." : "This clears the Space's cookies and saved pages from this iPhone.")
                         }
                 } footer: {
                     Text("Version \(Bundle.main.shortVersion)").frame(maxWidth: .infinity).padding(.top, 12)
@@ -59,6 +59,12 @@ struct SpacesSheet: View {
             }
         }
         .tint(Theme.accent)
+        .alert(Text("Remove \(removing?.name ?? "")?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { c in
+            Button("Remove", role: .destructive) { model.remove(c.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { c in
+            Text(c.isPaired ? "Its address and this device's access are forgotten here. The computer keeps this device in its list until you remove it there." : "Its address and sign-in are forgotten on this iPhone. Nothing changes on the server.")
+        }
         .presentationDetents([.medium, .large])
         .sheet(isPresented: Binding(get: { model.showingAdd && model.showingSpaces }, set: { model.showingAdd = $0 })) {
             NavigationStack { ConnectView(model: model, isFirst: false) }
@@ -79,12 +85,8 @@ struct SpacesSheet: View {
                 if c.id == connection.id { Image(systemName: "checkmark").accessibilityLabel(Text("Selected")) }
             }
         }
-        .swipeActions(allowsFullSwipe: false) { Button("Remove", role: .destructive) { removing = c } }
-        .confirmationDialog(Text("Remove \(c.name)?"), isPresented: Binding(get: { removing?.id == c.id }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            Button("Remove", role: .destructive) { model.remove(c.id) }
-        } message: {
-            Text("Its address and sign-in are forgotten on this iPhone. Nothing changes on the server.")
-        }
+        // Not of the destructive role: the list would take the row away at once, before anybody was asked.
+        .swipeActions(allowsFullSwipe: false) { Button("Remove") { removing = c }.tint(Theme.danger) }
     }
 
     private func row(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {

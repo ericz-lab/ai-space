@@ -307,16 +307,11 @@ function Connections() {
 
 function RemoveDialog({ conn, onClose }: { conn: Connection; onClose: () => void }) {
   const { w } = useShell();
-  const [signIn, setSignIn] = useState(true);
   return (
     <div className="overlay dk-overlay" onClick={onClose} onKeyDown={(e) => e.key === "Escape" && onClose()}>
       <div className="modal" role="alertdialog" aria-label={w.t("removeSpaceTitle", { name: conn.name })} onClick={(e) => e.stopPropagation()}>
         <h3>{w.t("removeSpaceTitle", { name: conn.name })}</h3>
-        <p className="dk-card-body">{w.t("connectionsBody")}</p>
-        <label className="setrow dk-check">
-          {w.t("alsoRemoveSignIn")}
-          <input type="checkbox" role="switch" checked={signIn} onChange={() => setSignIn(!signIn)} />
-        </label>
+        <p className="dk-card-body">{w.t(conn.paired ? "removePairedBody" : "removeSpaceBody")}</p>
         <div className="actions">
           <button className="btn2" autoFocus onClick={onClose}>
             {w.p("common.cancel")}
@@ -324,7 +319,7 @@ function RemoveDialog({ conn, onClose }: { conn: Connection; onClose: () => void
           <button
             className="btn2 danger"
             onClick={() => {
-              void space.invoke("connections.remove", conn.id, signIn).then(onClose);
+              void space.invoke("connections.remove", conn.id).then(onClose);
             }}
           >
             {w.t("removeConfirm")}
