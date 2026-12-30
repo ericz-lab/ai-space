@@ -284,11 +284,12 @@ export function settleKindOf(call: Pick<ToolCall, "name" | "args">): SettleKind 
   if (call.name === "computer" && typeof call.args.commands === "string") {
     const kinds: SettleKind[] = [];
     for (const line of call.args.commands.split("\n")) {
-      const [op, arg] = line.trim().toLowerCase().split(/\s+/);
+      const [op, ...args] = line.trim().toLowerCase().split(/\s+/);
       if (!op) continue;
       if (POINTER_OPS.has(op)) kinds.push("click");
-      else if (op === "type") kinds.push("type");
-      else if (op === "key") kinds.push(/(^|\+)(enter|return)$/.test(arg ?? "") ? "enter" : "key");
+      // A typed newline is Enter; `\\\\n` in the line's JSON string is a backslash and an n.
+      else if (op === "type" || op === "replace" || op === "clear") kinds.push(line.replaceAll("\\\\", "").includes("\\n") ? "enter" : "type");
+      else if (op === "key") kinds.push(args.some((a) => /(^|\+)(enter|return)$/.test(a)) ? "enter" : "key");
     }
     return slowest(kinds);
   }
@@ -375,7 +376,7 @@ export const SCREEN_UNCHANGED = "no visible change";
 export const WHERE_WORDS = { around: "around the action point", elsewhere: "elsewhere on the screen, not around the action point" } as const;
 
 export function unchangedNote(limitMs: number): string {
-  return `Nothing on the screen changed within ${(limitMs / 1000).toFixed(1)} s of this action, so it most likely did not take. Do not send it again as it was: when this result names another way (from: a later rung of the click ladder), send the same step once more with that; else try ui_snapshot and ui_act, or tell the person what is in the way. ${NO_GUESS}`;
+  return `Nothing on the screen changed within ${(limitMs / 1000).toFixed(1)} s of this action, so it most likely did not take. Do not send it again as it was: try ui_snapshot and ui_act, or tell the person what is in the way. ${NO_GUESS}`;
 }
 
 export const PROVED_NOTE = "nothing visible changed, but the tool's own read-back shows it took";
