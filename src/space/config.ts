@@ -10,7 +10,7 @@ import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
 import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
 import { expandHome } from "./host-fs.ts";
-import { listenPortOf } from "./port.ts";
+import { listenPortOf, reachHost } from "./port.ts";
 import { ENTRY, SPACE_ROOT } from "./paths.ts";
 
 /**
@@ -235,7 +235,7 @@ export function loadSupervisor(env: Record<string, string | undefined>): "space"
 /** Open the storage service on ai-space's own database. */
 export async function openStorage(ws: Workspace, config: Config, log?: (m: string) => void): Promise<StorageService> {
   const db = await openDatabase(sqliteUrl(config.dbPath));
-  return StorageService.open({ ws, db, pgAdminUrl: config.pgAdminUrl, s3: config.s3, apiUrl: `http://${config.host}:${config.port}`, spaceName: config.name, log });
+  return StorageService.open({ ws, db, pgAdminUrl: config.pgAdminUrl, s3: config.s3, apiUrl: `http://${reachHost(config.host)}:${config.port}`, spaceName: config.name, log });
 }
 
 /** What the backup tasks need to spawn `bun src/index.ts backup <app>` from the scheduler. */

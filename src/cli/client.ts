@@ -1,4 +1,5 @@
-import { DEFAULT_PORT, portOf } from "../space/port.ts";
+import { networkInterfaces } from "node:os";
+import { DEFAULT_PORT, portOf, reachHost } from "../space/port.ts";
 import { ApiError, Unreachable } from "./types.ts";
 
 /**
@@ -15,7 +16,8 @@ export const DEFAULT_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 /**
  * URL: `--url`, `SPACE_API_URL` (a task's command, an app's `space.env`), `SPACE_HOST`/`SPACE_PORT`
  * from the environment or the workspace `.env`, then loopback. Token: `--token`, `SPACE_API_TOKEN`
- * from the environment or the `.env`, then, for a space on loopback, the token ai-space keeps in
+ * from the environment or the `.env`, then, for a space on this machine (loopback, or an address of its
+ * own network interfaces, for one bound to that alone), the token ai-space keeps in
  * `<workspace>/run/operator-token` under `SPACE_AUTH=builtin` (docs/auth.md). `SPACE_APP_TOKEN` and
  * `SPACE_APP` are kept for the routes that take an app's identity. The `.env` is read only for what is not already set.
  * A `--url` that names another machine gets `--token` or a `SPACE_API_TOKEN` set in the environment for
@@ -26,6 +28,7 @@ export async function resolveTarget(
   env: Record<string, string | undefined>,
   readEnvFile: () => Promise<Record<string, string>>,
   readLocalToken: () => Promise<string> = async () => "",
+  addresses: () => string[] = ownAddresses,
 ): Promise<Target> {
   let file: Record<string, string> | undefined;
   const fromFile = async (key: string) => (file ??= await readEnvFile().catch(() => ({}) as Record<string, string>))[key]?.trim();
@@ -35,13 +38,18 @@ export async function resolveTarget(
   if (!own) {
     const host = await pick("SPACE_HOST");
     const port = await pick("SPACE_PORT");
-    own = host || port ? `http://${host || "127.0.0.1"}:${portOf({ SPACE_PORT: port })}` : DEFAULT_URL;
+    own = host || port ? `http://${reachHost(host)}:${portOf({ SPACE_PORT: port })}` : DEFAULT_URL;
   }
   const url = flags.url?.trim() || own;
   const foreign = !isLoopback(url) && originOf(url) !== originOf(own);
-  const token = flags.token?.trim() || env.SPACE_API_TOKEN?.trim() || (foreign ? "" : await fromFile("SPACE_API_TOKEN")) || (isLoopback(url) ? await readLocalToken().catch(() => "") : "");
+  const token = flags.token?.trim() || env.SPACE_API_TOKEN?.trim() || (foreign ? "" : await fromFile("SPACE_API_TOKEN")) || (isLoopback(url) || addresses().includes(hostOf(url)) ? await readLocalToken().catch(() => "") : "");
   return { url: url.replace(/\/+$/, ""), token, appToken: env.SPACE_APP_TOKEN?.trim() ?? "", app: env.SPACE_APP?.trim() || undefined };
 }
+
+const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).hostname.replace(/^\[|\]$/g, "") : "");
+
+/** The addresses of this machine's network interfaces. */
+const ownAddresses = (): string[] => Object.values(networkInterfaces()).flatMap((list) => (list ?? []).map((a) => a.address));
 
 function originOf(url: string): string {
   try {

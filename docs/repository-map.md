@@ -1082,7 +1082,7 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/port.ts
 
-`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+`reachHost`: where a process of this machine reaches a Server bound to `SPACE_HOST` (loopback for a wildcard). `SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
 
 ### src/space/release-names.ts
 

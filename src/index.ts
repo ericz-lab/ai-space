@@ -148,6 +148,7 @@ import { createLinkOf } from "./space/mesh/link.ts";
 import { managerGuard } from "./space/auth/manager.ts";
 import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
+import { reachHost } from "./space/port.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
 
 // Before anything is served: the panel's asset addresses depend on it (host-fs.ts).
@@ -281,7 +282,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Service tokens (docs/cross-machine.md#service-tokens): this Space as the owner of an app, and as the Space an app asks.
   const serviceTokens = new ServiceTokens({ connections: packageConnections, local: localCounterparts, forward: (meta, body, signal, extra) => packageGateway.local(meta, body, signal, false, extra) });
   packageLinks.service = serviceTokens;
-  const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${config.host}:${config.port}` });
+  const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${reachHost(config.host)}:${config.port}` });
   const backups = await openBackups(config);
   // No target means backups are off: no task is registered, so none fails or shows as stale.
   const backupsOn = Boolean(config.backupUrl);
@@ -917,7 +918,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
-    runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
+    runTokens, apiUrl: `http://${reachHost(config.host)}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
     // Search over every agent's sessions (docs/sessions.md#search).
     index: sessionIndex,
     // Chat cards read and act on their app as the operator (docs/chat-cards.md).
