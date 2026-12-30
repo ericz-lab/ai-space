@@ -1,0 +1,97 @@
+# Remote access: a phone, from anywhere
+
+`src/space/remote/`, Settings › Connect a phone. Off until the person turns it on.
+
+A Space listens on its own machine and opens no port. Its own port also takes a request without a token for the owner's, because only this machine can send one ([auth.md](auth.md#modes)). So the road from outside is a second door with its own lock: the Space dials out to a relay, the relay hands it the connections meant for it, and what comes that way needs a paired device, whatever the route.
+
+```
+phone ── TLS, end to end ──────────────────────────────►┐
+   └─► relay :8443 (reads the server name, nothing more)  │
+              ▲ one waiting connection, one per visitor   ▼
+              └──────── dialled by the Space ─── remote entry (a socket file) ─► routes
+```
+
+No account, no Cloudflare and no client on the phone but a browser are needed. What is needed is a relay on a machine with a public address, and a name under a domain that points to it. The default is `relay.ai-space.me:8443`; `SPACE_RELAY=relay.example.com:8443` names another one, which anybody can run ([Running a relay](#running-a-relay)).
+
+## The relay
+
+`relay.ts`, and `link.ts` on the Space's side. The relay reads the server name of a visitor's first TLS message (`sni.ts`) and passes the bytes on as they are (`splice.ts`). It holds no key of a Space and cannot read what passes; it does see which address visits which Space, when, and how much.
+
+A Space keeps one control connection open. It names its key, signs a challenge and is told its host. For each visitor the relay sends a token over it, and the Space dials a second connection that brings the token and then carries the visitor's bytes. Both ends ping every 25 seconds and give the connection up after 70 seconds of silence; the Space dials again by itself, slower each time.
+
+`RELAY_LIMITS` bounds what one Space or one address can take: Spaces, connections at once, bytes a second, idle time.
+
+## Names and certificates
+
+A Space's name is made from its key: 20 characters of the SHA-256 of an Ed25519 public key. Nobody hands names out, and nobody else can hold one. The Space is at `https://<name>.<relay>`, an app page at `https://<app>-<hash>.<name>.<relay>`.
+
+The certificate covers both and is the Space's own (`acme.ts`, `csr.ts`): the key is made on the machine and stays there. Let's Encrypt gives it for a DNS record. The Space sends that record to the relay over its control connection, and the relay's name server (`dns.ts`) answers with it, for that Space's name only. No key to the domain is involved. It is renewed when less than a third of its life is left; a failed request waits 2 minutes, then 30 minutes, then 6 hours.
+
+Turning remote access on means having a certificate from Let's Encrypt, under its Subscriber Agreement; the page says so. Certificates are public: the name of the Space appears in the public logs, so a name is no secret and protects nothing.
+
+What the Space keeps is in `<workspace>/remote/`, readable by its user alone: `settings.json`, `identity.pem`, `account.pem`, `certificate.json`. Deleting the directory gives the Space a new name.
+
+## Pairing
+
+1. On the computer, Settings › Connect a phone shows a QR code: `https://<name>.<relay>/pair#<code>`. The code is in the fragment, which a browser sends to nobody. It works once, for five minutes.
+2. The phone opens it and hands the code in. Both screens show the same four digits.
+3. The person clicks Allow on the computer. Only then is a device credential made ([auth.md](auth.md#device-credentials)); the phone gets it once, as a cookie no script can read (`__Host-space_device`: HttpOnly, Secure, SameSite=Lax).
+
+A code somebody photographed lets nobody in without that click, and the digits tell two waiting devices apart. New devices are allowed and removed on the computer only, never from a paired phone.
+
+Removing a device ends its credential, its app sessions and every connection through the relay, at once. The other devices connect again by themselves. A device removed by `space auth device-revoke` is noticed within three seconds.
+
+## The remote entry
+
+`entry.ts`. A listener of its own, on a socket file in a directory only this user can open. It wraps every route of the Space the same way, so a new route is closed to strangers without anybody thinking of it:
+
+- **No paired device, no answer.** An unpaired visitor gets `/pair` and what it needs. Everything else is a 401, or a redirect to `/pair` for a page visit. An operator token, an app's token and the owner's session do not open this door.
+- **Claims are dropped.** Headers by which a proxy, an app or another Space says who is asking are removed before a route sees them.
+- **Only its own pages.** Every Space on a relay is the same site to a browser, so `SameSite` does not keep them apart. The entry checks `Origin` and `Sec-Fetch-*` itself and refuses what another page sent, reads included.
+- **Closed whatever the device:** the remote desktop, the machine links (`/api/peer`, `/api/connections`), the model gateway, sign-in routes, and changing remote access itself.
+- **The terminal** is closed until the person turns it on in Settings.
+
+A paired device otherwise acts as the owner. It can talk to the agents, and an agent can run commands within its permission mode, so a phone is let in with the same care as a second keyboard.
+
+One address needs no device: a W-Page preview (`/pages/open/…`), whose signature is the permission, as on the Space's own port. A preview address somebody has stays readable until the Space restarts.
+
+## App pages
+
+A packaged app opens on a host of its own under the Space's name, through the package gateway ([app-packages.md](app-packages.md)), so an app's script never shares an origin with the panel. The panel opens it with a one-use address, as it does elsewhere. An app installed from source runs on its own port outside the gateway and does not open this way.
+
+## Routes
+
+`api.ts`, for the owner. From a paired device only the first one answers, without the right to change.
+
+| Route | What |
+|---|---|
+| `GET /api/remote` | on or off, the state, the address, the devices |
+| `PUT /api/remote` | `{enabled?, terminal?}` |
+| `POST /api/remote/pairings` | a new code: `{id, url, svg, expiresAt}` |
+| `GET /api/remote/pairings/:id` | how it stands: `waiting`, `claimed` (with the device and the digits), `approved`, `refused`, `expired` |
+| `POST /api/remote/pairings/:id` | `{allow}` |
+| `DELETE /api/remote/devices/:id` | removes a device |
+
+## Running a relay
+
+A relay needs a machine with a public IPv4 address, TCP 8443 and UDP and TCP 53 open to everybody, and two records at the domain:
+
+| Name | Type | Value |
+|---|---|---|
+| `ns-relay.example.com` | A | the machine's address |
+| `relay.example.com` | NS | `ns-relay.example.com` |
+
+With these the relay answers for `relay.example.com` and everything below it, and the rest of the domain stays where it is.
+
+```bash
+space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --allow spaces.txt
+```
+
+`--allow` names a file of the Spaces that may connect, one name a line, read each time one connects; `--open` lets everybody in. A Space that is not on the list shows its name in Settings. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate. It needs no workspace and no running ai-space. `deploy/relay/ai-space-relay.service` is a systemd unit.
+
+## Limits
+
+- The relay is trusted for the names. Whoever runs the relay and its name server could have a certificate made for a Space's name and stand in the middle. It would show in the public certificate logs. A person who does not want to trust one runs their own.
+- Not on Windows yet, where the socket file and its permissions are missing.
+- Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
+- One relay, one machine: while it is down, nobody gets in from outside. The Space at home is not affected.
