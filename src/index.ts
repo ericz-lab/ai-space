@@ -131,7 +131,7 @@ import { type Config, backupTaskDefaults, openBackups, openStorage } from "./spa
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
 import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
-import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
+import { guardHosts, hostRules, localViewer, openBind, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { createRemoteRoutes } from "./space/remote/api.ts";
 import { createHookReceiverRoutes, createHookRoutes } from "./space/hooks/api.ts";
@@ -175,6 +175,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const store = new Store(config.dbPath, { eventRetentionMs: config.eventRetentionMs });
   const auth = new AuthService(new AuthStore(store.db));
   if (config.auth === "builtin" && !auth.initialized()) console.error("[auth] SPACE_AUTH=builtin and no owner yet: every management route refuses until `space auth init` sets the password on this machine");
+  const exposed = openBind(config.host, config.auth);
+  if (exposed) console.error(`[auth] WARNING: ${exposed}`);
   const packageStore = new PackageStore(store.db);
   const packageInstaller = new PackageInstaller(ws, packageStore);
   await packageInstaller.recover();
