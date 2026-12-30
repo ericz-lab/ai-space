@@ -93,7 +93,7 @@ export type PanelApiOptions = {
   peers?: PeerHub;
   /**
    * True for a request from a viewer at this machine (hosts.ts `localViewer`): the answers built for it
-   * give a local app's loopback url (docs/router.md#a-viewer-on-this-machine). Absent = never.
+   * give a local app's loopback url (docs/router.md#a-viewer-at-this-machine). Absent = never.
    */
   localViewer?: (req: Request, server: unknown) => boolean;
   /** The panel's icon packs; absent = the manifests' icons only. */

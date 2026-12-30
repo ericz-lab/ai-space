@@ -136,7 +136,7 @@ export class DevelopService {
       runs: RunsPort;
       now?: () => number;
       hooks?: DevelopHooks;
-      // Panels: the snapshot before each turn (panels.ts, docs/develop.md#the-turn-snapshots)
+      // Panels: the snapshot before each turn (panels.ts, docs/develop.md#turn-snapshots)
       turns?: { before(s: DevelopSession): Promise<void>; started(id: number, runId: string): void };
       // Chat or CLI (cli.ts, docs/develop.md#chat-or-cli): the CLI holds the conversation while open
       cli?: { isOpen(id: number): boolean; viewOf(s: DevelopSession): CliView };

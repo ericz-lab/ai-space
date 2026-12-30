@@ -42,7 +42,7 @@ export type Config = {
   packagePort?: number;
   packageBaseUrl?: string;
   /**
-   * A viewer at this machine opens its apps on loopback (SPACE_LOCAL_OPEN, docs/router.md#a-viewer-on-this-machine):
+   * A viewer at this machine opens its apps on loopback (SPACE_LOCAL_OPEN, docs/router.md#a-viewer-at-this-machine):
    * on unless `off`, `0`, `false` or `no`, for an operator whose panel comes through an SSH port forward.
    */
   localOpen: boolean;

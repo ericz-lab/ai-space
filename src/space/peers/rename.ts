@@ -215,7 +215,7 @@ export type PeerRenameOptions = {
   publish?: (data: PeerRenamed) => void;
 };
 
-/** The `space/peer.renamed` event's data (docs/events.md#peer-renamed). */
+/** The `space/peer.renamed` event's data (docs/events.md#peerrenamed). */
 export type PeerRenamed = { from: string; to: string; id: string | null };
 
 /** Rename a configured peer: check, move its data and its `.env` lines together, swap the live client, tell the apps. */

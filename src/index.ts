@@ -740,7 +740,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const syncDir = async (dir: string, changing = false) => {
     const loaded = await loadApp(dir, changing);
     const manifest = resolve(loaded);
-    // A viewer at this machine opens a routed path url on loopback instead (docs/router.md#a-viewer-on-this-machine).
+    // A viewer at this machine opens a routed path url on loopback instead (docs/router.md#a-viewer-at-this-machine).
     const extra = await provision(manifest, loaded.spec === 2 ? undefined : loopbackUrl(loaded, env, { domain: config.router.domain }));
     scheduler.syncManifest(Scheduler.schedulable(manifest), extra);
   };
@@ -819,7 +819,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   void router.sync();
 
   const moodInbox = new Inbox(notifyStore.db);
-  // A viewer at this machine opens its apps on loopback (docs/router.md#a-viewer-on-this-machine).
+  // A viewer at this machine opens its apps on loopback (docs/router.md#a-viewer-at-this-machine).
   // Only a person's client: an app's, an agent run's or a script's call hands the url on to people elsewhere.
   const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({

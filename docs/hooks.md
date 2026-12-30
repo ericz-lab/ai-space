@@ -1,6 +1,6 @@
 # Webhooks: outside programs start tasks
 
-A webhook lets a program that is not part of the Space (GitHub, a form, a home sensor, a script on another machine) start work here. The owner creates a **hook**, gets an address and a secret, and binds it to an event. A correctly signed request becomes that event, and every task whose `triggers` name it runs, as for an event an app publishes ([scheduler.md](scheduler.md#events)).
+A webhook lets a program that is not part of the Space (GitHub, a form, a home sensor, a script on another machine) start work here. The owner creates a **hook**, gets an address and a secret, and binds it to an event. A correctly signed request becomes that event, and every task whose `triggers` name it runs, as for an event an app publishes ([scheduler.md](scheduler.md#event-triggers)).
 
 A hook does nothing else. It cannot name a task, a command, an agent, a model or a permission level.
 

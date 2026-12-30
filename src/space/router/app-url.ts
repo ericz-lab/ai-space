@@ -39,7 +39,7 @@ export function applyEnvOverrides(manifest: Manifest, env: Record<string, string
 }
 
 /**
- * The address a viewer at this machine opens the app at (docs/router.md#a-viewer-on-this-machine):
+ * The address a viewer at this machine opens the app at (docs/router.md#a-viewer-at-this-machine):
  * `http://127.0.0.1:<port><path>`, kept beside the url `applyEnvOverrides` resolved, for a path `url`
  * with a service port that a domain made public. None for an absolute `url` or an override (the
  * operator pointed it somewhere on purpose), and none without a domain, where the url is this already.

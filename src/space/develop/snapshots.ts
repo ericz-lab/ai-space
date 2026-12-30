@@ -5,7 +5,7 @@ import { array, decode, string } from "../decode.ts";
 import { git, gitError } from "../worktrees/git.ts";
 
 /**
- * The files of a Develop session before each of its turns (docs/develop.md#the-turn-snapshots): the
+ * The files of a Develop session before each of its turns (docs/develop.md#turn-snapshots): the
  * record the Changes tab's "this turn" scope reads, and what a later rewind restores from.
  *
  * A snapshot is the whole working tree as git would commit it (tracked files with their changes,

@@ -22,7 +22,7 @@ import { AppRegistry } from "./registry.ts";
 import type { AppView } from "./view.ts";
 import { WidgetFeed } from "./widgets.ts";
 
-// A viewer at the app's own machine opens it on loopback (docs/router.md#a-viewer-on-this-machine).
+// A viewer at the app's own machine opens it on loopback (docs/router.md#a-viewer-at-this-machine).
 
 const DOMAIN = "example.com";
 const fakeFetch = (async (input: string | URL | Request) => {
@@ -216,7 +216,7 @@ describe("an app's mesh site", () => {
   });
 });
 
-// Who is a viewer is told by the credential (docs/router.md#a-viewer-on-this-machine): an app calls these
+// Who is a viewer is told by the credential (docs/router.md#a-viewer-at-this-machine): an app calls these
 // routes from its own server over loopback and hands the url on to its users, wherever they are.
 describe("only a person's client is a viewer, through the gate and a real loopback socket", () => {
   /** The panel behind the gate as index.ts composes it (`/api/apps` and `/api/apps/:app` are app-read), served on 127.0.0.1. */

@@ -157,7 +157,7 @@ export type AgentsApiOptions = {
   agentCallers?: readonly string[];
   /**
    * True for a request from a viewer at this machine (hosts.ts `localViewer`): the card links a request answers
-   * follow a local app's loopback url (docs/router.md#a-viewer-on-this-machine). The cards a run streams stay public.
+   * follow a local app's loopback url (docs/router.md#a-viewer-at-this-machine). The cards a run streams stay public.
    */
   localViewer?: (req: Request, server: unknown) => boolean;
   /** Chat turns as background runs; default: a registry over an in-memory database. */
