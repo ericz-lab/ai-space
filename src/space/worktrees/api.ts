@@ -14,7 +14,7 @@ import { error, json, type Handler } from "../http.ts";
  *   POST   /api/worktrees                            owner/token { repo, name?, base?, topic? (owner only) } → 201 { ok, worktree, fetched, warning? }
  *   GET    /api/worktrees/sweep                      owner → { ok, worktrees } (each with `sweep`: why it can go)
  *   GET    /api/worktrees/:id                        owner/token → { ok, worktree }
- *   DELETE /api/worktrees/:id?force=1                owner/token → { ok, worktree }; 409 `dirty` without force
+ *   DELETE /api/worktrees/:id?force=1                owner/token → { ok, worktree }; 409 `dirty`, `unheld-commits`, `in-progress` without force
  *
  * Under the gate's `self` policy, like the delegation routes: a run token is not a credential the
  * gate knows, and an app's token is refused here.

@@ -53,6 +53,10 @@ describe("space worktree", () => {
     const dirty = await runCli(["worktree", "rm", "4"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: "worktree #4 has 2 changed or untracked files (a, b): commit them, or remove it with --force to lose them", reason: "dirty" } }), { env });
     expect(dirty.code).toBe(EXIT.failed);
     expect(dirty.err.join("\n")).toContain("has 2 changed or untracked files");
+    const unheld = "worktree #4 has 1 commit on no branch, tag or remote (abc1234 fix): keep it with `git branch NEW-NAME` in /ws/app-src/notes-fix-button, or remove the worktree with --force to lose it";
+    const lost = await runCli(["worktree", "rm", "4"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: unheld, reason: "unheld-commits" } }), { env });
+    expect(lost.code).toBe(EXIT.failed);
+    expect(lost.err.join("\n")).toContain(unheld);
     const sweep = await runCli(["worktree", "sweep"], (t) => t.scripted.reply({ status: 200, body: { ok: true, worktrees: [{ ...worktree, sweep: ["topic-archived", "merged"] }] } }), { env: operator });
     expect(sweep.calls[0]).toMatchObject({ url: "http://127.0.0.1:8711/api/worktrees/sweep", headers: { authorization: "Bearer op" } });
     expect(sweep.out[1]).toContain("topic archived, merged");

@@ -136,7 +136,7 @@ const sweep = async (ctx: Ctx, argv: string[]) => {
     { title: "dirty", get: (w) => w.status?.dirty ?? 0, align: "right" },
     { title: "path", get: (w) => w.path },
   ], "nothing to sweep");
-  if (r.worktrees.length) ctx.print.line("Nothing was removed: `space worktree rm ID` removes one (`--force` when it is dirty).");
+  if (r.worktrees.length) ctx.print.line("Nothing was removed: `space worktree rm ID` removes one (`--force` loses what it holds).");
   return 0;
 };
 
@@ -147,7 +147,7 @@ export const worktreeNoun: Noun = {
     add: { usage: "REPO [--name NAME] [--base REF] [--topic ID]", summary: "fetch, branch NAME from the default branch (or REF), make the worktree beside the checkout; prints its path", run: add },
     ls: { usage: "[--topic ID] [--all]", summary: "worktrees, newest first, with ahead/behind and dirty (a turn: its topic's)", run: ls },
     show: { usage: "ID", summary: "one worktree: path, branch, base, state", run: show },
-    rm: { usage: "ID [--force]", summary: "remove the worktree (refused when dirty, unless --force); the branch stays", run: rm },
+    rm: { usage: "ID [--force]", summary: "remove the worktree (refused when files or commits would be lost, unless --force); the branch stays", run: rm },
     pr: { usage: "ID [--send checks|comments]", summary: "look the branch's pull request up now: state and checks; --send writes its failing checks or review comments into the topic", run: pr },
     sweep: { usage: "", summary: "worktrees whose topic is archived, whose branch is merged or whose directory is gone; removes nothing", run: sweep },
     diff: diffVerb,
