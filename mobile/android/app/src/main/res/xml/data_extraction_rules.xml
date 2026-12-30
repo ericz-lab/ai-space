@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A saved Space's session stays on this phone: in no cloud backup, and not in the copy a new phone makes of an old one, which allowBackup="false" alone does not stop. -->
+<!-- A saved Space's session and a paired device's access stay on this phone: in no cloud backup, and not in the copy a new phone makes of an old one, which allowBackup="false" alone does not stop. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" />

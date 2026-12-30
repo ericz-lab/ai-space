@@ -9,9 +9,13 @@ import android.content.MutableContextWrapper
 import android.view.ViewGroup
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,12 +25,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,11 +43,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -111,12 +123,42 @@ fun SignInBar(host: String, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Over the page of a paired Space (docs/remote.md#the-android-client): the page as it last was while it comes
+ * again, and a word that the connection is being made again. The page under it stays what it is.
+ */
+@Composable
+fun BoxScope.Reconnecting(session: WebSession) {
+    val t = AiTheme.tokens
+    val retrying by session.isRetrying.collectAsState()
+    val look by session.lastLook.collectAsState()
+    val hasContent by session.hasContent.collectAsState()
+    val state by session.state.collectAsState()
+    if (state.isFailure || state == SpaceState.Unpaired) return
+    val picture = look
+    if (picture != null && !hasContent) {
+        Image(picture.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillWidth, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
+    }
+    AnimatedVisibility((retrying && hasContent) || (picture != null && !hasContent), enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        Row(
+            Modifier.padding(8.dp).shadow(6.dp, RoundedCornerShape(50)).background(t.solid, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.size(12.dp), color = t.secondaryText, strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.pair_connecting_again), fontSize = 13.sp, color = t.secondaryText)
+        }
+    }
+}
+
 /** What a page shows in place of its content when it could not be loaded. */
 @Composable
 fun WebFailure(session: WebSession, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     val state by session.state.collectAsState()
     val (icon, title, reason) = when (val s = state) {
-        is SpaceState.Unreachable -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_cannot_load), s.message)
+        SpaceState.Untrusted -> Triple(Icons.Filled.GppBad, stringResource(R.string.pair_untrusted), stringResource(R.string.pair_untrusted_hint))
+        is SpaceState.Unreachable -> if (session.isPaired) Triple(Icons.Filled.WifiOff, stringResource(R.string.pair_unreachable), stringResource(R.string.pair_unreachable_again)) else Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_cannot_load), s.message)
         is SpaceState.Incompatible -> Triple(Icons.Filled.Warning, stringResource(R.string.shell_not_panel), s.message)
         else -> return
     }

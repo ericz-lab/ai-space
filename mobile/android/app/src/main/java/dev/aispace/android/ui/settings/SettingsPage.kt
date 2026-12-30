@@ -242,7 +242,7 @@ internal fun SignOutDialog(model: AppModel, connection: Connection) {
             containerColor = AiTheme.tokens.solid,
             onDismissRequest = { model.confirmingSignOut = false },
             title = { Text(stringResource(R.string.settings_sign_out_title, connection.name)) },
-            text = { Text(stringResource(R.string.settings_sign_out_detail)) },
+            text = { Text(stringResource(if (connection.isPaired) R.string.pair_sign_out_detail else R.string.settings_sign_out_detail)) },
             confirmButton = {
                 TextButton(onClick = {
                     model.confirmingSignOut = false
@@ -385,7 +385,7 @@ private fun RowScope.SpaceRow(model: AppModel, c: Connection, selected: Boolean,
         containerColor = t.solid,
         onDismissRequest = { asking = false },
         title = { Text(stringResource(R.string.settings_remove_title, c.name)) },
-        text = { Text(stringResource(R.string.settings_remove_detail)) },
+        text = { Text(stringResource(if (c.isPaired) R.string.pair_remove_paired_detail else R.string.settings_remove_detail)) },
         confirmButton = {
             TextButton(onClick = {
                 asking = false

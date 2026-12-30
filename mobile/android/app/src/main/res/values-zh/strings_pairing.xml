@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 用二维码连接电脑（docs/remote.md）。 -->
+<resources>
+    <string name="pair_title">连接电脑</string>
+    <string name="pair_my_computer">我的电脑</string>
+    <string name="pair_scan">扫描二维码</string>
+    <string name="pair_intro">二维码在电脑的“设置 › 连接手机”里。连上之后，在任何网络下都能打开。</string>
+    <string name="pair_or_address">也可以输入你打开面板时用的地址。</string>
+    <string name="pair_open_settings">在电脑上打开“设置 › 连接手机”，显示二维码。</string>
+    <string name="pair_paste">粘贴链接</string>
+    <string name="pair_paste_hint">也可以复制二维码旁边的链接，粘贴到这里。</string>
+    <string name="pair_camera_view">扫描二维码的相机画面</string>
+    <string name="pair_camera_denied">应用没有相机权限。请在系统设置里允许，或粘贴链接。</string>
+    <string name="pair_open_system_settings">打开系统设置</string>
+    <string name="pair_camera_none">这台设备没有相机，请粘贴链接。</string>
+    <string name="pair_camera_busy">相机现在不能用，可能正被别的应用占用。请粘贴链接。</string>
+    <string name="pair_refusal_other">这不是用来连接设备的二维码。它在电脑的“设置 › 连接手机”里。</string>
+    <string name="pair_refusal_insecure">这个链接不安全，没有打开。它必须以 https:// 开头。</string>
+    <string name="pair_refusal_incomplete">这个链接不完整。请重新复制，或扫描二维码。</string>
+    <string name="pair_connecting_again">正在重新连接…</string>
+    <string name="pair_offline">这台设备没有网络，恢复后会自动继续。</string>
+    <string name="pair_dropped">这台设备的网络断了一下，不用重新扫码。</string>
+    <string name="pair_allow">在电脑上允许这台设备</string>
+    <string name="pair_allow_hint">电脑上显示的是同一个数字时，点“允许”。</string>
+    <string name="pair_done">已连接</string>
+    <string name="pair_refused">电脑拒绝了这台设备</string>
+    <string name="pair_refused_hint">如果是误点，请在电脑上重新显示二维码再扫描。</string>
+    <string name="pair_expired">这个二维码已失效</string>
+    <string name="pair_expired_hint">二维码只能用一次，5 分钟内有效。请在电脑上重新显示一个再扫描。</string>
+    <string name="pair_not_kept">这台设备已被允许，但没能保存访问权限</string>
+    <string name="pair_not_kept_hint">请在电脑上重新显示二维码再扫描。</string>
+    <string name="pair_unreachable">连不上你的电脑</string>
+    <string name="pair_unreachable_hint">请确认电脑开着并且联网，这台设备也有网络。这个二维码还可以继续用。</string>
+    <string name="pair_unreachable_again">请确认电脑开着并且联网。应用会自动重试。</string>
+    <string name="pair_try_again">重试</string>
+    <string name="pair_scan_another">扫描别的二维码</string>
+    <string name="pair_untrusted">这个连接不安全</string>
+    <string name="pair_untrusted_hint">对方无法证明自己是你的电脑，所以没有发送任何内容。可能是当前网络在干扰，请换一个网络再试。</string>
+    <string name="pair_not_a_space">这不是可以连接设备的 Space</string>
+    <string name="pair_scan_new">扫描新的二维码</string>
+    <string name="pair_scan_again_to_use">重新扫码才能使用“%1$s”</string>
+    <string name="pair_not_connected_yet">这台设备还没有连接</string>
+    <string name="pair_was_removed">这台设备已在电脑上被移除，或在这里退出了登录。</string>
+    <string name="pair_new_code_hint">在电脑上打开“设置 › 连接手机”，显示新的二维码再扫描。</string>
+    <string name="pair_no_answer">当前网络没有传回任何内容，正在换一个新连接重试。</string>
+    <string name="pair_remove_paired_detail">这里会忘记它的地址和这台设备的访问权限。电脑的设备列表里仍会保留这台设备，直到你在那里移除它。</string>
+    <string name="pair_sign_out_detail">这会清除这台设备的访问权限和保存的页面。要再次使用这个 Space，需要在电脑上重新扫码。</string>
+</resources>

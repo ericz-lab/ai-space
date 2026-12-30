@@ -7,7 +7,6 @@
     <string name="shell_not_ai_space_response">不是 ai-space 的响应</string>
 
     <string name="shell_connect_title">连接到 Space</string>
-    <string name="shell_connect_intro">输入你平时打开 ai-space 面板的地址。如果你的 Space 需要登录，会在连接之后进行。</string>
     <string name="shell_connect_address_label">面板地址</string>
     <string name="shell_connect_name_hint">名称（可选）</string>
     <string name="shell_connect_button">连接</string>

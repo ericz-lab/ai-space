@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +67,8 @@ fun ShellView(model: AppModel, connection: Connection) {
         drawn = true
     }
     LaunchedEffect(asking) { if (asking) model.askForShell(connection) }
-    val session = if (drawn && !asking && !leaving) remember(connection, model.hasShell(connection)) { model.shell(connection) } else null
+    val unpaired = model.isUnpaired(connection)
+    val session = if (drawn && !asking && !leaving && !unpaired) remember(connection, model.hasShell(connection)) { model.shell(connection) } else null
 
     val activity = LocalContext.current.findActivity()
     // Something of the app's own over the shell takes back first.
@@ -75,7 +77,8 @@ fun ShellView(model: AppModel, connection: Connection) {
         session?.back(leave) ?: leave()
     }
     Box(Modifier.fillMaxSize().background(t.ground)) {
-        if (session != null) ShellPage(model, session)
+        if (unpaired) UnpairedView(model, connection, Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
+        else if (session != null) ShellPage(model, session)
         else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { Reaching(model, Modifier.weight(1f)) }
     }
 }
@@ -103,8 +106,9 @@ private fun ShellPage(model: AppModel, session: WebSession) {
             WebContainer(session, Modifier.fillMaxSize().alpha(if (state.isFailure) 0f else 1f))
             WebFailure(session, Modifier.background(t.ground)) { SpacesButton(model) }
             androidx.compose.animation.AnimatedVisibility(!hasContent && !state.isFailure, enter = fadeIn(tween(0)), exit = fadeOut(tween(200))) {
-                Reaching(model, Modifier.fillMaxSize().background(t.ground))
+                Reaching(model, Modifier.fillMaxSize().background(t.ground), session)
             }
+            Reconnecting(session)
         }
     }
     DownloadOutcome(session)
@@ -112,7 +116,8 @@ private fun ShellPage(model: AppModel, session: WebSession) {
 
 /** The mark while the shell is on its way; when that takes long, the way to another Space. */
 @Composable
-private fun Reaching(model: AppModel, modifier: Modifier) {
+private fun Reaching(model: AppModel, modifier: Modifier, session: WebSession? = null) {
+    val retrying = session?.isRetrying?.collectAsState()?.value ?: false
     var long by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(4000)
@@ -121,7 +126,11 @@ private fun Reaching(model: AppModel, modifier: Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         ConnectingMark()
         Spacer(Modifier.height(14.dp))
-        Text(stringResource(R.string.shell_connecting), fontSize = 15.sp, color = AiTheme.tokens.secondaryText)
+        Text(stringResource(if (retrying) R.string.pair_connecting_again else R.string.shell_connecting), fontSize = 15.sp, color = AiTheme.tokens.secondaryText)
+        if (retrying) Text(
+            stringResource(R.string.pair_no_answer), fontSize = 13.sp, color = AiTheme.tokens.secondaryText,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 6.dp),
+        )
         Box(Modifier.height(64.dp), contentAlignment = Alignment.Center) { if (long) SpacesButton(model) }
     }
 }

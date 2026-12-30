@@ -29,6 +29,7 @@ import dev.aispace.android.core.Connection
 import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.ConnectionStore
 import dev.aispace.android.core.DeepLink
+import dev.aispace.android.core.DeviceCredential
 import dev.aispace.android.core.EntryKind
 import dev.aispace.android.core.QuickAction
 import dev.aispace.android.core.ScreenStore
@@ -37,8 +38,8 @@ import dev.aispace.android.core.ShellAddress
 import dev.aispace.android.core.ShellRail
 import dev.aispace.android.core.ShellSupport
 import dev.aispace.android.core.SpaceHosts
-import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.SpaceTraces
+import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
 import dev.aispace.android.live.AccountStore
@@ -46,7 +47,9 @@ import dev.aispace.android.live.AppPaths
 import dev.aispace.android.live.BackdropStore
 import dev.aispace.android.live.CatalogueLoader
 import dev.aispace.android.live.ChatStore
+import dev.aispace.android.live.NetworkWatch
 import dev.aispace.android.live.OmniboxStore
+import dev.aispace.android.live.PairingFlow
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
@@ -58,6 +61,7 @@ import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.core.ThemeFile
 import dev.aispace.android.core.ThemeMode
 import dev.aispace.android.core.ThemePreferences
+import dev.aispace.android.web.OldConnections
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
 import kotlinx.coroutines.Job
@@ -70,6 +74,7 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.util.UUID
 
@@ -394,6 +400,19 @@ class AppModel(private val context: Context) {
     /** The rail's pinned entries of each Space with the shell, for the launcher's shortcuts. */
     private val rails = HashMap<UUID, List<String>>()
     private val profiles = HashMap<UUID, SpaceProfile>()
+    private val oldConnections = HashMap<UUID, OldConnections>()
+
+    /** Spaces whose computer does not let this phone in, or not any more: a new code is the way back. */
+    private val unpairedSpaces = mutableStateMapOf<UUID, Boolean>()
+    fun isUnpaired(connection: Connection): Boolean = unpairedSpaces[connection.id] == true
+
+    /** Connecting to a computer by its code, over everything else, while it is on show. */
+    var pairing by mutableStateOf<PairingFlow?>(null)
+        private set
+
+    val network = NetworkWatch(context).also { it.onChange = { networkChanged() } }
+    /** Whether the app is in sight; true from its start, when there is nothing to look after yet. */
+    private var inFront = true
 
     init {
         // Downloads are handed to the share sheet and not kept: what an earlier launch left goes.
@@ -529,6 +548,7 @@ class AppModel(private val context: Context) {
         loaders[connection.id]?.let { if (it.connection.url == connection.url) return it }
         val profile = profile(connection.id)
         val l = CatalogueLoader(connection, cache, profile.cookies, scope)
+        l.api.onUnpaired = { scope.launch { if (loaders[connection.id] === l) unpaired(connection) } }
         l.onCatalogue = { catalogue ->
             screens.seed(connection.id, catalogue.panelScreens)
             // A layout copied with one key per machine for the same agent shows it once.
@@ -627,6 +647,12 @@ class AppModel(private val context: Context) {
     /** The app went to the background: a remote screen is not watched from there, so its session ends. */
     fun wentToBackground() {
         for (d in desktops.values) d.leave()
+        inFront = false
+    }
+
+    /** The app is about to leave the front: the last moment its page can be drawn. */
+    fun leavesFront() {
+        selected?.takeIf { it.isPaired }?.let { shells[it.id]?.keepLook() }
     }
 
     /** The artwork of the themes that have one, as this Space serves it. */
@@ -636,15 +662,16 @@ class AppModel(private val context: Context) {
         }
 
     fun hosts(connection: Connection): SpaceHosts =
-        SpaceHosts.of(connection.url, loaders[connection.id]?.catalogue?.value)
+        SpaceHosts.of(connection, loaders[connection.id]?.catalogue?.value)
 
     /** The Space's web panel: what the browser has and the app does not draw. */
     fun panel(connection: Connection): WebSession {
         panels[connection.id]?.let { if (it.space == connection.url) return it }
-        val s = WebSession(context, connection.url, null, profile(connection.id)) { hosts(connection) }
+        val s = WebSession(context, connection.url, null, profile(connection.id), remote = remote(connection)) { hosts(connection) }
         s.openExternally = { openInBrowser(it) }
         // Signing in on the panel is what lets the native catalogue in: refresh it right away.
         s.onStateChange = { state ->
+            if (state == SpaceState.Unpaired) unpaired(connection)
             val loader = loaders[connection.id]
             if (state == SpaceState.Ready && loader != null) {
                 if (loader.status.value != LoaderStatus.Ok) scope.launch { loader.refresh() }
@@ -656,6 +683,97 @@ class AppModel(private val context: Context) {
         }
         panels[connection.id] = s
         return s
+    }
+
+    // A Space reached by a code (docs/remote.md)
+
+    private fun remote(connection: Connection): WebSession.Remote? {
+        if (!connection.isPaired) return null
+        val api = loader(connection).api
+        val old = oldConnections.getOrPut(connection.id) { OldConnections(context, connection.url, profile(connection.id), scope) }
+        return WebSession.Remote(api::probe, old::clear)
+    }
+
+    /** The camera for a computer's code, or the pairing of a link pasted where an address goes. */
+    fun startPairing(link: String? = null, name: String = "") {
+        showingAdd = false
+        showingSpaces = false
+        pairing?.scanAgain()
+        pairing = PairingFlow(scope, keep = { space, credential -> paired(space, credential, name) }, onDone = { openPaired(it) }).also { if (link != null) it.take(link) }
+    }
+
+    fun endPairing() {
+        pairing?.scanAgain()
+        pairing = null
+    }
+
+    /**
+     * The computer let this phone in. The credential goes into the Space's web profile, where the page and the
+     * app's own requests have it, and nowhere else. A Space saved already keeps its place and its screens.
+     */
+    private suspend fun paired(space: URI, credential: DeviceCredential, name: String): Boolean = withContext(NonCancellable) {
+        val saved = store.connections.value.firstOrNull { ConnectionRules.sameOrigin(it.url, space) }
+        val id = saved?.id ?: UUID.randomUUID()
+        if (saved != null) {
+            // The main screen does not load it again before the new credential is there.
+            signedOut[id] = true
+            // What was opened with the credential of before goes with it.
+            discard(id)
+            profile(id).clear()
+        }
+        val kept = profile(id).keep(credential, space)
+        if (saved != null) unpairedSpaces.remove(id)
+        if (!kept) {
+            signedOut.remove(id)
+            if (saved == null) {
+                profiles.remove(id)
+                SpaceProfile.delete(context, id)
+            }
+            return@withContext false
+        }
+        if (saved == null) store.add(name.ifBlank { computerName() }, space, id = id, isPaired = true) else store.setPaired(id)
+        signedOut.remove(id)
+        true
+    }
+
+    private suspend fun openPaired(space: URI) {
+        // Long enough to see that it worked.
+        delay(700)
+        val c = store.connections.value.firstOrNull { ConnectionRules.sameOrigin(it.url, space) } ?: return
+        select(c.id)
+        pairing = null
+    }
+
+    /** "My computer", "My computer 2": a relay's name says nothing to a person. */
+    private fun computerName(): String =
+        ConnectionRules.freeName(context.getString(R.string.pair_my_computer), store.connections.value.map { it.name })
+
+    /** The Space's computer does not know this phone: what is open of it closes, and a new code is asked for. */
+    private fun unpaired(connection: Connection) {
+        if (store.connection(connection.id) == null || unpairedSpaces[connection.id] == true) return
+        unpairedSpaces[connection.id] = true
+        discardTabs(connection.id)
+        terminals[connection.id]?.closeAll()
+        desktops[connection.id]?.closeAll()
+        if (selected?.id == connection.id) {
+            hubPage = null
+            showingWebPanel = false
+        }
+    }
+
+    private fun networkChanged() {
+        pairing?.wake()
+        // In the background nothing is asked: coming back looks after it.
+        if (inFront) lookAfterRemote()
+    }
+
+    /** What waits on the connections of before does not come any more. */
+    private fun lookAfterRemote() {
+        for (c in store.connections.value) if (c.isPaired) loaders[c.id]?.api?.renewConnections()
+        val c = selected?.takeIf { it.isPaired && !isUnpaired(it) } ?: return
+        shells[c.id]?.cameBack()
+        panels[c.id]?.takeIf { showingWebPanel }?.cameBack()
+        page?.session?.cameBack()
     }
 
     // The shell
@@ -673,7 +791,8 @@ class AppModel(private val context: Context) {
 
     /** Whether the Space's first screen is still open: it never said, and the first answer is on its way. */
     fun isAskingForShell(connection: Connection): Boolean =
-        shellSupport(connection) == ShellSupport.Unknown && shellAsked[connection.id] != true
+        // A Space that lets devices in by a code has the shell.
+        !connection.isPaired && shellSupport(connection) == ShellSupport.Unknown && shellAsked[connection.id] != true
 
     /** The main screen is the Space's shell; a Space that cannot say yet is signed in to there. */
     val showsShell: Boolean get() = selected?.let { shellSupport(it) != ShellSupport.No } ?: false
@@ -737,13 +856,14 @@ class AppModel(private val context: Context) {
         val ground = groundKey(connection)
         val s = WebSession(
             context, connection.url, ShellAddress.home(connection.url), profile(connection.id),
-            isShell = true, background = if (prefs.contains(ground)) prefs.getInt(ground, 0) else null,
+            isShell = true, background = if (prefs.contains(ground)) prefs.getInt(ground, 0) else null, remote = remote(connection),
         ) { hosts(connection) }
         s.openExternally = { openInBrowser(it) }
         s.openTab = { openTab(it, connection) }
         s.openLink = { url -> DeepLink.parse(url)?.let { handle(it) } }
         // A sign-in finished in the shell counts for the native calls too.
         s.onStateChange = { state ->
+            if (state == SpaceState.Unpaired) unpaired(connection)
             if (state == SpaceState.Ready) {
                 val loader = loader(connection)
                 if (loader.status.value != LoaderStatus.Ok) scope.launch { loader.refresh() }
@@ -867,13 +987,14 @@ class AppModel(private val context: Context) {
         val gone = store.connection(id) ?: return
         val profile = profile(id)
         discard(id)
+        unpairedSpaces.remove(id)
         context.getSharedPreferences("device-usage", Context.MODE_PRIVATE).edit().remove((ConnectionRules.origin(gone.url) ?: gone.url).toString()).apply()
         screens.forget(id)
         store.remove(id)
         if (selectedID == id) selectedID = store.defaultConnection?.id
         // Its access and its data go now; the profile's files once no web view uses it any more.
         scope.launch {
-            profile.empty()
+            profile.empty(gone.url)
             delay(1000)
             SpaceProfile.delete(context, id)
         }
@@ -912,7 +1033,8 @@ class AppModel(private val context: Context) {
             // Again, for a refresh that started while the cookies were still there.
             loader?.forget()
             settings[connection.id]?.forget()
-            loader?.refresh()
+            // Without its credential a paired Space lets nobody in: only a new code does.
+            if (connection.isPaired) unpaired(connection) else loader?.refresh()
             signedOut.remove(connection.id)
         }
         tab = MainTab.Home
@@ -963,6 +1085,7 @@ class AppModel(private val context: Context) {
         rails.remove(id)
         // The saved catalogue may never have been opened in this launch.
         loaders.remove(id)?.forget() ?: cache.remove(id)
+        oldConnections.remove(id)?.stop()
         settings.remove(id)
         backdrops.remove(id)
         AppPaths.backdrops(id).deleteRecursively()
@@ -980,7 +1103,14 @@ class AppModel(private val context: Context) {
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */
     fun becameActive() {
         capture.recheck()
+        // Out of sight and back. A question of the system's own takes the front for a moment and no more.
+        if (!inFront) {
+            inFront = true
+            pairing?.wake()
+            lookAfterRemote()
+        }
         val c = selected ?: return
+        if (isUnpaired(c)) return
         panels[c.id]?.recoverIfFailed()
         shells[c.id]?.recoverIfFailed()
         // A Space upgraded, or put back, since it was last asked.
@@ -1134,10 +1264,11 @@ class AppModel(private val context: Context) {
             showTab(it.id)
             return
         }
-        val session = WebSession(context, connection.url, url, profile(connection.id)) { hosts(connection) }
+        val session = WebSession(context, connection.url, url, profile(connection.id), remote = remote(connection)) { hosts(connection) }
         session.openExternally = { openInBrowser(it) }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { state ->
+            if (state == SpaceState.Unpaired) unpaired(connection)
             usageChanged()
             val loader = loaders[connection.id]
             if (state == SpaceState.Ready && loader != null && loader.status.value != LoaderStatus.Ok) {

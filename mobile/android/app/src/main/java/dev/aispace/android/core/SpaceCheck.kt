@@ -2,6 +2,7 @@ package dev.aispace.android.core
 
 import org.json.JSONArray
 import org.json.JSONException
+import java.net.URI
 
 /**
  * Where a connection stands. A reachable port alone is not [Ready]: the page must answer
@@ -11,10 +12,14 @@ sealed class SpaceState {
     data object Connecting : SpaceState()
     data object Ready : SpaceState()
     data object AuthenticationRequired : SpaceState()
+    /** The Space's remote entry does not know this device (any more): only a new code lets it in (docs/remote.md#pairing). */
+    data object Unpaired : SpaceState()
+    /** What answers at a paired Space's name could not prove that it is the Space. */
+    data object Untrusted : SpaceState()
     data class Unreachable(val message: String) : SpaceState()
     data class Incompatible(val message: String) : SpaceState()
 
-    val isFailure: Boolean get() = this is Unreachable || this is Incompatible
+    val isFailure: Boolean get() = this is Unreachable || this is Incompatible || this is Untrusted
 }
 
 /**
@@ -41,8 +46,15 @@ object SpaceCheck {
      */
     fun isAway(status: Int): Boolean = status >= 500 || status == 408 || status == 425 || status == 429
 
+    /** The remote entry's word for a device that is not let in (src/space/remote/entry.ts `stranger`). */
+    fun isUnpaired(status: Int, body: String): Boolean = status == 401 && Json.obj(body)?.str("auth") == "unpaired"
+
+    /** The page the remote entry sends such a device's visits to. */
+    fun isPairingPage(url: URI, space: URI): Boolean = ConnectionRules.sameOrigin(url, space) && url.path == "/pair"
+
     /** [SpaceState.Unreachable] when nobody answered the question, which is no verdict on the page that asked it. */
     fun classify(status: Int, contentType: String, body: String): SpaceState {
+        if (isUnpaired(status, body)) return SpaceState.Unpaired
         // A redirect away from the API, typically to an access layer's login page.
         if (status == 0 || status in 300..399 || status == 401 || status == 403) return SpaceState.AuthenticationRequired
         if (isAway(status)) return SpaceState.Unreachable("HTTP $status")

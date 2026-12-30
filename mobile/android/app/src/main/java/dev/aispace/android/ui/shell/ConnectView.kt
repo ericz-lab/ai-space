@@ -20,9 +20,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -53,6 +55,7 @@ import dev.aispace.android.R
 import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.ConnectionUrlError
 import dev.aispace.android.core.ConnectionUrlException
+import dev.aispace.android.core.PairingLink
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.Backdrop
 import dev.aispace.android.ui.theme.Logo
@@ -60,14 +63,15 @@ import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.ui.theme.glass
 
 /**
- * Add a Space by the address of its panel. Nothing is installed or started; the app only opens a
+ * Add a Space by the code its computer shows (docs/remote.md), or by the address of its panel. Nothing is installed or started; the app only opens a
  * Space that already runs.
  */
 @Composable
 fun ConnectView(model: AppModel, isFirst: Boolean, modifier: Modifier = Modifier) {
     val t = AiTheme.tokens
     val context = LocalContext.current
-    var address by rememberSaveable { mutableStateOf("") }
+    // Not kept with the activity's state: a pasted pairing link holds its code.
+    var address by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -82,6 +86,12 @@ fun ConnectView(model: AppModel, isFirst: Boolean, modifier: Modifier = Modifier
     )
 
     fun connect() {
+        // The link next to the code, pasted where an address goes.
+        if (PairingLink.isLink(address)) {
+            val link = address
+            address = ""
+            return model.startPairing(link, name)
+        }
         val url = try {
             ConnectionRules.normalize(address).also { error = null }
         } catch (e: ConnectionUrlException) {
@@ -123,10 +133,20 @@ fun ConnectView(model: AppModel, isFirst: Boolean, modifier: Modifier = Modifier
                 Spacer(Modifier.height(if (isFirst) 48.dp else 12.dp))
                 Logo(size = 84.dp)
                 Text(stringResource(R.string.shell_connect_title), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = t.text)
+                Button(
+                    onClick = { model.startPairing(name = name) },
+                    shape = RoundedCornerShape(t.radiusSmall),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(R.string.pair_scan), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp))
+                }
                 Text(
-                    stringResource(R.string.shell_connect_intro),
+                    stringResource(R.string.pair_intro),
                     fontSize = 15.sp, color = t.secondaryText, textAlign = TextAlign.Center,
                 )
+                Text(stringResource(R.string.pair_or_address), fontSize = 13.sp, color = t.secondaryText, textAlign = TextAlign.Center)
                 val addressLabel = stringResource(R.string.shell_connect_address_label)
                 val colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -171,7 +191,7 @@ fun ConnectView(model: AppModel, isFirst: Boolean, modifier: Modifier = Modifier
                         Text(text, fontSize = 13.sp, color = ThemeTokens.danger)
                     }
                 }
-                Button(
+                OutlinedButton(
                     onClick = { connect() },
                     shape = RoundedCornerShape(t.radiusSmall),
                     modifier = Modifier.fillMaxWidth(),
