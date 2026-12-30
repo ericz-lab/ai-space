@@ -143,6 +143,12 @@ describe("minimax transcribe (speech_to_text)", () => {
     expect(r.audioSeconds).toBe(1000);
   });
 
+  test("pieces of a Chinese recording join without a space, also after a full stop", async () => {
+    const s = stub((_, i) => Response.json({ text: `第${i + 1}句。`, duration: 480, segments: [] }));
+    const r = await new MinimaxAdapter(SPEC, { fetch: s.fetch }).transcribe(FILE(wav(900, 100)));
+    expect(r.text).toBe("第1句。第2句。");
+  });
+
   test("HTTP errors carry the code at the end of the message", async () => {
     const err = (status: number, type: string, message: string) => Response.json({ type: "error", error: { type, message, http_code: String(status) }, request_id: "r" }, { status });
     const cases: [Response, ProviderError["kind"], number][] = [
