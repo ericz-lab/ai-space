@@ -35,7 +35,7 @@ export function useRewindState(session: SessionView | null): { state: RewindStat
 }
 
 /** The preview's files: counts first, then each path with what happens to it and its +/-. */
-function PlanView({ preview }: { preview: RewindPreview }) {
+export function PlanView({ preview }: { preview: RewindPreview }) {
   const { t } = useLang();
   const p = preview.plan;
   if (!p) return null;
@@ -44,7 +44,7 @@ function PlanView({ preview }: { preview: RewindPreview }) {
   return (
     <div className="develop-rw-plan">
       <p className="develop-rw-counts">
-        {(["change", "remove", "restore"] as const).filter((a) => p.counts[a]).map((a) => <span key={a} className={`develop-rw-count ${a}`}>{t(`${ACTION_KEY[a]}N` as Key, { n: p.counts[a] })}</span>)}
+        {(["change", "remove", "restore"] as const).filter((a) => p.counts[a]).map((a) => <span key={a} className={`develop-rw-count ${a}`}>{t(`develop.rw.${a}N`, { n: p.counts[a] })}</span>)}
       </p>
       <ul className="develop-rw-files">
         {p.files.slice(0, 200).map((f) => (
