@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ORDER_VIA } from "../../space/orders/types.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import { LangContext } from "../i18n.ts";
 import { KeepNote, OrdersLayout, ShortcutSheet, isFirstOrder } from "./Orders.tsx";
@@ -547,4 +548,12 @@ test("New group: a name, members picked from the team, the lead", () => {
   // The Director leads when it is picked.
   expect(html).toMatch(/<option value="director" selected="">总管<\/option>/);
   expect(html).toContain("建群");
+});
+
+test("the rail says where an order came from, whatever the origin", () => {
+  const order = (via: string) => ({ id: 1, label: "Order #1", text: "go on", via, topic: 1, createdAt: "2026-12-01T10:00:00Z", runId: null, routedBy: null, url: "/#order=1" });
+  const said = (via: string, lang: "en" | "zh" = "en") => rail({ orders: [order(via)] }, lang);
+  for (const via of ORDER_VIA) expect(said(via)).not.toBe(said("an origin nobody named"));
+  expect(said("goal")).toContain(">from the goal<");
+  expect(said("goal", "zh")).toContain(">来自目标<");
 });
