@@ -50,8 +50,9 @@ test("an encrypted socket goes through the proxy, not one NO_PROXY lists, a plai
 
 test("every connection outwards asks the proxy the environment names", async () => {
   const p = proxy();
+  // Cleared first: on Windows a variable's name has no case, so https_proxy is HTTPS_PROXY.
+  for (const k of KEYS) delete process.env[k];
   process.env.HTTPS_PROXY = p.url;
-  for (const k of ["https_proxy", "NO_PROXY", "no_proxy"]) delete process.env[k];
   const asks = async (host: string) => { await until(() => p.asked.length > 0); expect(p.asked.splice(0)[0]).toBe(`CONNECT ${host}:443 HTTP/1.1`); };
 
   const heard = new GeminiAdapter({ name: "gemini", kind: "gemini", apiKeyEnv: "K", apiKey: "k", model: "m", url: "wss://speech.invalid/x" }).live().open!();
