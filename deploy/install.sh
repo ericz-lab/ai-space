@@ -37,6 +37,18 @@ fi
 if [ -z "${SPACE_PORT:-}" ] && [ -f "$SPACE_HOME/.env" ]; then
   SPACE_PORT="$(sed -n 's/^SPACE_PORT=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
 fi
+# And the address it is bound to: every address (0.0.0.0, ::) answers on loopback, one alone only
+# there (`reachHost`, src/space/port.ts).
+if [ -z "${SPACE_HOST:-}" ] && [ -f "$SPACE_HOME/.env" ]; then
+  SPACE_HOST="$(sed -n 's/^SPACE_HOST=//p' "$SPACE_HOME/.env" | head -n 1 | tr -d "\"' \r")"
+fi
+case "${SPACE_HOST:-}" in
+  "" | 0.0.0.0 | :: | "[::]") REACH=127.0.0.1 ;;
+  "["*) REACH="$SPACE_HOST" ;;
+  *:*) REACH="[$SPACE_HOST]" ;;
+  *) REACH="$SPACE_HOST" ;;
+esac
+REACH="$REACH:${SPACE_PORT:-8700}"
 
 "$BUN" src/index.ts init
 
@@ -60,9 +72,9 @@ fi
 "$BUN" src/index.ts service install --root "$HERE" --bun "$BUN"
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 2
-  if curl -fsS "http://127.0.0.1:${SPACE_PORT:-8700}/healthz"; then
+  if curl -fsS "http://$REACH/healthz"; then
     echo
-    echo "ai-space core: installed, answering on 127.0.0.1:${SPACE_PORT:-8700} (workspace $SPACE_HOME)"
+    echo "ai-space core: installed, answering on $REACH (workspace $SPACE_HOME)"
     # The default apps' own installers, now that ai-space has written their space.env. Their
     # failure is theirs: the core is installed either way, and the step can be run again.
     if ! "$BUN" src/index.ts install-defaults; then
@@ -74,7 +86,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     esac
     if [ -f "$HERE/RELEASE.json" ]; then
       # A release: the panel is the next step; `space setup` stays for the optional settings.
-      grep -qE '^SPACE_API_TOKEN=.+' "$SPACE_HOME/.env" || echo "next: open http://127.0.0.1:${SPACE_PORT:-8700}/ in a browser (optional settings later: space setup)"
+      grep -qE '^SPACE_API_TOKEN=.+' "$SPACE_HOME/.env" || echo "next: open http://$REACH/ in a browser (optional settings later: space setup)"
     else
       grep -qE '^SPACE_API_TOKEN=.+' "$SPACE_HOME/.env" || echo "next: $BUN src/index.ts setup   (the basic configuration; GitHub, outside access, backups, notifications and peers are optional, later: space setup <name>)"
     fi
@@ -82,5 +94,5 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   fi
 done
 "$BUN" src/index.ts service status >&2 || true
-echo "ai-space is not answering on 127.0.0.1:${SPACE_PORT:-8700}; its log is named above (space logs space needs it running)" >&2
+echo "ai-space is not answering on $REACH; its log is named above (space logs space needs it running)" >&2
 exit 1

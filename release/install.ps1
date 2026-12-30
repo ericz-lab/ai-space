@@ -88,6 +88,20 @@ function Get-SpacePort([string]$Workspace) {
   return '8700'
 }
 
+# The address the Server is bound to, as this machine reaches it: every address (0.0.0.0, ::) answers on
+# loopback, one alone only there (`reachHost`, src/space/port.ts).
+function Get-SpaceHost([string]$Workspace) {
+  $address = $env:SPACE_HOST
+  $envFile = Join-Path $Workspace '.env'
+  if (-not $address -and (Test-Path -LiteralPath $envFile)) {
+    $line = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_HOST=' } | Select-Object -First 1
+    if ($line) { $address = ($line -replace '^SPACE_HOST=', '').Trim(" `t`"'") }
+  }
+  if (-not $address -or @('0.0.0.0', '::', '[::]') -contains $address) { return '127.0.0.1' }
+  if ($address.Contains(':') -and -not $address.StartsWith('[')) { return "[$address]" }
+  return $address
+}
+
 # The `space` command: a small file beside the program that runs whatever `current` points at.
 function Install-Command {
   $bin = Join-Path $Prefix 'bin'
@@ -133,7 +147,7 @@ function Start-Current {
   if ($LASTEXITCODE -ne 0 -or -not $workspace) { return $false }
   Invoke-Space $root @('init') | Out-Host
   if ($LASTEXITCODE -ne 0) { return $false }
-  $port = Get-SpacePort $workspace
+  $at = "$(Get-SpaceHost $workspace):$(Get-SpacePort $workspace)"
   Install-Command | Out-Host
   # For tests and CI only: everything but the background service, whose task name is fixed per user.
   if ($env:AI_SPACE_SKIP_SERVICE) {
@@ -145,15 +159,15 @@ function Start-Current {
   foreach ($i in 1..15) {
     Start-Sleep -Seconds 2
     try {
-      $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$port/healthz"
+      $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://$at/healthz"
       if ($r.StatusCode -eq 200) {
-        Write-Host "ai-space core: installed, answering on 127.0.0.1:$port (workspace $workspace)"
+        Write-Host "ai-space core: installed, answering on $at (workspace $workspace)"
         return $true
       }
     } catch { }
   }
   Invoke-Space $root @('service', 'status') | Out-Host
-  [Console]::Error.WriteLine("ai-space is not answering on 127.0.0.1:$port; its log is named above")
+  [Console]::Error.WriteLine("ai-space is not answering on $at; its log is named above")
   return $false
 }
 

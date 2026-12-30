@@ -93,14 +93,14 @@ fi
 "$FAKE_BUN" fake-server.ts &
 echo $! > "$pidf"
 # Like the real installer: return once the service answers.
-for _ in $(seq 1 200); do curl -fsS "http://127.0.0.1:$SPACE_PORT/healthz" >/dev/null 2>&1 && { echo "fake install: started"; exit 0; }; sleep 0.05; done
+for _ in $(seq 1 200); do curl -fsS "http://\${FAKE_HOST:-127.0.0.1}:$SPACE_PORT/healthz" >/dev/null 2>&1 && { echo "fake install: started"; exit 0; }; sleep 0.05; done
 echo "fake install: the server did not start"; exit 1
 `;
 
 // Indented, as the real Server answers /healthz: the hook once matched only a compact answer and rolled every deploy back.
 const FAKE_SERVER = `const text = await Bun.file(".deploy").text().catch(() => "");
 const kv = Object.fromEntries(text.split("\\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-Bun.serve({ port: Number(process.env.SPACE_PORT), hostname: "127.0.0.1", fetch: () => new Response(JSON.stringify({ ok: true, commit: kv.commit, deploy: kv.deploy }, null, 2), { headers: { "content-type": "application/json" } }) });
+Bun.serve({ port: Number(process.env.SPACE_PORT), hostname: (process.env.FAKE_HOST ?? "127.0.0.1").replace(/[[\\]]/g, ""), fetch: () => new Response(JSON.stringify({ ok: true, commit: kv.commit, deploy: kv.deploy }, null, 2), { headers: { "content-type": "application/json" } }) });
 `;
 
 /** The checkout pushes go from: a repository whose commits carry the fake service. */
@@ -130,7 +130,7 @@ type Machine = { name: string; bare: string; ws: string; home: string; port: num
  * wrapper that gives it a home and workspace of its own (never this user's: the hook reads the
  * service unit under HOME) and records its exit status.
  */
-async function machine(name: string, opts: { spaceHome?: boolean; work?: string } = {}): Promise<Machine> {
+async function machine(name: string, opts: { spaceHome?: boolean; work?: string; host?: string } = {}): Promise<Machine> {
   const base = join(root, name);
   const bare = join(base, "repos", "ai-space.git");
   const ws = join(base, "ws");
@@ -143,7 +143,9 @@ async function machine(name: string, opts: { spaceHome?: boolean; work?: string 
   const env = [
     `export HOME=${JSON.stringify(home)}`,
     opts.spaceHome === false ? "unset SPACE_HOME" : `export SPACE_HOME=${JSON.stringify(ws)}`,
+    "unset SPACE_HOST", // another test of this process may have loaded a workspace's .env
     `export SPACE_PORT=${port} FAKE_BUN=${JSON.stringify(process.execPath)}`,
+    ...(opts.host ? [`export FAKE_HOST='[${opts.host}]'`] : []),
     "export AI_SPACE_DEPLOY_TIMEOUT=1 AI_SPACE_DEPLOY_INTERVAL=0.05 AI_SPACE_DEPLOY_LOCK_WAIT=1",
   ].join("\n");
   await writeFile(join(bare, "hooks", "post-receive"), `#!/bin/bash\n${env}\nbash "$(dirname "$0")/ai-space-post-receive"\ncode=$?\necho $code > "$(dirname "$0")/../hook-exit"\nexit $code\n`);
@@ -178,6 +180,16 @@ describe.skipIf(WINDOWS)("deploy/post-receive", () => {
     expect((await health(m))?.commit).toBe(c2);
     // The log keeps what the pusher saw.
     expect(await readFile(join(m.ws, "logs", "deploy.log"), "utf8")).toContain(`result: ok commit=${c2}`);
+  }, SLOW);
+
+  test("a Server bound to one address only is asked there, not on 127.0.0.1", async () => {
+    const { src, commit } = await source();
+    const m = await machine("bound", { host: "::1" }); // stands for a LAN address
+    await writeFile(join(m.ws, ".env"), "SPACE_HOST=::1\n");
+    const c1 = await commit("good");
+    const out = await push(src, m);
+    expect(out).toContain(`is running and healthy on [::1]:${m.port}`);
+    expect(out).toContain(`ai-space deploy result: ok commit=${c1} running=${c1}`);
   }, SLOW);
 
   test("the old process still answering is not success: rolled back, main moved back, exit 1", async () => {
