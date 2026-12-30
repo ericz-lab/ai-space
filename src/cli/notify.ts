@@ -53,7 +53,8 @@ const send = async (ctx: Ctx, argv: string[]) => {
   const d = res.notification?.deliveries ?? [];
   if (ctx.flags.json) ctx.print.data(res);
   else ctx.io.err(`notify: ${res.notification?.id} ${d.map((x) => `${x.channel}=${x.status}${x.error ? ` (${x.error})` : ""}`).join(" ")}`.trim());
-  return body.wait && d.some((x) => x.status === "error") ? 1 : 0;
+  // Still queued: the channel cannot be reached now, and ai-space goes on trying for an hour.
+  return body.wait && d.some((x) => x.status === "error" || x.status === "queued") ? 1 : 0;
 };
 
 const ls = async (ctx: Ctx, argv: string[]) => {

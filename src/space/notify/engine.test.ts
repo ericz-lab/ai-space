@@ -228,7 +228,77 @@ describe("delivery", () => {
 
     f.reply(new Error("a"), new Error("b"), new Error("c"), new Error("d"));
     const bad = await svc.send("my-app", { text: "y", wait: true });
+    // The connection was made each time: the message may have arrived, so it is not tried for an hour.
     expect(bad.deliveries[0]).toMatchObject({ status: "error", attempts: 4, lastError: "network: d" });
+  });
+
+  /** Offline: `fetch` makes no connection; the clock runs with the waits. `at` runs something at a time after the start. */
+  function offline(at: Record<number, () => void> = {}) {
+    let online = false;
+    const sent: string[] = [];
+    const from = clock;
+    const fetchOffline = (async (_url: string, init: RequestInit) => {
+      if (!online) throw Object.assign(new TypeError("Unable to connect"), { code: "ECONNREFUSED" });
+      sent.push(typeof init.body === "string" ? (JSON.parse(init.body) as { text: string }).text : "photo");
+      return Response.json({ ok: true, result: { message_id: sent.length } });
+    }) as unknown as typeof fetch;
+    const { channels } = loadChannels(ENV);
+    const make = () =>
+      new NotifyService({
+        store, channels, fetch: fetchOffline, now: () => clock, log: (m) => logs.push(m), imageDir: (app) => join(dir, app),
+        sleep: async (ms) => {
+          sleeper.delays.push(ms);
+          clock += ms;
+          for (const [after, run] of Object.entries(at)) if (clock - from >= Number(after)) { delete at[Number(after)]; run(); }
+          await Bun.sleep(0);
+        },
+      });
+    return { make, sent, connect: () => void (online = true) };
+  }
+
+  test("offline: tried again until the connection is back, then sent once each and in order", async () => {
+    const net = offline({ [10 * 60_000]: () => net.connect() });
+    const svc = net.make();
+    const first = await svc.send("my-app", { text: "one", image: { data: Buffer.from("PNG").toString("base64"), type: "image/png" } });
+    const second = await svc.send("my-app", { text: "two" });
+    await svc.idle();
+    expect(net.sent).toEqual(["photo", expect.stringContaining("two")]);
+    expect([first, second].map((r) => store.listDeliveries(r.notification.id)[0]!.status)).toEqual(["sent", "sent"]);
+    expect(sleeper.delays.slice(0, 6)).toEqual([1000, 3000, 10_000, 30_000, 60_000, 60_000]);
+    expect(logs.filter((l) => l.includes("not reachable"))).toHaveLength(1);
+  });
+
+  test("offline for longer than an hour: given up with the reason, the next one too old is skipped, a young one goes on", async () => {
+    let young = "";
+    const net = offline({ [50 * 60_000]: () => void svc.send("my-app", { text: "young" }).then((r) => { young = r.notification.id; }), [70 * 60_000]: () => net.connect() });
+    const svc: NotifyService = net.make();
+    const old = await svc.send("my-app", { text: "old" });
+    const behind = await svc.send("my-app", { text: "behind" });
+    await svc.idle();
+    expect(store.listDeliveries(old.notification.id)[0]).toMatchObject({ status: "error", lastError: "network: Unable to connect" });
+    expect(store.listDeliveries(behind.notification.id)[0]!.status).not.toBe("sent");
+    expect(store.listDeliveries(young)[0]!.status).toBe("sent");
+    expect(net.sent).toEqual([expect.stringContaining("young")]);
+  });
+
+  test("offline: a restart goes on with what is queued; who waits, or tests the channel, is answered", async () => {
+    const net = offline({ [5 * 60_000]: () => svc.stop() });
+    const svc: NotifyService = net.make();
+    const waited = await svc.send("my-app", { text: "one", wait: true });
+    expect(waited.deliveries[0]).toMatchObject({ status: "queued", lastError: "network: Unable to connect" });
+    expect(clock - waited.notification.createdAt).toBeLessThan(60_000);
+    // Behind it: nothing to wait for either.
+    expect((await svc.send("my-app", { text: "two", wait: true })).deliveries[0]).toMatchObject({ status: "queued", lastError: "network: Unable to connect" });
+    expect((await svc.testChannel("default")).deliveries[0]).toMatchObject({ status: "error", lastError: "network: Unable to connect" });
+    await svc.idle();
+    expect(store.listDeliveries(waited.notification.id)[0]!.status).toBe("queued");
+    expect(net.sent).toEqual([]);
+
+    net.connect();
+    const restarted = net.make();
+    restarted.start();
+    await restarted.idle();
+    expect(net.sent).toEqual([expect.stringContaining("one"), expect.stringContaining("two")]);
   });
 
   test("a final provider error is not retried", async () => {
