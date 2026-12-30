@@ -1,6 +1,6 @@
 import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, open, rename, rm, rmdir, symlink } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 
 /**
  * File operations whose guarantees differ by host, links in the workspace among them. Callers
@@ -169,6 +169,34 @@ export function writeFileAtomicSync(path: string, data: string | Uint8Array, o: 
     rmSync(tmp, { force: true });
     throw e;
   }
+}
+
+// ---------------------------------------------------------------- private directories
+
+type HostRun = (argv: string[]) => Promise<{ code: number; out: string }>;
+const runHost: HostRun = async (argv) => {
+  const p = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out: `${out}${err}`.trim() };
+};
+
+/**
+ * Makes the directory `path`, or closes one that is there, so that this user alone opens what is in it. POSIX does it
+ * with the mode. Windows keeps no such bits: a file's access list decides, and a new file takes its directory's. In the
+ * user's profile that list already names only the user, SYSTEM and the administrators; a workspace elsewhere (`D:\space`)
+ * takes the drive's, which lets every account of the machine in. So the directory gets those three itself and inherits
+ * nothing. They are named by SID, since the names are translated. A disk without access lists (FAT, exFAT) is refused.
+ */
+export async function privateDirectory(path: string, o: { platform?: string; run?: HostRun; system32?: string } = {}): Promise<void> {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  if ((o.platform ?? process.platform) !== "win32") return chmod(path, 0o700);
+  const run = o.run ?? runHost, system32 = o.system32 ?? win32.join(process.env.SystemRoot?.trim() || "C:\\Windows", "System32");
+  const who = await run([win32.join(system32, "whoami.exe"), "/user", "/fo", "csv", "/nh"]);
+  const sid = /"(S-1-[\d-]+)"$/.exec(who.out)?.[1];
+  if (who.code !== 0 || !sid) throw new Error(`${path} could not be closed to other users: whoami does not say who this is (${who.code}): ${who.out}`);
+  const all = [...new Set([sid, "S-1-5-18", "S-1-5-32-544"])].flatMap((s) => ["/grant:r", `*${s}:(OI)(CI)F`]);
+  const set = await run([win32.join(system32, "icacls.exe"), path, "/inheritance:r", ...all, "/q"]);
+  if (set.code !== 0) throw new Error(`${path} could not be closed to other users: icacls answered ${set.code}: ${set.out}`);
 }
 
 // ---------------------------------------------------------------- links

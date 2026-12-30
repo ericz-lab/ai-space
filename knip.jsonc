@@ -5,8 +5,8 @@
   "$schema": "./node_modules/knip/schema-jsonc.json",
   // An export its own file uses is not dead, only wider than it needs to be: not reported.
   "ignoreExportsUsedInFile": true,
-  // System tools the package scripts and test helpers call (the iPhone project generator, test certificates).
-  "ignoreBinaries": ["xcodegen", "openssl"],
+  // System tools the package scripts call (the iPhone project generator).
+  "ignoreBinaries": ["xcodegen"],
   "workspaces": {
     ".": {
       // src/index.ts, the package.json scripts (previews, pilot, prices, release, deploy, control-space)
