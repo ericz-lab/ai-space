@@ -6,6 +6,7 @@ import { EFFORTS, EFFORT_KEY } from "../run-options.ts";
 import { MAY_HAVE } from "../send-once.ts";
 import { NOT_BEGUN } from "./start-session.ts";
 import { useShell } from "./context.ts";
+import { ONE_PICTURE } from "./talk-state.ts";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 
 type T = ReturnType<typeof useLang>["t"];
@@ -21,6 +22,7 @@ const nameOf = (value: string, models: ModelChoice[]) => {
 export function refusal(error: string, t: T): string {
   if (error === MAY_HAVE) return t("chat.mayHave");
   if (error === NOT_BEGUN) return t("talk.notBegun");
+  if (error === ONE_PICTURE) return t("talk.oneImage");
   const id = goneGatewayModel(error);
   return id ? t("talk.modelGone", { model: gatewayModelName(id) }) : error;
 }
