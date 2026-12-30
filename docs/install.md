@@ -239,6 +239,20 @@ space app ls
 
 If `systemctl --user` says the bus is not available, log out and back in once after `loginctl enable-linger`, or export `XDG_RUNTIME_DIR=/run/user/$(id -u)`.
 
+### A certificate authority of your own
+
+Where HTTPS goes through a company's proxy, or a model provider has a certificate your own authority signed, name the authority's PEM file in the workspace `.env`, by its full path, and restart:
+
+```bash
+NODE_EXTRA_CA_CERTS=/etc/ssl/corp-ca.pem
+```
+
+It is trusted besides the usual authorities, by ai-space's own calls (model providers, the app catalog, notifications) and by what ai-space starts (Claude Code and other Node tools, tasks); a tool that is not built on Node may want a variable of its own, such as `SSL_CERT_FILE`. An app that runs as a service of its own takes it from the app's `.env`. Bun reads the variable only as a process starts, so a Server that finds it in `.env` starts once more in place, with the same process id, and logs `starting again with NODE_EXTRA_CA_CERTS=…` (`src/space/extra-ca.ts`). A file that cannot be read is logged and left out.
+
+Windows cannot replace a process in place: there the line in `.env` reaches only what ai-space starts, and the log says so. Set it for your user instead (`setx NODE_EXTRA_CA_CERTS C:\certs\corp-ca.pem`), sign in to Windows again, and restart.
+
+A `space` command that goes out by itself (`space upgrade`) takes the variable from your shell.
+
 ## 5. Cloudflare Tunnel and DNS
 
 Optional (`space setup ingress`). Without steps 5 and 6 the panel stays on loopback, and you open it from another machine through an SSH forward: `ssh -L 8700:127.0.0.1:8700 <host>`, then `http://127.0.0.1:8700`. An app with its own port needs that port forwarded the same way; a packaged app opens through the gateway port (`SPACE_PACKAGE_PORT`, which a new workspace has from `init`), forwarded the same way. Do not bind `0.0.0.0` instead of a tunnel: `SPACE_API_TOKEN` protects the API, not the panel, and any other public entry needs an access layer in front of it ([ingress.md](ingress.md)).

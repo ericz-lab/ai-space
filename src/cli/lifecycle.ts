@@ -5,6 +5,7 @@ import { resolveHome } from "../space/workspace.ts";
 import { initWorkspace } from "../space/workspace-init.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
+import { takeExtraCa } from "../space/extra-ca.ts";
 import { WorkspaceBusy, acquireWorkspaceLock } from "../space/instance.ts";
 import { readVersion } from "../space/version.ts";
 import { EDITION } from "../space/identity.ts";
@@ -37,7 +38,9 @@ const setup = (only?: Extension) => async (ctx: Ctx, argv: string[]) => {
 const start = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
   if (!ctx.boot) throw new UsageError("start is only available through the entry point (bun src/index.ts)");
+  const launched = { ...process.env };
   const { ws, config } = await ctx.workspace();
+  takeExtraCa(launched, process.env, (l) => ctx.io.err(`[space] ${l}`));
   // One service per workspace: a second one would run a second scheduler on the same data (src/space/instance.ts).
   try {
     await acquireWorkspaceLock(ws.run, ws.home, { port: config.port, edition: EDITION, version: await readVersion() });
