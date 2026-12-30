@@ -73,6 +73,8 @@ Platform services, one doc each:
 
 - `scheduler.md` (scheduled and event-driven tasks)
 - `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
+- `hooks.md` (webhooks: signed requests from outside that start tasks)
+- `messengers.md` (talking to an agent from a chat app, Feishu first)
 - `notify.md` (chat notifications, the inbox and replying from it)
 - `model.md` (model calls and the usage ledger)
 - `model-gateway.md` (the terms AI runtime, model gateway and model provider; the built-in model gateway: `gateway.yaml`, passthrough and its limits, routes, who may call it, failover, the trace; another gateway by its address)
@@ -502,6 +504,16 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `settings-media.ts` (the Speech and Image groups' routes and tests), its prices come from `src/space/prices/` (above).
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
+
+### src/space/hooks/
+
+Webhooks, signed requests from outside that become events (docs/hooks.md), with `hooks.test.ts` (every refusal and the good paths, over HTTP):
+
+- `types.ts` (the shapes the API answers, shared with the page and the command)
+- `signature.ts` (the two forms, Standard Webhooks and GitHub's: a new secret, the check)
+- `store.ts` (hooks, deliveries and the ids already taken, in `space.db`)
+- `service.ts` (`HooksService`: create, rotate, remove; the order of checks; the event)
+- `api.ts` (`/hooks/:id` for senders, `/api/hooks` for the manager)
 
 ### src/space/interface/
 

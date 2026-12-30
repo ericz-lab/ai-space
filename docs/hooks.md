@@ -46,7 +46,8 @@ The hook's event is `<app>/<event>`, `hooks/<name>` unless the owner says otherw
 tasks:
   - name: triage
     triggers: { event: hooks/my-repo, filter: { x-github-event: issues, action: opened } }
-    prompt: tasks/triage.md
+    run:
+      agent: { runtime: claude, prompt: tasks/triage.md }
 ```
 
 Such an event carries `hook: <name>` beside its data, in the prompt, `SPACE_EVENT`, the bus and `GET /api/events`, also after another Space mirrored it. Neither a body nor an app's token can set or remove it.

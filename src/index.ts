@@ -132,6 +132,9 @@ import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEqual
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { createRemoteRoutes } from "./space/remote/api.ts";
+import { createHookReceiverRoutes, createHookRoutes } from "./space/hooks/api.ts";
+import { HooksService } from "./space/hooks/service.ts";
+import { HookStore } from "./space/hooks/store.ts";
 import { RemoteAccess } from "./space/remote/service.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -869,6 +872,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     isDevice: (t) => Boolean(auth.verifyDevice(t)),
     isOther: async (t) => tokenEquals(t, config.hubToken) || runTokens.callerOf(t) !== undefined || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
   });
+  // Webhooks (docs/hooks.md): a signed request from outside becomes one event.
+  const hooks = new HooksService({ store: new HookStore(store.db), publish: (e) => scheduler.publish(e), tasks: () => store.listTasks() });
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
   const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
@@ -1619,6 +1624,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
       ["owner", createRemoteRoutes({ remote: remoteAccess, manager: spaceManager })],
+      ["public", createHookReceiverRoutes({ hooks })],
+      ["owner", createHookRoutes({ hooks, manager: spaceManager })],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
       // The panel's entry that opens an app signed in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin).
       ["owner", handoff ? createAssistantOpenRoutes({ mode: handoff, app: (name) => registry.get(name), origins: () => router.directOrigins(), sessions: assistantSessions, panelSession: (req) => auth.verify(cookieValue(req, SESSION_COOKIE))?.id, localViewer: isLocalViewer }) : {}],

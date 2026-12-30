@@ -45,7 +45,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `bin/` - launcher of the `space` command
 - `deploy/` - systemd unit, `install.sh`, git-push hook, Feishu bridge; docs/install.md
 - `desktop/` - Electron desktop client; docs/electron-desktop.md
-- `docs/` - design docs, one per service, indexed by topic in docs/repository-map.md; `dev/` engineering notes
+- `docs/` - design docs, indexed in docs/repository-map.md; `dev/` notes
 - `mobile/` - iPhone and Android clients; `mobile/ios/README.md`, `mobile/android/README.md`
 - `release/` - Server archives, installers, desktop builds; docs/release.md
 - `scripts/` - repository scripts and checks; docs/prices.md
@@ -54,8 +54,8 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/cli/` - the `space` command; docs/cli.md
 - `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
 - `src/cli/setup/` - the `space setup` wizard
-- `src/space/` - Space services, one directory or file each
-- `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
+- `src/space/` - Space services
+- `src/space/agents/` - chat with agents, runs, delegations, sessions; docs/chat-cards.md, docs/sessions.md
 - `src/space/assistant/` - app pages' assistant; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/browser/` - agents' browser; docs/browser.md
@@ -70,7 +70,8 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/develop/` - the Develop page's data; docs/develop.md
 - `src/space/feedback/` - Fix this and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the model gateway; docs/model-gateway.md
-- `src/space/interface/` - the shell's look, layout and parts; docs/interface.md
+- `src/space/hooks/` - webhooks; docs/hooks.md
+- `src/space/interface/` - the shell's look and parts; docs/interface.md
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
@@ -84,7 +85,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/panel/` - the panel's server side; docs/panel.md
 - `src/space/peers/` - several machines; docs/peers.md
 - `src/space/permissions/` - agents' permissions; docs/permissions.md
-- `src/space/prices/` - every price ai-space uses; docs/prices.md
+- `src/space/prices/` - prices; docs/prices.md
 - `src/space/remote/` - remote access; docs/remote.md
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - agent CLIs; docs/runtimes.md
@@ -101,7 +102,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/app-bar/` - the system bar's script; docs/app-spec.md
 - `src/web/assistant-widget/` - app pages' assistant; docs/assistant.md
-- `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
+- `src/web/chat-widget/` - apps' chat widget; docs/chat.md
 - `src/web/develop/` - the Develop page; docs/develop.md
 - `src/web/dock/` - app pages' floating button; docs/feedback.md
 - `src/web/feedback-widget/` - Fix this on app pages; docs/feedback.md
