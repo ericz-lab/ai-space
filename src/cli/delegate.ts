@@ -1,6 +1,7 @@
 import { delegateName } from "../space/agents/delegation-view.ts";
 import { need, noMore, parseArgs } from "./args.ts";
-import { Client } from "./client.ts";
+import type { Client } from "./client.ts";
+import { turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -23,10 +24,8 @@ const START_TIMEOUT_MS = 10 * 60_000;
 
 /** The client with the turn's run token when there is one, else the operator's. */
 async function client(ctx: Ctx, needToken: boolean): Promise<Client> {
-  const base = await ctx.client();
-  const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  if (!token && needToken) throw new UsageError("SPACE_RUN_TOKEN is not set: only an agent's running turn can start a delegation or add to one");
-  return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
+  if (needToken && !ctx.io.env.SPACE_RUN_TOKEN?.trim()) throw new UsageError("SPACE_RUN_TOKEN is not set: only an agent's running turn can start a delegation or add to one");
+  return turnClient(ctx);
 }
 
 const idOf = (raw: string): number => {
