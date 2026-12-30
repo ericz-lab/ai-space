@@ -67,6 +67,7 @@
 "This address is not an ai-space panel" = "这个地址不是 ai-space 面板";
 "not an ai-space response" = "不是 ai-space 的响应";
 "Retry" = "重试";
+"Try Again" = "重试";
 "Below is what this Space had %@. It may have changed." = "下面是这个 Space 在%@的内容，现在可能已经变化。";
 "offline" = "离线";
 "offline, last seen %@" = "离线，最后在线：%@";
@@ -599,6 +600,7 @@
 "Runtime: %@" = "运行时：%@";
 "Not a runtime there" = "那台机器未配置";
 "Add to runtimes.yaml" = "加到 runtimes.yaml";
+"Added. Restart ai-space to offer it." = "已添加，重启 ai-space 后可用。";
 "Added as runtime %@. Restart ai-space to offer it." = "已添加为运行时 %@，重启 ai-space 后生效。";
 "Unreachable" = "无法连接";
 "Offline · last known" = "离线 · 上次的结果";
