@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fmtDuration } from "../../format.ts";
+import { dateTime, fmtDuration } from "../../format.ts";
 import { Glyph } from "../../Glyph.tsx";
 import type { PanelProps } from "../DevelopPanels.tsx";
 import { type Key, useLang } from "../../i18n.ts";
@@ -110,7 +110,7 @@ export default function PullRequestPanel({ session, facts, onSend, reloadFacts }
               <span className="develop-quiet">{t("orders.pr.noChecks")}</span>
             )}
           </p>
-          <p className="develop-quiet dp-small">{t("orders.pr.checkedAt", { time: new Date(pr.checkedAt).toLocaleString() })}</p>
+          <p className="develop-quiet dp-small">{t("orders.pr.checkedAt", { time: dateTime(pr.checkedAt, lang) })}</p>
           {/* The checks by name, failing first */}
           {list && list.length > 0 && (
             <ul className="dp-checklist" aria-label={t("develop.p.checkList", { n: list.length })}>
