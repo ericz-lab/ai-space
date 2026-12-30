@@ -45,6 +45,13 @@ final class WebCookieSession: NSObject, WKNavigationDelegate, WKHTTPCookieStoreO
         return cookies
     }
 
+    /// Empties the store, the cookies first. WebKit may hold its files for as long as the app runs.
+    func empty() async {
+        let store = dataStore.httpCookieStore
+        for cookie in await cookies() { await store.deleteCookie(cookie) }
+        await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
     private func finish() {
         ready = true
         let callers = waiting

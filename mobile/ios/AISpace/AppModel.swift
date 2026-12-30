@@ -696,12 +696,14 @@ final class AppModel: ObservableObject {
         shareSignedOut.insert(id)
         cookieSessions[id]?.invalidateSharedCookies()
         if let connection = store.connection(id) { try? ShareAccess.clear(connection) }
+        let cookies = cookieSession(id)
         discard(id)
         screens.forget(id)
         store.remove(id)
         try? ShareAccess.store().publish(store.connections)
         if selectedID == id { selectedID = store.defaultConnection?.id }
-        // The store's files go once WebKit has let go of it.
+        // What it holds goes at once; its empty files once WebKit has let go of them.
+        Task { await cookies.empty() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
         }
