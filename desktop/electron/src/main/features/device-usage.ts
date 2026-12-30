@@ -67,7 +67,8 @@ export const deviceUsageFeature: Feature = {
         if (!BrowserWindow.getFocusedWindow()) usage.setActive(false);
       }, 100);
     });
-    app.on("before-quit", () => usage.setActive(false));
+    // Not for a quit that waits for the pages with unsaved changes (src/main/index.ts `quit`): it comes again once they let go.
+    app.on("before-quit", (e) => e.defaultPrevented || usage.setActive(false));
     let last = "";
     ctx.state.onChange((s) => {
       const key = `${s.selected ?? ""} ${s.route} ${appShown(s.route, s.shell?.url) ?? ""}`;

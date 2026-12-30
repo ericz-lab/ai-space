@@ -22,6 +22,7 @@ import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { appHome, builtinOf, builtinPage, type OpenAction, type OpenContext, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
 import { clientKey, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
+import { windowClose } from "../shared/leave.ts";
 import { responseProblem } from "../shared/app-view.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
@@ -37,6 +38,8 @@ import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
 import { JsonFile } from "./files.ts";
 import { Ipc, push } from "./ipc.ts";
+import type { LeavePage } from "./leave.ts";
+import { leaveDialog } from "./leave-dialog.ts";
 import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript, shellHash } from "./panel-commands.ts";
@@ -109,6 +112,20 @@ if (!single) app.quit();
 
 let quitting = false;
 let win: BrowserWindow | null = null;
+/**
+ * Every way to quit (the menu, the tray, the system, closing the window where that ends the client, a
+ * restart for an update) comes here: the pages are asked first, all in one question, and only then is
+ * the client quitting.
+ */
+async function quit(ready: () => boolean = () => true): Promise<void> {
+  if (!quitting && (!(await leave.may(app, () => [...views.pages(), ...panelPages()], () => win)) || !ready())) return;
+  quitting = true;
+  views.letGo();
+  app.quit();
+}
+/** The panels of older Spaces are frames of the window's own page. */
+const panelPages = (): LeavePage[] =>
+  win && !win.isDestroyed() ? spaces.all().map((sp) => ({ name: sp.conn.name, frames: () => (win?.webContents.mainFrame.framesInSubtree ?? []).filter((f) => connOfUrl(f.url)?.toLowerCase() === sp.conn.id.toLowerCase()) })) : [];
 let settings: Settings = parseSettings(null);
 /** The language saved when the client started (the `language` flow: a panel that loads never changes it). */
 let savedLanguage: Settings["language"] = "system";
@@ -210,6 +227,7 @@ const hub = new StateHub({
 let selected: string | undefined;
 
 /** The client's settings over the new shell's Settings page. */
+const leave = leaveDialog({ lang, quiet, log: say });
 const settingsView = new SettingsView({
   preload: join(DIST, "preload.cjs"),
   platform,
@@ -228,6 +246,7 @@ const settingsView = new SettingsView({
   },
 });
 const views: Views = new Views({
+  leave,
   settings: settingsView,
   platform,
   devTools: flags.devtools,
@@ -824,12 +843,13 @@ function openMainWindow(): void {
   win = createMainWindow({ distDir: DIST, ...(flags.size ?? {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
   views.attach(win);
   win.on("close", (e) => {
-    if (quitting || quiet) return;
-    // Closing hides the window: the client keeps running in the menu bar / tray, the Dock reopens it.
-    if (platform === "darwin" || settings.menuBar) {
-      e.preventDefault();
-      win?.hide();
-    }
+    if (quiet) return;
+    const does = windowClose({ platform, menuBar: settings.menuBar, quitting });
+    if (does === "close") return;
+    e.preventDefault();
+    // Hidden, the client keeps running in the menu bar / tray, the Dock reopens it.
+    if (does === "hide") win?.hide();
+    else void quit();
   });
   win.on("closed", () => {
     win = null;
@@ -848,6 +868,10 @@ function openMainWindow(): void {
   w.on("focus", () => {
     freshen(selected);
     mic.returned();
+  });
+  // Of its own accord this page never leaves; a panel's frame in it may.
+  w.webContents.on("will-prevent-unload", (e) => {
+    if (quitting || leave.now(BRAND.name, w)) e.preventDefault();
   });
   w.webContents.on("zoom-changed", () => setTimeout(looks, 0));
   w.webContents.on("did-finish-load", () => {
@@ -922,10 +946,7 @@ register("about", () => app.showAboutPanel());
 // Settings… (the app menu, ⌘, , the tray): Settings at the client's own sections.
 register("preferences", () => openSettings());
 register("edit-connections", () => openSettings("connections"));
-register("quit", () => {
-  quitting = true;
-  app.quit();
-});
+register("quit", () => quit());
 register("close-window", () => win?.close());
 register("main-window", () => showWindow());
 register("back-to-space", () => showWindow("/"));
@@ -1038,6 +1059,8 @@ const ctx: Ctx = {
   state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value), onChange: (fn) => hub.onChange(fn) },
   links: { onLink: (fn) => takeLink(fn) },
   network: { onBack: (fn) => void networkBack.push(fn) },
+  leave,
+  quit,
   busy: { add: (under) => void busy.push(under), now: () => busy.some((under) => under()) },
   commands: { register, run: runCommand },
   menu: {
@@ -1074,13 +1097,17 @@ ipc.handle("space.signIn", () => signInTo(spaces.get(selected)));
 ipc.handle("tabs.select", (_e, id) => {
   if (typeof id === "string") go(`/app/${encodeURIComponent(id)}`);
 });
-ipc.handle("tabs.command", (_e, id, command) => {
+ipc.handle("tabs.command", async (_e, id, command) => {
   if (!selected || typeof id !== "string" || !["back", "forward", "reload", "browser", "close"].includes(command)) return;
   const tabs = views.list(selected);
   const i = tabs.findIndex((x) => x.id === id);
-  views.command(selected, id, command);
-  if (command === "close" && shownTab() === id) {
-    const rest = views.list(selected);
+  if (command !== "close") return views.command(selected, id, command);
+  const conn = selected;
+  const front = shownTab() === id;
+  if (!(await views.leave(conn, id))) return;
+  // The tab after it, unless another was chosen while the person was asked.
+  if (front && selected === conn && shownTab() === id) {
+    const rest = views.list(conn);
     go(rest.length ? `/app/${encodeURIComponent(rest[Math.min(i, rest.length - 1)]!.id)}` : "/");
   }
 });
@@ -1205,8 +1232,10 @@ app.on("second-instance", (_e, argv) => {
   for (const l of secondListeners) l(argv);
 });
 
-app.on("before-quit", () => {
-  quitting = true;
+app.on("before-quit", (e) => {
+  if (quitting) return;
+  e.preventDefault();
+  void quit();
 });
 app.on("will-quit", () => sockets.closeAll());
 app.on("activate", () => showWindow());

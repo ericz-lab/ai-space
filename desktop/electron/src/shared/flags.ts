@@ -20,7 +20,7 @@
  *                          sign-ins, the Space away, a place or an app's tab for a picture), older (a
  *                          Server from before the shell), terminal, voice (with --fake-media),
  *                          direct-local, theme, language (without --lang), builtins, inbox, timing,
- *                          popups, downloads (and downloads-<running|failed|toast|saved> for their
+ *                          popups, leave, downloads (and downloads-<running|failed|toast|saved> for their
  *                          pictures), settings-alone, maximize, preview, bar-tint and flicker (both
  *                          record the window: dev/bar-tint.ts, dev/flicker.ts)
  *   --selftest             a run checks the window's life, the tray, the menus, links and a

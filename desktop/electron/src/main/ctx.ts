@@ -20,6 +20,7 @@ import type { ShellSay } from "../shared/shell-page.ts";
 import type { ClientState } from "../shared/state.ts";
 import type { Connections } from "./connections.ts";
 import type { Handler } from "./ipc.ts";
+import type { Leave } from "./leave.ts";
 import type { LoginItem } from "./login.ts";
 import type { Space } from "./spaces.ts";
 import type { Views } from "./views.ts";
@@ -127,6 +128,11 @@ export type Ctx = {
 
   /** What a restart of the client would cut off (a dictation, a Live Desk session): each feature says when it is under way. */
   busy: { add(under: () => boolean): void; now(): boolean };
+
+  /** "Leave without saving?", for a page of a feature's own. */
+  leave: Leave<BrowserWindow>;
+  /** Quits once no page objects, or the person leaves those that do; `ready` runs right before, and false from it keeps the client running. */
+  quit(ready?: () => boolean): Promise<void>;
 
   /** Commands by id, for the menu, the tray and the shortcuts. */
   commands: { register(id: string, fn: Command): void; run(id: string, arg?: unknown): void };

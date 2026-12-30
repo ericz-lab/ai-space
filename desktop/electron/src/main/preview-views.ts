@@ -59,6 +59,8 @@ export type PreviewViewsOptions = {
   log(line: string): void;
   /** A link or a download leaving the preview: the system browser (index.ts `external`, nothing in a test run). */
   openExternal(url: string): void;
+  /** A page objects to a navigation (unsaved changes): whether it goes on. */
+  leave(name: string): boolean;
   background(): string;
   quiet: boolean;
   /** The picker's bundle (dist/preview-pick.js). */
@@ -418,6 +420,9 @@ export class PreviewViews {
     wc.on("will-frame-navigate", guard);
     wc.on("will-redirect", guard);
     wc.on("will-attach-webview", (ev) => ev.preventDefault());
+    wc.on("will-prevent-unload", (ev) => {
+      if (this.o.leave(wc.getTitle() || wc.getURL())) ev.preventDefault();
+    });
     wc.on("input-event", (_ev, i) => {
       if (GESTURE_INPUTS.has(i.type)) e.input = Date.now();
     });

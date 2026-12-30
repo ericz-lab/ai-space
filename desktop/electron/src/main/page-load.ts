@@ -23,6 +23,8 @@ export class PageLoad {
   private url = "";
   private tries = 0;
   private slow = 0;
+  /** What the timer running waits for, to begin that wait again. */
+  private rest: (() => void) | undefined;
 
   constructor(private readonly o: Loading, private readonly pageMs = PAGE_ENDS_MS, private readonly readyMs = READY_ENDS_MS) {}
 
@@ -42,10 +44,20 @@ export class PageLoad {
     });
   }
 
+  /** A load is on its way, or its page's scripts. */
+  get under(): boolean {
+    return this.timer !== undefined;
+  }
+
+  /** The person was asked whether to leave the page before: the time that took was not the network's. */
+  asked(): void {
+    this.rest?.();
+  }
+
   /** It is there, failed by itself, or the page went elsewhere. */
   over(): void {
     clearTimeout(this.timer);
-    this.timer = undefined;
+    this.timer = this.rest = undefined;
   }
 
   /** The network changed: what is on its way does not come any more. */
@@ -65,11 +77,13 @@ export class PageLoad {
 
   private wait(ms: number | undefined, late: () => void): void {
     clearTimeout(this.timer);
+    this.rest = () => this.wait(ms, late);
     // The last try of the scripts has no end of ours.
     this.timer = setTimeout(late, ms ?? 2 ** 31 - 1);
   }
 
   private again(): void {
+    this.rest = undefined;
     this.o.stop();
     if (this.tries >= this.pageMs.length) {
       this.over();
