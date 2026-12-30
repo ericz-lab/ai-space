@@ -215,6 +215,62 @@ export function killWindowsTree(pid: number): void {
   }
 }
 
+/** A process that was asked to end and still runs this much later is killed, with its children. */
+export const END_GRACE_MS = 4_000;
+const ending = new WeakSet<Bun.Subprocess>();
+
+/**
+ * Ask a runtime process to end (SIGTERM), `tree` its children too, and kill (SIGKILL) what still runs
+ * `graceMs` later: a CLI that hangs, or takes the signal and goes on, would otherwise stay with everything
+ * it started. The children of a process that ended by itself in that time are left, unless they were
+ * asked too: what it left on purpose (a shared background service) is not ours. Nothing waits for the
+ * timer, a shutdown included. Repeating it changes nothing.
+ */
+export function endProcess(proc: Bun.Subprocess, opts: { tree?: boolean; graceMs?: number } = {}): void {
+  // Until it has been reaped the id is the process's own; after that it may be anyone's.
+  const running = () => proc.exitCode === null && proc.signalCode === null;
+  if (!running() || ending.has(proc)) return;
+  ending.add(proc);
+  const send = (pids: number[], signal: "SIGTERM" | "SIGKILL") => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, signal);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  // Windows has no signal to ignore: this ends it at once.
+  if (process.platform === "win32") return void proc.kill();
+  // Listed before anything ends: a parent's children move to init.
+  const asked = opts.tree ? startTimes(descendants(proc.pid)) : new Map<number, number>();
+  send([proc.pid, ...asked.keys()], "SIGTERM");
+  setTimeout(() => {
+    const tree = running() ? [proc.pid, ...descendants(proc.pid)] : [];
+    // `ps` tells a start to the second, on Linux from a clock that may be one off.
+    const now = asked.size ? startTimes([...asked.keys()]) : asked;
+    const left = [...now].filter(([pid, at]) => Math.abs(at - asked.get(pid)!) <= 2_000).map(([pid]) => pid);
+    send([...new Set([...tree, ...left])], "SIGKILL");
+  }, opts.graceMs ?? END_GRACE_MS).unref?.();
+}
+
+/** When each of these processes that runs started (ms), which tells one from a later one with its id. */
+function startTimes(pids: number[]): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!pids.length) return out;
+  try {
+    const r = Bun.spawnSync(["ps", "-o", "pid=,lstart=", "-p", pids.join(",")], { stdout: "pipe", stderr: "ignore", env: { ...process.env, LC_ALL: "C" } });
+    for (const line of r.stdout.toString().split("\n")) {
+      const [, pid, at] = /^\s*(\d+)\s+(.+)$/.exec(line) ?? [];
+      const ms = Date.parse(at ?? "");
+      if (pid && Number.isFinite(ms)) out.set(Number(pid), ms);
+    }
+  } catch {
+    /* no `ps` */
+  }
+  return out;
+}
+
 /** Every process below `root`, from one `ps` listing; none when it cannot be read. */
 export function descendants(root: number): number[] {
   let listing = "";

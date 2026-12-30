@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readFile as readBytes, realpath, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile as readBytes, realpath, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -8,7 +8,8 @@ import type { GhRunner } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, defaultBranch } from "./changes.ts";
 import { DevelopCli } from "./cli.ts";
-import { PanelService } from "./panels.ts";
+import { PanelService, type PanelServiceOptions } from "./panels.ts";
+import type { MissedSnapshot } from "./rewind-service.ts";
 import { createDevelopPanelRoutes } from "./panels-api.ts";
 import { PreviewService } from "./preview.ts";
 import { DevelopError, DevelopService } from "./service.ts";
@@ -51,7 +52,7 @@ async function repo(name: string): Promise<string> {
 }
 
 /** A panel service over sessions in `cwds` (ids 1, 2, …), with a worktree record for some. */
-function service(sessions: Record<number, { cwd: string; worktree?: Worktree }>, gh?: GhRunner) {
+function service(sessions: Record<number, { cwd: string; worktree?: Worktree }>, gh?: GhRunner, more: Partial<PanelServiceOptions> = {}) {
   const db = new Database(":memory:");
   new DevelopStore(db); // the sessions' table
   const session = (id: number): DevelopSession => {
@@ -60,7 +61,7 @@ function service(sessions: Record<number, { cwd: string; worktree?: Worktree }>,
     return { id, projectId: 1, cwd: s.cwd, worktreeId: s.worktree?.id ?? null, sid: null, forkSid: null, title: "", runtime: null, model: null, permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, createdAt: 0, lastActiveAt: 0 };
   };
   const worktree = (id: number) => Object.values(sessions).find((s) => s.worktree?.id === id)?.worktree;
-  return new PanelService({ db, session, worktree, log: () => {}, ...(gh ? { gh } : {}) });
+  return new PanelService({ db, session, worktree, log: () => {}, ...(gh ? { gh } : {}), ...more });
 }
 
 /** Everything of the person's a snapshot must not touch. */
@@ -114,7 +115,7 @@ describe("turn snapshots", () => {
     await writeFile(join(dir, "a.txt"), "one\nTWO\nthree\n");
     await utimes(join(dir, "a.txt"), tick, tick);
     await utimes(join(dir, ".git", "index"), tick, tick);
-    expect(await git(dir, "show", `${await treeNow(dir)}:a.txt`)).toBe("one\nTWO\nthree");
+    expect(await git(dir, "show", `${(await treeNow(dir)).tree}:a.txt`)).toBe("one\nTWO\nthree");
   });
 
   test("a turn that never starts (a fork, a refusal) keeps nothing; a directory git does not know has none", async () => {
@@ -129,6 +130,36 @@ describe("turn snapshots", () => {
     expect((await list(dir, 900)).map((s) => s.runId)).toEqual(["run-1"]);
     await p.beforeTurn({ id: 901, cwd: plain });
     await p.turnStarted(901, "run-3");
+  });
+
+  test("only the newest 200 turns keep theirs, without asking for a prune", async () => {
+    const dir = await repo("snap-cap");
+    const p = service({ 910: { cwd: dir } });
+    const tree = (await treeNow(dir)).tree;
+    const commit = await git(dir, "commit-tree", "-m", "space develop: session 910, turn 1, run r", tree);
+    for (let n = 1; n <= 201; n++) await git(dir, "update-ref", `${SNAPSHOT_REFS}/910/${n}`, commit);
+    await p.beforeTurn({ id: 910, cwd: dir });
+    await p.turnStarted(910, "run-202");
+    const kept = (await list(dir, 910)).map((s) => s.n);
+    expect([kept.length, kept[0], kept.at(-1)]).toEqual([200, 3, 202]);
+  });
+
+  test("a turn whose snapshot was given up on, or failed, is told once it starts; one with a snapshot is not", async () => {
+    const dir = await repo("snap-missed");
+    const missed: [number, MissedSnapshot][] = [];
+    const more = { missed: (id: number, m: MissedSnapshot) => void missed.push([id, m]), now: () => 5 };
+    const late = service({ 911: { cwd: dir } }, undefined, { ...more, snapshotWaitMs: 0 });
+    await late.beforeTurn({ id: 911, cwd: dir });
+    expect(missed).toEqual([]);
+    await late.turnStarted(911, "run-late");
+    await service({ 911: { cwd: dir } }, undefined, more).beforeTurn({ id: 911, cwd: dir });
+    const p = service({ 911: { cwd: dir } }, undefined, more);
+    await p.beforeTurn({ id: 911, cwd: dir });
+    await p.turnStarted(911, "run-ok");
+    await writeFile(join(dir, ".git", "index"), "not an index");
+    await p.beforeTurn({ id: 911, cwd: dir });
+    await p.turnStarted(911, "run-failed");
+    expect(missed).toEqual([[911, { runId: "run-late", at: 5, why: "late" }], [911, { runId: "run-failed", at: 5, why: "failed" }]]);
   });
 
   test("a repository without a commit yet gets a snapshot with no parent", async () => {
@@ -268,6 +299,20 @@ describe("changes", () => {
     await expect(q.diff(952, "turn", 9)).rejects.toMatchObject({ status: 404, reason: "no-turn" });
   });
 
+  test("turn: a file that outgrew the snapshots is named, not shown as deleted", async () => {
+    const dir = await repo("turn-large");
+    await writeFile(join(dir, "run.txt"), "start\n");
+    const p = service({ 960: { cwd: dir } });
+    await p.beforeTurn({ id: 960, cwd: dir });
+    await p.turnStarted(960, "r1");
+    await truncate(join(dir, "run.txt"), 21 * 1024 * 1024);
+    await writeFile(join(dir, "a.txt"), "one\n");
+    const d = await p.diff(960, "turn");
+    expect(d.files.map((f) => f.path)).toEqual(["a.txt"]);
+    expect(d.totals).toEqual({ files: 1, additions: 0, deletions: 2 });
+    expect(d.leftOut).toEqual(["run.txt"]);
+  });
+
   test("a directory git does not know: the scopes say so", async () => {
     const plain = join(root, "plain");
     await mkdir(plain, { recursive: true });
@@ -375,6 +420,10 @@ describe("files", () => {
     expect(raw.headers.get("content-type")).toBe("image/png");
     expect(raw.headers.get("x-content-type-options")).toBe("nosniff");
     await expect(p.raw(970, "a.txt")).rejects.toMatchObject({ status: 415 });
+    // Any file to save, the way the viewer cannot show it.
+    const saved = await p.download(new Request("http://x/"), 970, "pic.png");
+    expect([saved.status, saved.headers.get("content-type"), saved.headers.get("content-disposition")]).toEqual([200, "application/octet-stream", `attachment; filename="pic.png"; filename*=UTF-8''pic.png`]);
+    for (const path of ["gone.pdf", "../outside.pdf", ".git/config"]) expect(await (await p.download(new Request("http://x/"), 970, path)).json()).toMatchObject({ ok: false, reason: "gone" });
   });
 
   test("traversal, .git and absolute paths outside are refused", async () => {

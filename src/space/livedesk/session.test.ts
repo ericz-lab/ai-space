@@ -950,14 +950,14 @@ describe("the end", () => {
       const s = setup();
       await s.start();
       s.adapter.last.emit({ type: "usage", inputTokens: 100, outputTokens: 20, audioSeconds: 3 });
-      s.adapter.last.emit({ type: "usage", inputTokens: 50 });
+      s.adapter.last.emit({ type: "usage", inputTokens: 50, cacheReadTokens: 7 });
       s.session.handleBinary(new Uint8Array(32_000));
       s.session.handleText(JSON.stringify({ type: "text", text: "hello" }));
       end(s);
       // A second end of any kind changes nothing.
       s.session.clientClosed();
       closedBoth(s);
-      expect(s.rows[0]).toMatchObject({ reason, ok, audioSeconds: 1, typedChars: 5, usage: { inputTokens: 150, outputTokens: 20 } });
+      expect(s.rows[0]).toMatchObject({ reason, ok, audioSeconds: 1, typedChars: 5, usage: { inputTokens: 150, outputTokens: 20, cacheReadTokens: 7 } });
       expect(s.rows[0]!.modelError !== undefined).toBe(!ok && reason !== "screen closed: screen locked");
       expect(s.socket.states().at(-1)).toBe("ended");
     }

@@ -62,7 +62,7 @@ What an app hands over. Everything is plain JSON.
 | `channels` | string[]? | Channel names. Default: the app's manifest default, otherwise `["default"]`. |
 | `key` | string? | Dedup key. A second notification with the same `app` and `key` inside `window` is recorded as `deduped` and not sent, if the first one was sent or is still queued (a skipped or failed one holds nothing back). |
 | `window` | duration? | Dedup window for `key`. Default `10m`. |
-| `wait` | boolean? | `true` makes the API call return only after delivery is attempted. Default `false` (202 immediately). |
+| `wait` | boolean? | `true` makes the API call return only after delivery is attempted (still `queued` when the provider cannot be reached). Default `false` (202 immediately). |
 | `reply` | object? | Where a reply from the inbox goes: `{ "topic": 12 }` (an Orders topic) or `{ "agent": "<app>/<agent>", "session": "<id>" }` (a chat session of one of the sender's own agents). See [Replying from the inbox](#replying-from-the-inbox). |
 | `actions` | object[]? | Up to three buttons the inbox shows on the thread: `{ "id", "label", "zh"?, "reply"? }`. See [Replying from the inbox](#replying-from-the-inbox). |
 
@@ -200,15 +200,15 @@ The engine is an outbox with per-channel workers.
 
 1. **Accept.** Validate, resolve channels, check dedup, write the notification and one `queued` delivery per channel. Return.
 2. **Send.** Each channel has one worker that drains its queue in order. Between two sends it waits the channel's minimum gap, applied per channel (`telegram`/`slack` 1 s, `feishu` 0.6 s, `discord` 0.5 s, `dingtalk`/`wecom` 3 s, `bark`/`ntfy`/`webhook` 0.2 s). This is the global rate limit the earlier copies lacked and one app's loop cannot starve another app.
-3. **Retry.** Network errors and 5xx retry three times with 1 s, 3 s, 10 s waits. A 429 waits for the provider's `retry_after` (Telegram `parameters.retry_after`, Discord `retry_after`, `Retry-After` header otherwise), at most 60 s, and does not count as an attempt. Other 4xx are final: the message is wrong, retrying cannot help. A message sent in several requests (split parts, several chats, a photo then text) is retried from the request that failed: the parts that arrived are not sent again. That record is kept in memory, so a message cut off by a restart is sent whole.
+3. **Retry.** 5xx, timeouts and connections that broke retry three times with 1 s, 3 s, 10 s waits, no more, as the message may have arrived. When no connection was made at all (this machine is offline, the provider's address does not resolve or answer) nothing arrived, so the delivery goes on after those waits, 30 s and then 60 s apart, until the notification is an hour old; it stays `queued`, and what is behind it on the channel waits and goes out in order. Given up, it is `error` with the last reason. A 429 waits for the provider's `retry_after` (Telegram `parameters.retry_after`, Discord `retry_after`, `Retry-After` header otherwise), at most 60 s, and does not count as an attempt. Other 4xx are final: the message is wrong, retrying cannot help. A message sent in several requests (split parts, several chats, a photo then text) is retried from the request that failed: the parts that arrived are not sent again. That record is kept in memory, so a message cut off by a restart is sent whole.
 4. **Degrade.** A failed photo upload retries as text with the same content, once. Text never gets lost because an image was too large.
 5. **Record.** Every attempt updates the delivery row. The last error text is kept as is, including the provider's body, which is what one needs to fix a broken webhook.
 
 Rules the engine enforces:
 
-- **Never block the app.** The default call returns before any network activity. `wait: true` exists for the last message before a process exits.
+- **Never block the app.** The default call returns before any network activity. `wait: true` exists for the last message before a process exits; when the provider cannot be reached it returns after the first tries with the delivery still `queued` and the reason as its `error`. A channel's test message is given up then.
 - **Storms are throttled twice.** `key` dedups identical alerts inside the window. On top of that, each app is limited to 30 notifications per channel per 10 minutes; past the limit the engine records the rest as `skipped` and sends one `⚠️ [app] Notifications suppressed` notice per window saying until when. A chat that receives 300 messages is a chat nobody reads.
-- **Restart.** Queued deliveries survive in SQLite and are drained on start, oldest first. Deliveries older than one hour that were never sent are marked `skipped` with reason `stale` instead of arriving late and confusing whoever reads them.
+- **Restart.** Queued deliveries survive in SQLite and are drained on start, oldest first, those that waited for a connection too. Deliveries older than one hour that were never sent are marked `skipped` with reason `stale` instead of arriving late and confusing whoever reads them.
 - **Disabled means skipped, not lost.** A channel with `_ENABLED=false` records `skipped`; flipping it on does not replay history.
 
 ## Storage
@@ -307,7 +307,7 @@ Not verified: an approval or a question answered from the thread on a real agent
 
 A conversation tells the person when it needs them, whoever it is with: an ordinary chat with an agent (`src/space/conversations/notices.ts`) as a Develop session does ([develop.md](develop.md#notifications)). Sent as app `space` through the `default` channel; without one, the inbox alone has it.
 
-- **When.** A turn waits for the person, on an approval or a question: level `warn`, what is asked. With the setting `all` also when a turn ends (`success`) or fails (`warn`); never when the person stopped it. One message per wait, keyed `conversation:<id>:needs` and `conversation:<id>:end`, so each is one thread in the inbox.
+- **When.** A turn waits for the person, on an approval or a question: level `warn`, what is asked. With the setting `all` also when a turn ends (`success`) or fails (`warn`); never when the person stopped it. One message per wait (naming the first request; when that one is answered and another it was not told of still waits, one for that too, 20 seconds later), keyed `conversation:<id>:needs` and `conversation:<id>:end`, so each is one thread in the inbox.
 - **One setting.** `all`, `needs-you` (default) or `off`, the Develop page's own (`/api/develop/settings`), in Settings › Notifications and in the Develop sidebar: a person who wants to hear of an agent that waits wants it of every agent.
 - **After 20 seconds.** A request is told of when it still waits after that long. The shell says which conversation it shows; the old panel, an app's assistant and the phone apps' own chat do not, and whoever sits in front of one of those has answered by then. An end is told of at once.
 - **Not while it is open** in a page someone looks at. The shell names what it shows on its stream (`GET /api/conversations/watch?open=<id>`), which closes when the page is hidden; a hub passes it on to the machine of the conversation with each reading of its list (`GET /api/peer/conversations?open=<id>`, every 5 s, good for 15 s). A page that goes away and leaves the request unanswered starts the 20 seconds again. A Develop session open in the shell counts as open for its own notifications too.
@@ -352,6 +352,7 @@ What that will need that this design does not provide: per-sender identity and a
 | --- | --- |
 | No channel configured | Recorded as `skipped`; the API succeeds; the app never errors because of notifications. |
 | Bot token revoked | 401 from the provider is final; delivery `error` with the body; `GET /api/notify/channels` shows the last error; nothing retries forever. |
+| Offline, or the provider cannot be reached | Tried again until the notification is an hour old, across a restart; then `error`. |
 | Provider rate limits | Wait `retry_after`, resend; the app already returned. |
 | App sends from a tight loop | Per-app cap, one suppression message, rest `skipped`. |
 | Same alert every minute for an hour | `key` dedup; one message per window. |

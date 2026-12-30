@@ -3,15 +3,15 @@ import type { SteerInput } from "../runtimes/types.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import type { ConversationService } from "../conversations/service.ts";
-import { finalText } from "../feedback/prompt.ts";
+import { answeredText, finalText } from "../feedback/prompt.ts";
 import type { Handler } from "../http.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import type { PermissionService } from "../permissions/service.ts";
 import { cutText } from "../text.ts";
 import { LEVEL_MODE, narrower } from "../permissions/types.ts";
-import type { MessageRow, MessengerStore, PersonRow } from "./store.ts";
+import type { AnswerRow, MessageRow, MessengerStore, PersonRow } from "./store.ts";
 import { APPROVAL_CODE, BIND_CODE, type Lang, type Said, bindCodeOf, commandOf, decisionOf, framed, langOf, newCode, say, split, visible } from "./text.ts";
-import type { Connection, Incoming, Messenger, MessengerView, Platform } from "./types.ts";
+import { type Connection, type Incoming, type Messenger, type MessengerView, type Platform, SendLater } from "./types.ts";
 
 /**
  * Agents talked to from a chat app (docs/messengers.md): who is heard, the turns their messages start, and what goes
@@ -22,7 +22,9 @@ import type { Connection, Incoming, Messenger, MessengerView, Platform } from ".
  */
 
 const MINUTE = 60_000;
-export const LIMITS = { aMinute: 20, waiting: 20, text: 10_000, parts: 8, codes: 10, wrongCodes: 20, codeMs: 10 * MINUTE, detail: 1500 } as const;
+export const LIMITS = { aMinute: 20, waiting: 20, text: 10_000, parts: 8, codes: 10, wrongCodes: 20, codeMs: 10 * MINUTE, detail: 1500, answerMs: 24 * 60 * MINUTE } as const;
+/** Between tries of answers that could not be sent, twice as long each time. */
+const AGAIN = { first: MINUTE, longest: 30 * MINUTE };
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
 
 export class MessengerError extends Error {
@@ -46,11 +48,13 @@ export type MessengerOptions = {
   /** Values never to leave in an answer. */
   secrets?: () => string[];
   now?: () => number;
+  /** The first wait before an unsent answer is tried again, for tests. */
+  againMs?: number;
   log?: (line: string) => void;
 };
 
 /** A turn a person's messages started. */
-type Turn = { run: string; user: string; message: string; lines: string[]; told: Set<string>; codes: Map<string, string>; question?: PendingRequest; ownerTold: boolean };
+type Turn = { run: string; user: string; message: string; lines: string[]; answers: number; told: Set<string>; codes: Map<string, string>; question?: PendingRequest; ownerTold: boolean };
 
 export class MessengerService {
   private messenger: Messenger | undefined;
@@ -63,12 +67,17 @@ export class MessengerService {
   private wrong = 0;
   private readonly recent = new Map<string, number[]>();
   private readonly toldFast = new Map<string, number>();
+  /** People whose answers are being sent now. */
+  private readonly sending = new Set<string>();
+  private again: ReturnType<typeof setTimeout> | undefined;
+  private againMs: number;
   private readonly offs: (() => void)[];
   private readonly now: () => number;
   private closed = false;
 
   constructor(private readonly o: MessengerOptions) {
     this.now = o.now ?? Date.now;
+    this.againMs = o.againMs ?? AGAIN.first;
     this.offs = [
       // A turn that ended makes room for what waits, whoever started it.
       o.runs.watch((news) => { if (news.type === "run" && news.run.status !== "running") this.pumpAll(); }),
@@ -83,12 +92,13 @@ export class MessengerService {
     this.messenger?.stop();
     this.messenger = messenger;
     this.appId = appId;
-    messenger?.start({ message: (m) => this.receive(m), changed: () => {} });
+    messenger?.start({ message: (m) => this.receive(m), changed: () => { if (messenger.connection().state === "ready") this.sendAll(); } });
     if (messenger) this.resume();
   }
 
   close(): void {
     this.closed = true;
+    clearTimeout(this.again);
     this.messenger?.stop();
     for (const off of this.offs) off();
   }
@@ -101,6 +111,7 @@ export class MessengerService {
       if (run?.status === "running" || !run) this.finish(m, this.text(m.user, "cutOff"));
       else this.follow(run.id, m);
     }
+    this.sendAll();
     this.pumpAll();
   }
 
@@ -337,10 +348,18 @@ export class MessengerService {
 
   /** Follow a turn to its end, then send what it said. */
   private follow(run: string, m: Pick<MessageRow, "id" | "user">): void {
-    const t: Turn = { run, user: m.user, message: m.id, lines: [], told: new Set(), codes: new Map(), ownerTold: false };
+    const t: Turn = { run, user: m.user, message: m.id, lines: [], answers: 0, told: new Set(), codes: new Map(), ownerTold: false };
     this.turns.set(run, t);
-    this.o.runs.subscribe(run, 0, { onEvent: (e) => t.lines.push(e.line), onEnd: (r) => this.ended(t, r) });
+    this.o.runs.subscribe(run, 0, { onEvent: (e) => this.heard(t, e.line), onEnd: (r) => this.ended(t, r) });
     this.asks(run);
+  }
+
+  /** A line of the turn. An answer given before a message added to it was read goes out at once: the turn's end tells only the last. */
+  private heard(t: Turn, line: string): void {
+    const said = answeredText(line);
+    if (said === undefined) return void t.lines.push(line);
+    t.lines = [];
+    if (this.turns.get(t.run) === t && said.trim()) this.answer(t.user, said.trim(), `${t.message}:answer${++t.answers}`);
   }
 
   private ended(t: Turn, run: RunInfo): void {
@@ -353,9 +372,9 @@ export class MessengerService {
     this.finish({ id: t.message, user: t.user }, words);
   }
 
-  /** The last word on a message: it counts as answered once the platform has it. */
+  /** The last word on a message. */
   private finish(m: Pick<MessageRow, "id" | "user">, words: string): void {
-    this.tell(m.user, words, m.id, () => this.o.store.done(m.id));
+    this.answer(m.user, words, m.id, m.id);
   }
 
   // ------------------------------------------------------------------ what an agent asks
@@ -376,7 +395,7 @@ export class MessengerService {
       if (r.questions?.length === 1 && !isOwnRequest(r.id)) {
         t.question = r;
         this.tell(t.user, questionText(r), key);
-      } else if (p.approve && !r.questions?.length && !isOwnRequest(r.id) && r.title.length + r.detail.length <= LIMITS.detail) {
+      } else if (p.approve && !r.questions?.length && !isOwnRequest(r.id) && r.title.length + (r.body?.length ?? 0) + r.detail.length <= LIMITS.detail) {
         const code = newCode(APPROVAL_CODE);
         t.codes.set(code, r.id);
         this.tell(t.user, say(lang, "approve", requestText(r), code), key);
@@ -417,23 +436,99 @@ export class MessengerService {
     return say(this.lang(user), key, ...words);
   }
 
-  private tell(user: string, words: string, key: string, sent?: () => void): void {
-    const messenger = this.messenger;
-    if (!messenger) return;
+  /** An agent's answer: kept until it is sent, also over a lost connection or a restart. */
+  private answer(user: string, words: string, id: string, message?: string): void {
+    if (!this.o.store.person(user)) return void (message !== undefined && this.o.store.done(message));
+    this.o.store.answer({ id, user, text: this.withoutSecrets(words), at: this.now() }, message);
+    void this.send(user);
+  }
+
+  private sendAll(): void {
+    clearTimeout(this.again);
+    this.again = undefined;
+    for (const user of new Set(this.o.store.unsent().map((a) => a.user))) void this.send(user);
+  }
+
+  /** What a person has not been sent yet, in order, as far as it goes now. */
+  private async send(user: string): Promise<void> {
+    if (this.sending.has(user)) return;
+    this.sending.add(user);
+    try {
+      while (!this.closed && this.messenger) {
+        const a = this.o.store.unsent().find((x) => x.user === user);
+        if (!a) return;
+        const messenger = this.messenger;
+        if (await this.sendAnswer(messenger, a)) this.againMs = this.o.againMs ?? AGAIN.first;
+        // With another app's connection since, it goes on there.
+        else if (messenger === this.messenger) return this.tryAgain();
+      }
+    } catch (e) {
+      this.log(`an answer could not be worked on: ${(e as Error).message}`);
+    } finally {
+      this.sending.delete(user);
+    }
+  }
+
+  private tryAgain(): void {
+    if (this.closed || this.again) return;
+    this.again = setTimeout(() => this.sendAll(), this.againMs);
+    this.again.unref?.();
+    this.againMs = Math.min(this.againMs * 2, AGAIN.longest);
+  }
+
+  /** False when it has to be tried again. One too old, or that could arrive a second time by now, is given up: it stays in the conversation. */
+  private async sendAnswer(messenger: Messenger, a: AnswerRow): Promise<boolean> {
+    const give = (why: string) => {
+      this.log(`an answer was not sent: ${why}`);
+      this.o.store.sent(a.id);
+      return true;
+    };
+    if (this.now() - a.at > LIMITS.answerMs) return give("it is too old by now");
+    if (a.tried !== null && this.now() - a.tried > messenger.onceMs) return give("it may have arrived before");
+    let tried = a.tried;
+    const parts = this.partsOf(a.user, a.text, messenger);
+    // `a.parts` have arrived already.
+    for (let i = a.parts; i < parts.length; i++) {
+      // Unbound meanwhile: nothing more reaches them.
+      if (!this.o.store.person(a.user)) return this.o.store.sent(a.id), true;
+      // Written down first: a process that dies in the middle does not know whether it arrived.
+      this.o.store.tried(a.id, i, tried ?? this.now());
+      try {
+        await messenger.send(a.user, parts[i]!, `${a.id}#${i}`);
+      } catch (e) {
+        if (this.closed) return false;
+        if (!(e instanceof SendLater)) return give((e as Error).message);
+        if (tried === null && !e.unsure) this.o.store.tried(a.id, i, null);
+        this.log(`an answer is not sent yet: ${e.message}`);
+        return false;
+      }
+      if (this.closed) return false;
+      tried = null;
+      this.o.store.tried(a.id, i + 1, null);
+    }
+    this.o.store.sent(a.id);
+    return true;
+  }
+
+  private partsOf(user: string, words: string, messenger: Messenger): string[] {
     const parts = split(this.withoutSecrets(words), messenger.maxText);
     if (parts.length > LIMITS.parts) parts.splice(LIMITS.parts, Infinity, this.text(user, "more"));
+    return parts;
+  }
+
+  /** A word about the chat itself, worth nothing later: not kept when it cannot be sent. */
+  private tell(user: string, words: string, key: string): void {
+    const messenger = this.messenger;
+    if (!messenger) return;
+    const parts = this.partsOf(user, words, messenger);
     void (async () => {
       for (const [i, part] of parts.entries()) {
         // Unbound meanwhile: nothing more reaches them.
         if (!this.o.store.person(user)) return;
         await messenger.send(user, part, `${key}#${i}`);
       }
-      sent?.();
     })().catch((e: Error) => {
-      if (this.closed) return;
-      this.log(`an answer was not sent: ${e.message}`);
-      // Tried several times already; the answer stays in the conversation.
-      if (messenger === this.messenger) sent?.();
+      if (!this.closed) this.log(`a message was not sent: ${e.message}`);
     });
   }
 
@@ -454,10 +549,13 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /** What a request would do, whole and with nothing hidden in it, in a block of its own. */
 function requestText(r: PendingRequest): string {
-  const detail = visible(r.detail.trim());
-  // A fence longer than any in the text, so the text cannot end it.
-  const fence = "`".repeat(Math.max(3, ...[...detail.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-  return [visible(r.title), ...(detail ? [`${fence}\n${detail}\n${fence}`] : [])].join("\n");
+  const block = (words: string): string[] => {
+    const text = visible(words.trim());
+    // A fence longer than any in the text, so the text cannot end it.
+    const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    return text ? [`${fence}\n${text}\n${fence}`] : [];
+  };
+  return [visible(r.title), ...block(r.body ?? ""), ...block(r.detail)].join("\n");
 }
 
 function questionText(r: PendingRequest): string {

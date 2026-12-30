@@ -15,6 +15,7 @@ import { kindById } from "./kinds/index.ts";
 import type { Warning } from "./kinds/types.ts";
 import { cleanOrigin, SESSION_ID } from "./origin.ts";
 import { injectOverlay, OVERLAY_JS, OVERLAY_PATH } from "./overlay.ts";
+import { PREVIEW_SANDBOX } from "./sandbox.ts";
 import { BASE_HEADERS, notFound, resolve, serveFile, serveKindPath } from "./sites.ts";
 import type { Site, Store, Upload, Visibility } from "./store.ts";
 import { isZip, readZip, ZipError } from "./zip.ts";
@@ -339,7 +340,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
 
 /** Where the viewer's preview and its overlay are served, on the Server's own port. */
 export const PREVIEW_BASE = "/pages/preview";
-export const PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+export const PREVIEW_CSP = `sandbox ${PREVIEW_SANDBOX}`;
 
 /** `<name>@<version>/<path>`, or `<peer>/<name>@<version>/<path>` for a page on another machine (peers.ts). */
 const PREVIEW_TAIL = /^(?:([a-z0-9][a-z0-9._-]{0,63})\/)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@(\d{1,9})(\/.*)?$/;

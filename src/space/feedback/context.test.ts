@@ -33,6 +33,13 @@ describe("redact", () => {
   });
 });
 
+test("hides a value by the name before it, in JSON, an environment and headers", () => {
+  const said = 'POST failed {"password":"hunter22"} with OPENAI_API_KEY=qwerty, Authorization: Token abcdef0123456789, Cookie: sid=abc123; theme=dark';
+  expect(redact(said)).toBe('POST failed {"password":[redacted]} with OPENAI_API_KEY=[redacted], Authorization: Token [redacted], Cookie: [redacted]');
+  expect(redact("password: required, token count: 1234")).toBe("password: required, token count: 1234");
+  expect(redact("Authorization: Bearer abcdefghijklmnop")).toBe("Authorization: Bearer [redacted]");
+});
+
 describe("cleanUrl", () => {
   test("drops credentials and secret-looking parameters, keeps the page", () => {
     expect(cleanUrl("https://user:pw@todo.example.com/list?view=review&token=abc&sort=new")).toBe("https://todo.example.com/list?view=review&token=redacted&sort=new");

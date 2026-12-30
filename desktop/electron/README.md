@@ -5,7 +5,7 @@ does and why is in [docs/electron-desktop.md](../../docs/electron-desktop.md); t
 working on it.
 
 ```sh
-bun run electron:install     # once: this folder's node_modules (Electron, React, the panel's xterm and croner)
+bun run electron:install     # once: this folder's node_modules (Electron, React, the panel's xterm, croner and katex)
 bun run electron:dev         # build and run, with its files in dist/dev-data (never the real ones; a build keeps them)
 bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows

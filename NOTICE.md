@@ -34,6 +34,8 @@ Fetched at build time and shipped inside the downloads:
 | --- | --- | --- |
 | Bun | the Server archives (`runtime/`) | MIT, with the components its own license file lists |
 | react, react-dom | the web panel, the Electron client | MIT |
+| katex, with its fonts | the web panel, the Electron client | MIT |
+| commander, which katex depends on for its command line | the Server archives | MIT |
 | @xterm/xterm, @xterm/addon-fit | the web terminal, the Electron client | MIT |
 | @earendil-works/pi-tui, with marked, marked-cjk-friendly and get-east-asian-width | the Server archives (`space` in a terminal) | MIT |
 | croner | the scheduler, the Electron client (in the panel it bundles) | MIT |

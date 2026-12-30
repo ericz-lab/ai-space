@@ -946,7 +946,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   };
   const sessionIndex = new SessionIndex(store.db);
   sessions.onRename((agent, from, to) => sessionIndex.rename(agent, from, to));
-  const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
+  const agents = createAgents({ machine: config.name, dbPath: config.dbPath, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, sent: sentMessages, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
@@ -1092,7 +1092,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
+      await notify.sendSpace({ level: n.level ?? "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
     panelBase,
     channels: () => notify.channelViews().map((c) => c.name),
@@ -1169,7 +1169,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // A session made on a new worktree works in the worktree's copy of the project's directory (a project may be a sub-directory of its repository).
   // Panels: changes, files and the pull request of a Develop session, and the snapshot before each turn (docs/develop.md#panels).
-  const developPanels = new PanelService({ db: store.db, session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
+  const developRewinds = new RewindStore(store.db);
+  const developPanels = new PanelService({ db: store.db, missed: (id, m) => developRewinds.addMissed(id, m), session: (id) => develop!.session(id), worktree: (id) => worktrees.get(id), prs: { view: (id) => worktreePrs.view(id), refresh: (id) => worktreePrs.refresh(id), /* the checks by name */ refreshChecks: (id) => worktreePrs.refreshChecks(id) } });
   // Preview (docs/develop.md#preview): what the Preview tab shows; it carries no page's traffic.
   const developPreview = new PreviewService({
     db: store.db,
@@ -1199,7 +1200,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
   });
   // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
-  const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
+  const developRewind = new RewindService({ store: developStore, rewinds: developRewinds, runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
   // Commit, push and create a pull request, each on the person's own request (docs/develop.md#hand-in-commit-push-pull-request).
   const developHandIn = new HandInService({
     target: (id) => developPanels.target(id),
@@ -1775,6 +1776,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/api/agents/:app/:agent/sessions": "app",
       "/api/agents/:app/:agent/sessions/:sid": "app",
       "/api/agents/:app/:agent/sessions/:sid/image": "app",
+      "/api/agents/:app/:agent/sessions/:sid/file": "app",
       // The peers' agents for an app listed in SPACE_AGENT_CALLERS; the route checks the caller (peers/api.ts).
       "/api/peers/:peer/agents/:app/:agent/chat": "app",
       "/api/peers/:peer/agents/:app/:agent/runs": "app",
@@ -1787,6 +1789,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/api/peers/:peer/agents/:app/:agent/sessions": "app",
       "/api/peers/:peer/agents/:app/:agent/sessions/:sid": "app",
       "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": "app",
+      "/api/peers/:peer/agents/:app/:agent/sessions/:sid/file": "app",
       "/api/checks": "app-read",
       "/api/panel/packages/apps/:app/checks/:check": "app-read",
       // An app's /api/ paths on a peer, as an app on this machine reaches another app's port directly (ai-usage, asset-center);

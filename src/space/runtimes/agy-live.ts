@@ -1,7 +1,7 @@
 import { ACP_CLIENT, ACP_PROTOCOL_VERSION, acpOptions, acpOutcome, AcpPeer, acpText, type AcpOption, type RpcId } from "./acp-peer.ts";
-import { approvalTitle, COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, rememberCall, askedText, bodyOf, approvalBody, type LiveProcess } from "./live.ts";
 import { commandsLine, type RuntimeCommand, reportedCommands } from "./claude-live.ts";
-import { quiet } from "./process.ts";
+import { endProcess, quiet } from "./process.ts";
 import { SESSION_ID_RE, addCompact, toolHint } from "./transcripts.ts";
 import { clipOutput } from "./tool-text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatCallbacks, type ChatHandle, type ChatTurn, type TranscriptMessage, type TranscriptStep } from "./types.ts";
@@ -296,7 +296,8 @@ export class AgyLive implements LiveProcess {
     this.approvals.add(id, { rpcId, options }, {
       tool: seen?.name ?? seen?.title ?? "Tool",
       title: approvalTitle(input) || seen?.title || "Antigravity CLI",
-      ...(typeof reason === "string" ? { detail: reason.slice(0, 2000) } : {}),
+      ...bodyOf(approvalBody(input)),
+      ...(typeof reason === "string" ? { detail: askedText(reason) } : {}),
       input,
     });
   }
@@ -403,11 +404,7 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
     } catch {
       /* closed */
     }
-    try {
-      proc.kill();
-    } catch {
-      /* exited */
-    }
+    endProcess(proc);
   };
 
   return await new Promise<TranscriptMessage[] | null>((resolve) => {

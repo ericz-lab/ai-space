@@ -58,10 +58,10 @@ export type RunNews = { type: "run"; run: RunInfo } | { type: "jobs"; agent: str
 
 /**
  * What changes in a running run between its start and its end, for a service in this process that keeps a
- * conversation's state: the runtime reported its session (`session`), or it began or ceased to wait for an answer
- * of the person's (`asking`). Not in `RunNews`, whose shape the clients of the watch route read.
+ * conversation's state: the runtime reported its session (`session`), it began or ceased to wait for an answer
+ * of the person's (`asking`), or one of several requests was answered and the rest still wait (`answered`). Not in `RunNews`, whose shape the clients of the watch route read.
  */
-export type RunChange = "session" | "asking";
+export type RunChange = "session" | "asking" | "answered";
 
 export type RunListener = {
   /** Only the newest events follow (`tail`): the ones left out end at seq `to`. */
@@ -113,8 +113,18 @@ export const isOwnRequest = (requestId: string | undefined): boolean => requestI
 export const ANSWERED_IN_SPACE = "only the person can answer this, in ai-space: in the conversation or the inbox there";
 
 export type RunRegistryOptions = {
-  /** A turn still going after this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes). */
+  /**
+   * A turn that has said nothing for this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes, 0 for
+   * never). Not while it waits for the person's answer: the time begins again with it.
+   */
   timeoutMs?: number;
+  /**
+   * Any turn also ends after working this many times `timeoutMs`, the time it waited for answers not counted: one
+   * that loops is never silent, and nobody may be there to stop it (default 6).
+   */
+  workTimes?: number;
+  /** An answer nobody who started the turn is there to give (`StartRun.unattended`) is waited for this long (default 24 hours). */
+  unattendedWaitMs?: number;
   /** Event bytes kept per run; past it, text deltas an assistant message repeats go first, then the oldest events. */
   maxEventBytes?: number;
   /** A finished run stays in memory this long for subscribers (default 10 minutes); afterwards it is read back from the row. */
@@ -189,6 +199,11 @@ type Live = {
   listeners: Set<RunListener>;
   handle: ChatHandle;
   timer?: ReturnType<typeof setTimeout>;
+  /** The end of the turn's working time; none while it waits for an answer. */
+  ceiling?: ReturnType<typeof setTimeout>;
+  /** What is left of that time (ms), as of `workingSince`; null there while it does not run. */
+  workLeft: number;
+  workingSince: number | null;
   grace?: ReturnType<typeof setTimeout>;
   /** Why the run is being ended, set by `stop`; the runtime's own error is kept out of it. */
   ending?: { status: RunStatus; error: string };
@@ -202,7 +217,7 @@ type Live = {
   resolveEnded: () => void;
 };
 
-const DEFAULTS = { timeoutMs: 60 * 60_000, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
+const DEFAULTS = { timeoutMs: 60 * 60_000, unattendedWaitMs: 24 * 60 * 60_000, workTimes: 6, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
 
 export class RunRegistry {
   private readonly live = new Map<string, Live>();
@@ -545,17 +560,40 @@ export class RunRegistry {
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, ...(source ? { source } : {}), sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, aside, unattended, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), answered: new Map(), ended, resolveEnded };
+    const run: Live = { info, aside, unattended, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), answered: new Map(), ended, resolveEnded, workLeft: this.opts.timeoutMs * this.opts.workTimes, workingSince: null };
     this.live.set(info.id, run);
     if (!aside) this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
       .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger, source ? JSON.stringify(source) : null);
     if (!aside) this.notify("onRunStart", info);
-    if (this.opts.timeoutMs > 0 && info.runtime !== NO_RUNTIME) {
-      run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(this.opts.timeoutMs / 60_000)} min`), this.opts.timeoutMs);
-    }
+    this.armTimeout(run);
     if (!aside) this.announce({ type: "run", run: { ...info } });
     return run;
+  }
+
+  /** Begin the time a run may stay silent again: at its start and with each event. */
+  private armTimeout(run: Live): void {
+    clearTimeout(run.timer);
+    if (this.opts.timeoutMs <= 0 || run.info.runtime === NO_RUNTIME || run.info.status !== "running" || run.ending) return;
+    const waits = run.asking.size > 0;
+    this.countWork(run, !waits);
+    if (waits && !run.unattended) return;
+    const ms = waits ? this.opts.unattendedWaitMs : this.opts.timeoutMs;
+    run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(ms / 60_000)} min without ${waits ? "an answer" : "activity"}`), ms);
+  }
+
+  /** Let a run's working time go on, or stand still while it waits for an answer. */
+  private countWork(run: Live, works: boolean): void {
+    if (works === (run.workingSince !== null)) return;
+    if (!works) {
+      clearTimeout(run.ceiling);
+      run.workLeft -= performance.now() - run.workingSince!;
+      run.workingSince = null;
+      return;
+    }
+    run.workingSince = performance.now();
+    const all = Math.round((this.opts.timeoutMs * this.opts.workTimes) / 60_000);
+    run.ceiling = setTimeout(() => this.end(run, "timeout", `timed out after ${all} min of work`), Math.max(0, run.workLeft));
   }
 
   private callbacks(run: Live, onSession?: (sid: string) => void): ChatCallbacks {
@@ -634,11 +672,13 @@ export class RunRegistry {
     const waited = run.asking.size > 0;
     if (run.aside && ev.kind === "approval_request") return this.refuseAside(run, line);
     if (ev.kind === "approval_request" || ev.kind === "approval_resolved") track(run.asking, ev.kind, line);
+    this.armTimeout(run);
     run.events.push(ev);
     run.bytes += line.length;
     if (run.bytes > this.opts.maxEventBytes) this.compact(run);
     for (const l of run.listeners) l.onEvent({ seq: ev.seq, line });
     if (waited !== run.asking.size > 0) this.changed("asking", run);
+    else if (waited && ev.kind === "approval_resolved") this.changed("answered", run);
   }
 
   /** A side question may do nothing that needs a yes, and there is no place that would show what it asks. */
@@ -662,6 +702,7 @@ export class RunRegistry {
     for (const id of [...run.own.keys()]) this.settleOwn(run, id, "cancelled");
     run.ending = { status, error };
     clearTimeout(run.timer);
+    clearTimeout(run.ceiling);
     try {
       run.handle.kill();
     } catch {
@@ -674,6 +715,7 @@ export class RunRegistry {
     if (run.info.status !== "running") return;
     for (const id of [...run.own.keys()]) this.settleOwn(run, id, "cancelled");
     clearTimeout(run.timer);
+    clearTimeout(run.ceiling);
     clearTimeout(run.grace);
     const info = run.info;
     info.status = run.ending?.status ?? (error ? "error" : "done");

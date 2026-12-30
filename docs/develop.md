@@ -325,8 +325,9 @@ What each runtime reports, found in the adapters and, for Claude Code 2.1.340, w
   group is empty and nothing is invented; the project's skills are offered as sentences naming their file.
 
 The composer reads the commands event from the session's newest run (the stream the
-transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
-list survives a reload; before the first turn of a session only the page's commands and the
+transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage`, so the
+list survives a reload: the context per session (`develop.report.<id>`), a list once for all sessions that
+have the same (`develop.commands`, the eight newest; `composer/box-store.ts`); before the first turn of a session only the page's commands and the
 project's skills show.
 
 ### Compact
@@ -372,7 +373,9 @@ being read sends the message with it.
 
 The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
-draft says how many to attach again. It is written 250 ms after the last change and removed when the
+draft says how many to attach again. When the browser's storage is full, the drafts come first: the reports and
+command lists go, then the draft's pictures, then what was sent from other sessions, and if there is no room
+even for the words the box says so. It is written 250 ms after the last change and removed when the
 message goes.
 
 ### Voice
@@ -403,6 +406,7 @@ it sends its words:
 - **When the connection drops or the microphone goes off** nothing said is lost: the recorder goes on without
   live words and transcribes the whole recording at the end, or ends as with Stop, as it does at its 90 seconds
   ([panel.md](panel.md#omnibox)). A line under the box says which.
+- **When no words were heard** the line says so. An Enter that waited sends what was typed, if anything was.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the
@@ -510,7 +514,7 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 | `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, changedStamp, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `changedStamp` is another value once one of those files was written again; `pr` is `{ number, checks }` once looked up |
 | `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
 | `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
-| `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |
+| `GET …/file?path=[&raw=1\|&download=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP); `download=1` any file as an attachment, in parts for a `Range` |
 | `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, start, end, body, seen? }` → 201; 409 `stale` when the lines are not those `seen` holds ([Comments](#comments)) |
 | `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
 | `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
@@ -542,13 +546,14 @@ at 2,000 entries, text at 512 KB, an image at 10 MB.
 Taken by the Server when a Developer turn starts (`DevelopService.turn()` waits up to 15 seconds
 for it through the `turns.before` hook, and never fails the turn over it), and kept under a ref
 once the run is under way (`turns.started`). A fork, a refused turn or a directory that is not a
-git repository records nothing.
+git repository records nothing. A turn whose snapshot took longer or failed is kept in
+`develop_missed_snapshots`, and the conversation says so above it: its files cannot be rewound.
 
 - **The ref**: `refs/space/develop/<session>/<n>`, `n` counting from 1 per session, in the
   repository of the session's directory.
 - **The commit**: the whole working tree as it was before the turn, tracked and untracked files
   (ignored ones left out, and repositories inside the tree that it does not track: a folder with
-  its own `git init`, a worktree under `.claude/worktrees`), its parent `HEAD` (none in a repository without commits), author and
+  its own `git init`, a worktree under `.claude/worktrees`, and untracked files over 20 MB), its parent `HEAD` (none in a repository without commits), author and
   committer `ai-space <develop@ai-space.invalid>` at the snapshot's time, unsigned, subject
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
@@ -557,6 +562,10 @@ git repository records nothing.
   bytes: it is written, and a rewind writes it back, with `core.autocrlf=false`, and where the
   repository's own `core.autocrlf` converts (Git for Windows' default) the tracked files are added
   again with `--renormalize`, so a file written with `\n` does not come back with `\r\n`.
+- **Large untracked files**: a file git does not track, is not ignored and is over 20 MB (a log, a
+  video, a data set) is left out: git would write all of it into `.git` again before every turn in
+  which it changed. The commit's trailer `Space-Left-Out` names them (a JSON list of paths). A
+  tracked file is taken whatever its size.
 - **Listing**: `git for-each-ref refs/space/develop/<session>/`.
 - **Restoring one**: the page's "Rewind to here" and Restore points, or `space develop snapshots`
   ([Checkpoints and rewind](#checkpoints-and-rewind)), which keep the files now first. By hand,
@@ -584,7 +593,7 @@ session, scope and turn while the page is loaded, and an open edit of a comment 
 ### Files, Terminal, Pull request
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
-  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Text is read as UTF-8,
+  wrapping (kept in `space.develop.wrap`), images shown, other binary files (a PDF, sound, film) named, with a download. Text is read as UTF-8,
   else as GBK (GB18030) when it is that. Read-only.
 - **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
   four shells per session, opened in the session's directory, which the Server resolves from
@@ -900,7 +909,7 @@ WebSearch; TodoWrite, Claude Code's Task tools and Codex's plan (`turn/plan/upda
 `update_plan` call) as one row each, a click from the list as it stood then
 ([runtimes.md](runtimes.md#the-list-of-steps)); thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
 Codex's MCP calls) as server and tool. Replies are Markdown with code blocks split out, each with
-its language and Copy; no syntax colouring.
+its language and Copy; no syntax colouring. [Formulas](panel.md#formulas) are drawn.
 
 **Approvals.** An inline card: Deny, Allow, and "Allow for this session" when the request offers
 that scope (`scopes: ["session"]` on the approval request). Claude Code offers it when its
@@ -1062,10 +1071,11 @@ starts with `(n)` while the page is open.
 
 ### Notifications
 
-Sent with `notify` as app `space`, at most once per session and kind (keys `develop:<id>:needs`
+Sent with `notify` as app `space`, one inbox thread per session and kind (keys `develop:<id>:needs`
 and `develop:<id>:end`):
 
-- when a session starts to need the person: level `warn`, the tool and its command;
+- when a session starts to need the person: level `warn`, the tool and its command; with several requests open the first is named, and
+  once that one is answered and another still waits, that one 20 seconds later;
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`, or the shell showing it
@@ -1217,6 +1227,10 @@ snapshot is taken) and the snapshot's tree, limited to the session's directory:
 - **Never touched**: the person's index (staged changes stay staged; the preview names them),
   `HEAD`, branches, the stash, commits made since (kept; the preview counts them and says so),
   ignored files, and anything outside the session's directory.
+- **Untracked files over 20 MB** (left out of the snapshot, or too large now): never written or
+  removed, also when a file crossed that size since. The preview names them (`leftOut`), and apart
+  those that were there then and are `gone` now, which do not come back. The Changes tab's turn
+  scope does not compare them and names them too.
 
 Then the result is compared with the snapshot again; a file that still differs is named
 ("not exact") and the undo point holds everything.
@@ -1250,9 +1264,12 @@ shows where the rewind happened. Undo puts back the conversation id and fork sou
 
 ### Caps and housekeeping
 
-At most 200 turn snapshots and 20 undo points a session; after every restore the oldest beyond
+At most 200 turn snapshots and 20 undo points a session; after every turn's snapshot and every restore the oldest beyond
 the cap go (undo points first), the newest of each kind always stays. Deleting a session, or its
-project, deletes its refs. `space develop snapshots ls ID`, `restore ID POINT [--yes]` (a preview
+project, deletes its refs. What only a dropped ref held stays in `.git` until git's own housekeeping
+removes it (`git gc --auto`, which git runs after some commands: objects nothing reaches, two weeks
+old); ai-space never runs it in the person's repository. To have the room at once:
+`git gc --prune=now` there, with nothing else working in it. `space develop snapshots ls ID`, `restore ID POINT [--yes]` (a preview
 without `--yes`) and `prune ID [--all]` do the same from a terminal ([cli.md](cli.md)).
 
 ### Routes
@@ -1261,8 +1278,8 @@ The owner's only; another caller gets 403.
 
 | Route | Does |
 | --- | --- |
-| `GET /api/develop/sessions/:id/rewind` | `{git, points, rewinds, open}`: restore points newest first, past rewinds, the strip's |
-| `POST …/rewind/preview {turn}` or `{point}` | what a rewind or restore would do: each choice's ability and reason, the plan and its counts, `commitsAfter`, `staged`, the tree `now` |
+| `GET /api/develop/sessions/:id/rewind` | `{git, points, rewinds, open, missed}`: restore points newest first, past rewinds, the strip's, the turns without a snapshot |
+| `POST …/rewind/preview {turn}` or `{point}` | what a rewind or restore would do: each choice's ability and reason, the plan and its counts, `commitsAfter`, `staged`, `leftOut`, the tree `now` |
 | `POST …/rewind {turn, what: files\|conversation\|both, expect?}` | the rewind; `expect` is the preview's `now` |
 | `POST …/rewind/undo` | undoes the open rewind |
 | `POST …/restore {point, expect?}` | the files from a restore point |
@@ -1318,14 +1335,24 @@ prompt for the directory. Checked against the installed CLIs' `--help` (Claude C
 | Runtime | Command | A conversation with none yet |
 | --- | --- | --- |
 | Claude Code | `<bin> --resume <sid> [--model m] [--permission-mode acceptEdits\|plan\|bypassPermissions] [--effort e] --append-system-prompt <prompt>`; through a model gateway, `<bin>` carries its `--settings` as for chat | `--session-id <uuid>` instead of `--resume`: the Server picks the id, and adopts it once the CLI wrote that record |
-| Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is read afterwards from the `session_meta` of the rollout it wrote in this directory since the CLI opened |
+| Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is found afterwards among the rollouts begun in this directory since the CLI opened ([below](#the-command)) |
 | DeepSeek Harness, Antigravity | none: their adapters talk ACP (`dsh --profile acp`, `agy acp`) and use no interactive resume; the switch says the runtime cannot | |
 
 `--resume` keeps the conversation's id in Claude Code 2.1.340 ("`--fork-session`: when resuming,
-create a new session ID instead of reusing the original"). A CLI that names it anew anyway is
-handled as the chat route handles a new id: the session takes the id of the record the CLI wrote
-(the expected one if it changed, else the newest of the directory since the CLI opened that is no
-other session's), and the chat sessions' row is renamed to it.
+create a new session ID instead of reusing the original"). The person can still leave it inside the
+CLI (`/clear`, `/new`, `/resume`), and other programs write conversations of the same directory
+meanwhile: a CLI in another terminal, the runtime's desktop app. So the session takes another id only
+when the CLI's own process was seen in that conversation. While the CLI is open, and once more before
+Back to chat ends it, the Server asks every 5 s which one it is in (`CliLaunch.held`, by the
+launcher's process id): Claude Code notes it in `~/.claude/sessions/<pid>.json`, Codex has its rollout
+open (`/proc` on Linux, `lsof` on a Mac). Then the chat sessions' row is renamed to the new id, as the
+chat route does. Otherwise the session keeps its own conversation, and the Server's log says that
+another one was written meanwhile. A conversation the CLI did write to stays the session's even when
+the person went on in another one after it.
+
+A fresh Codex conversation without such a sign (Codex's shared background server writes the rollout
+for the CLI) is the only one an interactive Codex began in the directory since the CLI opened, by its
+`session_meta`; with two, neither is taken and the log says so.
 
 ### The environment, unseen
 
@@ -1416,16 +1443,16 @@ Verified:
 - `bun test src/space/runtimes/cli-handoff.test.ts`: the command per runtime from a configuration
   (bin, resume or a given id, model, permission, effort, prompt; Codex's sandbox and approval per
   permission); a model gateway's address and token in the CLI's environment; the
-  conversation found in Claude Code's and Codex's records (expected, renamed, another session's left
-  out); the live pool closing an idle process and refusing a busy one.
+  conversation found in Claude Code's and Codex's records (expected, another one its process held,
+  another session's and another program's left out); the live pool closing an idle process and refusing a busy one.
 - `bun test src/space/develop/cli.test.ts`: the visible command without `--settings`, the prompt or a
   credential's value; the launcher 0600 in a 0700 directory, removing itself, its pid the CLI's, the
   environment set and unset; through the terminal's route and a real pseudo-terminal with the
   stand-in CLI (`testing-cli.ts`): the 409 on the chat side while open and on a second open, the
   snapshot, the probe credential reaching the CLI and not its screen, Back to chat by Ctrl-C, by
   SIGTERM to the process group for a CLI that ignores Ctrl-C, and by the CLI's own exit; the record
-  re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, Codex's
-  id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
+  re-read, recorded, indexed, the id given to a fresh conversation and a renamed one adopted, another
+  program's in the folder not, Codex's id from its rollout; refused while a turn runs and over the hub's mirror; the live stand-in's
   process stopped by `closeLiveSession`; why the switch cannot open (terminal off, DeepSeek Harness,
   Antigravity, Windows). `develop/panels/cli-rules.test.ts`: the switch's reasons, where a stretch is
   marked, its clock, the mark in both languages.
@@ -1440,7 +1467,8 @@ Verified:
 Not verified:
 
 - The real Claude Code and Codex in the terminal (no sign-in, no model turn): that their own exit is
-  Ctrl-C twice at their prompt as documented, `--session-id` writing the record under that id, and
+  Ctrl-C twice at their prompt as documented, `--session-id` writing the record under that id, Claude
+  Code's note following a `/clear` (undocumented, read from 2.1.358's files), and
   Codex's rollout of a TUI session; the gateway's environment reaching a real CLI (unit tests only).
 - The terminal-off, no-resume and Windows reasons in a browser (route and rule tests only); the
   passphrase form on the CLI's screen; a CLI opened in one tab seen from another; macOS.

@@ -451,12 +451,15 @@ export type CliLaunch = {
   /** To be called once, when the CLI ended or never started: removes what was written for it. */
   done?(): void;
   env: Record<string, string | undefined>;
+  /** While the CLI runs as process `pid`, started at `since` (ms): the conversation it is in, by the runtime's own records; null when they do not tell. */
+  held(pid: number, since: number): Promise<string | null>;
   /**
    * After the CLI exited: the conversation it wrote since `since` (ms), read from the runtime's own
-   * records; null when it wrote none. A resumed conversation that kept its id answers that id;
-   * `exclude` names conversations of the same directory that are someone else's.
+   * records; null when none is shown to be its. A resumed conversation that kept its id answers that
+   * id; `held` is what `held` last told, `exclude` names conversations of the same directory that are
+   * someone else's.
    */
-  conversation(since: number, exclude?: string[]): Promise<string | null>;
+  conversation(since: number, known: { held: string | null; exclude: string[] }): Promise<{ sid: string | null; unclear: boolean }>;
 };
 
 // ---------------------------------------------------------------- specs

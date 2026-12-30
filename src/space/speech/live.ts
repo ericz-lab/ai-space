@@ -1,5 +1,6 @@
 import type { ServerWebSocket } from "bun";
 import type { FailureKind } from "../model/failure.ts";
+import { openSocket } from "../proxy-env.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { LiveSession, SpeechService } from "./service.ts";
 import { languageHint, MAX_CONTEXT_CHARS, ProviderError, SpeechError, speechContext, TAG_PATTERN, PROVIDER_NAME_PATTERN, type LiveTarget, type SpeechAdapter, type SpeechCaller } from "./types.ts";
@@ -24,7 +25,7 @@ const MAX_FRAME_BYTES = BYTES_PER_SECOND / 10;
 
 export type Connect = (url: string, headers: Record<string, string>) => WebSocket;
 
-const defaultConnect: Connect = (url, headers) => new WebSocket(url, { headers } as unknown as string[]);
+const defaultConnect: Connect = (url, headers) => openSocket(url, { headers });
 
 /** Close codes the Space itself sends, with the event before them. */
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };

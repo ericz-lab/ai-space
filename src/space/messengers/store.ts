@@ -9,6 +9,8 @@ import type { Ignored, Platform } from "./types.ts";
 export type PersonRow = { user: string; tenant: string; name: string; agent: string; approve: boolean; conversation: string | null; lang: string | null; createdAt: number; lastAt: number | null };
 /** `waiting` for a turn; `running`: in the turn `run`, its answer not sent yet; `done`. */
 export type MessageRow = { id: string; user: string; text: string; at: number; state: "waiting" | "running" | "done"; run: string | null };
+/** An answer on its way to a person, until `sent`: `parts` of it arrived; `tried`: when the next one may have, first. */
+export type AnswerRow = { id: string; user: string; text: string; at: number; parts: number; tried: number | null };
 
 /** How long a message's id is remembered. Feishu sends one again for some 7 hours. */
 const KEEP_MS = 30 * 86_400_000;
@@ -46,6 +48,17 @@ export class MessengerStore {
         PRIMARY KEY (platform, id)
       );
       CREATE INDEX IF NOT EXISTS messenger_messages_at ON messenger_messages(platform, at);
+      CREATE TABLE IF NOT EXISTS messenger_answers (
+        platform TEXT NOT NULL,
+        id       TEXT NOT NULL,
+        user     TEXT NOT NULL,
+        text     TEXT NOT NULL,
+        at       INTEGER NOT NULL,
+        parts    INTEGER NOT NULL DEFAULT 0,
+        tried    INTEGER,
+        sent     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (platform, id)
+      );
       CREATE TABLE IF NOT EXISTS messenger_ignored (
         platform TEXT NOT NULL,
         reason   TEXT NOT NULL,
@@ -79,11 +92,12 @@ export class MessengerStore {
     this.db.query("UPDATE messenger_people SET tenant = ?, agent = ?, approve = ?, conversation = ?, lang = ?, last_at = ? WHERE platform = ? AND user = ?").run(p.tenant, p.agent, p.approve ? 1 : 0, p.conversation, p.lang, p.lastAt, this.platform, user);
   }
 
-  /** The person and what they had waiting. */
+  /** The person, what they had waiting and what was on its way to them. */
   removePerson(user: string): void {
     this.db.transaction(() => {
       this.db.query("DELETE FROM messenger_people WHERE platform = ? AND user = ?").run(this.platform, user);
       this.db.query("UPDATE messenger_messages SET state = 'done', text = '' WHERE platform = ? AND user = ?").run(this.platform, user);
+      this.db.query("UPDATE messenger_answers SET sent = 1, text = '' WHERE platform = ? AND user = ?").run(this.platform, user);
     })();
   }
 
@@ -109,6 +123,28 @@ export class MessengerStore {
 
   done(id: string): void {
     this.db.query("UPDATE messenger_messages SET state = 'done', text = '' WHERE platform = ? AND id = ?").run(this.platform, id);
+  }
+
+  /** Keeps an answer until it is sent; one with this id already is left as it is. `message`: what it was the last word on. */
+  answer(a: Pick<AnswerRow, "id" | "user" | "text" | "at">, message?: string): void {
+    this.db.transaction(() => {
+      this.db.query("INSERT OR IGNORE INTO messenger_answers (platform, id, user, text, at) VALUES (?, ?, ?, ?, ?)").run(this.platform, a.id, a.user, a.text, a.at);
+      if (message !== undefined) this.done(message);
+      this.db.query("DELETE FROM messenger_answers WHERE platform = ? AND at < ? AND sent = 1").run(this.platform, a.at - KEEP_MS);
+    })();
+  }
+
+  /** In the order they were given. */
+  unsent(): AnswerRow[] {
+    return this.db.query<AnswerRow, [string]>("SELECT id, user, text, at, parts, tried FROM messenger_answers WHERE platform = ? AND sent = 0 ORDER BY rowid").all(this.platform);
+  }
+
+  tried(id: string, parts: number, at: number | null): void {
+    this.db.query("UPDATE messenger_answers SET parts = ?, tried = ? WHERE platform = ? AND id = ?").run(parts, at, this.platform, id);
+  }
+
+  sent(id: string): void {
+    this.db.query("UPDATE messenger_answers SET sent = 1, text = '' WHERE platform = ? AND id = ?").run(this.platform, id);
   }
 
   ignored(): { reason: Ignored; count: number; lastAt: number }[] {

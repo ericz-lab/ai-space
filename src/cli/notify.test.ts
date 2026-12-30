@@ -25,6 +25,9 @@ test("notify send presents the app token inside a task and keeps the older flags
   expect(r.code).toBe(0);
   expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8700/api/notify", headers: { authorization: "Bearer sat_1" }, body: { app: "demo", level: "warn", title: "T", text: "hello there" } });
   expect(r.err[0]).toBe("notify: n1 default=queued");
+  // Still queued under --wait (the channel cannot be reached now): not delivered, and it says so.
+  const queued = await runCli(["notify", "send", "--app", "demo", "--wait", "hi"], (t) => t.scripted.reply({ status: 200, body: { ok: true, notification: { id: "n5", deliveries: [{ channel: "default", status: "queued", error: "network: offline" }] } } }));
+  expect([queued.code, queued.err.join("\n")]).toEqual([1, expect.stringContaining("default=queued (network: offline)")]);
   const alias = await runCli(["notify", "--app", "demo", "hi"], (t) => t.scripted.reply({ status: 202, body: { ok: true, notification: { id: "n2", deliveries: [] } } }));
   expect(alias.calls[0]).toMatchObject({ body: { app: "demo", text: "hi" } });
   // --url after `notify send` is the notification's link, never the address the token is sent to.

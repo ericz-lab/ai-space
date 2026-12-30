@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SessionView } from "./develop-api.ts";
-import { type FileAction, type RestorePoint, type RewindDone, type RewindPreview, type RewindRecord, type RewindState, type RewindWhat, choices, defaultChoice, doRewind, loadRewind, previewRewind, restorePoint } from "./develop-rewind-api.ts";
+import { type FileAction, type MissedSnapshot, type RestorePoint, type RewindDone, type RewindPreview, type RewindRecord, type RewindState, type RewindWhat, choices, defaultChoice, doRewind, loadRewind, previewRewind, restorePoint } from "./develop-rewind-api.ts";
 import type { DevTurn } from "./develop-turns.ts";
 import { PlusMinus } from "./transcript/Row.tsx";
 import { LOCALE } from "../messages.ts";
@@ -40,7 +40,7 @@ export function PlanView({ preview }: { preview: RewindPreview }) {
   const p = preview.plan;
   if (!p) return null;
   const total = p.counts.change + p.counts.remove + p.counts.restore;
-  if (!total) return <p className="develop-rw-note">{t("develop.rw.same")}</p>;
+  if (!total) return <p className="develop-rw-note">{t(p.leftOut.length ? "develop.rw.sameBut" : "develop.rw.same")}</p>;
   return (
     <div className="develop-rw-plan">
       <p className="develop-rw-counts">
@@ -62,14 +62,19 @@ export function PlanView({ preview }: { preview: RewindPreview }) {
 }
 
 /** What stays as it was, said before the button: commits, staged changes, ignored files. */
-function Keeps({ preview, what }: { preview: RewindPreview; what: RewindWhat | null }) {
+export function Keeps({ preview, what }: { preview: RewindPreview; what: RewindWhat | null }) {
   const { t } = useLang();
   const p = preview.plan;
   const files = what !== "conversation" && !!p;
+  const large = (p?.leftOut ?? []).filter((f) => !f.gone);
+  const gone = (p?.leftOut ?? []).filter((f) => f.gone);
+  const named = (of: { path: string }[]) => ({ n: of.length, paths: of.slice(0, 3).map((f) => f.path).join(", ") + (of.length > 3 ? ", …" : "") });
   return (
     <ul className="develop-rw-keeps">
       {files && p.commitsAfter > 0 && <li>{t(p.commitsAfter === 1 ? "develop.rw.commits1" : "develop.rw.commits", { n: p.commitsAfter })}</li>}
       {files && p.staged.length > 0 && <li>{t("develop.rw.staged", { n: p.staged.length, paths: p.staged.slice(0, 3).join(", ") })}</li>}
+      {files && large.length > 0 && <li className="develop-rw-large">{t("develop.rw.large", named(large))}</li>}
+      {files && gone.length > 0 && <li className="develop-rw-large">{t("develop.rw.largeGone", named(gone))}</li>}
       {files && <li>{t("develop.rw.ignored")}</li>}
       {files && p.prefix && <li>{t("develop.rw.inside", { dir: p.prefix })}</li>}
       {what !== "files" && preview.conversation.ok && <li>{t(preview.conversation.how === "new" ? "develop.rw.convNew" : "develop.rw.convFork")}</li>}
@@ -155,6 +160,25 @@ export function RewindMarker({ record, here }: { record: RewindRecord; /** Drawn
       </small>
     </div>
   );
+}
+
+/** A turn that started without a snapshot of its files, said above it. */
+export function MissedNote({ missed }: { missed: MissedSnapshot }) {
+  const { t } = useLang();
+  return <p className="develop-rw-note" role="note">{t(missed.why === "late" ? "develop.rw.missedLate" : "develop.rw.missedFailed")}</p>;
+}
+
+/**
+ * Where the transcript draws each of those: above the first turn that started after it, else at the
+ * end. One whose turn a rewind of the conversation took away is not drawn: the next turn there is another.
+ */
+export function placeMissed(turns: Pick<DevTurn, "id" | "startedAt">[], missed: MissedSnapshot[] | undefined, rewinds: Pick<RewindRecord, "at" | "conversation">[] = []): Map<string, MissedSnapshot> {
+  const out = new Map<string, MissedSnapshot>();
+  for (const m of missed ?? []) {
+    const turn = turns.find((x) => x.startedAt !== undefined && x.startedAt >= m.at);
+    if (!rewinds.some((r) => r.conversation && r.at > m.at && (turn?.startedAt ?? Infinity) > r.at)) out.set(turn?.id ?? "end", m);
+  }
+  return out;
 }
 
 /**

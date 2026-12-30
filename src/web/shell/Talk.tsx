@@ -326,7 +326,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   return (
     <div className={`tk${compact ? " compact" : ""}`} ref={tellNarrow} onClick={onLink}>
       <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
-      <TalkTranscript view={view} reach={reach} session={session} talk={talk} lists={lists} onListSeen={setListSeen} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} lists={lists} onListSeen={setListSeen} agent={agent} onAnswer={answer} onAllow={allow} {...(!running && !closed && !begins && !going.length && !k.queue.length ? { onChoose: choose } : {})} onModel={openModel} onAgain={again} {...(session ? { onRewind: setRewinding, rewinds: talk.older ? rewind.state?.rewinds.filter((r) => isSince(turns, r.at)) : rewind.state?.rewinds, missed: talk.older ? rewind.state?.missed.filter((m) => isSince(turns, m.at)) : rewind.state?.missed } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {/* Of a turn that is over, the transcript says whether it was read. */}
         {waiting.map((a, i) => (running && a.run === runId ? (

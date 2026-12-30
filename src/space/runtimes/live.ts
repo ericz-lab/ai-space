@@ -1,3 +1,5 @@
+import { isFields } from "../decode.ts";
+import { cutText } from "../text.ts";
 import { COMPACTION_FAILED } from "../model/failure.ts";
 import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers } from "./types.ts";
 
@@ -10,12 +12,14 @@ import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTu
  *
  * Events added to the runtime's stream (Claude Code's `stream-json` shapes otherwise):
  *
- *   {"type":"approval_request","id","tool","title","detail"?,"input"?,"questions"?}  the turn waits for an answer
+ *   {"type":"approval_request","id","tool","title","body"?,"detail"?,"input"?,"questions"?}  the turn waits for an answer
  *   {"type":"approval_resolved","id","decision":"allow"|"deny"|"cancelled","answers"?}
  *
  * A question the agent asks (`tool` "AskUserQuestion") is an approval request with `questions`;
  * the person answers it with `allow` and `answers` (question id → chosen labels or typed text).
  *   {"type":"steer","text"}  the agent has read a message the person added to the turn
+ *   {"type":"answered","text"}  the runtime answered in full while a message added to the turn waited; the
+ *                               turn goes on with that message, and its own answer follows
  *   {"type":"notice","kind":"limit","text"}  the agent's turns of its own after background reports
  *                                            are no longer shown (docs/runtimes.md#background-work)
  *   {"type":"notice","kind":"restart","text"}  the process was started again for the turn's settings
@@ -314,7 +318,7 @@ export class PendingApprovals<T> {
 
   constructor(private readonly emit: (event: unknown) => void) {}
 
-  add(id: string, value: T, request: { tool: string; title: string; detail?: string; input?: unknown; questions?: AgentQuestion[]; scopes?: string[] }): void {
+  add(id: string, value: T, request: { tool: string; title: string; body?: string; detail?: string; input?: unknown; questions?: AgentQuestion[]; scopes?: string[] }): void {
     this.map.set(id, value);
     this.emit({ type: "approval_request", id, ...request });
   }
@@ -413,13 +417,55 @@ export function questionAnswers(questions: AgentQuestion[], answers: QuestionAns
   return Object.keys(out).length ? out : null;
 }
 
-/** One line for an approval card: the command, the file, the URL, else the input as JSON. */
-export function approvalTitle(input: unknown): string {
-  if (!input || typeof input !== "object") return "";
-  const i = input as Record<string, unknown>;
-  const value = i.command ?? i.file_path ?? i.notebook_path ?? i.path ?? i.url ?? i.query ?? i.pattern ?? i.plan;
-  return (typeof value === "string" ? value : JSON.stringify(input)).slice(0, 2000);
+/** The longest text of a request a card gets, in characters. Far over any command: it only keeps a page from drawing megabytes. */
+export const MAX_ASKED = 200_000;
+
+/** What the person is asked to allow, whole: they may not allow what they were not shown. Over the limit it says how much is missing. */
+export function askedText(text: string): string {
+  if (text.length <= MAX_ASKED) return text;
+  const shown = cutText(text, MAX_ASKED);
+  return `${shown}\n[${(text.length - shown.length).toLocaleString("en-US")} more characters are not shown]`;
 }
+
+const SUBJECTS = ["command", "file_path", "notebook_path", "path", "url", "query", "pattern", "plan"] as const;
+/** The first of those the input has, when it can head a card. */
+const subjectOf = (input: Record<string, unknown>) => {
+  const key = SUBJECTS.find((k) => input[k] !== undefined && input[k] !== null);
+  return key && typeof input[key] === "string" ? { key, text: input[key] } : undefined;
+};
+
+/** What heads an approval card: the command, the file, the URL, else the input as JSON. */
+export function approvalTitle(input: unknown): string {
+  if (!isFields(input)) return "";
+  return askedText(subjectOf(input)?.text ?? JSON.stringify(input));
+}
+
+/** Said beside the title already (`detail`), or of no weight for a yes. */
+const UNSAID = new Set(["description", "justification", "timeout"]);
+const marked = (mark: string, text: unknown): string[] => (typeof text === "string" && text ? text.split("\n").map((line) => `${mark} ${line}`) : []);
+const changed = (edit: Record<string, unknown>): string => [...marked("-", edit.old_string), ...marked("+", edit.new_string)].join("\n");
+
+/** What else the input holds than its title: the text a file is given, an edit's old and new lines, every other parameter by name; "" for nothing. */
+export function approvalBody(input: unknown): string {
+  if (!isFields(input)) return "";
+  const subject = subjectOf(input);
+  // The title is the whole input.
+  if (!subject) return "";
+  const { [subject.key]: _, old_string, new_string, edits, content, new_source, ...rest } = input;
+  const parts = [changed({ old_string, new_string })];
+  if (Array.isArray(edits) && edits.every((e) => isFields(e) && typeof e.new_string === "string")) parts.push(edits.map(changed).join("\n\n"));
+  else if (edits !== undefined) rest.edits = edits;
+  for (const [name, text] of Object.entries({ content, new_source })) {
+    if (typeof text === "string") parts.push(text);
+    else if (text !== undefined) rest[name] = text;
+  }
+  const others = Object.entries(rest).filter(([k, v]) => !UNSAID.has(k) && v !== undefined && v !== null && v !== false && v !== "");
+  parts.unshift(others.map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n"));
+  return askedText(parts.filter(Boolean).join("\n\n"));
+}
+
+/** `body` of an approval request, left out when the title says it all. */
+export const bodyOf = (body: string) => (body ? { body } : {});
 
 /** Tool calls a chat process remembers for a later event that names one (an approval, a job): the newest, as a chat can live for days. */
 const MAX_REMEMBERED_CALLS = 500;

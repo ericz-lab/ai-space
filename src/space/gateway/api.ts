@@ -25,7 +25,7 @@ import type { GatewayOperation, ModelGateway } from "./service.ts";
 
 export const GATEWAY_PREFIX = "/api/model-gateway";
 
-type Server = { requestIP?: (req: Request) => { address: string } | null } | undefined;
+type Server = { requestIP?: (req: Request) => { address: string } | null; timeout?: (req: Request, seconds: number) => void } | undefined;
 
 const MESSAGES: GatewayOperation = { base: "messages", path: "/v1/messages", usage: "messages", pin: true, errors: "anthropic" };
 const COUNT: GatewayOperation = { base: "messages", path: "/v1/messages/count_tokens", usage: "none", pin: false, errors: "anthropic" };
@@ -42,7 +42,11 @@ export function createGatewayRoutes(gateway: ModelGateway) {
   const post = (op: GatewayOperation) => ({
     POST: async (req: Request, server: Server) => {
       const run = caller(req, server, op.errors);
-      return typeof run === "string" ? gateway.forward(req, op, run) : run;
+      if (typeof run !== "string") return run;
+      // A model may think for minutes between two events, longer than the server lets a silent connection stay open.
+      // The call still ends: when its caller gives up, and when the provider has been silent for as long as `fetch` waits.
+      server?.timeout?.(req, 0);
+      return gateway.forward(req, op, run);
     },
   });
   return {

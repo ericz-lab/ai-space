@@ -32,7 +32,7 @@ import { error, json, type Handler } from "../http.ts";
  *   GET    /api/orders/:id/image           the screenshot, to the owner only, never cached
  *   POST   /api/orders/import              { kind: decree | hive, from?, images?, machine?, hiveMachine?, dryRun? } → { report } (import.ts)
  *   GET    /api/orders/schedules           { schedules } (schedules.ts)
- *   POST   /api/orders/schedules           { title, text, to?, model?, schedule, into?, enabled? } → { schedule }
+ *   POST   /api/orders/schedules           { title, text, to?, model?, schedule, into?, enabled?, tellDone? } → { schedule }
  *   POST   /api/orders/schedules/propose   { text, timezone } → { proposal: { title, text, schedule, nextAt } }, 422 when no time was understood
  *   PATCH  /api/orders/schedules/:id       any of the fields above → { schedule }
  *   DELETE /api/orders/schedules/:id

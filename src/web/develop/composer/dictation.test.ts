@@ -252,3 +252,25 @@ test("left while typing: its box has what was typed and heard, and the last word
   v.turn("idle");
   expect(away.wrote.at(-1)).toBe("half X a sentence");
 });
+
+test("nothing heard: the box says so, and an Enter that waited sends only what was typed", () => {
+  for (const [before, waiting] of [["", false], ["", true], ["typed", true]] as const) {
+    const v = spoken("a", before), b = box();
+    v.d.attach(b);
+    if (waiting) v.d.send(false);
+    v.turn("transcribing");
+    v.note({ kind: "silent" });
+    v.turn("idle");
+    expect(b.told).toEqual([{ note: { kind: "silent" } }]);
+    expect(b.sent).toEqual(waiting ? [[before, false]] : []);
+    expect(dictationAt("a")).toBeUndefined();
+  }
+});
+
+test("Enter before the microphone was open, over an empty box: it says that nothing was heard", () => {
+  const v = spoken("a"), b = box();
+  v.d.attach(b);
+  v.d.send(false);
+  v.turn("idle");
+  expect(b.told).toEqual([{ note: { kind: "silent" } }]);
+});

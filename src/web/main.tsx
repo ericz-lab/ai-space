@@ -9,6 +9,7 @@ import { FRONT } from "./front.ts";
 import { backInPlace, gate } from "./gate.ts";
 import { later } from "./later.tsx";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
+import { startMath } from "./math.ts";
 import { markRelColorMath } from "./widgets/mono-accent.ts";
 import { initAppearance } from "./theme.ts";
 
@@ -22,6 +23,7 @@ initAppearance();
 if (FRONT === "shell") startInterface();
 // Before the first render too, so a mono card never shows the fallback mark first.
 markRelColorMath();
+startMath();
 watchSignOut();
 backInPlace();
 

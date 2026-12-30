@@ -1,5 +1,5 @@
 import type { FileAction, RestorePoint } from "../../space/develop/rewind.ts";
-import type { Ability, RewindPreview as ServicePreview, RewindRecord, RewindService, RewindWhat } from "../../space/develop/rewind-service.ts";
+import type { Ability, MissedSnapshot, RewindPreview as ServicePreview, RewindRecord, RewindService, RewindWhat } from "../../space/develop/rewind-service.ts";
 import { getJson, sendJson } from "../api.ts";
 
 /**
@@ -8,7 +8,7 @@ import { getJson, sendJson } from "../api.ts";
  * so the page's bundle carries none of its code.
  */
 
-export type { FileAction, RestorePoint, RewindRecord, RewindWhat };
+export type { FileAction, MissedSnapshot, RestorePoint, RewindRecord, RewindWhat };
 
 /** The preview as the route answers it: the service's, with the restore point it would go to (rewind-api.ts). */
 export type RewindPreview = ServicePreview & { target: Pick<RestorePoint, "id" | "kind" | "n" | "at" | "trigger"> | null };

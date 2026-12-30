@@ -11,11 +11,12 @@ import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
 import VoiceButton, { Spinner } from "./composer/VoiceButton.tsx";
 import { type Trouble, SEND_WAIT_MS, dictate, dictationAt, useDictation } from "./composer/dictation.ts";
-import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, encodeDraft, isEdited, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type Draft, type SessionReport, type Token, type Walk, asideOf, commandOf, decodeDraft, decodeSent, draftKey, isEdited, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
-import { onLeaving } from "../leaving.ts";
+import { boxStore } from "./composer/box-store.ts";
+import { atRisk, onLeaving } from "../leaving.ts";
 import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote } from "../voice.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
@@ -92,9 +93,7 @@ const prefilled = new WeakSet<object>();
 const boxes = new Map<SessionKey, { take: (said: string, pictures: ChatImage[], why?: string) => void; empty: () => { text: string; images: ChatImage[] } }>();
 /** The kept draft of a conversation whose box is not on the page, changed. */
 function redraft(id: SessionKey, change: (d: Draft) => Draft) {
-  const next = encodeDraft(change(decodeDraft(stored.get(draftKey(id)))));
-  if (next === null) stored.remove(draftKey(id));
-  else stored.set(draftKey(id), next);
+  boxStore.keepDraft(id, change(decodeDraft(stored.get(draftKey(id)))));
 }
 /** What is written in a box, taken out of it: the page it is on goes, and the words go on in the box of `to`. Null: they are there, still being said. */
 export function moveBox(id: SessionKey, to: SessionKey): { text: string; images: ChatImage[] } | null {
@@ -227,12 +226,16 @@ export default function DevelopComposer({
     // Words still being said come back to this box once the draft is in it.
     dictationAt(session.id)?.detach();
   }, [session.id]);
+  /** The browser had no room even for the words: they are gone with the page. */
+  const [notKept, setUnkept] = useState(false);
+  const unkept = useRef(false);
+  useEffect(() => atRisk(() => unkept.current), []);
   useEffect(() => {
     if (loadedFor !== session.id) return;
     const save = () => {
-      const draft = encodeDraft({ text, images, lostImages });
-      if (draft === null) stored.remove(draftKey(session.id));
-      else stored.set(draftKey(session.id), draft);
+      const lost = boxStore.keepDraft(session.id, { text, images, lostImages }) === "nothing";
+      unkept.current = lost;
+      setUnkept(lost);
     };
     const timer = setTimeout(save, 250);
     const stay = onLeaving(save);
@@ -788,6 +791,7 @@ export default function DevelopComposer({
           </button>
         </p>
       )}
+      {notKept && <p className="develop-hint develop-draft-lost" role="status">{t("develop.draft.unkept")}</p>}
       {note && <p className="develop-hint" role="status">{t(`mic.note.${note.kind}`, note)}</p>}
       {err && <p className="develop-err" role="alert">{err}</p>}
     </div>

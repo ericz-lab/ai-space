@@ -30,6 +30,7 @@ test("a thread with a reply target names it before it is read; one with actions 
 
 test("a waiting request is drawn as the chat's approval or question card", () => {
   expect(stepOf({ run: "r1", id: "a1", tool: "Bash", title: "rm -rf old/", detail: "cleanup" })).toEqual({ id: "approval:a1", kind: "approval", name: "Bash", text: "rm -rf old/", output: "cleanup", state: "waiting" });
+  expect(stepOf({ run: "r1", id: "a2", tool: "Write", title: "a.txt", body: "text", detail: "" }).body).toBe("text");
   const q = stepOf({ run: "r1", id: "q1", tool: "", title: "Ask", detail: "", questions: [{ id: "w", header: "", question: "Which?", options: [], multiSelect: false }] });
   expect(q.name).toBe("tool");
   expect(q.questions).toHaveLength(1);

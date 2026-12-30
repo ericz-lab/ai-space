@@ -3,9 +3,10 @@ import { Glyph } from "../../Glyph.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
 import { useLang } from "../../i18n.ts";
 import { IconButton } from "../../Window.tsx";
-import { type FileView, type TreeListing, grepFiles, loadFile, loadTree, rawUrl } from "./api.ts";
+import { type FileView, type TreeListing, downloadUrl, grepFiles, loadFile, loadTree, rawUrl } from "./api.ts";
 import type { GrepResult } from "../../../space/develop/files-search.ts";
 import { imeKey } from "../../ime-keys.ts";
+import { savesFile } from "../../reply-file.ts";
 import { changedMarks, sizeWords } from "./rules.ts";
 import { stored } from "../../storage.ts";
 
@@ -209,7 +210,7 @@ function Viewer({ t, session, path, line, changed, onBack }: { t: T; session: nu
       {err && <p className="develop-err dp-pad-x" role="alert">{err}</p>}
       {!f && !err && <p className="develop-quiet dp-pad-x">{t("develop.p.reading")}</p>}
       {f?.image && <div className="dp-image"><img src={rawUrl(session, path)} alt={path} /></div>}
-      {f && f.binary && !f.image && <p className="develop-quiet dp-pad-x">{t("develop.p.binary", { size: sizeWords(f.size) })}</p>}
+      {f && f.binary && !f.image && <p className="develop-quiet dp-pad-x">{t("develop.p.binary", { size: sizeWords(f.size) })} <a className="md-file" href={downloadUrl(session, path)} download onClick={(e) => void savesFile(e, t)}>{t("develop.p.download")}</a></p>}
       {f && f.text !== null && (
         <div className={`dp-code${wrap ? " wrap" : ""}`} ref={body} role="region" aria-label={path} tabIndex={0}>
           {lines.map((l, i) => (

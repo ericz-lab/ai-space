@@ -31,6 +31,7 @@ export const grepFiles = (id: number, text: string) => getJson<GrepResult>(`${at
 export const loadTree = (id: number, path: string) => getJson<{ tree: TreeListing }>(`${at(id)}/tree${q({ path })}`).then((d) => d.tree);
 export const loadFile = (id: number, path: string) => getJson<{ file: FileView }>(`${at(id)}/file${q({ path })}`).then((d) => d.file);
 export const rawUrl = (id: number, path: string) => `${at(id)}/file${q({ path, raw: 1 })}`;
+export const downloadUrl = (id: number, path: string) => `${at(id)}/file${q({ path, download: 1 })}`;
 
 export const loadComments = (id: number) => getJson<{ comments: DevelopCommentView[] }>(`${at(id)}/comments`).then((d) => d.comments);
 export const addComment = (id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; start: number; end: number; body: string; seen?: string }) => sendJson<{ comment: DevelopCommentView }>("POST", `${at(id)}/comments`, c).then((d) => d.comment);

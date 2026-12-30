@@ -1,6 +1,6 @@
 import { AgyLive, agyLiveFingerprint, readAgyTranscript } from "./agy-live.ts";
 import { LivePool, runApart } from "./live.ts";
-import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { endProcess, folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { clipOutput } from "./tool-text.ts";
 import { SESSION_ID_RE } from "./transcripts.ts";
 import { CHAT_EFFORTS, Unsupported, type AgyCliSpec, type AgentOutcome, type ChatCallbacks, type ChatTurn, type RuntimeAdapter, type Usage } from "./types.ts";
@@ -319,11 +319,7 @@ function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: (
   return {
     kill: () => {
       killed = true;
-      try {
-        proc?.kill();
-      } catch {
-        /* already exited */
-      }
+      if (proc) endProcess(proc);
     },
   };
 }

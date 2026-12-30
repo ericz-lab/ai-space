@@ -157,6 +157,9 @@ describe("ledgerRow", () => {
     write({ model: "other/live", startedAt: 1, durationMs: 1000, ok: false, reason: "quota exhausted", audioSeconds: 0, typedChars: 0 });
     expect(got[0]).toMatchObject({ app: "livedesk", tag: "live", backend: "gateway", origin: "run", ok: true, durationMs: 60_000, promptChars: 12, usage: { inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 0, cacheWriteTokens: 0 }, priceBasis: [{ m: "gem/live", i: 1_000_000, o: 500_000, sec: 42 }] });
     expect(got[0]!.costUsd).toBe(2);
+    const cached = ledgerRow({ recordExternal: (e) => (got.push(e), {} as never) }, () => ({ input: 1, output: 2, cacheRead: 0.1 }));
+    cached({ model: "gem/live", startedAt: 1, durationMs: 1, ok: true, reason: "stop", audioSeconds: 0, typedChars: 0, usage: { inputTokens: 100_000, outputTokens: 0, cacheReadTokens: 900_000 } });
+    expect(got.pop()).toMatchObject({ usage: { inputTokens: 100_000, cacheReadTokens: 900_000 }, costUsd: expect.closeTo(0.19) });
     expect(got[0]!.error).toBeUndefined();
     expect(got[1]).toMatchObject({ ok: false, error: "quota exhausted", priceBasis: [{ m: "other/live" }] });
     expect(got[1]!.usage).toBeUndefined();

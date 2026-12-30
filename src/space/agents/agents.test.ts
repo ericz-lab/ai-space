@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LayoutStore } from "../panel/layout.ts";
@@ -215,6 +215,30 @@ describe("agents api", () => {
     expect((await image(sid, "work/map 1.png")).status).toBe(400);
     expect((await image(sid, `${home}/work/../work/map 1.png`)).status).toBe(400);
     expect((await image("not-a-sid!", picture)).status).toBe(400);
+  });
+
+  test("a file the agent's reply linked is sent to save through its conversation, and no other", async () => {
+    const sid = "cafe0004-0000-4000-8000-000000000000";
+    const work = join(home, "work");
+    await mkdir(work, { recursive: true });
+    for (const name of ["report.pdf", "passing.txt", "typed.txt", "deleted.pdf"]) await writeFile(join(work, name), name);
+    const file = claudeTranscriptPath(appDir, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, [
+      JSON.stringify({ type: "user", message: { content: `[t](${join(work, "typed.txt")})` } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `[Report](${join(work, "report.pdf")}), [old](${join(work, "deleted.pdf")}), made from ${join(work, "passing.txt")}` }] } }),
+    ].join("\n"));
+    const get = (sessionId: string, path: string, headers: Record<string, string> = {}) => fetch(`${base}/api/agents/notes/librarian/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`, { headers });
+    const ok = await get(sid, join(work, "report.pdf"));
+    expect([ok.status, ok.headers.get("content-disposition"), await ok.text()]).toEqual([200, `attachment; filename="report.pdf"; filename*=UTF-8''report.pdf`, "report.pdf"]);
+    expect((await get(sid, join(work, "report.pdf"), { range: "bytes=0-0" })).status).toBe(206);
+    expect((await get(sid, join(work, "passing.txt"))).status).toBe(404);
+    expect((await get(sid, join(work, "typed.txt"))).status).toBe(404);
+    expect((await get("cafe0002-0000-4000-8000-000000000000", join(work, "report.pdf"))).status).toBe(404);
+    expect((await get(sid, "work/report.pdf")).status).toBe(400);
+    expect((await get("not-a-sid!", join(work, "report.pdf"))).status).toBe(400);
+    await unlink(join(work, "deleted.pdf"));
+    expect(await (await get(sid, join(work, "deleted.pdf"))).json()).toMatchObject({ ok: false, reason: "gone" });
   });
 
   test("in process, runtimeOf and sessionMessages answer what the list and transcript routes do", async () => {

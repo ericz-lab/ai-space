@@ -1,4 +1,5 @@
 import { splitChoices } from "../space/agents/choices.ts";
+import { hidePipes, mathBlockAt, showPipes, stashMath } from "./math-text.ts";
 
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
@@ -29,7 +30,9 @@ export function trimUrl(u: string): string {
 export type LocalImage = (path: string) => string | null;
 /** Whether a file a reply names can be opened here: its reference is then a button with `data-file` and `data-line`. */
 export type OpensFile = (path: string) => boolean;
-export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile };
+/** Where a file a reply links to by its whole path on the agent's machine is saved from (`…/sessions/:sid/file?path=`), when it cannot be opened here. */
+export type LocalFile = (path: string) => string | null;
+export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile; localFile?: LocalFile };
 
 /** A link's target that is a file on the agent's machine, `:12`, `:12-20` or `#L12` its line, a heading left out (`a.md#setup`); null for an address, an anchor or anything else. */
 export function fileTarget(raw: string): { path: string; line?: number } | null {
@@ -53,12 +56,14 @@ export function filePath(raw: string): string {
 }
 
 const IMAGE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
+/** A whole path, and not a folder's. */
+const FILE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*[^\\/\0]$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** Code between backticks, and a character kept from being markup. */
 const CODE = /(`+)([\s\S]*?[^`])\1(?!`)/g;
-const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~-])/g;
+const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~$-])/g;
 /**
  * A path on Windows up to its last backslash, `C:\Users\me\` or `\\server\share\`, a folder's name of a few words too. Its
  * backslashes are no escapes (`\.codex`), save two for one, as a careful agent writes them.
@@ -133,7 +138,8 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
-  const text = keepPaths(escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`)), BACKSLASH)
+  const coded = escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`));
+  const text = keepPaths(stashMath(coded, stash), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -156,7 +162,10 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
       const file = fileTarget(named);
       if (!file) return whole;
       const path = escape(file.path);
-      if (!opts.opensFile?.(file.path)) return stash(`<span class="md-file" title="${path}">${label}</span>`);
+      if (!opts.opensFile?.(file.path)) {
+        const saved = FILE_PATH.test(file.path) ? opts.localFile?.(file.path) : null;
+        return stash(saved ? `<a class="md-file" href="${escape(saved)}" title="${path}" download>${label}</a>` : `<span class="md-file" title="${path}">${label}</span>`);
+      }
       return stash(`<button type="button" class="md-file" title="${path}" data-file="${path}"${file.line ? ` data-line="${file.line}"` : ""}>${label}</button>`);
     })
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
@@ -169,13 +178,13 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
 function cells(line: string): string[] {
   const row: string[] = [];
   let escaped = false;
-  for (const part of line.trim().replace(/^\|/, "").split("|")) {
+  for (const part of hidePipes(line.trim().replace(/^\|/, "")).split("|")) {
     if (escaped) row[row.length - 1] += `|${part}`;
     else row.push(part);
     escaped = part.endsWith("\\");
   }
   if (row.length > 1 && !row.at(-1)) row.pop();
-  return row.map((s) => s.trim());
+  return row.map((s) => showPipes(s).trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 /** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */
@@ -279,6 +288,13 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       closeLists();
       out += `<pre>${escape(fence.code)}</pre>`;
       i = fence.end;
+      continue;
+    }
+    const math = mathBlockAt(lines, i, escape);
+    if (math) {
+      closeLists();
+      out += math.html;
+      i = math.end;
       continue;
     }
     let line = lines[i]!;

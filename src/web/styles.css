@@ -1374,6 +1374,7 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
 .chat-approval.waiting .chat-work-state { color: var(--warning); }
 .chat-approval.allowed .chat-work-state { color: var(--success); }
 .chat-approval.denied .chat-work-state { color: var(--danger); }
+.chat-work .chat-asked-more { display: block; margin-top: 4px; }
 .chat-approval-why { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 .chat-approval-actions { display: flex; gap: 8px; margin-top: 10px; }
 /* A question the agent asks: options to pick, or an answer of one's own. */
@@ -1381,7 +1382,7 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
 .msg.ai .chat-question.waiting { background: color-mix(in srgb, var(--link) 8%, var(--glass)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--link) 35%, transparent); }
 .chat-question.waiting .chat-work-state { color: var(--link); }
 .chat-question-item { margin-top: 10px; }
-.chat-question-item p { margin: 2px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+.chat-question-item p { max-height: 320px; overflow: auto; overflow-wrap: anywhere; margin: 2px 0 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
 .chat-question-header { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
 .chat-question-options { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .chat-question-options button {
@@ -1557,9 +1558,11 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md :is(li, th, td) { unicode-bidi: plaintext; text-align: -webkit-match-parent; text-align: match-parent; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
-/* A file a reply links to: its name, the path its title; pressable where it can be opened. */
+/* A file a reply links to: its name, the path its title; pressable where it can be opened or saved. */
 .md-file { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
-button.md-file { color: var(--link); text-decoration-style: solid; cursor: pointer; }
+button.md-file, .md a.md-file, a.md-file { border: 0; color: var(--link); text-decoration: underline solid color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; }
+.md-file[aria-busy="true"] { opacity: 0.6; }
+.md-file-said { margin-inline-start: 6px; font-size: 0.9em; color: var(--muted); }
 .md a.md-img { display: block; width: fit-content; max-width: 100%; margin: 8px 0; border: 0; }
 .md a.md-img img { display: block; max-width: min(100%, 560px); max-height: 420px; height: auto; border-radius: 10px; border: 1px solid var(--hairline); }
 .msg.user a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); word-break: break-all; }
@@ -1578,6 +1581,9 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
   background: color-mix(in srgb, var(--link) 8%, transparent); border-start-end-radius: 8px; border-end-end-radius: 8px; color: var(--muted);
 }
 .md hr { border: 0; border-top: 1px solid var(--glass-border); margin: 10px 0; }
+/* A formula (math.ts); one on its own line scrolls sideways when it is wider than the reply. */
+md-math[display] { display: block; margin: 8px 0; overflow: auto hidden; }
+md-math[display] > .katex-display { margin: 4px 0; }
 /* A table fits the reply's width and its cells wrap: words stay whole, code and links (paths,
    URLs) break anywhere. The wrapper scrolls sideways only when the columns at their narrowest
    (the longest word, or the minimum width) do not fit. */
@@ -3537,6 +3543,8 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .orders-form label > span { font-size: 12px; color: var(--muted); }
 .orders-form .field { min-width: 0; }
+.orders-form .orders-form-check { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
+.orders-form .orders-form-check > span { font-size: 13px; color: inherit; }
 .orders-form input.setselect { cursor: text; }
 .orders-form-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .orders-form-row > label { flex: 1 1 150px; }

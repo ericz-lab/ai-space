@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { PREVIEW_CSP } from "../../space/pages/api.ts";
+import { PREVIEW_SANDBOX } from "../../space/pages/sandbox.ts";
 import { pagePath } from "./shared/frames.ts";
 import { asSite, loopback, previewAt, type SentSite, siteApi } from "./sites.ts";
 
@@ -24,4 +26,10 @@ test("a comment finds its file under every preview address", () => {
   for (const at of ["/pages/preview/plan@3", `/pages/open/${"a1".repeat(16)}/plan@3`, `/pages/open/${"a1".repeat(16)}/mac/plan@3`]) {
     expect(pagePath(`${at}/a/b.html`)).toBe("/a/b.html");
   }
+});
+
+test("the viewer's frame allows what the preview's policy allows: a page's download is not blocked by one of the two", async () => {
+  expect(PREVIEW_CSP).toBe(`sandbox ${PREVIEW_SANDBOX}`);
+  expect(PREVIEW_SANDBOX.split(" ")).toContain("allow-downloads");
+  expect(await Bun.file(new URL("app.ts", import.meta.url)).text()).toContain("sandbox: PREVIEW_SANDBOX,");
 });

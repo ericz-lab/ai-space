@@ -1,7 +1,7 @@
 import { TurnShares } from "./claude-figures.ts";
-import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, askedText, bodyOf, approvalBody, type LiveProcess } from "./live.ts";
 import { pastNpmShim } from "./npm-shim.ts";
-import { folderThere, quiet } from "./process.ts";
+import { endProcess, folderThere, quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
 /**
@@ -281,7 +281,7 @@ export class ClaudeLive implements LiveProcess {
     } catch {
       /* already closed */
     }
-    setTimeout(() => this.proc.kill(), 2_000).unref?.();
+    setTimeout(() => this.kill(), 2_000).unref?.();
   }
 
   // ------------------------------------------------------------------ turn operations
@@ -390,7 +390,11 @@ export class ClaudeLive implements LiveProcess {
     }
     if (ev.type === "result") {
       // A message added at the end of the turn starts the CLI's next one: the run goes on with it.
-      if (t.steers > 0 && !t.stopping) return;
+      if (t.steers > 0 && !t.stopping) {
+        // Said apart from the run's end, or whoever takes only the last answer never sees this one.
+        if (!ev.is_error && typeof ev.result === "string" && ev.result.trim()) t.cb.onEvent(JSON.stringify({ type: "answered", text: ev.result }));
+        return;
+      }
       // The CLI answered a background report before reading this turn's message: the turn goes on.
       if (t.ownPending && fromNotice(ev) && !t.stopping) return t.cb.onEvent(this.figured(line, ev));
       t.cb.onEvent(this.figured(line, ev));
@@ -460,7 +464,7 @@ export class ClaudeLive implements LiveProcess {
     if (req.subtype === "can_use_tool" && req.tool_name === "AskUserQuestion" && this.current && !this.current.stopping && this.approvals) {
       const questions = agentQuestions((req.input as { questions?: unknown } | undefined)?.questions);
       this.questionsOf.set(ev.request_id, questions);
-      this.approvals.add(ev.request_id, { input: req.input, questions }, { tool: "AskUserQuestion", title: questions.map((q) => q.question).join("\n").slice(0, 2000), questions });
+      this.approvals.add(ev.request_id, { input: req.input, questions }, { tool: "AskUserQuestion", title: askedText(questions.map((q) => q.question).join("\n")), questions });
       return;
     }
     if (req.subtype === "can_use_tool" && this.current && !this.current.stopping && this.approvals) {
@@ -470,7 +474,8 @@ export class ClaudeLive implements LiveProcess {
       this.approvals.add(ev.request_id, { input: req.input, ...(suggestions.length ? { suggestions } : {}) }, {
         tool: req.tool_name ?? "tool",
         title: approvalTitle(req.input),
-        ...(req.description || req.decision_reason ? { detail: String(req.description || req.decision_reason).slice(0, 2000) } : {}),
+        ...bodyOf(approvalBody(req.input)),
+        ...(req.description || req.decision_reason ? { detail: askedText(String(req.description || req.decision_reason)) } : {}),
         input: req.input,
         ...(suggestions.length ? { scopes: ["session"] } : {}),
       });
@@ -615,11 +620,7 @@ export class ClaudeLive implements LiveProcess {
 
   private kill(): void {
     this.alive = false;
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
+    endProcess(this.proc);
   }
 }
 

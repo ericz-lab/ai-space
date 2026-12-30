@@ -25,7 +25,7 @@ export const TYPING_MS = 1000;
 export type Recorder = { start(): Promise<void>; stop(): void; dispose(): void };
 export type MakeRecorder = (onText: (text: string) => void, onState: (state: VoiceState) => void, onError: (error: string) => void, onNote: (note: VoiceNote | null) => void) => Recorder;
 
-/** Why a dictation did not end in its words, or in their being sent: the recognizer's error, or `late`: Enter waited long enough. `note`: all the words are in, and it was not the person who ended it. */
+/** Why a dictation did not end in its words, or in their being sent: the recognizer's error, or `late`: Enter waited long enough. `note`: all the words are in, and it was not the person who ended it, or there were none. */
 export type Trouble = { error: string; unsent: boolean } | { late: true } | { note: VoiceNote };
 
 /** The box a dictation belongs to, or what stands in for it while another conversation is shown. */
@@ -61,6 +61,7 @@ export class Dictation {
   /** It ended between two boxes, or while the person was writing: said when there is a box, and they pause. */
   private held = false;
   private alt = false;
+  private spoke = false;
   private error: string | null = null;
   private timer?: ReturnType<typeof setTimeout>;
   private over = false;
@@ -77,6 +78,7 @@ export class Dictation {
   private heard(said: string) {
     if (this.over) return;
     this.said = said;
+    this.spoke = true;
     // Always joined to what the box shows, so not before there is one.
     if (this.box && !this.typing && !this.composing) this.draw();
   }
@@ -124,8 +126,11 @@ export class Dictation {
     }
     this.end();
     if (error !== null) box.tell({ error, unsent: sends });
-    else if (sends) box.send(this.text, this.alt);
-    else if (note && note.kind !== "link") box.tell({ note });
+    else if (sends) {
+      box.send(this.text, this.alt);
+      // Told behind it: what was typed has gone without a word of what was said, or there was nothing to send.
+      if (note?.kind === "silent" || (!this.spoke && !this.text.trim())) box.tell({ note: { kind: "silent" } });
+    } else if (note && note.kind !== "link") box.tell({ note });
   }
   private show(view: Dictating) {
     this.view = view;

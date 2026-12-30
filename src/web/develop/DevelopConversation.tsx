@@ -10,8 +10,8 @@ import { useLang } from "../i18n.ts";
 import { longWords } from "../shell/failure-words.ts";
 import { StatusGlyph } from "../OrdersBits.tsx";
 // Rewind (docs/develop.md#checkpoints-and-rewind)
-import type { RewindRecord } from "./develop-rewind-api.ts";
-import { RewindMarker, placeMarkers } from "./DevelopRewind.tsx";
+import type { MissedSnapshot, RewindRecord } from "./develop-rewind-api.ts";
+import { MissedNote, RewindMarker, placeMarkers, placeMissed } from "./DevelopRewind.tsx";
 import { Loading } from "../States.tsx";
 import { CliMark } from "./panels/CliMark.tsx";
 import { type Stretch, placeStretches } from "./panels/cli-rules.ts";
@@ -71,7 +71,7 @@ const TurnView = memo(function TurnView({ turn, onAnswer, onFork, last, onRewind
 
 const NO_STRETCHES: Stretch[] = [];
 
-export default function DevelopConversation({ session, transcript, runError, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
+export default function DevelopConversation({ session, transcript, runError, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, missed, onRewind }: {
   session: SessionView;
   transcript: Transcript;
   /** The newest run's error, when it failed. */
@@ -89,6 +89,8 @@ export default function DevelopConversation({ session, transcript, runError, onA
   cliStretches?: Stretch[];
   /** Rewind: the session's rewinds (markers), and "Rewind to here" on a message (absent: not offered, as while a turn runs). */
   rewinds?: RewindRecord[];
+  /** Its turns that started without a snapshot of the files. */
+  missed?: MissedSnapshot[];
   onRewind?: (turn: DevTurn) => void;
 }) {
   const { t } = useLang();
@@ -113,6 +115,7 @@ export default function DevelopConversation({ session, transcript, runError, onA
   const lastReply = live ? -1 : turns.findLastIndex((x) => x.steps.some((s) => s.kind === "text"));
   const marks = useMemo(() => placeStretches(turns, cliStretches), [turns, cliStretches]);
   const markers = useMemo(() => placeMarkers(turns, rewinds), [turns, rewinds]);
+  const bare = useMemo(() => placeMissed(turns, missed, rewinds), [turns, missed, rewinds]);
   return (
     <TranscriptContext.Provider value={actions}>
       <div className="develop-scroll" ref={box} onScroll={(e) => (near.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80)}>
@@ -124,12 +127,14 @@ export default function DevelopConversation({ session, transcript, runError, onA
             <Fragment key={turn.id}>
               {marks.before.get(i)?.map((m) => <CliMark key={m.from} stretch={m} />)}
               {markers.get(turn.id)?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === turn.uuid} />)}
+              {bare.has(turn.id) && <MissedNote missed={bare.get(turn.id)!} />}
               <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid && onFork ? { onFork: fork } : {})} {...(!live && onRewind ? { onRewind: rewind } : {})} />
             </Fragment>
           ))}
           {marks.after.map((m) => <CliMark key={m.from} stretch={m} />)}
           {markers.get("end")?.map((r) => <RewindMarker key={r.id} record={r} here={false} />)}
           {session.forkOf && !session.sid && !live && !(rewinds?.[0]?.open && rewinds[0].what !== "files") && <p className="develop-forked" role="note">{t("develop.t.forked")}</p>}
+          {bare.has("end") && <MissedNote missed={bare.get("end")!} />}
           {live && (
             <>
               <TurnView turn={live} onAnswer={onAnswer} last={false} />

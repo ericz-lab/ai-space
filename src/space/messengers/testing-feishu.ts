@@ -22,6 +22,9 @@ export function fakeFeishu(o: { appId: string; appSecret: string; port?: number 
     config: { PingInterval: 120, ReconnectCount: -1, ReconnectInterval: 0.05, ReconnectNonce: 0.05 },
     /** Answers to give before the ordinary ones to a message sent. */
     answers: [] as { status: number; body: Fields; headers?: Record<string, string> }[],
+    /** The same for the token. */
+    tokenAnswers: [] as { status: number; body: Fields }[],
+    tokensAsked: 0,
   };
   let seq = 0;
   const server: Bun.Server<{ n: number }> = Bun.serve<{ n: number }>({
@@ -38,6 +41,9 @@ export function fakeFeishu(o: { appId: string; appSecret: string; port?: number 
       },
       "/oauth/v3/token": {
         POST: async (req: Request) => {
+          state.tokensAsked++;
+          const first = state.tokenAnswers.shift();
+          if (first) return Response.json(first.body, { status: first.status });
           const f = new URLSearchParams(await req.text());
           if (f.get("grant_type") !== "client_credentials" || f.get("client_id") !== o.appId || f.get("client_secret") !== o.appSecret) return Response.json({ code: 20002, error: "invalid_client", error_description: "wrong" }, { status: 400 });
           return Response.json({ code: 0, access_token: `t-${++state.tokens}`, expires_in: 7200, token_type: "Bearer" });

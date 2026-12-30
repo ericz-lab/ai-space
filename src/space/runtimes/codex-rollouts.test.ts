@@ -27,7 +27,7 @@ describe("a Codex rollout, wherever Codex keeps it", () => {
 
   const rollout = (said: string) =>
     [
-      { type: "session_meta", payload: { id: SID, cwd: "/work" } },
+      { timestamp: new Date().toISOString(), type: "session_meta", payload: { id: SID, cwd: "/work" } },
       { type: "event_msg", payload: { type: "task_started", turn_id: TURN } },
       { type: "event_msg", payload: { type: "user_message", message: said } },
       { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixed" }] } },
@@ -40,8 +40,8 @@ describe("a Codex rollout, wherever Codex keeps it", () => {
     expect(await readCodexTranscript("/work", SID, home)).toMatchObject([{ role: "user", text: "Fix the cart" }, { role: "ai", text: "Fixed" }]);
     expect(await readCodexTranscript("/elsewhere", SID, home)).toBeNull();
     expect(await readCodexTurns("/work", SID, home)).toEqual([{ id: TURN, text: "Fix the cart" }]);
-    expect(await codexConversation("/work", SID, Date.now(), [], home)).toBe(SID);
-    expect(await codexConversation("/work", undefined, Date.now(), [], home)).toBe(SID);
+    expect(await codexConversation("/work", Date.now(), { expected: SID }, home)).toEqual({ sid: SID, unclear: false });
+    expect(await codexConversation("/work", Date.now(), {}, home)).toEqual({ sid: SID, unclear: false });
     expect(await isArchivedRollout(SID, home)).toBe(false);
   });
 

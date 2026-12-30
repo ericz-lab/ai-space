@@ -21,6 +21,7 @@ export const en = {
   "mic.note.mic": "The microphone went off, so dictation ended. What you said until then is in the box",
   "mic.note.ending": "{n} seconds left. Dictation runs {max} seconds at a time",
   "mic.note.limit": "Dictation stopped at {max} seconds. What you said is kept: press the microphone to go on",
+  "mic.note.silent": "Nothing was heard",
   "mic.settings": "Microphone",
   "mic.settings.app": "Listens when you ask it to",
 } as const;
@@ -46,6 +47,7 @@ export const zh: Record<keyof typeof en, string> = {
   "mic.note.mic": "麦克风断开了，语音输入已结束，之前说的话都在框里",
   "mic.note.ending": "还剩 {n} 秒，语音输入每次最多 {max} 秒",
   "mic.note.limit": "满 {max} 秒，语音输入已停止。说过的话都在，再点麦克风可以接着说",
+  "mic.note.silent": "没有听到说话内容",
   "mic.settings": "麦克风",
   "mic.settings.app": "你让它听的时候才听",
 };

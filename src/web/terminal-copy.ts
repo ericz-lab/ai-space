@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import { copyText } from "./copy-text.ts";
 
 /**
  * Copies a program makes: tmux, vim or an agent's CLI on another computer puts text on the clipboard of
@@ -38,6 +39,61 @@ export function takeCopies(term: Pick<Terminal, "parser">, ask: (text: string | 
     void write(text).then((ok) => {
       if (mine === latest) ask(ok ? null : text);
     });
+    return true;
+  });
+}
+
+const KEY_C = 67;
+const KEY_V = 86;
+/** How long after Ctrl+V the browser's paste event is taken for that key's. */
+const PASTE_MS = 1000;
+
+/** On a Mac ⌘C and ⌘V are the clipboard's keys and Ctrl belongs to the shell; an iPhone's or iPad's keyboard is the same. */
+const isApple = () => /^(Mac|iP)/.test(navigator.platform);
+
+/**
+ * Ctrl+C and Ctrl+V as the terminals of Windows and Linux have them: Ctrl+C copies what is selected
+ * and takes the selection away, and interrupts when nothing is; Ctrl+V pastes. The paste is the
+ * browser's own (xterm takes its `paste` event, bracketed when the program asked for that), which needs
+ * no permission to read the clipboard and works over plain http. A clipboard without text (a picture)
+ * still gives the program its ^V: an agent's CLI on this computer reads the picture itself.
+ * `ask` is called with a text the browser would not take without a click.
+ */
+export function takeClipboardKeys(term: Pick<Terminal, "attachCustomKeyEventHandler" | "hasSelection" | "getSelection" | "clearSelection" | "input">, ask: (text: string) => void, apple = isApple(), copy: (text: string) => Promise<boolean> = copyText): void {
+  if (apple) return;
+  let copied = false;
+  let forget = () => {};
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== "keydown" || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return true;
+    if (e.keyCode === KEY_C) {
+      // Held down, the key that copied does not go on to interrupt.
+      if (e.repeat && copied) return e.preventDefault(), false;
+      copied = term.hasSelection();
+      if (!copied) return true;
+      e.preventDefault();
+      const text = term.getSelection();
+      term.clearSelection();
+      void copy(text).then((ok) => ok || ask(text));
+      return false;
+    }
+    if (e.keyCode === KEY_V) {
+      forget();
+      const box = e.target;
+      const onPaste = (p: Event) => {
+        forget();
+        if ((p as ClipboardEvent).clipboardData?.getData("text/plain")) return;
+        p.preventDefault();
+        p.stopImmediatePropagation();
+        term.input("\x16");
+      };
+      const timer = setTimeout(() => forget(), PASTE_MS);
+      forget = () => {
+        clearTimeout(timer);
+        box?.removeEventListener("paste", onPaste, true);
+      };
+      box?.addEventListener("paste", onPaste, true);
+      return false;
+    }
     return true;
   });
 }

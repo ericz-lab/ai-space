@@ -113,6 +113,37 @@ test("a turn that waits is told of once, with the conversation as its link and t
   expect(s.sent).toHaveLength(2);
 });
 
+test("a request that came while another waited is told of once that one is answered, unless it is answered soon too", async () => {
+  const s = space();
+  const t = s.start(ASSISTANT, "one");
+  t.ask("a1", { title: "ls" });
+  t.ask("a2", { title: "rm x" });
+  await later();
+  expect(s.sent.map((n) => n.text)).toEqual(["Bash: ls"]);
+  t.answer("a1");
+  expect(s.sent).toHaveLength(1);
+  await later();
+  expect(s.sent.map((n) => n.text)).toEqual(["Bash: ls", "Bash: rm x"]);
+  // While the one they know of waits, another says nothing; answered one after another, nothing more is sent.
+  t.ask("a3");
+  await later();
+  t.answer("a2");
+  t.answer("a3");
+  await later();
+  expect(s.sent).toHaveLength(2);
+  // Seen, and left with the rest unanswered.
+  t.ask("b1", { title: "pwd" });
+  t.ask("b2", { title: "rm y" });
+  await later();
+  const leave = s.conversations.open.look([t.id]);
+  t.answer("b1");
+  await later();
+  expect(s.sent.map((n) => n.text).slice(2)).toEqual(["Bash: pwd"]);
+  leave();
+  await later();
+  expect(s.sent.map((n) => n.text).slice(2)).toEqual(["Bash: pwd", "Bash: rm y"]);
+});
+
 test("answered in the conversation: the inbox has nothing to handle any more; failed unanswered, it has until the person goes on", async () => {
   const s = space();
   const t = s.start(ASSISTANT, "one");

@@ -46,7 +46,7 @@ const text = (t: string) => JSON.stringify({ type: "assistant", message: { conte
 const delta = (t: string) => JSON.stringify({ type: "stream_event", event: { delta: { type: "text_delta", text: t } } });
 
 describe("run registry", () => {
-  test("onChange tells a run's session, and when it begins and ceases to wait for the person; the watch does not", () => {
+  test("onChange tells a run's session, and when it begins and ceases to wait for the person or has one of several answers; the watch does not", () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));
     const told: string[] = [], news: string[] = [];
@@ -57,11 +57,11 @@ describe("run registry", () => {
     cb.onSession?.("sid-1");
     for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash" }));
     for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_resolved", id }));
-    expect(told).toEqual(["session sid-1 0", "asking sid-1 1", "asking sid-1 0"]);
+    expect(told).toEqual(["session sid-1 0", "asking sid-1 1", "answered sid-1 1", "asking sid-1 0"]);
     expect(news).toEqual(["run"]);
     off();
     cb.onSession?.("sid-2");
-    expect(told).toHaveLength(3);
+    expect(told).toHaveLength(4);
   });
 
   test("a side question is followed and stopped by its id, and is in no list, no row and no news; what it asks is refused", async () => {
@@ -175,6 +175,54 @@ describe("run registry", () => {
     await Bun.sleep(60);
     expect(turns[0]!.killed).toBe(true);
     expect(runs.get(run.id)).toMatchObject({ status: "timeout" });
+  });
+
+  test("the timeout counts from the turn's last event, and stands still while it waits for the person", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 100 });
+    const run = runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" } });
+    for (let i = 0; i < 4; i++) {
+      await Bun.sleep(50);
+      turns[0]!.cb.onEvent(text(`step ${i}`));
+    }
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    // Answered: silence counts again.
+    turns[0]!.cb.onEvent('{"type":"approval_resolved","id":"a","decision":"allow"}');
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min without activity" });
+  });
+
+  test("a turn nobody talks with does not wait for an answer for ever", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 20, unattendedWaitMs: 150 });
+    const run = runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" }, unattended: true });
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await Bun.sleep(60);
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min without an answer" });
+  });
+
+  test("a turn that never falls silent ends after its working time, waiting not counted", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 100, workTimes: 3, unattendedWaitMs: 60_000 });
+    const alone = runs.start({ agent: "a/loop", runtime, turn: { message: "hi", cwd: "/" } });
+    const work = async (ms: number) => {
+      for (let i = 0; i < ms / 25; i++) {
+        await Bun.sleep(25);
+        for (const t of turns) t.cb.onEvent(text(`step ${i}`));
+      }
+    };
+    await work(150);
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await work(400);
+    expect(runs.get(alone.id)).toMatchObject({ status: "running" });
+    turns[0]!.cb.onEvent('{"type":"approval_resolved","id":"a","decision":"allow"}');
+    await work(400);
+    expect(runs.get(alone.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min of work" });
   });
 
   test("shutdown waits for the grace, then interrupts what is left and refuses new runs", async () => {

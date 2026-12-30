@@ -17,7 +17,8 @@ import { type DevelopSession, type DevelopStore, PERMISSION_MODE } from "./store
  * - **Back to chat** (`close`): the CLI's own exit (Ctrl-C twice), then SIGTERM to the process group
  *   the launcher leads, then the terminal's own hang-up; or the CLI exits by itself.
  * - **Catching up**: the conversation the CLI wrote is found in the runtime's own records
- *   (`CliLaunch.conversation`), recorded as the session's (the chat sessions' row, renamed when the
+ *   (`CliLaunch.conversation`; one it was not started on, after `/clear`, only when its process was
+ *   seen in it, `CliLaunch.held`), recorded as the session's (the chat sessions' row, renamed when the
  *   id changed), indexed for search again, and the stretch is kept with its times (`develop_cli`),
  *   which the transcript shows as "In the CLI from … to …" with usage unknown.
  */
@@ -55,6 +56,8 @@ export type CliView = {
 /** How long the CLI's own exit may take before SIGTERM, and SIGTERM before the terminal's hang-up. */
 export const CLI_EXIT_WAIT_MS = 3_000;
 export const CLI_TERM_WAIT_MS = 2_000;
+/** How often the CLI's process is asked which conversation it is in. */
+const CLI_HELD_MS = 5_000;
 /** Stretches a session's view carries, newest kept. */
 const MAX_STRETCHES = 50;
 
@@ -66,6 +69,9 @@ type Open = {
   launch: CliLaunch;
   launcher: Launcher;
   sidBefore: string | null;
+  /** The conversation the CLI's process was last seen in. */
+  held: string | null;
+  heldTimer?: ReturnType<typeof setInterval>;
   terminal?: string;
   /** Settles once the chat caught up after the CLI ended. */
   done?: Promise<void>;
@@ -228,14 +234,19 @@ export class DevelopCli {
       const stretch = Number(this.opts.db.query("INSERT INTO develop_cli (session_id, started_at, sid_before, runtime) VALUES (?, ?, ?, ?)").run(s.id, startedAt, s.sid, t.runtime.name).lastInsertRowid);
       let ended!: (v: void) => void;
       const endedP = new Promise<void>((r) => (ended = r));
-      const o: Open = { session: s.id, stretch, startedAt, runtime: t.runtime, launch, launcher, sidBefore: s.sid, ended, endedP };
+      const o: Open = { session: s.id, stretch, startedAt, runtime: t.runtime, launch, launcher, sidBefore: s.sid, held: null, ended, endedP };
       this.open.set(s.id, o);
       this.opts.changed(s.id);
       return {
         ok: true,
         cwd: s.cwd,
         cmd: ["/bin/sh", launcher.path],
-        started: (terminal) => void (o.terminal = terminal),
+        started: (terminal) => {
+          o.terminal = terminal;
+          if (o.done) return;
+          o.heldTimer = setInterval(() => void this.look(o), CLI_HELD_MS);
+          o.heldTimer.unref?.();
+        },
         onEnd: (reason, code) => void this.ended(o, reason, code),
         cancel: () => void this.ended(o, "cancelled", null),
       };
@@ -254,13 +265,14 @@ export class DevelopCli {
     const o = this.open.get(id);
     if (!o) return false;
     if (o.terminal && !o.done) {
+      await this.look(o);
       const enc = new TextEncoder();
       this.opts.terminal.write(o.terminal, enc.encode("\x03"));
       await Bun.sleep(150);
       this.opts.terminal.write(o.terminal, enc.encode("\x03"));
       if (!(await within(o.endedP, CLI_EXIT_WAIT_MS))) {
-        const pid = Number((await Bun.file(o.launcher.pidFile).text().catch(() => "")).trim());
-        if (Number.isSafeInteger(pid) && pid > 1) {
+        const pid = await this.pidOf(o);
+        if (pid !== null) {
           const kill = this.opts.kill ?? ((p: number, sig: NodeJS.Signals) => process.kill(p, sig));
           try {
             kill(-pid, "SIGTERM");
@@ -283,6 +295,19 @@ export class DevelopCli {
     return true;
   }
 
+  /** The CLI's process id, from the file its launcher wrote; null before that, and once it ended. */
+  private async pidOf(o: Open): Promise<number | null> {
+    const pid = Number((await Bun.file(o.launcher.pidFile).text().catch(() => "")).trim());
+    return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+  }
+
+  /** Note the conversation the CLI's process is in, while it runs: its records after it do not say whose they are. */
+  private async look(o: Open): Promise<void> {
+    const pid = o.done ? null : await this.pidOf(o);
+    const held = pid === null ? null : await o.launch.held(pid, o.startedAt).catch(() => null);
+    if (held) o.held = held;
+  }
+
   /** Close every open CLI (shutdown); the terminal ends their sessions anyway. */
   async closeAll(): Promise<void> {
     await Promise.all([...this.open.keys()].map((id) => this.close(id).catch(() => false)));
@@ -292,6 +317,7 @@ export class DevelopCli {
   private ended(o: Open, how: string, code: number | null): Promise<void> {
     if (o.done) return o.done;
     o.ended();
+    clearInterval(o.heldTimer);
     o.done = this.catchUp(o, how, code).catch((e: Error) => this.log(`session ${o.session}: the chat did not catch up after the CLI: ${e.message}`)).finally(() => {
       this.open.delete(o.session);
       this.opts.changed(o.session);
@@ -308,7 +334,9 @@ export class DevelopCli {
     if (s) {
       // Another session's conversation in the same directory is never taken for this one's.
       const others = this.opts.store.sids().filter((x) => x !== s.sid);
-      sid = await o.launch.conversation(o.startedAt, others).catch(() => null);
+      const wrote = await o.launch.conversation(o.startedAt, { held: o.held, exclude: others }).catch(() => null);
+      sid = wrote?.sid ?? null;
+      if (wrote?.unclear) this.log(`session ${o.session}: another conversation of ${s.cwd} was written meanwhile, and nothing shows it was this CLI's: ${s.sid ? "the session keeps its own" : "none was taken up"}`);
       if (sid) {
         const t = this.opts.target(s);
         const model = "error" in t ? undefined : t.model;

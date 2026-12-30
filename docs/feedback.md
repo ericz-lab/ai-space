@@ -90,7 +90,7 @@ What goes with the person's words (`context.ts` cleans it on the server too, so 
 | script errors | the last ten `error` / `unhandledrejection` messages since the page loaded; Settings can turn this off |
 | pictures | the screenshot or attached images, checked by their bytes (PNG, JPEG, WebP), at most two of 3 MB |
 
-Text everywhere passes through `redact()`, which hides bearer tokens, JWTs and well-known key formats (`sk-`, `ghp_`, `xox*-`, `AKIA`, `lin_api_`, `ATATT`, ...) and the password in a URL.
+Text everywhere passes through `redact()`, which hides bearer tokens, JWTs and well-known key formats (`sk-`, `ghp_`, `xox*-`, `AKIA`, `lin_api_`, `ATATT`, ...), the password in a URL, and what stands behind a secret's name (`password`, `OPENAI_API_KEY=`, `"token": "…"`, `Authorization: Token`, `Cookie:`; `src/space/secret-text.ts`). Words such as `password: required`, types and variables (`$TOKEN`) stay.
 
 ## Through Orders
 

@@ -28,10 +28,13 @@
       "react-dom": ["./node_modules/@types/react-dom"],
       "react-dom/*": ["./node_modules/@types/react-dom/*"],
       "croner": ["./node_modules/croner"],
+      "katex": ["./node_modules/katex"],
+      "katex/*": ["./node_modules/katex/*"],
       "@xterm/xterm": ["./node_modules/@xterm/xterm"],
       "@xterm/addon-fit": ["./node_modules/@xterm/addon-fit"]
     }
   },
-  "include": ["src", "dev", "build.ts", "package.ts"],
+  // fonts.d.ts: what the panel's own font imports are, which no import names.
+  "include": ["src", "dev", "build.ts", "package.ts", "../../src/web/fonts.d.ts"],
   "exclude": ["node_modules", "dist", "release"]
 }

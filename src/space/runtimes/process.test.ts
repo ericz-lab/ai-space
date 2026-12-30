@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../testing.ts";
-import { sendInput, spawnCollect } from "./process.ts";
+import { endProcess, sendInput, spawnCollect } from "./process.ts";
 
 const posixOnly = test.skipIf(WINDOWS);
 
@@ -74,4 +74,61 @@ test("input to a process that is gone is dropped, whether the write fails at onc
   await Bun.sleep(0); // an unhandled rejection would fail the test here
   sendInput({ write: gone, end: () => ++ended }, "hi");
   expect(ended).toBe(2);
+});
+
+const runs = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 150 && !ok(); i++) await Bun.sleep(20);
+  return ok();
+};
+/** A shell with a child, both past SIGTERM or not; its id and the child's. */
+async function family(o: { parent: string; child: string }) {
+  const proc = Bun.spawn(["/bin/sh", "-c", `${o.parent}\n/bin/sh -c '${o.child}; echo $$; while :; do sleep 0.1; done' &\nwhile :; do sleep 0.1; done`], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const { value } = await proc.stdout.getReader().read();
+  return { proc, child: Number(new TextDecoder().decode(value).trim()) };
+}
+const DEAF = 'trap "" TERM';
+
+posixOnly("a process that ignores SIGTERM is killed a little later, with its children", async () => {
+  const { proc, child } = await family({ parent: DEAF, child: DEAF });
+  endProcess(proc, { graceMs: 300 });
+  await Bun.sleep(150);
+  expect([runs(proc.pid), runs(child)]).toEqual([true, true]);
+  expect(await until(() => proc.signalCode === "SIGKILL" && !runs(child))).toBe(true);
+});
+
+posixOnly("a process that ends by itself: a child that stays is killed when it was asked too, else left", async () => {
+  const asked = await family({ parent: ":", child: DEAF });
+  endProcess(asked.proc, { tree: true, graceMs: 300 });
+  await asked.proc.exited;
+  expect(runs(asked.child)).toBe(true);
+  expect(await until(() => !runs(asked.child))).toBe(true);
+  const left = await family({ parent: ":", child: ":" });
+  try {
+    endProcess(left.proc, { graceMs: 100 });
+    await left.proc.exited;
+    await Bun.sleep(300);
+    expect(runs(left.child)).toBe(true);
+  } finally {
+    process.kill(left.child, "SIGKILL");
+  }
+});
+
+posixOnly("the wait for a process that will not end does not hold up an exit", async () => {
+  const code = `import { endProcess } from ${JSON.stringify(join(import.meta.dir, "process.ts"))};
+const p = Bun.spawn(["/bin/sh", "-c", 'trap "" TERM; echo $$; exec sleep 2'], { stdout: "inherit" });
+await Bun.sleep(200);
+p.unref();
+endProcess(p, { graceMs: 60_000 });`;
+  const started = Date.now();
+  const p = Bun.spawn([process.execPath, "-e", code], { stdout: "ignore", stderr: "pipe" });
+  expect(await p.exited).toBe(0);
+  expect(Date.now() - started).toBeLessThan(10_000);
 });
