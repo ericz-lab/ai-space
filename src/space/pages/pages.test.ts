@@ -415,7 +415,7 @@ describe("admin side", () => {
     const f = new FormData();
     f.append("file", new Blob([board("Four")]), "board.json");
     f.append("path", "board.json");
-    const over = await routes["/api/pages/sites/:name"]!.PUT!(req("/api/pages/sites/board", { method: "PUT", body: f }, { name: "board" }));
+    const over = await routes["/api/pages/sites/:name"]!.PUT!(req("/api/pages/sites/Board", { method: "PUT", body: f }, { name: "Board" }));
     expect(((await over.json()) as { warnings: { code: string }[] }).warnings.map((w) => w.code)).toContain("edited_by_hand");
   });
 
@@ -662,6 +662,25 @@ describe("conversation", () => {
     expect(w.store.binding("demo")).toMatchObject({ agent: "notes/writer", session: "sess-writer-01" });
     expect(seen).toContain("site");
     expect(seen).toContain("message");
+  });
+
+  test("a message stopped while its turn is being started stops that turn", async () => {
+    const { space } = fakeSpace({ sessions: { "space/page-editor": [] } });
+    const stopped: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const start = space.chat;
+    space.chat = async (a, b) => (await gate, start(a, b));
+    space.stop = async (_a, run) => void stopped.push(run);
+    const w = await world(space);
+    await w.store.publish({ name: "demo", uploads: html("<p>a</p>") });
+    const sending = w.chat.send("demo", { text: "go", chips: [] });
+    while (!w.store.messages("demo", 1).length) await Bun.sleep(1);
+    expect((await w.chat.stop("demo"))?.status).toBe("stopped");
+    release();
+    expect((await sending).status).toBe("stopped");
+    await w.settle();
+    expect(stopped).toEqual(["run-1"]);
   });
 
   test("a long turn survives any number of dropped streams while each brings something; four that bring nothing end it", async () => {

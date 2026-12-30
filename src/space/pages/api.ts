@@ -129,7 +129,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
     const { uploads, fields, hint } = await readUpload(req, limits);
     let warnings: Warning[] = [];
     // What someone changed by hand is not in the publisher's folder: say so, and where it still is.
-    const target = name ?? fields.get("name");
+    const target = (name ?? fields.get("name"))?.trim().toLowerCase(); // as `checkName` reads it
     const before = target && store.get(target) ? store.versions(target).find((v) => v.current) : undefined;
     const site = await store.publish({
       warnings: (w) => (warnings = w),
