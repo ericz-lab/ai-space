@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runCli } from "./testing.ts";
@@ -25,6 +25,18 @@ describe("space pages", () => {
     expect(JSON.parse(String(form.get("origin")))).toEqual({ cwd: dir, source: join(dir, "report.html"), claudeSession: "sess-1", spaceAgent: "notes/writer" });
     expect(r.out).toEqual(["http://127.0.0.1:8703/p/report/  (version 2, 1 files)"]);
     expect(r.err).toEqual(["warning w: a script from elsewhere"]);
+  });
+
+  test("publish leaves hidden files and secrets of a folder at home, and names them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pages-cli-"));
+    for (const d of [".vscode", ".git", ".well-known", "node_modules"]) mkdirSync(join(dir, d));
+    for (const [f, text] of Object.entries({ "index.html": "x", ".env": "KEY=x", ".vscode/a.json": "{}", ".git/config": "x", "node_modules/a.js": "x", ".well-known/a.txt": "x", "tls.pem": "-----BEGIN RSA PRIVATE KEY-----", "ca.pem": "-----BEGIN CERTIFICATE-----" })) writeFileSync(join(dir, f), text);
+    const r = await runCli(["pages", "publish", "."], (t) => t.scripted.reply({ status: 201, body: { ok: true, site } }), { env, cwd: dir });
+    const call = r.calls[0]!;
+    const form = await new Response(call.body as ArrayBuffer, { headers: { "content-type": call.headers["content-type"]! } }).formData();
+    expect(form.getAll("path").map(String).sort()).toEqual([".well-known/a.txt", "ca.pem", "index.html"]);
+    expect(r.err).toHaveLength(1);
+    for (const f of [".env", ".vscode/", "tls.pem"]) expect(r.err[0]).toContain(f);
   });
 
   test("versions marks the current one and names who published each", async () => {

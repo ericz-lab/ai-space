@@ -321,6 +321,41 @@ describe("admin side", () => {
     expect(store.get("site")).not.toBeNull();
   });
 
+  test("hidden files and secrets are left out of a folder and of a zip, and named; .well-known stays", async () => {
+    const { store } = setup();
+    const config = loadConfig("/x/data", 8700, {});
+    const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as unknown as Routes;
+    const files = {
+      "site/index.html": "<h1>hi</h1>", "site/.env": "KEY=x", "site/.vscode/a.json": "{}", "site/.vscode/b.json": "{}", "site/keys/id_ed25519": "x", "site/keys/id_ed25519.pub": "x",
+      "site/server.key": "-----BEGIN PRIVATE KEY-----\n", "site/talk.key": "slides", "site/.well-known/security.txt": "ok", "site/.well-known/.env": "x", "site/.DS_Store": "x",
+    };
+    const form = new FormData();
+    for (const [path, text] of Object.entries(files)) {
+      form.append("file", new File([text], path.split("/").at(-1)!));
+      form.append("path", path);
+    }
+    for (const body of [form, makeZip(files)]) {
+      const res = await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites?filename=site", { method: "POST", body: body as BodyInit }));
+      const r = (await res.json()) as { site: { name: string }; warnings: { code: string; text: string; paths?: string[] }[] };
+      expect(Object.keys(store.files(r.site.name)!.files).sort()).toEqual([".well-known/security.txt", "index.html", "keys/id_ed25519.pub", "talk.key"]);
+      expect(r.warnings).toEqual([{ code: "left_out", text: expect.stringContaining(".env, .vscode/, "), paths: [".env", ".vscode/", ".well-known/.env", "keys/id_ed25519", "server.key"] }]);
+    }
+    // One hidden file named by the person is the page itself.
+    expect((await store.publish({ hint: "draft", uploads: [{ path: ".draft.html", bytes: enc("x") }] })).files).toBe(1);
+  });
+
+  test("a version published with hidden files before is served as it was, also after a hand edit", async () => {
+    const { store } = setup();
+    const board = (n: number) => enc(JSON.stringify({ title: `v${n}`, canvas: true, items: [] }));
+    await store.publish({ name: "old", uploads: [{ path: "board.json", bytes: board(1) }, { path: "a.txt", bytes: enc("kept") }] });
+    // As an older Space stored it.
+    store.db.query("UPDATE pages_versions SET files = replace(files, 'a.txt', '.data/a.txt')").run();
+    const serve = siteHandler(store, { domain: "" });
+    expect(await (await serve(new Request("http://127.0.0.1/p/old/.data/a.txt"))).text()).toBe("kept");
+    await store.edit("old", { file: "board.json", base: store.files("old")!.files["board.json"]!.sha, uploads: [{ path: "board.json", bytes: board(2) }] });
+    expect(await (await serve(new Request("http://127.0.0.1/p/old/.data/a.txt"))).text()).toBe("kept");
+  });
+
   test("a board changed by hand: saved over the version read, refused over another, only for a kind that can be edited", async () => {
     const { store } = setup();
     const config = { ...loadConfig("/d", 8700, {}), ...opts };

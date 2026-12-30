@@ -577,6 +577,12 @@ function clearDraft() {
   $("drop").classList.remove("has-draft");
 }
 
+/** The hidden files and secrets the Space did not publish, the first few by name. */
+function leftOut(paths: string[]): string {
+  const names = paths.slice(0, 3).join(", ");
+  return paths.length > 3 ? t("warn.leftOutMore", { names, n: paths.length - 3 }) : t("warn.leftOut", { names });
+}
+
 async function publish(ev: SubmitEvent) {
   ev.preventDefault();
   if (!draft) return;
@@ -602,11 +608,12 @@ async function publish(ev: SubmitEvent) {
       // A secret link takes the name as a hint; a public page gets exactly the name typed.
       form.append(unlisted ? "hint" : "name", name);
     }
-    const r = await api<{ site: Site; warnings?: { code: string; text: string }[] }>(path, { method, body: form });
+    const r = await api<{ site: Site; warnings?: { code: string; text: string; paths?: string[] }[] }>(path, { method, body: form });
     clearDraft();
     const warned = r.warnings ?? [];
     // Published either way; a kind's warnings (a chart that cannot be drawn) say what will not show as meant.
-    if (warned.length) toast(t("toast.publishedWarn", { url: short(r.site.url), n: warned.length, first: warned[0]!.text }), true);
+    const first = warned[0];
+    if (first) toast(t("toast.publishedWarn", { url: short(r.site.url), n: warned.length, first: first.code === "left_out" && first.paths ? leftOut(first.paths) : first.text }), true);
     else toast(t("toast.published", { url: short(r.site.url) }));
     await loadSites();
     go(`#/p/${r.site.name}`);

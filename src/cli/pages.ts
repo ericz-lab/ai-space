@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ERROR_TEXT } from "../space/pages/kinds/index.ts";
+import { holdsPrivateKey, JUNK, LEFT_OUT, leftOutPath, leftOutText, maybeKey } from "../space/pages/left-out.ts";
 import { originFromEnv } from "../space/pages/origin.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import type { Client } from "./client.ts";
@@ -34,14 +35,24 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-function walk(dir: string, root = dir, out: string[] = []): string[] {
-  for (const n of readdirSync(dir)) {
-    if (n === ".git" || n === "node_modules" || n === ".DS_Store") continue;
-    const p = join(dir, n);
-    if (statSync(p).isDirectory()) walk(p, root, out);
-    else out.push(relative(root, p).split(sep).join("/")); // a page's paths use / on every host
-  }
-  return out;
+/** A folder's files as a page's paths, without what is never published (left-out.ts), which is named in `left`. */
+async function walk(root: string): Promise<{ files: string[]; left: string[] }> {
+  const files: string[] = [];
+  const left: string[] = [];
+  const visit = async (dir: string) => {
+    for (const n of readdirSync(dir)) {
+      const p = join(dir, n);
+      const rel = relative(root, p).split(sep).join("/"); // a page's paths use / on every host
+      if (n === "node_modules" || JUNK.test(rel)) continue;
+      const folder = statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+      if (leftOutPath(rel) !== null) left.push(folder ? `${rel}/` : rel);
+      else if (folder) await visit(p);
+      else if (maybeKey(rel) && holdsPrivateKey(await Bun.file(p).bytes())) left.push(rel);
+      else files.push(rel);
+    }
+  };
+  await visit(root);
+  return { files, left };
 }
 
 const pageName = (positional: string[], at = 0) => {
@@ -60,7 +71,10 @@ const publish = async (ctx: Ctx, argv: string[]) => {
   const form = new FormData();
   const name = basename(path.replace(/\/+$/, ""));
   if (st.isDirectory()) {
-    for (const rel of walk(path)) {
+    const { files, left } = await walk(path);
+    // Before the upload, so it is said also when what is left is refused.
+    if (left.length) ctx.io.err(`warning ${LEFT_OUT}: ${leftOutText(left)}`);
+    for (const rel of files) {
       form.append("file", Bun.file(join(path, rel)), basename(rel));
       form.append("path", rel);
     }
