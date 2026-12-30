@@ -206,6 +206,27 @@ describe("run registry", () => {
     expect(runs.get(run.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min without an answer" });
   });
 
+  test("a turn nobody talks with ends after its working time, waiting not counted; one with a person goes on", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 100, unattendedWorkTimes: 3, unattendedWaitMs: 60_000 });
+    const alone = runs.start({ agent: "a/loop", runtime, turn: { message: "hi", cwd: "/" }, unattended: true });
+    const talked = runs.start({ agent: "a/talk", runtime, turn: { message: "hi", cwd: "/" } });
+    const work = async (ms: number) => {
+      for (let i = 0; i < ms / 25; i++) {
+        await Bun.sleep(25);
+        for (const t of turns) t.cb.onEvent(text(`step ${i}`));
+      }
+    };
+    await work(150);
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await work(400);
+    expect(runs.get(alone.id)).toMatchObject({ status: "running" });
+    turns[0]!.cb.onEvent('{"type":"approval_resolved","id":"a","decision":"allow"}');
+    await work(400);
+    expect(runs.get(alone.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min of work with nobody in the conversation" });
+    expect(runs.get(talked.id)).toMatchObject({ status: "running" });
+  });
+
   test("shutdown waits for the grace, then interrupts what is left and refuses new runs", async () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));
