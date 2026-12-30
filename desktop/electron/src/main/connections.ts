@@ -70,17 +70,25 @@ export class Connections {
     for (const l of this.listeners) l();
   }
 
-  /** A Space by what was typed; one whose origin is saved already is that one, renamed when a name is given. */
-  async add(name: string, url: string, opts: { makeDefault?: boolean } = {}): Promise<Connection> {
+  /** The saved Space at this address's origin. */
+  at(url: string): Connection | undefined {
+    const c = this.list.connections.find((x) => sameOrigin(x.url, url));
+    return c ? { ...c } : undefined;
+  }
+
+  /** A Space by what was typed; one whose origin is saved already is that one, renamed when a name is given. `id`: a new one's, made before for its session. */
+  async add(name: string, url: string, opts: { makeDefault?: boolean; id?: string; paired?: boolean } = {}): Promise<Connection> {
     const normalized = normalizeConnectionUrl(url);
     const same = this.list.connections.find((c) => sameOrigin(c.url, normalized));
     if (same) {
       if (name.trim()) this.list.update(same.id, name, same.url);
       if (opts.makeDefault) this.list.setDefault(same.id);
+      if (opts.paired) this.list.setPaired(same.id);
       await this.save();
       return this.get(same.id)!;
     }
     const c = this.list.add(displayName(name, normalized), normalized, opts);
+    if (opts.paired) this.list.setPaired(c.id);
     await this.save();
     return { ...c };
   }

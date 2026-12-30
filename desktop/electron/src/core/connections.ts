@@ -11,6 +11,8 @@ export type Connection = {
   /** The panel URL, normalized (`normalizeConnectionUrl`). */
   url: string;
   isDefault: boolean;
+  /** This computer was let in by a link of the Space's Settings › Connect a phone (docs/electron-desktop.md#a-paired-space). */
+  paired?: true;
 };
 
 export const LOCAL_DEFAULT_URL = "http://127.0.0.1:8700/";
@@ -28,7 +30,7 @@ export function decodeConnections(text: string): Connection[] {
     if (typeof o.id !== "string" || typeof o.name !== "string" || typeof o.url !== "string") throw new Error("not a connection");
     // Fields this app no longer knows (`managed`, written by the retired Local edition) are dropped,
     // so the next save leaves them out; the Space itself stays saved.
-    return { id: o.id, name: o.name, url: o.url, isDefault: o.isDefault === true };
+    return { id: o.id, name: o.name, url: o.url, isDefault: o.isDefault === true, ...(o.paired === true ? { paired: true as const } : {}) };
   });
 }
 
@@ -53,8 +55,8 @@ export class ConnectionList {
     return this.connections.find((c) => c.id === id);
   }
 
-  add(name: string, url: string, opts: { makeDefault?: boolean } = {}): Connection {
-    const c: Connection = { id: this.newId(), name: displayName(name, url), url, isDefault: Boolean(opts.makeDefault) || this.connections.length === 0 };
+  add(name: string, url: string, opts: { makeDefault?: boolean; id?: string } = {}): Connection {
+    const c: Connection = { id: opts.id ?? this.newId(), name: displayName(name, url), url, isDefault: Boolean(opts.makeDefault) || this.connections.length === 0 };
     if (c.isDefault) for (const o of this.connections) o.isDefault = false;
     this.connections.push(c);
     return c;
@@ -67,7 +69,14 @@ export class ConnectionList {
     const moved = !sameOrigin(c.url, url);
     c.name = displayName(name, url);
     c.url = url;
+    // It was let in at the address it left.
+    if (moved) delete c.paired;
     return moved;
+  }
+
+  setPaired(id: string): void {
+    const c = this.get(id);
+    if (c) c.paired = true;
   }
 
   setDefault(id: string): void {
