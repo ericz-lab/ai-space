@@ -120,7 +120,7 @@ export class WorktreeService {
   }
 
   /** The view of a record, with its status read from git while it is not removed. */
-  async view(w: Worktree, withStatus = true): Promise<WorktreeView> {
+  async view(w: Worktree): Promise<WorktreeView> {
     const v: WorktreeView = {
       id: w.id,
       repo: w.repo,
@@ -135,7 +135,7 @@ export class WorktreeService {
       createdAt: new Date(w.createdAt).toISOString(),
       removedAt: w.removedAt === null ? null : new Date(w.removedAt).toISOString(),
     };
-    if (withStatus && w.removedAt === null) v.status = await this.status(w);
+    if (w.removedAt === null) v.status = await this.status(w);
     const pr = this.opts.pr?.(w.id);
     if (pr) v.pr = pr;
     return v;
@@ -284,7 +284,7 @@ export class WorktreeService {
 
   /**
    * Make a worktree whose directory is gone again, at its path, on its branch (which removing it
-   * kept): for a Develop session whose worktree was removed (docs/develop.md#usage-and-status). Refused
+   * kept): for a Develop session whose worktree was removed (docs/develop.md#a-removed-worktree). Refused
    * when the path is taken or the branch is gone.
    */
   async restore(id: number): Promise<Worktree> {

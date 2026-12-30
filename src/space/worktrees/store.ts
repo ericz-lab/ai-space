@@ -87,15 +87,14 @@ export class WorktreeStore {
   }
 
   /** Newest first; removed ones only with `removed`. */
-  list(filter: { topicId?: number; delegationId?: number; repo?: string; removed?: boolean; limit?: number } = {}): Worktree[] {
+  list(filter: { topicId?: number; delegationId?: number; removed?: boolean } = {}): Worktree[] {
     const where: string[] = [];
     const vals: (string | number)[] = [];
     if (filter.topicId !== undefined) where.push("topic_id = ?"), vals.push(filter.topicId);
     if (filter.delegationId !== undefined) where.push("delegation_id = ?"), vals.push(filter.delegationId);
-    if (filter.repo !== undefined) where.push("repo = ?"), vals.push(filter.repo);
     if (!filter.removed) where.push("removed_at IS NULL");
     const sql = `SELECT * FROM worktrees${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`;
-    return this.db.query<Row, (string | number)[]>(sql).all(...vals, filter.limit ?? 500).map(worktreeOf);
+    return this.db.query<Row, (string | number)[]>(sql).all(...vals, 500).map(worktreeOf);
   }
 
   markRemoved(id: number): Worktree | undefined {
