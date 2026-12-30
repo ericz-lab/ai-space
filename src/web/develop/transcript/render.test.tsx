@@ -189,6 +189,12 @@ describe("replies", () => {
   });
 });
 
+test("a turn too long for the model says what helps before the error; another error stands alone", () => {
+  const failed = (error: string) => text(render(h(AgentTurn, { turn: { ...live(claudeLive, "done"), end: "failed" as const, error }, last: true })));
+  expect(failed("Prompt is too long")).toContain("start a new conversation. Prompt is too long");
+  expect(failed("exit code 1")).not.toContain("start a new conversation");
+});
+
 describe("a past turn's footer", () => {
   const lines = (turn?: Record<string, unknown>) => [
     { type: "user", uuid: "u1", timestamp: "2026-12-09T10:00:00.000Z", message: { content: "Fix it" }, ...(turn ? { turn } : {}) },

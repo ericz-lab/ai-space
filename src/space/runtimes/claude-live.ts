@@ -1,5 +1,5 @@
 import { TurnShares } from "./claude-figures.ts";
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
@@ -121,6 +121,8 @@ type Turn = {
   steers: number;
   /** The CLI's own command (`/compact`): what is said meanwhile is the next turn. */
   command?: boolean;
+  /** Why the context could not be compacted in this turn, as the CLI said it. */
+  uncompacted?: string;
   stopping: boolean;
   sessionSeen: boolean;
   stopTimer?: ReturnType<typeof setTimeout>;
@@ -342,13 +344,17 @@ export class ClaudeLive implements LiveProcess {
       }
       return;
     }
+    // Asked to compact, the CLI says that it could not in a status line only: its result is a success with nothing in it.
+    if (ev.type === "system" && ev.subtype === "status" && typeof ev.compact_result === "string") {
+      t.uncompacted = ev.compact_result === "failed" ? String(ev.compact_error ?? "").trim() : undefined;
+    }
     if (ev.type === "result") {
       // A message added at the end of the turn starts the CLI's next one: the run goes on with it.
       if (t.steers > 0 && !t.stopping) return;
       // The CLI answered a background report before reading this turn's message: the turn goes on.
       if (t.ownPending && fromNotice(ev) && !t.stopping) return t.cb.onEvent(this.figured(line, ev));
       t.cb.onEvent(this.figured(line, ev));
-      const error = t.stopping ? "stopped" : ev.is_error ? String(ev.result || ev.subtype || "the runtime reported an error") : null;
+      const error = t.stopping ? "stopped" : ev.is_error ? String(ev.result || ev.subtype || "the runtime reported an error") : t.uncompacted !== undefined && (t.command || !ev.result) ? compactionFailed(t.uncompacted) : null;
       return this.endTurn(error);
     }
     t.cb.onEvent(line);

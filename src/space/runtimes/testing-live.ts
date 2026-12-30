@@ -21,6 +21,7 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *                        (testing-long.ts); messages added to it are read when a call ends
  *   `/compact …`         the conversation is compacted, as each CLI tells it; Codex's own is `thread/compact/start`,
  *                        which waits for a stop while FAKE_LIVE_COMPACT=hold; Claude's takes FAKE_LIVE_COMPACT_MS
+ *                        and fails for the words `fail:<why>`
  *   `huge`               starts an event line over live chat's limit and never ends it or the turn
  *   anything else        `echo: <text> [pid <pid>]`, so a test can tell whether a process was reused
  * Both read these from the message's last line, so a message under a header line (an order's, a delegation's) asks too.
@@ -390,6 +391,12 @@ async function claude(args: string[]): Promise<void> {
     } else if (said.startsWith("/compact")) {
       out({ type: "system", subtype: "status", status: "compacting", session_id: sid });
       await Bun.sleep(Number(process.env.FAKE_LIVE_COMPACT_MS ?? 0));
+      const why = /^\/compact fail:(.*)/.exec(said)?.[1];
+      if (why !== undefined) {
+        out({ type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: why, session_id: sid });
+        out({ type: "result", subtype: "success", is_error: false, result: "", session_id: sid });
+        continue;
+      }
       out({ type: "system", subtype: "status", status: null, compact_result: "success", session_id: sid });
       out({ type: "system", subtype: "compact_boundary", session_id: sid, compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 9000 } });
       out({ type: "user", message: { role: "user", content: "This session is being continued from a previous conversation." }, session_id: sid, isSynthetic: true });

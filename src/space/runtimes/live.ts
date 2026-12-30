@@ -1,3 +1,4 @@
+import { COMPACTION_FAILED } from "../model/failure.ts";
 import type { AgentQuestion, ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers } from "./types.ts";
 
 /**
@@ -67,6 +68,9 @@ export const COMPACTING = JSON.stringify({ type: "system", subtype: "status", st
 /** Where the context was compacted, and what it held before when the runtime said. */
 export const compactedLine = (trigger: "manual" | "auto", preTokens?: number): string =>
   JSON.stringify({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger, ...(preTokens ? { pre_tokens: preTokens } : {}) } });
+
+/** The error of a turn that ended because the context could not be compacted, with the runtime's reason. */
+export const compactionFailed = (why: string): string => `${COMPACTION_FAILED}${why ? `: ${why.slice(0, 700)}` : ""}`;
 
 /** One turn on a process of its own, outside the pool and closed when the turn ends: a side question's. */
 export function runApart(turn: ChatTurn, cb: ChatCallbacks, proc: LiveProcess): ChatHandle {

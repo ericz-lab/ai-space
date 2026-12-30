@@ -7,6 +7,7 @@ import { TranscriptContext, noop, type TranscriptActions } from "./transcript/co
 import type { Transcript } from "./transcript/live.ts";
 import { AgentTurn, PersonMessage, useNow, useSummary } from "./transcript/Turn.tsx";
 import { useLang } from "../i18n.ts";
+import { longWords } from "../shell/failure-words.ts";
 import { StatusGlyph } from "../OrdersBits.tsx";
 // Rewind (docs/develop.md#checkpoints-and-rewind)
 import type { RewindRecord } from "./develop-rewind-api.ts";
@@ -43,11 +44,12 @@ function LiveStatus({ turn, onStop, stopping }: { turn: DevTurn; onStop: () => v
 function EndedTurn({ session, error }: { session: SessionView; error: string | null }) {
   const { t } = useLang();
   if (session.state !== "failed") return null;
+  const long = error ? longWords(error) : undefined;
   return (
     <div className="develop-failed" role="alert">
       <StatusGlyph kind={STATE_GLYPH.failed} />
       <div>
-        <p>{t("develop.failed")}</p>
+        <p>{t("develop.failed")}{long && ` ${t(long)}`}</p>
         {error && <pre className="develop-failed-why">{error}</pre>}
       </div>
     </div>

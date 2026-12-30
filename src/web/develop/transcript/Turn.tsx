@@ -4,6 +4,7 @@ import { type ChatImage, imageURL } from "../../chat-images.ts";
 import { fmtDuration, fmtTokensShort } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
 import type { Key } from "../../messages.ts";
+import { longWords } from "../../shell/failure-words.ts";
 import type { Answer } from "./ApprovalCard.tsx";
 import { useKeepPlace, useTranscriptActions } from "./context.ts";
 import { CopyButton } from "./Markdown.tsx";
@@ -141,6 +142,7 @@ export function TurnFooter({ turn }: { turn: DevTurn }) {
 export function AgentTurn({ turn, onAnswer, onFork, last }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean }) {
   const { t } = useLang();
   const running = turn.end === "running";
+  const long = turn.error ? longWords(turn.error) : undefined;
   const [open, setOpen] = useState(false);
   const now = useNow(running);
   const summary = useSummary(turn, now);
@@ -160,7 +162,7 @@ export function AgentTurn({ turn, onAnswer, onFork, last }: { turn: DevTurn; onA
           {work.length > 0 && open && <div className="develop-work"><StepList steps={work} onAnswer={onAnswer} /></div>}
           <StepList steps={answer} onAnswer={onAnswer} />
           {!running && <ChangesCard turn={turn} />}
-          {!running && turn.error && <p className="develop-turn-error" role="alert">{turn.error}</p>}
+          {!running && turn.error && <p className="develop-turn-error" role="alert">{long && <>{t(long)}<br /></>}{turn.error}</p>}
           {!running && (
             <div className="develop-turn-foot">
               <TurnFooter turn={turn} />
