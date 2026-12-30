@@ -311,7 +311,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
       </div>
       {agentError && <p className="omni-error" role="alert">{agentError}</p>}
       {voiceError && <p className="omni-error" role="alert">{voiceError}</p>}
-      {voiceNote && !voiceError && <p className="sc-sub" role="status">{t(`mic.note.${voiceNote.kind}`)}</p>}
+      {voiceNote && !voiceError && <p className="sc-sub" role="status">{t(`mic.note.${voiceNote.kind}`, voiceNote)}</p>}
       {showList && ambiguous && <p className="sc-sub" role="status">{t("sc.pattern.choose")}</p>}
       {showList && (
         <ul className="omni-list" id="omni-list" role="listbox">

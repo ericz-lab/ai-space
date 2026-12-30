@@ -760,7 +760,7 @@ export default function DevelopComposer({
           </button>
         </p>
       )}
-      {note && <p className="develop-hint" role="status">{t(`mic.note.${note.kind}`)}</p>}
+      {note && <p className="develop-hint" role="status">{t(`mic.note.${note.kind}`, note)}</p>}
       {err && <p className="develop-err" role="alert">{err}</p>}
     </div>
   );

@@ -686,6 +686,26 @@ cases:
       - noText: "The connection dropped"
       - noText: "Voice input failed"
 
+  - id: shell-dictate-limit
+    title: Ten seconds before a dictation's 90 are up the box says so; then it ends by itself, says why and keeps every word
+    tags: [shell, phone, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      # The 80 and the 10 seconds pass in two each.
+      - js: "(window.setTimeout = ((real) => (f, ms, ...a) => real(f, ms === 80000 || ms === 10000 ? 2000 : ms, ...a))(window.setTimeout.bind(window)), true)"
+      - click: .develop-mic
+      - text: "10 seconds left. Dictation runs 90 seconds at a time"
+      - see: .develop-mic.recording
+      - text: "Dictation stopped at 90 seconds. What you said is kept: press the microphone to go on"
+      - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。"'
+      - noText: "10 seconds left"
+      - js: document.documentElement.scrollWidth <= window.innerWidth && document.querySelectorAll(".develop-person").length === 0
+      - shot: stopped
+
   - id: shell-dictate-elsewhere
     title: The conversation is left while the last words come; the message goes to it and not to the one shown
     tags: [shell, chat, dictation]

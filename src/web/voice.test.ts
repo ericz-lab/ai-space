@@ -349,3 +349,48 @@ test("Stop before the microphone gave anything, with the service ready, still as
   r.voice.stop();
   expect([r.sent, r.states.at(-1)]).toEqual([["stop"], "transcribing"]);
 });
+
+/** `setTimeout` for waits of ten seconds and more: run by hand, by their length. */
+function longWaits() {
+  const real = globalThis.setTimeout, waits = new Map<number, () => void>();
+  swap("setTimeout", (f: () => void, ms: number) => (ms < 10_000 ? real(f, ms) : void waits.set(ms, f)));
+  return (ms: number) => waits.get(ms)!();
+}
+
+test("the 90 seconds: said before they are up and when they are, and the last words still come", async () => {
+  const after = longWaits();
+  const r = await recording();
+  r.hear({ type: "ready" });
+  r.say(1);
+  after(80_000);
+  expect([r.states.at(-1), r.notes]).toEqual(["recording", [{ kind: "ending", n: 10, max: 90 }]]);
+  after(10_000);
+  expect([r.states.at(-1), r.sent, r.notes.at(-1)]).toEqual(["transcribing", [1, "stop"], { kind: "limit", max: 90 }]);
+  r.hear({ type: "final", segment_id: 0, text: "The last words." });
+  r.hear({ type: "done" });
+  expect([r.states.at(-1), r.texts.at(-1), r.notes.at(-1)]).toEqual(["idle", "Before The last words.", { kind: "limit", max: 90 }]);
+});
+
+test("stopped in the last ten seconds, nothing is left to say", async () => {
+  const after = longWaits();
+  const r = await recording();
+  r.hear({ type: "ready" });
+  r.say(1);
+  after(80_000);
+  r.voice.stop();
+  after(10_000);
+  expect(r.notes).toEqual([{ kind: "ending", n: 10, max: 90 }, null]);
+});
+
+test("while the model loads the limit is 50 seconds, said the same way; ready in time, the 90 hold again", async () => {
+  const loads = await recording();
+  loads.say(400);
+  expect(loads.notes).toEqual([{ kind: "ending", n: 10, max: 50 }]);
+  loads.say(100);
+  expect([loads.states.at(-1), loads.notes.at(-1)]).toEqual(["transcribing", { kind: "limit", max: 50 }]);
+  const ready = await recording();
+  ready.say(400);
+  ready.hear({ type: "ready" });
+  ready.say(200);
+  expect([ready.states.at(-1), ready.notes.at(-1)]).toEqual(["recording", null]);
+});

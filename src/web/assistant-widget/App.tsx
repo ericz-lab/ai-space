@@ -440,7 +440,7 @@ export function Assistant(props: {
             </div>
           )}
           {(contextError || imageError || voiceError || choiceError || stopError) && <p className="err" role="alert">{contextError || imageError || voiceError || choiceError || stopError}</p>}
-          {voiceNote && !voiceError && <p className="note" role="status">{t(`note.${voiceNote.kind}`)}</p>}
+          {voiceNote && !voiceError && <p className="note" role="status">{t(`note.${voiceNote.kind}`, voiceNote)}</p>}
           <div className="box">
             <textarea
               dir="auto"

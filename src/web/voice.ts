@@ -80,8 +80,11 @@ export type VoiceState = "connecting" | "recording" | "transcribing" | "idle";
 export type VoicePaths = { live: string; clip: string };
 const PANEL: VoicePaths = { live: "/api/speech/live", clip: "/api/voice/transcribe" };
 
-/** What the person should know of a recording that did not simply fail: `link`, it goes on without live words; `mic`, the microphone went off and ended it. */
-export type VoiceNote = { kind: "link" } | { kind: "mic" };
+/**
+ * What the person should know of a recording that did not simply fail. While it goes on: `link`, without live words;
+ * `ending`, `n` seconds are left of `max`. Of how it ended: `mic`, the microphone went off; `limit`, the `max` seconds were up.
+ */
+export type VoiceNote = { kind: "link" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number };
 
 /** The recording's frames as a WAV file. */
 export function wavOf(frames: ArrayBuffer[]): Blob {
@@ -105,7 +108,12 @@ const CLIP_AGAIN_MS = [1000, 3000];
 const CLIP_TIMEOUT_MS = 60_000;
 
 /** What is said while the model loads (about 15 s cold) is held, up to this much; recording stops there. */
-export const HELD_MAX_BYTES = 50 * 16000 * 2;
+const HELD_S = 50;
+const BYTES_PER_S = 16000 * 2;
+export const HELD_MAX_BYTES = HELD_S * BYTES_PER_S;
+/** How long one recording may be, and how long before its end the person is told. */
+const MAX_S = 90;
+const WARN_S = 10;
 
 /**
  * One cancellable session; no callbacks or microphone tracks survive disposal. The recording is kept until it is over: when
@@ -129,7 +137,7 @@ export class LiveVoice {
   private lostLink?: string;
   private readonly cancel = new AbortController();
   private micLosses = 0;
-  private noted = false;
+  private note: VoiceNote | null = null;
   private flushedBytes = 0;
   private transcript: VoiceTranscript;
   /**
@@ -172,6 +180,7 @@ export class LiveVoice {
   }
   private finish() {
     this.dispose();
+    if (this.note?.kind === "link" || this.note?.kind === "ending") this.say(null);
     this.onState("idle");
   }
   /** A frame to the service; the held burst after ready may fill the socket's buffer once. */
@@ -182,7 +191,7 @@ export class LiveVoice {
     else socket.send(frame);
   }
   private say(note: VoiceNote | null) {
-    this.noted = !!note;
+    this.note = note;
     this.onNote(note);
   }
   /** The live link is gone: what was recorded is kept, and the recording goes on. */
@@ -257,12 +266,19 @@ export class LiveVoice {
     this.say({ kind: "mic" });
   }
 
+  /** The time is up: as if the person had stopped, and said so. */
+  private limit(max: number) {
+    if (this.disposed || this.stopping) return;
+    this.stop();
+    this.say({ kind: "limit", max });
+  }
+
   stop() {
     if (this.disposed || this.stopping) return;
     if (!this.node) { this.finish(); return; }
     this.stopping = true;
     this.onState("transcribing");
-    if (this.noted) this.say(null);
+    if (this.note) this.say(null);
     this.deadline(70_000);
     // Flush the worklet's last short frame before sending stop on the socket. Audio the system has suspended (a call) answers nothing.
     this.node.port.postMessage("stop");
@@ -303,14 +319,18 @@ export class LiveVoice {
           this.recordedBytes += data.byteLength;
           if (this.lostLink !== undefined) return;
           if (this.ready) this.send(data);
-          else if (this.recordedBytes >= HELD_MAX_BYTES) this.stop();
+          else if (this.recordedBytes >= HELD_MAX_BYTES) this.limit(HELD_S);
+          else if (!this.note && !this.stopping && this.recordedBytes >= HELD_MAX_BYTES - WARN_S * BYTES_PER_S) this.say({ kind: "ending", n: WARN_S, max: HELD_S });
         }
       };
       this.listen(context, node, stream);
       node.connect(context.destination);
       this.onState("recording");
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => this.stop(), 90_000);
+      this.timer = setTimeout(() => {
+        this.say({ kind: "ending", n: WARN_S, max: MAX_S });
+        this.timer = setTimeout(() => this.limit(MAX_S), WARN_S * 1000);
+      }, (MAX_S - WARN_S) * 1000);
       // The Space's live dictation (docs/speech.md#live-protocol): whichever provider it is configured with.
       const url = new URL(this.paths.live, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -322,6 +342,7 @@ export class LiveVoice {
           const event = JSON.parse(data);
           if (event.type === "ready" && !this.ready) {
             this.ready = true;
+            if (this.note?.kind === "ending" && this.note.max === HELD_S) this.say(null);
             this.flushedBytes = this.recordedBytes;
             for (const frame of this.recorded) this.send(frame);
             if (this.audioDone) this.socket?.send(JSON.stringify({ type: "stop" }));
