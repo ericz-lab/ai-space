@@ -1194,6 +1194,7 @@ The web UI, bundled by Bun as the Server starts:
 - `AskedText.tsx` (what an approval asks for, whole, in a box that scrolls and says when there is more)
 - `ChatWork.tsx` (the chat's approval and question steps, the delegation step and a run's steps, shared with the Orders page)
 - `run-follow.ts` (a run's event stream read and followed, the chat window's turns included (`followRun` with the request that starts one); answers, steers and stops posted)
+- `LongWords.tsx` (a very long message of the person's, folded to its first lines wherever messages are shown)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
 - `assistant-choice.ts` (the chat's runtime/model pick as the Space keeps it, and the one-time move of the browser's earlier pick; docs/assistant.md#choices-and-options)
