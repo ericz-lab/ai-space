@@ -221,3 +221,16 @@ for (const backend of ["helper", "python"] as const) {
     });
   });
 }
+
+describe.each(["helper", "python"] as const)("a command under %s", (backend) => {
+  test.skipIf(!HAS[backend])("does not inherit ignored signals: a reader that leaves ends the writer quietly", async () => {
+    process.env.SPACE_PTY_HELPER = helper;
+    try {
+      // 141 = 128 + SIGPIPE: ended by the signal. With it ignored, `yes` lives on to print "Broken pipe" and end with 1.
+      const r = await run(["/bin/bash", "-c", "yes | head -1; echo status-${PIPESTATUS[0]}"], undefined, backend);
+      expect(r.out).toBe("y\r\nstatus-141\r\n");
+    } finally {
+      delete process.env.SPACE_PTY_HELPER;
+    }
+  });
+});

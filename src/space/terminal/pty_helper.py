@@ -49,6 +49,10 @@ if not cmd:
 
 pid, fd = pty.fork()
 if pid == 0:
+    # Python ignores these two at its start, and a command keeps what is ignored: `yes | head -1` would
+    # print "Broken pipe" instead of ending.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
     try:
         os.execvp(cmd[0], cmd)
     except OSError as e:
