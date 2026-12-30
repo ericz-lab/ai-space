@@ -528,6 +528,9 @@ final class OrdersStore: HubStore {
 
     var running: Bool { leadRun.live }
 
+    /// The order whose answer was lost, without its id, and the id it went under.
+    private var unsure: (order: NSDictionary, id: String)?
+
     /// Sends the box's words (or `words`): a new order, a follow-up, a message to the running turn
     /// or one queued for the next. Answers the topic a new order went to.
     @discardableResult
@@ -541,7 +544,7 @@ final class OrdersStore: HubStore {
         }
         sending = true
         defer { sending = false }
-        var body: [String: Any] = ["text": message, "id": UUID().uuidString.lowercased(), "via": "type"]
+        var body: [String: Any] = ["text": message, "via": "type"]
         if let image { body["image"] = ["mediaType": image.mediaType, "data": image.bytes.base64EncodedString()] }
         if let t {
             body["topic"] = t.id
@@ -552,9 +555,14 @@ final class OrdersStore: HubStore {
             if let effort = newEffort, features(nil).effort { body["effort"] = effort }
         }
         if when == .queue { body["when"] = "queue" }
+        // The same order after an answer that was lost keeps its id, so the Space does not take it twice.
+        let order = body as NSDictionary
+        let id = unsure.flatMap { $0.order == order ? $0.id : nil } ?? UUID().uuidString.lowercased()
+        body["id"] = id
         do {
             struct Answer: Decodable { var order: OrderView }
             let answer = try Hub.decode(Answer.self, from: try await call("POST", "/api/orders", body))
+            unsure = nil
             setText("", t)
             image = nil
             boxError = nil
@@ -567,6 +575,7 @@ final class OrdersStore: HubStore {
             }
             return answer.order.topic
         } catch {
+            unsure = ChatSteer.refused(error) ? nil : (order, id)
             boxError = why(error)
             return nil
         }

@@ -190,6 +190,22 @@ struct OrdersStoreTests {
         #expect(store.text(t) == "again")
     }
 
+    @Test func anOrderSentAgainAfterALostAnswerKeepsItsId() async {
+        let s = Script()
+        let ok = #"{"ok":true,"order":{"id":2,"label":"Order #2","topic":4,"text":"x","createdAt":"2026-12-01T10:00:00Z","waiting":false,"queued":false}}"#
+        s.answers["/api/orders"] = [(502, "{}"), (200, ok), (200, ok)]
+        let store = store(s)
+        await store.refresh()
+        for _ in 0..<2 {
+            store.setText("sum up", nil)
+            await store.sendOrder(nil, when: .now)
+        }
+        store.setText("sum up", nil)
+        await store.sendOrder(nil, when: .now)
+        let ids = s.sent.filter { $0.path == "/api/orders" }.compactMap { $0.body["id"] as? String }
+        #expect(ids.count == 3 && ids[0] == ids[1] && ids[1] != ids[2])
+    }
+
     @Test func slashScheduleWithWordsOpensScheduledInsteadOfSending() async {
         let s = Script()
         let store = store(s)
