@@ -317,6 +317,19 @@ struct SVGRasterizerTests {
         #expect(pixels[center + 2] < 15)
         #expect(pixels[center + 3] > 240, "The renderer's hiding mechanism must not fade the bitmap")
     }
+
+    @Test(.timeLimit(.minutes(1))) @MainActor
+    func anEndedWebProcessCostsOneIconOnly() async throws {
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="red"/></svg>"#.utf8)
+        let drawer = SVGRasterizer()
+        let old = drawer.webView
+        let first = Task { await drawer.image(svg: svg) }
+        while !old.isLoading { await Task.yield() }
+        (drawer as WKNavigationDelegate).webViewWebContentProcessDidTerminate?(old)
+        #expect(await first.value == nil)
+        #expect(drawer.webView !== old)
+        #expect(await drawer.image(svg: svg) != nil)
+    }
 }
 struct WebCookieSessionTests {
     @Test(.timeLimit(.minutes(1))) @MainActor
