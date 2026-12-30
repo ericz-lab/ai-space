@@ -320,6 +320,14 @@ class SpaceCheckTests {
         assertEquals(SpaceState.Incompatible("not an ai-space response"), SpaceCheck.classify(200, "text/html", "<html>"))
     }
 
+    @Test fun theSpacesOwnRefusalIsNoSignOut() {
+        val refused = """{"ok":false,"error":"only the owner may see this"}"""
+        assertEquals(SpaceState.Ready, SpaceCheck.classify(403, "application/json", refused))
+        assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(403, "text/html", "<html>Forbidden"))
+        // Its 401 is one, whatever it says.
+        assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(401, "application/json", refused))
+    }
+
     @Test fun accessLayerAnswersMeanSignIn() {
         for (status in listOf(0, 302, 401, 403)) {
             assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(status, "", ""))

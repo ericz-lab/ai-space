@@ -46,6 +46,12 @@ object SpaceCheck {
      */
     fun isAway(status: Int): Boolean = status >= 500 || status == 408 || status == 425 || status == 429
 
+    /**
+     * The Space's own words in a refusal (`{ "ok": false, "error": "…" }`): it knows who asks and says no. An
+     * access layer's 403 is a page or nothing, and means that nobody is signed in.
+     */
+    fun refusal(status: Int, body: String): String? = if (status == 403) Json.obj(body)?.str("error") else null
+
     /** The remote entry's word for a device that is not let in (src/space/remote/entry.ts `stranger`). */
     fun isUnpaired(status: Int, body: String): Boolean = status == 401 && Json.obj(body)?.str("auth") == "unpaired"
 
@@ -54,6 +60,8 @@ object SpaceCheck {
 
     /** [SpaceState.Unreachable] when nobody answered the question, which is no verdict on the page that asked it. */
     fun classify(status: Int, contentType: String, body: String): SpaceState {
+        // A refusal in the Space's own words is its answer.
+        if (refusal(status, body) != null) return SpaceState.Ready
         if (isUnpaired(status, body)) return SpaceState.Unpaired
         // A redirect away from the API, typically to an access layer's login page.
         if (status == 0 || status in 300..399 || status == 401 || status == 403) return SpaceState.AuthenticationRequired
