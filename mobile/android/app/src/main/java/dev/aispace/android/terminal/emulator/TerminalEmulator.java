@@ -2,7 +2,7 @@
  * From Termux (https://github.com/termux/termux-app), tag v0.118.1,
  * terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java. Licensed under the Apache License, Version 2.0
  * (see LICENSE-APACHE-2.0.txt in dev/aispace/android/terminal).
- * Modified for ai-space: package renamed.
+ * Modified for ai-space: package renamed; a reset (ESC c) leaves the alternate screen.
  */
 package dev.aispace.android.terminal.emulator;
 
@@ -1359,6 +1359,8 @@ public final class TerminalEmulator {
                 }
                 break;
             case 'c': // RIS - Reset to Initial State (http://vt100.net/docs/vt510-rm/RIS).
+                // ai-space: the normal screen again, as in xterm; reset() alone stays on the alternate one.
+                doDecSetOrReset(false, 1049);
                 reset();
                 mMainBuffer.clearTranscript();
                 blockClear(0, 0, mColumns, mRows);

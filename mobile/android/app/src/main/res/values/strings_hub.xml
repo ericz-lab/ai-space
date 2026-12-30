@@ -221,7 +221,7 @@
     <string name="terminal_passphrase_ask">%1$s asks for its passphrase before a shell opens. It is kept in memory only.</string>
     <string name="terminal_open_on">Open a shell on</string>
     <string name="terminal_none_enabled">No machine of this Space offers a terminal. It is off until SPACE_TERMINAL_ENABLED=1 is set in a machine\'s workspace .env.</string>
-    <string name="terminal_about">The shell runs on that machine as the Space\'s own user. A session ends when its connection does, and the phone drops it in the background: run tmux inside for work that must outlive it. The Space records when a session ran, never what was typed or shown.</string>
+    <string name="terminal_about">The shell runs on that machine as the Space\'s own user. A shell whose connection is lost, or left with the app in the background, keeps running for a while and is taken up again when you are back (up to half an hour, only by an up-to-date Space, and only if Android has not ended the app meanwhile): run tmux inside for work that must outlive that. The Space records when a session ran, never what was typed or shown.</string>
     <string name="terminal_offline">offline</string>
     <string name="terminal_on">on</string>
     <string name="terminal_off">off</string>
@@ -241,6 +241,13 @@
     <string name="terminal_closed_shutdown">closed: ai-space stopped</string>
     <string name="terminal_closed">closed</string>
     <string name="terminal_connection_lost">connection lost</string>
+    <string name="terminal_reconnecting">Connection lost. The shell keeps running; reconnecting…</string>
+    <string name="terminal_retry">Retry</string>
+    <string name="terminal_state_lost">reconnecting</string>
+    <string name="terminal_no_answer">The Space does not answer.</string>
+    <string name="terminal_gone_meanwhile">the connection was lost, and the session has ended meanwhile</string>
+    <string name="terminal_closed_dropped">closed: the connection was lost and nobody came back in time</string>
+    <string name="terminal_closed_replaced">this session is open somewhere else now</string>
     <string name="chat_machine">Machine</string>
     <string name="chat_machine_title">The machine the agent runs on</string>
     <string name="chat_this_machine">This machine</string>

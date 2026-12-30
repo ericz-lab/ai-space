@@ -190,7 +190,7 @@ A phone's soft keyboard has no Esc, Tab, arrows or page keys, and Claude Code ne
 
 The iPhone client draws the terminal itself (mobile/ios/README.md): SwiftTerm in place of xterm.js, over the same routes and frames. It is not a browser, so it sends what a same-origin page would: the access layer's cookie from its own web session and the Space's origin as `Origin`, on the ticket request and on the socket. Nothing on the server is particular to it. It takes a session up again as above, with shorter times than the panel (it asks after 5 seconds of silence and gives up after 10), and keeps each session's `id` and key in a file of its own that is readable while the phone is unlocked, since iOS ends an app in the background without a word. Its key row (`Views/TerminalKeyRow.swift`) replaces SwiftTerm's own accessory through `TerminalView.inputAccessoryView`.
 
-The Android client (mobile/android/README.md) draws it with Termux's emulator and view, and does not take a session up again yet; its key row is in `terminal/TerminalSurface.kt`.
+The Android client (mobile/android/README.md) draws it with Termux's emulator and view; its key row is in `terminal/TerminalSurface.kt`. It takes a session up again as the iPhone client does, with the same times, but holds the key in memory only: when Android has ended the app, nobody comes back for the shell, and it waits out `SPACE_TERMINAL_KEEP`. In the background it neither asks nor tries; it does both at once when it is in front again.
 
 ## Routes
 

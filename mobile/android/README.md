@@ -37,7 +37,7 @@ Where Android differs:
 | Downloads | Same-origin, `data:` and `blob:` downloads to the cache and the share sheet through `FileProvider`; a `blob:` URL is read inside the page (its revocation is delayed by a document-start script where WebView supports one). |
 | File inputs | The system picker (`createIntent()`): pick a file or photo; taking a new photo from a file input is not offered. |
 | Appearance | The app's light/dark choice draws the app; web pages follow the system's `prefers-color-scheme`. |
-| Terminal | Termux's terminal emulator and view (Apache-2.0, vendored in `terminal/`, see its README) in place of SwiftTerm, fed by the Space's socket instead of a local process. Links in the terminal are not detected. |
+| Terminal | Termux's terminal emulator and view (Apache-2.0, vendored in `terminal/`, see its README) in place of SwiftTerm, fed by the Space's socket instead of a local process. Links in the terminal are not detected. A lost connection: [The terminal's connection](#the-terminals-connection). |
 | Language | English and Chinese resources; Android 13+ per-app language through `locales_config.xml`. |
 | Settings placement | Settings is a page in Android's horizontal pager and `ScreenStore` drops all `builtin:` tiles when copying panel screens (on iOS, Settings is a `builtin:settings` tile that opens as a full-screen cover). |
 | Desk pet | Not ported yet. |
@@ -142,6 +142,16 @@ A Space can be reached from any network through a relay ([docs/remote.md](../../
 | Back in front, or another network | The old connections are freed, then the page and the Space are both asked. Only a page that gets no answer where the app does has its waiting requests stopped, which tells the page they failed; it is loaded again only as the last resort. |
 | A page whose process ended | The last picture of the shell stands there, under a line that says it is connecting again. The picture is in memory only. |
 
+## The terminal's connection
+
+A session is opened with `keep`, so a shell outlives its connection ([docs/terminal.md](../../docs/terminal.md#taking-a-session-up-again)); this is so for every Space, paired or not (`live/TerminalConnection.kt`, `core/Reconnect.kt`).
+
+- **Noticing**: five seconds of silence are asked about, ten end the connection.
+- **Coming back**: the same shell with what it missed, after 0.3, 1, 2, 4, 8 and then every 15 seconds, each try on a connection of its own; at once when the app is back in front, the network changed, or Retry is tapped. Meanwhile a line over the terminal says that it reconnects, and what is typed is not sent, then or later.
+- **In the background** nothing is asked or tried. A connection that lasts is kept; one that broke is made again when the app is in front.
+- **The key** that takes a shell up again is in memory only, in no log and no file. So unlike on the iPhone a shell is not found again once Android has ended the app: it runs on until the Space's limit (30 minutes by default) and holds one of its sessions until then.
+- **An older Space** gives no key: a lost connection is the session's end, and it is not asked whether it is there.
+
 ## Layout
 
 ```text
@@ -158,7 +168,7 @@ mobile/android/
                          VoiceModels (voice input's language, transcript, frames and clip), RemoteDesktop*
                          and AnnexB (Remote Desktop's protocol, rules, keys, touch, H.264), Builtins,
                          AppStore (the App Store and the add-app dialog), Shortcuts (the page, interpretation),
-                         Pairing, WeakNetwork, SpaceTraces (a paired Space),
+                         Pairing, WeakNetwork, SpaceTraces (a paired Space), Reconnect (waits and silence),
                          OrdersModels, OrdersRules, OrdersSchedule (Orders), Gateway, SpaceStatus, Account,
                          ThemeFile, HiddenWidgets, TaskRoutes, Packages, DeviceUsage (Settings),
                          ChatRuns, ChatMarkdown (chat), WidgetInteract, WidgetLayout, LibraryRules
@@ -237,7 +247,9 @@ Screenshots were checked by JVM tests of `core/ScreenshotRules.kt` and of `Scree
 
 Shared pictures were checked by JVM tests of `SharedCaptureStore` (reopening, independent drafts, refused pictures, stale editors) and of `SharedCaptureModel` with scripted Spaces and against MockWebServer (the iPhone's frozen retry, stale target answers, unavailable targets, typing written on a pause, the limit, the multipart fields), and on the emulator against the scratch Space: `am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/…` opened the editor with Shots chosen; a picture shared while the scratch Server was stopped stayed pending with its note, and after the Server came back it was sent from Settings › Pending Shares ("Shots #3", `via=share`); the delete question; English and Chinese, light and dark. The emulator showed a bug, now fixed: the note dropped keys typed fast. Not checked live: several saved Spaces, a sign-in that has expired, a retry after a send that failed mid-way.
 
-The paired Space (2026-12-29) was checked by JVM tests (link rules, pairing states, tries, host rule, removal, page recovery, QR decoding) and on an Android 16 emulator (WebView 133) against a scratch Server with remote access on, through a relay on this Mac behind a proxy that swallows answers, by screenshots in English and light and in Chinese and dark. **Verified:** pairing by the QR code on a wall of the emulator's virtual room and by a pasted link; answers swallowed before and after Allow; refused, used and unreachable codes, an untrusted certificate (which was sent nothing), a host that is no Space, links that are none; silent connections at launch and all of them silent on coming back; Wi-Fi switched to mobile data in the emulator; six writes whose answers were lost, none sent twice; the page's process ended; an app page in the shell and in a tab; the terminal; the device removed on the computer; the Space removed, with nothing of it left on disk after the next launch; no code or credential in the system log. **Not verified:** a real phone and its camera, a real mobile network, `relay.ai-space.me`, a phone without Google Play services, a long time asleep in the background, a transfer to a new phone. The terminal does not go back to its shell after a lost connection, as the iPhone's does.
+The paired Space (2026-12-29) was checked by JVM tests (link rules, pairing states, tries, host rule, removal, page recovery, QR decoding) and on an Android 16 emulator (WebView 133) against a scratch Server with remote access on, through a relay on this Mac behind a proxy that swallows answers, by screenshots in English and light and in Chinese and dark. **Verified:** pairing by the QR code on a wall of the emulator's virtual room and by a pasted link; answers swallowed before and after Allow; refused, used and unreachable codes, an untrusted certificate (which was sent nothing), a host that is no Space, links that are none; silent connections at launch and all of them silent on coming back; Wi-Fi switched to mobile data in the emulator; six writes whose answers were lost, none sent twice; the page's process ended; an app page in the shell and in a tab; the terminal; the device removed on the computer; the Space removed, with nothing of it left on disk after the next launch; no code or credential in the system log. **Not verified:** a real phone and its camera, a real mobile network, `relay.ai-space.me`, a phone without Google Play services, a long time asleep in the background, a transfer to a new phone.
+
+The terminal's connection (2026-12-29) was checked by JVM tests of the session against a scripted Space, clock and network, and on an Android 16 emulator against a scratch Server (`control-space up --env SPACE_TERMINAL_ENABLED=1`) behind a proxy that cuts, silences or answers 502, with screenshots read back in English and light and in Chinese, light and dark. **Verified:** a counting command over a cut connection with no number missing, and what was typed meanwhile not sent; a silent connection, back within ten seconds, with the line typed into it run once; everything silent in the background, no request until the app was back; Wi-Fi switched off in the emulator; a full-screen program that ended while more went by than the Space keeps; a shell ended from elsewhere, and a Server restarted meanwhile; a session ended while its connection was lost; a passphrase; a Space that gives no key (the proxy took `keep` out); the key in no log line and in no file of the app. **Not verified:** a real phone and network, a long sleep in the background, the same over a relay or through a hub to a peer, a passphrase refused while the shell waits (JVM tests only).
 
 ### Async regression checks
 

@@ -647,6 +647,7 @@ class AppModel(private val context: Context) {
     /** The app went to the background: a remote screen is not watched from there, so its session ends. */
     fun wentToBackground() {
         for (d in desktops.values) d.leave()
+        for (t in terminals.values) t.rest()
         inFront = false
     }
 
@@ -764,7 +765,9 @@ class AppModel(private val context: Context) {
     private fun networkChanged() {
         pairing?.wake()
         // In the background nothing is asked: coming back looks after it.
-        if (inFront) lookAfterRemote()
+        if (!inFront) return
+        lookAfterRemote()
+        for (t in terminals.values) t.wake()
     }
 
     /** What waits on the connections of before does not come any more. */
@@ -1108,6 +1111,7 @@ class AppModel(private val context: Context) {
             inFront = true
             pairing?.wake()
             lookAfterRemote()
+            for (t in terminals.values) t.wake()
         }
         val c = selected ?: return
         if (isUnpaired(c)) return
