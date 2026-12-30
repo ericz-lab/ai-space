@@ -22,7 +22,6 @@
 .dk-conn-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 60%; }
 .dk-conn-actions .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 .dk-badge-soft { font-style: normal; font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); white-space: nowrap; }
-.dk-check { margin-top: 14px; padding: 10px 0; }
 
 /* A Space's address (RemoteForm in Welcome.tsx) inside the settings: a card like the others. */
 .sethost .dk-form { background: color-mix(in srgb, var(--text) 2%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -33,6 +32,10 @@
 .sethost .dk-welcome-msg { padding: 14px 16px; }
 .sethost .dk-welcome-msg > b { font-size: 14px; font-weight: 600; }
 .dk-form .field input { width: 100%; }
+
+/* Connecting by a link (Pairing.tsx): the number to compare with the one on the Space's computer. */
+.dk-pair-number { display: block; margin: 12px 0 4px; font-size: 40px; font-weight: 650; line-height: 1.2; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; color: var(--text); user-select: text; }
+.dk-pair-host { overflow-wrap: anywhere; }
 
 /* This Computer's Space (LocalSpacePrefs.tsx). */
 .dk-local-icon { display: flex; color: var(--muted); flex: none; }

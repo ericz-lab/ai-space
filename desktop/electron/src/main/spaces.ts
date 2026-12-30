@@ -7,12 +7,13 @@
  * The session's user agent carries `AISpaceDesktop/<v>` (src/shared/user-agent.ts). Permissions:
  * the microphone for a page of the Space's own origin once the system allows it, writing to the
  * clipboard, nothing else. Downloads are src/main/features/downloads.ts's (it takes each session's
- * `will-download`). Sign Out clears the partition.
+ * `will-download`). Sign Out clears the partition, and so does removing the Space.
  */
 import { session as electronSession, type Session, type WebContents } from "electron";
 import { join } from "node:path";
 import type { Connection } from "../core/connections.ts";
 import { grantsMicrophone } from "../core/navigation.ts";
+import { CREDENTIAL, type Credential } from "../core/pairing.ts";
 import { origin } from "../core/url.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";
@@ -21,7 +22,8 @@ import { FileCache } from "./files.ts";
 import { microphoneAllowed } from "./microphone.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import type { ProxyFetch } from "./proxy.ts";
-import { sessionFetch, streamFetch } from "./session-fetch.ts";
+import { sessionFetch, streamFetch, writeFetch } from "./session-fetch.ts";
+import { SteadyFetch } from "./steady-fetch.ts";
 import { SpaceClient } from "./space-client.ts";
 
 export const partitionOf = (connId: string) => `persist:space-${connId.toLowerCase()}`;
@@ -30,6 +32,8 @@ export type Space = {
   conn: Connection;
   session: Session;
   fetch: ProxyFetch;
+  /** The same, to have what waits asked again (main/index.ts `revive`). */
+  steady: SteadyFetch;
   /** The fetch for the panel's long-lived streams, outside the session's connection pool (src/main/proxy.ts `longStream`). */
   stream: ProxyFetch;
   client: SpaceClient;
@@ -52,6 +56,8 @@ export type SpacesOptions = {
   /** The Space's shell a request came from, and what the client does for its frames changed (app-frames.ts). */
   shellById: (connId: string, id: number | undefined) => WebContents | undefined;
   onFrames: (connId: string) => void;
+  /** An answer came only over a new connection: those of the Space's pages may be dead too. */
+  onLost?: (connId: string) => void;
 };
 
 /** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, HTML fullscreen, nothing else. */
@@ -105,14 +111,18 @@ export class Spaces {
     });
     // The bundled panel's writes go through the client (src/main/proxy.ts `onWrite`); a page's own are heard here.
     const at = origin(conn.url);
-    if (at && this.o.onWrite)
+    if (at)
       ses.webRequest.onCompleted({ urls: [`${at}/api/*`] }, (d) => {
-        if (d.webContentsId !== undefined && d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
+        if (d.webContentsId === undefined) return;
+        // Not known there any more (a device removed on the computer): the next look says so.
+        if (d.statusCode === 401 && this.get(conn.id)?.conn.paired) this.get(conn.id)?.monitor.nudge();
+        if (d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
       });
-    const fetchImpl: ProxyFetch = sessionFetch(ses);
+    const steady = new SteadyFetch({ fetch: sessionFetch(ses), write: writeFetch(ses), on: () => !!this.get(conn.id)?.conn.paired, renew: () => ses.closeAllConnections(), onLost: () => this.o.onLost?.(conn.id) });
+    const fetchImpl = steady.fetch;
     const client = new SpaceClient(conn.url, fetchImpl);
-    const cache = new FileCache(join(this.o.cacheDir, "panel", key));
-    const space: Space = { conn, session: ses, fetch: fetchImpl, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }), frames: new AppFrames({ session: ses, fetch: fetchImpl, shell: (id) => this.o.shellById(conn.id, id), changed: () => this.o.onFrames(conn.id), log: this.o.log }) };
+    const cache = this.cacheOf(key);
+    const space: Space = { conn, session: ses, fetch: fetchImpl, steady, stream: streamFetch(ses), client, cache, monitor: new SpaceMonitor(client, { cache, onChange: () => this.o.onChange(conn.id) }), frames: new AppFrames({ session: ses, fetch: fetchImpl, shell: (id) => this.o.shellById(conn.id, id), changed: () => this.o.onFrames(conn.id), log: this.o.log }) };
     this.spaces.set(key, space);
     return space;
   }
@@ -123,11 +133,28 @@ export class Spaces {
     for (const k of [...this.spaces.keys()]) if (!keep.has(k)) this.spaces.delete(k);
   }
 
-  /** Sign Out: the partition's cookies, storage and cache, and the panel's last answers, are removed. */
+  /** Sign Out, or the Space removed (also once it is let go of): the partition's cookies, storage and cache, and the panel's last answers, are removed. */
   async signOut(connId: string): Promise<void> {
     const ses = this.get(connId)?.session ?? electronSession.fromPartition(partitionOf(connId));
     await ses.clearStorageData();
     await ses.clearCache();
-    await this.get(connId)?.cache.clear();
+    await ses.closeAllConnections();
+    await ses.cookies.flushStore();
+    await (this.get(connId)?.cache ?? this.cacheOf(connId)).clear();
+  }
+
+  private cacheOf(connId: string): FileCache {
+    return new FileCache(join(this.o.cacheDir, "panel", connId.toLowerCase()));
+  }
+
+  /**
+   * Keeps the credential a pairing brought, in this Space's own session and nowhere else
+   * (docs/electron-desktop.md#a-paired-space); false when the session did not keep it.
+   */
+  async keepCredential(connId: string, url: string, c: Credential): Promise<boolean> {
+    const jar = electronSession.fromPartition(partitionOf(connId)).cookies;
+    await jar.set({ url, name: CREDENTIAL, value: c.value, path: "/", secure: true, httpOnly: true, sameSite: "lax", expirationDate: c.until });
+    await jar.flushStore();
+    return (await jar.get({ url, name: CREDENTIAL })).some((x) => x.value === c.value);
   }
 }

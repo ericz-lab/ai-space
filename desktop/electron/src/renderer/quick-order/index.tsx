@@ -128,6 +128,8 @@ function Box() {
       ? t("quickOrderNoSpace")
       : v.status === "signin"
         ? t("quickOrderSignIn", { space })
+        : v.status === "unpaired"
+          ? t("unpairedFirst", { space })
         : v.status === "offline"
           ? t("quickOrderOffline", { space })
           : v.status === "no-orders"
@@ -208,7 +210,7 @@ function Box() {
       ) : blocked ? (
         <div className="qo-notice">
           <p>{blocked}</p>
-          {(v.status === "no-space" || v.status === "signin") && (
+          {(v.status === "no-space" || v.status === "signin" || v.status === "unpaired") && (
             <button className="btn2 sm ghost" onClick={() => bridge.showMain()}>
               {t("quickOrderOpenWindow")}
             </button>

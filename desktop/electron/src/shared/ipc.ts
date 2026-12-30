@@ -40,7 +40,7 @@ export interface Invokes {
   "connections.check": (url: string) => Result<{ url: string; name?: string }>;
   "connections.add": (input: SpaceInput) => Result<Connection>;
   "connections.update": (id: string, input: SpaceInput) => Result<Connection>;
-  "connections.remove": (id: string, removeSignIn: boolean) => Result<true>;
+  "connections.remove": (id: string) => Result<true>;
   "connections.setDefault": (id: string) => Result<true>;
   "settings.set": (patch: SettingsPatch) => Result<Settings>;
   /** The client's section a panel's Settings page shows now (null: none), src/renderer/panel/settings-host.tsx; the window's page adds that panel's Space. */

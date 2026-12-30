@@ -90,6 +90,6 @@ function deviceName(raw: string): string {
 /** A name for a browser by its user agent, before the person gives it another. */
 export function deviceFromAgent(agent: string): string {
   const kind = /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) ? "iPad" : /Android/.test(agent) ? "Android" : /Macintosh/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : "Device";
-  const browser = /EdgiOS|EdgA|Edg\//.test(agent) ? "Edge" : /CriOS|Chrome\//.test(agent) ? "Chrome" : /FxiOS|Firefox\//.test(agent) ? "Firefox" : /Safari\//.test(agent) ? "Safari" : "";
+  const browser = /AISpaceDesktop\//.test(agent) ? "AI Space" : /EdgiOS|EdgA|Edg\//.test(agent) ? "Edge" : /CriOS|Chrome\//.test(agent) ? "Chrome" : /FxiOS|Firefox\//.test(agent) ? "Firefox" : /Safari\//.test(agent) ? "Safari" : "";
   return browser ? `${kind} · ${browser}` : kind;
 }

@@ -27,7 +27,7 @@ import { space, spaceImage, useShell } from "./bridge.ts";
 import { DownloadsButton } from "./Downloads.tsx";
 import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconHome, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconSettings, IconWinClose } from "./icons.tsx";
 
-const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unreachable: "bad", incompatible: "bad" };
+const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unpaired: "bad", unreachable: "bad", incompatible: "bad" };
 
 export function TopBar() {
   const { s, w } = useShell();
@@ -50,7 +50,7 @@ export function TopBar() {
     const r = e.currentTarget.getBoundingClientRect();
     void space.invoke("space.menu", Math.round(r.left), Math.round(r.bottom + 4));
   };
-  const statusWord = status ? w.t(({ ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unreachable: "statusUnreachable", incompatible: "statusIncompatible" } as const)[status.kind]) : "";
+  const statusWord = status ? w.t(({ ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unpaired: "unpairedState", unreachable: "statusUnreachable", incompatible: "statusIncompatible" } as const)[status.kind]) : "";
 
   return (
     <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}${inShell ? " rail-ground" : ""}`} data-tint={tint?.tone} style={tint ? ({ "--dk-tint": tint.color, ...(tint.fade ? { "--dk-tint-fade": `${tint.fade.ms}ms`, "--dk-tint-ease": tint.fade.ease } : {}) } as CSSProperties) : undefined}>

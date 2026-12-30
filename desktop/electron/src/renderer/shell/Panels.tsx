@@ -16,6 +16,7 @@ import { hostOf } from "../../core/url.ts";
 import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Connection, SpaceStatus } from "../../shared/state.ts";
 import { ago, space, useShell } from "./bridge.ts";
+import { UnpairedCard } from "./Pairing.tsx";
 import { ownLine, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
 export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void }) {
@@ -92,6 +93,7 @@ function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus })
       </Card>
     );
   }
+  if (status.kind === "unpaired") return <UnpairedCard key={conn.id} conn={conn} />;
   if (status.kind === "unreachable") return <UnreachableCard conn={conn} detail={status.detail} own={own} />;
   if (status.kind === "incompatible") {
     return (

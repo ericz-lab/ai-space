@@ -22,7 +22,7 @@ export function frontOf(status: number, contentType: string): Front | undefined 
   return status === 404 ? "classic" : undefined;
 }
 
-export type MonitorView = { front?: Front;  status: SpaceStatus; apps: Entry[]; domain?: string; identity?: Identity; live: LiveView };
+export type MonitorView = { front?: Front; status: SpaceStatus; apps: Entry[]; domain?: string; identity?: Identity; live: LiveView };
 
 /** The access layer (if any) lets this client through: the Space is ready, or asks for its own sign-in (the panel's card). */
 export const pastAccess = (s: SpaceStatus): boolean => s.kind === "ready" || (s.kind === "signin" && s.via === "space");
@@ -141,6 +141,7 @@ export class SpaceMonitor {
       this.live = { unread: counts?.unread ?? this.live.unread, open: counts?.open ?? this.live.open, running: decodeRuns(runs), ...(inboxItems ? { inbox: inboxItems } : {}), at: (this.o.now ?? Date.now)() };
       this.set({ kind: "ready", ...(this.identity ? { version: this.identity.version, edition: this.identity.edition, ...(this.identity.name ? { name: this.identity.name } : {}) } : {}) });
     } catch (e) {
+      if (e instanceof SpaceError && e.kind === "unpaired") return this.set({ kind: "unpaired" });
       if (e instanceof SpaceError && e.kind === "signin") return this.set({ kind: "signin", via: e.status >= 300 && e.status < 400 ? "access" : "space" });
       const detail = e instanceof Error ? e.message : String(e);
       if (e instanceof SpaceError && (e.kind === "invalid" || e.kind === "http")) return this.set({ kind: "incompatible", detail });

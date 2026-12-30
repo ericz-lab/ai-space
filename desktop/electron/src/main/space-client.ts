@@ -44,7 +44,14 @@ export class SpaceClient {
     } catch (e) {
       throw new SpaceError("network", e instanceof Error ? e.message : String(e));
     }
-    const body = res.status >= 300 && res.status < 400 ? "" : await res.text().catch(() => "");
+    // An answer that stops half way is none. Of a write, its status still says that it arrived.
+    const body =
+      res.status >= 300 && res.status < 400
+        ? ""
+        : await res.text().catch((e) => {
+            if (method !== "GET") return "";
+            throw new SpaceError("network", e instanceof Error ? e.message : String(e));
+          });
     return { status: res.status, body, contentType: res.headers.get("content-type") ?? "" };
   }
 

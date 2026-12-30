@@ -217,6 +217,10 @@ What helps is a short end to each try (4 to 6 seconds without a byte) and the ne
 
 `WebView` has no way to close its pooled connections, and there were two ways round that. The client **uses the dead ones up**: a hidden empty page of the Space sends six small requests at once and gives up those that bring nothing, each with its connection. The other way, answering the page from the client's own HTTP library in `shouldInterceptRequest`, was not taken: that call is told neither the body of a write nor when the page gave a request up, and an event stream or a WebSocket cannot go through it, so the page would still have needed its own connections for the part that matters most.
 
+## The desktop client
+
+`desktop/electron` ([electron-desktop.md](electron-desktop.md#a-paired-space)). The link of Copy link goes into the field of a Space's address. The client pairs natively through `/pair/claim` and `/pair/wait` and keeps the credential in that Space's own Electron session, which its pages, its own requests and its app tabs share. It ends dead connections itself, comes back after sleep and a change of network, and asks for a new link when it was removed on the computer. The device list names it "Mac · AI Space".
+
 ## Routes
 
 `api.ts`, for the owner. From a paired device only the first one answers, without the right to change.

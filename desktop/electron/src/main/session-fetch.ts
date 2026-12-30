@@ -6,19 +6,22 @@
  * the cookies of each answer are kept in it (`useSessionCookies`), and the answer's body streams
  * (an event stream stays open).
  */
-import { net, type Session } from "electron";
+import { net, session as electronSession, type Session } from "electron";
 import type { ProxyFetch } from "./proxy.ts";
 import { cookieHeader } from "./space-socket.ts";
+
+/** `credentials`: the session's own cookies both ways, or none of it, with the `cookie` header the caller gives. */
+type Cookies = "include" | "omit";
 
 /** Headers Chromium sets itself and refuses from a caller. */
 const REFUSED = new Set(["host", "content-length", "connection", "cookie", "transfer-encoding", "upgrade", "keep-alive", "expect", "te", "trailer"]);
 
-export function sessionFetch(ses: Session): ProxyFetch {
+export function sessionFetch(ses: Session, credentials: Cookies = "include"): ProxyFetch {
   return (url, init) =>
     new Promise<Response>((resolve, reject) => {
-      const req = net.request({ url, method: init.method ?? "GET", session: ses, useSessionCookies: true, redirect: "manual", credentials: "include" });
+      const req = net.request({ url, method: init.method ?? "GET", session: ses, useSessionCookies: credentials === "include", redirect: "manual", credentials });
       new Headers(init.headers).forEach((v, k) => {
-        if (!REFUSED.has(k.toLowerCase())) req.setHeader(k, v);
+        if (!REFUSED.has(k.toLowerCase()) || (credentials === "omit" && k.toLowerCase() === "cookie")) req.setHeader(k, v);
       });
       let settled = false;
       const fail = (e: unknown) => {
@@ -88,5 +91,32 @@ export function streamFetch(ses: Session): ProxyFetch {
     if (cookie) headers.set("cookie", cookie);
     headers.set("user-agent", ses.getUserAgent());
     return fetch(url, { ...init, headers, redirect: "manual" });
+  };
+}
+
+/** Sessions in memory, each with a pool of connections of its own; no more than the writes that ever were on their way at once. */
+const lanes: { ses: Session; busy: boolean }[] = [];
+
+/**
+ * `fetch` for the writes of a paired Space (steady-fetch.ts): each on a connection nothing was sent on
+ * before. Letting go of a pool's connections also ends those just being made, so this is done in a pool
+ * that nothing else is using, never in the Space's own, where its pages would lose what they ask for. The
+ * credential stays in the Space's session: a write carries it, and what an answer sets is not kept.
+ */
+export function writeFetch(ses: Session): ProxyFetch {
+  return async (url, init) => {
+    let lane = lanes.find((l) => !l.busy);
+    if (!lane) lanes.push((lane = { ses: electronSession.fromPartition(`writes-${lanes.length}`, { cache: false }), busy: false }));
+    lane.busy = true;
+    try {
+      await lane.ses.closeAllConnections();
+      const headers = new Headers(init.headers);
+      const cookie = cookieHeader(await ses.cookies.get({ url }));
+      if (cookie) headers.set("cookie", cookie);
+      headers.set("user-agent", ses.getUserAgent());
+      return await sessionFetch(lane.ses, "omit")(url, { ...init, headers });
+    } finally {
+      lane.busy = false;
+    }
   };
 }

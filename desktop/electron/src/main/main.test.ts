@@ -249,6 +249,23 @@ describe("connections", () => {
     expect(c.all().length).toBe(1);
     expect(c.default?.name).toBe("Here");
   });
+  test("a paired Space keeps its place, and is no longer paired once it moved to another address", async () => {
+    const d = await mkdtemp(join(dir, "p-"));
+    const c = new Connections(d);
+    await c.load();
+    await c.add("Here", "http://127.0.0.1:8700");
+    const id = newConnectionId();
+    const a = await c.add("Home", "https://ab12.relay.example/", { id, paired: true, makeDefault: false });
+    expect(a).toMatchObject({ id, paired: true, isDefault: false });
+    expect((await c.add("", "https://ab12.relay.example/", { id: "another", paired: true })).id).toBe(id);
+    expect(c.at("https://ab12.relay.example")).toMatchObject({ id, name: "Home" });
+    const again = new Connections(d);
+    expect((await again.load()).map((x) => [x.name, x.paired])).toEqual([["Here", undefined], ["Home", true]]);
+    await c.update(id, "Home", "https://ab12.relay.example/");
+    expect(c.get(id)?.paired).toBe(true);
+    await c.update(id, "Home", "https://space.example.com/");
+    expect(c.get(id)?.paired).toBeUndefined();
+  });
   test("an unreadable file is set aside and the list starts empty", async () => {
     const d = await mkdtemp(join(dir, "bad-"));
     await writeFile(join(d, "connections.json"), "{not json");

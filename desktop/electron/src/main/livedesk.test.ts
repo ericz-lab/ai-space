@@ -9,6 +9,7 @@ import { SpaceError } from "../core/check.ts";
 import type { ClientMessage, ServerMessage } from "../shared/livedesk.ts";
 import type { DeskInput } from "../shared/livedesk-view.ts";
 import { en } from "../shared/strings/livedesk.ts";
+import { en as pairing } from "../shared/strings/pairing.ts";
 import { type DeskDeps, type DeskSpace, LiveDesk, STOP_WAIT_MS } from "./livedesk.ts";
 import type { MicEvents, SocketLike } from "./voice-flow.ts";
 
@@ -45,7 +46,7 @@ function rig(o: { space?: DeskSpace | undefined; status?: () => Promise<unknown>
       timers.push(t);
       return () => void (t.live = false);
     },
-    say: (k, vars = {}) => en[k].replace(/\{(\w+)\}/g, (_m, v: string) => vars[v] ?? ""),
+    say: (k, vars = {}) => ({ ...en, ...pairing })[k].replace(/\{(\w+)\}/g, (_m, v: string) => vars[v] ?? ""),
     space: () => space,
     status: o.status ?? (async () => ({ on: true })),
     openSocket: () => {
