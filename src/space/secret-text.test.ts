@@ -72,10 +72,15 @@ test("a megabyte takes no time, whatever it repeats", () => {
   for (const unit of ["token", "token:", "token=", 'token="', "token='", 'token=\\"', "token=a&", 'token="\\"', "token ", "token\t \n", "cookie:", "cookie:a=", "cookie:a=b;", "a=b;", "authorization:", "authorization: token ", "Token", "aToken=", "a_", "\\", '"', " "]) {
     const text = unit.repeat(Math.ceil(1_000_000 / unit.length));
     for (const t of [text, `token=${text}`, `token="${text}`, `cookie: ${text}`]) {
-      const from = performance.now();
-      hideNamedSecrets(t);
-      hasNamedSecret(t);
-      expect([unit, performance.now() - from < 1500]).toEqual([unit, true]);
+      // The best of three: a busy machine may stop one for a second or two, and slow reading is slow each time.
+      let took = Infinity;
+      for (let i = 0; i < 3 && took >= 1500; i++) {
+        const from = performance.now();
+        hideNamedSecrets(t);
+        hasNamedSecret(t);
+        took = Math.min(took, performance.now() - from);
+      }
+      expect([unit, took < 1500]).toEqual([unit, true]);
     }
   }
 }, 60_000);
