@@ -81,4 +81,31 @@ pipe.set_state(Gst.State.NULL)
     const r = Bun.spawnSync([PYTHON, "-c", script], { stdout: "pipe", stderr: "pipe" });
     expect(r.stdout.toString().trim()).toBe("[1, 1, 2, 2, 2, 3, 4] [True, False, False, True]");
   });
+
+  test("Caps Lock: a viewer's state is set, an older viewer's press goes through as the key", () => {
+    const script = `
+import sys
+sys.path.insert(0, ${JSON.stringify(join(import.meta.dir))})
+import linux_helper as h
+keys = []
+class Screen:
+    devices = 3
+    size = None
+    on = False
+    def caps_on(self): return self.on
+    def keycode(self, code, down):
+        keys.append([code, down])
+        if down: self.on = not self.on
+i = h.Input(Screen(), False)
+def key(down, **more): i.handle({"type": "key", "code": "CapsLock", "key": "", "down": down, **more})
+key(True, caps=True); key(False)
+print(keys); keys.clear()
+key(False, caps=False); key(False, caps=False)
+print(keys); keys.clear()
+key(True); key(False)
+print(keys, i.portal.on)
+`;
+    const r = Bun.spawnSync([PYTHON, "-c", script], { stdout: "pipe", stderr: "pipe" });
+    expect(r.stdout.toString().trim().split("\n")).toEqual(["[[58, True], [58, False]]", "[[58, True], [58, False]]", "[[58, True], [58, False]] True"]);
+  });
 });

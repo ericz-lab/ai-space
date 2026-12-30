@@ -22,7 +22,7 @@ stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
           time in milliseconds (float64, big-endian), the encoded data
   kind 2, event: JSON ({"type":"ready",...}, {"type":"error","error":...}, {"type":"closed","reason":...})
 stdin: JSON lines: {"type":"pointer","x":0..1,"y":0..1,"buttons":n}, {"type":"wheel","dx","dy"},
-  {"type":"key","code","key","down"}, {"type":"text","text"} (typed key by key), {"type":"mode","mode":"video"|"pictures"},
+  {"type":"key","code","key","down"} (CapsLock with "caps": the state to set), {"type":"text","text"} (typed key by key), {"type":"mode","mode":"video"|"pictures"},
   {"type":"hold"}, {"type":"go"}, {"type":"keyframe"}, {"type":"bitrate","kbps":n} (the running encoder's
   target), {"type":"fps","fps":n} (the most frames per second from now on: the viewer's page hidden, or
   back to the session's own), {"type":"quit"}; any other type is ignored
@@ -60,7 +60,7 @@ from gi.repository import Gio, GLib, Gst  # noqa: E402
 # unless told not to (PYTHONSAFEPATH), so say it.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import linux_ax  # noqa: E402
-from linux_rules import Pace  # noqa: E402
+from linux_rules import CapsLock, Pace, caps_led  # noqa: E402
 
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -208,6 +208,10 @@ class Portal:
     def keysym(self, sym, down):
         self.notify("NotifyKeyboardKeysym", "(oa{sv}iu)", sym, 1 if down else 0)
 
+    def caps_on(self):
+        # The portal does not say; a keyboard's light does.
+        return caps_led()
+
     def close(self):
         if self.session:
             try:
@@ -309,6 +313,12 @@ class Mutter:
     def keysym(self, sym, down):
         self._notify("NotifyKeyboardKeysym", "(ub)", sym, bool(down))
 
+    def caps_on(self):
+        try:
+            return bool(self._prop(MUTTER_RD, self.session, MUTTER_RD_SESSION, "CapsLockState"))
+        except GLib.Error:
+            return None  # a Mutter that does not say
+
     def close(self):
         if self.session:
             try:
@@ -334,7 +344,7 @@ EVDEV = {
     "PageUp": 104, "ArrowLeft": 105, "ArrowRight": 106, "End": 107, "ArrowDown": 108, "PageDown": 109, "Insert": 110, "Delete": 111,
     "Pause": 119, "MetaLeft": 125, "MetaRight": 126, "ContextMenu": 127,
 }
-KEY_ENTER, KEY_TAB = 28, 15
+KEY_ENTER, KEY_TAB, KEY_CAPS = 28, 15, 58
 # DOM MouseEvent.buttons bits -> BTN_LEFT, BTN_RIGHT, BTN_MIDDLE.
 BUTTONS = ((1, 0x110), (2, 0x111), (4, 0x112))
 
@@ -347,6 +357,12 @@ class Input:
         self.portal = portal
         self.view_only = view_only or not (portal.devices & 3)
         self.buttons = 0
+        self.caps = CapsLock(portal.caps_on, self._tap_caps)
+        self.caps_down = False
+
+    def _tap_caps(self):
+        self.portal.keycode(KEY_CAPS, True)
+        self.portal.keycode(KEY_CAPS, False)
 
     def handle(self, m):
         if self.view_only:
@@ -373,6 +389,16 @@ class Input:
         elif t == "key":
             down = bool(m.get("down"))
             code = EVDEV.get(str(m.get("code", "")))
+            if code == KEY_CAPS:
+                if isinstance(m.get("caps"), bool):
+                    self.caps.set(m["caps"])
+                    return
+                # A release without its press: what a viewer lets go of after it set the state.
+                if not down and not self.caps_down:
+                    return
+                if down and not self.caps_down:
+                    self.caps.toggled()
+                self.caps_down = down
             if code is not None:
                 p.keycode(code, down)
                 return

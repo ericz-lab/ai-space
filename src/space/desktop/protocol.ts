@@ -57,8 +57,11 @@ export type ViewerMessage =
   /**
    * `repeats`: the viewer sends a held key again and again (a browser does), so the host may let go of a key
    * it has not heard of for a moment instead of holding it until a late release (docs/desktop.md#keys-on-a-slow-path).
+   * `caps`: only with CapsLock, whether the viewer's lock is on after this event: the host sets its lock to it.
+   * Without it each press toggles the host's, which is right only where the browser reports every press: on a
+   * Mac it says "down" when the lock goes on and "up" when it goes off.
    */
-  | { type: "key"; code: string; key: string; down: boolean; repeats?: boolean }
+  | { type: "key"; code: string; key: string; down: boolean; repeats?: boolean; caps?: boolean }
   /** Key events that belong together (a key pressed and let go, a combination), applied at once; only to a host whose `ready` says `keys`. */
   | { type: "keys"; keys: KeyStroke[] }
   /** Typed on the host as keystrokes (a paste); at most 2000 characters, control characters other than newline and tab dropped. */

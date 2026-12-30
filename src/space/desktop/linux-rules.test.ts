@@ -47,4 +47,46 @@ out.append([p.wait("b"), p.take("b"), p.wait("b")])
 `);
     expect(got).toEqual([0, [0, true, null], [0, true, null]]);
   });
+
+  test("Caps Lock is set to the viewer's state: tapped only when the machine's differs, read where it can be", () => {
+    const got = py(`
+real = [False]
+taps = []
+def tap():
+    taps.append(1)
+    real[0] = not real[0]
+def run(read, states):
+    taps.clear()
+    c = r.CapsLock(read, tap)
+    for s in states:
+        c.set(s)
+    return [len(taps), real[0]]
+out.append(run(lambda: real[0], [True, True, False]))
+real[0] = True
+out.append(run(lambda: real[0], [True, False]))
+# Nothing says how it stands: followed from off.
+out.append(run(lambda: None, [False, True, False]))
+c = r.CapsLock(lambda: None, tap)
+taps.clear()
+c.toggled()
+c.set(True)
+out.append(len(taps))
+`);
+    expect(got).toEqual([[2, false], [1, false], [2, false], 0]);
+  });
+
+  test("a keyboard's light says whether Caps Lock is on; without one nothing is said", () => {
+    const got = py(`
+import os, tempfile
+d = tempfile.mkdtemp()
+out.append(r.caps_led(d))
+for name, v in (("input3::capslock", "0"), ("input3::numlock", "1")):
+    os.mkdir(os.path.join(d, name))
+    open(os.path.join(d, name, "brightness"), "w").write(v + "\\n")
+out.append(r.caps_led(d))
+open(os.path.join(d, "input3::capslock", "brightness"), "w").write("1\\n")
+out.append(r.caps_led(d))
+`);
+    expect(got).toEqual([null, false, true]);
+  });
 });

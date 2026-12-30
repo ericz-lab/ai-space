@@ -268,7 +268,7 @@ export default function Desktop({ open, onClose }: { open: boolean; onClose: () 
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}/ws?ticket=${encodeURIComponent(j.ticket)}`);
-      player.current = new DesktopPlayer(ws, canvas, onInfoFor(g, v.machine), { viewOnly: prefs.viewOnly, metaAsCtrl: offerMetaFor(name) && prefs.metaAsCtrl, cursorEl: cursorRef.current });
+      player.current = new DesktopPlayer(ws, canvas, onInfoFor(g, v.machine), { viewOnly: prefs.viewOnly, metaAsCtrl: offerMetaFor(name) && prefs.metaAsCtrl, macViewer, cursorEl: cursorRef.current });
       canvas.focus({ preventScroll: true });
     } catch (e) {
       if (g !== gen.current || ctl.signal.aborted) return;

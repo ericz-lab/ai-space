@@ -3,6 +3,8 @@ The Linux helper's decisions that need neither GStreamer nor D-Bus (linux_helper
 tested wherever there is a Python (linux-rules.test.ts).
 """
 
+import glob
+import os
 import time
 
 # A frame that came too soon is sent once the screen has rested this much longer than the gap: while it
@@ -46,3 +48,40 @@ class Pace:
         if newest == self.shown:
             return None
         return max(0.0, self.last + self.gap + min(self.gap / 2, REST_S) - self.now())
+
+
+class CapsLock:
+    """The machine's Caps Lock, whose key only toggles it, set to a state (the viewer's `caps`).
+
+    `read` answers whether it is on, or None when that cannot be told: then it is taken to be as this
+    session left it, off at the start. `tap` presses and releases the key."""
+
+    def __init__(self, read, tap):
+        self.read, self.tap = read, tap
+        self.known = None
+
+    def set(self, on):
+        if on == self.known:
+            return
+        now = self.read()
+        if (self.known or False) != on if now is None else now != on:
+            self.tap()
+        self.known = on
+
+    def toggled(self):
+        """A viewer without `caps` pressed the key: what it is now has to be read again, or followed."""
+        now = self.read()
+        self.known = not (self.known or False) if now is None else None
+
+
+def caps_led(root="/sys/class/leds"):
+    """Whether the Caps Lock light of a keyboard on this machine is on (the compositor keeps it so); None without one."""
+    lights = glob.glob(os.path.join(root, "*::capslock", "brightness"))
+    seen = []
+    for path in lights:
+        try:
+            with open(path) as f:
+                seen.append(int(f.read().strip()) > 0)
+        except (OSError, ValueError):
+            pass
+    return any(seen) if seen else None

@@ -1273,8 +1273,10 @@ final class Input {
       return
     }
     if code == "CapsLock" {
-      if down {
-        capsLock.toggle()
+      // `caps`: the state to set; a viewer that does not send it means each press as a toggle.
+      let on = m["caps"] as? Bool ?? (down ? !capsLock : capsLock)
+      if on != capsLock {
+        capsLock = on
         let e = CGEvent(keyboardEventSource: source, virtualKey: 0x39, keyDown: true)
         e?.type = .flagsChanged
         e?.flags = flags
