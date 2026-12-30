@@ -1,4 +1,4 @@
-import { bearer, markOwner, tokenEquals } from "./caller.ts";
+import { bearer, isOwner, markOwner, tokenEquals } from "./caller.ts";
 import type { AuthService } from "./service.ts";
 
 /**
@@ -87,6 +87,8 @@ function isNavigation(req: Request): boolean {
 /** Undefined when the request may go on; otherwise the refusal. */
 export async function check(req: Request, policy: Policy, opts: GateOptions): Promise<Response | undefined> {
   if (policy === "public" || policy === "self") return undefined;
+  // Let in already, by the remote entry's own check of its paired device (docs/remote.md).
+  if (isOwner(req)) return undefined;
   const presented = bearer(req);
   if (presented) {
     if (tokenEquals(presented, opts.operatorToken)) return undefined;

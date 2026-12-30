@@ -3,6 +3,7 @@ import { type AuthMode, parseAuthMode } from "./auth/gate.ts";
 import { join, resolve } from "node:path";
 import { type S3Config, StorageService, openDatabase, sqliteUrl } from "./storage/index.ts";
 import { BackupStore, type BackupTarget, type TaskDefaults, missingArchiveTools, openBackupTarget } from "./storage/backup/index.ts";
+import { parseRelay, type RelayAddress } from "./remote/protocol.ts";
 import type { Workspace } from "./workspace.ts";
 import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
 import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
@@ -29,6 +30,8 @@ export type Config = {
   dbPath: string;
   /** Who signs browsers in (SPACE_AUTH, docs/auth.md): the access layer in front (`external`, the default) or ai-space itself (`builtin`). */
   auth: AuthMode;
+  /** The relay remote access uses instead of the official one (`SPACE_RELAY`, docs/remote.md). */
+  relay?: RelayAddress;
   /** Extra app directories (comma-separated SPACE_APPS) synced in addition to <workspace>/apps/*. */
   extraAppDirs: string[];
   apiToken: string;
@@ -144,6 +147,8 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   if (port === undefined) throw new Error("SPACE_PORT must be an integer from 0 to 65535");
   const packagePort = env.SPACE_PACKAGE_PORT?.trim() ? Number(env.SPACE_PACKAGE_PORT) : undefined;
   if (packagePort !== undefined && (!Number.isInteger(packagePort) || packagePort < 1 || packagePort > 65535)) throw new Error("SPACE_PACKAGE_PORT must be an integer from 1 to 65535");
+  const relay = env.SPACE_RELAY?.trim() ? parseRelay(env.SPACE_RELAY) : undefined;
+  if (env.SPACE_RELAY?.trim() && !relay) throw new Error("SPACE_RELAY must be a relay's domain, with :port when it is not 443");
   return {
     // One prefix per machine: several spaces sharing a bucket must not mix their `space/` (and same-named apps') snapshots.
     backupUrl: env.SPACE_BACKUP_URL?.trim() || (s3Configured && s3Bucket ? `s3://${s3Bucket}/backups/${name}/` : ""),
@@ -155,6 +160,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     port,
     dbPath: resolve(env.SPACE_DB?.trim() || join(ws.data, "space.db")),
     auth: parseAuthMode(env.SPACE_AUTH),
+    ...(relay ? { relay } : {}),
     extraAppDirs: (env.SPACE_APPS ?? "")
       .split(",")
       .map((s) => s.trim())

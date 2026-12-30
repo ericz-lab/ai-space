@@ -9,6 +9,7 @@ import { FRAME_COOKIE, frameCookie, frameCookies, frameOrigin, framedEndedPage, 
 import { FRAME_PATH } from "./frame-protocol.ts";
 import { isOffline, type PackageLinks } from "./links.ts";
 import { sha256 } from "./pack.ts";
+import { isRemote } from "../remote/through.ts";
 import type { PackageRuntime } from "./runtime.ts";
 import { processSocket, safeCloseCode, socketFrames, socketMessage, socketQueue } from "./socket.ts";
 import { USAGE_PATH, USAGE_SCRIPT } from "../usage/script.ts";
@@ -30,7 +31,7 @@ type Entry = Target & { label: string; origin: string };
  */
 type Session = { entry: Entry; expires: number; path?: string; via?: string; frame?: string };
 /** `frame`: the panel origin that embeds the page (frame.ts `embedderOf`). */
-type OpenOptions = { local?: boolean; atOwner?: boolean; mesh?: boolean; frame?: string };
+type OpenOptions = { local?: boolean; atOwner?: boolean; mesh?: boolean; /** Asked through the remote entry (docs/remote.md): the page opens under that name. */ remote?: boolean; frame?: string };
 /** A spec-1 app's service as a lease that holds nothing. */
 type SourceService = { port: number; release: () => void; reconnects?: undefined };
 /** In-flight work of a `via` session: aborted when its connection or its app grant goes. */
@@ -69,6 +70,8 @@ export class PackageGateway {
    * site is rendered (`setMeshBase`): for a viewer whose browser reaches this machine over the mesh (the panel's `?mesh=1`).
    */
   private meshBase?: URL;
+  /** This Space's own name at the relay (docs/remote.md#app-pages), while the remote entry is open: for a paired device only. */
+  private remoteBase?: URL;
   private readonly unsubscribe: () => void;
   /** Records a local app's usage heartbeat; set once the usage service exists. Unset, the paths are 404. */
   usageBeat?: (app: string, tab: unknown) => void;
@@ -114,6 +117,23 @@ export class PackageGateway {
   /** Follow the router's mesh site: its base while it is rendered, undefined while it is not. */
   setMeshBase(raw: string | undefined): void { this.meshBase = httpsOrigin(raw, "mesh"); }
 
+  /** Follow the remote entry: its origin while it is open. What was opened under another one ends. */
+  setRemoteBase(raw: string | undefined): void {
+    const next = httpsOrigin(raw, "remote");
+    if (next?.origin !== this.remoteBase?.origin) this.endRemote();
+    this.remoteBase = next;
+  }
+
+  /** Ends every ticket and session given out through the remote entry; the devices still paired open their apps again. */
+  endRemote(): void {
+    const base = this.remoteBase;
+    if (!base) return;
+    for (const map of [this.tickets, this.sessions]) for (const [key, s] of map) if (new URL(s.entry.origin).host.endsWith(`.${base.host}`)) map.delete(key);
+  }
+
+  /** Answers a request the remote entry was asked for one of its app origins. */
+  remote(req: Request, server: Server<WsData>): Promise<Response | undefined> { return this.fetch(req, server); }
+
   /** The mesh origin's base while there is one (`https://<domain>:<port>`), as connected Spaces are told in the catalogue. */
   meshOrigin(): string | undefined { return this.meshBase?.origin; }
 
@@ -158,6 +178,7 @@ export class PackageGateway {
     const { frame } = opts;
     if (target.spaceId === this.spaceId) {
       if (target.connectionId || !this.runtime.get(target.app)?.manifest.launch) throw new Error("local application has no page");
+      if (opts.remote && this.remoteBase) return { url: this.ticket(target, path, this.remoteBase, { frame }), spaceId: target.spaceId, app: target.app };
       if (opts.local) return { url: this.ticket(target, path, this.loopback, { frame }), spaceId: target.spaceId, app: target.app };
       if (opts.atOwner && this.directBase) return { url: this.ticket(target, path, this.directBase, { frame }), spaceId: target.spaceId, app: target.app };
       if (opts.mesh && this.meshBase) return { url: this.ticket(target, path, this.meshBase, { frame }), spaceId: target.spaceId, app: target.app };
@@ -175,7 +196,7 @@ export class PackageGateway {
       if (!shared) throw new Error("remote application is not shared");
       if (shared.page === false) throw new Error("remote application has no page");
     }
-    return { url: this.ticket(target, path, this.publicBase ?? this.loopback, { frame }), spaceId: target.spaceId, app: target.app };
+    return { url: this.ticket(target, path, (opts.remote ? this.remoteBase : undefined) ?? this.publicBase ?? this.loopback, { frame }), spaceId: target.spaceId, app: target.app };
   }
 
   /**
@@ -433,12 +454,12 @@ export class PackageGateway {
     } catch { return new Response("Application is unavailable", { status: 502 }); }
   }
 
-  /** Whether `host` is `<origin label>.<base>` for one of this gateway's bases (loopback, public, direct, mesh): the form `ticket` gives. */
+  /** Whether `host` is `<origin label>.<base>` for one of this gateway's bases (loopback, public, direct, mesh, remote): the form `ticket` gives. */
   private originShaped(host: string): boolean {
     const dot = host.indexOf(".");
     if (dot <= 0 || !ORIGIN_LABEL.test(host.slice(0, dot).toLowerCase())) return false;
     const rest = host.slice(dot + 1);
-    return [this.loopback, this.publicBase, this.directBase, this.meshBase].some((base) => {
+    return [this.loopback, this.publicBase, this.directBase, this.meshBase, this.remoteBase].some((base) => {
       if (!base) return false;
       try { return new URL(`${base.protocol}//${rest}`).host === base.host; } catch { return false; }
     });
@@ -626,7 +647,7 @@ export function createPackageOpenRoutes(gateway: PackageGateway, token: string, 
         const target = { app: text(d.app, "app", 64), spaceId: text(d.spaceId, "spaceId", 36), ...(d.connectionId === undefined ? {} : { connectionId: text(d.connectionId, "connectionId", 36) }) };
         // `road: "mesh"`: the viewer's browser reaches the app's Space over the mesh, as the panel routes' `?mesh=1`.
         if (d.road !== undefined && d.road !== "mesh") throw new Error('road must be "mesh"');
-        return Response.json({ ok: true, ...await gateway.open(target, "/", { local: localViewer?.(req, server) === true, mesh: d.road === "mesh" }) });
+        return Response.json({ ok: true, ...await gateway.open(target, "/", { local: localViewer?.(req, server) === true, mesh: d.road === "mesh", remote: isRemote(req) }) });
       } catch (e) { return Response.json({ ok: false, error: (e as Error).message }, { status: 400 }); }
     } },
   };

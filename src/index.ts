@@ -131,6 +131,8 @@ import { run } from "./cli/main.ts";
 import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
+import { createRemoteRoutes } from "./space/remote/api.ts";
+import { RemoteAccess } from "./space/remote/service.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { createLinkOf } from "./space/mesh/link.ts";
@@ -1381,6 +1383,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     console.error(`[web] the page could not be built and packed: ${e instanceof Error ? e.message : String(e)}`);
     return undefined;
   });
+  // Remote access (docs/remote.md): off until the person turns it on. Its entry serves the table below behind a check of its own.
+  const remoteAccess = new RemoteAccess({
+    home: ws.home, auth, websocket: terminalWebSocket, log: (l) => console.log(l),
+    ...(config.relay ? { relay: config.relay } : {}),
+    routes: () => packReads(routes) as Record<string, unknown>,
+    app: (req, server) => packageGateway.remote(req, server),
+    onOrigin: (origin) => packageGateway.setRemoteBase(origin),
+    endApps: () => packageGateway.endRemote(),
+  });
   const { routes, policies } = composeRoutes(
     [
       ["app", createRoutes({
@@ -1607,6 +1618,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createWebRoutes(web)],
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
+      ["owner", createRemoteRoutes({ remote: remoteAccess, manager: spaceManager })],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
       // The panel's entry that opens an app signed in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin).
       ["owner", handoff ? createAssistantOpenRoutes({ mode: handoff, app: (name) => registry.get(name), origins: () => router.directOrigins(), sessions: assistantSessions, panelSession: (req) => auth.verify(cookieValue(req, SESSION_COOKIE))?.id, localViewer: isLocalViewer }) : {}],
@@ -1723,6 +1735,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       void meshListener.start();
     }
   }
+  void remoteAccess.start().catch((e) => console.error(`[remote] ${(e as Error).message}`));
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);
   modelGateway.listen("base" in gatewayAt ? gatewayAt.base : undefined, "reason" in gatewayAt ? gatewayAt.reason : undefined);
   if (modelGateway.enabled && "reason" in gatewayAt) console.error(`[model-gateway] ${gatewayAt.reason}`);
@@ -1766,6 +1779,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     packageLinks.close();
     packageGateway.close();
     meshListener?.stop();
+    void remoteAccess.stop();
     meshRoad?.stop();
     const at = Date.now();
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);

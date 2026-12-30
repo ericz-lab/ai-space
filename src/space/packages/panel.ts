@@ -1,3 +1,4 @@
+import { isRemote } from "../remote/through.ts";
 import { array, decodeValue, fields, object } from "../decode.ts";
 import { createPackageRoutes } from "./api.ts";
 import { embedderOf } from "./frame.ts";
@@ -58,7 +59,7 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
       // `mesh=1`: it found that the browser reaches that Space over the mesh (docs/router.md#the-mesh-origin).
       // `lang` and `accent`: the panel's language and accent, passed on to the page (withPanelHints).
       const query = new URL(req.url).searchParams;
-      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, withPanelHints(query.get("path") ?? "/", query), { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1", ...(frame ? { frame } : {}) });
+      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, withPanelHints(query.get("path") ?? "/", query), { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1", remote: isRemote(req), ...(frame ? { frame } : {}) });
       return new Response(null, { status: 303, headers: { location: result.url, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     } catch (e) { return new Response((e as Error).message, { status: 503 }); }
   };
