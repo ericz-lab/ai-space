@@ -17,7 +17,7 @@ import { TALK_SCRIPT } from "../talks/types.ts";
 import { BAR_PATH } from "../app-bar.ts";
 
 /** Whether a cookie, as either side writes it, is one of the gateway's own. */
-const gatewayCookie = (raw: string) => { const name = raw.split("=", 1)[0]!.trim(); return name === COOKIE || name.startsWith(FRAME_COOKIE); };
+const gatewayCookie = (raw: string) => { const name = raw.split("=", 1)[0]!.trim(); return name === COOKIE || name === HOST_COOKIE || name.startsWith(FRAME_COOKIE); };
 /** What `open` reads of another Space's catalogue: whether the app is shared there, and with a page. Read leniently: an entry of another shape matches nothing. */
 const sharedApps = object({ spaceId: lenient(string), apps: lenient(array(object({ app: lenient(string), page: lenient(boolean) }))) });
 
@@ -37,6 +37,8 @@ type SourceService = { port: number; release: () => void; reconnects?: undefined
 /** In-flight work of a `via` session: aborted when its connection or its app grant goes. */
 type Work = { via: string; app: string; controller: AbortController };
 const COOKIE = "__space_package_session";
+/** Under the remote entry other Spaces are the same site and could set the plain name for all of it; this one only its own host can. */
+const HOST_COOKIE = `__Host-${COOKIE.slice(2)}`;
 const TICKET_PATH = "/_space/package-session";
 const SESSION_MS = 12 * 3600_000;
 const signIn = () => new Response("Open this application from Space", { status: 401 });
@@ -186,7 +188,8 @@ export class PackageGateway {
       const c = target.connectionId ? this.links.connections.get(target.connectionId) : undefined;
       if (!c || c.remoteSpaceId !== target.spaceId) throw new Error("application connection does not match Space identity");
       // First ask the owner for a ticket on its own gateway: one round trip, then the browser talks to it directly.
-      const direct = (opts.atOwner ? await this.direct(c.id, target, path, frame, "local") : undefined)
+      // Not for a device of the remote entry: a session at the owner would outlive its removal (docs/remote.md#pairing).
+      const direct = opts.remote ? undefined : (opts.atOwner ? await this.direct(c.id, target, path, frame, "local") : undefined)
         ?? (opts.mesh ? await this.direct(c.id, target, path, frame, "mesh") : undefined)
         ?? await this.direct(c.id, target, path, frame);
       if (direct) return { url: direct, spaceId: target.spaceId, app: target.app, direct: true };
@@ -355,9 +358,10 @@ export class PackageGateway {
       // Commit a document on the app origin before navigating: Strict cookies are omitted in
       // a cross-site HTTP redirect chain, including a freshly issued cookie on its final hop.
       const path = (ticket.path ?? "/").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-      return new Response(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${path}"><title>Opening application</title><a href="${path}">Open application</a>`, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'", "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": `${COOKIE}=${session}; HttpOnly; SameSite=Strict; Path=/${entry.origin.startsWith("https:") ? "; Secure" : ""}` } });
+      return new Response(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${path}"><title>Opening application</title><a href="${path}">Open application</a>`, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'", "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": `${this.cookieOf(entry)}=${session}; HttpOnly; SameSite=Strict; Path=/${entry.origin.startsWith("https:") ? "; Secure" : ""}` } });
     }
-    const values = (req.headers.get("cookie") ?? "").split(";").map((p) => p.trim()).filter((p) => p.startsWith(`${COOKIE}=`)).map((p) => p.slice(COOKIE.length + 1));
+    const cookie = this.cookieOf(entry);
+    const values = (req.headers.get("cookie") ?? "").split(";").map((p) => p.trim()).filter((p) => p.startsWith(`${cookie}=`)).map((p) => p.slice(cookie.length + 1));
     const ordinary = values.length === 1 ? this.live(values[0]!, entry) : undefined;
     // A page in a frame opens with the frame's session, so that it carries the frame's policy; elsewhere an ordinary one comes first.
     const framed = fromOwnPage(req, entry.origin) ? frameCookies(req).flatMap(({ token, embedder }) => this.live(token, entry, embedder) ?? []) : [];
@@ -370,6 +374,8 @@ export class PackageGateway {
     framedHeaders(headers, [...new Set(framed.map((s) => s.frame!))]);
     return new Response(response.body, { status: response.status, headers });
   }
+
+  private cookieOf(entry: Entry): string { return this.remoteBase && new URL(entry.origin).hostname.endsWith(`.${this.remoteBase.hostname}`) ? HOST_COOKIE : COOKIE; }
 
   /** The session a cookie names, when it is live, on this origin and of this kind: `frame`'s embedder, or none for an ordinary one. */
   private live(token: string, entry: Entry, frame?: string): Session | undefined {
