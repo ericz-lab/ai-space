@@ -2,6 +2,7 @@
  * Where the shell is (docs/unified-shell.md#the-shell), kept in the address's fragment (`#/…`), so back,
  * forward, a reload and a link work. Pure functions; Shell.tsx keeps the state.
  */
+import { sectionNow } from "../settings-host.ts";
 
 /** The built-in pages that open as they are, inside the shell. */
 export const TOOLS = ["store", "orders", "develop", "pages", "shortcuts", "terminal", "desktop", "tasks"] as const;
@@ -74,7 +75,7 @@ export function parseRoute(hash: string): Route | null {
   }
   if ((head === "talk" || head === "app" || head === "dashboard") && id) return { at: head, id };
   if (head === "all" || head === "inbox") return { at: head };
-  if (head === "settings") return { at: "settings", ...(id ? { section: id } : {}) };
+  if (head === "settings") return { at: "settings", ...(id ? { section: sectionNow(id) } : {}) };
   const tool = TOOLS.find((x) => x === id);
   if (head === "tool" && tool) return { at: "tool", name: tool, ...(b ? { ref: dec(b) } : {}) };
   return { at: "start" };
