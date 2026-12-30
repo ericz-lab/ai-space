@@ -290,3 +290,31 @@ test("after a restart it keeps its name and certificate and the paired devices",
   s.remote.view = () => again.view();
   expect((await s.call("/api/space", { headers: { cookie } })).status).toBe(200);
 });
+
+test("a relay that does not answer for a while is told with its reason, and forgotten once it answers", async () => {
+  const apart = { afterMs: 30, why: async () => "blocked" as const };
+  // One that closes the connection, and one that takes it and says nothing, as a network that drops what passes does.
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  ends.push(() => silent.stop(true));
+  for (const port of [1, silent.port]) {
+    const gone = await setup({ dial: { host: "127.0.0.1", port }, apart });
+    await gone.remote.set({ enabled: true });
+    expect(gone.remote.view()).not.toHaveProperty("apart");
+    await until(() => gone.remote.view().apart === "blocked");
+  }
+  const s = await setup({ apart });
+  await on(s);
+  s.relay.close();
+  await until(() => s.remote.view().apart === "blocked");
+  await s.remote.set({ enabled: false });
+  expect(s.remote.view()).not.toHaveProperty("apart");
+});
+
+test("a certificate that was refused is told with the authority's words and the next try", async () => {
+  const s = await setup({ acme: { directory: "https://ca.test/directory", fetch: async () => new Response('{"detail":"too many"}', { status: 429 }) } });
+  await s.remote.set({ enabled: true });
+  await until(() => s.remote.view().problem !== undefined);
+  const { state, problem, retryAt } = s.remote.view();
+  expect([state, problem]).toEqual(["certificate", "the certificate authority answered 429"]);
+  expect(Date.parse(retryAt!)).toBeGreaterThan(Date.now() + 60_000);
+});
