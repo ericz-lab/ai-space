@@ -1,4 +1,5 @@
 import { isFields } from "../decode.ts";
+import { bypassLoopback } from "../proxy-env.ts";
 import { MODEL_TIERS, type ModelTier, type TierModels } from "./types.ts";
 
 /**
@@ -60,7 +61,8 @@ export function gatewayClaudeEnv(url: string, token: string, models: TierModels 
   }
   if (pins?.basic) env.ANTHROPIC_SMALL_FAST_MODEL = pins.basic;
   Object.assign(env, opts.extra);
-  return env;
+  // An app's own `.env` may name a proxy that the Space's environment does not.
+  return bypassLoopback(env);
 }
 
 /**

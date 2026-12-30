@@ -1,4 +1,5 @@
 import type { Manifest } from "../manifest/manifest.ts";
+import { bypassLoopback } from "../proxy-env.ts";
 
 /**
  * What a supervised app looks like to systemd: one user unit and one
@@ -83,7 +84,7 @@ export type EnvInput = {
  * `PATH` comes first of all, so an app's `.env` may still extend it.
  */
 export function serviceEnv(e: EnvInput): Record<string, string> {
-  return {
+  return bypassLoopback({
     ...(e.path ? { PATH: e.path } : {}),
     ...e.appEnv,
     ...e.spaceEnv,
@@ -92,7 +93,7 @@ export function serviceEnv(e: EnvInput): Record<string, string> {
     SPACE_APP: e.app,
     SPACE_APP_DIR: e.dir,
     ...pick(e.spaceEnv, ["SPACE_APP_DATA_DIR", "SPACE_API_URL", "SPACE_NAME"]),
-  };
+  });
 }
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { GATEWAY_CALLER_KEY } from "./gateway-env.ts";
 
 /**
@@ -62,7 +63,9 @@ if (import.meta.main) {
     }
     gateway = ` [space-gateway: model=${model} betas=${e.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS ?? ""} apikey=${e.ANTHROPIC_API_KEY ? "set" : "unset"} said=${said}]`;
   }
-  const result = `answer to: ${prompt} [args: ${args.join(" ")}]${process.env.MAX_THINKING_TOKENS !== undefined ? ` [thinking: ${process.env.MAX_THINKING_TOKENS}]` : ""}${files.length ? ` [files: ${files.join(" ")}]` : ""}${gateway}`;
+  // A settings file is told by what it says: it is gone when the test reads the answer.
+  const shown = args.map((a, i) => (args[i - 1] === "--settings" && !a.startsWith("{") ? readFileSync(a, "utf8") : a));
+  const result = `answer to: ${prompt} [args: ${shown.join(" ")}]${process.env.MAX_THINKING_TOKENS !== undefined ? ` [thinking: ${process.env.MAX_THINKING_TOKENS}]` : ""}${files.length ? ` [files: ${files.join(" ")}]` : ""}${gateway}`;
   if (args.includes("stream-json")) {
     const delta = (text: string) => JSON.stringify({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
     console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "fake" }));

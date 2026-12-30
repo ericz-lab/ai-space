@@ -200,6 +200,7 @@ export class DevelopCli {
     if ("error" in t) return no(501, t.error);
     if (!t.runtime.interactiveCli) return no(501, `runtime ${t.runtime.name} has no interactive CLI that resumes a conversation`);
     this.preparing.add(s.id);
+    let prepared: CliLaunch | undefined;
     try {
       // One writer at a time: the chat's live process for the conversation ends before the CLI starts.
       if (s.sid && t.runtime.closeLiveSession) {
@@ -216,6 +217,7 @@ export class DevelopCli {
         env: { ...this.opts.chatEnv(), SPACE_AGENT_ID: DEVELOPER_AGENT },
       });
       if ("error" in launch) return no(503, launch.error);
+      prepared = launch;
       const startedAt = this.now();
       // A point before the CLI to review and rewind to: the panels' snapshot, kept as the next turn's.
       if (this.opts.snapshot) {
@@ -238,6 +240,7 @@ export class DevelopCli {
         cancel: () => void this.ended(o, "cancelled", null),
       };
     } finally {
+      if (!this.open.has(s.id)) prepared?.done?.();
       this.preparing.delete(s.id);
     }
   }
@@ -297,6 +300,7 @@ export class DevelopCli {
   }
 
   private async catchUp(o: Open, how: string, code: number | null): Promise<void> {
+    o.launch.done?.();
     await o.launcher.remove();
     const endedAt = this.now();
     const s = this.opts.store.session(o.session);

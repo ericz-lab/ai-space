@@ -40,7 +40,7 @@ const CLI = `
 const args = process.argv.slice(2);
 const after = (f) => args[args.indexOf(f) + 1];
 await Bun.stdin.text();
-const env = JSON.parse(after("--settings")).env;
+const env = (await Bun.file(after("--settings")).json()).env;
 const ask = async (model) => {
   const r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/messages", { method: "POST", headers: { authorization: "Bearer " + env.ANTHROPIC_AUTH_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ model, max_tokens: 9, messages: [{ role: "user", content: "hi" }] }) });
   return (await r.json()).content[0].text;

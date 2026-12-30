@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { apiCost } from "./anthropic-api.ts";
+import { ClaudeSettingsFiles } from "./claude-settings.ts";
 import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
@@ -56,7 +57,7 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
 export { PERMISSION_MODES };
 
 /** `own`: the runtime of the gateway's own models (gateway-models.ts), whose every call goes to the one model the turn names. */
-export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels }, deps: { gateway?: GatewayLink; own?: boolean } = {}): RuntimeAdapter {
+export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels }, deps: { gateway?: GatewayLink; own?: boolean; settings?: ClaudeSettingsFiles } = {}): RuntimeAdapter {
   const sshHost = spec.sshHost?.trim() ?? "";
   if (sshHost && !SSH_HOST_PATTERN.test(sshHost)) throw new Error(`runtime ${spec.name}: ssh host is not a host name: ${sshHost}`);
   if (sshHost && (spec.gatewayUrl || spec.gateway)) throw new Error(`runtime ${spec.name}: a runtime that answers through a model gateway runs on this machine, not over ssh`);
@@ -68,19 +69,23 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
   // The pool and the process must name a conversation the same way, or no turn ever finds its process.
   const fingerprint = space ? (t: ChatTurn) => claudeLiveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : claudeLiveFingerprint;
   const live = new LivePool({ fingerprint });
+  const settingsFiles = deps.settings ?? new ClaudeSettingsFiles();
 
   /**
    * How one process reaches its model gateway (docs/model-gateway.md): the address
    * runtimes.yaml names and the caller key, or the built-in gateway's loopback address and a token issued for this process alone.
    * The same variables go in its environment and, read per call so a pin saved in Settings
    * applies, as `--settings`, which outranks the user's ~/.claude/settings.json. Nothing else.
+   * `open` is called for a process that does start; `done` when it ended, for the settings file that holds its token.
    */
-  type Route = { env: (base: Record<string, string | undefined> | undefined) => Record<string, string | undefined> | undefined; bin: string[]; run?: string } | { error: string };
-  const route = (model?: string): Route => {
+  type Command = { bin: string[]; done: () => void };
+  type Route = { env: (base: Record<string, string | undefined> | undefined) => Record<string, string | undefined> | undefined; open: () => Command; run?: string };
+  const plain = (bin: string[]) => () => ({ bin, done: () => {} });
+  const route = (model?: string): Route | { error: string } => {
     if (spec.gatewayProblem) return { error: `runtime ${spec.name}: ${spec.gatewayProblem}` };
     const other = spec.gatewayUrl;
-    if (other) return { env: (b) => gatewayClaudeEnv(other, GATEWAY_CALLER_KEY, spec.models, b ?? process.env), bin: [...cli, "--settings", gatewayClaudeSettings(other, GATEWAY_CALLER_KEY, spec.models)] };
-    if (!space) return { env: (b) => b, bin: cli };
+    if (other) return { env: (b) => gatewayClaudeEnv(other, GATEWAY_CALLER_KEY, spec.models, b ?? process.env), open: plain([...cli, "--settings", gatewayClaudeSettings(other, GATEWAY_CALLER_KEY, spec.models)]) };
+    if (!space) return { env: (b) => b, open: plain(cli) };
     const link = deps.gateway;
     const url = link?.base();
     if (!link || !url) return { error: `runtime ${spec.name} answers through the built-in model gateway, which is off: ${link?.problem() ?? "this space has none"}` };
@@ -90,7 +95,22 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     // Its own pin, else the gateway's tier, else (fill) the nearest of those: read per process, so a tier saved in Settings applies.
     // A model the person picked by name stands behind every alias too: the CLI's background calls go to it, never to another provider or a dearer model.
     const tiers = deps.own ? { basic: model } : overGatewayTiers(spec.models, link.tiers());
-    return { env: (b) => gatewayClaudeEnv(url, grant.token, tiers, b ?? process.env, opts), bin: [...cli, "--settings", gatewayClaudeSettings(url, grant.token, tiers, opts)], run: grant.run };
+    const open = () => {
+      const file = settingsFiles.write(gatewayClaudeSettings(url, grant.token, tiers, opts));
+      return { bin: [...cli, "--settings", file.path], done: file.remove };
+    };
+    return { env: (b) => gatewayClaudeEnv(url, grant.token, tiers, b ?? process.env, opts), open, run: grant.run };
+  };
+  const openLive = (r: Route, turn: ChatTurn, priced?: (line: string) => string) => {
+    const cmd = r.open();
+    try {
+      const proc = new ClaudeLive(cmd.bin, turn, chatExtraArgs(spec), undefined, fingerprint, priced);
+      void proc.whenExited.finally(cmd.done);
+      return proc;
+    } catch (e) {
+      cmd.done();
+      throw e;
+    }
   };
 
   return {
@@ -118,7 +138,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       }
       const r = route(input.model);
       if ("error" in r) return { ok: false, error: r.error, backend };
-      const outcome = await runCompletion(cliArgs(r.bin, input, stream), input, input.prompt + filesNote(input.files ?? [], (f) => f.path), "local", signal, onDelta, r.env(process.env));
+      const cmd = r.open();
+      const outcome = await runCompletion(cliArgs(cmd.bin, input, stream), input, input.prompt + filesNote(input.files ?? [], (f) => f.path), "local", signal, onDelta, r.env(process.env)).finally(cmd.done);
       if (r.run) return servedFromTrace(outcome, deps.gateway!, r.run);
       return spec.gatewayUrl ? { ...outcome, costUsd: namedModelCost(input.model, outcome.usage) } : outcome;
     },
@@ -126,8 +147,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     async runAgent(run) {
       const r = route(run.model);
       if ("error" in r) return { ok: false, error: r.error, output: "", timedOut: false, backend: "local" };
-      const cmd = [...r.bin, ...agentArgs(run)];
-      const res = await spawnCollect(cmd, { cwd: run.cwd, env: r.env(run.env), stdin: run.prompt, signal: run.signal });
+      const cmd = r.open();
+      const res = await spawnCollect([...cmd.bin, ...agentArgs(run)], { cwd: run.cwd, env: r.env(run.env), stdin: run.prompt, signal: run.signal }).finally(cmd.done);
       const output = joinOutput(res.stdout, res.stderr);
       if (res.timedOut || res.aborted) return { ok: false, error: "timed out", output, timedOut: true, backend: "local" };
       if (res.code !== 0) return { ok: false, error: reportedError(res.stdout.trim()) ?? `exit code ${res.code}`, output, timedOut: false, backend: "local" };
@@ -153,15 +174,20 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const talks = routed.interactive && !routed.aside;
       const turn = talks ? withStepList(routed) : routed;
       const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
-      if (talks) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, priced));
-      return chatStream([...r.bin, ...chatArgs(turn, chatExtraArgs(spec))], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
+      if (talks) return live.run(turn, cb, () => openLive(r, turn, priced));
+      const cmd = r.open();
+      const onFinish: ChatCallbacks["onFinish"] = (error) => {
+        cmd.done();
+        cb.onFinish(error);
+      };
+      return chatStream([...cmd.bin, ...chatArgs(turn, chatExtraArgs(spec))], turn, { ...cb, onFinish, ...(priced ? { onEvent: (line: string) => cb.onEvent(priced(line)) } : {}) });
     },
 
     warm(original) {
       const r = route(original.model);
       if ("error" in r) return;
       const turn = withStepList(spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original);
-      live.warm(turn, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, r.run ? turnCosts(deps.gateway!, r.run) : undefined));
+      live.warm(turn, () => openLive(r, turn, r.run ? turnCosts(deps.gateway!, r.run) : undefined));
     },
 
     closeLive: () => live.closeAll(),
@@ -175,8 +201,10 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const r = route(s.model);
       if ("error" in r) return { error: r.error };
       const sid = s.sessionId ?? s.newSessionId;
+      const cmd = r.open();
       return {
-        argv: [...r.bin, ...claudeCliArgs(s)],
+        argv: [...cmd.bin, ...claudeCliArgs(s)],
+        done: cmd.done,
         env: (spec.gatewayUrl || space ? r.env(s.env) : s.env) ?? s.env,
         conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
       };

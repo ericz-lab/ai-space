@@ -150,6 +150,10 @@ A workspace whose `.env` already exists is never rewritten: it keeps what it had
 
 Every workspace, new or old, also opens W-Pages' pages listener on `127.0.0.1`, `SPACE_PORT` + 3 (8703) by default ([pages.md](pages.md#serving-and-trust)). When that port is taken it takes any free port and pages' addresses change with it: set `SPACE_PAGES_PORT` to keep them stable, or `off` for no listener.
 
+### Behind a proxy
+
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (either spelling) in the service's environment or the workspace's `.env` apply to the Server and to what it starts. When one of them names a proxy, ai-space adds `127.0.0.1,localhost,::1` to `NO_PROXY` and `no_proxy` in its own processes, the `space` command and its children, and keeps your entries: requests to this machine (the model gateway, the Space API, an app's health check) never go to the proxy.
+
 ### Default apps
 
 With `SPACE_DEFAULT_APPS` unset (a workspace made before the defaults above), `init` clones the built-in default apps (`src/space/defaults.ts`) into `apps/<name>` when that directory is absent, and once ai-space answers, `install.sh` runs `bun src/index.ts install-defaults`, which runs each default app's own `deploy/install.sh` (a user unit, started) now that the app's `space.env` exists. Today the list is `ai-usage`, the usage dashboard; `SPACE_DEFAULT_APPS=none` in `.env` (or the environment of the `init` run) skips it, a comma-separated list of clone URLs replaces it. The default app binds loopback and its manifest names `http://127.0.0.1:<port>`; on a server with a hostname, set `SPACE_APP_URL_AI_USAGE=https://usage.<domain>` in `.env` (it keeps the manifest's `?lang={lang}&accent={accent}`) and add the hostname to the tunnel (step 5) like any other app. Its dashboard merges the peers of step 9 that run it too.
