@@ -6,7 +6,8 @@
 <title>ai-space</title>
 <link rel="icon" type="image/svg+xml" href="./public/favicon.svg">
 <!-- PWA shell: "add to home screen" runs the panel standalone; the square icon is rounded by the OS. -->
-<link rel="manifest" href="./public/manifest.webmanifest">
+<!-- A browser asks for a manifest without cookies unless told otherwise, and a door in front of the panel refuses that. -->
+<link rel="manifest" crossorigin="use-credentials" href="./public/manifest.webmanifest">
 <link rel="apple-touch-icon" href="./public/apple-touch-icon.png">
 <meta name="theme-color" content="#f7f7f7">
 <meta name="mobile-web-app-capable" content="yes">

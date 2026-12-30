@@ -1,0 +1,26 @@
+# The relay phones reach Spaces by (docs/remote.md#running-a-relay). A system unit: UDP and TCP 53 need the one capability below.
+# Set the domain, the address and the name server, put the Spaces that may connect into /var/lib/ai-space-relay/spaces.txt.
+[Unit]
+Description=ai-space relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ai-space-relay relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --listen 0.0.0.0:8443 --dns 0.0.0.0:53 --dir /var/lib/ai-space-relay --allow /var/lib/ai-space-relay/spaces.txt
+DynamicUser=yes
+StateDirectory=ai-space-relay
+WorkingDirectory=/var/lib/ai-space-relay
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+MemoryMax=400M
+LimitNOFILE=16384
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -816,3 +816,22 @@ test("a framed app over a connection opens at its owner for the asking panel, en
   // Asked once: the key it does not know is remembered.
   expect(l2.sent).toHaveLength(1);
 });
+
+test("a device of the remote entry gets its page here, never at another Space's origin, and a cookie no neighbour can set", async () => {
+  const owner = await machine("owner", { publicBase: "https://apps.test" }), opener = await machine("opener");
+  const l = await link(owner, opener);
+  opener.gateway.setRemoteBase("https://me.relay.test:8443");
+  owner.opens.splice(0);
+  const opened = await opener.gateway.open(l.target, "/", { remote: true });
+  expect([opened.direct, new URL(opened.url).host]).toEqual([undefined, `${originLabel(owner.connections.spaceId, "notes")}.me.relay.test:8443`]);
+  expect(owner.opens).toEqual([]);
+  const { host, pathname, search } = new URL(opened.url);
+  const cookie = (await fetch(`http://127.0.0.1:${opener.port}${pathname}${search}`, { headers: { host } })).headers.get("set-cookie")!;
+  expect(cookie).toMatch(/^__Host-space_package_session=[\w-]+; HttpOnly; SameSite=Strict; Path=\/; Secure$/);
+  const status = async (c: string) => (await fetch(`http://127.0.0.1:${opener.port}/api/echo`, { headers: { host, cookie: c } })).status;
+  const mine = cookie.split(";")[0]!;
+  expect(await status(`${mine}; __space_package_session=planted`)).toBe(200);
+  expect(await status(mine.replace("__Host-", "__"))).toBe(401);
+  opener.gateway.endRemote();
+  expect(await status(mine)).toBe(401);
+});

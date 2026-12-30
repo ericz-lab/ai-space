@@ -1,12 +1,12 @@
 # AGENTS.md - AI Agent Coding Guide
 
-Read this before changing code in the ai-space repository. People do too. The detail lives in `docs/`.
+Read this before changing code in the ai-space repository. The detail lives in `docs/`.
 
 ## Project Snapshot
 
 ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun.
 
-On a machine without ai-space, or asked to install it on another one, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is the reference it points into.
+On a machine without ai-space, or asked to install it on another one, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is its reference.
 
 ## Language
 
@@ -86,6 +86,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/peers/` - several machines; docs/peers.md
 - `src/space/permissions/` - agents' permissions; docs/permissions.md
 - `src/space/prices/` - every price ai-space uses; docs/prices.md
+- `src/space/remote/` - remote access; docs/remote.md
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - agent CLIs; docs/runtimes.md
 - `src/space/scheduler/` - scheduled and event tasks; docs/scheduler.md
@@ -126,7 +127,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 
 Types: `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only), `chore` (build, release, dependency bumps, tooling config, housekeeping), `refactor` (neither fixes a bug nor adds a feature), `perf`, `test`, `style` (formatting only), `ci` (CI configuration and scripts), `build` (build system or external dependencies), `hardening` (security hardening, permission tightening, path isolation), `revert`.
 
-Examples: `feat(zai): add GLM-5.3 support (#2185)`, `docs: add security policy`.
+Examples: `feat(zai): add GLM-5.3 support (#2185)`.
 
 ## Validation
 

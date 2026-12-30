@@ -24,6 +24,7 @@ import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
 import MemorySettings from "./MemorySettings.tsx";
 import NotifySettings from "./NotifySettings.tsx";
+import PhoneSettings from "./PhoneSettings.tsx";
 import Permissions from "./shell/Permissions.tsx";
 import { previewAppearance } from "./theme.ts";
 import { hostDirect, saveDirectOpen, saveMeshOpen } from "./direct.ts";
@@ -84,7 +85,7 @@ export function useSettings(open: boolean, client?: HostGroup) {
   useEffect(() => {
     if (open) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [open]);
-  const sections: SettingsSection[] = ["general", "appearance", "permissions", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
+  const sections: SettingsSection[] = ["general", "appearance", "permissions", "phone", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hosts, setHostSets] = useState(hostGroups);
   const hostSets = client ? [...hosts, client] : hosts;
@@ -283,6 +284,7 @@ export default function Settings(props: {
             </>
           )}
           {section === "permissions" && <Permissions />}
+          {section === "phone" && <PhoneSettings />}
           {section === "models" && (
             <>
               <div className="setcard">
