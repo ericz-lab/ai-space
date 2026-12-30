@@ -183,6 +183,8 @@ export class OrdersService {
   private readonly locks = new Map<number, Promise<void>>();
   /** Runs whose events are followed, by run id: the topic and the approvals it waits on. */
   private readonly followed = new Map<string, Followed>();
+  /** Topics whose turn is being started here, with their orders: that run is no turn of the person's in the chat. */
+  private readonly starting = new Set<number>();
   private unwatch: (() => void) | null = null;
   private readonly offs: (() => void)[] = [];
   /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
@@ -265,6 +267,7 @@ export class OrdersService {
       if (!topic || this.lead(topic).agent !== news.run.agent) return;
       this.store.patchTopic(topic.id, { runId: news.run.id });
       this.store.touch(topic.id);
+      if (!this.starting.has(topic.id)) this.personTurn(topic.id, news.run);
       this.follow(news.run.id, topic.id);
       this.refresh(topic.id);
     });
@@ -303,6 +306,12 @@ export class OrdersService {
     for (const timer of this.reminders.values()) clearTimeout(timer);
     this.reminders.clear();
     this.scheduled.stop();
+  }
+
+  /** A turn on a topic's session that this service did not start: the person's own takes the topic's goal up as an order of theirs does. */
+  private personTurn(topicId: number, run: RunInfo): void {
+    if (run.trigger !== "user" || this.runs.unattended(run.id)) return;
+    this.goals.personOrder(topicId);
   }
 
   // ---------------------------------------------------------------- the lead
@@ -876,9 +885,14 @@ export class OrdersService {
         ...(effort ? { effort } : {}),
         interactive: true,
       };
-      const turn = await startTurn(this.opts.chat, lead.agent, body);
+      this.starting.add(topicId);
+      const turn = await startTurn(this.opts.chat, lead.agent, body).finally(() => this.starting.delete(topicId));
       // Another turn on the session is running (one the person started in the chat): add to it next round.
-      if (!turn.started && turn.busy) continue;
+      if (!turn.started && turn.busy) {
+        const other = this.running(topic);
+        if (other) this.personTurn(topicId, other);
+        continue;
+      }
       if (!turn.started) {
         const reason = clip(turn.reason || `HTTP ${turn.status}`, MAX_SUMMARY);
         const who = lead.director ? "The Director" : this.leadView(topic).title;

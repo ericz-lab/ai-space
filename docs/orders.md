@@ -766,7 +766,7 @@ A topic can carry a goal: one sentence and a "done when". When the lead's turn e
 
 - **No goal on groups** (400). A group has several speakers and no single turn that ends `done`; checking "the reply" there would need a rule for whose reply, which did not fall out cleanly.
 - **The check counts in the Space's budget and is refused by it**, unlike the Space's other calls ([model.md](model.md#budgets)): it runs because a loop did, not because the person acted, so a budget is a fair stop. A refusal is an `error` check and `needs-you`, never a round.
-- **Met is final** for that goal; the person sets a new one to go again. A stalled, paused or unchecked goal is active again with the person's next order, which also restarts the rounds.
+- **Met is final** for that goal; the person sets a new one to go again. A stalled, paused or unchecked goal is active again with the person's next order, or the next message they write in the topic's conversation, which also restarts the rounds. A turn that an agent, a delegation's result or the goal itself starts does neither.
 - **Not supported:** a goal on a scheduled order or on a captured (voice, screenshot, share) order; set it on the topic afterwards.
 - **Clearing during a round** leaves the round's turn running (Stop stops it); no check follows it.
 

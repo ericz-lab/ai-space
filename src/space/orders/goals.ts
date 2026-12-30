@@ -15,8 +15,8 @@ import { type GoalInput, type Order, OrdersError, type Topic, type TopicState } 
  * person, then the topic waits for them. A check that cannot run (an error, a timeout, an answer that
  * is not the JSON asked for, a budget's refusal) never starts a round: the topic waits for the person.
  *
- * The person always wins: an order from them resets the rounds and goes first (a round still
- * waiting is dropped), and stopping a turn pauses the goal until their next order.
+ * The person always wins: an order from them, or a message they write in the topic's conversation, resets
+ * the rounds and goes first (a round still waiting is dropped), and stopping a turn pauses the goal until then.
  */
 
 /** What a goal is doing now. */
@@ -363,7 +363,7 @@ export class GoalLoop {
   }
 
   /**
-   * An order of the person's reached the topic: the rounds count from 0 again, and a goal that stopped
+   * An order of the person's reached the topic, or a turn they started in its conversation: the rounds count from 0 again, and a goal that stopped
    * (paused, stalled, unchecked) or was being checked is active again. A met goal stays met.
    */
   personOrder(topicId: number): void {
