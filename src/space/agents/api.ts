@@ -106,6 +106,8 @@ const ASIDE_NOTE = "[A side question, asked while the conversation goes on witho
 
 export type AgentsApiOptions = {
   ws: Workspace;
+  /** The Space's database, never handed out as a file of a reply. */
+  dbPath?: string;
   shortcuts?: ShortcutStore;
   actionCatalogue?: () => Action[];
   /**
@@ -1197,7 +1199,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const path = new URL(req.url).searchParams.get("path") ?? "";
         if (!plainPath(path)) return error(400, "path must be the absolute path of a file");
         if (!(await sessionLinks(agent, sid, path))) return error(404, "no reply in this conversation links to that file");
-        return replyFile(req, path, opts.ws.home, [agent.cwd, sessions.cwdOf(agent.id, sid)].filter((d): d is string => !!d));
+        return replyFile(req, path, { home: opts.ws.home, bases: [agent.cwd, sessions.cwdOf(agent.id, sid)].filter((d): d is string => !!d), ...(opts.dbPath ? { db: opts.dbPath } : {}) });
       }),
     },
   };

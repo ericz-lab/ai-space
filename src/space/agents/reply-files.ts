@@ -64,28 +64,34 @@ export function replyTexts(lines: Iterable<string>): string[] {
   return steps.steps.flatMap((s) => (s.kind === "text" ? [s.text] : []));
 }
 
-/** Of the Space's own directory: keys, the router's and the packages' working files, backups, and what lies in `data/` itself (`space.db`). */
-const SPACE_STATE = /^(?:(?:run|remote|backups)(?:\/|$)|data\/[^/]+$)/i;
+/** Of the Space's own directory: keys, the router's and the packages' working files, backups, what lies in `data/` itself (`space.db`), and a database beside it. */
+const SPACE_STATE = /^(?:(?:run|remote|backups)(?:\/|$)|data\/[^/]+$|[^/]+\.db(?:-wal|-shm|-journal)?$)/i;
+
+/** What a conversation's files are judged by. `home`: the Space's directory; `bases`: where the conversation works; `db`: the Space's database, which may lie elsewhere (SPACE_DB). */
+export type FilePlaces = { home: string; bases: string[]; db?: string };
 
 /**
  * Whether the file at `path` is one that is never sent. A hidden folder an agent works in (`~/.ai-space`,
  * `.claude/worktrees/x`) hides nothing below it: `bases` are the directories this conversation works in and
  * the Space's home, and only what is hidden inside them counts.
  */
-export function heldBack(path: string, home: string, bases: string[]): boolean {
+export function heldBack(path: string, { home, bases, db }: FilePlaces): boolean {
   const below = (base: string) => slashed(relative(base, path));
   if (within(home, path) && SPACE_STATE.test(below(home))) return true;
+  if (db && ["", "-wal", "-shm", "-journal"].some((end) => path === db + end)) return true;
   const readings = [slashed(path), ...[home, ...bases].filter((b) => within(b, path)).map(below)];
   return readings.every((p) => leftOutPath(p) !== null);
 }
 
-/** The file at `path` to save, or why not. `home`: the Space's directory; `bases`: where the conversation works. */
-export async function replyFile(req: Request, path: string, home: string, bases: string[]): Promise<Response> {
+/** The file at `path` to save, or why not. */
+export async function replyFile(req: Request, path: string, places: FilePlaces): Promise<Response> {
   const real = await realpath(path).catch(() => null);
   if (!real) return refuse(404, "gone", "the file is no longer there");
-  const roots = await Promise.all([home, ...bases].map((b) => realpath(b).catch(() => b)));
+  const realOf = (p: string) => realpath(p).catch(() => p);
+  const db = places.db && await realOf(places.db);
+  const realPlaces: FilePlaces = { home: await realOf(places.home), bases: await Promise.all(places.bases.map(realOf)), ...(db ? { db } : {}) };
   // By its name and by where it leads: a link of a harmless name may point to a key.
-  const held = heldBack(path, home, bases) || heldBack(real, roots[0]!, roots.slice(1));
+  const held = heldBack(path, places) || heldBack(real, realPlaces);
   if (held || (maybeKey(real) && holdsPrivateKey(new Uint8Array(await Bun.file(real).slice(0, 65_536).arrayBuffer().catch(() => new ArrayBuffer(0)))))) {
     return refuse(403, "refused", "hidden files and secrets are not sent");
   }
