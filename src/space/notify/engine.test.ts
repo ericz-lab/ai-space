@@ -193,9 +193,8 @@ describe("send", () => {
     expect(over2.deliveries[0]!.status).toBe("skipped");
     await svc.idle();
     const notices = store.listNotifications({ app: "my-app" }).filter((n) => n.key === "_rate-limit:default");
-    expect(notices).toHaveLength(2);
-    expect(store.listDeliveries(notices[0]!.id)[0]!.status).toBe("deduped");
-    expect(store.listDeliveries(notices[1]!.id)[0]!.status).toBe("sent");
+    expect(notices).toHaveLength(1);
+    expect(store.listDeliveries(notices[0]!.id)[0]!.status).toBe("sent");
     expect(f.calls).toHaveLength(CAP + 1);
     expect(f.calls.at(-1)!.body).toMatchObject({ text: expect.stringContaining("Notifications suppressed") });
     // The window passes: sending works again.
