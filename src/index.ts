@@ -1140,7 +1140,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Commit, push and create a pull request, each on the person's own request (docs/develop.md#hand-in-commit-push-pull-request).
   const developHandIn = new HandInService({
     target: (id) => developPanels.target(id),
-    pr: { known: (id) => developPanels.lastPr(id), refresh: (id) => developPanels.refreshPr(id) },
+    pr: { known: (id, branch) => developPanels.lastPr(id, branch), refresh: (id) => developPanels.refreshPr(id) },
     busy: (cwd) => developRewind.busy({ cwd }),
     ask: (prompt, system) => spaceCall(model, { prompt, system, model: spaceModel(DEVELOP_COMMIT_TAG), mode: "slim", tag: DEVELOP_COMMIT_TAG, tools: [], timeoutMs: 45_000, maxTokens: 500, thinking: 0 }, { budget: true }),
   });

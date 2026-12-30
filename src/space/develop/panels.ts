@@ -51,7 +51,7 @@ export class PanelService {
   /** The tree taken before a turn, until the turn's run is known (`started`). */
   private readonly pending = new Map<number, Prepared>();
   /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
-  private readonly prs = new Map<number, PrView>();
+  private readonly prs = new Map<number, { branch: string; view: PrView }>();
   /** The checks by name a refresh read, per session; read again only on the tab's refresh, never by a timer. */
   private readonly checkLists = new Map<number, { at: string; checks: CheckView[] }>();
 
@@ -115,7 +115,7 @@ export class PanelService {
   async facts(id: number): Promise<GitFacts & { pr: { number: number | null; checks: ReturnType<typeof checksState> } | null }> {
     const t = this.target(id);
     const facts = await gitFacts(t);
-    const pr = this.knownPr(t.session);
+    const pr = this.knownPr(t.session, facts.git ? facts.branch : null);
     return { ...facts, pr: pr ? { number: pr.number, checks: pr.checksState } : null };
   }
 
@@ -205,14 +205,17 @@ export class PanelService {
 
   // ------------------------------------------------------------------ the pull request
 
-  private knownPr(s: DevelopSession): PrView | null {
+  /** As last looked up; a checkout's only for the branch it was looked up for, since a checkout changes branch. */
+  private knownPr(s: DevelopSession, branch: string | null): PrView | null {
     if (s.worktreeId !== null) return this.opts.prs?.view(s.worktreeId) ?? null;
-    return this.prs.get(s.id) ?? null;
+    const known = this.prs.get(s.id);
+    return known && known.branch === branch ? known.view : null;
   }
 
-  /** The session's pull request as last looked up; null before a lookup (handin.ts). */
-  lastPr(id: number): PrView | null {
-    return this.knownPr(this.opts.session(id));
+  /** The pull request of the session's `branch` as last looked up; null before a lookup (handin.ts). */
+  lastPr(id: number, branch: string | null): PrView | null {
+    const t = this.target(id);
+    return t.worktreeRecord && t.worktreeRecord.branch !== branch ? null : this.knownPr(t.session, branch);
   }
 
   private async branchOf(cwd: string): Promise<string | null> {
@@ -224,8 +227,10 @@ export class PanelService {
   async pr(id: number): Promise<SessionPr> {
     const t = this.target(id);
     const kind = t.worktreeRecord ? "worktree" : "checkout";
-    const list = this.checkLists.get(id);
-    return { kind, branch: t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd)), pr: this.knownPr(t.session), ...(list ? { checkList: list } : {}) };
+    const branch = t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd));
+    const pr = this.knownPr(t.session, branch);
+    const list = pr ? this.checkLists.get(id) : undefined;
+    return { kind, branch, pr, ...(list ? { checkList: list } : {}) };
   }
 
   /** Keep the list a lookup read; none when it found no pull request; the last one when it could not look. */
@@ -247,13 +252,13 @@ export class PanelService {
     const branch = await this.branchOf(t.cwd);
     if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
     const r = await lookupPr(this.gh, t.cwd, branch);
-    const prev = this.prs.get(id);
+    const prev = this.knownPr(t.session, branch);
     const at = new Date(this.now()).toISOString();
     const view: PrView =
       r.lookup === "found"
         ? { lookup: "found", error: null, number: r.pr.number, url: r.pr.url, title: r.pr.title, state: r.pr.state, checks: summarize(r.pr.checks), checksState: checksState(summarize(r.pr.checks)), checkedAt: at, following: false }
         : { lookup: r.lookup, error: r.lookup === "none" ? null : r.error, number: r.lookup === "none" ? null : prev?.number ?? null, url: r.lookup === "none" ? null : prev?.url ?? null, title: r.lookup === "none" ? null : prev?.title ?? null, state: r.lookup === "none" ? null : prev?.state ?? null, checks: r.lookup === "none" ? null : prev?.checks ?? null, checksState: r.lookup === "none" ? "none" : prev?.checksState ?? "none", checkedAt: at, following: false };
-    this.prs.set(id, view);
+    this.prs.set(id, { branch, view });
     return { kind: "checkout", branch, pr: view, ...this.keepChecks(id, r.lookup, r.lookup === "found" ? r.pr.checks : null) };
   }
 

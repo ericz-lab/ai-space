@@ -56,6 +56,8 @@ export type HandInReason =
 export type HandInOp = {
   id: number;
   kind: HandInKind;
+  /** The branch it was for: the page shows no outcome of another one. */
+  branch: string;
   state: "running" | "done" | "failed";
   startedAt: string;
   endedAt: string | null;
@@ -97,7 +99,7 @@ export type HandInOptions = {
   /** The session and its directory, or a 404 (PanelService.target). */
   target: (id: number) => ChangesTarget & { session: Pick<DevelopSession, "title"> };
   /** Its pull request as last looked up, and a lookup now (the tab's own). */
-  pr: { known(id: number): { number: number | null; url: string | null; state: PrState | null } | null; refresh(id: number): Promise<unknown> };
+  pr: { known(id: number, branch: string | null): { number: number | null; url: string | null; state: PrState | null } | null; refresh(id: number): Promise<unknown> };
   gh?: GhRunner;
   /** A short model call that drafts a commit message; absent: the page offers none. */
   ask?: (prompt: string, system: string) => Promise<SpaceAnswer>;
@@ -189,7 +191,7 @@ export class HandInService {
     const [branch, head, changes, going] = await Promise.all([branchOf(top), headOf(top), changedFiles(top), unfinished(top)]);
     const files = await Promise.all(changes.files.slice(0, MAX_FILES).map(async (f): Promise<HandInFile> => ({ ...f, stamp: await stampOf(join(top, f.path)) })));
     const remote = await remoteOf(top, branch, head);
-    const known = this.o.pr.known(id);
+    const known = this.o.pr.known(id, branch);
     return {
       git: true,
       branch,
@@ -213,7 +215,7 @@ export class HandInService {
     if (message.length > MAX_MESSAGE) throw new ChangesError(400, `the message is ${message.length} characters; the limit is ${MAX_MESSAGE}`, "too-long");
     if (message.includes("\0")) throw new ChangesError(400, "the message holds a NUL character");
     if (!ask.files.length) throw new ChangesError(400, "choose at least one file", "no-files");
-    const { top } = await this.place(id, ask);
+    const { top, branch } = await this.place(id, ask);
     const [changes, going] = await Promise.all([changedFiles(top), unfinished(top)]);
     if (changes.conflicts) throw new ChangesError(409, "some files are in conflict: settle them first", "conflicts");
     if (going) throw new ChangesError(409, `a ${going} is not finished in this repository: finish or abort it first`, going);
@@ -225,7 +227,7 @@ export class HandInService {
     }
     const paths = [...picked.keys()];
     const fresh = paths.filter((p) => now.get(p)!.untracked);
-    return this.run(id, top, "commit", (say) => this.commitNow(top, message, paths, fresh, say));
+    return this.run(id, top, "commit", branch, (say) => this.commitNow(top, message, paths, fresh, say));
   }
 
   private async commitNow(top: string, message: string, paths: string[], fresh: string[], say: Say): Promise<Outcome> {
@@ -280,7 +282,7 @@ export class HandInService {
     const remote = await remoteOf(top, branch, head);
     if (!remote) throw new ChangesError(409, "this repository has no remote to push to", "no-remote");
     if (remote.isDefault && !ask.toDefault) throw new ChangesError(409, `${branch} is the default branch of ${remote.name}: confirm that you mean it`, "default-branch");
-    return this.run(id, top, "push", (say) => this.pushNow(top, branch, head, remote.name, ask.toDefault, say));
+    return this.run(id, top, "push", branch, (say) => this.pushNow(top, branch, head, remote.name, ask.toDefault, say));
   }
 
   private async pushNow(top: string, branch: string, head: string, remote: string, toDefault: boolean, say: Say): Promise<Outcome> {
@@ -318,7 +320,7 @@ export class HandInService {
     const remote = await remoteOf(top, branch, head);
     if (!remote) throw new ChangesError(409, "this repository has no remote", "no-remote");
     if (remote.pushed === null || remote.ahead > 0) throw new ChangesError(409, "push the branch first: the pull request shows what is on the remote", "not-pushed");
-    return this.run(id, top, "pr", (say) => this.createNow(id, top, { branch, base, title, body: ask.body, draft: ask.draft }, say));
+    return this.run(id, top, "pr", branch, (say) => this.createNow(id, top, { branch, base, title, body: ask.body, draft: ask.draft }, say));
   }
 
   private async createNow(id: number, top: string, a: { branch: string; base: string; title: string; body: string; draft: boolean }, say: Say): Promise<Outcome> {
@@ -367,11 +369,11 @@ export class HandInService {
     return { top, branch, head };
   }
 
-  private async run(id: number, top: string, kind: HandInKind, act: (say: Say) => Promise<Outcome>): Promise<HandInOp> {
+  private async run(id: number, top: string, kind: HandInKind, branch: string, act: (say: Say) => Promise<Outcome>): Promise<HandInOp> {
     // Again, now that nothing is awaited before it is taken: two requests may have come this far.
     if (this.working.has(top)) throw new ChangesError(409, "another commit, push or pull request is running in this directory", "busy");
     this.working.add(top);
-    const op: HandInOp = { id: ++this.nextOp, kind, state: "running", startedAt: this.at(), endedAt: null, reason: null, error: null, output: "" };
+    const op: HandInOp = { id: ++this.nextOp, kind, branch, state: "running", startedAt: this.at(), endedAt: null, reason: null, error: null, output: "" };
     this.ops.set(id, op);
     let raw = "";
     const say: Say = (text) => {
