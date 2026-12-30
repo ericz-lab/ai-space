@@ -6,8 +6,9 @@
 # systemd unit's or the LaunchAgent's WorkingDirectory, else the workspace's core/), run
 # deploy/install.sh (dependencies, the service unit, the restart), then wait until the Server here
 # answers /healthz with the id of this deploy, so the old process still answering is not taken for
-# the new one. When it does not: main goes back to the commit that ran before, that is checked out
-# and installed again, and the hook exits non-zero. The last line the pusher sees is
+# the new one. When it does not: main goes back to the last commit that came up healthy (kept in the
+# bare repository's ai-space-healthy), that is checked out and installed again, and the hook exits
+# non-zero. The last line the pusher sees is
 #   ai-space deploy result: <ok|rolled-back|failed> commit=<pushed> running=<commit|none|unknown>
 # which `bun run deploy` (scripts/deploy.ts) reads: git push itself ignores a post-receive's status.
 # Everything is also appended to <workspace>/logs/deploy.log.
@@ -209,12 +210,20 @@ install_commit() {
     echo "  !! no healthy answer from $(short "$commit") within ${TIMEOUT}s (answering now: $(short "$(running)"))"
     return 1
   fi
+  # In place at once: a machine that stops here must not leave half a commit id.
+  printf '%s\n' "$commit" > "$HEALTHY.new" && mv -f "$HEALTHY.new" "$HEALTHY"
   return 0
 }
 
-# The commit that ran before: the one the last deploy wrote down, else what main was before this
-# push (a deploy by the older hook wrote nothing down).
-PREV="$(sed -n 's/^commit=//p' "$WORK/.deploy" 2>/dev/null | head -n 1)"
+# The commit to go back to: the last one that came up healthy. .deploy names the commit of the last
+# deploy as soon as it is checked out, so after one that was cut off (a reboot) it names a commit
+# nobody saw run; it counts only when no healthy one was written down (a deploy by the older hook),
+# and without it what main was before this push.
+HEALTHY="$BARE/ai-space-healthy"
+PREV="$(head -n 1 "$HEALTHY" 2>/dev/null)"
+if [ -z "$PREV" ] || ! git cat-file -e "$PREV^{commit}" 2>/dev/null; then
+  PREV="$(sed -n 's/^commit=//p' "$WORK/.deploy" 2>/dev/null | head -n 1)"
+fi
 [ -z "$PREV" ] && [ -n "$OLD" ] && [ "$OLD" != "$ZERO" ] && PREV="$OLD"
 [ "$PREV" = "$TARGET" ] && PREV=""
 if [ -n "$PREV" ] && ! git cat-file -e "$PREV^{commit}" 2>/dev/null; then

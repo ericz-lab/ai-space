@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../src/space/testing.ts";
@@ -223,6 +223,31 @@ describe.skipIf(WINDOWS)("deploy/post-receive", () => {
     const now = await health(m);
     expect(now?.commit).toBe(c1);
     expect(now?.deploy).not.toBe(before);
+  }, SLOW);
+
+  test("a deploy cut off half way is not what the next failed one goes back to", async () => {
+    const { src, commit } = await source();
+    const m = await machine("cut");
+    const c1 = await commit("good");
+    await push(src, m);
+    // What a reboot during the install leaves: main moved on, the tree and .deploy of a commit that never ran.
+    const c2 = await commit("broken");
+    const cutOff = async () => {
+      await git(src, "push", "-q", m.bare, `${c2}:refs/heads/kept`);
+      await git(m.bare, "update-ref", "refs/heads/main", c2);
+      await writeFile(join(m.work, ".deploy"), `commit=${c2}\ndeploy=cut-off\n`);
+    };
+    await cutOff();
+    const c3 = await commit("broken");
+    expect(await push(src, m)).toContain(`result: rolled-back commit=${c3} running=${c1}`);
+    expect(await mainOf(m)).toBe(c1);
+
+    // A machine whose deploys were all by the older hook wrote no healthy commit down: .deploy counts.
+    await cutOff();
+    await rm(join(m.bare, "ai-space-healthy"));
+    await commit("broken");
+    expect(await push(src, m)).toContain(`the rollback to ${c2.slice(0, 12)} did not either`);
+    expect(await exitOf(m)).toBe(2);
   }, SLOW);
 
   test("a first install that fails has nothing to roll back to, and says so", async () => {
