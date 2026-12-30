@@ -495,11 +495,11 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 
 | Route | |
 | --- | --- |
-| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `pr` is `{ number, checks }` once looked up |
+| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, changedStamp, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `changedStamp` is another value once one of those files was written again; `pr` is `{ number, checks }` once looked up |
 | `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
 | `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
 | `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |
-| `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, startLine, endLine, body, hunk }` → 201 |
+| `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, start, end, body, seen? }` → 201; 409 `stale` when the lines are not those `seen` holds ([Comments](#comments)) |
 | `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
 | `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
 | `POST …/comments/sent` | `{ ids }`: marks them sent, after the page delivered the message |
@@ -560,6 +560,14 @@ format (`reviewMessageOf` in `src/space/worktrees/comments.ts`: the directory an
 diff the line numbers belong to, and each comment with its hunk), and the page sends it as it sends
 a typed message: into the running turn when one runs, else as the next turn. The drafts are marked
 sent only after that.
+
+An agent may write the file while a comment is typed. The page sends the lines as it showed them, two
+around them too (`seen`, `seen-lines.ts`), and the Server refuses the comment when its diff says otherwise
+(409 `stale`). The page then reads the diff again and adds the comment to the same lines where they
+are now (`follow` in `changes-rules.ts`); when they changed, are gone or are there twice, it asks for
+them to be picked again and keeps the text. The diff is read again when a changed file is written
+again (`changedStamp`), but not under an open comment box. What is typed and not added is kept per
+session, scope and turn while the page is loaded, and an open edit of a comment too, so another tab does not lose it.
 
 ### Files, Terminal, Pull request
 

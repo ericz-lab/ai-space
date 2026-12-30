@@ -11,6 +11,7 @@ import { ChangesError, type ChangesTarget, type GitFacts, type Scope, gitFacts, 
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
 import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
+import { linesText } from "./seen-lines.ts";
 import type { DevelopSession } from "./store.ts";
 
 /**
@@ -123,7 +124,7 @@ export class PanelService {
     return sessionDiff(this.target(id), scope, turn === undefined ? {} : { turn });
   }
 
-  async addComment(id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; startLine: number; endLine: number; body: string }): Promise<DevelopComment> {
+  async addComment(id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; startLine: number; endLine: number; body: string; /** The lines as the person saw them (`seenText`). */ seen?: string }): Promise<DevelopComment> {
     const body = c.body.trim();
     if (!body) throw new ChangesError(400, "the comment is empty");
     if (body.length > MAX_COMMENT) throw new ChangesError(400, `the comment is ${body.length} characters; the limit is ${MAX_COMMENT}`);
@@ -135,6 +136,8 @@ export class PanelService {
     if (!file) throw new ChangesError(400, `${c.path} is not in this diff`, "not-in-diff");
     const ex = excerptOf(file, c.side, c.startLine, c.endLine);
     if (!ex) throw new ChangesError(400, `those lines of ${c.path} are not in one hunk of the diff`, "not-in-diff");
+    // The file was written again since the page read it: these numbers are other lines now.
+    if (c.seen !== undefined && c.seen !== linesText(ex.hunk.lines, ex.from, ex.to)) throw new ChangesError(409, `those lines of ${c.path} changed since they were shown: look at them again`, "stale");
     return this.comments.create({ sessionId: id, scope: c.scope, turn: c.scope === "turn" ? d.turn : null, path: c.path, oldPath: file.oldPath ?? null, side: c.side, startLine: c.startLine, endLine: c.endLine, body, hunk: ex.text });
   }
 

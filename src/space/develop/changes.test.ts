@@ -1,10 +1,16 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { GhRunner } from "../worktrees/pr.ts";
+import type { Worktree } from "../worktrees/store.ts";
 import { gitFacts, sessionDiff } from "./changes.ts";
 import { listTree, readFile } from "./files.ts";
+import { PanelService } from "./panels.ts";
 import { listPoints, plan, pointOf, restore } from "./rewind.ts";
+import { seenText } from "./seen-lines.ts";
 import { prepare, record } from "./snapshots.ts";
+import { type DevelopSession, DevelopStore } from "./store.ts";
 import { cloned, repo, root, sh, tempRoot, windows } from "./testing-handin.ts";
 
 /**
@@ -20,6 +26,14 @@ const commitAll = async (dir: string, message: string) => {
   await sh(dir, "commit", "-q", "-m", message);
   return sh(dir, "rev-parse", "HEAD");
 };
+
+/** A panel service over one session, id 1, in `cwd`. */
+function panels(cwd: string, gh?: GhRunner, worktree?: Worktree): PanelService {
+  const db = new Database(":memory:");
+  new DevelopStore(db);
+  const session: DevelopSession = { id: 1, projectId: 1, cwd, worktreeId: worktree?.id ?? null, sid: null, forkSid: null, title: "", runtime: null, model: null, permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, createdAt: 0, lastActiveAt: 0 };
+  return new PanelService({ db, session: () => session, worktree: () => worktree, log: () => {}, ...(gh ? { gh } : {}) });
+}
 
 describe("the base scope of a worktree whose branch took in a newer base", () => {
   for (const how of ["rebase", "merge"] as const) {
@@ -80,6 +94,40 @@ test("a status git cannot read is unknown, not no changes", async () => {
   expect(await gitFacts({ id: 1, cwd: dir })).toMatchObject({ changed: 1, changedError: null });
   await writeFile(join(dir, ".git", "index"), "not an index");
   expect(await gitFacts({ id: 1, cwd: dir })).toMatchObject({ changed: null, changedPaths: [], changedError: expect.stringContaining("git status failed") });
+});
+
+describe("a comment on a file written again since the page read it", () => {
+  test("refused when its lines are others now; the facts tell that the diff is old", async () => {
+    const dir = await repo("stale");
+    const text = (first: string[]) => `${[...first, ...Array.from({ length: 20 }, (_, i) => `const v${i + 1} = ${i + 1};`)].join("\n")}\n`;
+    await writeFile(join(dir, "v.ts"), text([]));
+    await commitAll(dir, "v");
+    await writeFile(join(dir, "v.ts"), text([]).replace("v20 = 20;", "v20 = 2000;"));
+    const p = panels(dir);
+    const stamp = async () => {
+      const f = await p.facts(1);
+      if (!f.git) throw new Error("not a repository");
+      return { paths: f.changedPaths, stamp: f.changedStamp };
+    };
+    const at = { scope: "uncommitted", path: "v.ts", side: "new", startLine: 20, endLine: 20, body: "Why 2000?" } as const;
+    const [file] = (await p.diff(1, "uncommitted")).files;
+    const seen = seenText(file!.hunks[0]!.lines, "new", 20, 20)!;
+    expect(seen).toContain("+const v20 = 2000;");
+    expect((await p.addComment(1, { ...at, seen })).hunk).toContain("v20 = 2000");
+    const before = await stamp();
+    expect(await stamp()).toEqual(before);
+
+    await writeFile(join(dir, "v.ts"), text(["// one", "// two"]).replace("v20 = 20;", "v20 = 2000;"));
+    const now = await stamp();
+    expect(now.paths).toEqual(before.paths);
+    expect(now.stamp).not.toBe(before.stamp);
+    await expect(p.addComment(1, { ...at, seen })).rejects.toMatchObject({ status: 409 });
+    // Where those lines are now, they are taken.
+    expect((await p.addComment(1, { ...at, startLine: 22, endLine: 22, seen })).hunk).toContain("v20 = 2000");
+    // The same number, still in the diff, with another line under it.
+    await writeFile(join(dir, "v.ts"), text([]).replace("v20 = 20;", "v20 = 3000;"));
+    await expect(p.addComment(1, { ...at, seen })).rejects.toMatchObject({ status: 409, reason: "stale" });
+  });
 });
 
 describe("a repository inside the tree", () => {

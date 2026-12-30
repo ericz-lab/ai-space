@@ -1,4 +1,5 @@
-import { relative, sep } from "node:path";
+import { lstat } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { type RangeDiff, readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
 import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
@@ -55,6 +56,8 @@ export type GitFacts =
       changed: number | null;
       changedError: string | null;
       changedPaths: string[];
+      /** Another value whenever one of these files was written again: the diff shown is old then, also when the list is the same. */
+      changedStamp: string;
       turns: Snapshot[];
     };
 
@@ -129,6 +132,12 @@ async function changedPaths(top: string): Promise<{ paths: string[]; error: stri
   return { paths: out, error: null };
 }
 
+/** The files' sizes and times as one short value. */
+async function stampOf(top: string, paths: string[]): Promise<string> {
+  const each = await Promise.all(paths.map((p) => lstat(join(top, p)).then((s) => `${s.size}-${s.mtimeMs}-${s.ctimeMs}`, () => "gone")));
+  return Bun.hash(each.join("|")).toString(36);
+}
+
 export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
   const top = await topOf(t.cwd);
   if (!top) return { git: false };
@@ -148,6 +157,7 @@ export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
     if (m) [ahead, behind] = [Number(m[1]), Number(m[2])];
   }
   const { base, note } = await baseOf(top, head, t);
+  const listed = status.paths.slice(0, MAX_PATHS);
   const rel = relative(top, t.cwd);
   return {
     git: true,
@@ -162,7 +172,8 @@ export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
     baseNote: note,
     changed: status.error === null ? status.paths.length : null,
     changedError: status.error,
-    changedPaths: status.paths.slice(0, MAX_PATHS),
+    changedPaths: listed,
+    changedStamp: await stampOf(top, listed),
     turns,
   };
 }

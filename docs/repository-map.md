@@ -476,6 +476,7 @@ The Develop page's server side (docs/develop.md):
 - `rewind-api.ts` (`/api/develop/sessions/:id/rewind*`, `/restore`, `/snapshots/prune`)
 - `rewind.test.ts` (real temporary repositories: every kind of file, undo byte for byte, the refusals, the caps, the routes)
 - `snapshots.ts` (the files before each turn, docs/develop.md#the-turn-snapshots: the whole working tree as a commit on no branch under `refs/space/develop/<session>/<n>`, what "this turn" reads and a rewind restores)
+- `seen-lines.ts` (the lines a diff comment is written on, as the page sends them and the Server checks them; shared with the page's bundle, docs/develop.md#comments)
 - `status.ts` (usage and status of the sessions, docs/develop.md#usage-and-status: a ledger row per Developer turn, each session's totals, state and why it cannot go on, the limit windows, the notification when a session needs the person) with `usage.ts` (what a turn's runtime reported of its usage and limits, read from the run's lines; pure)
 - `turn-log.ts` (each turn as the Server saw it end: its run, times, ending and usage, placed on the transcript's turns) and `transcript.ts` (a session's history as the page draws it: Claude Code's own transcript lines, clipped); `fixtures/` (recorded steer lines for `turn-log.test.ts`)
 - `inbox.ts` (a session as a notification's reply target: a reply is a message in it, its approvals and questions answered from the thread)
