@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pseudo-terminal wrapper used when the Bun runtime has no Bun.Terminal.
+"""Pseudo-terminal wrapper, preferred to Bun.Terminal, which gives no controlling terminal.
 
 Runs the command given on the command line inside a new PTY. stdin carries
 frames: one byte kind, four bytes big-endian length, payload. Kind 0 is

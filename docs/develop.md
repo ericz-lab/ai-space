@@ -303,9 +303,8 @@ Escape closes, several mentions per message. `GET /api/develop/sessions/:id/file
 | The project's skills | `.claude/skills/*/SKILL.md` under the session's directory (`GET …/commands`), the ones the runtime did not already name | Claude Code: `/name `; another runtime: `Follow the skill in .claude/skills/<name>/SKILL.md: ` |
 
 A page command that cannot act now is shown greyed with why (a fork while a turn runs, plan on a
-runtime without it). `fork` is offered only when the shell passes `onFork`; this version of the page
-does not (a fork of a Develop conversation needs a session row for it, which part A's service does
-not make), so it is not listed. `compact` and `btw` are offered only where the runtime can
+runtime without it). `fork` is offered only when the shell passes `onFork`, which makes a session for
+the fork (`POST /api/develop/sessions/:id/fork`). `compact` and `btw` are offered only where the runtime can
 (`chatFeatures`); typed all the same, the box says why not and keeps the words. A page command's
 name wins over the runtime's command of the same name.
 
@@ -464,7 +463,7 @@ The last report is kept with the commands (`develop.report.<id>`).
 | `queue`, `onQueueChange(turns)` | the session's queued messages and their edits (absent: no list) |
 | `prompts` | the transcript's person messages, oldest first, for ↑ |
 | `onNewSession()` | `/new`: the shell opens its new-session flow for the session's project |
-| `onFork()` | `/fork`; not passed yet (above) |
+| `onFork()` | `/fork` (above) |
 | `usage` | `{ costUsd?, contextTokens?, contextWindow? }`: the session's stored totals from the usage part; absent changes nothing (the live report wins for the ring, the cost comes only from here) |
 
 ### What the other apps showed
@@ -1411,9 +1410,9 @@ carries `cli: { open, since, runtime, unavailable, stretches: [{ from, to }] }`,
 marks each stretch before the first turn that started in it: "In the CLI from 14:02 to 14:20 · usage
 unknown". Nothing is estimated.
 
-The panels' "turn" scope numbers a snapshot per chat turn (`turn:<i>` is snapshot `i + 1`); a CLI's
-snapshot takes a number and its turns none, so after a stretch in the CLI those numbers no longer
-line up with the transcript's turns. Checkpoints and rewind should key snapshots by run, not count.
+The panels' "turn" scope and a rewind go by the snapshot of the message itself, never by counting
+turns ([Which snapshot a message started](#which-snapshot-a-message-started)): a CLI's snapshot takes
+a number and its turns none.
 
 ### What came from where
 

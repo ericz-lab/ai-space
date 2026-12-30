@@ -6,9 +6,9 @@ import { SPACE_ROOT } from "../paths.ts";
 import { quiet } from "../runtimes/process.ts";
 
 /**
- * A pseudo-terminal running one command, with two backends behind one
- * handle: `Bun.Terminal` where the runtime has it, and otherwise a small
- * wrapper around `forkpty`: `pty_helper.py` on the standard `pty` module,
+ * A pseudo-terminal running one command, behind one handle: a small
+ * wrapper around `forkpty` where there is one, else `Bun.Terminal`
+ * (`detectPtyBackend`). The wrapper is `pty_helper.py` on the standard `pty` module,
  * which every Linux server has, or the same program in C (`pty_helper.c`,
  * used when a release carries it built as `runtime/space-pty`, for a Mac
  * with no working python3; the Server archive does not build it). Windows has no `forkpty`: there the wrapper is
