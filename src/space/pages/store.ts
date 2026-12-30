@@ -620,6 +620,11 @@ export class Store {
     return r ? toThread(r) : null;
   }
 
+  /** The version a thread was opened on: where its anchor was picked. */
+  threadBase(id: number): number | null {
+    return this.db.query<{ base: number }, [number]>("SELECT base FROM pages_messages WHERE thread = ? ORDER BY id LIMIT 1").get(id)?.base ?? null;
+  }
+
   threads(site: string): Thread[] {
     return (this.db.query("SELECT * FROM pages_threads WHERE site = ? ORDER BY id").all(site) as Row[]).map(toThread);
   }

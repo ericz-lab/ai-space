@@ -20,8 +20,11 @@ export function publishRule(sharedSkills?: string): string {
   return `Finished work the person will look at or keep (a document, a report, a plan or proposal, a page or UI design, slides, a table, a dashboard, a whiteboard) goes to W-Pages, also when they do not ask for a page: read ${skill} and the file of the kind it names, make the work in data/pages/work/<name>/, run \`${PUBLISH_COMMAND}\` and answer with the address it prints. Use it instead of a loose file or a page on another service. Not for an answer that fits in the conversation, nor when the person names a file format (Word, PDF, Excel, Markdown) or another place for it.`;
 }
 
-/** `kind`: the page's kind (kinds/); its note and part noun shape the message. */
-export type PageFacts = { name: string; version: number; url: string; kind?: Pick<Kind, "rootFiles" | "agentNote" | "partNoun"> };
+/**
+ * `kind`: the page's kind (kinds/); its note and part noun shape the message.
+ * `picked`: the version the thread's element (the first selection) was picked on, when it is not this one.
+ */
+export type PageFacts = { name: string; version: number; url: string; picked?: number; kind?: Pick<Kind, "rootFiles" | "agentNote" | "partNoun"> };
 
 const cut = (s: string | undefined, n: number) => {
   const t = (s ?? "").replace(/\s+/g, " ").trim();
@@ -48,11 +51,14 @@ export function describeChips(chips: Chip[], partNoun = "part"): string {
     .join("\n");
 }
 
-function request(text: string, chips: Chip[], kind?: PageFacts["kind"]): string {
+function request(text: string, chips: Chip[], { kind, picked }: PageFacts): string {
   const parts: string[] = [];
   // What this kind of page is, said once in every message about one.
   if (kind?.agentNote) parts.push(kind.agentNote, "");
-  if (chips.length) parts.push("What they selected in the page:", describeChips(chips, kind?.partNoun), "");
+  if (chips.length) parts.push("What they selected in the page:", describeChips(chips, kind?.partNoun));
+  // A selector counts positions: on another version it may name the element's neighbour.
+  if (picked !== undefined && chips[0]?.selector) parts.push(`   (1 was picked on version ${picked}: the selector may point at another element by now, so go by its words.)`);
+  if (chips.length) parts.push("");
   parts.push("Their message:", text.trim() || "(no text: look at what they selected)");
   return parts.join("\n");
 }
@@ -62,7 +68,7 @@ export function continueMessage(page: PageFacts, text: string, chips: Chip[], op
   return [
     `[W-Pages] The user is looking at the web page "${page.name}" (version ${page.version}, ${page.url}), which was published from this conversation${opts.source ? ` (from ${opts.source})` : ""}, and asks for a change.`,
     "",
-    request(text, chips, page.kind),
+    request(text, chips, page),
     "",
     opts.workDir
       ? `Someone has changed this page by hand in W-Pages since it was published, so its source here is out of date. Its current files are in ${opts.workDir}: bring those changes into the source first (or work from that folder), and keep them.\n`
@@ -79,7 +85,7 @@ export function editorMessage(page: PageFacts, text: string, chips: Chip[], opts
       ? `Its current files are in ${opts.workDir} (${page.kind?.rootFiles ?? "index.html"} at the root).`
       : `Its current files (version ${page.version}) have been exported again into a new folder, ${opts.workDir}; work from them, not from memory. The folder of an earlier message is out of date, but changes you left unpublished there are still in it.`,
     "",
-    request(text, chips, page.kind),
+    request(text, chips, page),
     "",
     `Edit the files in ${opts.workDir}, then publish them with \`${opts.publish} ${opts.workDir} --name ${page.name}\`. The user's viewer reloads when the new version appears. Then answer in one or two sentences, in the user's language, saying what you changed.`,
   ].join("\n");

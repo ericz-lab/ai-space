@@ -159,6 +159,14 @@ to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
 
+### A pin on another version
+
+A comment on an HTML page is on an element, by its selector and its words (`overlay.ts`, `refind`). A selector
+counts positions, so on a new version the element at it must still have those words. Otherwise the pin goes to
+the one element with the same tag and words. When there is none, or several, it stays in place and the
+card says the text here has changed. A message in a thread opened on another version tells the agent which
+one, as the selector may name a neighbour by now.
+
 ### The files a comment hands over
 
 The page editor, and a conversation whose page was changed by hand since, get the page's current files

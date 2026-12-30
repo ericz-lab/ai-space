@@ -831,6 +831,12 @@ describe("conversation", () => {
     expect(follow.chips.map((c) => c.selector)).toEqual(["body > h1"]);
     expect(calls.at(-1)!.body.sessionId).toBe("editor-sess-1");
     expect(calls.at(-1)!.body.message).toContain("body > h1");
+    expect(calls.at(-1)!.body.message).not.toContain("was picked on version");
+    // On another version the selector may name another element: the agent is told.
+    await w.store.publish({ name: "demo", uploads: html("<h1>new</h1><h1>a</h1>") });
+    await w.chat.send("demo", { text: "still", chips: [], thread: th.id });
+    await w.settle();
+    expect(calls.at(-1)!.body.message).toContain("1 was picked on version 1");
     // Writing in a resolved thread reopens it.
     expect(w.store.thread(th.id)!.resolved).toBe(false);
     expect(w.chat.resolve("demo", th.id, true)).toMatchObject({ resolved: true });

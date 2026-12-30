@@ -233,6 +233,11 @@ function detached(th: Thread): boolean {
   return rectOf(`t${th.id}`) === null;
 }
 
+/** The thread's element is found by its place only: its words changed since the comment. */
+function reworded(th: Thread): boolean {
+  return th.anchor.kind !== "page" && !!surface()?.changed?.(th.anchor, `t${th.id}`);
+}
+
 function stageSize(): { w: number; h: number } {
   const st = $("stage");
   return { w: st.clientWidth, h: st.clientHeight };
@@ -358,6 +363,7 @@ export function drawPins() {
     placeEl(b, s);
     const label = th.anchor.kind === "page" ? t("thread.newPage") : chipLabel(th.anchor);
     b.title = det ? `${label} · ${t("thread.detached")}` : t(run ? "thread.pinRunning" : "thread.pin", { label });
+    if (!det && reworded(th)) b.title += ` · ${t("thread.changed")}`;
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-expanded", String(S.openThread === th.id));
   }
@@ -577,6 +583,7 @@ export function renderPop() {
     else {
       const other = surface()?.elsewhere?.(th.anchor);
       if (other) flags.append(el("span", { class: "sp-hint", textContent: t("thread.elsewhere", { path: other }) }));
+      else if (reworded(th)) flags.append(el("span", { class: "sp-hint", textContent: t("thread.changedHelp") }));
     }
     if (flags.childNodes.length) kids.push(flags);
     for (const m of list) kids.push(...threadEntry(m));

@@ -24,9 +24,15 @@ export function pagePath(p: string | undefined): string {
   return x === "/index.html" ? "/" : x;
 }
 
+/** What the overlay finds an element by: its selector, and its tag and words when a new version moved it. Comments on text made before the overlay sent their tag have it in their HTML. */
+export function sought(a: Chip): Pick<Chip, "selector" | "tag" | "text" | "quote"> {
+  const tag = a.tag || /^<([a-z][a-z0-9-]*)/i.exec(a.html ?? "")?.[1]?.toLowerCase();
+  return { selector: a.selector, ...(tag && a.text ? { tag, text: a.text, ...(a.quote ? { quote: a.quote } : {}) } : {}) };
+}
+
 export class FrameAnchors {
-  /** Each part's frame once its overlay said it is ready: the document's path, and where tracked elements are (null: no such element). */
-  private docs = new Map<string, { path: string; rects: Record<string, Rect | null> }>();
+  /** Each part's frame once its overlay said it is ready: the document's path, and where tracked elements are (null: no such element), and which of them have other words now. */
+  private docs = new Map<string, { path: string; rects: Record<string, Rect | null>; changed?: string[] }>();
   private list: Tracked[] = [];
   private on = false;
   private accent = "";
@@ -65,7 +71,7 @@ export class FrameAnchors {
     if (part === "" && !this.docs.has("")) return [];
     return this.list
       .filter(({ anchor: a }) => (a.kind === "element" || a.kind === "text") && (a.part ?? "") === part && this.shown(a))
-      .map(({ key, anchor: a }) => ({ key, selector: a.selector, ...(a.kind === "element" && a.tag && a.text ? { tag: a.tag, text: a.text } : {}) }));
+      .map(({ key, anchor: a }) => ({ key, ...sought(a) }));
   }
 
   private send(part: string) {
@@ -108,7 +114,12 @@ export class FrameAnchors {
   }
 
   reveal(a: Chip) {
-    if ((a.kind === "element" || a.kind === "text") && this.shown(a)) this.post(a.part ?? "", { type: "reveal", selector: a.selector, tag: a.tag, text: a.text });
+    if ((a.kind === "element" || a.kind === "text") && this.shown(a)) this.post(a.part ?? "", { type: "reveal", ...sought(a) });
+  }
+
+  /** The anchor's element is found by its place alone: its words are not those the comment was made on. */
+  changed(a: Chip, key: string): boolean {
+    return !!this.docs.get(a.part ?? "")?.changed?.includes(key);
   }
 
   elsewhere(a: Chip): string | undefined {
@@ -133,7 +144,7 @@ export class FrameAnchors {
   private onMessage = (e: MessageEvent) => {
     const part = this.src.frames().find((f) => f.win && f.win === e.source)?.part;
     if (part === undefined) return;
-    const m = e.data as { wpages?: number; type?: string; rect?: Rect; rects?: Record<string, Rect | null> } & Partial<Chip>;
+    const m = e.data as { wpages?: number; type?: string; rect?: Rect; rects?: Record<string, Rect | null>; changed?: unknown } & Partial<Chip>;
     if (!m || m.wpages !== 1) return;
     const ev = this.src.events;
     if (m.type === "ready") {
@@ -141,9 +152,8 @@ export class FrameAnchors {
       this.send(part);
       ev.changed();
     } else if (m.type === "rects" && m.rects && typeof m.rects === "object") {
-      const d = this.docs.get(part);
-      if (d) d.rects = m.rects;
-      else this.docs.set(part, { path: pagePath(m.path), rects: m.rects });
+      const changed = Array.isArray(m.changed) ? m.changed.filter((k): k is string => typeof k === "string") : [];
+      this.docs.set(part, { path: this.docs.get(part)?.path ?? pagePath(m.path), rects: m.rects, changed });
       ev.changed();
     } else if (m.type === "escape") ev.escape();
     else if (m.type === "press") ev.press();
