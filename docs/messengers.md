@@ -1,7 +1,5 @@
 # Messengers: talk to an agent from a chat app
 
-> Design, written before the code; the "Verified" section comes with it.
-
 A person writes to a bot in Feishu, an agent in the Space reads it, and its answer comes back in the same chat. [notify.md](notify.md) is the other direction only: notices the Space sends out. Feishu is the one platform built; the part that knows Feishu sits behind a small interface (`Messenger`), so that another can follow.
 
 ## Connection
@@ -35,7 +33,7 @@ The answer is the turn's final text. Long ones are split. What the owner writes 
 
 A bound person is not the owner:
 
-- A turn runs at the level set for that agent ([permissions.md](permissions.md)), read at every turn, but **never above "ask first"**: with `edit` or `full` set, a turn from a chat still asks. `plan` stays `plan`.
+- A turn runs at the level set for that agent ([permissions.md](permissions.md)), read at every turn, but **never above "ask first"**: with `edit` or `full` set, a turn from a chat still asks. `plan` stays `plan`. What "ask first" lets pass unasked in the panel passes here too: reading, and the tools an app's manifest allows its agent.
 - The message is given to the agent under a line that says who it is from and that this is not the owner, with the characters that do not show removed and lines that imitate that line escaped, as issue intake does ([orders.md](orders.md#issues)).
 - The turn has no run token: the `space` commands a turn may otherwise use unasked are asked about like any other, and it starts no conversations of other agents.
 - A bound person can still have the agent read and tell what the agent can read, which is this machine's files as far as "ask first" lets them be read unasked. Bind only people who may know that. The app's own secret is taken out of answers; nothing else is.
@@ -94,3 +92,16 @@ src/space/messengers/
 ├── feishu-socket.ts   the long connection: connect, ping, acknowledge, reconnect
 └── testing-feishu.ts  a stand-in Feishu for the tests
 ```
+
+## Verified, and not
+
+As of 2026-12-29, on macOS. **No real Feishu app was used**: everything about Feishu comes from its documents and the source of its SDK, and was tried against a stand-in (`testing-feishu.ts`) written from the same reading.
+
+Verified by tests (`src/space/messengers/*.test.ts`), over the real chat route, stores and permissions with a stand-in runtime: strangers, groups, other bots and another organization ignored without an answer; codes used once, over after 10 minutes, ended by 20 wrong tries; a repeated event, also after a restart; the limits; the level never above "ask first"; approvals off, on, by a wrong code, by another person, and taken away; ai-space's own question never put to the chat; `/new`, `/stop`, adding to a running turn; a restart with a message waiting and a turn cut off; removing a person mid-turn; the frames, split events, reconnecting, a refused secret, rate limits and an expired token. By hand on an isolated Server with the stand-in: connecting with a wrong and a right secret, a code, a message, a lost connection, approvals and removal on the page, in English and Chinese, light and dark, at 1440 and 375 wide (not in every combination).
+
+Not verified:
+
+- Feishu itself: the connection, the console's steps and wording, the permissions a real app needs, how the answers' Markdown looks, and whether the message route takes the token of the current token address.
+- An answer from a real model through the chat.
+- Lark (`SPACE_FEISHU_API=https://open.larksuite.com`, and its accounts address).
+- A connection held for days.

@@ -1,7 +1,5 @@
 # Webhooks: outside programs start tasks
 
-> Design, written before the code; the "Verified" section comes with it.
-
 A webhook lets a program that is not part of the Space (GitHub, a form, a home sensor, a script on another machine) start work here. The owner creates a **hook**, gets an address and a secret, and binds it to an event. A correctly signed request becomes that event, and every task whose `triggers` name it runs, as for an event an app publishes ([scheduler.md](scheduler.md#events)).
 
 A hook does nothing else. It cannot name a task, a command, an agent, a model or a permission level.
@@ -91,3 +89,11 @@ src/space/hooks/
 ├── service.ts     create, rotate, remove, and the order of checks
 └── api.ts         /hooks/:id and /api/hooks
 ```
+
+## Verified, and not
+
+As of 2026-12-29, on macOS.
+
+Verified by tests (`src/space/hooks/hooks.test.ts`, `src/space/remote/service.test.ts`): each refusal (wrong or missing signature, unknown address, old time, repeated delivery, too large, too many, not a JSON object), both forms (GitHub's with the example in GitHub's own documents), rotate and remove, that an event says it came by a hook, and that the relay's entry lets none in. By hand on an isolated Server: signed requests with `curl`, and the page in English and Chinese, light and dark, at 1440 and 375 wide (not in every combination).
+
+Not verified: a delivery from GitHub itself, a sender built with a Standard Webhooks library, and an address behind a public proxy. A task started by a hook was not run with a real agent.

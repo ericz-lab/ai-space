@@ -40,6 +40,7 @@ space pages   publish | ls | show | versions | rollback | export | rm | import
 space event   ls | emit
 space consumer ls | show | add | rotate | rm
 space hook    ls | show | add | deliveries | rotate | rm
+space messenger ls | connect | disconnect | bind | set | unbind
 space peer    ls | rename | migrate
 space connection ls | create | grant | scopes | same-app | alias | fallback | enable | disable | rm
 space mesh    status
@@ -137,6 +138,9 @@ Rules:
 | `space hook ls` / `show NAME` / `deliveries NAME [--limit N]` | webhooks ([hooks.md](hooks.md)): form, event, last delivery; one with the tasks it starts; what came in and why something was refused | `GET /api/hooks`, `GET /api/hooks/:name`, `GET /api/hooks/:name/deliveries` |
 | `space hook add NAME [--event APP/EVENT] [--github]` | create one, for the event `hooks/NAME` unless named; prints its address and, once, its secret | `POST /api/hooks` |
 | `space hook rotate NAME [--yes]` / `rm NAME [--yes]` | a new secret, or remove; the old secret or the address ends at once | `POST /api/hooks/:name/rotate`, `DELETE /api/hooks/:name` |
+| `space messenger ls` | talking to an agent from Feishu ([messengers.md](messengers.md)): the connection, who may write, what was ignored | `GET /api/messengers` |
+| `space messenger connect feishu [--app-id ID] [--secret-stdin]` / `disconnect feishu [--yes]` | set the Feishu app (asks for its id and secret; a script pipes the secret), or forget it | `POST`, `DELETE /api/messengers/feishu` |
+| `space messenger bind NAME [--id ou_…] [--agent APP/AGENT] [--approve on\|off]` / `set NAME …` / `unbind NAME [--yes]` | let a person write (prints the code they send to the bot), change their agent or whether they may approve, or remove them | `POST /api/messengers/feishu/people`, `PATCH`, `DELETE /api/messengers/feishu/people/:name` |
 | `space peer ls` | how each peer is reached (`connection`, or `legacy` for `SPACE_PEER_*`, with a line naming `space peer migrate` while any is left), health, snapshot age, app counts | `GET /api/peers` |
 | `space peer rename OLD NEW` | rename a peer: its `.env` lines and everything the hub keeps under its name; publishes `space/peer.renamed` ([peers.md](peers.md#renaming-a-peer)) | `POST /api/peers/:peer/rename` |
 | `space peer migrate NAME \| --all [--manual \| --finish] [--dry-run] [--keep-legacy] [--hub-url URL] [--hub-headers H] [--peer-id ID] [--wait S]` | move a `SPACE_PEER_*` peer onto a package connection under the same name, keeping what the hub stores for it: the connection, the peer asked to dial back with full trust (or the commands to run there, `--manual`, then `--finish`), a bounded check, the `.env` lines commented out; no restart; exit 1 when a peer is not moved ([peers.md](peers.md#moving-a-legacy-peer)) | `GET /api/peers`, `POST /api/peers/:peer/migrate` |
