@@ -275,8 +275,7 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 - On Windows the workspace has to be on a local NTFS disk: a network drive, FAT and exFAT have no socket files or no access lists, and Settings says what failed. The other secrets of a workspace (`.env`, `run/`) have only the access list of the folder it is in, so keep it in the user's profile, where it is by default.
 - The computer has to be awake. One that slept notices within about 80 seconds that its connection to the relay is gone, and dials again by itself. On Windows the Space also needs its user to be logged on ([release.md](release.md#the-background-service)).
 - Apps installed from source, the remote desktop, webhooks and the links between machines do not use it. Those keep the road they have.
-- Let's Encrypt gives a registered domain 50 new certificates a week, and every Space on a relay takes one. A relay for many people has to ask for more, or have its domain put on the Public Suffix List.
+- A relay lets in only as many new Spaces a week as there are certificates for its domain ([certificates a week](#certificates-a-week)). One for many people has to ask Let's Encrypt for more.
 - The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.
-- `--open` lets one address fill the relay's places for Spaces. A relay for everybody needs a limit there first.
 - Somebody with several addresses can fill the places of one Space at the relay and keep its phones out while they go on. The Space at home and the others are not touched.
 - One relay, one machine: while it is down, nobody gets in from outside. The Space at home is not affected.

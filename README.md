@@ -130,7 +130,7 @@ To open it on your phone or another computer, from anywhere, use **Settings › 
 space remote pair
 ```
 
-It shows a QR code and a link, and lets the device in once you allow it. It needs no account and no domain, and it is off until you turn it on. Servers on Windows, apps installed from source, webhooks and the remote desktop do not go this way yet. → [remote access](docs/remote.md)
+It shows a QR code and a link, and lets the device in once you allow it. It needs no account and no domain, and it is off until you turn it on. Apps installed from source, webhooks and the remote desktop do not go this way yet. → [remote access](docs/remote.md)
 
 Add the rest when you need it, each with `space setup <name>`:
 
