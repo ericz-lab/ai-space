@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test as always } from "bun:test";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { createServer as createSocketServer } from "node:net";
 import { connect as connectTls } from "node:tls";
@@ -13,8 +13,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
+const test = always.skipIf(process.platform === "win32");
+
 const ZONE = "relay.test";
-const tls = await testCertificate([`connect.${ZONE}`]);
+const tls = process.platform === "win32" ? { key: "", cert: "" } : await testCertificate([`connect.${ZONE}`]);
 const ends: (() => void)[] = [];
 afterEach(() => { for (const end of ends.splice(0).reverse()) end(); });
 

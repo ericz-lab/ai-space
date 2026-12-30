@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test as always } from "bun:test";
 import { mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,8 +12,11 @@ import { RemoteAccess, type RemoteOptions } from "./service.ts";
 import { testAuthority, testCertificate } from "./testing.ts";
 import { isRemote } from "./through.ts";
 
+// Certificates come from openssl and the entry is a socket file: neither on Windows, where remote access is not offered.
+const test = always.skipIf(process.platform === "win32");
+
 const ZONE = "relay.test";
-const tls = await testCertificate([`connect.${ZONE}`]);
+const tls = process.platform === "win32" ? { key: "", cert: "" } : await testCertificate([`connect.${ZONE}`]);
 const ends: (() => unknown)[] = [];
 afterEach(async () => { for (const end of ends.splice(0).reverse()) await end(); });
 async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {

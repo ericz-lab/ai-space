@@ -37,7 +37,8 @@ const sleep=(ms)=>new Promise((r)=>setTimeout(r,ms));
 (async()=>{
 const code=location.hash.slice(1);
 history.replaceState(null,"",location.pathname);
-if(!code)return say("none");
+// A redirect keeps the fragment of the page it came from, such as "#/settings": that is no code.
+if(!/^[\\w-]{16,}$/.test(code))return say("none");
 say("busy");
 let c;try{c=await post("/pair/claim",{code})}catch{return say("net")}
 if(!c.claim)return say("over");
