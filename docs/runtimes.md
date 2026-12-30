@@ -2,7 +2,7 @@
 
 For detailed model selection and request examples, see [Model Tiers and Request Modes](model-tiers-and-modes.md).
 
-Status: implemented for Claude Code (`claude-code`), DeepSeek Harness (`deepseek-harness`), the Anthropic Messages API (`anthropic-api`), Codex CLI (`codex-cli`: completions, agent runs, local chat and images), and Antigravity CLI (`agy-cli`: local agent runs and chat only, never completions). Other coding agents and model APIs are added as further kinds; the interface below is what they implement.
+Status: implemented for Claude Code (`claude-code`), DeepSeek Harness (`deepseek-harness`), the Anthropic Messages API (`anthropic-api`), Codex CLI (`codex-cli`: completions, agent runs, local chat and images), Antigravity CLI (`agy-cli`: local agent runs and chat only, never completions), and any agent that speaks the Agent Client Protocol (`acp`: local agent runs and chat, declared in `runtimes.yaml`; [below](#acp-agents)). Other coding agents and model APIs are added as further kinds; the interface below is what they implement.
 
 ## Why one layer
 
@@ -18,7 +18,7 @@ ai-space starts an AI runtime in three places: the model service answers an app'
 
 A fourth, optional operation, `image`, makes pictures for the model service's `POST /api/model/image` ([model.md](model.md#images)): `codex-cli` has it, and so does a deprecated `anthropic-api` runtime through the built-in model gateway. A picture from the built-in model gateway needs no runtime: the app names a picture model of the gateway ([model.md](model.md#models)).
 
-A runtime is an agent CLI (Codex CLI, Claude Code, DeepSeek Harness, Antigravity CLI). The built-in model gateway is not one: an app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway with no runtime, and pictures and speech from the gateway never need one. A runtime may still use the gateway's Messages API (Claude Code with `gateway: space`). A gateway provider may not be named like a runtime, since `name/model` goes to the runtime.
+A runtime is an agent CLI (Codex CLI, Claude Code, DeepSeek Harness, Antigravity CLI, or an ACP agent). The built-in model gateway is not one: an app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway with no runtime, and pictures and speech from the gateway never need one. A runtime may still use the gateway's Messages API (Claude Code with `gateway: space`). A gateway provider may not be named like a runtime, since `name/model` goes to the runtime.
 
 An adapter declares which of the three it supports (`capabilities`). A caller asking for one it lacks gets a clear error (a 400 from the model API, a 501 from chat, a failed run from the scheduler), never a silent fallback to another runtime. The one way an answer moves to another runtime is a [fallback list](model-machines.md#fallback) the operator wrote, for account and link failures only, and the ledger row says so.
 
@@ -32,6 +32,7 @@ Every operation reports what the runtime said about the model call, token counts
 | `deepseek-harness` | yes, local or ssh | yes | yes, with ACP live chat | a DeepSeek API key in the harness home, or the harness's signed-in account | `dsh --profile headless --json` for answers and agent runs, the task on stdin; `--session-id` for continuity; `dsh --profile acp` (Agent Client Protocol over stdio) for live chat, approvals, resume and cancel (no steering). A `--patch` overlay per run sets the system prompt, model, thinking (`reasoningEffort`), tool rows and, for an agent task, the sandbox and approval preset: an answer runs with the harness identity, runtime context and every tool off (6,872 input tokens as shipped → 32), a chat keeps them and adds the agent's prompt as persona. `provider: deepseek-account` uses the signed-in account instead of an API key. Usage from the `step_end` events, cost from DeepSeek's list prices at peak (off-peak is half), from the price module ([prices.md](prices.md)). Chat events are translated into Claude Code's `stream-json`; transcripts read from the harness's session log. Live chat passes images when the harness advertises an image-capable route (the signed-in account route does); answers, agent runs and one-shot chats refuse files. |
 | `codex-cli` | yes, local or ssh | yes | yes, local | the CLI’s own Codex login | Slim or full completions with per-request instructions; `codex exec` agent runs in the app directory; persistent full-context chat with `exec resume`; see below. |
 | `agy-cli` | no | yes, local | yes, local, with ACP live chat | the CLI’s own login (`agy`) | `agy --input-format stream-json --output-format stream-json --disable-slash-commands` for agent runs and one-shot chat; `agy acp` (Agent Client Protocol over stdio) for live chat with approvals, cancel, images, model/mode/effort switching and `session/load` transcript replay. Intentionally does not implement `complete` (never used as a raw model proxy). Sign-in status is probed via `agy models` (token-free). |
+| `acp` | no | yes, local | yes, local | the agent's own, in a terminal | One adapter for every agent that speaks the Agent Client Protocol over stdio: its command is in `runtimes.yaml`, what it can do is what it announces ([ACP agents](#acp-agents)). |
 | `anthropic-api` | yes | no | no | an API key, or the built-in model gateway's token (`gateway: space`) | `POST /v1/messages`. Files (images) go as base64 image blocks; tools refused. Cost from Anthropic's list prices in the price module ([prices.md](prices.md)): the owner's `anthropic/<model>`, the catalogue, models.dev. With `gateway: space` (deprecated: an app names a gateway model instead; it still loads and answers, and is no longer offered in Settings) and a gateway provider with an OpenAI-style base, also `image` ([model-gateway.md](model-gateway.md#the-messages-api-anthropic-api-with-gateway-space-deprecated)). |
 
 ## Configuration
@@ -61,6 +62,14 @@ runtimes:
     profile: headless            # optional: answers and agent runs; default shown
     liveProfile: acp             # optional: live chat; default shown
     provider: deepseek-official  # optional: model route; use deepseek-account for the signed-in account
+  gemini:
+    kind: acp                    # any agent that speaks the Agent Client Protocol (#acp-agents)
+    preset: gemini-cli           # optional: fills in what is left out below (#acp-presets)
+    bin: gemini                  # the command (string or list); needed without a preset
+    args: [--acp]                # optional: what makes it speak ACP
+    title: Gemini CLI            # optional: what messages call it; default the runtime's name
+    env: { REGION: eu }          # optional: added to its environment; never a secret
+    modes: { ask: default }      # what stands for each permission level in it: ask, edit, plan, full
 machines:                        # optional: ssh logins that answer as <machine>:<runtime>/<model>
   bare: { ssh: bare-alias }      # (docs/model-machines.md); a runtime's own ssh: still works, with a boot warning
 fallback:                        # optional: where a call goes when its account or link fails (docs/model-machines.md#fallback)
@@ -173,9 +182,11 @@ The gateway's own models need no runtime in the file: a conversation picks one d
 
 ## Code
 
-`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface, `chatFeatures`), `kinds.ts` (what each kind can do: `KIND_TRAITS`), `process.ts` (spawn, collect, kill the process group on timeout), `tar.ts` (in-memory tar archives for SSH requests), `tool-text.ts` (clipping tool output), `plain-command.ts` (whether a command is one plain call), `claude-code.ts`, `codex-cli.ts` (Codex completions, agent runs, chat and images), `codex-stream.ts` (opt-in local `codex app-server` text-delta completions), `codex-upgrade.ts` (reading `codex debug models` at boot and `space codex-upgrade`), `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `gateway-env.ts` (a Claude Code process's environment for a model gateway, the built-in one or another by its address), `own-access.ts` (whether a CLI that is not signed in can answer all the same), `discover.ts` (installed agent CLI discovery and initial `runtimes.yaml`), `transcripts.ts` (past sessions from each runtime's records), `cli-handoff.ts` (finding and opening a CLI session that a chat continues), `config.ts` (`runtimes.yaml` and the environment fallback), `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added from the panel or `space setup`), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-codex.ts`, `testing-codex-stream.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts` and `testing-live.ts` (the fake CLIs tests use).
+`src/space/runtimes/`: `types.ts` (operations, specs, adapter interface, `chatFeatures`), `kinds.ts` (what each kind can do: `KIND_TRAITS`), `process.ts` (spawn, collect, kill the process group on timeout), `tar.ts` (in-memory tar archives for SSH requests), `tool-text.ts` (clipping tool output), `plain-command.ts` (whether a command is one plain call), `claude-code.ts`, `codex-cli.ts` (Codex completions, agent runs, chat and images), `codex-stream.ts` (opt-in local `codex app-server` text-delta completions), `codex-upgrade.ts` (reading `codex debug models` at boot and `space codex-upgrade`), `live.ts` (live chat's process pool and events), `claude-live.ts`, `codex-live.ts`, `deepseek-live.ts` and `agy-live.ts` (live chat over each runtime's protocol), `acp-peer.ts` (the Agent Client Protocol's transport, shared by every runtime that speaks it), `acp.ts`, `acp-live.ts` and `acp-presets.ts` (any [ACP agent](#acp-agents)), `deepseek-harness.ts`, `agy-cli.ts`, `anthropic-api.ts`, `gateway-env.ts` (a Claude Code process's environment for a model gateway, the built-in one or another by its address), `own-access.ts` (whether a CLI that is not signed in can answer all the same), `discover.ts` (installed agent CLI discovery and initial `runtimes.yaml`), `transcripts.ts` (past sessions from each runtime's records), `cli-handoff.ts` (finding and opening a CLI session that a chat continues), `config.ts` (`runtimes.yaml` and the environment fallback), `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added from the panel or `space setup`), `registry.ts` (by name, `runtime/model` resolution), `testing.ts`, `testing-codex.ts`, `testing-codex-stream.ts`, `testing-dsh.ts`, `testing-dsh-acp.ts`, `testing-agy.ts`, `testing-acp.ts` and `testing-live.ts` (the fake CLIs tests use).
 
 ### Adding a kind
+
+An agent that speaks the Agent Client Protocol needs no kind and no code: declare it as [`kind: acp`](#acp-agents).
 
 A new kind is a name in `RUNTIME_KINDS` (`types.ts`), its spec and the keys `config.ts` accepts for it, an adapter and its case in `registry.ts`, and two per-kind tables that the compiler makes complete (each is a `Record<RuntimeKind, ...>`, so a kind missing from one is a type error):
 
@@ -201,7 +212,7 @@ Use these four names consistently when discussing models or selecting them in re
 | Intermediate | `intermediate` | Opus (`opus`) | Sol (`gpt-6.1-sol`) | `deepseek-flash` | `gemini-4-neon-high` |
 | Advanced | `advanced` | Fable (`fable`) | Astra (`gpt-6-astra`) | `deepseek-v4-pro` | `gemini-4-neon-xhigh` |
 
-These are operator-defined tiers, not a claim that two providers' models perform identically. Availability depends on the CLI and account. `codex/basic` selects Codex Luna; `claude/advanced` selects Claude Fable. A bare `advanced` uses the default runtime. Concrete model IDs still work. Unknown or unavailable models fail without silently switching provider or using a more expensive model; a [fallback list](model-machines.md#fallback) switches only as written, never to a higher tier, and the ledger records it. The DeepSeek Harness tiers are defaults: Flash serves basic, junior and the default intermediate, and only advanced uses Pro; a `models` mapping pins other names. The Anthropic API has no default tier mapping; its `models:` pins give it one ([model-gateway.md](model-gateway.md)).
+These are operator-defined tiers, not a claim that two providers' models perform identically. Availability depends on the CLI and account. `codex/basic` selects Codex Luna; `claude/advanced` selects Claude Fable. A bare `advanced` uses the default runtime. Concrete model IDs still work. Unknown or unavailable models fail without silently switching provider or using a more expensive model; a [fallback list](model-machines.md#fallback) switches only as written, never to a higher tier, and the ledger records it. The DeepSeek Harness tiers are defaults: Flash serves basic, junior and the default intermediate, and only advanced uses Pro; a `models` mapping pins other names. The Anthropic API has no default tier mapping; its `models:` pins give it one ([model-gateway.md](model-gateway.md)). An ACP agent has one tier of its own, `intermediate`, whose model is the runtime's name and means "whatever the agent itself runs on"; `models:` names others, by the ids the agent offers.
 
 Each runtime may override versions with a `models` mapping. The ledger records the resolved concrete model, not the alias:
 
@@ -335,7 +346,7 @@ A turn may name directories outside its working directory that the agent reads a
 
 <a id="space-commands"></a>`ChatTurn.spaceCommands` names the `space` commands ai-space asks the person about itself ([permissions.md](permissions.md#switches)), or that change only what the agent may or the person can undo ([interface.md](interface.md#the-way-back)). Claude Code gets them in its allowed tools. Codex's sandbox keeps a command from the Space, so it asks to run one outside; a request for plain calls of named commands (`plain-command.ts`: one, or several joined by `&&` when each is a named one; every word literal, its input at most a here-document with a quoted delimiter or literal words from `printf`) is let through, anything more is asked as before. Codex also keeps variables named TOKEN from the commands it runs: a live turn's `SPACE_RUN_TOKEN` is set in its thread's configuration (`shell_environment_policy.set`), so `space` calls as the turn and not as the owner.
 
-What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all of them; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; [compact and side questions](#compact-and-side-questions) all three; DeepSeek Harness none, `plan` being its read-only default); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
+What each kind does with the `plan` permission mode, an `effort`, a message added while it runs and a fork is recorded once, by kind, as `chatFeatures` in `src/space/runtimes/types.ts` (Claude Code all of them; Codex plan, steer and fork, no effort; Antigravity plan and effort, no steer or fork; [compact and side questions](#compact-and-side-questions) all three; DeepSeek Harness none, `plan` being its read-only default; an [ACP agent](#acp-agents) what it announced, so its adapter carries its own `features`); the Orders page reads it as `capabilities` ([orders.md](orders.md#mode-and-effort)).
 
 A turn with `fork` runs on a copy of the session it names, under a new id ([sessions.md](sessions.md#fork)): Claude Code adds `--fork-session` to `--resume`, Codex's live process calls `thread/fork` instead of `thread/resume` and its one-shot turn runs `codex exec … fork <sid>`. A fork never goes to the live process of the session it copies.
 
@@ -355,7 +366,7 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
-Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`; approvals, steering where supported, stop and reuse were also checked against the real CLIs.
+Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`, `acp.test.ts` runs the generic adapter against `testing-acp.ts` ([what is verified](#verified--not-verified)); approvals, steering where supported, stop and reuse were also checked against the real CLIs.
 
 ### The list of steps
 
@@ -367,6 +378,7 @@ Motivation: in a long piece of work the person sees what is done, what runs and 
 | Codex | `update_plan`, the whole list in each call | Codex 0.175 leaves it out; the app server is started with `-c tools.update_plan.enabled=true` |
 | DeepSeek Harness | `todo_write`, on by default with its own guidance | nothing; a list it writes is drawn |
 | Antigravity | none over ACP | nothing |
+| ACP agents | the protocol's `plan` update, the whole list each time | nothing is asked for; a list the agent sends is drawn as `TodoWrite` |
 
 - **When.** A conversation's turn (`interactive`, no side question) gets one paragraph more in its system prompt, `stepsPrompt` in `src/space/agents/assistant-prompt.ts`: a list for about three or more separate steps, never for a question or a quick single action, one step in progress at a time, each checked off when done, in the person's language. It names the kind's own tool (`stepTool` in `KIND_TRAITS`); a kind without one gets no paragraph. The Fix Engineer and the page editor, whose pages show no list, get none. One-shot turns, completions (titles, classification) and agent runs get neither the tool nor the paragraph.
 - **What it costs.** Measured on the requests Claude Code 2.1.358 and Codex 0.175 send. Claude Code on Anthropic's API names the tool and loads its definition when it is wanted: 12 characters a request. Through a model gateway the definition is in every request: 930 characters with `TodoWrite`, about 230 tokens; the Task tools would be 8,537, about 2,100, which is why it is `TodoWrite`. Codex: 524 bytes, about 130 tokens (`gpt-6-sol`). The paragraph is 312 characters. A turn that writes a list also makes a call for each step it checks off.
@@ -387,6 +399,94 @@ Motivation: on a phone the first answer came seconds after Send, and most of tha
 - Only the person's own page may ask; an app's token gets 403. On a peer it goes through `/api/peers/:peer/agents/:app/:agent/warm`; one without the route answers 404, and its turn starts the process as before.
 
 The shell asks when a finger or the pointer goes into the box or the microphone, or at the first letter, and again when the model, the level or the effort changes (`warmUp` in `src/web/shell/talk-state.ts`); not while a turn runs, for a machine that is away, or where nothing can answer.
+
+## ACP agents
+
+Motivation: DeepSeek Harness and Antigravity each took an adapter of their own though both speak the same protocol. More agents speak it than ai-space could follow one by one, so one adapter runs any of them from a few lines of `runtimes.yaml`.
+
+The [Agent Client Protocol](https://agentclientprotocol.com) is JSON-RPC, one message a line, over the agent's stdin and stdout. ai-space speaks version 1, the stable one; an agent that answers with another version is refused with that reason.
+
+```yaml
+runtimes:
+  gemini: { kind: acp, preset: gemini-cli }     # all of it from the preset
+  mine:
+    kind: acp
+    bin: /opt/mine/bin/agent                    # no preset: the command is needed
+    args: [serve, --acp]
+    env: { MINE_REGION: eu }
+    models: { basic: acme/small, advanced: acme/large }
+    modes: { ask: careful, edit: auto-edit, full: yolo }
+```
+
+An unknown key, preset or level is an error at load. `env` refuses names that look like a secret (`…KEY`, `…TOKEN`, `…SECRET`, `…PASSWORD`) and ai-space's own `SPACE_…`: a key belongs in the workspace `.env` or in the agent's own sign-in. A key in `runtimes.yaml` wins over the preset's; `modes` are put together level by level.
+
+### Permission levels
+
+The protocol has no permission levels, only modes that each agent names itself. `modes:` says which one stands for each [level](permissions.md#the-level). It is set before the prompt and must be one the agent offers; otherwise the turn ends with that reason and nothing was run.
+
+| Level | with a mode | without one |
+| --- | --- | --- |
+| Ask first (the default) | that mode; each request goes to the person | **refused**: nothing says that the agent asks before it acts. `ask: own` is the owner's word that the agent's own settings make it ask; ai-space then leaves its mode alone, and it goes with no other mode |
+| Edit files | that mode; what it still asks goes to the person | runs as Ask first and says so; with nobody there, refused |
+| Plan only | that mode | refused |
+| Full | that mode, and every request is answered yes | the `ask` mode, and every request is answered yes |
+
+- **A yes is for one time.** ai-space picks `allow_once` and never `allow_always`: how far a lasting yes reaches is the agent's to say, not the card's. A request that offers no `allow_once` is refused, and the chat says so.
+- Several `allow_once` answers to one request (accept a plan and go on in this or that way) are shown as a question with those choices, at Full too.
+- **Nobody there** (an agent task, a one-shot turn): a request is refused.
+- An agent that leaves the mode it was given says so in the chat, and the next turn sets it again.
+- The level is as good as the agent's own mode. ai-space puts no sandbox around an ACP agent: what it does without asking, ai-space does not see beforehand.
+
+### What an agent can do
+
+Read from what it announces, never from its name:
+
+| | from | when it is missing |
+| --- | --- | --- |
+| go on with a conversation | `sessionCapabilities.resume`, else `loadSession` | the turn says that a new conversation is needed; within one process it goes on as usual |
+| history | `loadSession`: the agent plays the conversation back, no model is asked | the panel shows none for it |
+| pictures | `promptCapabilities.image` | the turn is refused with that reason |
+| effort | a config option of the category `thought_level` | not offered |
+| plan | `modes.plan`, and the agent offers that mode | not offered; the turn is refused |
+| model | a config option of the category `model`, or the older `models` | `models:` is refused with that reason; without it the agent's own model |
+| ai-space's instructions | `sessionCapabilities.systemPrompt` | sent before the conversation's first message, and left out when it is read back |
+| directories beyond its own | `sessionCapabilities.additionalDirectories` | not passed |
+| signed in | `auth/status` | unknown: the status table leaves it open, and a turn shows the agent's own refusal |
+
+`plan` and `effort` are known once a process of the agent ran; until then `plan` follows `modes:` and `effort` is off. No ACP agent takes a message into a running turn, forks, compacts or answers side questions here: version 1 has no stable request for them. ai-space offers the agent no files, terminal or MCP servers of its own (`clientCapabilities` is empty), so it works with its own tools. Completions are not possible: the protocol has no request without the agent's own prompt and tools around it. A cost is not recorded, as the protocol's figures are the session's and not the turn's.
+
+A stop sends `session/cancel` and answers open requests as cancelled; an agent that has not stopped after 4 s is ended with what it started. A line that is not JSON-RPC is passed over (the last one is quoted when the agent never answers the handshake); an agent that ends in mid-turn ends the turn with its last words, and the next message starts it again.
+
+### ACP presets
+
+Only what the agent's own documentation states (read 2026-12-29). None of these is installed on the machine this was built on, so **no preset has run against its real agent**.
+
+| `preset` | command | `modes` it fills in | confirmed in |
+| --- | --- | --- | --- |
+| `gemini-cli` | `gemini --acp` | ask `default`, edit `autoEdit`, plan `plan`, full `yolo` | [ACP mode](https://geminicli.com/docs/cli/acp-mode/); `plan` is there only when plan mode is on in the CLI |
+| `qwen-code` | `qwen --acp` | ask `default`, edit `auto-edit`, plan `plan`, full `yolo` | [`docs/users/integration-zed.md`](https://github.com/QwenLM/qwen-code/blob/main/docs/users/integration-zed.md) |
+| `goose` | `goose acp` | ask `approve`, full `auto` | [`goose-cli-commands.md`](https://github.com/aaif-goose/goose/blob/main/documentation/docs/guides/goose-cli-commands.md), `goose-permissions.md`; the mode ids from its source. Its own default is `auto`, which asks nothing, so Ask first sets `approve` |
+| `opencode` | `opencode acp` | none | [ACP](https://opencode.ai/docs/acp/), [permissions](https://opencode.ai/docs/permissions/). Allows everything unless its own configuration says `ask` |
+| `copilot-cli` | `copilot --acp --stdio` | none | [ACP server](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server), a public preview; whether it asks by default is not said |
+| `kiro-cli` | `kiro-cli acp` | none | [ACP](https://kiro.dev/docs/cli/acp/); whether it asks by default is not said |
+
+To use one: install the CLI, sign in with its own command in a terminal, add the runtime, restart ai-space. The last three refuse Ask first until the owner has seen to it that the agent asks (for OpenCode 2: rules in `permissions` of its `opencode.jsonc` with `"effect": "ask"` for `edit` and `shell` at least; version 1 names them otherwise) and written `modes: { ask: own }`.
+
+DeepSeek Harness and Antigravity keep their kinds: tiers, a `--patch` overlay, one-shot runs, compacting and their own session files have no counterpart in the protocol. They share its transport (`acp-peer.ts`) with this one. Those two still take `allow_always` where a request has no `allow_once`, as before.
+
+### Verified / Not verified
+
+Verified:
+
+- Against a scripted stand-in (`testing-acp.ts`, `acp.test.ts`): streamed text and thoughts, tool calls and changes, plans, a permission allowed, refused, cancelled and with several choices, each level with and without its mode, stop, a stop the agent ignores, a crash in mid-turn, malformed lines, resume, load, models, effort, history, the sign-in state.
+- Against a real agent, Antigravity CLI 1.6.5 (`agy acp`, declared as `kind: acp` with no preset), on a Mac, 2026-12-29: chat with streamed text, commands allowed and refused, a second turn, a stop, history. In an isolated Server's page: the approval card, the answer, and the conversation continued after the Server was restarted.
+- DeepSeek Harness (`dsh --profile acp`) as `kind: acp`: opened and resumed a session. Its answer is not verified: that machine had no API key for the route, and the turn ended with that reason.
+
+Not verified:
+
+- The six presets with their real agents: command, mode names, and that each asks in its `ask` mode.
+- `session/load` for going on (Antigravity has `resume`), several `allow_once` choices, `auth/status`, an agent's own plan and changes shown as diffs: with the stand-in only.
+- Pictures and agent tasks with a real agent; Linux and Windows.
 
 ## Compact and side questions
 

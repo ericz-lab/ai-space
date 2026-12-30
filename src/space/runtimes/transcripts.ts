@@ -16,7 +16,7 @@ import { clipOutput, monitorInput, taskNotice, toolErrorText } from "./tool-text
  *   Codex             $CODEX_HOME/sessions/<date>/rollout-<time>-<sid>.jsonl
  */
 
-export const SESSION_ID_RE = /^[a-z0-9-]{8,72}$/i;
+export const SESSION_ID_RE = /^[a-z0-9_-]{8,72}$/i;
 
 // ---------------------------------------------------------------- claude code
 
@@ -216,7 +216,7 @@ function lastAi(msgs: TranscriptMessage[]): Extract<TranscriptMessage, { role: "
   return fresh;
 }
 
-function addText(msgs: TranscriptMessage[], text: string): void {
+export function addText(msgs: TranscriptMessage[], text: string): void {
   const last = lastAi(msgs);
   last.text += (last.text ? "\n\n" : "") + text;
   (last.steps ??= []).push({ kind: "text", text });
@@ -240,7 +240,7 @@ function addNotices(msgs: TranscriptMessage[], text: string): boolean {
   return added;
 }
 
-function addTool(msgs: TranscriptMessage[], name: string, input: unknown, output = "", failed = false): ToolStep {
+export function addTool(msgs: TranscriptMessage[], name: string, input: unknown, output = "", failed = false): ToolStep {
   const last = lastAi(msgs);
   last.tools.push({ name, hint: toolHint(input) });
   const step: ToolStep = { kind: "tool", name, input: clip(monitorInput(name, input) ?? stepInput(input)), output: clipOutput(output, STEP_MAX), failed };

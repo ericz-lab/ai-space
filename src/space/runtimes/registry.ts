@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import type { GatewayLink } from "../gateway/types.ts";
+import { createAcp } from "./acp.ts";
 import { createAgyCli } from "./agy-cli.ts";
 import { createAnthropicApi } from "./anthropic-api.ts";
 import { createClaudeCode } from "./claude-code.ts";
@@ -8,7 +9,7 @@ import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./gateway-env.ts";
 import { GATEWAY_RUNTIME, gatewayModelGone, gatewayPick, type GatewayChoices } from "./gateway-models.ts";
-import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
+import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type ChatFeatures, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
 /**
  * The configured runtimes by name, and the rule that turns a model string
@@ -63,7 +64,7 @@ export function splitMachine(model: string): { machine: string; runtime: string;
   return { machine: head.slice(0, colon), runtime: head.slice(colon + 1), model: model.slice(slash + 1) };
 }
 
-export type RuntimeView = { name: string; kind: string; backend: string; capabilities: RuntimeAdapter["capabilities"]; default: boolean };
+export type RuntimeView = { name: string; kind: string; backend: string; capabilities: RuntimeAdapter["capabilities"]; features?: ChatFeatures; default: boolean };
 
 /**
  * Operator vocabulary: basic/基础, junior/初级, intermediate/中级, advanced/高级.
@@ -78,6 +79,9 @@ export const TIER_DEFAULTS: Partial<Record<RuntimeSpec["kind"], TierModels>> = {
   // Antigravity CLI native Gemini 4 models (chat & agent runs only; never complete).
   "agy-cli": { basic: "gemini-4-hydrogen-medium", junior: "gemini-4-carbon-medium", intermediate: "gemini-4-neon-high", advanced: "gemini-4-neon-xhigh" },
 };
+
+/** A runtime's tiers before `models:`. An ACP agent stands under its own name for whatever model it runs on, so one without `models:` can be chosen. */
+const tierDefaults = (spec: RuntimeSpec): TierModels => (spec.kind === "acp" ? { intermediate: spec.name } : { ...TIER_DEFAULTS[spec.kind] });
 
 /**
  * A runtime's configuration as it applies on a `machines:` login: without what names this machine's
@@ -139,7 +143,7 @@ export class RuntimeRegistry {
       this.byName.set(spec.name, sshHost ? { ...adapter, machine: sshHost } : adapter);
       this.specs.set(spec.name, spec);
       // Claude Code through another gateway: a pinned tier is that gateway's id, an unpinned one Claude Code's own alias.
-      this.models.set(spec.name, { ...TIER_DEFAULTS[spec.kind], ...spec.models });
+      this.models.set(spec.name, { ...tierDefaults(spec), ...spec.models });
     }
     for (const [key, list] of Object.entries(config.fallback ?? {})) this.fallback.set(key, [...list]);
     if (config.default === undefined) this.byDefault = undefined;
@@ -158,14 +162,14 @@ export class RuntimeRegistry {
     if (this.byName.has(spec.name)) return false;
     this.byName.set(spec.name, createAdapter(spec, this.deps));
     this.specs.set(spec.name, spec);
-    this.models.set(spec.name, { ...TIER_DEFAULTS[spec.kind], ...spec.models });
+    this.models.set(spec.name, { ...tierDefaults(spec), ...spec.models });
     return true;
   }
 
   /** Tier models read from a runtime's own catalogue; the runtimes.yaml `models` pins still win. */
   applyCatalogTiers(name: string, tiers: TierModels): void {
     const spec = this.specs.get(name);
-    if (spec) this.models.set(name, { ...TIER_DEFAULTS[spec.kind], ...tiers, ...spec.models });
+    if (spec) this.models.set(name, { ...tierDefaults(spec), ...tiers, ...spec.models });
   }
 
   /** A runtime by name, the one of the gateway's own models (gateway-models.ts) too, which no list here names. */
@@ -349,7 +353,7 @@ export class RuntimeRegistry {
   }
 
   list(): RuntimeView[] {
-    return [...this.byName.values()].map((r) => ({ name: r.name, kind: r.kind, backend: r.backend, capabilities: r.capabilities, default: r === this.default }));
+    return [...this.byName.values()].map((r) => ({ name: r.name, kind: r.kind, backend: r.backend, capabilities: r.capabilities, ...(r.features ? { features: r.features } : {}), default: r === this.default }));
   }
 
   /** Close every runtime's live chat processes (service shutdown; docs/runtimes.md#live-chat). */
@@ -410,6 +414,8 @@ function createAdapter(spec: RuntimeSpec, deps: RegistryDeps): RuntimeAdapter {
       return createDeepseekHarness(spec);
     case "agy-cli":
       return createAgyCli(spec);
+    case "acp":
+      return createAcp(spec);
   }
 }
 

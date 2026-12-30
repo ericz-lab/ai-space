@@ -19,7 +19,7 @@ export type Origin = {
 };
 
 /** Session ids as the Space accepts them (ai-space `SESSION_ID_RE`). */
-export const SESSION_ID = /^[a-z0-9-]{8,72}$/i;
+export const SESSION_ID = /^[a-z0-9_-]{8,72}$/i;
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
 /** What the CLI sends: only the fields its environment has. */
