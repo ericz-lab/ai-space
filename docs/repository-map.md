@@ -1231,6 +1231,7 @@ The web UI, bundled by Bun as the Server starts:
 - `send-once.ts` (a person's message sent with one id and asked about until the Space answers; docs/panel.md#a-message-is-taken-once)
 - `request-id.ts` (`requestId`, the UUID that names one submission, also where `crypto.randomUUID` is missing: plain http; the chat widget's bundle shares it)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)
+- `unsaved-layout.ts` (what of the layout is still to be saved after another save went through)
 - `i18n.ts` (language detection, `useLang`, `localized` for manifest text)
 - `motion.ts` (`reducedMotion()`, the system's reduced-motion setting, and `scrollBehavior()` for a scroll the panel starts), `narrow.ts` (`data-narrow` and `data-box`, a page's or a box's own width for the stylesheets where a size container would hold a scroller), `offline-last.ts` (machines that do not answer, last in a list: pure), `pictures-again.ts` (a picture of this Space's that a weak link broke, asked for again)
 - `format.ts` (time and number text without React, in the panel's language: relative times, a row's short time, dates, durations, a task's schedule, token counts for a usage table and for a transcript, the browser's zone)
