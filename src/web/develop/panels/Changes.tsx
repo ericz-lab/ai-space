@@ -5,6 +5,7 @@ import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx"
 import { type Selection, STATUS_LETTER, rangeOf, splitPath, tap } from "../../changes-rules.ts";
 import { LOCALE, useLang } from "../../i18n.ts";
 import { type DevelopCommentView, type Scope, type SessionDiff, addComment, commentsMessage, commentsSent, deleteComment, editComment, loadComments, loadDiff } from "./api.ts";
+import HandIn from "./HandIn.tsx";
 import { inSession } from "./rules.ts";
 import { stored } from "../../storage.ts";
 
@@ -14,7 +15,7 @@ import { stored } from "../../storage.ts";
  * hunks with both line numbers. A tap on a line number starts a comment, a second tap in the same
  * hunk takes the lines between; comments are drafts until "Send to the session" sends them all as
  * one message (a steer while a turn runs, the next turn otherwise). The header says the branch and
- * how far it is from its upstream; nothing here commits or pushes.
+ * how far it is from its upstream; under it the work is handed in (HandIn.tsx).
  */
 
 type T = ReturnType<typeof useLang>["t"];
@@ -127,6 +128,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
   return (
     <div className="dp-changes" data-tab="changes">
       <Head t={t} facts={facts} />
+      <HandIn session={session} facts={facts} reloadFacts={reloadFacts} onMoved={load} />
       <div className="dp-scopes" role="radiogroup" aria-label={t("develop.p.scope")}>
         {SCOPES.map((s) => (
           <button key={s.id} type="button" role="radio" aria-checked={scope === s.id} className={`dp-scope${scope === s.id ? " on" : ""}`} onClick={() => (setScope(s.id), setTurn(undefined), setSel(null))}>
