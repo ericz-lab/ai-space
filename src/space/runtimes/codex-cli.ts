@@ -7,7 +7,7 @@ import { spawnCollect } from "./process.ts";
 import { streamCodex } from "./codex-stream.ts";
 import { CodexLive } from "./codex-live.ts";
 import { LivePool, runApart } from "./live.ts";
-import { codexCliArgs, codexConversation } from "./cli-handoff.ts";
+import { codexCliArgs, codexConversation, codexHeld } from "./cli-handoff.ts";
 import { isArchivedRollout } from "./codex-rollouts.ts";
 import { pastNpmShim } from "./npm-shim.ts";
 import { readCodexTranscript, SESSION_ID_RE } from "./transcripts.ts";
@@ -140,7 +140,8 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     interactiveCli: (s) => ({
       argv: pastNpmShim([...bin, ...codexCliArgs(s)], s.env),
       env: s.env,
-      conversation: (since, exclude) => codexConversation(s.cwd, s.sessionId, since, exclude, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
+      held: (pid) => codexHeld(pid),
+      conversation: (since, known) => codexConversation(s.cwd, since, { ...known, expected: s.sessionId }, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
     }),
     closeLiveSession: (sid) => live.closeSession(sid),
   };

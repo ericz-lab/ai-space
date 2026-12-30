@@ -1,6 +1,7 @@
 import { type Fields, isFields } from "../decode.ts";
+import { redact } from "../feedback/context.ts";
 import { readLines, tail } from "./live.ts";
-import { descendants, folderThere, quiet } from "./process.ts";
+import { endProcess, folderThere, quiet } from "./process.ts";
 
 /**
  * The client side of the Agent Client Protocol's transport (agentclientprotocol.com, protocol
@@ -29,6 +30,19 @@ export class AcpError extends Error {
 
 export const ACP_AUTH_REQUIRED = -32000;
 const METHOD_NOT_FOUND = -32601;
+/** Refusing one of these, the agent does not start; its log then often says why, in words the answer lacks. */
+const OPENING = new Set(["initialize", "session/new", "session/load", "session/resume"]);
+/** The log comes on another pipe than the answer, and may be a moment behind it. */
+const LOG_WAIT_MS = 100;
+
+/** What an agent said for its log or its developers, as an error may show it; at most this much of it. */
+const shown = (text: string): string => redact(Bun.stripANSI(text).trim());
+const MAX_SHOWN = 500;
+/** An error's own explanation beside its message ("Internal error"): `data` as text, or its `details`. */
+const detailsOf = (data: unknown): string => {
+  const details = isFields(data) ? data.details : data;
+  return typeof details === "string" ? shown(details).slice(0, MAX_SHOWN) : "";
+};
 
 export type AcpPeerOptions = {
   cmd: string[];
@@ -38,7 +52,7 @@ export type AcpPeerOptions = {
   label: string;
   /** The error of an error answer without words. */
   unexplained: string;
-  /** End the agent's children with it: for a command that may be a wrapper. */
+  /** Ask the agent's children to end with it: for a command that may be a wrapper. */
   tree?: boolean;
   onNotify: (method: string, params: Fields) => void;
   /** A request of the agent's; false when nobody handles it, which is then answered so. */
@@ -52,7 +66,7 @@ export class AcpPeer {
   /** The last line on stdout that was no message. */
   stray = "";
   private readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
-  private readonly calls = new Map<number, { resolve: (r: Fields) => void; reject: (e: Error) => void }>();
+  private readonly calls = new Map<number, { method: string; resolve: (r: Fields) => void; reject: (e: Error) => void }>();
   private readonly stderr: { text: () => string };
   private serial = 0;
   /** Why stdout could not be read further (an event line over the limit); the end is told with it. */
@@ -79,7 +93,7 @@ export class AcpPeer {
     if (!this.alive) return Promise.reject(new Error(`${this.opts.label} is not running`));
     const id = ++this.serial;
     return new Promise((resolve, reject) => {
-      this.calls.set(id, { resolve, reject });
+      this.calls.set(id, { method, resolve, reject });
       this.write({ jsonrpc: "2.0", id, method, params });
     });
   }
@@ -111,20 +125,7 @@ export class AcpPeer {
 
   kill(): void {
     this.alive = false;
-    // Listed before anything ends: a parent's children move to init. Nothing to look for once it is gone.
-    const children = this.opts.tree && this.proc.exitCode === null && process.platform !== "win32" ? descendants(this.proc.pid) : [];
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
-    for (const pid of children) {
-      try {
-        process.kill(pid);
-      } catch {
-        /* already gone */
-      }
-    }
+    endProcess(this.proc, { tree: this.opts.tree });
   }
 
   private line(line: string): void {
@@ -149,7 +150,13 @@ export class AcpPeer {
       this.calls.delete(Number(id));
       if (m.error) {
         const error = isFields(m.error) ? m.error : {};
-        call.reject(new AcpError(typeof error.message === "string" ? error.message : this.opts.unexplained, typeof error.code === "number" ? error.code : undefined));
+        const message = typeof error.message === "string" ? error.message : this.opts.unexplained;
+        const code = typeof error.code === "number" ? error.code : undefined;
+        const refuse = (more: string) => call.reject(new AcpError(more && !message.includes(more) ? `${message}: ${more}` : message, code));
+        const details = detailsOf(error.data);
+        // A missing sign-in explains itself.
+        if (details || code === ACP_AUTH_REQUIRED || !OPENING.has(call.method)) return refuse(details);
+        setTimeout(() => refuse(shown(this.stderr.text()).slice(-MAX_SHOWN)), LOG_WAIT_MS);
       } else call.resolve(isFields(m.result) ? m.result : {});
       return;
     }

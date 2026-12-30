@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { pastNpmShim } from "./npm-shim.ts";
-import { folderThere } from "./process.ts";
+import { endProcess, folderThere } from "./process.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { isPlainCall } from "./plain-command.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -480,11 +480,7 @@ export class CodexLive implements LiveProcess {
 
   private kill(): void {
     this.alive = false;
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
+    endProcess(this.proc);
   }
 }
 

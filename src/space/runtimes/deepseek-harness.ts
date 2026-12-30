@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { remoteDeadline } from "./claude-code.ts";
 import { DshLive } from "./deepseek-live.ts";
 import { LivePool } from "./live.ts";
-import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { endProcess, folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { readDshTranscript } from "./transcripts.ts";
 import { SSH_HOST_PATTERN, type AgentOutcome, type Backend, type ChatCallbacks, type ChatTurn, type CompleteInput, type CompleteOutcome, type DeepseekHarnessSpec, type RuntimeAdapter, type Usage } from "./types.ts";
 
@@ -379,7 +379,7 @@ function chatStream(bin: string[], profile: string, patch: string, t: ChatTurn, 
   return {
     kill: () => {
       killed = true;
-      proc?.kill();
+      if (proc) endProcess(proc);
     },
   };
 }

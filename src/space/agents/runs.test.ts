@@ -177,6 +177,35 @@ describe("run registry", () => {
     expect(runs.get(run.id)).toMatchObject({ status: "timeout" });
   });
 
+  test("the timeout counts from the turn's last event, and stands still while it waits for the person", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 100 });
+    const run = runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" } });
+    for (let i = 0; i < 4; i++) {
+      await Bun.sleep(50);
+      turns[0]!.cb.onEvent(text(`step ${i}`));
+    }
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    // Answered: silence counts again.
+    turns[0]!.cb.onEvent('{"type":"approval_resolved","id":"a","decision":"allow"}');
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min without activity" });
+  });
+
+  test("a turn nobody talks with does not wait for an answer for ever", async () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 20, unattendedWaitMs: 150 });
+    const run = runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" }, unattended: true });
+    turns[0]!.cb.onEvent('{"type":"approval_request","id":"a","tool":"Bash","title":"Run it"}');
+    await Bun.sleep(60);
+    expect(runs.get(run.id)).toMatchObject({ status: "running" });
+    await Bun.sleep(200);
+    expect(runs.get(run.id)).toMatchObject({ status: "timeout", error: "timed out after 0 min without an answer" });
+  });
+
   test("shutdown waits for the grace, then interrupts what is left and refuses new runs", async () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));

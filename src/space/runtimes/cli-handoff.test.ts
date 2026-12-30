@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { GatewayLink } from "../gateway/types.ts";
 import { removeTemp } from "../testing.ts";
 import { createClaudeCode } from "./claude-code.ts";
-import { claudeCliArgs, claudeConversation, codexCliArgs, codexConversation } from "./cli-handoff.ts";
+import { claudeCliArgs, claudeConversation, claudeHeld, codexCliArgs, codexConversation, codexHeld } from "./cli-handoff.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { LivePool, type LiveProcess } from "./live.ts";
 import { claudeProjectDir } from "./transcripts.ts";
@@ -89,7 +89,11 @@ describe("the conversation the CLI wrote", () => {
   });
   afterAll(() => removeTemp(root));
 
-  test("Claude Code: the expected record when it changed, else the newest of the directory not someone else's", async () => {
+  const mine = (sid: string) => ({ sid, unclear: false });
+  const nothing = { sid: null, unclear: false };
+  const unclear = { sid: null, unclear: true };
+
+  test("Claude Code: the expected record when it changed, else the one its process held, never someone else's", async () => {
     const home = join(root, "home");
     const cwd = join(root, "proj");
     await mkdir(cwd, { recursive: true });
@@ -97,35 +101,100 @@ describe("the conversation the CLI wrote", () => {
     await mkdir(dir, { recursive: true });
     const since = Date.now();
     const old = new Date(since - 60_000);
+    const wrote = (held: string | null, exclude: string[] = []) => claudeConversation(cwd, since, { expected: SID, held, exclude }, home);
     await writeFile(join(dir, `${SID}.jsonl`), "{}\n");
-    expect(await claudeConversation(cwd, SID, since, [], home)).toBe(SID);
+    expect(await wrote(null)).toEqual(mine(SID));
     await utimes(join(dir, `${SID}.jsonl`), old, old);
-    expect(await claudeConversation(cwd, SID, since, [], home)).toBeNull();
-    const renamed = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(await wrote(null)).toEqual(nothing);
+    // After `/clear`: another record, which the process was seen in. Without that it may be anyone's.
+    const cleared = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const other = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-    await writeFile(join(dir, `${renamed}.jsonl`), "{}\n");
-    await Bun.sleep(20);
     await writeFile(join(dir, `${other}.jsonl`), "{}\n");
-    expect(await claudeConversation(cwd, SID, since, [other], home)).toBe(renamed);
-    expect(await claudeConversation(cwd, SID, since, [], home)).toBe(other);
+    expect(await wrote(null)).toEqual(unclear);
+    expect(await wrote(cleared)).toEqual(unclear);
+    await writeFile(join(dir, `${cleared}.jsonl`), "{}\n");
+    expect(await wrote(cleared)).toEqual(mine(cleared));
+    expect(await wrote(cleared, [cleared, other])).toEqual(nothing);
   });
 
-  test("Codex: a rollout of this directory, by its session_meta", async () => {
-    const home = join(root, "codex");
-    const cwd = join(root, "proj");
-    const d = new Date();
-    const day = join(home, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
-    await mkdir(day, { recursive: true });
+  test("Claude Code: the conversation a process holds is in its own note, not an earlier process's of that id", async () => {
+    const home = join(root, "notes");
+    const dir = join(home, ".claude", "sessions");
+    await mkdir(dir, { recursive: true });
     const since = Date.now();
-    const meta = (id: string, dir: string) => `${JSON.stringify({ type: "session_meta", payload: { id, cwd: dir } })}\n`;
-    await writeFile(join(day, `rollout-x-${SID}.jsonl`), meta(SID, "/elsewhere"));
-    expect(await codexConversation(cwd, undefined, since, [], home)).toBeNull();
-    const fresh = "12345678-1234-4234-8234-123456789012";
-    await writeFile(join(day, `rollout-y-${fresh}.jsonl`), meta(fresh, cwd));
-    expect(await codexConversation(cwd, undefined, since, [], home)).toBe(fresh);
-    expect(await codexConversation(cwd, undefined, since, [fresh], home)).toBeNull();
-    // A resumed conversation whose rollout changed keeps its id.
-    expect(await codexConversation(cwd, SID, since, [], home)).toBe(SID);
+    const note = (o: object) => writeFile(join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: SID, startedAt: since, ...o }));
+    expect(await claudeHeld(process.pid, since, home)).toBeNull();
+    await note({});
+    expect(await claudeHeld(process.pid, since, home)).toBe(SID);
+    await note({ startedAt: since - 60_000 });
+    expect(await claudeHeld(process.pid, since, home)).toBeNull();
+    await note({ sessionId: "../x" });
+    expect(await claudeHeld(process.pid, since, home)).toBeNull();
+  });
+
+  const now = new Date();
+  const dayOf = (home: string) => join(home, "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
+  const meta = (id: string, cwd: string, payload: object = {}) => `${JSON.stringify({ timestamp: new Date().toISOString(), type: "session_meta", payload: { id, cwd, originator: "codex-tui", ...payload } })}\n`;
+  const A = "12345678-1234-4234-8234-123456789012";
+  const B = "22345678-1234-4234-8234-123456789012";
+
+  test("Codex, a fresh one: the only conversation an interactive Codex began in this directory since", async () => {
+    const home = join(root, "codex-fresh");
+    const cwd = join(root, "proj");
+    await mkdir(dayOf(home), { recursive: true });
+    const since = Date.now();
+    const put = (id: string, text: string) => writeFile(join(dayOf(home), `rollout-x-${id}.jsonl`), text);
+    const wrote = (o: { held?: string | null; exclude?: string[] } = {}) => codexConversation(cwd, since, { held: null, ...o }, home);
+    await put(SID, meta(SID, "/elsewhere"));
+    expect(await wrote()).toEqual(nothing);
+    // Begun before the CLI, by the desktop app, by `codex exec`, by a conversation's sub-agent: not the CLI's.
+    for (const theirs of [{ timestamp: new Date(since - 3_600_000).toISOString() }, { originator: "Codex Desktop" }, { originator: "codex_exec" }]) {
+      await put(B, meta(B, cwd, theirs));
+      expect(await wrote()).toEqual(unclear);
+    }
+    await put(B, meta(B, cwd, { source: { subagent: { other: "guardian" } } }));
+    expect(await wrote()).toEqual(nothing);
+    await put(A, meta(A, cwd));
+    expect(await wrote()).toEqual(mine(A));
+    expect(await wrote({ exclude: [A] })).toEqual(nothing);
+    // Two in the same directory: only the one its process held.
+    await put(B, meta(B, cwd));
+    expect(await wrote()).toEqual(unclear);
+    expect(await wrote({ held: B })).toEqual(mine(B));
+  });
+
+  test("Codex, a resumed one: its own when that changed; another only when its process held it", async () => {
+    const home = join(root, "codex-resumed");
+    const cwd = join(root, "proj");
+    await mkdir(dayOf(home), { recursive: true });
+    const since = Date.now();
+    const own = join(dayOf(home), `rollout-x-${SID}.jsonl`);
+    const wrote = (held: string | null) => codexConversation(cwd, since, { expected: SID, held, exclude: [] }, home);
+    await writeFile(own, meta(SID, cwd));
+    await writeFile(join(dayOf(home), `rollout-x-${A}.jsonl`), meta(A, cwd));
+    expect(await wrote(null)).toEqual(mine(SID));
+    const old = new Date(since - 60_000);
+    await utimes(own, old, old);
+    expect(await wrote(null)).toEqual(unclear);
+    expect(await wrote(A)).toEqual(mine(A));
+  });
+
+  test.skipIf(process.platform === "win32")("Codex: the conversation a process holds is the rollout it has open, not its sub-agent's", async () => {
+    const dir = join(root, "codex-open");
+    await mkdir(dir, { recursive: true });
+    const [own, child] = [join(dir, `rollout-x-${A}.jsonl`), join(dir, `rollout-x-${B}.jsonl`)];
+    await writeFile(own, meta(A, "/w"));
+    await Bun.sleep(5);
+    await writeFile(child, meta(B, "/w", { source: { subagent: { other: "guardian" } } }));
+    const p = Bun.spawn(["/bin/sh", "-c", 'exec 3>>"$1" 4>>"$2"; echo open; read _', "sh", own, child], { stdin: "pipe", stdout: "pipe" });
+    try {
+      await p.stdout.getReader().read();
+      expect(await codexHeld(p.pid)).toBe(A);
+    } finally {
+      p.kill();
+      await p.exited;
+    }
+    expect(await codexHeld(p.pid)).toBeNull();
   });
 });
 

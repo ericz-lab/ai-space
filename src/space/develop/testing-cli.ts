@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,7 +15,8 @@ import { claudeProjectDir } from "../runtimes/transcripts.ts";
  * `$HOME/.claude/projects/<dir>/<sid>.jsonl`; Codex: `$CODEX_HOME/sessions/<date>/rollout-…-<sid>.jsonl`
  * with its `session_meta`). `/exit`, or Ctrl-C twice within two seconds, ends it with 0, as both
  * CLIs do at their prompt. `STANDIN_NEW_ID=1` writes a resumed conversation under a new id, as a
- * CLI that renames one would. `STANDIN_REPORT=<file>` writes its arguments, directory and the
+ * CLI that renames one, or a person's `/clear`, would. Like Claude Code it notes the conversation it is in
+ * (`$HOME/.claude/sessions/<pid>.json`) while it runs. `STANDIN_REPORT=<file>` writes its arguments, directory and the
  * variables a test checks there first. `STANDIN_STUBBORN=1` ignores Ctrl-C (a CLI busy or hung), so
  * only a signal ends it.
  */
@@ -78,6 +79,13 @@ async function main(): Promise<void> {
       ]);
     }
     process.stdout.write(`echo: ${text}\r\n`);
+  }
+
+  if (which === "claude") {
+    const note = join(home, ".claude", "sessions", `${process.pid}.json`);
+    mkdirSync(dirname(note), { recursive: true });
+    await Bun.write(note, JSON.stringify({ pid: process.pid, sessionId: sid, cwd, startedAt: started.getTime() }));
+    process.on("exit", () => rmSync(note, { force: true }));
   }
 
   let lastInterrupt = 0;

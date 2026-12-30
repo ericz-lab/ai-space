@@ -113,8 +113,13 @@ export const isOwnRequest = (requestId: string | undefined): boolean => requestI
 export const ANSWERED_IN_SPACE = "only the person can answer this, in ai-space: in the conversation or the inbox there";
 
 export type RunRegistryOptions = {
-  /** A turn still going after this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes). */
+  /**
+   * A turn that has said nothing for this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes, 0 for
+   * never). Not while it waits for the person's answer: the time begins again with it.
+   */
   timeoutMs?: number;
+  /** An answer nobody who started the turn is there to give (`StartRun.unattended`) is waited for this long (default 24 hours). */
+  unattendedWaitMs?: number;
   /** Event bytes kept per run; past it, text deltas an assistant message repeats go first, then the oldest events. */
   maxEventBytes?: number;
   /** A finished run stays in memory this long for subscribers (default 10 minutes); afterwards it is read back from the row. */
@@ -202,7 +207,7 @@ type Live = {
   resolveEnded: () => void;
 };
 
-const DEFAULTS = { timeoutMs: 60 * 60_000, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
+const DEFAULTS = { timeoutMs: 60 * 60_000, unattendedWaitMs: 24 * 60 * 60_000, maxEventBytes: 4 * 1024 * 1024, keepFinishedMs: 10 * 60_000, keepFinished: 20, keepRows: 200, killGraceMs: 5_000 };
 
 export class RunRegistry {
   private readonly live = new Map<string, Live>();
@@ -551,11 +556,19 @@ export class RunRegistry {
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger, source) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
       .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger, source ? JSON.stringify(source) : null);
     if (!aside) this.notify("onRunStart", info);
-    if (this.opts.timeoutMs > 0 && info.runtime !== NO_RUNTIME) {
-      run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(this.opts.timeoutMs / 60_000)} min`), this.opts.timeoutMs);
-    }
+    this.armTimeout(run);
     if (!aside) this.announce({ type: "run", run: { ...info } });
     return run;
+  }
+
+  /** Begin the time a run may stay silent again: at its start and with each event. */
+  private armTimeout(run: Live): void {
+    clearTimeout(run.timer);
+    if (this.opts.timeoutMs <= 0 || run.info.runtime === NO_RUNTIME || run.info.status !== "running" || run.ending) return;
+    const waits = run.asking.size > 0;
+    if (waits && !run.unattended) return;
+    const ms = waits ? this.opts.unattendedWaitMs : this.opts.timeoutMs;
+    run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(ms / 60_000)} min without ${waits ? "an answer" : "activity"}`), ms);
   }
 
   private callbacks(run: Live, onSession?: (sid: string) => void): ChatCallbacks {
@@ -634,6 +647,7 @@ export class RunRegistry {
     const waited = run.asking.size > 0;
     if (run.aside && ev.kind === "approval_request") return this.refuseAside(run, line);
     if (ev.kind === "approval_request" || ev.kind === "approval_resolved") track(run.asking, ev.kind, line);
+    this.armTimeout(run);
     run.events.push(ev);
     run.bytes += line.length;
     if (run.bytes > this.opts.maxEventBytes) this.compact(run);

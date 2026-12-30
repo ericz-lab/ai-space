@@ -74,7 +74,7 @@ export const MAX_SAY = 8_000;
 export const MAX_EVENT_SUMMARY = 600;
 /**
  * A delegate on another machine whose machine has not answered for this long is given up: the
- * delegation ends `interrupted`. Longer than a run's own timeout on the peer (60 min by default), so
+ * delegation ends `interrupted`. Longer than a run may be silent on the peer (60 min by default), so
  * a machine that comes back within the day still reports how its run ended; a peer keeps its last
  * 200 finished runs, which the day of a busy Space can outgrow.
  */

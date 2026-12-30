@@ -356,7 +356,7 @@ A turn with `fork` runs on a copy of the session it names, under a new id ([sess
 
 Motivation for questions: an agent that needs a decision (which of two data sources, whether to keep a field) wrote the options as a list in its reply and ended the turn, so the person had to type the choice as a new message. A question now reaches the panel as an approval request with `questions`; the panel shows the options as buttons with a field for an answer of one's own, and the turn goes on with the answer. What is picked and typed is kept in the browser until then (`src/web/kept-answers.ts`), so a look at another conversation or a reload loses none of it. A client that does not know `questions` shows it as an ordinary approval: Allow without answers and Deny both skip it, so the turn never waits on a card it cannot answer.
 
-Other requests either runtime sends that ai-space does not handle (dynamic tool calls) are refused rather than left waiting. A stop the runtime has not answered within 4 s kills the process. An event line over 8 MB, more than live chat reads, ends the process and the turn at once with that reason; the conversation's next turn resumes in a new process.
+Other requests either runtime sends that ai-space does not handle (dynamic tool calls) are refused rather than left waiting. A stop the runtime has not answered within 4 s ends the process. A process that is ended, for that or any other reason, gets SIGTERM, and SIGKILL with its children if it still runs 4 s later (`endProcess`). An event line over 8 MB, more than live chat reads, ends the process and the turn at once with that reason; the conversation's next turn resumes in a new process.
 
 The turn's events are the runtime's, translated into Claude Code's `stream-json` shapes as for one-shot chat, plus these:
 
@@ -371,7 +371,7 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 | `{"type":"notice","kind":"declined","text"}` | a connector asked for something that cannot be shown, and it was declined ([connectors](#a-connectors-tool)) |
 | `{"type":"commands","commands":[{name,description,argumentHint}]}` | the slash commands and skills the CLI named: Claude Code in its answer to `initialize`, Antigravity in `available_commands_update` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
 
-The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
+The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until a stop or a shutdown, which deny it; the run's timeout stands still meanwhile, and ends only a turn nobody here talks with, after 24 hours.
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`, `acp.test.ts` runs the generic adapter against `testing-acp.ts` ([what is verified](#verified--not-verified)); approvals, steering where supported, stop and reuse were also checked against the real CLIs.
 
@@ -476,7 +476,7 @@ Read from what it announces, never from its name:
 
 `plan` and `effort` are known once a process of the agent ran; until then `plan` follows `modes:` and `effort` is off. No ACP agent takes a message into a running turn, forks, compacts or answers side questions here: version 1 has no stable request for them. ai-space offers the agent no files, terminal or MCP servers of its own (`clientCapabilities` is empty), so it works with its own tools. Completions are not possible: the protocol has no request without the agent's own prompt and tools around it. A cost is not recorded, as the protocol's figures are the session's and not the turn's.
 
-A stop sends `session/cancel` and answers open requests as cancelled; an agent that has not stopped after 4 s is ended with what it started. A line that is not JSON-RPC is passed over (the last one is quoted when the agent never answers the handshake); an agent that ends in mid-turn ends the turn with its last words, and the next message starts it again.
+A stop sends `session/cancel` and answers open requests as cancelled; an agent that has not stopped after 4 s is ended with what it started. A line that is not JSON-RPC is passed over (the last one is quoted when the agent never answers the handshake); an agent that refuses to open the conversation is quoted with its error's `data.details`, else with the end of its stderr (credentials taken out, at most 500 characters); an agent that ends in mid-turn ends the turn with its last words, and the next message starts it again.
 
 ### ACP presets
 

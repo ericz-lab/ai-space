@@ -1,3 +1,4 @@
+import { claudeProjectDir } from "../runtimes/transcripts.ts";
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, stat } from "node:fs/promises";
@@ -170,6 +171,7 @@ describe.skipIf(!backend)("a session in its CLI and back (POSIX pseudo-terminal,
   const recorded: { sid: string; prev?: string; cwd: string; runtime: string }[] = [];
   const indexed: { sid: string; messages: TranscriptMessage[] | null }[] = [];
   const snapshots: string[] = [];
+  const logged: string[] = [];
   let report = "";
   let extraEnv: Record<string, string> = {};
 
@@ -202,7 +204,7 @@ describe.skipIf(!backend)("a session in its CLI and back (POSIX pseudo-terminal,
       record: (sid, prev, _title, rt, _model, dir) => void recorded.push({ sid, ...(prev ? { prev } : {}), cwd: dir, runtime: rt }),
       index: (sid, messages) => void indexed.push({ sid, messages }),
       changed: () => {},
-      log: () => {},
+      log: (m) => void logged.push(m),
     });
     develop = new DevelopService({ store, runs, worktrees: { add: async () => ({ id: 1, path: cwd, branch: "b" }), get: () => undefined }, cli });
     server = Bun.serve({
@@ -306,6 +308,20 @@ describe.skipIf(!backend)("a session in its CLI and back (POSIX pseudo-terminal,
     } finally {
       extraEnv = {};
     }
+  });
+
+  test("nothing said in the CLI while another Claude Code writes in the folder: the session keeps its own conversation", async () => {
+    const own = "9b5d6f1e-2222-4222-8333-444455556666";
+    const s = session(own);
+    const t = await open(s.id);
+    const c = connect(`${base.replace("http", "ws")}/api/terminal/ws?ticket=${encodeURIComponent(t.ticket!)}`);
+    await c.waitFor(/stand-in claude resuming/);
+    await Bun.write(join(home, ".claude", "projects", claudeProjectDir(cwd), "0b5d6f1e-3333-4222-8333-444455556666.jsonl"), "{}\n");
+    const before = recorded.length;
+    await fetch(`${base}/api/develop/sessions/${s.id}/cli/close`, { method: "POST" });
+    expect(store.session(s.id)!.sid).toBe(own);
+    expect(recorded).toHaveLength(before);
+    expect(logged.at(-2)).toContain("nothing shows it was this CLI's: the session keeps its own");
   });
 
   test("a CLI that does not take its own exit: SIGTERM to the process group the launcher leads", async () => {
