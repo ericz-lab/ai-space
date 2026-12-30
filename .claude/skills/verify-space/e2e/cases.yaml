@@ -650,6 +650,8 @@ cases:
     title: When the last words cannot be transcribed nothing goes, and the box keeps what was heard and says so
     tags: [shell, chat, dictation]
     speech: true
+    # The recording is tried once more as a clip, which fails too.
+    allow: ["/api/voice/transcribe"]
     timeout: 15000
     steps:
       - goto: /
@@ -663,6 +665,26 @@ cases:
       - text: "Not sent: the end of what you said could not be transcribed"
       - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后" && document.querySelectorAll(".develop-person").length === 1'
       - shot: failed
+
+  - id: shell-dictate-link-lost
+    title: The link drops while the person speaks; the recording goes on and says so, and Stop brings all of it
+    tags: [shell, phone, chat, dictation]
+    speech: true
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'auto'), true)"
+      - click: .develop-mic
+      - text: "The connection dropped. Still recording"
+      - see: .develop-mic.recording
+      - js: 'document.querySelector("main textarea").value === "主页是修改、提交，然后"'
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+      - shot: dropped
+      - click: .develop-mic
+      - js: 'document.querySelector("main textarea").value === "主页修改，提交，然后推送到GitHub。"'
+      - noText: "The connection dropped"
+      - noText: "Voice input failed"
 
   - id: shell-dictate-elsewhere
     title: The conversation is left while the last words come; the message goes to it and not to the one shown

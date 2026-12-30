@@ -6,8 +6,10 @@
  */
 import { isFields } from "../../space/decode.ts";
 import { isRefusal } from "../mic.ts";
-import { LiveVoice, type VoiceState } from "../voice.ts";
+import { LiveVoice, type VoiceNote, type VoiceState } from "../voice.ts";
 import type { Speech } from "./rules.ts";
+
+const CLIP_PATH = "/_space/assistant/speech/transcribe";
 
 export type DictationMode = "live" | "clip";
 
@@ -34,11 +36,11 @@ export class Dictation {
   private stream?: MediaStream;
   private disposed = false;
 
-  constructor(private mode: DictationMode, private language: string, private onText: (dictated: string) => void, private onState: (state: VoiceState) => void, private onError: (message: string, refused?: boolean) => void) {}
+  constructor(private mode: DictationMode, private language: string, private onText: (dictated: string) => void, private onState: (state: VoiceState) => void, private onError: (message: string, refused?: boolean) => void, private onNote: (note: VoiceNote | null) => void = () => {}) {}
 
   async start(): Promise<void> {
     if (this.mode === "live") {
-      this.live = new LiveVoice("", this.onText, this.onState, this.onError, this.language, "/_space/assistant/speech/live");
+      this.live = new LiveVoice("", this.onText, this.onState, this.onError, this.language, { live: "/_space/assistant/speech/live", clip: CLIP_PATH }, this.onNote);
       await this.live.start();
       return;
     }
@@ -68,7 +70,7 @@ export class Dictation {
       const form = new FormData();
       form.append("file", clip, clip.type.includes("ogg") ? "clip.ogg" : clip.type.includes("mp4") ? "clip.m4a" : "clip.webm");
       if (this.language) form.append("language", this.language);
-      const r = await fetch("/_space/assistant/speech/transcribe", { method: "POST", body: form });
+      const r = await fetch(CLIP_PATH, { method: "POST", body: form });
       const raw: unknown = await r.json().catch(() => null);
       const body = isFields(raw) ? raw : {};
       if (!r.ok || body.ok === false) throw new Error((typeof body.error === "string" && body.error) || `HTTP ${r.status}`);

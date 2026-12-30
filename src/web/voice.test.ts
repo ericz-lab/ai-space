@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
-import { captureProcessor, voiceLanguage, VoiceTranscript } from "./voice.ts";
+import { captureProcessor, LiveVoice, voiceLanguage, type VoiceNote, VoiceTranscript, wavOf } from "./voice.ts";
 
 test("partials replace drafts, finals commit once, empty finals clear drafts", () => {
   const transcript = new VoiceTranscript("Existing text ");
@@ -160,4 +160,192 @@ test("a refused microphone is told apart from any other failure", async () => {
     for (const [key, descriptor] of kept) if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+const undo: (() => void)[] = [];
+afterEach(() => {
+  for (const f of undo.splice(0)) f();
+});
+const swap = (key: string, value: unknown) => {
+  const was = Object.getOwnPropertyDescriptor(globalThis, key);
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  undo.push(() => void (was ? Object.defineProperty(globalThis, key, was) : Reflect.deleteProperty(globalThis, key)));
+};
+type Track = { onended: (() => void) | null; stop(): void; stopped: boolean };
+/** What `fetch` answers for a clip: the words, a refusal, or no network. */
+type ClipAnswer = string | { status: number; error: string } | "offline";
+
+/** A recording over a made-up microphone, link and clip route: `say` is 100 ms of sound each, numbered, so that what arrives can be told apart. */
+async function recording(opts: { clip?: ClipAnswer[]; mics?: (() => Promise<unknown>)[]; frozen?: boolean } = {}) {
+  let port!: { onmessage(e: { data: unknown }): void };
+  let socket!: { onopen(): void; onmessage(e: { data: string }): void; onclose(): void; readyState: number };
+  const tracks: Track[] = [], sent: unknown[] = [], clips: { url: string; frames: number[]; language: unknown }[] = [];
+  const texts: string[] = [], states: string[] = [], errors: string[] = [], notes: (VoiceNote | null)[] = [];
+  const node = { connect() {}, disconnect() {} };
+  swap("AudioContext", class {
+    state = "running"; sampleRate = 16000; destination = node; audioWorklet = { addModule: async () => {} };
+    async resume() {} async close() {}
+    createMediaStreamSource() { return node; }
+  });
+  swap("AudioWorkletNode", class {
+    connect() {} disconnect() {}
+    port = { onmessage: (_: { data: unknown }) => {}, postMessage: () => { if (!opts.frozen) this.port.onmessage({ data: "stopped" }); } };
+    constructor() { port = this.port; }
+  });
+  swap("WebSocket", class {
+    static OPEN = 1;
+    readyState = 1; bufferedAmount = 0;
+    constructor() { socket = this as never; }
+    send(data: string | ArrayBuffer) { sent.push(typeof data === "string" ? JSON.parse(data).type : new Uint8Array(data)[0]); }
+    close() { this.readyState = 3; }
+  });
+  const mic = async () => {
+    const track: Track = { onended: null, stopped: false, stop() { this.stopped = true; } };
+    tracks.push(track);
+    return { getTracks: () => [track], getAudioTracks: () => [track] };
+  };
+  const mics = [mic, ...(opts.mics ?? [])];
+  swap("navigator", { mediaDevices: { getUserMedia: () => (mics.shift() ?? mic)() } });
+  swap("location", { href: "https://space.test/", protocol: "https:" });
+  const answers = [...(opts.clip ?? [])];
+  swap("fetch", async (url: string, init: { body: FormData }) => {
+    const bytes = new Uint8Array(await (init.body.get("file") as Blob).arrayBuffer());
+    clips.push({ url, frames: Array.from({ length: (bytes.length - 44) / 3200 }, (_, i) => bytes[44 + i * 3200]!), language: init.body.get("language") });
+    const a = answers.shift();
+    if (a === undefined || a === "offline") throw new TypeError("Failed to fetch");
+    return typeof a === "string" ? Response.json({ ok: true, text: a }) : Response.json({ ok: false, error: a.error }, { status: a.status });
+  });
+  const voice = new LiveVoice("Before", (t) => texts.push(t), (s) => states.push(s), (e) => errors.push(e), "zh", undefined, (n) => notes.push(n));
+  undo.push(() => voice.dispose());
+  await voice.start();
+  let n = 0;
+  return {
+    voice, tracks, sent, clips, texts, states, errors, notes, mic,
+    say: (frames: number) => { for (let i = 0; i < frames; i++) port.onmessage({ data: new Uint8Array(3200).fill(++n).buffer }); },
+    hear: (event: Record<string, unknown>) => socket.onmessage({ data: JSON.stringify(event) }),
+    drop: () => { socket.readyState = 3; socket.onclose?.(); },
+    until: async (what: () => boolean) => { for (let i = 0; !what(); i++) { if (i > 3000) throw new Error("never happened"); await Bun.sleep(1); } },
+  };
+}
+
+test("the link drops while speaking: the recording goes on, and the whole of it is transcribed at the end", async () => {
+  const r = await recording({ clip: ["All of it, to the end."] });
+  r.say(1);
+  r.hear({ type: "ready" });
+  r.hear({ type: "partial", segment_id: 0, text: "All" });
+  r.say(1);
+  r.drop();
+  expect([r.states.at(-1), r.errors, r.notes]).toEqual(["recording", [], [{ kind: "link" }]]);
+  r.say(2);
+  r.voice.stop();
+  await r.until(() => r.states.at(-1) === "idle");
+  expect(r.clips).toEqual([{ url: "/api/voice/transcribe", frames: [1, 2, 3, 4], language: "zh" }]);
+  expect(r.texts.at(-1)).toBe("Before All of it, to the end.");
+  expect([r.errors, r.notes.at(-1)]).toEqual([[], null]);
+});
+
+test("the link drops, or reports a failure, while the last words are awaited: they come from the clip", async () => {
+  for (const breaks of ["drop", "error"] as const) {
+    const r = await recording({ clip: ["To the end."] });
+    r.hear({ type: "ready" });
+    r.say(2);
+    r.voice.stop();
+    expect(r.sent).toEqual([1, 2, "stop"]);
+    if (breaks === "drop") r.drop();
+    else r.hear({ type: "error", message: "the model stopped" });
+    await r.until(() => r.states.at(-1) === "idle");
+    expect([r.texts.at(-1), r.errors, r.notes]).toEqual(["Before To the end.", [], []]);
+  }
+});
+
+test("between two networks the clip is sent again; refused, the words shown stay and the reason is told", async () => {
+  const again = await recording({ clip: ["offline", "Got through."] });
+  again.say(1);
+  again.drop();
+  again.voice.stop();
+  await again.until(() => again.states.at(-1) === "idle");
+  expect([again.clips.length, again.texts.at(-1), again.errors]).toEqual([2, "Before Got through.", []]);
+  const refused = await recording({ clip: [{ status: 503, error: "no provider" }] });
+  refused.hear({ type: "ready" });
+  refused.hear({ type: "partial", segment_id: 0, text: "Half" });
+  refused.say(1);
+  refused.drop();
+  refused.voice.stop();
+  await refused.until(() => refused.states.at(-1) === "idle");
+  expect([refused.clips.length, refused.texts, refused.errors]).toEqual([1, ["Before Half"], ["no provider"]]);
+});
+
+test("a refusal before it began, or a link that never was, fails at once: nothing was said yet", async () => {
+  const refused = await recording();
+  refused.say(1);
+  refused.hear({ type: "error", message: "no live provider" });
+  const never = await recording();
+  never.drop();
+  expect([refused.errors, never.errors]).toEqual([["no live provider"], ["Voice connection closed before completion"]]);
+  expect([refused.clips, never.clips]).toEqual([[], []]);
+});
+
+test("a call takes the microphone: it ends as Stop does, with the last words, and says so", async () => {
+  const r = await recording({ mics: [() => Promise.reject(new DOMException("taken", "NotReadableError"))] });
+  r.hear({ type: "ready" });
+  r.say(2);
+  r.tracks[0]!.onended!();
+  await r.until(() => r.states.at(-1) === "transcribing");
+  expect(r.sent).toEqual([1, 2, "stop"]);
+  r.hear({ type: "final", segment_id: 0, text: "The last words." });
+  r.hear({ type: "done" });
+  expect([r.states.at(-1), r.texts.at(-1), r.errors, r.notes]).toEqual(["idle", "Before The last words.", [], [{ kind: "mic" }]]);
+});
+
+test("a headset takes over: the dictation goes on with the new microphone, and gives up on one that keeps ending", async () => {
+  const r = await recording();
+  r.hear({ type: "ready" });
+  r.say(1);
+  r.tracks[0]!.onended!();
+  await r.until(() => !!r.tracks[1]?.onended);
+  expect([r.tracks[0]!.stopped, r.states.at(-1), r.notes]).toEqual([true, "recording", []]);
+  r.say(1);
+  expect(r.sent).toEqual([1, 2]);
+  for (const i of [1, 2]) {
+    r.tracks[i]!.onended!();
+    await r.until(() => !!r.tracks[i + 1]?.onended);
+  }
+  r.tracks[3]!.onended!();
+  await r.until(() => r.states.at(-1) === "transcribing");
+  expect([r.sent.at(-1), r.tracks.length, r.tracks.every((t) => t.stopped)]).toEqual(["stop", 4, true]);
+});
+
+test("stopped while a new microphone is asked for: it is let go when it comes", async () => {
+  let grant!: (s: unknown) => void;
+  const r = await recording({ mics: [() => new Promise((ok) => (grant = ok))] });
+  r.hear({ type: "ready" });
+  r.say(1);
+  r.tracks[0]!.onended!();
+  r.voice.stop();
+  grant(await r.mic());
+  await r.until(() => r.tracks[1]!.stopped);
+  expect([r.sent, r.notes]).toEqual([[1, "stop"], []]);
+});
+
+test("audio the system has suspended answers no stop: what was recorded is transcribed all the same", async () => {
+  const r = await recording({ frozen: true });
+  r.hear({ type: "ready" });
+  r.say(1);
+  r.voice.stop();
+  await r.until(() => r.sent.at(-1) === "stop");
+  expect(r.tracks[0]!.stopped).toBe(true);
+});
+
+test("the clip is a WAV file of 16 kHz mono PCM", async () => {
+  const v = new DataView(await wavOf([new ArrayBuffer(3200), new ArrayBuffer(640)]).arrayBuffer());
+  const word = (at: number) => String.fromCharCode(...[0, 1, 2, 3].map((i) => v.getUint8(at + i)));
+  expect([word(0), word(8), word(12), word(36)]).toEqual(["RIFF", "WAVE", "fmt ", "data"]);
+  expect([v.getUint32(4, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(34, true), v.getUint32(40, true), v.byteLength]).toEqual([3876, 1, 16000, 32000, 16, 3840, 3884]);
+});
+
+test("Stop before the microphone gave anything, with the service ready, still asks for what it heard", async () => {
+  const r = await recording();
+  r.hear({ type: "ready" });
+  r.voice.stop();
+  expect([r.sent, r.states.at(-1)]).toEqual([["stop"], "transcribing"]);
 });

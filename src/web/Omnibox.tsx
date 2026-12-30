@@ -9,7 +9,7 @@ import type { Entry } from "./Library.tsx";
 import { opensByDefault, rank } from "../space/shortcuts/ranking.ts";
 import { parseKey } from "./screens.ts";
 import { type Intent, type RunResult, type RunView, actionText, browserZone, complete } from "./shortcuts.ts";
-import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceState } from "./voice.ts";
+import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote, type VoiceState } from "./voice.ts";
 import { wantsInterpretation } from "../space/shortcuts/interpret.ts";
 import type { Action } from "../space/shortcuts/types.ts";
 import { Icon } from "./Tiles.tsx";
@@ -242,6 +242,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
 
   const [voice, setVoice] = useState<VoiceState | "off">("off");
   const [voiceError, setVoiceError] = useState("");
+  const [voiceNote, setVoiceNote] = useState<VoiceNote | null>(null);
   const recorder = useRef<LiveVoice | null>(null);
   const voiceBusy = voice !== "off" && voice !== "idle";
   useEffect(() => {
@@ -253,10 +254,11 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
     if (recorder.current) { recorder.current.stop(); return; }
     if (voice !== "idle") return;
     setVoiceError("");
+    setVoiceNote(null);
     const session = new LiveVoice(q, setQ, (state) => {
       setVoice(state);
       if (state === "idle") { recorder.current = null; field.current?.focus(); }
-    }, (error) => setVoiceError(t("omni.voiceFailed", { error })), voiceLanguage(loadVoiceLanguage(), lang));
+    }, (error) => setVoiceError(t("omni.voiceFailed", { error })), voiceLanguage(loadVoiceLanguage(), lang), undefined, setVoiceNote);
     recorder.current = session;
     void session.start();
   };
@@ -309,6 +311,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
       </div>
       {agentError && <p className="omni-error" role="alert">{agentError}</p>}
       {voiceError && <p className="omni-error" role="alert">{voiceError}</p>}
+      {voiceNote && !voiceError && <p className="sc-sub" role="status">{t(`mic.note.${voiceNote.kind}`)}</p>}
       {showList && ambiguous && <p className="sc-sub" role="status">{t("sc.pattern.choose")}</p>}
       {showList && (
         <ul className="omni-list" id="omni-list" role="listbox">

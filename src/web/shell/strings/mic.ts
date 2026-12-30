@@ -17,6 +17,8 @@ export const en = {
   "mic.browserSystem": "Your system is keeping the microphone from this browser. Allow it in the system's privacy settings",
   "mic.refused": "The microphone is not allowed here",
   "mic.failed": "The microphone did not start. Try again",
+  "mic.note.link": "The connection dropped. Still recording: the words come when you stop",
+  "mic.note.mic": "The microphone went off, so dictation ended. What you said until then is in the box",
   "mic.settings": "Microphone",
   "mic.settings.app": "Listens when you ask it to",
 } as const;
@@ -38,6 +40,8 @@ export const zh: Record<keyof typeof en, string> = {
   "mic.browserSystem": "系统没有让这个浏览器用麦克风，请在系统的隐私设置里允许",
   "mic.refused": "这里没有被允许用麦克风",
   "mic.failed": "麦克风没有打开，再试一次",
+  "mic.note.link": "连接断了，录音还在继续，停下后文字会补上",
+  "mic.note.mic": "麦克风断开了，语音输入已结束，之前说的话都在框里",
   "mic.settings": "麦克风",
   "mic.settings.app": "你让它听的时候才听",
 };
