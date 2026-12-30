@@ -11,7 +11,7 @@ export type Extension = (typeof EXTENSIONS)[number];
 
 export const EXTENSION_TITLES: Record<Extension, string> = {
   github: "GitHub: new apps get a repository under your account (gh)",
-  ingress: "Outside access: the panel and apps on a domain, through a tunnel and an access layer (e.g. Cloudflare)",
+  ingress: "A domain of your own: the panel and apps on it, through a tunnel and an access layer (e.g. Cloudflare). Not needed to connect a phone or another computer: space remote pair",
   backup: "Backups: daily snapshots to an S3-compatible bucket (e.g. Cloudflare R2) or a directory",
   notifications: "Notifications: a chat channel for task failures and app messages",
   peers: "Peers: one panel over several machines",

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-/** The page a phone sees before it is paired (docs/remote.md#pairing): it says so, takes the code in its address and waits for the click on the computer. */
+/** The page a device sees before it is paired (docs/remote.md#pairing): it says so, takes the code in its address and waits for the click on the computer. */
 export const PAIR_PATH = "/pair";
 
 const STYLE = `
@@ -18,18 +18,18 @@ const SCRIPT = `
 const zh=/^zh/i.test(navigator.language);
 document.documentElement.lang=zh?"zh-CN":"en";
 const W=zh?{
-none:["这台设备还没有连接","在电脑上打开 AI Space 的设置，选“连接手机”，再用相机扫描那里的二维码。"],
+none:["这台设备还没有连接","在运行 AI Space 的电脑上打开设置，选“连接设备”，扫描那里的二维码，或在这里打开复制来的链接。"],
 busy:["正在连接…",""],
-slow:["正在重新连接…","手机的网络断了一下，正在重试，不用重新扫码。"],
-ask:["在电脑上点“允许”","确认电脑上显示的是同一个数字。"],
-over:["这个二维码已失效","在电脑上重新生成一个，再扫一次。"],
+slow:["正在重新连接…","网络断了一下，正在重试，不用重新扫码。"],
+ask:["在运行 AI Space 的电脑上点“允许”","确认那边显示的是同一个数字。"],
+over:["这个二维码或链接已失效","在电脑上重新生成一个，再试一次。"],
 no:["电脑上拒绝了这台设备","如果是误点，在电脑上重新生成二维码。"],
 net:["连不上你的电脑","确认电脑开着并且已联网，然后刷新这个页面。"]}:{
-none:["This device is not connected yet","On your computer, open AI Space's settings, choose Connect a phone, and scan the code there with your camera."],
+none:["This device is not connected yet","On the computer that runs AI Space, open Settings, choose Connect a device, and scan the code there or open its link here."],
 busy:["Connecting…",""],
-slow:["Connecting again…","Your phone's network dropped for a moment. No need to scan again."],
-ask:["Allow this device on your computer","Check that your computer shows the same number."],
-over:["This code is no longer valid","Make a new one on your computer and scan it."],
+slow:["Connecting again…","The network dropped for a moment. No need to scan again."],
+ask:["Allow this device on the computer that runs AI Space","Check that it shows the same number."],
+over:["This code is no longer valid","Make a new one on your computer and try again."],
 no:["Your computer refused this device","If that was a mistake, make a new code there."],
 net:["Can't reach your computer","Check that it is on and online, then reload this page."]};
 const h=document.querySelector("h1"),p=document.querySelector("p"),n=document.querySelector("output");

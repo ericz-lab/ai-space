@@ -32,6 +32,10 @@ export type Io = {
   isTTY: boolean;
   /** True when stdout is a terminal (a screen can be drawn; the output is not piped). */
   stdoutTTY?: boolean;
+  /** How many characters fit on a line of the terminal. */
+  columns?: number | undefined;
+  /** How long between two looks at something that is awaited; for tests. */
+  pollMs?: number;
   /** True when stderr is a terminal (progress lines have a reader). */
   stderrTTY?: boolean;
   /** Ask one question on the terminal; the answer without its newline. */

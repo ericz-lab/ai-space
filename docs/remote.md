@@ -1,17 +1,17 @@
-# Remote access: a phone, from anywhere
+# Remote access: your other devices, from anywhere
 
-`src/space/remote/`, Settings › Connect a phone. Off until the person turns it on.
+`src/space/remote/`, Settings › Connect a device, and `space remote` in a terminal. Off until the person turns it on. It is the first way to reach a Space from outside; a tunnel on a domain of one's own ([ingress.md](ingress.md)) stays for those who want that.
 
 A Space listens on its own machine and opens no port. Its own port also takes a request without a token for the owner's, because only this machine can send one ([auth.md](auth.md#modes)). So the road from outside is a second door with its own lock: the Space dials out to a relay, the relay hands it the connections meant for it, and what comes that way needs a paired device, whatever the route.
 
 ```
-phone ── TLS, end to end ──────────────────────────────►┐
-   └─► relay :8443 (reads the server name, nothing more)  │
-              ▲ one waiting connection, one per visitor   ▼
+device ── TLS, end to end ──────────────────────────────►┐
+   └─► relay :8443 (reads the server name, nothing more)   │
+              ▲ one waiting connection, one per visitor    ▼
               └──────── dialled by the Space ─── remote entry (a socket file) ─► routes
 ```
 
-No account, no Cloudflare and no client on the phone but a browser are needed; the iPhone client does the same and comes back by itself ([The iPhone client](#the-iphone-client)). What is needed is a relay on a machine with a public address, and a name under a domain that points to it. The default is `relay.ai-space.me:8443`; `SPACE_RELAY=relay.example.com:8443` names another one, which anybody can run ([Running a relay](#running-a-relay)).
+No account, no Cloudflare, no domain and no client on the device but a browser are needed: a phone, a tablet or another computer. The page is one page for all of them; the iPhone client does the same and comes back by itself ([The iPhone client](#the-iphone-client)). What is needed is a relay on a machine with a public address, and a name under a domain that points to it. The default is `relay.ai-space.me:8443`; `SPACE_RELAY=relay.example.com:8443` names another one, which anybody can run ([Running a relay](#running-a-relay)).
 
 ## The relay
 
@@ -120,13 +120,57 @@ What the Space keeps is in `<workspace>/remote/`, readable by its user alone: `s
 
 ## Pairing
 
-1. On the computer, Settings › Connect a phone shows a QR code, and Copy link puts what is in it on the clipboard: `https://<name>.<relay>/pair#<code>`. The code is in the fragment, which a browser sends to nobody. It works once, for five minutes.
-2. The phone opens it and hands the code in, with a secret it made up (its claim). Both screens show the same four digits. From then on only that claim is answered, so a phone whose network lost an answer asks again without a new code, and nobody else gets in on the old one.
-3. The person clicks Allow on the computer. Only then is a device credential made ([auth.md](auth.md#device-credentials)); the phone gets it, for a minute after it first asks, as a cookie no script can read (`__Host-space_device`: HttpOnly, Secure, SameSite=Lax).
+1. On the computer, Settings › Connect a device shows a QR code for a phone's camera, and Copy link puts what is in it on the clipboard for another computer: `https://<name>.<relay>/pair#<code>`. The code is in the fragment, which a browser sends to nobody. It works once, for five minutes.
+2. The device opens it and hands the code in, with a secret it made up (its claim). Both screens show the same four digits. From then on only that claim is answered, so a device whose network lost an answer asks again without a new code, and nobody else gets in on the old one.
+3. The person clicks Allow on the computer. Only then is a device credential made ([auth.md](auth.md#device-credentials)); the device gets it, for a minute after it first asks, as a cookie no script can read (`__Host-space_device`: HttpOnly, Secure, SameSite=Lax).
 
-A code somebody photographed lets nobody in without that click, and the digits tell two waiting devices apart. New devices are allowed and removed on the computer only, never from a paired phone.
+A code somebody photographed lets nobody in without that click, and the digits tell two waiting devices apart. New devices are allowed and removed on the computer only, never from a paired device.
 
 Removing a device ends its credential, its app sessions and every connection through the relay, at once. The other devices connect again by themselves. A device removed by `space auth device-revoke` is noticed within three seconds.
+
+## In a terminal
+
+`src/cli/remote.ts`, for a Server without a screen. `space remote pair` does all of it over SSH: it turns remote access on after a yes (with the Let's Encrypt note), waits for the certificate, prints the code and the link, then the device's name and its four digits, and asks to allow it.
+
+| Command | What |
+|---|---|
+| `space remote` | the state, what keeps devices out, and the devices let in |
+| `space remote pair` | connects a device, turning remote access on first when it is off |
+| `space remote on`, `off [--yes]` | on without a device, or off; the devices stay paired |
+| `space remote remove ID [--yes]` | signs a device out at once |
+
+**Who may answer.** Agents, tasks and apps run on the same machine and can run `space` too, and a device let in acts as the owner. So `pair` and `on`:
+
+- go to routes for the owner alone. The Server refuses an app's token and a turn's run token there with 403 ([auth.md](auth.md#the-spaces-manager)), as it does for the other owner-only commands;
+- refuse to start in the environment of a turn, a task or an app, where a command could find the operator token by itself;
+- ask at a terminal: input and output have to be one, nothing piped is taken for an answer, and there is no `--yes`. An Enter pressed while the device was awaited is no answer either;
+- talk only to the Space of the machine they run on.
+
+This keeps an agent from letting a device in by accident, or because a page it read told it to. It is no wall against a program that means to: whatever runs as the same user can read the operator token, or start a terminal of its own. What an agent may do there is bounded by its permission level ([permissions.md](permissions.md#limits)). A paired device that was given the terminal has a shell on the machine, and can run this as well; that is one more reason the terminal is off until the person turns it on.
+
+The page needs none of this where the panel can act as the owner. Under `SPACE_AUTH=external` with a `SPACE_API_TOKEN`, as `space setup` leaves a Server, it cannot, and shows the command instead.
+
+## A new Space
+
+A new Space offers this once (`offer.ts`): a card under the box of a new conversation, from the first conversation on, "Open this Space on your phone or another computer". It opens the page and turns nothing on. The offer ends for the whole Space, in every browser, when it is put away or followed, or when remote access is turned on. A Space that was there before has no such offer and gets none: it begins only when the first dashboards of an unused Space are made ([dashboards.md](dashboards.md)).
+
+## When it does not work
+
+The page and `space remote` say what is wrong and what to do (`trouble.ts`, one list for both). The Space keeps trying by itself in every case.
+
+| What is wrong | How it is known | What to do |
+|---|---|---|
+| No network | no answer from the relay for 8 seconds, and its name cannot be looked up | check the connection |
+| The port is blocked | no answer, though the name is found | another network, or outgoing connections to the relay's port allowed |
+| The relay has a list (`not-allowed`) | its refusal | send the Space's name, shown with a copy button, to whoever runs the relay |
+| New Spaces are let in a few at a time (`wait`), too many came from this network today (`address`), no place (`full`) | its refusal | wait |
+| The relay blocked this Space (`blocked`) | its refusal | ask whoever runs the relay |
+| Any other refusal | a word this version does not know, which is shown | update, then ask whoever runs the relay |
+| Let's Encrypt's limit is reached | its answer | wait: hours, up to a few days |
+| Let's Encrypt cannot be reached | the request failed | check the network, a firewall or a proxy for `acme-v02.api.letsencrypt.org` |
+| Let's Encrypt refused | its answer, which is shown | read it |
+
+A Space that was refused asks again every ten minutes, and at once with Ask again now. A certificate is asked for again after 2 minutes, then 30 minutes, then 6 hours, and the page says when.
 
 ## The remote entry
 
@@ -180,8 +224,8 @@ What helps is a short end to each try (4 to 6 seconds without a byte) and the ne
 
 | Route | What |
 |---|---|
-| `GET /api/remote` | on or off, the state, the address, the devices |
-| `PUT /api/remote` | `{enabled?, terminal?}` |
+| `GET /api/remote` | on or off, the state, the address, the devices; what keeps it: `problem`, `refusal` (the relay's word) with `refusalAt`, `apart` (`offline` or `blocked`), `retryAt`; `offer: true` while a new Space offers it |
+| `PUT /api/remote` | `{enabled?, terminal?, offer?: false}` |
 | `POST /api/remote/pairings` | a new code: `{id, url, svg, expiresAt}` |
 | `GET /api/remote/pairings/:id` | how it stands: `waiting`, `claimed` (with the device and the digits), `approved`, `refused`, `expired` |
 | `POST /api/remote/pairings/:id` | `{allow}` |
@@ -202,7 +246,7 @@ With these the relay answers for `relay.example.com` and everything below it, an
 space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --allow allowed.txt
 ```
 
-`--allow` names a file of the Spaces that may connect, one name a line; `--open` takes everybody, within [the limits](#who-gets-a-place). A Space that is not on the list shows its name in Settings. `--block` names a file of those that may not, in either case. A change to a file counts within five seconds, also for a Space that is connected; while an allow file cannot be read, nobody comes in and nobody who is in is sent away.
+`--allow` names a file of the Spaces that may connect, one name a line; `--open` takes everybody, within [the limits](#who-gets-a-place). A Space that is not on the list shows its name in Settings and in `space remote`. `--block` names a file of those that may not, in either case. A change to a file counts within five seconds, also for a Space that is connected; while an allow file cannot be read, nobody comes in and nobody who is in is sent away.
 
 `--limit NAME=N`, as often as needed, changes one of `RELAY_LIMITS`: `--limit bytesPerMonth=20gb --limit spaces=200`. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate, the places (`spaces.json`) and the socket of its status. It needs no workspace and no running ai-space. A `spaces.json` that cannot be read stops the relay from starting: without it every known Space would have to queue again.
 
@@ -229,7 +273,7 @@ A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dn
 - The relay is trusted for the names. Whoever runs the relay and its name server could have a certificate made for a Space's name and stand in the middle. It would show in the public certificate logs. A person who does not want to trust one runs their own.
 - On Windows the workspace has to be on a local NTFS disk: a network drive, FAT and exFAT have no socket files or no access lists, and Settings says what failed. The other secrets of a workspace (`.env`, `run/`) have only the access list of the folder it is in, so keep it in the user's profile, where it is by default.
 - The computer has to be awake. One that slept notices within about 80 seconds that its connection to the relay is gone, and dials again by itself. On Windows the Space also needs its user to be logged on ([release.md](release.md#the-background-service)).
-- Apps installed from source, the remote desktop and the links between machines do not use it. Those keep the road they have.
+- Apps installed from source, the remote desktop, webhooks and the links between machines do not use it. Those keep the road they have.
 - Let's Encrypt gives a registered domain 50 new certificates a week, and every Space on a relay takes one. A relay for many people has to ask for more, or have its domain put on the Public Suffix List.
 - The entry speaks HTTP/1.1, and a browser opens six connections at most to one host. A page keeps two of them; many tabs of the panel on one device wait for each other.
 - `--open` lets one address fill the relay's places for Spaces. A relay for everybody needs a limit there first.

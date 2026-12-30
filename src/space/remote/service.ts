@@ -8,11 +8,13 @@ import type { AuthService } from "../auth/service.ts";
 import { boolean, decode, object, optional, string } from "../decode.ts";
 import { privateDirectory, writeFileAtomic } from "../host-fs.ts";
 import { type AcmeOptions, newKey, requestCertificate } from "./acme.ts";
+import { whyApart } from "./apart.ts";
 import { RemoteDoor, serveEntry } from "./entry.ts";
 import { type LinkOptions, type LinkState, RelayLink } from "./link.ts";
 import { PairingBook, type PairingView } from "./pairing.ts";
 import { PAIR_PATH } from "./page.ts";
 import { DEFAULT_RELAY, refusalWords, type RelayAddress, spaceLabel } from "./protocol.ts";
+import type { Apart } from "./trouble.ts";
 
 /**
  * Remote access (docs/remote.md): off until the person turns it on. On, the Space dials the relay, gets a certificate
@@ -34,9 +36,13 @@ export type RemoteView = {
   relay: string;
   /** Why it is not ready, in the words of what failed. */
   problem?: string;
-  /** The relay's reason when it does not take this Space (protocol.ts `Refusal`), and about when it will. */
+  /** The word the relay refused this Space with (protocol.ts `Refusal`), and for a Space that waits its turn about when that is. */
   refusal?: string;
   refusalAt?: string;
+  /** The relay has not answered for a while, and what this machine finds about it. */
+  apart?: Apart;
+  /** When a certificate that was not given is asked for again. */
+  retryAt?: string;
   url?: string;
   /** The name this Space has at the relay, for a relay that asks for a list. */
   label?: string;
@@ -60,9 +66,12 @@ export type RemoteOptions = {
   retryMs?: number;
   acme?: Pick<AcmeOptions, "directory" | "fetch" | "pollMs" | "settleMs">;
   watchMs?: number;
+  apart?: { afterMs: number; why: () => Promise<Apart> };
 };
 
 const RENEW_LOOK_MS = 6 * 3600_000;
+/** How long the relay may be away before the reason is looked for: a restart of it or a change of network is over by then. */
+const APART_MS = 8000;
 /** An authority counts failures by the hour, so a failed request waits long before the next. */
 const CERTIFICATE_RETRY_MS = [2 * 60_000, 30 * 60_000, 6 * 3600_000];
 
@@ -76,6 +85,9 @@ export class RemoteAccess {
   private getting?: { host: string; stop: AbortController };
   private failures = 0;
   private notBefore = 0;
+  private awaySince?: number;
+  private apart?: Apart;
+  private lookLater?: ReturnType<typeof setTimeout>;
   private retry?: ReturnType<typeof setTimeout>;
   private renew?: ReturnType<typeof setInterval>;
   private watch?: ReturnType<typeof setInterval>;
@@ -111,6 +123,7 @@ export class RemoteAccess {
     return {
       ...this.settings, state: shown, relay: `${this.relay.zone}:${this.relay.port}`,
       ...(this.at.state === "refused" ? { problem: refusalWords(this.at.reason, this.at.at), refusal: this.at.reason, ...(this.at.at ? { refusalAt: this.at.at } : {}) } : this.problem ? { problem: this.problem } : {}),
+      ...(shown === "connecting" && this.apart ? { apart: this.apart } : {}), ...(shown === "certificate" && this.problem && this.notBefore > Date.now() ? { retryAt: iso(this.notBefore) } : {}),
       ...(this.entry ? { url: this.entry.door.origin } : {}), ...(this.label ? { label: this.label } : {}),
       devices: this.o.auth.devices().map((d) => ({ id: d.id, name: d.name, createdAt: iso(d.createdAt), lastSeenAt: d.lastSeenAt === null ? null : iso(d.lastSeenAt) })),
     };
@@ -165,7 +178,7 @@ export class RemoteAccess {
     // Known before the relay says it: a relay with a list is given this name first.
     this.label = spaceLabel(publicDer);
     this.live = new Set(this.o.auth.devices().map((d) => d.id));
-    this.at = { state: "connecting" }; this.problem = undefined; this.failures = 0;
+    this.at = { state: "connecting" }; this.problem = undefined; this.failures = 0; this.near();
     this.link = new RelayLink({
       relay: this.relay, key, publicDer, entry: () => this.entry?.path,
       onState: (s) => this.moved(s),
@@ -184,7 +197,7 @@ export class RemoteAccess {
 
   /** Resolves when the entry's socket file is gone too. */
   private shut(): Promise<void> {
-    clearInterval(this.renew); clearInterval(this.watch); clearTimeout(this.retry);
+    clearInterval(this.renew); clearInterval(this.watch); clearTimeout(this.retry); this.near();
     this.getting?.stop.abort(new Error("remote access was turned off")); this.getting = undefined;
     this.pairings.clear();
     this.link?.stop(); this.link = undefined;
@@ -195,8 +208,21 @@ export class RemoteAccess {
   private moved(s: LinkState): void {
     if (s.state === "refused" && this.at.state !== "refused") this.o.log?.(`[remote] the relay ${this.relay.zone} does not take this space: ${s.reason}`);
     this.at = s;
+    if (s.state === "connecting") this.away(); else this.near();
     if (s.state === "connected") void this.stand();
   }
+
+  /** Told with every try to reach the relay. After a while without it, says why; one try can last minutes, so a clock looks too. */
+  private away(): void {
+    const after = this.o.apart?.afterMs ?? APART_MS;
+    const since = (this.awaySince ??= Date.now());
+    const look = async () => { const why = await (this.o.apart?.why() ?? whyApart(this.relay)); if (this.awaySince === since) this.apart = why; };
+    if (Date.now() - since >= after) return void look();
+    clearTimeout(this.lookLater);
+    this.lookLater = setTimeout(() => void look(), since + after - Date.now());
+    this.lookLater.unref?.();
+  }
+  private near(): void { clearTimeout(this.lookLater); this.awaySince = undefined; this.apart = undefined; }
 
   private async stand(): Promise<void> {
     try { await this.ready(); }

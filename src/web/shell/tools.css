@@ -87,6 +87,7 @@
 .sh-tool .setcard > .sethead:first-child { border-top: 0; padding-top: 0; }
 .sh-tool .setcard .setnote { margin: 0 0 12px; max-width: 600px; font-size: 13px; line-height: 1.5; }
 .sh-tool .phone-pair .setnote { margin-inline: auto; }
+.sh-tool .device-ways { margin-inline: 0; }
 .sh-tool .setcard :is(.setfield, .svcrow, .setbtns, .package-settings, .auth-change) { padding-inline: 0; }
 .sh-tool .setcard .setgroup { margin-inline: 0; }
 .sh-tool :is(.cli-table-wrap, .gw-pad, .fold-body, .gw-vendors, .gw-changed, .hook-made, .hook-form) { padding-inline: 0; }

@@ -131,6 +131,9 @@ describe("runSetup", () => {
     expect(ran.some((c) => /^(gh|cf|cloudflared)\b/.test(c) || c.includes("cloudflared"))).toBe(false);
     const log = io.log.join("\n");
     expect(log).toContain("Basic install: ready.");
+    // The way in that needs no domain comes first.
+    expect(log.indexOf("space remote pair")).toBeGreaterThan(0);
+    expect(log.lastIndexOf("  space remote pair")).toBeLessThan(log.indexOf("ssh -L 8700:127.0.0.1:8700"));
     expect(log).toContain("ssh -L 8700:127.0.0.1:8700");
     expect(log).toContain("An app with its own port needs that port forwarded");
     expect(log).not.toContain("cf tunnels create");

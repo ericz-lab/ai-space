@@ -30,6 +30,7 @@ import { memoryNoun } from "./memory.ts";
 import { browserNoun } from "./browser.ts";
 import { meshNoun } from "./mesh.ts";
 import { relayNoun } from "./relay.ts";
+import { remoteNoun } from "./remote.ts";
 import { opsNoun } from "./ops.ts";
 import { routerNoun } from "./router.ts";
 import { serviceNoun } from "./service.ts";
@@ -55,7 +56,7 @@ import { interfaceNoun } from "./interface.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [codeNoun, statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, hookNoun, messengerNoun, peerNoun, connectionNoun, meshNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [codeNoun, statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, hookNoun, messengerNoun, peerNoun, connectionNoun, meshNoun, remoteNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
@@ -335,6 +336,7 @@ function realIo(): Io {
     stdin: () => Bun.stdin.text(),
     isTTY: Boolean(process.stdin.isTTY),
     stdoutTTY: Boolean(process.stdout.isTTY),
+    columns: process.stdout.columns,
     stderrTTY: Boolean(process.stderr.isTTY),
     prompt: async (question) => {
       process.stdout.write(question);
