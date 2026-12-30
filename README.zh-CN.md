@@ -130,7 +130,7 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 space remote pair
 ```
 
-它会显示一个二维码和一个链接，你允许后设备就能进来。不用账号，也不用域名；在你打开之前它一直是关的。Windows 上的 Server、从源码安装的 app、webhook 和远程桌面暂时不走这条路。→ [远程访问](docs/remote.md)
+它会显示一个二维码和一个链接，你允许后设备就能进来。不用账号，也不用域名；在你打开之前它一直是关的。从源码安装的 app、webhook 和远程桌面暂时不走这条路。→ [远程访问](docs/remote.md)
 
 其余的按需添加，每项用 `space setup <名称>`：
 
