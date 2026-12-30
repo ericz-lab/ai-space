@@ -88,9 +88,13 @@ test("copiedClock: stop drops a pending clear (the button went away)", async () 
 });
 
 test("what the panel copies is copied over plain http too: every writeText has the other way beside it", async () => {
+  // A program in a terminal copies without a click, where the other way would take the terminal's focus: its
+  // notice offers that way on a click instead.
+  const elsewhere: Record<string, string> = { "terminal-copy.ts": "TerminalNotice.tsx" };
+  for (const notice of Object.values(elsewhere)) expect(await Bun.file(`${import.meta.dir}/${notice}`).text()).toContain("copyText(");
   const alone: string[] = [];
   for (const file of new Bun.Glob("**/*.{ts,tsx}").scanSync(import.meta.dir)) {
-    if (file.includes(".test.")) continue;
+    if (file.includes(".test.") || file in elsewhere) continue;
     const text = await Bun.file(`${import.meta.dir}/${file}`).text();
     if (/clipboard\??\.writeText\(/.test(text) && !text.includes('execCommand("copy")')) alone.push(file);
   }
