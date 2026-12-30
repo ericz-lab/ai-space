@@ -87,6 +87,8 @@ const fromHistory = (m: HistoryMessage): Msg => {
   // A restored card has no token: it shows its items' state, read-only (docs/chat-cards.md).
   return { ...rest, denied: [], historic: true, ...(steps?.length ? { steps: historySteps(steps) } : {}), ...(cards?.length ? { cards: cards.map((card, index) => ({ card, index })) } : {}) };
 };
+/** A message of an old conversation the search index kept only the place of (src/space/agents/search.ts `stored`): there is nothing to show. */
+const wordless = (m: Msg) => m.role === "ai" && !!m.historic && !m.live && !m.text?.trim() && !m.steps?.length && !m.cards?.length && !m.note && !m.background;
 const EMPTY_CONV: Conv = { agent: null, msgs: [], sid: null, busy: false, queued: 0 };
 /** What a new turn names of its conversation: the session it resumes, or the one it forks. */
 const turnSession = (c: Conv | undefined): { sessionId?: string; fork?: true } => (c?.forkOf ? { sessionId: c.forkOf, fork: true } : { sessionId: c?.sid || undefined });
@@ -1088,7 +1090,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           {conv.msgs.map((m, i) => m.role === "user" && parseResultHeader(m.text) ? (
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
             <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
-          ) : (
+          ) : wordless(m) ? null : (
             <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined} onClick={m.role === "ai" ? (e) => void savesFile(e, t) : undefined}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}
