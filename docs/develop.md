@@ -364,6 +364,12 @@ limit) comes back above the box with the reason, and waits for Send now or the e
 prompts, ↓ forward and back to what was typed. The prompts are the transcript's person messages and
 the ones sent from this page (`develop.sent.<id>`, 50 kept, a queued one included), each once.
 
+Pictures (attached, pasted or dropped) are four a message, 5 MB each and 10 MB together. One over
+that, or of a kind the Space does not take but the browser can draw (HEIC in Safari), is made smaller
+in the page first: a JPEG with a long side of 2048 at most (`chat-images.ts`, the same in the old
+chat and Orders). What still cannot go is named under the box, and the others go. Enter while one is
+being read sends the message with it.
+
 The draft is kept per session in `localStorage` (`develop.draft.<id>`): the words, and the pictures
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
 draft says how many to attach again. It is written 250 ms after the last change and removed when the

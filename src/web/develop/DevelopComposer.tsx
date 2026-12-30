@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
-import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
+import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
@@ -192,6 +192,11 @@ export default function DevelopComposer({
     dictationAt(session.id)?.compose(on);
   };
   const pick = useRef<HTMLInputElement>(null);
+  /** Pictures being read and made smaller, which takes a moment on a phone. */
+  const adding = useRef<Promise<void> | null>(null);
+  const [reading, setReading] = useState(false);
+  /** The box's send as it is now, for what waited with an older one. */
+  const latest = useRef<(alt: boolean, said?: string) => Promise<void>>(async () => {});
   const running = isRunning(session);
   // What is being said into this box; `waits`: Enter was pressed, and it goes with the last words.
   const voice = useDictation(session.id);
@@ -413,12 +418,25 @@ export default function DevelopComposer({
   };
 
   const take = async (picked: File[]) => {
-    try {
-      const next = await readChatImages(picked, images);
-      if (shown.current === session.id) setImages(next);
-    } catch {
-      setErr(t("chat.imageError"));
-    }
+    if (!picked.length) return;
+    setErr("");
+    // One selection after another: each counts the pictures the one before it brought.
+    const before = adding.current;
+    const mine = (async () => {
+      await before;
+      const at = shown.current === session.id ? written.current.images : [];
+      const { added, left } = await addChatImages(picked, at);
+      // Its box is not on the page any more: the pictures wait in its draft.
+      if (!boxes.has(session.id)) redraft(session.id, (d) => ({ ...d, images: [...d.images, ...added] }));
+      else flushSync(() => setImages((now) => [...now, ...added]));
+      if (left.length) setErr(leftWords(left, t));
+    })();
+    adding.current = mine;
+    setReading(true);
+    await mine;
+    if (adding.current !== mine) return;
+    adding.current = null;
+    setReading(false);
   };
   // Preview (desktop client): a picture the Preview tab took goes in as an attached file would.
   useEffect(() => {
@@ -466,6 +484,12 @@ export default function DevelopComposer({
   /** `said`: the box's words with the last ones of a dictation, which are not drawn yet. */
   const submit = async (alt: boolean, said = text) => {
     if ((busy && !follows) || session.missing) return;
+    // A picture is still being read: the message goes with it.
+    if (adding.current) {
+      await adding.current;
+      if (boxes.has(session.id)) await latest.current(alt, said === text ? undefined : said);
+      return;
+    }
     // Still being heard: the person has finished speaking, and it goes once, with the last words (docs/develop.md#voice).
     const spoken = dictationAt(session.id);
     if (spoken) {
@@ -513,6 +537,7 @@ export default function DevelopComposer({
     if (consoleNote) setConsoleNote(session.id, consoleNote);
     giveBack(said, images, failed);
   };
+  latest.current = submit;
   /** Why the words said are not on their way; they are in the box. */
   const tell = (x: Trouble) => setErr("late" in x ? t("develop.voiceLate", { n: SEND_WAIT_MS / 1000 }) : t(x.unsent ? "develop.voiceUnsent" : "develop.voiceFailed", { error: x.error }));
   // As it was last drawn for this session, so that the message goes there with what is attached, whichever is shown by then.
@@ -743,7 +768,7 @@ export default function DevelopComposer({
             )}
             {(!running || !plain || !empty) && (
               <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} aria-disabled={waits || undefined} disabled={empty || (busy && !follows) || session.missing} onClick={() => void submit(false)}>
-                {waits ? <Spinner /> : <Glyph name="send" size={16} weight={1.6} />}
+                {waits || reading ? <Spinner /> : <Glyph name="send" size={16} weight={1.6} />}
               </button>
             )}
           </div>

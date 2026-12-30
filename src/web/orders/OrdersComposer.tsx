@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
+import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
+import { MAX_IMAGE_BYTES } from "../../space/orders/types.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
 import { type ModelChoice, sendJson } from "../api.ts";
@@ -118,11 +119,6 @@ export type ComposerProps = {
   initialPill?: PillName;
 };
 
-/** Read an image file chosen, pasted or dropped. */
-async function readOne(files: File[]): Promise<ChatImage | null> {
-  return (await readChatImages(files.slice(0, 1), []))[0] ?? null;
-}
-
 export function Composer(p: ComposerProps) {
   const { lang, t } = useLang();
   const [text, setTextState] = useState(() => p.initialText ?? drafts.get(p.draftKey) ?? "");
@@ -166,12 +162,9 @@ export function Composer(p: ComposerProps) {
   const take = async (files: File[]) => {
     const images = files.filter((f) => f.type.startsWith("image/"));
     if (!images.length) return;
-    try {
-      setImage(await readOne(images));
-      setErr("");
-    } catch {
-      setErr(t("orders.badImage"));
-    }
+    const { added, left } = await addChatImages(images.slice(0, 1), [], { max: MAX_IMAGE_BYTES });
+    if (added[0]) setImage(added[0]);
+    setErr(leftWords(left, t));
   };
 
   const runCommand = (c: SlashCommand, rest?: string) => {
