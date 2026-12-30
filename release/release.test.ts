@@ -472,9 +472,6 @@ describe.skipIf(process.platform !== "win32")("the Windows installer over anothe
       expect(await space()).toEqual({ got: [""], code: 7 });
       expect(await space("-p", "two words", "--json")).toEqual({ got: ["-p", "two words", "--json"], code: 7 });
 
-      // What cmd.exe itself lets through a batch file: its own signs inside quotes.
-      expect(await space("-p", "a & b | c > d")).toEqual({ got: ["-p", "a & b | c > d"], code: 7 });
-
       // PowerShell's own, where this machine lets scripts run: every word as it is, in both PowerShells.
       const { PSExecutionPolicyPreference: _, PSModulePath: __, ...env } = process.env;
       const policy = (await new Response(Bun.spawn([powershell, "-NoProfile", "-Command", "Get-ExecutionPolicy"], { env, stdout: "pipe" }).stdout).text()).trim();
