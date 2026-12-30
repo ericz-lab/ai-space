@@ -44,7 +44,7 @@ serviceTest("systemd: the unit is named after the app and the Space, written onc
     if (cmd.includes("is-system-running")) return ok("running\n");
     return ok();
   } });
-  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin" });
+  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin", hostEnv: {} });
   expect(host.unit("notes")).toBe("space-notes-5a37e82a.service");
   expect(await host.unavailable()).toBeUndefined();
   calls.length = 0;
@@ -119,7 +119,7 @@ serviceTest("launchd: the LaunchAgent carries the Space's identity in its label 
     if (cmd[1] === "bootout") loaded = false;
     return ok();
   } });
-  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin" });
+  const host = new StandaloneServices({ manager, spaceId: SPACE, envDir: d.envDir, logDir: d.logDir, bun: "/opt/bun", path: "/usr/bin:/bin", hostEnv: {} });
   expect(host.unit("notes")).toBe("space.notes-5a37e82a");
   await host.start(app("/apps/notes/v1"), 4100, { SPACE_APP_TOKEN: "it's" });
   const plist = await Bun.file(join(d.units, "space.notes-5a37e82a.plist")).text();

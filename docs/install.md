@@ -252,7 +252,7 @@ Where HTTPS goes through a company's proxy, or a model provider has a certificat
 NODE_EXTRA_CA_CERTS=/etc/ssl/corp-ca.pem
 ```
 
-It is trusted besides the usual authorities, by ai-space's own calls (model providers, the app catalog, notifications) and by what ai-space starts (Claude Code and other Node tools, tasks); a tool that is not built on Node may want a variable of its own, such as `SSL_CERT_FILE`. An app that runs as a service of its own takes it from the app's `.env`. Bun reads the variable only as a process starts, so a Server that finds it in `.env` starts once more in place, with the same process id, and logs `starting again with NODE_EXTRA_CA_CERTS=…` (`src/space/extra-ca.ts`). A file that cannot be read is logged and left out.
+It is trusted besides the usual authorities, by ai-space's own calls (model providers, the app catalog, notifications) and by what ai-space starts (Claude Code and other Node tools, tasks); a tool that is not built on Node may want a variable of its own, such as `SSL_CERT_FILE`. An app that runs as a service of its own takes it from the app's `.env`. An installed package app gets it from ai-space. Bun reads the variable only as a process starts, so a Server that finds it in `.env` starts once more in place, with the same process id, and logs `starting again with NODE_EXTRA_CA_CERTS=…` (`src/space/extra-ca.ts`). A file that cannot be read is logged and left out.
 
 Windows cannot replace a process in place: there the line in `.env` reaches only what ai-space starts, and the log says so. Set it for your user instead (`setx NODE_EXTRA_CA_CERTS C:\certs\corp-ca.pem`), sign in to Windows again, and restart.
 

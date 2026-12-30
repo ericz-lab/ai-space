@@ -2,6 +2,7 @@ import { copyFile, lstat, mkdir, open, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { freePort } from "../free-port.ts";
 import { bypassLoopback } from "../proxy-env.ts";
+import { childHostEnv } from "./host-env.ts";
 import type { PackageManifest } from "./manifest.ts";
 import type { PackageIndex } from "./contract.ts";
 
@@ -420,7 +421,7 @@ async function spawnApp(app: RuntimeApp, port: number, env: Record<string, strin
   try {
     proc = Bun.spawn(setsid ? [setsid, ...args] : args, {
       cwd: app.dir, stdin: "ignore", stdout: log.fd, stderr: log.fd,
-      env: bypassLoopback({ PATH: process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: app.manifest.app, SPACE_APP_DIR: app.dir }),
+      env: bypassLoopback({ ...childHostEnv(), PATH: process.env.PATH ?? "", ...env, PORT: String(port), SPACE_APP: app.manifest.app, SPACE_APP_DIR: app.dir }),
     });
   } catch (e) { await log.close(); throw e; }
   void proc.exited.then(() => log.close());
