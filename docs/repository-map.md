@@ -179,6 +179,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
 
+`relay-load.ts` (`bun scripts/relay-load.ts`: what a relay costs in memory, per idle Space and per connection, with everything on this machine; docs/remote.md#what-one-machine-holds).
+
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
 ### skills/
