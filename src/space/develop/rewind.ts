@@ -4,7 +4,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { personWords } from "../runtimes/tool-text.ts";
 import { readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
-import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
+import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, nestedRepos, snapshotTrailers, treeNow } from "./snapshots.ts";
 
 /**
  * Putting a Develop session's files back as a snapshot has them (docs/develop.md#checkpoints-and-rewind).
@@ -172,7 +172,12 @@ const realOr = (p: string): Promise<string> => realpath(p).catch(() => p);
 
 type RawEntry = { oldMode: string; mode: string; status: string; path: string };
 
-/** `git diff-tree -r --no-renames -z` between two trees, under the prefix. */
+const GITLINK = "160000";
+
+/**
+ * `git diff-tree -r --no-renames -z` between two trees, under the prefix. A nested repository that is
+ * there now and in one tree only is no difference: snapshots of before they were left out name its commit.
+ */
 async function rawDiff(top: string, from: string, to: string, prefix: string): Promise<RawEntry[]> {
   const r = await git(top, ["--literal-pathspecs", "-c", "core.quotePath=false", "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", from, to, ...spec(prefix)], LONG_MS);
   if (r.code !== 0) throw new RewindError(500, `git diff-tree failed: ${gitError(r)}`, "git");
@@ -184,7 +189,10 @@ async function rawDiff(top: string, from: string, to: string, prefix: string): P
     if (!m) continue;
     out.push({ oldMode: m[1]!, mode: m[2]!, status: m[3]!, path: t[i + 1]! });
   }
-  return out;
+  const link = (e: RawEntry) => (e.status === "A" && e.mode === GITLINK) || (e.status === "D" && e.oldMode === GITLINK);
+  if (!out.some(link)) return out;
+  const nested = new Set(await nestedRepos(top));
+  return out.filter((e) => !link(e) || !nested.has(e.path));
 }
 
 /**
@@ -212,7 +220,7 @@ export async function plan(top: string, cwd: string, target: Pick<RestorePoint, 
   });
   const [repo, history, staged] = await Promise.all([repoRefusal(top), historyCheck(top, target), stagedPaths(top, prefix)]);
   let refusal = repo ?? history.refusal;
-  if (!refusal && raw.some((e) => e.mode === "160000" || e.oldMode === "160000")) refusal = { reason: "submodule", message: "a submodule would change: put it back by hand (git submodule update)" };
+  if (!refusal && raw.some((e) => e.mode === GITLINK || e.oldMode === GITLINK)) refusal = { reason: "submodule", message: "a submodule would change: put it back by hand (git submodule update)" };
   if (!refusal) refusal = await inTheWay(top, files);
   const touched = new Set(files.map((f) => f.path));
   return { top, prefix, now, target: target.tree, files, counts, staged: staged.filter((p) => touched.has(p)), commitsAfter: history.commitsAfter, refusal };

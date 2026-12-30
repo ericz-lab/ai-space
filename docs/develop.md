@@ -533,7 +533,8 @@ git repository records nothing.
 - **The ref**: `refs/space/develop/<session>/<n>`, `n` counting from 1 per session, in the
   repository of the session's directory.
 - **The commit**: the whole working tree as it was before the turn, tracked and untracked files
-  (ignored ones left out), its parent `HEAD` (none in a repository without commits), author and
+  (ignored ones left out, and repositories inside the tree that it does not track: a folder with
+  its own `git init`, a worktree under `.claude/worktrees`), its parent `HEAD` (none in a repository without commits), author and
   committer `ai-space <develop@ai-space.invalid>` at the snapshot's time, unsigned, subject
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
@@ -1206,7 +1207,7 @@ Refused (the dialog greys the choice and says why; the route answers 409):
   `sparse`: a sparse checkout.
 - `branch-changed`: `HEAD` is on another branch than when the snapshot was taken.
   `history-moved`: the snapshot's `HEAD` is no longer an ancestor of `HEAD` (a reset or rebase).
-- `submodule`: a submodule would change. `ignored-in-the-way`: an ignored file sits where a file
+- `submodule`: a submodule would change (a repository inside the tree that is not tracked is left alone). `ignored-in-the-way`: an ignored file sits where a file
   would be written, or inside a folder that would be removed.
 - `changed`: the files changed after the preview was shown (the dialog sends the tree it showed).
 - `not-git`, `no-snapshot`, `runtime` (no conversation rewind), `no-turn`, `nothing-to-undo`.

@@ -3,6 +3,8 @@ import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionDiff } from "./changes.ts";
 import { listTree, readFile } from "./files.ts";
+import { listPoints, plan, pointOf, restore } from "./rewind.ts";
+import { prepare, record } from "./snapshots.ts";
 import { repo, root, sh, tempRoot, windows } from "./testing-handin.ts";
 
 /**
@@ -33,6 +35,53 @@ test.skipIf(windows)("a name git writes escaped, or a file that became a symboli
   expect(files.map((f) => f.path).sort()).toEqual(["a.txt", "link.md", "z.md", ...odd].sort());
   for (const f of files) expect([f.path, f.omitted, f.hunks.flatMap((h) => h.lines).filter((l) => l.kind === "add").map((l) => l.text)]).toEqual([f.path, undefined, [f.path === "link.md" ? "a.txt" : "two"]]);
   expect(files.find((f) => f.path === "link.md")).toMatchObject({ status: "type-changed", hunks: [{ lines: [{ kind: "del", text: "one" }] }, { lines: [{ kind: "add" }] }] });
+});
+
+describe("a repository inside the tree", () => {
+  test("one without a commit does not stop the snapshot; its files are not in it", async () => {
+    const dir = await repo("nested-empty");
+    await mkdir(join(dir, "deep", "scratch"), { recursive: true });
+    await sh(join(dir, "deep", "scratch"), "init", "-q");
+    await writeFile(join(dir, "deep", "scratch", "x"), "x\n");
+    await writeFile(join(dir, "deep", "own.txt"), "own\n");
+    const p = (await prepare(dir))!;
+    expect((await sh(dir, "ls-tree", "-r", "--name-only", p.tree)).split("\n")).toEqual(["a.txt", "b.txt", "deep/own.txt"]);
+  });
+
+  test("a worktree a turn made stays when that turn is rewound, and so does one an older snapshot names", async () => {
+    const dir = await repo("nested-worktree");
+    await record((await prepare(dir))!, 1, "run1");
+    const inner = join(dir, ".claude", "worktrees", "x");
+    await sh(dir, "worktree", "add", "-q", inner, "-b", "x");
+    await writeFile(join(inner, "work.txt"), "work\n");
+    await writeFile(join(dir, "a.txt"), "changed\n");
+    const point = await pointOf(dir, 1, "turn:1");
+    const pl = await plan(dir, dir, point);
+    expect([pl.refusal, pl.files.map((f) => `${f.action} ${f.path}`)]).toEqual([null, ["change a.txt"]]);
+    expect(await restore(dir, dir, 1, point, "test")).toMatchObject({ exact: true, differ: [] });
+    expect(await Bun.file(join(dir, "a.txt")).text()).toBe("one\n");
+    expect(await Bun.file(join(inner, "work.txt")).text()).toBe("work\n");
+
+    // As snapshots were taken before: the repository as the commit it was at.
+    await sh(dir, "add", "-A");
+    const tree = await sh(dir, "write-tree");
+    await sh(dir, "reset", "-q");
+    expect(await sh(dir, "ls-tree", "-r", tree)).toContain("160000");
+    await writeFile(join(dir, "b.txt"), "changed\n");
+    const old = await plan(dir, dir, { ...point, tree });
+    expect([old.refusal, old.files.map((f) => f.path)]).toEqual([null, ["b.txt"]]);
+    expect((await listPoints(dir, 1)).map((x) => x.id)).toEqual(["turn:1", "undo:1"]);
+  });
+
+  test("a submodule that would change still refuses", async () => {
+    const dir = await repo("nested-submodule");
+    const lib = await repo("nested-lib");
+    await sh(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib, "lib");
+    await commitAll(dir, "lib");
+    await record((await prepare(dir))!, 1, "run1");
+    await sh(join(dir, "lib"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "next");
+    expect((await plan(dir, dir, await pointOf(dir, 1, "turn:1"))).refusal).toMatchObject({ reason: "submodule" });
+  });
 });
 
 describe("files", () => {
