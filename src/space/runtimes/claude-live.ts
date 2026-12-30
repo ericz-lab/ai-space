@@ -1,5 +1,5 @@
 import { TurnShares } from "./claude-figures.ts";
-import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
@@ -15,6 +15,9 @@ import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecisi
  *   and the same turn goes on with it. One written as the turn ends starts another turn of the
  *   CLI's; the run then lasts until that one ends too, so the message is never lost.
  *   `--replay-user-messages` tells when the CLI took each one in.
+ * - Another model or permission for a later turn: `set_model` and `set_permission_mode` control
+ *   requests, each answered before the turn's message is written. The CLI refuses some (2.1.358:
+ *   `bypassPermissions` in a process not started with it); the pool then starts it again (`switchTo`).
  * - Stop: an `interrupt` control request ends the turn and the process waits for the next one.
  * - Background work (docs/runtimes.md#background-work): a Bash call with `run_in_background` or a
  *   Monitor goes on after the turn. Each report (a Monitor event, a job's end) reaches the agent as
@@ -164,6 +167,9 @@ export class ClaudeLive implements LiveProcess {
   /** Develop composer: the `initialize` request's id and the commands its answer named. */
   private readonly initId: string;
   private commands: RuntimeCommand[] | null = null;
+  /** Control requests whose answer is waited for, by request id: null for done, else why not. */
+  private readonly asked = new Map<string, (refused: string | null) => void>();
+  private switching = false;
   /** Each turn's share of the process's running totals (claude-figures.ts). */
   private readonly shares: TurnShares;
 
@@ -198,12 +204,53 @@ export class ClaudeLive implements LiveProcess {
   }
 
   get busy(): boolean {
-    return this.current !== null;
+    return this.current !== null || this.switching;
   }
 
   get background(): boolean {
     for (const job of this.jobs.values()) if (job.status === "running") return true;
     return false;
+  }
+
+  /** A later turn of the conversation may pick another model or tier: the process switches in place, where the CLI allows it. */
+  switchTo(turn: ChatTurn): Promise<string | null> | null {
+    const model = turn.model && turn.model !== this.model ? turn.model : null;
+    const mode = modeOf(turn);
+    if (!model && mode === this.mode) return null;
+    this.switching = true;
+    return (async () => {
+      try {
+        if (model) {
+          const refused = await this.ask({ subtype: "set_model", model });
+          if (refused !== null) return refused;
+          this.model = model;
+        }
+        if (mode !== this.mode) {
+          const refused = await this.ask({ subtype: "set_permission_mode", mode });
+          if (refused !== null) return refused;
+          this.mode = mode;
+        }
+        return null;
+      } finally {
+        this.switching = false;
+      }
+    })();
+  }
+
+  /** A control request, settled by its answer: null when it was done, else why not. */
+  private ask(request: { subtype: string } & Record<string, unknown>): Promise<string | null> {
+    if (!this.alive) return Promise.resolve("the runtime has exited");
+    const id = this.requestId();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.asked.get(id)?.("the runtime did not answer"), LIVE_SWITCH_MS);
+      timer.unref?.();
+      this.asked.set(id, (refused) => {
+        clearTimeout(timer);
+        this.asked.delete(id);
+        resolve(refused);
+      });
+      this.write({ type: "control_request", request_id: id, request });
+    });
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
@@ -215,16 +262,6 @@ export class ClaudeLive implements LiveProcess {
     this.wakes = 0;
     this.pendingWake = null;
     this.muted = false;
-    // A later turn of the conversation may pick another model or tier; the process switches in place.
-    if (turn.model && turn.model !== this.model) {
-      this.model = turn.model;
-      this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "set_model", model: turn.model } });
-    }
-    const mode = modeOf(turn);
-    if (mode !== this.mode) {
-      this.mode = mode;
-      this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "set_permission_mode", mode } });
-    }
     // Develop composer: a later turn on this process carries the commands the CLI named at its start.
     if (this.commands) cb.onEvent(commandsLine(this.commands));
     this.raw(claudeUserLine(turn));
@@ -318,9 +355,11 @@ export class ClaudeLive implements LiveProcess {
     else this.between(line, ev);
   }
 
-  /** The answer to `initialize` names the CLI's slash commands and skills: the turn under way carries them (Develop composer). */
+  /** The answer to a switch settles it; the one to `initialize` names the CLI's slash commands and skills: the turn under way carries them (Develop composer). */
   private controlResponse(ev: Event): void {
-    const r = ev.response as { subtype?: string; request_id?: string; response?: unknown } | undefined;
+    const r = ev.response as { subtype?: string; request_id?: string; response?: unknown; error?: unknown } | undefined;
+    const settle = this.asked.get(r?.request_id ?? "");
+    if (settle) return settle(r?.subtype === "success" ? null : String(r?.error || "the runtime refused"));
     if (r?.request_id !== this.initId || r.subtype !== "success") return;
     this.commands = reportedCommands(r.response);
     if (this.commands) this.current?.cb.onEvent(commandsLine(this.commands));
@@ -377,7 +416,8 @@ export class ClaudeLive implements LiveProcess {
       this.muted = false;
       return;
     }
-    if (this.muted) return;
+    // Between a switch and its turn, one under way is that turn's (`turn`).
+    if (this.muted || this.switching) return;
     const opens = ev.type === "assistant" || ev.type === "stream_event" || ev.type === "user" || (ev.type === "system" && (ev.subtype === "init" || ev.subtype === "task_notification"));
     if (!this.pendingWake) {
       if (!opens) return; // the CLI's own bookkeeping after a turn (status, summaries, rate limits)
@@ -459,6 +499,7 @@ export class ClaudeLive implements LiveProcess {
   private exited(code: number): void {
     this.alive = false;
     this.pendingWake = null;
+    for (const settle of [...this.asked.values()]) settle("the runtime has exited");
     // The CLI's background jobs end with it.
     let ended = false;
     for (const job of this.jobs.values()) {

@@ -319,6 +319,7 @@ await shot("drive-inbox", { drive: "inbox" });
 // Click on a built-in → its page's first frame, first open and again, with every answer 300 ms late.
 await shot("drive-timing", { drive: "timing", latency: 300 });
 await shot("drive-popups", { drive: "popups", appOrigin: true });
+await shot("drive-leave", { drive: "leave" });
 await shot("drive-downloads", { drive: "downloads", files: true, appOrigin: true });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["running", "failed", "toast", "saved"]) await shot(`downloads-${state}-${theme}`, { theme, files: true, drive: `downloads-${state}`, wait: 300 });

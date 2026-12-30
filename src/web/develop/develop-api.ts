@@ -92,7 +92,7 @@ const partQuery = (part: PartQuery): string => {
   return q.size ? `?${q}` : "";
 };
 /** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). `from`: the first message's place in the whole, where a part was asked for and the Space knows of parts. */
-export const loadTranscript = (sid: string, base = developerBase, part: PartQuery = {}, here?: Here) => read<{ messages: HistoryMessage[]; from?: number; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}${partQuery(part)}`, here);
+export const loadTranscript = (sid: string, base = developerBase, part: PartQuery = {}, here?: Here) => read<{ messages: HistoryMessage[]; from?: number; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true; /** The runtime put the conversation in its archive: to be read only, until it is taken out again. */ archived?: true }>(`${base}/sessions/${encodeURIComponent(sid)}${partQuery(part)}`, here);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null

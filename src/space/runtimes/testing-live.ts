@@ -31,6 +31,8 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *   `bg:<n>`             starts a background Bash job, takes in a Monitor report mid-turn and ends
  *                        the turn; then, by itself, an empty turn and `n` turns answering reports
  *                        (`woke <i>`), the last one after the job ended
+ *   the model `refused`  is refused as the CLI refuses one it cannot use: by `set_model`, and in the
+ *                        result of a turn of a process started with it
  *   `fixture:<path>`     plays a recorded stdout (one event per line) instead of answering
  *
  * Claude only, for the Develop page's checkpoints and rewind (docs/develop.md#checkpoints-and-rewind):
@@ -125,6 +127,7 @@ async function claude(args: string[]): Promise<void> {
   }
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
+  const startedFull = mode === "bypassPermissions" || args.some((a) => /^--(allow-)?dangerously-skip-permissions$/.test(a));
   const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
   // A transcript as Claude Code keeps one, when asked; a fork starts from a copy of the original's.
   const keep = process.env.FAKE_LIVE_TRANSCRIPT === "1";
@@ -294,6 +297,13 @@ async function claude(args: string[]): Promise<void> {
   for await (const m of args.includes("--fork-session") && !args.includes("--input-format") ? oneShot() : lines()) {
     if (m.type === "control_request") {
       const req = m.request as Json;
+      // As Claude Code 2.1.358 answers: full permission only in a process started with it.
+      const refused = req.subtype === "set_permission_mode" && req.mode === "bypassPermissions" && !startedFull ? "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions"
+        : req.subtype === "set_model" && req.model === "refused" ? "Unable to validate model: refused" : null;
+      if (refused) {
+        out({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: refused } });
+        continue;
+      }
       if (req.subtype === "set_model") model = String(req.model);
       if (req.subtype === "set_permission_mode") mode = String(req.mode);
       // `initialize` names the slash commands and skills, as the CLI's answer does (and more the adapter leaves out).
@@ -357,6 +367,10 @@ async function claude(args: string[]): Promise<void> {
     log({ type: "user", message: { role: "user", content: said } });
     // What the message asks for is its last line: a message under a header line (an order's) asks too.
     const asks = said.slice(said.lastIndexOf("\n") + 1).replace(/( \[image\])+$/, "");
+    if (model === "refused") {
+      out({ type: "result", subtype: "success", is_error: true, result: "There's an issue with the selected model (refused). It may not exist or you may not have access to it.", session_id: sid });
+      continue;
+    }
     if (asks.startsWith("write:") || asks.startsWith("rm:")) {
       // A file written or removed in the working directory, as the agent's tools would.
       turn = { waiting: null };
@@ -598,6 +612,25 @@ async function codex(args: string[]): Promise<void> {
         used++;
         const last = { totalTokens: 1050, inputTokens: 1000, cachedInputTokens: 600, outputTokens: 50, reasoningOutputTokens: 0 };
         note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 1050 * used, inputTokens: 1000 * used, cachedInputTokens: 600 * used, outputTokens: 50 * used, reasoningOutputTokens: 0 }, last, modelContextWindow: 258000 } });
+        say("used");
+        complete("completed");
+      } else if (said === "requests") {
+        // Three requests, each reported with the thread's grown total, the second report sent twice (as Codex does
+        // now and then), then what two more spent, of which only the last one was reported.
+        const sum = { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
+        const report = (input: number, cached: number, output: number, unseen = 0) => {
+          const last = { totalTokens: input + output, inputTokens: input, cachedInputTokens: cached, outputTokens: output, reasoningOutputTokens: 0 };
+          for (const k of Object.keys(sum) as (keyof typeof sum)[]) sum[k] += last[k];
+          sum.inputTokens += unseen;
+          sum.totalTokens += unseen;
+          const tokenUsage = { total: { ...sum }, last, modelContextWindow: 400000 };
+          note("thread/tokenUsage/updated", { tokenUsage });
+          return () => note("thread/tokenUsage/updated", { tokenUsage });
+        };
+        report(200_000, 150_000, 100);
+        report(210_000, 200_000, 100)();
+        report(300_000, 210_000, 100);
+        report(1000, 0, 100, 5000);
         say("used");
         complete("completed");
       } else {

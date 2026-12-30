@@ -145,11 +145,11 @@ main() {
   port="${SPACE_PORT:-}"
   local env_file="${SPACE_HOME:-$HOME/.ai-space}/.env" host="${SPACE_HOST:-}"
   if [ -z "$port" ]; then
-    [ -f "$env_file" ] && port="$(sed -n 's/^SPACE_PORT=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
+    [ -f "$env_file" ] && port="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_PORT=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
   fi
   # Bound to every address it answers on loopback, to one alone only there (as deploy/install.sh).
   if [ -z "$host" ]; then
-    [ -f "$env_file" ] && host="$(sed -n 's/^SPACE_HOST=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
+    [ -f "$env_file" ] && host="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_HOST=//p' "$env_file" | head -n1 | tr -d "\"' \r")"
   fi
   case "$host" in
     "" | 0.0.0.0 | :: | "[::]") host=127.0.0.1 ;;

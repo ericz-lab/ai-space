@@ -102,9 +102,13 @@ export const updateFeature: Feature = {
           return publish();
         }
       }
-      const back = here();
-      restart = { hidden: !ctx.windows.main()?.isVisible(), ...(back ? { back } : {}) };
-      ctx.commands.run("quit");
+      // Only once the pages let go: a restart they stopped must not happen at the next quit.
+      await ctx.quit(() => {
+        if (!updater.ready || restart || settingUp()) return false;
+        const back = here();
+        restart = { hidden: !ctx.windows.main()?.isVisible(), ...(back ? { back } : {}) };
+        return true;
+      });
     };
     app.on("will-quit", () => {
       // Asked to end is proof enough that it came up.
@@ -117,8 +121,10 @@ export const updateFeature: Feature = {
     // come up while it is being replaced.
     ctx.commands.register("restart", () => {
       if (updater.ready && !settingUp()) return void restartNow(true);
-      app.relaunch({ args });
-      ctx.commands.run("quit");
+      return ctx.quit(() => {
+        app.relaunch({ args });
+        return true;
+      });
     });
     ctx.commands.register("update.restart", (link) => void restartNow((link as { sure?: boolean } | undefined)?.sure === true));
     ctx.ipc.handle("update.install", async () => (await restartNow(true), { ok: true, data: true }));

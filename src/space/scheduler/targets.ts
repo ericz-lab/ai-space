@@ -241,7 +241,7 @@ export function interpolate(text: string, env: Record<string, string | undefined
   });
 }
 
-/** An app's `.env`, read as the workspace's is (`parseEnvText`); a missing file yields {}. */
+/** An app's `.env`, read as the workspace's is and as Bun would (`parseEnvText`); a missing file yields {}. */
 export async function loadAppEnv(dir: string): Promise<Record<string, string>> {
   const file = Bun.file(join(dir, ".env"));
   if (!(await file.exists())) return {};

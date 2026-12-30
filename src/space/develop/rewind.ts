@@ -1,6 +1,7 @@
 import { chmod, lstat, mkdtemp, readdir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { personWords } from "../runtimes/tool-text.ts";
 import { readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
 import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
@@ -411,7 +412,7 @@ export function isPersonLine(raw: unknown): boolean {
   const ev = rec(raw);
   if (!ev || ev.type !== "user" || ev.isSidechain === true || ev.isMeta === true || ev.isCompactSummary === true || ev.isVisibleInTranscriptOnly === true) return false;
   const content = rec(ev.message)?.content;
-  const person = (t: string) => !!t.trim() && !t.trimStart().startsWith("<") && !/^\[Request interrupted by user/.test(t.trim());
+  const person = (t: string) => !!personWords(t) && !/^\[Request interrupted by user/.test(t.trim());
   if (typeof content === "string") return person(content);
   if (!Array.isArray(content)) return false;
   const blocks = content.map(rec).filter((b): b is Rec => !!b);

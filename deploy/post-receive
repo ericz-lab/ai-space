@@ -64,11 +64,11 @@ WS="${SPACE_HOME:-${UNIT_HOME:-$HOME/.ai-space}}"
 export SPACE_HOME="$WS"
 WORK="${WORK:-$WS/core}"
 PORT="${SPACE_PORT:-}"
-[ -z "$PORT" ] && [ -f "$WS/.env" ] && PORT="$(sed -n 's/^SPACE_PORT=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
+[ -z "$PORT" ] && [ -f "$WS/.env" ] && PORT="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_PORT=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
 PORT="${PORT:-8700}"
 # The address it is bound to: every address answers on loopback, one alone only there (as deploy/install.sh).
 REACH="${SPACE_HOST:-}"
-[ -z "$REACH" ] && [ -f "$WS/.env" ] && REACH="$(sed -n 's/^SPACE_HOST=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
+[ -z "$REACH" ] && [ -f "$WS/.env" ] && REACH="$(sed -n 's/[[:space:]]#.*//; s/^SPACE_HOST=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
 case "$REACH" in
   "" | 0.0.0.0 | :: | "[::]") REACH=127.0.0.1 ;;
   "["*) ;;

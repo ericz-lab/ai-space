@@ -1,3 +1,5 @@
+import { array, decodeValue, fieldsOrNull, lenient, object, string } from "../decode.ts";
+
 /**
  * Delegation to an agent on another machine (docs/orders.md#on-another-machine): what the delegation
  * service needs of the peers, without knowing how they are reached. The implementation over this
@@ -83,4 +85,44 @@ export async function readRunEvents(body: ReadableStream<Uint8Array>, on: { onEv
   } finally {
     reader.cancel().catch(() => {});
   }
+}
+
+/** Errors of a request that never left this machine, or that nothing there took. */
+const NEVER_ARRIVED = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|^no peer /;
+/** What a tunnel or proxy in between answers when it did hand the request on, or cannot say. The others of its own (521, 523, 525, 526, 530) mean that it reached no Space. */
+const LOST_STATUS = new Set([502, 503, 504, 520, 522, 524]);
+
+/** Whether a request that failed with `e` may have reached the other machine all the same. */
+export const mayHaveArrived = (e: unknown): boolean => !NEVER_ARRIVED.test(e instanceof Error ? e.message : String(e));
+
+/** Whether an answer without a run is the link's and not the machine's: a Space's own refusal is JSON with `ok: false`. */
+export function answerLost(status: number, text: string): boolean {
+  if (!LOST_STATUS.has(status)) return false;
+  try {
+    return fieldsOrNull(JSON.parse(text))?.ok !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** An agent's runs, as `GET …/runs` lists them. */
+const runsAnswer = object({ runs: array(object({ id: string, message: lenient(string) })) });
+const sentAnswer = object({ runId: string });
+
+/**
+ * Ask a machine which run has a turn whose answer was lost: by the request's id (sent.ts), or, on a machine
+ * from before it kept them, by the message, which opens with the delegation's number. Null: it has none
+ * now. Throws when the machine does not answer.
+ */
+export async function runOfRequest(machines: RemoteMachines, machine: string, agent: string, sent: { requestId: string; message: string }): Promise<string | null> {
+  const res = await machines.request(machine, peerAgentPath(agent, `/runs?limit=200&sent=${encodeURIComponent(sent.requestId)}`), { signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const body: unknown = await res.json();
+  const said = fieldsOrNull(body)?.sent;
+  if (said === null) return null;
+  if (said !== undefined) return decodeValue(said, sentAnswer, `sent on ${machine}`).runId;
+  return decodeValue(body, runsAnswer, `runs on ${machine}`).runs.find((r) => r.message?.startsWith(sent.message))?.id ?? null;
 }

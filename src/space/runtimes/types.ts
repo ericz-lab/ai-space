@@ -413,6 +413,8 @@ export type RuntimeAdapter = {
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */
   transcript?(cwd: string, sessionId: string): Promise<TranscriptMessage[] | null>;
+  /** Whether the runtime put the session in its own archive: its record is read as ever, but the runtime refuses to go on with it. Absent: it has no archive. */
+  archived?(sessionId: string): Promise<boolean>;
   // Develop: chat or CLI (docs/develop.md#chat-or-cli)
   /**
    * The runtime's own interactive CLI on a conversation, in a terminal: the command and the

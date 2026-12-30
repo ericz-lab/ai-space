@@ -149,6 +149,7 @@ test("a row's second line: what it asks, who works on it, or how it ended", () =
   expect(topicLine(topic(2, "working", "2026-12-01T10:00:00Z", [dlg()]), "en")).toEqual({ kind: "working", text: "Engineer is on it" });
   expect(topicLine(topic(3, "working", "2026-12-01T10:00:00Z"), "zh").text).toBe("总管 正在处理");
   expect(topicLine({ ...topic(4, "done", "2026-12-01T10:00:00Z"), summary: "## Done\nAll good." }, "en")).toEqual({ kind: "ended", text: "Done" });
+  expect(topicLine({ ...topic(4, "done", "2026-12-01T10:00:00Z"), summary: "Done", notRead: 1 }, "en")).toEqual({ kind: "asking", text: "Not read before the work ended: 1" });
 });
 
 test("the elapsed time of a running turn", () => {
@@ -258,7 +259,7 @@ test("orders added to a running turn, which the transcript lacks, are placed aft
     { role: "user" as const, text: "〔Order #7〕\nRun the ping" }, { role: "ai" as const, text: "finished steered" },
     { role: "user" as const, text: "Reply one.\n\nReply two." }, { role: "ai" as const, text: "one two" },
   ];
-  const orders = [order(7, "Run the ping", "r1"), order(8, "Also say steered", "r1"), order(9, "Reply one.", "r2"), order(10, "Reply two.", "r2"), order(11, "Lost", "r9"), order(12, "Still queued", null, { waiting: true, queued: true })];
+  const orders = [order(7, "Run the ping", "r1"), order(8, "Also say steered", "r1"), order(9, "Reply one.", "r2"), order(10, "Reply two.", "r2"), order(11, "Lost", "r9"), order(15, "Never read", "r1", { notRead: true }), order(12, "Still queued", null, { waiting: true, queued: true })];
   const s = steeredOrders(history, orders);
   expect([...s.after.entries()].map(([i, os]) => [i, os.map((o) => o.id)])).toEqual([[0, [8]]]);
   expect(s.live).toEqual([]);

@@ -96,7 +96,10 @@ button that opens the new topic.
 
 - **What is indexed.** What the person wrote; what the agent wrote and the input of each tool it
   called (the command, the file, the query). Tool output is not: it is large, mostly repeats files,
-  and would drown the conversation's own words.
+  and would drown the conversation's own words. Nor is what a runtime writes into a user message for the
+  model (a slash command's record, a reminder, what an editor has open): those blocks are known by their
+  tags' names (`personWords` in `src/space/runtimes/tool-text.ts`), and are left out wherever a conversation
+  is read back. A message of the person's that begins with a tag (HTML they ask about) is theirs.
 - **When.** A turn's end (every run, whoever started it: the panel, an order, a delegation, a
   background wake) queues its session, which is read again whole from the runtime and replaces what
   the index held of it. At start, every session in `chat_sessions` the index has never seen is
@@ -108,6 +111,9 @@ button that opens the new topic.
   `"archivedText": true`: words only (what the person wrote; what the agent wrote and its tools' inputs),
   to be read, not gone on with. So does a session whose agent is gone because its app was uninstalled,
   though not to a hub: the app may have been a package its channel did not share.
+- **When Codex archived a conversation** its record is read as ever, and the same route answers it with
+  `"archived": true`: Codex refuses to resume or fork it, so the page shows the command that takes it out of the
+  archive in place of the message box ([runtimes.md](runtimes.md#codex-rollouts)).
 - **Why trigram.** It matches any run of three characters, so text without spaces (Chinese) is found
   as well as English, and a word is found inside a longer one (`deploy` in `deployment`). A word of
   one or two characters (two Chinese characters are a common word) cannot use the trigram index; it

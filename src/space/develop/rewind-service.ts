@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
+import { isArchivedRollout } from "../runtimes/codex-rollouts.ts";
+import { personWords } from "../runtimes/tool-text.ts";
 import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
@@ -168,8 +170,8 @@ type Line = Record<string, unknown>;
 const lineRec = (v: unknown): Line | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Line) : undefined);
 const personText = (l: Line): string => {
   const c = lineRec(l.message)?.content;
-  if (typeof c === "string") return c;
-  return Array.isArray(c) ? c.map((b) => (lineRec(b)?.type === "text" ? String(lineRec(b)?.text ?? "") : "")).join("") : "";
+  if (typeof c === "string") return personWords(c);
+  return Array.isArray(c) ? personWords(c.map((b) => (lineRec(b)?.type === "text" ? String(lineRec(b)?.text ?? "") : "")).join("")) : "";
 };
 
 export type RewindServiceOptions = {
@@ -357,6 +359,8 @@ export class RewindService {
       if (!uuid) return no("no-turn", "pick a message of yours to go back to");
       const turns = await this.codexTurns(s);
       if (!turns) return no("no-transcript", "the conversation's record cannot be read");
+      const sid = this.source(s)!;
+      if (await isArchivedRollout(sid, this.opts.codexHome)) return no("archived", `Codex has archived this conversation: run \`codex unarchive ${sid}\` first`);
       const i = turns.findIndex((t) => t.id === uuid);
       if (i < 0) return no("no-turn", "that turn is not in this conversation");
       const resumeAt = i > 0 ? turns[i - 1]!.id : null;

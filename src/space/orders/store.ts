@@ -84,6 +84,7 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["order_topics", "issue_repo", "TEXT"],
   ["order_topics", "issue_number", "INTEGER"],
   ["order_topics", "lead_role", "TEXT"],
+  ["orders", "given", "TEXT"],
 ];
 
 /** The lead a topic without `agent` has. */
@@ -93,7 +94,7 @@ type TopicRow = { id: number; title: string; session_id: string | null; run_id: 
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
-type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null; brief: string | null };
+type OrderRow = { id: number; client_id: string; topic_id: number | null; text: string; via: string | null; image_path: string | null; image_mime: string | null; image_bytes: number | null; created_at: number; run_id: string | null; routed_by: string | null; model: string | null; queued: number | null; topic_settings: string | null; brief: string | null; given: string | null };
 
 export type NewOrder = { clientId: string; text: string; brief?: string; via?: OrderVia; image?: { bytes: Uint8Array; mime: string }; model?: string; queued?: boolean; topicSettings?: Order["topicSettings"] };
 
@@ -204,10 +205,23 @@ export class OrdersStore {
     this.db.query("UPDATE orders SET topic_id = ?, routed_by = ? WHERE id = ?").run(topicId, by, id);
   }
 
-  /** The turn that took these orders; a queued order taken is queued no more. */
-  taken(ids: number[], runId: string | null): void {
-    const q = this.db.query("UPDATE orders SET run_id = ?, queued = 0 WHERE id = ?");
-    this.db.transaction(() => ids.forEach((id) => q.run(runId, id)))();
+  /**
+   * The turn that took these orders; a queued order taken is queued no more. `given`: they were added to
+   * a turn that runs, which has not read them yet (`sent`) or ended without (`unread`).
+   */
+  taken(ids: number[], runId: string | null, given: Order["given"] = null): void {
+    const q = this.db.query("UPDATE orders SET run_id = ?, queued = 0, given = ? WHERE id = ?");
+    this.db.transaction(() => ids.forEach((id) => q.run(runId, given, id)))();
+  }
+
+  /** The orders added to a turn that has not reported them read, of one run or of any. */
+  sentTo(runId?: string): Order[] {
+    return this.db.query<OrderRow, [string | null]>("SELECT * FROM orders WHERE given = 'sent' AND run_id = COALESCE(?, run_id) ORDER BY id").all(runId ?? null).map(orderOf);
+  }
+
+  /** How many of a topic's orders were added to a turn that ended without reading them. */
+  unreadCount(topicId: number): number {
+    return this.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM orders WHERE topic_id = ? AND given = 'unread'").get(topicId)?.n ?? 0;
   }
 
   /** A waiting order released from the queue (`POST /api/orders/:id/now`). */
@@ -220,10 +234,10 @@ export class OrdersStore {
     return this.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM orders WHERE topic_id = ? AND run_id IS NULL AND queued = 1").get(topicId)?.n ?? 0;
   }
 
-  /** How many orders each topic has, and how many of them wait queued: one read for the whole list, none of the words. */
-  counts(): Map<number, { orders: number; queued: number }> {
-    const rows = this.db.query<{ topic_id: number; orders: number; queued: number }, []>("SELECT topic_id, COUNT(*) AS orders, SUM(run_id IS NULL AND queued = 1) AS queued FROM orders WHERE topic_id IS NOT NULL GROUP BY topic_id").all();
-    return new Map(rows.map((r) => [r.topic_id, { orders: r.orders, queued: r.queued }]));
+  /** How many orders each topic has, how many of them wait queued and how many a turn ended without reading: one read for the whole list, none of the words. */
+  counts(): Map<number, { orders: number; queued: number; notRead: number }> {
+    const rows = this.db.query<{ topic_id: number; orders: number; queued: number; not_read: number }, []>("SELECT topic_id, COUNT(*) AS orders, SUM(run_id IS NULL AND queued = 1) AS queued, SUM(given IS NOT NULL AND given = 'unread') AS not_read FROM orders WHERE topic_id IS NOT NULL GROUP BY topic_id").all();
+    return new Map(rows.map((r) => [r.topic_id, { orders: r.orders, queued: r.queued, notRead: r.not_read }]));
   }
 
   /** Delete an order and its screenshot's file. */
@@ -480,6 +494,7 @@ function orderOf(r: OrderRow): Order {
     imageBytes: r.image_bytes,
     createdAt: r.created_at,
     runId: r.run_id,
+    given: r.given === "sent" || r.given === "unread" ? r.given : null,
     routedBy: r.routed_by as RoutedBy | null,
     model: r.model ?? null,
     queued: r.queued === 1,

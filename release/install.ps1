@@ -83,7 +83,7 @@ function Get-SpacePort([string]$Workspace) {
   $envFile = Join-Path $Workspace '.env'
   if (Test-Path -LiteralPath $envFile) {
     $line = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_PORT=' } | Select-Object -First 1
-    if ($line) { return ($line -replace '^SPACE_PORT=', '').Trim(" `t`"'") }
+    if ($line) { return ($line -replace '^SPACE_PORT=', '' -replace '\s#.*$', '').Trim(" `t`"'") }
   }
   return '8700'
 }
@@ -95,7 +95,7 @@ function Get-SpaceHost([string]$Workspace) {
   $envFile = Join-Path $Workspace '.env'
   if (-not $address -and (Test-Path -LiteralPath $envFile)) {
     $line = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_HOST=' } | Select-Object -First 1
-    if ($line) { $address = ($line -replace '^SPACE_HOST=', '').Trim(" `t`"'") }
+    if ($line) { $address = ($line -replace '^SPACE_HOST=', '' -replace '\s#.*$', '').Trim(" `t`"'") }
   }
   if (-not $address -or @('0.0.0.0', '::', '[::]') -contains $address) { return '127.0.0.1' }
   if ($address.Contains(':') -and -not $address.StartsWith('[')) { return "[$address]" }

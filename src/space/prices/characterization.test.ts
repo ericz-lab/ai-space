@@ -49,9 +49,11 @@ const gw = (b: PriceBook, p: { name: string; preset?: string; messages?: string;
 test("Codex ledger rows: GPT list prices, long context and cache reads, read-time estimate", async () => {
   const h = await home();
   const store = new ModelStore(join(h, "space.db"));
-  const row = (model: string, u: ReturnType<typeof usage>) => store.add({ app: "a", tag: "t", model, backend: "local", origin: "run", status: "ok", startedAt: Date.now(), durationMs: 1, promptChars: 1, usage: u }).costUsd;
+  const row = (model: string, u: ReturnType<typeof usage>, mode: "slim" | "full" = "slim") => store.add({ mode, app: "a", tag: "t", model, backend: "local", origin: "run", status: "ok", startedAt: Date.now(), durationMs: 1, promptChars: 1, usage: u }).costUsd;
   // gpt-6-astra, 300K prompt: over 272K, input and cache at twice, output at 1.5 times.
   expect(row("gpt-6-astra", usage(250_000, 10_000, 50_000))).toBeCloseTo((250_000 * 10 + 50_000 * 1) * 2 / M + 10_000 * 50 * 1.5 / M, 9);
+  // The same tokens as a full call's are several requests' sum: the base rate.
+  expect(row("gpt-6-astra", usage(250_000, 10_000, 50_000), "full")).toBeCloseTo((250_000 * 10 + 50_000 * 1 + 10_000 * 50) / M, 9);
   // A cached Codex row under the threshold.
   expect(row("gpt-6.1-sol", usage(20_000, 2_000, 180_000))).toBeCloseTo((20_000 * 2 + 180_000 * 0.1 + 2_000 * 10) / M, 9);
   // A snapshot id takes its base model's price; cache writes on a model without a write price stay unpriced.

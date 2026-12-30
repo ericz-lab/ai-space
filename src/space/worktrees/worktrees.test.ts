@@ -178,6 +178,61 @@ describe("status, remove and the sweep", () => {
     expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
   });
 
+  test("remove refuses commits no branch, tag or remote holds, names them, and lets them go with force or once kept", async () => {
+    const refusal = (id: number) => service.remove(id).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    const { worktree: w } = await service.add({ repo: "notes", name: "detached" }, binding());
+    await git(w.path, "checkout", "-q", "--detach");
+    await commit(w.path, "one.txt", "1");
+    const tip = await commit(w.path, "two.txt", "2");
+    const no = await refusal(w.id);
+    expect(no).toMatchObject({ status: 409, reason: "unheld-commits" });
+    expect(no!.message).toContain(`has 2 commits on no branch, tag or remote (${tip.slice(0, 7)}`);
+    expect(no!.message).toContain("change two.txt");
+    expect(no!.message).toContain(`\`git branch NEW-NAME\` in ${w.path}`);
+    expect(await Bun.file(join(w.path, "two.txt")).exists()).toBe(true);
+    expect(store.get(w.id)!.removedAt).toBeNull();
+    // Another branch holds them: HEAD is still detached, and the tree can go.
+    await git(w.path, "branch", "kept");
+    expect(await refusal(w.id)).toBeNull();
+    expect(await git(app, "rev-parse", "kept")).toBe(tip);
+    // So do a tag and a remote ref; --force goes past the refusal.
+    for (const hold of ["tag", "remote", "force"]) {
+      const { worktree: x } = await service.add({ repo: "notes", name: `held-${hold}` }, binding());
+      await git(x.path, "checkout", "-q", "--detach");
+      await commit(x.path, `${hold}.txt`, hold);
+      expect(await refusal(x.id)).toMatchObject({ reason: "unheld-commits" });
+      if (hold === "tag") await git(x.path, "tag", "-a", "-m", "keep", "held");
+      if (hold === "remote") await git(x.path, "push", "-q", "origin", "HEAD:refs/heads/pushed");
+      expect((await service.remove(x.id, { force: hold === "force" })).removedAt).toBeNumber();
+    }
+  });
+
+  test("remove refuses a rebase or merge not finished, with the commits made in it", async () => {
+    const refusal = (id: number) => service.remove(id).then(() => null, (e: { status: number; reason: string; message: string }) => e);
+    const { worktree: w } = await service.add({ repo: "notes", name: "rebasing" }, binding());
+    await commit(w.path, "r1.txt", "1");
+    await commit(w.path, "r2.txt", "2");
+    // `--exec false` stops after the first commit, with a clean tree and HEAD on a commit of the branch.
+    await git(w.path, "rebase", "-q", "--exec", "false", "HEAD~2").catch(() => "");
+    const paused = await refusal(w.id);
+    expect(paused).toMatchObject({ status: 409, reason: "in-progress" });
+    expect(paused!.message).toContain("is in the middle of a rebase");
+    await commit(w.path, "extra.txt", "x");
+    const made = await refusal(w.id);
+    expect(made).toMatchObject({ status: 409, reason: "unheld-commits" });
+    expect(made!.message).toContain("is in the middle of a rebase and has 1 commit on no branch, tag or remote");
+    expect(made!.message).toContain("git rebase --continue");
+    await git(w.path, "rebase", "--abort");
+    expect(await refusal(w.id)).toBeNull();
+    // A merge that changes no file leaves a clean status and waits all the same.
+    const { worktree: m } = await service.add({ repo: "notes", name: "merging" }, binding());
+    await commit(m.path, "m.txt", "m");
+    await git(m.path, "merge", "-q", "--no-commit", "-s", "ours", "rebasing");
+    expect(await refusal(m.id)).toMatchObject({ reason: "in-progress", message: expect.stringContaining("in the middle of a merge") });
+    await git(m.path, "merge", "--abort");
+    expect(await refusal(m.id)).toBeNull();
+  });
+
   test("the sweep lists an archived topic's, a merged branch's and a missing directory's worktrees, and removes nothing", async () => {
     const old = await service.add({ repo: "notes", name: "old-topic" }, binding({ topicId: 30 }));
     archived.add(30);

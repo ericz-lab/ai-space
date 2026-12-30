@@ -63,8 +63,13 @@ let chat: (r: Request & { params: Record<string, string> }) => Promise<Response>
 const envs: { session?: string; message: string; env: Record<string, string | undefined> }[] = [];
 const hubSessions = { current: undefined as SessionStore | undefined };
 
-/** The link to the peer: `down` refuses every request; `cut()` ends every open one (a dropped stream). */
-const link = { down: false, open: new Set<AbortController>(), requests: [] as string[] };
+/**
+ * The link to the peer: `down` refuses every request; `cut()` ends every open one (a dropped stream). `chat`: the next
+ * start gets there and its answer is lost (`answer`; `answer-then-down`: and the peer is away after it), its answer is a
+ * gateway's (`gateway`), or it never arrives (`request`). `older`: the peer keeps no request ids.
+ */
+type LostChat = "answer" | "answer-then-down" | "gateway" | "request";
+const link = { down: false, open: new Set<AbortController>(), requests: [] as string[], chat: null as LostChat | null, older: false };
 const cut = () => {
   for (const c of link.open) c.abort(new Error("link cut"));
   link.open.clear();
@@ -73,6 +78,15 @@ const linkFetch = (async (input: string | URL | Request, init: RequestInit = {})
   const url = String(input instanceof Request ? input.url : input);
   link.requests.push(`${init.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
   if (link.down) throw new Error("connect ECONNREFUSED");
+  if (link.chat && url.endsWith("/chat")) {
+    const how = link.chat;
+    link.chat = null;
+    if (how !== "request") void (await fetch(input, init)).body?.cancel();
+    if (how === "gateway") return new Response("<html>504 Gateway Time-out</html>", { status: 504 });
+    link.down = how === "answer-then-down";
+    throw new Error("The operation timed out.");
+  }
+  if (link.older && url.includes("sent=")) return fetch(url.replace(/&sent=[^&]*/, ""), init);
   const ctl = new AbortController();
   link.open.add(ctl);
   const signal = init.signal ? AbortSignal.any([init.signal, ctl.signal]) : ctl.signal;
@@ -355,6 +369,101 @@ describe("delegation to an agent on another machine", () => {
     peerRuns.stop(runId);
     await until(() => view(del.id).state === "stopped");
     expect(view(del.id).notes[1]!.readAt).toBe(readAt);
+    runs.stop(d.runId);
+  });
+
+  const started = (id: number) => peerTurns.filter((t) => t.message.includes(`Delegation #${id} `)).length;
+
+  test.each([["answer", false], ["gateway", false], ["answer", true]] as const)("the answer to a start is lost (%s, older peer: %p): the run there is found and followed", async (how, older) => {
+    link.older = older;
+    link.chat = how;
+    const d = await director("wait");
+    const r = await start(d.token, { to: "far", brief: "wait" });
+    link.older = false;
+    expect(r).toMatchObject({ status: 201, body: { delegation: { state: "running", unreachableSince: null } } });
+    const { id, to } = r.body.delegation;
+    expect(peerRuns.get(to.runId!)!.message).toContain(`Delegation #${id} `);
+    expect(await (await call(d.token, "POST", `/api/delegations/${id}/steer`, { message: "heard you" })).json()).toEqual({ ok: true });
+    await until(() => view(id).state === "done");
+    expect(view(id).notes.at(-1)!.text).toBe("heard: heard you");
+    expect(started(id)).toBe(1);
+    runs.stop(d.runId);
+  });
+
+  test.each([false, true])("a start lost on its way did not start there, and says so (older peer: %p)", async (older) => {
+    link.older = older;
+    link.chat = "request";
+    const d = await director("wait");
+    const r = await start(d.token, { to: "far", brief: "x" });
+    link.older = false;
+    expect(r).toMatchObject({ status: 502, body: { reason: "not-started" } });
+    expect(r.body.error).toContain("lost on the way to david");
+    runs.stop(d.runId);
+  });
+
+  test("the answer is lost and the machine is away: running and not known, also after a restart, until it says that it runs", async () => {
+    link.chat = "answer-then-down";
+    const d = await director("wait");
+    const r = await start(d.token, { to: "far", brief: "wait" });
+    expect(r).toMatchObject({ status: 201, body: { delegation: { state: "running", to: { runId: null } } } });
+    const id = r.body.delegation.id;
+    expect(view(id).unreachableSince).toBeString();
+    const said = (await (await call(d.token, "POST", `/api/delegations/${id}/steer`, { message: "x" })).json()) as { error: string };
+    expect(said).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(said.error).toContain("has not said yet whether");
+    const halt = await call(null, "POST", `/api/delegations/${id}/stop`);
+    expect(halt.status).toBe(502);
+    expect(((await halt.json()) as { error: string }).error).toContain("not known");
+    service.stop();
+    service = newService();
+    service.start();
+    await Bun.sleep(150);
+    expect(view(id)).toMatchObject({ state: "running", to: { runId: null } });
+    link.down = false;
+    await until(() => view(id).to.runId !== null && view(id).unreachableSince === null);
+    expect(started(id)).toBe(1);
+    peerRuns.stop(view(id).to.runId!);
+    await until(() => view(id).state === "stopped");
+    runs.stop(d.runId);
+  });
+
+  test("a stop finds the run whose start was never confirmed; one that never arrived ends without a run, and the delegator is told", async () => {
+    /** A delegation whose machine went away before it said whether it has the turn. */
+    const unknown = async (arrived: boolean) => {
+      const d = await director("wait");
+      link.chat = "answer-then-down";
+      const { id } = (await start(d.token, { to: "far", brief: "wait" })).body.delegation;
+      // As if the request had been lost instead: the peer knows no such id.
+      if (!arrived) dstore.patch(id, { requestId: crypto.randomUUID() });
+      return id;
+    };
+    const there = await unknown(true);
+    service.stop();
+    link.down = false;
+    expect(await (await call(null, "POST", `/api/delegations/${there}/stop`)).json()).toMatchObject({ ok: true, stopped: true });
+    await until(() => peerRuns.get(view(there).to.runId!)!.status === "stopped");
+    service.start();
+    await until(() => view(there).state === "stopped");
+    const nowhere = await unknown(false);
+    link.down = false;
+    await until(() => view(nowhere).state === "error");
+    expect(view(nowhere).notes.at(-1)!.text).toContain("lost on the way to david");
+    await service.idle();
+    expect(view(nowhere).delivered).not.toBeNull();
+    for (const r of peerRuns.running()) peerRuns.stop(r.id);
+    for (const r of runs.running()) runs.stop(r.id);
+  });
+
+  test("a machine that never says whether it has the turn: given up after the bound, as one that may run there", async () => {
+    giveUpMs = 400;
+    link.chat = "answer-then-down";
+    const d = await director("wait");
+    const { id } = (await start(d.token, { to: "far", brief: "wait" })).body.delegation;
+    await until(() => view(id).state === "interrupted");
+    expect(view(id).notes.at(-1)!.text).toContain("may have gone on there");
+    link.down = false;
+    giveUpMs = 60_000;
+    for (const r of peerRuns.running()) peerRuns.stop(r.id);
     runs.stop(d.runId);
   });
 

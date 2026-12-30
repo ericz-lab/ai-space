@@ -92,6 +92,10 @@ export type WorktreeServiceOptions = {
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const APP_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DIRTY_SHOWN = 5;
+const COMMITS_SHOWN = 3;
+
+/** What git leaves in a worktree's own git directory while an operation waits, and how it is called; `am` keeps `rebase-apply` too. */
+const PAUSED = [["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["sequencer", "cherry-pick"]] as const;
 
 export class WorktreeService {
   private readonly store: WorktreeStore;
@@ -170,8 +174,9 @@ export class WorktreeService {
 
   /**
    * Remove the worktree's directory and its registration; the branch stays (its commits, a pull
-   * request). A tree with changed or untracked files is refused without `force`. A directory that
-   * is already gone is pruned and recorded as removed.
+   * request). Without `force` a tree is refused when removing it would lose something: changed or
+   * untracked files, commits no branch, tag or remote ref holds, a rebase or merge not finished. A
+   * directory that is already gone is pruned and recorded as removed.
    */
   async remove(id: number, opts: { force?: boolean } = {}): Promise<Worktree> {
     const w = this.store.get(id);
@@ -183,6 +188,7 @@ export class WorktreeService {
         if (!opts.force) {
           const dirty = await this.dirtyFiles(w.path);
           if (dirty.length) throw new WorktreeError(409, `worktree #${id} has ${dirty.length} changed or untracked file${dirty.length === 1 ? "" : "s"} (${dirty.slice(0, DIRTY_SHOWN).join(", ")}${dirty.length > DIRTY_SHOWN ? ", …" : ""}): commit them, or remove it with --force to lose them`, "dirty");
+          await this.refuseLostCommits(w);
         }
         const r = await git(w.repo, ["worktree", "remove", ...(opts.force ? ["--force"] : []), "--end-of-options", w.path]);
         if (r.code !== 0) throw new WorktreeError(409, `git worktree remove failed: ${gitError(r)}`, "git");
@@ -192,6 +198,34 @@ export class WorktreeService {
       this.opts.publish?.("worktree.removed", { id, repo: w.repo, path: w.path, branch: w.branch, ...(w.topicId !== null ? { topic: w.topicId } : {}), ...(w.delegationId !== null ? { delegation: w.delegationId } : {}), forced: opts.force === true });
       return removed;
     });
+  }
+
+  /**
+   * Refuse a tree whose HEAD holds commits that nothing else does (made on a detached HEAD, or while
+   * a rebase waits), or with an operation not finished: git deletes the worktree's HEAD, its reflog
+   * and the operation's state with the directory, and "the branch stays" does not cover them.
+   */
+  private async refuseLostCommits(w: Worktree): Promise<void> {
+    // Two lines a commit: `commit <sha>`, then the format's.
+    const r = await git(w.path, ["rev-list", "--format=%h %s", "HEAD", "--not", "--branches", "--tags", "--remotes", "--"]);
+    if (r.code !== 0) throw new WorktreeError(409, `worktree #${w.id}: its commits could not be checked (${gitError(r)}); remove it with --force only if nothing in it is needed`, "git");
+    const lost = r.out.split("\n").filter((_, i) => i % 2 === 1);
+    const paused = await this.pausedOperation(w.path);
+    const between = paused ? `is in the middle of a ${paused}` : "";
+    if (lost.length) {
+      const many = lost.length > 1;
+      const named = lost.slice(0, COMMITS_SHOWN).map((l) => l.trim().slice(0, 80)).join("; ") + (lost.length > COMMITS_SHOWN ? "; …" : "");
+      throw new WorktreeError(409, `worktree #${w.id} ${between ? `${between} and ` : ""}has ${lost.length} commit${many ? "s" : ""} on no branch, tag or remote (${named}): ${paused ? `finish the ${paused} (git ${paused} --continue), or ` : ""}keep ${many ? "them" : "it"} with \`git branch NEW-NAME\` in ${w.path}, or remove the worktree with --force to lose ${many ? "them" : "it"}`, "unheld-commits");
+    }
+    if (paused) throw new WorktreeError(409, `worktree #${w.id} ${between}: finish it (git ${paused} --continue) or give it up (git ${paused} --abort) in ${w.path}, or remove the worktree with --force to lose what is left of it`, "in-progress");
+  }
+
+  /** The rebase, merge, cherry-pick or revert that waits in the worktree at `path`, by git's name for it. */
+  private async pausedOperation(path: string): Promise<(typeof PAUSED)[number][1] | undefined> {
+    const dir = await git(path, ["rev-parse", "--absolute-git-dir"]);
+    if (dir.code !== 0) return undefined;
+    for (const [file, name] of PAUSED) if (await exists(join(dir.out, file))) return name;
+    return undefined;
   }
 
   /**
@@ -239,8 +273,8 @@ export class WorktreeService {
       const view = await this.view(w);
       const reasons: SweepReason[] = [];
       if (w.topicId !== null && this.opts.topicArchived?.(w.topicId) === true) reasons.push("topic-archived");
-      // A squash merge leaves no commit of the branch on the base: the pull request's state tells it.
-      if (view.status?.merged || view.pr?.state === "merged") reasons.push("merged");
+      // A squash merge leaves no commit of the branch on the base: the pull request's state tells it, as long as it holds the branch's last commit.
+      if (view.status?.merged || prTookAll(view)) reasons.push("merged");
       if (view.status && !view.status.exists) reasons.push("missing");
       if (reasons.length) out.push({ ...view, sweep: reasons });
     }
@@ -368,6 +402,9 @@ export class WorktreeService {
     return next;
   }
 }
+
+/** The pull request is merged with everything on the branch: no commit came after (OrdersWorktrees.tsx offers Remove by the same rule). */
+const prTookAll = ({ pr, status }: WorktreeView): boolean => pr?.state === "merged" && !!pr.held && (!status?.head || status.head === pr.held);
 
 /** The name when none is given: the topic's, else the delegation's, else the time. */
 function defaultName(b: WorktreeBinding, now: number): string {

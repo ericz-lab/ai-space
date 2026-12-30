@@ -4,13 +4,15 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
-import { RunRegistry } from "../agents/runs.ts";
+import { type RunListener, RunRegistry } from "../agents/runs.ts";
 import { SessionStore } from "../agents/sessions.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
+import type { Usage } from "../runtimes/types.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
 import { createTeamRoutes } from "../team/api.ts";
+import { OpenConversations } from "../conversations/open.ts";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import { TeamStore, delegable, memberable } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
@@ -64,6 +66,29 @@ describe("what the runtimes report", () => {
     expect(turnCost({ usage }, "m", { input: 3, output: 15 })).toBe(3);
     expect(turnCost({ usage }, "m", undefined)).toBeUndefined();
     expect(turnCost({ usage, costUsd: 0.5 }, "m", { input: 3, output: 15 })).toBe(0.5);
+  });
+
+  test("a long-context price is one request's: each request by itself, what is known only as a sum at the base rate", () => {
+    const price = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5, tiers: [{ over: 272_000, input: 4, output: 15, cacheRead: 0.4, cacheWrite: 5 }] };
+    const times = (n: number, u: Usage): Usage => ({ inputTokens: u.inputTokens * n, outputTokens: u.outputTokens * n, cacheReadTokens: u.cacheReadTokens * n, cacheWriteTokens: u.cacheWriteTokens * n });
+    const small = { inputTokens: 5000, cacheReadTokens: 55_000, cacheWriteTokens: 0, outputTokens: 800 };
+    const long = { inputTokens: 100_000, cacheReadTokens: 200_000, cacheWriteTokens: 0, outputTokens: 1000 };
+    const each = (5000 * 2 + 55_000 * 0.2 + 800 * 10) / 1e6;
+    const over = (100_000 * 4 + 200_000 * 0.4 + 1000 * 15) / 1e6;
+    // Twenty requests of 60,000 tokens: $0.58, not the $1.08 of one request of 1.2 million.
+    const twenty = { usage: times(20, small), requests: Array.from({ length: 20 }, () => small) };
+    expect(turnCost(twenty, "m", price)).toBeCloseTo(0.58, 9);
+    expect(turnCost({ usage: twenty.usage }, "m", price)).toBeCloseTo(0.58, 9);
+    // One that was over the threshold is at the long rate, alone; tokens no request covers are at the base rate.
+    const mixed = { ...long, inputTokens: 105_000, cacheReadTokens: 255_000, outputTokens: 1800 };
+    expect(turnCost({ usage: mixed, requests: [long, small] }, "m", price)).toBeCloseTo(over + each, 9);
+    expect(turnCost({ usage: mixed, requests: [long] }, "m", price)).toBeCloseTo(over + each, 9);
+    // Requests that do not fit the sum are not believed.
+    expect(turnCost({ usage: small, requests: [long] }, "m", price)).toBeCloseTo(each, 9);
+    // As Codex's result line carries them.
+    const line = turnReport([JSON.stringify({ type: "result", usage: { input_tokens: 105_000, cache_read_input_tokens: 255_000, output_tokens: 1800 }, requests: [[100_000, 200_000, 0, 1000], [5000, 55_000, 0, 800], ["x"], null] })]);
+    expect(line.requests).toEqual([long, small]);
+    expect(turnCost(line, "m", price)).toBeCloseTo(over + each, 9);
   });
 
   /** A result line: the main conversation's own tokens, and the totals with the cost. */
@@ -130,6 +155,123 @@ describe("what the runtimes report", () => {
     expect(cleanTitle('"Fix the cart total."\nsecond line')).toBe("Fix the cart total");
     expect(cleanTitle("Title: 修复购物车")).toBe("修复购物车");
     expect(cleanTitle("   ")).toBe("");
+  });
+});
+
+describe("a session that waits, in front of the person or not", () => {
+  const WAIT = 25;
+  const later = () => Bun.sleep(WAIT * 3);
+  const ID = 1;
+  const PAGE = `develop:${ID}`;
+
+  /** One running session over the real status, whose run asks and is answered by hand. */
+  function waiting(setting = "needs-you") {
+    const session = { id: ID, title: "Fix login", runId: "r1", state: "idle", unread: false };
+    const run = { id: "r1", status: "running", runtime: "claude" };
+    const open = new OpenConversations();
+    const sent: DevelopNotification[] = [];
+    const now = { setting, state: "idle", asks: [] as string[] };
+    let listener: RunListener | undefined;
+    const status = new DevelopStatus({
+      store: { session: () => session, sessions: () => [] },
+      status: { setStatus: (_: number, v: string) => v !== now.state && ((now.state = v), true), setting: () => now.setting, setNotice: () => {}, counts: () => ({}) },
+      runs: { get: () => run, waiting: () => (now.asks.length ? [run] : []), openRequests: () => now.asks, subscribe: (_: string, __: number, l: RunListener) => ((listener = l), () => {}) },
+      shown: () => open.has(PAGE),
+      onLeave: (fn: () => void) => open.onLeave(fn),
+      unansweredMs: WAIT,
+      notify: async (n: DevelopNotification) => void sent.push(n),
+    } as unknown as ConstructorParameters<typeof DevelopStatus>[0]);
+    status.started(ID, run);
+    const said = (asks: string[], type: string) => {
+      now.asks = asks;
+      listener!.onEvent({ line: JSON.stringify({ type, id: "a" }) } as Parameters<RunListener["onEvent"]>[0]);
+    };
+    return {
+      status, sent, now,
+      ask: (title = "rm -rf build") => said([JSON.stringify({ type: "approval_request", id: "a", tool: "Bash", title })], "approval_request"),
+      answer: () => said([], "approval_resolved"),
+      /** A device shows it, as a conversation, until the returned function is called. */
+      look: () => open.look([PAGE]),
+    };
+  }
+
+  test("left without an answer: told of a little later, once", async () => {
+    const s = waiting();
+    const leave = s.look();
+    s.ask();
+    await later();
+    expect(s.sent).toEqual([]);
+    leave();
+    expect(s.sent).toEqual([]);
+    await later();
+    expect(s.sent).toEqual([expect.objectContaining({ title: "Waiting for you: Fix login", text: "Bash: rm -rf build", key: `develop:${ID}:needs`, session: ID })]);
+    // Looked at and left again: it was said already. A later wait is another one.
+    s.look()();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.answer();
+    s.ask("ls");
+    expect(s.sent.map((n) => n.text)).toEqual(["Bash: rm -rf build", "Bash: ls"]);
+    s.status.close();
+  });
+
+  test("the old page's own stream counts the same", async () => {
+    const s = waiting();
+    const leave = s.status.watch(() => {}, ID);
+    s.ask();
+    leave();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
+  });
+
+  test("told of while nobody looked: not again when a page that showed it since is left", async () => {
+    const s = waiting();
+    s.ask();
+    expect(s.sent).toHaveLength(1);
+    s.look()();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
+  });
+
+  test("answered meanwhile, back on the page in time, notifications off, or stopped: nothing", async () => {
+    const answered = waiting();
+    let leave = answered.look();
+    answered.ask();
+    leave();
+    answered.answer();
+    const back = waiting();
+    leave = back.look();
+    back.ask();
+    leave();
+    back.look();
+    const off = waiting("off");
+    leave = off.look();
+    off.ask();
+    leave();
+    const closed = waiting();
+    leave = closed.look();
+    closed.ask();
+    leave();
+    closed.status.close();
+    await later();
+    expect([answered, back, off, closed].map((s) => s.sent.length)).toEqual([0, 0, 0, 0]);
+    for (const s of [answered, back, off]) s.status.close();
+  });
+
+  test("two devices show it: told of once the last one is left", async () => {
+    const s = waiting();
+    const phone = s.look();
+    const computer = s.look();
+    s.ask();
+    phone();
+    await later();
+    expect(s.sent).toEqual([]);
+    computer();
+    await later();
+    expect(s.sent).toHaveLength(1);
+    s.status.close();
   });
 });
 

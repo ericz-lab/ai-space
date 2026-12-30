@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { buildTurns, messagesToEvents, type DevTurn, type HistoryMessageLike } from "../../web/develop/develop-turns.ts";
 import { createAgentRoutes } from "../agents/api.ts";
 import { RunRegistry } from "../agents/runs.ts";
@@ -11,6 +11,7 @@ import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
+import { findRollouts } from "../runtimes/codex-rollouts.ts";
 import { readCodexTranscript, readCodexTurns } from "../runtimes/transcripts.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
@@ -319,6 +320,13 @@ describe("Codex's turn ids", () => {
       expect(preview.conversation).toEqual({ ok: true, how: "fork" });
       expect(preview.files.ok).toBe(true);
       expect(preview.turn).toMatchObject({ text: "third", snapshot: 3 });
+      // Archived in Codex, which would refuse to fork it: said now, not by the next message.
+      const kept = (await findRollouts((await call<{ session: SessionView }>("GET", `/api/develop/sessions/${s.id}`)).body.session.sid!, codexHome))[0]!.path;
+      const away = join(codexHome, "archived_sessions", basename(kept));
+      await mkdir(dirname(away), { recursive: true });
+      await rename(kept, away);
+      expect((await call("POST", `/api/develop/sessions/${s.id}/rewind/preview`, { turn: third })).body).toMatchObject({ preview: { conversation: { ok: false, reason: "archived" }, files: { ok: true } } });
+      await rename(away, kept);
       expect((await call("POST", `/api/develop/sessions/${s.id}/rewind`, { turn: third, what: "conversation" })).status).toBe(200);
       const cut = await history(s.id);
       expect(cut.own.cutAfter).toBe(before.turns[1]!.uuid);

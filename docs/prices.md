@@ -32,7 +32,7 @@ Both questions are also answered for apps by `GET /api/model/pricing` ([model.md
 
 ## A price
 
-A price is USD per million tokens (`input`, `output`, `cacheRead`, `cacheWrite`), long-context `tiers` (the whole call at a tier's prices once its prompt, input plus cache reads and writes, is over `over` tokens), and for what is not priced by the token `perImage`, `perMinute` (of audio transcribed) and `perMillionChars` (spoken). A unit price takes over from the tokens of an answer that has that unit. A missing cache price is the input price. `cacheWrite: null` means the model has no cache-write price, so a call that wrote to the cache is unpriced. `fastMultiplier` is OpenAI's Fast (priority) tier. It only ever comes from ai-space's own data files, never from the owner's file or models.dev.
+A price is USD per million tokens (`input`, `output`, `cacheRead`, `cacheWrite`), long-context `tiers` (the whole call at a tier's prices once its prompt, input plus cache reads and writes, is over `over` tokens; the call is one request, and usage known only as the sum of several is priced at the base rate, `costOfSum`), and for what is not priced by the token `perImage`, `perMinute` (of audio transcribed) and `perMillionChars` (spoken). A unit price takes over from the tokens of an answer that has that unit. A missing cache price is the input price. `cacheWrite: null` means the model has no cache-write price, so a call that wrote to the cache is unpriced. `fastMultiplier` is OpenAI's Fast (priority) tier. It only ever comes from ai-space's own data files, never from the owner's file or models.dev.
 
 ## The owner's file
 

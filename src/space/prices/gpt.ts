@@ -112,7 +112,11 @@ const input = "(input_tokens + COALESCE(cache_write_tokens, 0) + COALESCE(cache_
  */
 const modelId = "CASE WHEN model GLOB '*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN substr(model, 1, length(model) - 11) ELSE model END";
 
-/** Rates are standard API-equivalent USD per unitTokens, not subscription charges. Ledger rows do not record tiers. */
+/**
+ * Rates are standard API-equivalent USD per unitTokens, not subscription charges. Ledger rows do not record service tiers.
+ * The long-context rate is one request's: a slim call is one (it has no tools), any other row is the sum of a turn's
+ * requests, of which nothing says how long each was, so it has the base rate (price.ts `costOfSum`).
+ */
 function costSql(p: GptCatalog): string {
   // A row priced by the built-in model gateway (price_basis) keeps the gateway's figure: no estimate fills its gap.
   return `CASE WHEN price_basis IS NOT NULL THEN cost_usd ELSE COALESCE(cost_usd, CASE
@@ -121,8 +125,8 @@ function costSql(p: GptCatalog): string {
   THEN CASE ${modelId}
     ${Object.entries(p.models).filter(([model]) => GPT_ID.test(model)).map(([model, r]) => {
       const long = r.longContext;
-      const im = long ? `CASE WHEN ${input} > ${long.threshold} THEN ${long.inputMultiplier} ELSE 1 END` : "1";
-      const om = long ? `CASE WHEN ${input} > ${long.threshold} THEN ${long.outputMultiplier} ELSE 1 END` : "1";
+      const im = long ? `CASE WHEN mode = 'slim' AND ${input} > ${long.threshold} THEN ${long.inputMultiplier} ELSE 1 END` : "1";
+      const om = long ? `CASE WHEN mode = 'slim' AND ${input} > ${long.threshold} THEN ${long.outputMultiplier} ELSE 1 END` : "1";
       return `WHEN '${model}' THEN CASE WHEN ${r.cacheWrite === null ? "COALESCE(cache_write_tokens, 0) = 0" : "1"} THEN
         ((input_tokens * ${r.input} + COALESCE(cache_write_tokens, 0) * ${r.cacheWrite ?? 0} + COALESCE(cache_read_tokens, 0) * ${r.cacheRead}) * ${im}
           + output_tokens * ${r.output} * ${om}) / ${p.unitTokens}.0 ELSE NULL END`;

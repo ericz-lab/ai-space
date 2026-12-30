@@ -50,6 +50,7 @@ export const previewFeature: Feature = {
       log: ctx.log,
       // The client's rule for a link leaving a page: an app's tab of the Space, else the system browser.
       openExternal: (url) => ctx.nav.openUrl(url),
+      leave: (name) => ctx.leave.now(name, ctx.windows.main()),
       background: () => (nativeTheme.shouldUseDarkColors ? "#1c1c1e" : "#ffffff"),
       quiet: !!ctx.flags.screenshot,
       pickScript: () => readPickScript(join(app.getAppPath(), "dist", "preview-pick.js")),

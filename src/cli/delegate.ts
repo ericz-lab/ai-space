@@ -12,7 +12,7 @@ import { type Ctx, type Noun, UsageError } from "./types.ts";
  */
 
 type Note = { seq: number; at: string; kind: string; text: string; taken?: boolean; readAt?: string | null; reason?: string };
-type Delegation = { id: number; label: string; state: string; to: { agent: string; role: string; title: string; session: string | null }; permission: string; createdAt: string; endedAt: string | null; notes: Note[]; delivered: string | null; asking: string[]; race?: { id: number; lane: number; of: number; model: string } };
+type Delegation = { id: number; label: string; state: string; to: { agent: string; role: string; title: string; session: string | null; machine?: string; runId?: string | null }; unreachableSince?: string | null; permission: string; createdAt: string; endedAt: string | null; notes: Note[]; delivered: string | null; asking: string[]; race?: { id: number; lane: number; of: number; model: string } };
 type RaceWorktree = { id: number; repoName: string; path: string; branch: string; baseRef: string; removed: boolean; stat: { files: number; additions: number; deletions: number; paths: { path: string; additions: number | null; deletions: number | null }[] } | null; error?: string };
 type Racer = { lane: number; model: string; delegation: { id: number; label: string; state: string; session: string | null; asking: string[] }; report: string; worktreeName: string; worktrees: RaceWorktree[] };
 type Race = { id: number; label: string; to: { agent: string; role: string; title: string }; models: string[]; state: string; createdAt: string; stoppedBy: string | null; delivered: string | null; picked: { delegation: number; by: string } | null; racers: Racer[] };
@@ -49,6 +49,10 @@ const start = async (ctx: Ctx, argv: string[]) => {
   const r = await c.post<{ delegation: Delegation }>("/api/delegations", { to, brief, ...(flags.continue ? { continue: idOf(flags.continue) } : {}), ...(images.length ? { images } : {}) }, { timeoutMs: START_TIMEOUT_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const d = r.delegation;
+  if (d.unreachableSince && !d.to.runId) {
+    ctx.print.line(`${d.label} started, not confirmed: ${d.to.machine} stopped answering, so it may run there already. Do not start it again: its result, or that it did not start, comes back to this conversation; end your turn now.`);
+    return 0;
+  }
   ctx.print.line(`${d.label} started: ${d.to.title || d.to.role} (${d.to.agent}), permission ${d.permission}. The result comes back to this conversation when it ends; end your turn now.`);
   return 0;
 };

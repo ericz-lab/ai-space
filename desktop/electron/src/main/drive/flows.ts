@@ -3,7 +3,7 @@
  * them, docs/electron-desktop.md#testing): each one done in the window as a person would, against the
  * fake Space, whose panel is the new shell, returning what it found; the picture is taken after it
  * (src/main/drive/screenshot.ts). The longer ones have files of their own: first-launch.ts, shell.ts, builtins.ts, popups.ts,
- * downloads.ts, look.ts, and the recorders flicker.ts, flicker-settings.ts, bar-tint.ts, preview.ts.
+ * leave.ts, downloads.ts, look.ts, and the recorders flicker.ts, flicker-settings.ts, bar-tint.ts, preview.ts.
  */
 import { screen } from "electron";
 import { writeFile } from "node:fs/promises";
@@ -20,6 +20,7 @@ import { driveFirstLaunch } from "./first-launch.ts";
 import { driveFlicker } from "./flicker.ts";
 import { driveSettingsFlicker } from "./flicker-settings.ts";
 import { cdpClick, cdpKey, contentsCount, type DriveDeps, type Found, shellOf, sleep, within } from "./helpers.ts";
+import { driveLeave } from "./leave.ts";
 import { driveLanguage, driveTheme } from "./look.ts";
 import { drivePopups } from "./popups.ts";
 import { drivePreview } from "./preview.ts";
@@ -172,6 +173,7 @@ export async function drive(d: DriveDeps, name: string): Promise<Found> {
     const after = await counts();
     return { ok: before.client === 3 && before.rail === 3 && none(after), detail: `before ${JSON.stringify(before)}; ${Date.now() - since} ms after Mark all read ${JSON.stringify(after)}` };
   }
+  if (name === "leave") return driveLeave(d, sp);
   if (name === "popups") return drivePopups(d, sp);
   if (name === "downloads" || name.startsWith("downloads-")) return driveDownloads(d, name, sp);
   if (name === "flicker" || name === "flicker-settings") {

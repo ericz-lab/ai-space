@@ -27,6 +27,8 @@ export type ScheduledOrdersOptions = {
   /** The proposal call of a scheduled order (`orders.schedule`): the model's answer, or undefined when it failed. */
   propose?: (prompt: string, system: string, signal: AbortSignal) => Promise<string | undefined>;
   proposeTimeoutMs?: number;
+  /** Tell the person that a schedule's order could not be given. */
+  notify?: (s: OrderSchedule, reason: string) => Promise<void>;
   /** The schedules' ticker (every 30 s and once at start); false in tests that tick by hand. */
   scheduleTicker?: boolean;
   log: (line: string) => void;
@@ -80,7 +82,11 @@ export class ScheduledOrders {
     return this.store.schedules.add({ title, text, to, model, schedule, into, enabled, nextAt: enabled ? nextAt : null });
   }
 
-  /** Change a scheduled order; a new schedule, or one enabled again, counts its next run from now. */
+  /**
+   * Change a scheduled order; a new schedule, or one enabled again, counts its next run from now. A
+   * one-time order that could not be given and is enabled again is due at once: its time is past, and
+   * the order is still owed.
+   */
   async patchSchedule(id: number, raw: unknown): Promise<OrderSchedule> {
     const cur = this.store.schedules.get(id);
     if (!cur) throw new OrdersError(404, `unknown schedule ${id}`);
@@ -105,10 +111,13 @@ export class ScheduledOrders {
     }
     const enabled = patch.enabled ?? cur.enabled;
     if (patch.schedule !== undefined || patch.enabled !== undefined) {
-      const next = enabled ? nextRunAt(patch.schedule ?? cur.schedule, this.now()) : undefined;
+      const owed = cur.lastError !== null && cur.schedule.kind === "at" && (patch.schedule === undefined || Bun.deepEquals(patch.schedule, cur.schedule));
+      const next = enabled ? (nextRunAt(patch.schedule ?? cur.schedule, this.now()) ?? (owed ? this.now() : undefined)) : undefined;
       if (enabled && next === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
       patch.nextAt = next ?? null;
     }
+    // What failed may be put right by this: the next failure is news again. One that is off keeps its reason.
+    if (enabled) Object.assign(patch, { lastError: null, errorAt: null });
     return this.store.schedules.patch(id, patch)!;
   }
 
@@ -121,15 +130,16 @@ export class ScheduledOrders {
     const s = this.store.schedules.get(id);
     if (!s) throw new OrdersError(404, `unknown schedule ${id}`);
     const order = await this.runScheduled(s, crypto.randomUUID(), this.now());
-    this.store.schedules.patch(id, { lastAt: this.now() });
+    this.store.schedules.patch(id, { lastAt: this.now(), lastError: null, errorAt: null });
     return order;
   }
 
   /**
    * One look at the schedules: each enabled one that is due gives its order once, whatever the number
    * of slots it missed, and its next run is counted from now; an `at` disables itself after it ran.
-   * An order that could not be given is logged and leaves `lastAt` as it was; the next run still moves
-   * on, and a failed `at` is disabled too, so a broken schedule does not retry on every tick.
+   * An order that could not be given leaves `lastAt` as it was and its reason in `lastError`; the next
+   * run still moves on, and a failed `at` is disabled too, so a broken schedule does not retry on every
+   * tick. The person is told of the first failure, not of each one after it until an order was given.
    * The order's client id comes from the schedule and the due time, so a restart cannot give it twice.
    */
   tickSchedules(): Promise<void> {
@@ -137,15 +147,17 @@ export class ScheduledOrders {
     this.ticking = (async () => {
       const now = this.now();
       for (const s of this.store.schedules.due(now)) {
-        let given = false;
+        let reason: string | null = null;
         try {
           await this.runScheduled(s, scheduleClientId(s.id, s.nextAt!), now);
-          given = true;
         } catch (e) {
-          this.log(`schedule ${s.id} (${s.title}): the order was not given: ${(e as Error).message}`);
+          reason = (e as Error).message || String(e);
+          this.log(`schedule ${s.id} (${s.title}): the order was not given: ${reason}`);
         }
         const next = s.schedule.kind === "at" ? undefined : nextRunAt(s.schedule, now);
-        this.store.schedules.patch(s.id, { ...(given ? { lastAt: now } : {}), nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
+        const kept = this.store.schedules.patch(s.id, { ...(reason === null ? { lastAt: now, lastError: null, errorAt: null } : { lastError: reason, errorAt: now }), nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
+        // Deleted meanwhile: nobody waits for it.
+        if (reason !== null && s.lastError === null && kept) await this.opts.notify?.(kept, reason);
       }
     })()
       .catch((e) => this.log(`schedules: ${(e as Error).message}`))

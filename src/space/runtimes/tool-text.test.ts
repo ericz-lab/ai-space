@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { monitorInput, taskNotice, toolErrorText } from "./tool-text.ts";
+import { describe, expect, test } from "bun:test";
+import { monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 import { parseClaudeTranscript } from "./transcripts.ts";
 
 /** What Claude Code answers when a model calls Monitor before loading its schema. */
@@ -59,4 +59,26 @@ test("a restored session keeps each background report before the reply that answ
     'notice Background command "后台等待20秒后输出" completed (exit code 0)',
     "text 两条通知：Monitor 的流已结束（三次 tick 全部收到），以及后台 Bash 命令 `sleep 20; echo bgdone` 已完成（退出码 0）。",
   ]);
+});
+
+describe("what the person wrote of a user message", () => {
+  test("a message that begins with a tag of theirs is theirs, to the letter", () => {
+    for (const text of ['<div class="card">does not centre, why?', "<command>ls</command> is my XML", "  <!doctype html>\n<p>hi</p>", "<pasted_content id=\"1\">\nlog\n</pasted_content>\nwhat is this?", "a < b", "<"]) expect(personWords(text)).toBe(text);
+  });
+
+  test("what the runtime put in for the model is not", () => {
+    for (const text of [
+      "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>",
+      "<local-command-stdout>Compacted</local-command-stdout>",
+      "<system-reminder>\nas you answer\n</system-reminder>",
+      '<artifact-view-context id="3">x</artifact-view-context>',
+      "<system-reminder>cut off before its e",
+      "<environment_context>\n  <cwd>/w</cwd>\n</environment_context>",
+      " \n",
+    ]) expect(personWords(text)).toBe("");
+  });
+
+  test("the words after an injected block are kept, the block is not", () => {
+    expect(personWords("<system-reminder>\none\n</system-reminder>\n<system-reminder>two</system-reminder>\n\n<b>bold</b> is not bold")).toBe("<b>bold</b> is not bold");
+  });
 });

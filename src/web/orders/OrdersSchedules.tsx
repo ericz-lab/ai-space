@@ -17,11 +17,12 @@ import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, pres
  * Space's model into a proposal (`POST /api/orders/schedules/propose` with the browser's zone) and
  * shown as a card to create, edit or drop; words with no time open the form instead. The form
  * (also Edit) has the title, the instruction, To, the model, a cadence preset and where each run
- * goes. Below, every schedule: its switch, title, cadence in words, next and last run, Run now,
+ * goes. Below, every schedule: its switch, title, cadence in words, next and last run, why its last
+ * order was not given (a one-time one is given with Run now or its switch), Run now,
  * Edit and Delete (on a second click).
  */
 
-export type ScheduleView = { id: number; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; topicId: number | null; enabled: boolean; createdAt: string; lastAt: string | null; nextAt: string | null; lastOrderId: number | null };
+export type ScheduleView = { id: number; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; topicId: number | null; enabled: boolean; createdAt: string; lastAt: string | null; nextAt: string | null; lastOrderId: number | null; /** Why its last due order was not given, and when; absent from an older Space. */ lastError?: string | null; errorAt?: string | null };
 type Proposal = { title: string; text: string; schedule: Schedule; nextAt: string };
 type Draft = { id: number | null; title: string; text: string; to: string; model: string; preset: Preset; into: "new" | "same"; custom?: Schedule };
 
@@ -213,6 +214,11 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
                       </span>
                     )}
                   </p>
+                  {s.lastError && (
+                    <p className="orders-warn-line" title={s.errorAt ? dateTime(s.errorAt, lang) : undefined}>
+                      {t(s.schedule.kind === "at" ? "orders.sched.failedOnce" : "orders.sched.failed", { when: s.errorAt ? relTime(s.errorAt, lang) : "", reason: s.lastError })}
+                    </p>
+                  )}
                 </div>
                 <div className="orders-sched-actions">
                   <button type="button" className="btn2 sm" onClick={() => act(sendJson("POST", `/api/orders/schedules/${s.id}/run`))}>

@@ -10,13 +10,12 @@
  * the version the agent published while it ran.
  */
 import { kindById } from "./kinds/index.ts";
-import { join } from "node:path";
-import { exportVersion } from "./export.ts";
+import { dropCopy, exportCopy, tidyCopies } from "./export.ts";
 import { siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
 import { sessionsOf } from "./origin.ts";
 import { continueMessage, editorMessage, parseEvent, PUBLISH_COMMAND, type PageFacts } from "./prompt.ts";
-import { findOwner, parseAgentId, SpaceError, type AgentRef, type RunStream, type Space } from "./agents.ts";
+import { findOwner, parseAgentId, SpaceError, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import type { Chip, Message, Site, Store, Thread } from "./store.ts";
 import { PAGE_EDITOR_NAME } from "../agents/builtin.ts";
 import { SPACE_APP } from "../space-app.ts";
@@ -242,29 +241,50 @@ export class Conversations {
     return a.app === this.editorRef.app && a.agent === this.editorRef.agent;
   }
 
+  /**
+   * Starts the turn of a message. Whether a conversation is free is known only once its chat route has
+   * taken the turn, and the message names the folder of the files, so the files are written before that:
+   * into a folder made for this message, dropped again when no turn started.
+   */
   private async start(site: Site, msg: Message): Promise<{ agent: AgentRef; run: RunStream }> {
-    const space = this.space!;
+    let copy = "";
+    let taken = false;
+    const files = async () => (copy ||= await exportCopy(this.store, site.name, this.config.workDir, msg.id));
+    const chat = async (agent: AgentRef, body: ChatStart) => {
+      const run = await this.space!.chat(agent, body);
+      taken = true;
+      return run;
+    };
+    try {
+      return await this.startWith(site, msg, files, chat);
+    } finally {
+      if (copy && !taken) await dropCopy(copy);
+    }
+  }
+
+  private async startWith(site: Site, msg: Message, files: () => Promise<string>, chat: Space["chat"]): Promise<{ agent: AgentRef; run: RunStream }> {
     const target = this.target(site.name);
     let why = "";
     if (target.sessions.length) {
-      const owner = await findOwner(space, target.sessions, target.hint).catch((e: Error) => {
+      const owner = await findOwner(this.space!, target.sessions, target.hint).catch((e: Error) => {
         why = e.message;
         return null;
       });
       if (owner) {
-        const editor = this.isEditor(owner.agent);
-        const workDir = editor ? await this.exportFiles(site) : "";
-        const message = editor
+        // Changed by hand since: the conversation's own source does not have it.
+        const edited = this.store.versions(site.name).some((v) => v.current && v.edited);
+        const workDir = this.isEditor(owner.agent) || edited ? await files() : "";
+        const message = this.isEditor(owner.agent)
           ? editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: false })
           : continueMessage(this.facts(site), msg.text, msg.chips, {
               ...(target.source ? { source: target.source } : {}),
               publish: this.publish,
-              // Changed by hand since: the conversation's own source does not have it.
-              ...(this.store.versions(site.name).some((v) => v.current && v.edited) ? { workDir: await this.exportFiles(site) } : {}),
+              ...(workDir ? { workDir } : {}),
             });
         try {
-          const run = await space.chat(owner.agent, { message, sessionId: owner.session, permissionMode: "bypassPermissions" });
+          const run = await chat(owner.agent, { message, sessionId: owner.session, permissionMode: "bypassPermissions" });
           this.patch(msg.id, { mode: "continued", agent: `${owner.agent.app}/${owner.agent.agent}`, session: owner.session, runId: run.runId });
+          if (workDir) this.tidy(site.name, msg.id, owner.session, target.source);
           return { agent: owner.agent, run };
         } catch (e) {
           if (e instanceof SpaceError && e.status === 409) throw new PageError("conversation_busy", 409, e.message);
@@ -273,11 +293,10 @@ export class Conversations {
       }
     }
     // A new conversation with this app's editor, on the page's files.
-    const workDir = await this.exportFiles(site);
-    const message = editorMessage(this.facts(site), msg.text, msg.chips, { workDir, publish: this.publish, first: true });
+    const message = editorMessage(this.facts(site), msg.text, msg.chips, { workDir: await files(), publish: this.publish, first: true });
     let run: RunStream;
     try {
-      run = await space.chat(this.editor, { message, permissionMode: "bypassPermissions" });
+      run = await chat(this.editor, { message, permissionMode: "bypassPermissions" });
     } catch (e) {
       if (e instanceof SpaceError && e.status === 409) throw new PageError("conversation_busy", 409, e.message);
       throw new PageError("chat_failed", 502, (e as Error).message);
@@ -287,11 +306,16 @@ export class Conversations {
     return { agent: this.editor, run };
   }
 
-  /** The page's current files in `<workDir>/<name>/`, replacing what was there. */
-  async exportFiles(site: Site): Promise<string> {
-    const dir = join(this.config.workDir, site.name);
-    await exportVersion(this.store, site.name, dir);
-    return dir;
+  /**
+   * The copies of a conversation's earlier messages, once it has a newer one: those that hold nothing
+   * unpublished go. Only its own: it has just taken this turn, so no other turn of it is at work in them.
+   */
+  private tidy(name: string, id: number, session: string, source?: string) {
+    const earlier = new Set(this.store.messages(name).filter((m) => m.id !== id && m.session === session).map((m) => m.id));
+    const p = tidyCopies(this.store, name, this.config.workDir, earlier, source)
+      .catch((e: Error) => console.error(`[pages] ${name}: ${e.message}`))
+      .finally(() => this.pending.delete(p));
+    this.pending.add(p);
   }
 
   private patch(id: number, p: Parameters<Store["patchMessage"]>[1]): Message {

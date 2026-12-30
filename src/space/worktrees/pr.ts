@@ -51,7 +51,7 @@ export type PrChecks = { passing: number; failing: number; pending: number };
  */
 export type PrCheck = { name: string; workflow: string; bucket: "pass" | "fail" | "pending" | "skip"; conclusion: string; url: string | null; startedAt?: string; completedAt?: string };
 
-export type PrFound = { number: number; url: string; title: string; state: PrState; checks: PrCheck[] };
+export type PrFound = { number: number; url: string; title: string; state: PrState; /** Its head commit; null when `gh` did not say. */ head: string | null; checks: PrCheck[] };
 
 export type PrLookupResult = { lookup: "found"; pr: PrFound } | { lookup: Exclude<PrLookup, "found">; error: string };
 
@@ -82,12 +82,13 @@ const prJson = object({
   title: string,
   state: oneOf(["OPEN", "CLOSED", "MERGED"]),
   isDraft: optional(lenient(boolean)),
+  headRefOid: optional(nullable(string)),
   // One odd entry (a new kind of context) is dropped rather than failing the whole answer.
   statusCheckRollup: optional(nullable(array(lenient(rollupItem)))),
 });
 
 /** The fields `gh pr view` is asked for. */
-export const PR_FIELDS = "number,url,title,state,isDraft,statusCheckRollup";
+export const PR_FIELDS = "number,url,title,state,isDraft,headRefOid,statusCheckRollup";
 
 /** A check as one of four buckets. A cancelled or errored check counts as failing: it gave no verdict the PR can merge on. */
 export function checkOf(item: NonNullable<ReturnType<typeof rollupItem>>): PrCheck {
@@ -176,7 +177,20 @@ export async function lookupPr(gh: GhRunner, repo: string, branch: string): Prom
   }
   const state: PrState = raw.state === "MERGED" ? "merged" : raw.state === "CLOSED" ? "closed" : raw.isDraft ? "draft" : "open";
   const checks = (raw.statusCheckRollup ?? []).flatMap((i) => (i ? [checkOf(i)] : []));
-  return { lookup: "found", pr: { number: raw.number, url: raw.url, title: raw.title, state, checks } };
+  return { lookup: "found", pr: { number: raw.number, url: raw.url, title: raw.title, state, head: raw.headRefOid ?? null, checks } };
+}
+
+const prCommitsJson = object({ commits: array(object({ oid: string })) });
+
+/** The commits of the pull request at `url` (the first 100, as `gh` reads them): what tells whose it is. */
+export async function prCommits(gh: GhRunner, repo: string, url: string): Promise<{ ok: true; commits: string[] } | { ok: false; lookup: Exclude<PrLookup, "found">; error: string }> {
+  const r = await gh(repo, ["pr", "view", "--json", "commits", "--", url]);
+  if (r.code !== 0) return { ok: false, ...classify(r) };
+  try {
+    return { ok: true, commits: decode(r.out, prCommitsJson, "gh pr view").commits.map((c) => c.oid) };
+  } catch (e) {
+    return { ok: false, lookup: "error", error: (e as Error).message.slice(0, 300) };
+  }
 }
 
 /** `owner`, `repo` and the number from a pull request's URL on GitHub (or GitHub Enterprise). */

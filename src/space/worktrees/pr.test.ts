@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp } from "node:fs/promises";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -22,11 +22,12 @@ const URL = "https://github.com/acme/notes/pull/12";
 const job = (run: number, id: number) => `https://github.com/acme/notes/actions/runs/${run}/job/${id}`;
 
 /** `gh pr view --json …` as gh 2.86 prints it (trimmed from a real public PR). */
-function prJson(o: { state?: "OPEN" | "MERGED" | "CLOSED"; draft?: boolean; checks?: unknown[] } = {}): string {
+function prJson(o: { state?: "OPEN" | "MERGED" | "CLOSED"; draft?: boolean; checks?: unknown[]; number?: number; head?: string } = {}): string {
   return JSON.stringify({
-    number: 12,
-    url: URL,
+    number: o.number ?? 12,
+    url: URL.replace("12", String(o.number ?? 12)),
     title: "Fix the save button",
+    ...(o.head ? { headRefOid: o.head } : {}),
     state: o.state ?? "OPEN",
     isDraft: o.draft ?? false,
     statusCheckRollup: o.checks ?? [
@@ -65,14 +66,28 @@ function standIn() {
   };
 }
 const ok = (out: string): GhResult => ({ code: 0, out, err: "" });
-const isView = (a: string[]) => a[0] === "pr" && a[1] === "view";
+const isView = (a: string[]) => a[0] === "pr" && a[1] === "view" && a[3] !== "commits";
+const isCommits = (a: string[]) => a[0] === "pr" && a[1] === "view" && a[3] === "commits";
+const commitsJson = (...oids: string[]): GhResult => ok(JSON.stringify({ commits: oids.map((oid) => ({ oid, messageHeadline: "x" })) }));
+
+/** Git in a real repository, for the tests that ask whose commits a pull request holds. */
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+  return out.trim();
+}
+const commit = async (cwd: string, message: string): Promise<string> => {
+  await git(cwd, "commit", "-q", "--allow-empty", "-m", message);
+  return git(cwd, "rev-parse", "HEAD");
+};
 
 describe("gh's answers", () => {
   test("a pull request with its checks in four buckets; a commit status counts like a check run", async () => {
     const s = standIn();
     s.on(isView, ok(prJson({ draft: true })));
     const r = await lookupPr(s.gh, "/repo", "fix-save");
-    expect(s.calls[0]).toEqual({ cwd: "/repo", args: ["pr", "view", "--json", "number,url,title,state,isDraft,statusCheckRollup", "--", "fix-save"] });
+    expect(s.calls[0]).toEqual({ cwd: "/repo", args: ["pr", "view", "--json", "number,url,title,state,isDraft,headRefOid,statusCheckRollup", "--", "fix-save"] });
     expect(r.lookup).toBe("found");
     if (r.lookup !== "found") return;
     expect(r.pr).toMatchObject({ number: 12, url: URL, state: "draft" });
@@ -144,7 +159,7 @@ describe("the service", () => {
     prs = new WorktreePrs({ db, worktree: (id) => store.get(id), gh: s.gh, now: () => now, ticker: false, log: (l) => logs.push(l), publish: (name, data) => events.push({ name, data }), notify: async (n) => void notes.push(n), send: async (topic, text) => (sent.push({ topic, text }), 40 + sent.length) });
   });
 
-  test("a refresh keeps the PR on the row; a change of state or checks is published once; failing and merged are notified to the topic", async () => {
+  test("a refresh keeps the PR on the row; a change of state or checks is published once; failing is notified to the topic", async () => {
     const w = add("/r/notes", "fix-save");
     expect(prs.view(w.id)).toBeUndefined();
     s.on(isView, ok(prJson()));
@@ -162,24 +177,6 @@ describe("the service", () => {
     // Still failing: no second notification.
     await prs.refresh(w.id);
     expect(notes).toHaveLength(1);
-    s.on(isView, ok(prJson({ state: "MERGED" })));
-    expect(await prs.refresh(w.id)).toMatchObject({ state: "merged", following: false });
-    expect(notes.at(-1)).toMatchObject({ level: "info", title: "Merged: #12 Fix the save button", key: `worktree-pr:${w.id}:merged`, topic: 7 });
-    // Merged: the timer leaves it alone.
-    s.calls.length = 0;
-    now += 24 * 60 * MIN;
-    await prs.tick();
-    expect(s.calls).toEqual([]);
-  });
-
-  test("the sweep lists a squash-merged branch by its PR's state", async () => {
-    const w = add("/nonexistent/notes", "squashed");
-    const service = new WorktreeService({ store, home: "/nonexistent", pr: (id) => prs.view(id) });
-    s.on(isView, ok(prJson({ state: "MERGED" })));
-    await prs.refresh(w.id);
-    const [swept] = await service.sweep();
-    expect(swept!.sweep).toContain("merged");
-    expect(swept!.pr).toMatchObject({ number: 12, state: "merged" });
   });
 
   test("pacing: due by what it waits for, one lookup at a time per repository, removed worktrees left alone", async () => {
@@ -353,6 +350,169 @@ describe("the service", () => {
     expect((await call(send, w.id, "op", { what: "merge" })).status).toBe(400);
     const sentNow = await call(send, w.id, "op", { what: "checks" });
     expect(await sentNow.json()).toEqual({ ok: true, order: 41, checks: ["Unit tests", "buildkite/notes"] });
+  });
+});
+
+describe("whose pull request it is", () => {
+  let root = "";
+  let n = 0;
+  let db: Database;
+  let now: number;
+  let s: ReturnType<typeof standIn>;
+  let prs: WorktreePrs;
+  let service: WorktreeService;
+  let repo = "";
+  const notes: { title: string; text: string; topic?: number }[] = [];
+  const HOUR = 60 * MIN;
+  /** A commit of nobody here: another machine's branch of the same name. */
+  const FOREIGN = "f".repeat(40);
+
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "space-pr-own-")));
+  });
+  afterAll(() => removeTemp(root));
+  beforeEach(async () => {
+    repo = join(root, `app${++n}`);
+    await mkdir(repo);
+    await git(repo, "init", "-q");
+    await commit(repo, "one");
+    db = new Database(":memory:");
+    now = Date.now();
+    s = standIn();
+    notes.length = 0;
+    const store = new WorktreeStore(db, () => now);
+    service = new WorktreeService({ store, home: root, now: () => now, pr: (id) => prs.view(id) });
+    prs = new WorktreePrs({ db, worktree: (id) => store.get(id), gh: s.gh, now: () => now, ticker: false, log: () => {}, notify: async (x) => void notes.push(x) });
+  });
+  const make = async (name = "topic-12") => (await service.add({ repo, name }, { topicId: 7, delegationId: null, agent: null })).worktree;
+  const swept = async () => (await service.sweep()).map((w) => w.sweep);
+  /** The timer over `hours`, a tick every five minutes; how often `gh` was asked. */
+  const run = async (hours: number) => {
+    s.calls.length = 0;
+    for (let i = 0; i < hours * 12; i++) {
+      now += 5 * MIN;
+      await prs.tick();
+    }
+    return s.calls.length;
+  };
+
+  test("an ended pull request of an earlier branch of the same name is none; the new one is found and its failing checks notified", async () => {
+    const w = await make();
+    s.on(isView, ok(prJson({ number: 7, state: "MERGED", head: FOREIGN })));
+    s.on(isCommits, commitsJson(FOREIGN));
+    await prs.tick();
+    expect(prs.view(w.id)).toMatchObject({ lookup: "none", number: null, state: null, following: true });
+    expect(await swept()).toEqual([]);
+    // No commit of its own yet: `gh` need not be asked for the other's.
+    expect(s.calls).toHaveLength(1);
+    // With one, it is asked once, not at each lookup.
+    await commit(w.path, "mine");
+    expect(await run(1)).toBe(13);
+    expect(prs.view(w.id)).toMatchObject({ lookup: "none", number: null });
+    s.on(isView, ok(prJson({ number: 9, checks: failing, head: await git(w.path, "rev-parse", "HEAD") })));
+    await run(1);
+    expect(prs.view(w.id)).toMatchObject({ lookup: "found", number: 9, state: "open", checksState: "failing" });
+    expect(notes.map((x) => x.title)).toEqual(["Checks failing: #9 Fix the save button"]);
+  });
+
+  test("a squash merge of the branch is merged, swept and left alone; a commit after it is followed to its own pull request", async () => {
+    const w = await make();
+    const tip = await commit(w.path, "mine");
+    s.on(isView, ok(prJson({ head: tip })));
+    await prs.refresh(w.id);
+    expect(prs.view(w.id)).toMatchObject({ state: "open", held: tip });
+    s.on(isView, ok(prJson({ state: "MERGED", head: tip })));
+    expect(await prs.refresh(w.id)).toMatchObject({ state: "merged", following: false, held: tip });
+    expect(notes).toEqual([expect.objectContaining({ title: "Merged: #12 Fix the save button", text: expect.stringContaining("can be removed"), topic: 7 })]);
+    expect(await swept()).toEqual([["merged"]]);
+    expect(await run(24)).toBe(0);
+    // More work on the branch: it is not merged, and can have a pull request of its own.
+    now = Date.now() + 24 * HOUR;
+    const more = await commit(w.path, "more");
+    expect(await swept()).toEqual([]);
+    s.on(isCommits, commitsJson(tip));
+    await prs.tick();
+    expect(prs.view(w.id)).toMatchObject({ number: 12, state: "merged", held: tip, following: true });
+    s.on(isView, ok(prJson({ number: 13, head: more })));
+    await run(1);
+    expect(prs.view(w.id)).toMatchObject({ number: 13, state: "open", held: more });
+    s.on(isView, ok(prJson({ number: 13, state: "MERGED", head: more })));
+    await prs.refresh(w.id);
+    expect(await swept()).toEqual([["merged"]]);
+  });
+
+  test("merged with commits GitHub added, rebased there, or without the branch's last commit", async () => {
+    // Update branch on GitHub: the head is not here, the branch's tip is among the commits.
+    const a = await make("updated");
+    const tip = await commit(a.path, "mine");
+    s.on(isView, ok(prJson({ state: "MERGED", head: FOREIGN })));
+    s.on(isCommits, commitsJson(tip, FOREIGN));
+    expect(await prs.refresh(a.id)).toMatchObject({ state: "merged", held: tip, following: false });
+    // Rebased on GitHub: no commit in common, but the open pull request was seen with this branch's.
+    const b = await make("rebased");
+    const before = await commit(b.path, "mine too");
+    s.on(isView, ok(prJson({ number: 20, head: before })));
+    await prs.refresh(b.id);
+    s.on(isView, ok(prJson({ number: 20, state: "MERGED", head: FOREIGN })));
+    s.on(isCommits, commitsJson(FOREIGN));
+    expect(await prs.refresh(b.id)).toMatchObject({ number: 20, state: "merged", held: before, following: false });
+    // A commit not pushed when it was merged: said so, and not offered for removal.
+    const c = await make("unpushed");
+    const pushed = await commit(c.path, "pushed");
+    await commit(c.path, "not pushed");
+    s.on(isView, ok(prJson({ number: 21, head: pushed })));
+    await prs.refresh(c.id);
+    s.on(isView, ok(prJson({ number: 21, state: "MERGED", head: pushed })));
+    s.on(isCommits, commitsJson(pushed));
+    notes.length = 0;
+    expect(await prs.refresh(c.id)).toMatchObject({ number: 21, state: "merged", held: pushed, following: true });
+    expect(notes[0]!.text).toContain("has commits this pull request does not hold");
+    expect((await service.sweep()).map((w) => w.branch).sort()).toEqual(["rebased", "updated"]);
+  });
+
+  test("commits that came in with the base do not make another's pull request this worktree's", async () => {
+    const w = await make();
+    await commit(w.path, "mine");
+    // Another branch of the same name was merged into main meanwhile, and main into this one.
+    await git(repo, "checkout", "-q", "-b", "elsewhere");
+    const theirs = await commit(repo, "theirs");
+    await git(repo, "checkout", "-q", "main");
+    await git(repo, "merge", "-q", "--no-ff", "-m", "merge theirs", "elsewhere");
+    await git(w.path, "merge", "-q", "-m", "take main in", "main");
+    s.on(isView, ok(prJson({ number: 7, state: "MERGED", head: theirs })));
+    s.on(isCommits, commitsJson(theirs));
+    expect(await prs.refresh(w.id)).toMatchObject({ lookup: "none", number: null });
+  });
+
+  test("a closed pull request is looked at again, ever more rarely; `gh` failing on its commits backs off", async () => {
+    const w = await make();
+    const tip = await commit(w.path, "mine");
+    s.on(isView, ok(prJson({ state: "CLOSED", head: tip })));
+    expect(await prs.refresh(w.id)).toMatchObject({ state: "closed", following: true });
+    expect(await swept()).toEqual([]);
+    // Every five minutes for a day, every thirty after it.
+    now += 25 * HOUR;
+    await prs.tick();
+    expect(await run(5)).toBe(10);
+    s.on(isView, ok(prJson({ head: tip })));
+    await run(1);
+    expect(prs.view(w.id)).toMatchObject({ state: "open" });
+    s.on(isView, ok(prJson({ number: 30, state: "CLOSED", head: FOREIGN })));
+    s.on(isCommits, { code: 1, out: "", err: "HTTP 502: Bad Gateway" });
+    expect(await prs.refresh(w.id)).toMatchObject({ lookup: "error", number: 12 });
+  });
+
+  test("a row kept before the check existed is judged once by the timer", async () => {
+    const w = await make();
+    const tip = await commit(w.path, "mine");
+    const old = await make("reused");
+    db.query("UPDATE worktrees SET pr_number = 7, pr_state = 'merged', pr_checked_at = ?, pr_lookup = 'found'").run(now - HOUR);
+    s.on(isView, (a) => ok(prJson({ number: 7, state: "MERGED", head: a.at(-1) === "reused" ? FOREIGN : tip })));
+    expect(await swept()).toEqual([]);
+    await prs.tick();
+    expect(prs.view(w.id)).toMatchObject({ number: 7, state: "merged", following: false });
+    expect(prs.view(old.id)).toMatchObject({ lookup: "none", number: null, state: null });
+    expect(await swept()).toEqual([["merged"]]);
   });
 });
 
