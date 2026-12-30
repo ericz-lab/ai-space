@@ -8,11 +8,14 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 
 export const PAIRING_MS = 5 * 60_000;
 const MAX_OPEN = 8;
+/** How long the credential can be asked for again: the answer that carried it may be lost on a phone's network. */
+const AGAIN_MS = 60_000;
 
 export type PairingState = "waiting" | "claimed" | "approved" | "refused" | "expired";
-type Pairing = { id: string; codeHash: string; expires: number; state: Exclude<PairingState, "expired">; device?: string; number?: string; claimHash?: string; token?: string };
+type Pairing = { id: string; codeHash: string; expires: number; state: Exclude<PairingState, "expired">; device?: string; number?: string; claimHash?: string; token?: string; tokenUntil?: number };
 export type PairingView = { id: string; state: PairingState; expiresAt: string; device?: string; number?: string };
 
+const CLAIM = /^[\w-]{32,64}$/;
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 
@@ -37,26 +40,29 @@ export class PairingBook {
     return p && { id, state: this.over(p) ? "expired" : p.state, expiresAt: new Date(p.expires).toISOString(), ...(p.device ? { device: p.device } : {}), ...(p.number ? { number: p.number } : {}) };
   }
 
-  /** A phone took the code: it is spent, and the phone waits with a claim of its own. */
-  claim(code: string, device: string): { claim: string; number: string } | undefined {
-    const wanted = hash(code);
+  /**
+   * A phone took the code with a secret it made up, its claim: the code is spent, and only that claim is answered from
+   * here on. The same phone may ask again and gets the same number, since its network may lose an answer.
+   */
+  claim(code: string, claim: string, device: string): { number: string } | undefined {
+    if (!CLAIM.test(claim)) return undefined;
+    const wanted = hash(code), claimHash = hash(claim);
     const p = [...this.open.values()].find((x) => x.codeHash === wanted);
-    if (!p || p.state !== "waiting" || this.over(p)) return undefined;
-    const claim = secret();
-    p.state = "claimed"; p.claimHash = hash(claim); p.device = deviceName(device); p.number = String(randomInt(0, 10_000)).padStart(4, "0");
-    return { claim, number: p.number };
+    if (!p || this.over(p)) return undefined;
+    if (p.claimHash === claimHash && p.number) return { number: p.number };
+    if (p.state !== "waiting") return undefined;
+    p.state = "claimed"; p.claimHash = claimHash; p.device = deviceName(device); p.number = String(randomInt(0, 10_000)).padStart(4, "0");
+    return { number: p.number };
   }
 
-  /** What became of a claim; the credential is given out once. */
+  /** What became of a claim; the credential is given out to it alone, and for a minute after the first time. */
   outcome(claim: string): { state: "claimed" | "refused" | "expired" } | { state: "approved"; token: string } {
     const wanted = hash(claim);
     const p = [...this.open.values()].find((x) => x.claimHash === wanted);
     if (!p || this.over(p)) return { state: "expired" };
     if (p.state === "approved") {
-      const { token } = p;
-      if (!token) return { state: "expired" };
-      p.token = undefined;
-      return { state: "approved", token };
+      if (p.token && this.now() >= (p.tokenUntil ??= this.now() + AGAIN_MS)) p.token = undefined;
+      return p.token ? { state: "approved", token: p.token } : { state: "expired" };
     }
     return { state: p.state === "refused" ? "refused" : "claimed" };
   }

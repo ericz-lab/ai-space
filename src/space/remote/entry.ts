@@ -131,7 +131,7 @@ export class RemoteDoor {
     if (!(length > 0 && length <= 1000)) return error(413, "too long");
     const body = await bodyFields(req);
     if (path === `${PAIR_PATH}/claim`) {
-      const taken = typeof body?.code === "string" && body.code.length < 100 ? this.o.pairings.claim(body.code, deviceFromAgent(req.headers.get("user-agent") ?? "")) : undefined;
+      const taken = typeof body?.code === "string" && body.code.length < 100 && typeof body.claim === "string" ? this.o.pairings.claim(body.code, body.claim, deviceFromAgent(req.headers.get("user-agent") ?? "")) : undefined;
       return taken ? json({ ok: true, ...taken }) : error(410, "this code is over");
     }
     if (path === `${PAIR_PATH}/wait`) {
