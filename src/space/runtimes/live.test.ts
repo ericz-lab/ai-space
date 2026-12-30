@@ -141,12 +141,12 @@ for (const which of ["claude", "codex"] as const) {
       const rt = make(which);
       const first = turn(rt, { message: "one", model: "m1" });
       await first.done;
-      const second = turn(rt, { message: "two", model: "m2", permissionMode: "bypassPermissions", sessionId: first.sid });
+      const second = turn(rt, { message: "two", model: "m2", permissionMode: which === "claude" ? "acceptEdits" : "bypassPermissions", sessionId: first.sid });
       await second.done;
       expect(second.sid).toBe(first.sid!);
       expect(pidOf(second)).toBe(pidOf(first)!);
       const said = texts(second).join(" ");
-      if (which === "claude") expect(said).toContain("[model m2] [mode bypassPermissions]");
+      if (which === "claude") expect(said).toContain("[model m2] [mode acceptEdits]");
       else expect(said).toContain("[model m2] [approval never] [sandbox dangerFullAccess]");
       // A new conversation gets a process of its own.
       const other = turn(rt, { message: "three" });
@@ -414,4 +414,81 @@ test("a chat remembers its newest tool calls and forgets the oldest past the cap
   expect(calls.has("t99")).toBe(false);
   expect(calls.get("t100")).toBe(100);
   expect(calls.get("t599")).toBe(599);
+});
+
+describe("a switch Claude Code refuses", () => {
+  const modeOfTurn = (s: Seen) => /\[mode (\w+)\]/.exec(texts(s).join(" "))?.[1];
+
+  test("full permission, chosen in a running conversation: the process starts again with it, and goes down and up again in place", async () => {
+    const rt = make("claude");
+    const first = turn(rt, { message: "one" });
+    await first.done;
+    const full = turn(rt, { message: "two", permissionMode: "bypassPermissions", sessionId: first.sid });
+    await full.done;
+    expect([full.error, full.sid, modeOfTurn(full)]).toEqual([null, first.sid!, "bypassPermissions"]);
+    expect(pidOf(full)).not.toBe(pidOf(first)!);
+    expect(ofType(full, "notice")).toEqual([]);
+    const down = turn(rt, { message: "three", model: "m2", sessionId: first.sid });
+    await down.done;
+    const up = turn(rt, { message: "four", permissionMode: "bypassPermissions", sessionId: first.sid });
+    await up.done;
+    expect(texts(down).join(" ")).toContain("[model m2]");
+    expect([down, up].map(pidOf)).toEqual([pidOf(full), pidOf(full)]);
+    expect([modeOfTurn(down) ?? "default", modeOfTurn(up)]).toEqual(["default", "bypassPermissions"]);
+  });
+
+  test("a model: the turn ends with the runtime's reason, not with an answer of the old model; the next turn goes on with a good one", async () => {
+    const rt = make("claude");
+    const first = turn(rt, { message: "one", model: "m1" });
+    await first.done;
+    const bad = turn(rt, { message: "two", model: "refused", sessionId: first.sid });
+    await bad.done;
+    expect(bad.error).toContain("issue with the selected model (refused)");
+    expect(texts(bad)).toEqual([]);
+    const good = turn(rt, { message: "three", model: "m1", sessionId: first.sid });
+    await good.done;
+    expect([good.error, good.sid]).toEqual([null, first.sid!]);
+    expect(texts(good).join(" ")).toContain("[model m1]");
+  });
+
+  test("a message added and a stop, while the switch is still being answered", async () => {
+    const rt = make("claude");
+    const first = turn(rt, { message: "one" });
+    await first.done;
+    const steered = turn(rt, { message: "wait", permissionMode: "bypassPermissions", sessionId: first.sid });
+    await steered.handle.steer!({ message: "go on" });
+    await steered.done;
+    expect(texts(steered)).toContain("heard: go on");
+    const stopped = turn(rt, { message: "never sent", permissionMode: "plan", sessionId: first.sid });
+    stopped.handle.kill();
+    stopped.handle.kill();
+    await stopped.done;
+    expect(stopped.error).toBe("stopped");
+    expect(stopped.events).toEqual([]);
+    await expect(stopped.handle.steer!({ message: "late" })).rejects.toThrow("has ended");
+  });
+
+  test("its background jobs end with the old process, and the turn says so", async () => {
+    const rt = make("claude");
+    const jobs: string[] = [];
+    const first = await new Promise<string>((done) => {
+      let sid = "";
+      rt.chat({ message: "bg:50", cwd: process.cwd(), env: process.env, interactive: true }, { onEvent() {}, onSession: (s) => (sid = s), onFinish: () => done(sid), onWake: () => null, onJobs: (list) => jobs.push(list.map((j) => j.status).join()) });
+    });
+    const full = turn(rt, { message: "two", permissionMode: "bypassPermissions", sessionId: first });
+    await full.done;
+    expect(modeOfTurn(full)).toBe("bypassPermissions");
+    expect(ofType(full, "notice")).toMatchObject([{ kind: "restart", text: expect.stringContaining("background jobs") }]);
+  });
+
+  test("closed while a switch is being answered: the turn ends, no process is started", async () => {
+    const rt = make("claude");
+    const first = turn(rt, { message: "one" });
+    await first.done;
+    const late = turn(rt, { message: "two", permissionMode: "bypassPermissions", sessionId: first.sid });
+    await rt.closeLive!();
+    await late.done;
+    expect(late.error).toBe("stopped");
+    expect(late.events).toEqual([]);
+  });
 });

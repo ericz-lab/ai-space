@@ -331,7 +331,7 @@ image-only calls retain their tool restrictions.
 
 Motivation: a one-shot chat turn (`claude -p`, `codex exec`) cannot ask before an action its permission tier does not cover, so the action was refused and the person had to raise the tier and ask again; and a message written while the agent worked waited for the whole turn to end. A turn that stays connected to its runtime can do both.
 
-A chat request with `interactive: true` (every client sends it: the panel, the Mac, the iPhone and Android) goes to a process the runtime keeps for the conversation instead of a CLI started for the turn. The process stays open after the turn; the conversation's next turn reuses it when it names the same session and matches the process's working directory, system prompt, tool list and environment (a different identity starts a new process with `--resume` or `session/resume`). Model and tier may change from turn to turn: the process switches in place. An idle process is closed after 10 minutes, at most 6 idle ones are kept per runtime (oldest out first), and all of them close when ai-space shuts down; one whose background jobs still run is kept longer ([Background work](#background-work)). A request without the flag (a client older than its Space) keeps the one-shot path.
+A chat request with `interactive: true` (every client sends it: the panel, the Mac, the iPhone and Android) goes to a process the runtime keeps for the conversation instead of a CLI started for the turn. The process stays open after the turn; the conversation's next turn reuses it when it names the same session and matches the process's working directory, system prompt, tool list and environment (a different identity starts a new process with `--resume` or `session/resume`). Model and tier may change from turn to turn: the process switches in place where the runtime allows it ([a refused switch](#a-refused-switch)). An idle process is closed after 10 minutes, at most 6 idle ones are kept per runtime (oldest out first), and all of them close when ai-space shuts down; one whose background jobs still run is kept longer ([Background work](#background-work)). A request without the flag (a client older than its Space) keeps the one-shot path.
 
 | | Claude Code | Codex CLI | DeepSeek Harness | Antigravity CLI |
 | --- | --- | --- | --- | --- |
@@ -362,11 +362,20 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
 | `{"type":"notice","kind":"limit","text"}` | the agent's turns of its own after background reports are no longer shown ([Background work](#background-work)) |
+| `{"type":"notice","kind":"restart","text"}` | the process was started again for the turn's model or permission while its background jobs ran, which ended with it ([a refused switch](#a-refused-switch)) |
 | `{"type":"commands","commands":[{name,description,argumentHint}]}` | the slash commands and skills the CLI named: Claude Code in its answer to `initialize`, Antigravity in `available_commands_update` (checked, at most 300; nothing else of that answer), once it answered and at the start of every later turn of the process; the Develop composer lists them ([develop.md](develop.md#composer)) |
 
 The answers and the added messages go through the run ([panel.md](panel.md#background-runs)). Nothing waits for an approval except the turn: an unanswered one lasts until the run's timeout, a stop or a shutdown, which deny it.
 
 Tested with Claude Code 2.1.302, Codex 0.163 and DeepSeek Harness 0.2.1-rc.2: the protocols are the runtimes' own, Codex's app-server marked experimental and ACP's automation surface intended for programmatic clients. `src/space/runtimes/live.test.ts` runs Claude Code and Codex against stand-ins (`testing-live.ts`), `deepseek-live.test.ts` runs DeepSeek Harness against `testing-dsh-acp.ts`, `acp.test.ts` runs the generic adapter against `testing-acp.ts` ([what is verified](#verified--not-verified)); approvals, steering where supported, stop and reuse were also checked against the real CLIs.
+
+### A refused switch
+
+Motivation: Claude Code refuses `set_permission_mode` to `bypassPermissions` in a process that was not started with full permission (2.1.358: "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions"), and `set_model` for a model it cannot validate. Nothing read those answers, so a conversation switched to full permission went on asking, and one switched to a refused model was answered by the old one under the new one's name.
+
+A turn that needs another model or permission is written only once the CLI has answered the switch (a few milliseconds; no answer within 15 s counts as refused). When it refuses, the pool closes the process and starts one with the asked settings on the same conversation (`--resume`), then sends the turn. A model refused there too ends the turn with the CLI's reason. Background jobs end with the old process; the turn then begins with a `notice` that says so. A stop meanwhile ends the turn unsent; an added message waits for the turn.
+
+No process is started with a skip-permissions flag the person did not choose: the switch up costs one restart, and a process started in a narrower mode can never be moved to full permission.
 
 ### The list of steps
 
