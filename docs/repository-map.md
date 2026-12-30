@@ -1035,6 +1035,7 @@ The git worktree of a piece of work, made and recorded by the platform (docs/wor
 - `api.ts` (`/api/worktrees*`: the owner, or a turn's run token bound to its topic and delegation)
 - `diff.ts` (a worktree's diff against its base: committed, uncommitted and untracked, files and hunks with both line numbers, binary and large files named only, the size caps; excerpts of a line range)
 - `comments.ts` (bun:sqlite: `worktree_comments`, drafts on lines of the diff with the hunk's text; the one message every draft is sent as)
+- `base.ts` (the commit a branch's own work starts at, after a rebase or a merge of a newer base; the Develop page's too)
 - `changes-api.ts` (`/api/worktrees/:id/diff` and `…/comments*`)
 - `race-stats.ts` (a racer's worktrees with their diff counted, for a race; docs/orders.md#race)
 - `pr.ts` (a worktree branch's pull request as `gh` tells it, docs/worktrees.md#pull-requests: one `gh pr view` with its checks; the failing checks' log tails and unresolved review comments read on demand; every failure a state)

@@ -32,7 +32,7 @@ Table `worktrees` in `space.db` (`src/space/worktrees/store.ts`), one row per wo
 | `path` | the worktree's directory, absolute |
 | `branch` | the branch made for it (the name) |
 | `base_ref` | what the branch was cut from as written (`origin/main`, `main`, a tag) |
-| `base_sha` | the commit `base_ref` named at that moment: what a diff is read against |
+| `base_sha` | the commit `base_ref` named at that moment: what a diff is read against, until the branch takes in a newer one ([The diff](#the-diff)) |
 | `topic_id` | the Orders topic it belongs to, or null |
 | `delegation_id` | the delegation whose turn made it, or null |
 | `agent` | the agent whose turn made it (`space/engineer`); null when the person did |
@@ -257,10 +257,10 @@ Part 6 of the development capabilities ([orders.md](orders.md#background-develop
 
 ### The diff
 
-`readDiff(worktree, { only? })` reads the work against `base_sha`, the commit the branch was cut from:
+`readDiff(worktree, { only? })` reads the work against `base_sha`, the commit the branch was cut from, or the newest commit of `base_ref` the branch has taken in since by a rebase or a merge, so others' work is not shown as its own (`base.ts`, which the Develop page uses too). It follows the first parents of `base_ref`: a branch merged there with a merge commit keeps its diff; one merged by a fast-forward is all on the base then, and has none. In the commands below `<base>` is that commit:
 
-- **The directory is there** (`source: "worktree"`): `git diff <base_sha>` in the worktree, which takes what was committed on the branch and what is staged or changed and not committed, with renames found; then the untracked files (`git ls-files --others --exclude-standard`: ignored files are not shown), each read from disk as an added file. A repository nested in the tree is left out.
-- **The directory is gone** (removed, or deleted by hand) and the branch exists (`source: "branch"`): `git diff <base_sha> refs/heads/<branch>` in the main checkout, the branch's commits only. It costs the same as the other case, so a removed worktree keeps its diff while its branch lives. Both gone: 409 `gone`.
+- **The directory is there** (`source: "worktree"`): `git diff <base>` in the worktree, which takes what was committed on the branch and what is staged or changed and not committed, with renames found; then the untracked files (`git ls-files --others --exclude-standard`: ignored files are not shown), each read from disk as an added file. A repository nested in the tree is left out.
+- **The directory is gone** (removed, or deleted by hand) and the branch exists (`source: "branch"`): `git diff <base> <branch's tip>` in the main checkout, the branch's commits only. It costs the same as the other case, so a removed worktree keeps its diff while its branch lives. Both gone: 409 `gone`.
 
 Each file has `path`, `oldPath` (a rename's), `status` (`added`, `modified`, `deleted`, `renamed`, `copied`, `type-changed`), `untracked`, `binary`, `additions`, `deletions`, and `hunks`: each hunk its `@@` header and its lines, a line being `{ kind: context | add | del, old, new, text, noEol? }` with its number before (`old`) and after (`new`). The answer adds `base`, `head`, `totals` and `more`.
 
@@ -330,7 +330,7 @@ The Develop page's panels ([develop.md](develop.md#panels)) reuse three pieces, 
 for worktrees:
 
 - `readRange(cwd, range, { untracked, only? })` in `diff.ts` reads any range's diff with the same
-  limits and shape; `readDiff` is `readRange` against `base_sha`.
+  limits and shape; `readDiff` is `readRange` against its base.
 - `reviewMessageOf({ what, where, ask }, comments)` in `comments.ts` writes the review message for
   any subject; `reviewMessage` is it with the worktree's words.
 - `PrSubject.worktreeId` in `pr.ts` may be `null`, for a checkout: the pull request messages then

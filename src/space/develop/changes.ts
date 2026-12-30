@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { type RangeDiff, readRange } from "../worktrees/diff.ts";
+import { newerBase } from "../worktrees/base.ts";
 import { git, gitError } from "../worktrees/git.ts";
 import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
 
@@ -79,26 +80,6 @@ export async function defaultBranch(top: string): Promise<string | null> {
   candidates.push("main", "master");
   for (const c of candidates) if ((await git(top, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${c}^{commit}`])).code === 0) return c;
   return null;
-}
-
-/**
- * The newest commit of the branch `ref` that HEAD holds, or null. Only the first parents of `ref`
- * count: once HEAD's branch is merged there with a merge commit, its own commits stay its own, where the merge-base would be HEAD.
- */
-export async function forkOf(top: string, ref: string): Promise<string | null> {
-  const lacks = await git(top, ["rev-list", "--first-parent", "--parents", "--end-of-options", ref, "^HEAD", "--"]);
-  if (lacks.code !== 0) return null;
-  // The oldest one HEAD lacks sits on it; when HEAD lacks none, it is the tip.
-  if (lacks.out) return lacks.out.slice(lacks.out.lastIndexOf("\n") + 1).split(" ")[1] ?? null;
-  const tip = await git(top, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
-  return tip.code === 0 && tip.out ? tip.out : null;
-}
-
-/** Where the work of a worktree cut from `sha` starts now: a branch that was rebased on a newer `ref`, or merged it, has not made what that brought. */
-async function newerBase(top: string, ref: string, sha: string): Promise<string | null> {
-  const at = await forkOf(top, ref);
-  if (!at || at === sha) return null;
-  return (await git(top, ["merge-base", "--is-ancestor", sha, at])).code === 0 ? at : null;
 }
 
 /** Where `base` starts for this session, or why it cannot. */

@@ -191,6 +191,27 @@ describe("the diff", () => {
     }
   });
 
+  for (const how of ["rebase", "merge"] as const) {
+    test(`after a ${how} of a newer base: the branch's own work only, also once its directory is gone`, async () => {
+      const t = (await service.add({ repo, name: `took-${how}` }, { topicId: 7, delegationId: null, agent: null })).worktree;
+      await Bun.write(join(t.path, `own-${how}.txt`), "mine\n");
+      await git(t.path, "add", "-A");
+      await git(t.path, "commit", "-q", "-m", "own");
+      await Bun.write(join(repo, `others-${how}.txt`), "theirs\n");
+      await git(repo, "add", "-A");
+      await git(repo, "commit", "-q", "-m", "others");
+      const tip = await git(repo, "rev-parse", "HEAD");
+      expect((await readDiff(t)).base.sha).toBe(t.baseSha);
+      await git(t.path, ...(how === "rebase" ? ["rebase", "-q", "main"] : ["merge", "-q", "--no-edit", "main"]));
+      const d = await readDiff(t);
+      expect([d.base.sha, d.files.map((f) => f.path)]).toEqual([tip, [`own-${how}.txt`]]);
+      await comments.add(t, { path: `own-${how}.txt`, side: "new", startLine: 1, endLine: 1, body: "Why?" });
+      expect((await comments.send(t)).message).toContain(`against main at ${tip.slice(0, 7)}`);
+      const gone = await readDiff(await service.remove(t.id, { force: true }));
+      expect([gone.source, gone.base.sha, gone.files.map((f) => f.path)]).toEqual(["branch", tip, [`own-${how}.txt`]]);
+    });
+  }
+
   test("once the directory is gone, the branch's committed changes; when the branch is gone too, 409", async () => {
     const other = (await service.add({ repo, name: "gone-later" }, { topicId: 7, delegationId: null, agent: null })).worktree;
     await Bun.write(join(other.path, "app.ts"), lines(21));

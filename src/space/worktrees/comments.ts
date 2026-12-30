@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { type DiffSide, excerptOf, readDiff } from "./diff.ts";
+import { type DiffSide, excerptOf, placeOf, readDiff } from "./diff.ts";
 import { WorktreeError } from "./service.ts";
 import type { Worktree } from "./store.ts";
 
@@ -184,7 +184,8 @@ export class CommentService {
     const state = this.delivery.topicState(w.topicId);
     if (state === undefined) throw new WorktreeError(409, `topic #${w.topicId} of worktree #${w.id} no longer exists`, "no-topic");
     const delegation = w.delegationId !== null ? this.delivery.runningDelegation?.(w.delegationId) : undefined;
-    const message = reviewMessage(w, drafts, delegation ? { id: w.delegationId!, ...delegation } : undefined);
+    const baseSha = await placeOf(w).then((p) => p.base, () => w.baseSha); // as the diff they were written on; a worktree that is gone still sends
+    const message = reviewMessage({ ...w, baseSha }, drafts, delegation ? { id: w.delegationId!, ...delegation } : undefined);
     const { order } = await this.delivery.order(w.topicId, message);
     this.store.markSent(drafts.map((c) => c.id), order);
     return { order, topic: w.topicId, sent: drafts.length, topicState: state, message };

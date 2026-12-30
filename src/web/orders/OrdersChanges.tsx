@@ -94,7 +94,7 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
           <Glyph name="branch" size={16} weight={1.4} />
           <div className="chg-head-text">
             <b>{t("changes.title")} · {worktree.repoName}</b>
-            <span className="chg-sub">{t("changes.against", { branch: worktree.branch, base: worktree.baseRef, sha: worktree.baseSha.slice(0, 7) })}</span>
+            <span className="chg-sub">{t("changes.against", { branch: worktree.branch, base: worktree.baseRef, sha: (diff?.base.sha ?? worktree.baseSha).slice(0, 7) })}</span>
           </div>
           {totals && (
             <span className="chg-totals">

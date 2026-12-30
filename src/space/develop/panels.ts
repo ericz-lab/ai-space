@@ -7,11 +7,12 @@ import { type GhRunner, type PrFound, type PrLookupResult, checksState, failingC
 // The checks by name (docs/develop.md#panels)
 import { type CheckPick, type CheckView, type PrCheck, checkViews, pickedFailing } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
-import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBranch, forkOf, gitFacts, sessionDiff } from "./changes.ts";
+import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBranch, gitFacts, sessionDiff } from "./changes.ts";
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
 import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
 import { linesText } from "./seen-lines.ts";
+import { forkOf } from "../worktrees/base.ts";
 import type { DevelopSession } from "./store.ts";
 
 /**

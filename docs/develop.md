@@ -528,7 +528,7 @@ at 2,000 entries, text at 512 KB, an image at 10 MB.
 - **uncommitted**: `HEAD` against the working tree, untracked files included.
 - **base**: the merge-base with the default branch (a worktree session: the commit its branch was
   cut from, or the newest commit of its base branch that it has taken in since by a rebase or a
-  merge, so others' work is not shown as its own; `forkOf` in `changes.ts` follows the base's first
+  merge, so others' work is not shown as its own; `forkOf` in `worktrees/base.ts` follows the base's first
   parents, so a branch merged there keeps its diff) against the working tree. The default branch, without fetching: the remote's `HEAD`
   (`origin`, else the first remote), then `<remote>/main`, `<remote>/master`, then local `main`,
   `master`. On the default branch itself the scope equals uncommitted, and `baseNote` says so.
