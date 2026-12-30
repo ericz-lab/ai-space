@@ -309,7 +309,9 @@ describe("topic decision", () => {
     answer('{"new": "Lamp"}');
     await h.service.idle();
     expect(h.store.topics().map((t) => t.title)).toEqual(["Kitchen"]);
-    expect(h.store.get(moved.id)!.topicId).toBe(1);
+    // The moved one is not left lying there: a turn took it.
+    expect(h.store.get(moved.id)).toMatchObject({ topicId: 1, runId: h.store.topic(1)!.runId });
+    expect(h.turns).toHaveLength(2);
   });
 
   test("only topics active within the look-back window are offered", async () => {
@@ -558,6 +560,46 @@ describe("director turns", () => {
     expect(h.turns).toHaveLength(1);
     expect(h.store.topic(1)!.state).toBe("working");
   });
+});
+
+test("a waiting order the person moves starts where it was put; one a turn took is only put there", async () => {
+  const h = harness({ noSteer: true });
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  await h.service.submit({ text: "behind it", topicId: 1 });
+  await h.service.submit({ text: "queued", topicId: 1, when: "queue" });
+  await h.service.submit({ text: "queued, to a busy one", topicId: 1, when: "queue" });
+  await h.service.idle();
+  h.service.move(2, { title: "Behind" });
+  h.service.move(3, { title: "Queued" });
+  await h.service.idle();
+  h.service.move(4, { topicId: 2 });
+  await h.service.idle();
+  expect(h.bodies.slice(1).map((b) => [String(b.message).split("\n")[1], b.sessionId])).toEqual([["behind it", undefined], ["queued", undefined]]);
+  expect([2, 3].map((id) => h.store.topic(id)!.state)).toEqual(["working", "working"]);
+  expect(h.store.get(4)).toMatchObject({ topicId: 2, runId: null, queued: true });
+  h.turns[1]!.end("ok", "sid-2");
+  await h.service.idle();
+  expect(h.store.get(4)).toMatchObject({ runId: h.store.topic(2)!.runId });
+  // The first one ran already: a new topic for it starts nothing.
+  h.service.move(1, { title: "Only put" });
+  await h.service.idle();
+  expect(h.turns).toHaveLength(4);
+  expect(h.store.topic(4)!.state).toBe("done");
+});
+
+test("an order moved while its old topic gives it to a turn runs once", async () => {
+  const h = harness();
+  await h.service.submit({ text: "first" });
+  await h.service.idle();
+  h.turns[0]!.end("ok");
+  await h.service.submit({ text: "second", topicId: 1 });
+  h.service.move(2, { title: "Moved" });
+  await h.service.idle();
+  expect(h.turns).toHaveLength(2);
+  expect(h.store.get(2)!.topicId).toBe(2);
+  // The old topic's turn has it, so nothing works in the new one.
+  expect([h.store.get(2)!.runId, h.store.topic(2)!.state]).toEqual([h.store.topic(1)!.runId, "done"]);
 });
 
 test("the person's order or message brings an archived topic back; a turn they did not start does not", async () => {

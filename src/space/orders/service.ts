@@ -543,7 +543,10 @@ export class OrdersService {
     void this.dispatch(order.topicId);
   }
 
-  /** The person moves an order to another topic, or to a new one; nothing is started. */
+  /**
+   * The person moves an order to another topic, or to a new one. One a turn took is only put there. One that
+   * still waits starts there, or goes into the turn that runs there; a queued one waits for that turn's end.
+   */
   move(orderId: number, to: { topicId?: number; title?: string }): Order {
     const order = this.store.get(orderId);
     if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
@@ -555,10 +558,22 @@ export class OrdersService {
       const title = to.title?.trim() ?? "";
       if (!title) throw new OrdersError(400, "name the topic, or give the new topic's title");
       topic = this.store.addTopic(clip(title, MAX_TITLE));
-      this.setState(topic.id, "done");
+      if (order.runId !== null) this.setState(topic.id, "done");
     }
-    this.file(order, topic, to.topicId === undefined, "person");
+    const opened = to.topicId === undefined;
+    this.file(order, topic, opened, "person");
+    if (order.runId === null) {
+      if (opened) this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state: "working", order: order.id });
+      void this.startMoved(order, topic.id, opened);
+    }
     return this.store.get(orderId)!;
+  }
+
+  /** Hand over a moved order that waited, once the topic it left is not just giving it to a turn there: that one has it then. */
+  private async startMoved(order: Order, topicId: number, opened: boolean): Promise<void> {
+    if (order.topicId !== null) await this.locks.get(order.topicId);
+    if (this.store.get(order.id)?.runId === null) return this.dispatch(topicId);
+    if (opened) this.setState(topicId, "done");
   }
 
   /** Send an order to its topic's Director again (after a failed turn): it waits for the next turn. */
@@ -725,7 +740,7 @@ export class OrdersService {
   private async sortAll(): Promise<void> {
     for (const order of this.store.unsorted()) {
       const { into, by } = await this.decide(order);
-      // Moved or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
+      // Moved (and started there) or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
       if (this.store.get(order.id)?.topicId !== null) continue;
       const created = typeof into === "string";
       const topic = created ? this.store.addTopic(into) : this.store.topic(into)!;

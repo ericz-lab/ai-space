@@ -26,7 +26,7 @@ import { error, json, type Handler } from "../http.ts";
  *   PUT    /api/orders/topics/:id/goal     { text, doneWhen, maxRounds? } the topic's goal (goals.ts) → { topic }; DELETE clears it → { removed }
  *   GET    /api/orders/:id                 one order and its topic (a deep link's target)
  *   DELETE /api/orders/:id                 the order and its screenshot's file
- *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); nothing is started
+ *   POST   /api/orders/:id/move            { topic } or { title } (a new topic); one that still waits starts there
  *   POST   /api/orders/:id/resend          hand the order to its topic's lead again
  *   POST   /api/orders/:id/now             a waiting (queued) order or one a turn ended without reading, into the running turn now, or a turn started; 409 for any other
  *   GET    /api/orders/:id/image           the screenshot, to the owner only, never cached
