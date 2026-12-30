@@ -23,6 +23,18 @@ struct ConnectionStoreTests {
         #expect(reread.connections.filter(\.isDefault).map(\.id) == [b.id])
     }
 
+    @Test func aPairedSpaceIsKnownAsOneAndAnOldFileStillReads() throws {
+        let store = ConnectionStore(fileURL: file)
+        let a = store.add(name: "Typed", url: URL(string: "https://space.example.com/")!)
+        let b = store.add(name: "My computer", url: URL(string: "https://abc.relay.example.com:8443/")!, isPaired: true)
+        #expect(!a.isPaired && b.isPaired)
+        store.setPaired(a.id)
+        #expect(ConnectionStore(fileURL: file).connections.map(\.isPaired) == [true, true])
+        // Written before pairing was there.
+        let old = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Old","url":"https://space.example.com/","isDefault":true}"#
+        #expect(try JSONDecoder().decode(Connection.self, from: Data(old.utf8)).isPaired == false)
+    }
+
     @Test func removingTheDefaultPromotesAnother() {
         let store = ConnectionStore(fileURL: file)
         let a = store.add(name: "Local", url: URL(string: "http://127.0.0.1:8700/")!)

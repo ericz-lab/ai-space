@@ -317,6 +317,7 @@ final class AppModel: ObservableObject {
         if let l = loaders[connection.id], l.connection.url == connection.url { return l }
         let cookieSession = cookieSession(connection.id)
         let l = CatalogueLoader(connection: connection, cache: cache) { await cookieSession.cookies() }
+        l.api.onUnpaired = { [weak self] in self?.unpaired(connection.id) }
         l.onCatalogue = { [weak self] catalogue in
             guard let self else { return }
             self.screens.seed(connection.id, from: catalogue.panelScreens)
@@ -525,15 +526,17 @@ final class AppModel: ObservableObject {
     }
 
     func hosts(for connection: Connection) -> SpaceHosts {
-        SpaceHosts(space: connection.url, catalogue: loaders[connection.id]?.catalogue)
+        SpaceHosts(connection, catalogue: loaders[connection.id]?.catalogue)
     }
 
     /// The Space's web panel: chat, inbox, tasks and settings as the browser has them.
     func panel(for connection: Connection) -> WebSession {
         if let s = panels[connection.id], s.space == connection.url { return s }
-        let s = WebSession(space: connection.url, dataStore: dataStore(connection.id)) { [weak self] in
-            self?.hosts(for: connection) ?? SpaceHosts(space: connection.url)
+        let s = WebSession(space: connection.url, isRemote: connection.isPaired, dataStore: dataStore(connection.id)) { [weak self] in
+            self?.hosts(for: connection) ?? SpaceHosts(connection, catalogue: nil)
         }
+        s.network = { [weak self] in self?.network.isOffline != true }
+        s.probe = probe(connection)
         s.openExternally = { [weak self] in self?.openInBrowser($0) }
         // Signing in on the panel is what lets the native catalogue in: refresh it right away.
         s.onStateChange = { [weak self, weak s] state in
@@ -555,16 +558,26 @@ final class AppModel: ObservableObject {
     /// Whether the Space's main screen is its web shell; one that has not said yet counts as having it.
     func showsShell(_ connection: Connection) -> Bool { fronts.front(connection.id) != .classic }
 
+    /// Asks a paired Space over a new connection of the app's own.
+    private func probe(_ connection: Connection) -> (() async -> Bool)? {
+        guard connection.isPaired else { return nil }
+        return { [weak self] in await self?.loader(for: connection).api.answersAnew() ?? false }
+    }
+
     /// The Space's web shell (docs/unified-shell.md): the app's main screen, and where its sign-in happens.
     func shell(for connection: Connection) -> WebSession {
         if let s = shells[connection.id], s.space == connection.url { return s }
-        let s = WebSession(space: connection.url, isShell: true, dataStore: dataStore(connection.id)) { [weak self] in
-            self?.hosts(for: connection) ?? SpaceHosts(space: connection.url)
+        let s = WebSession(space: connection.url, isShell: true, isRemote: connection.isPaired, dataStore: dataStore(connection.id)) { [weak self] in
+            self?.hosts(for: connection) ?? SpaceHosts(connection, catalogue: nil)
         }
+        s.network = { [weak self] in self?.network.isOffline != true }
         s.openExternally = { [weak self] in self?.openInBrowser($0) }
+        s.probe = probe(connection)
         s.redirect = { [weak self] in self?.redirect($0, inShell: true, in: connection) ?? false }
         s.onStateChange = { [weak self, weak s] state in
-            guard let self, let s, self.shells[connection.id] === s, state == .ready else { return }
+            guard let self, let s, self.shells[connection.id] === s else { return }
+            if state == .unpaired { self.closeCovers(of: connection.id) }
+            guard state == .ready else { return }
             self.shareSignedOut.remove(connection.id)
             Task { await self.prepareSharing() }
             // Signed in now, if it was not: the Space can say which front end it has, and what it holds.
@@ -690,6 +703,55 @@ final class AppModel: ObservableObject {
         showingAdd = false
         select(c.id)
         Task { await prepareSharing() }
+    }
+
+    // MARK: Pairing
+
+    /// The Space let this device in (docs/remote.md#pairing). Its credential goes into the Space's own WebKit
+    /// store before anything is asked with it; a Space already saved keeps its place and gets the new one.
+    /// False when the store did not take it.
+    func paired(_ space: URL, credential: HTTPCookie, name: String) async -> Bool {
+        let saved = store.connections.first { ConnectionRules.sameOrigin($0.url, space) }
+        let id = saved?.id ?? UUID()
+        guard await cookieSession(id).keep(credential) else {
+            if saved == nil { cookieSessions[id] = nil }
+            return false
+        }
+        // What there is of it was made for a device that was not let in.
+        if saved != nil { discard(id) }
+        if saved == nil {
+            store.add(id: id, name: name.isEmpty ? Self.computerName(among: store.connections.map(\.name)) : name, url: space, isPaired: true)
+        } else {
+            store.setPaired(id)
+        }
+        return true
+    }
+
+    /// What a paired Space is called until the person names it: its address is twenty letters nobody can read.
+    static func computerName(among taken: [String]) -> String {
+        let name = String(localized: "My computer")
+        return taken.contains(name) ? (2...).lazy.map { "\(name) \($0)" }.first { !taken.contains($0) }! : name
+    }
+
+    /// The pairing's last screen was seen: on to the Space.
+    func openPaired(_ space: URL) {
+        guard let c = store.connections.first(where: { ConnectionRules.sameOrigin($0.url, space) }) else { return }
+        showingAdd = false
+        select(c.id)
+        Task { await prepareSharing() }
+    }
+
+    /// A request found that the Space does not know this device any more: its main screen says so.
+    private func unpaired(_ id: UUID) {
+        guard let shell = shells[id] else { return }
+        shell.becameUnpaired()
+    }
+
+    /// What is over the main screen goes, so that what it says is seen.
+    private func closeCovers(of id: UUID) {
+        guard selected?.id == id else { return }
+        page = nil
+        hubPage = nil
     }
 
     func remove(_ id: UUID) {
@@ -842,8 +904,12 @@ final class AppModel: ObservableObject {
         for session in Array(shells.values) + Array(panels.values) + appTabs.map(\.session) { session.networkChanged() }
         for store in terminals.values { store.wake() }
         for store in desktops.values { store.wake() }
+        for loader in loaders.values where loader.api.isRemote { loader.api.renewConnections() }
         if let c = selected, let l = loaders[c.id], case .unreachable = l.status { Task { await l.refresh() } }
     }
+
+    /// The app goes out of sight; iOS may end the shell's page before it is back.
+    func resigned() { if let c = selected { shells[c.id]?.keepLook() } }
 
     /// The phone came back to the app: failed pages try again and the catalogue catches up.
     func becameActive() {
@@ -852,10 +918,12 @@ final class AppModel: ObservableObject {
         for store in terminals.values { store.wake() }
         guard let c = selected else { return }
         panels[c.id]?.recoverIfFailed()
-        page?.session.recoverIfFailed()
+        page?.session.cameBack()
         guard let l = loaders[c.id] else { return }
+        // Its connections may have died while the app was away, without a word.
+        if l.api.isRemote { l.api.renewConnections() }
         let shell = showsShell(c) ? shells[c.id] : nil
-        shell?.recoverIfFailed()
+        shell?.cameBack()
         Task {
             await l.refresh(askingFirst: true)
             // The session ended while the app was away; its page would only say that nothing answers.
@@ -901,14 +969,17 @@ final class AppModel: ObservableObject {
             showTab(existing.id)
             return
         }
-        let session = WebSession(space: connection.url, home: url, dataStore: dataStore(connection.id)) { [weak self] in
-            self?.hosts(for: connection) ?? SpaceHosts(space: connection.url)
+        let session = WebSession(space: connection.url, home: url, isRemote: connection.isPaired, dataStore: dataStore(connection.id)) { [weak self] in
+            self?.hosts(for: connection) ?? SpaceHosts(connection, catalogue: nil)
         }
+        session.network = { [weak self] in self?.network.isOffline != true }
+        session.probe = probe(connection)
         session.openExternally = { [weak self] in self?.openInBrowser($0) }
         session.redirect = { [weak self] in self?.redirect($0, inShell: false, in: connection) ?? false }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { [weak self] state in
             self?.deviceUsage.refresh()
+            if state == .unpaired { self?.unpaired(connection.id) }
             guard state == .ready, let loader = self?.loaders[connection.id], loader.status != .ok else { return }
             Task { await loader.refresh() }
         }

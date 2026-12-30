@@ -36,6 +36,23 @@ struct SpaceHostsTests {
         #expect(!SpaceHosts(space: u("http://127.0.0.1:8700/"), domain: "example.com").contains(u("https://a.example.com/")))
     }
 
+    @Test func aPairedSpaceHasItsOwnNamesAndNoOthers() {
+        let paired = Connection(id: UUID(), name: "My computer", url: u("https://abcdefghij234567abcd.relay.example.com:8443/"), isDefault: true, isPaired: true)
+        // What the Space says of its pages and domain widens nothing.
+        var catalogue = Fixture.catalogue
+        catalogue.domain = "example.com"
+        let hosts = SpaceHosts(paired, catalogue: catalogue)
+        #expect(hosts.contains(u("https://abcdefghij234567abcd.relay.example.com:8443/api/apps")))
+        #expect(hosts.contains(u("https://clock-0123456789abcdef.abcdefghij234567abcd.relay.example.com:8443/x")))
+        for other in ["https://clock-0123456789abcdef.abcdefghij234567abcd.relay.example.com/", "http://clock-0123456789abcdef.abcdefghij234567abcd.relay.example.com:8443/",
+                      "https://a.b.abcdefghij234567abcd.relay.example.com:8443/", "https://.abcdefghij234567abcd.relay.example.com:8443/",
+                      "https://zzzzzzzzzz234567abcd.relay.example.com:8443/", "https://clock-0123456789abcdef.zzzzzzzzzz234567abcd.relay.example.com:8443/",
+                      "https://relay.example.com:8443/", "https://xabcdefghij234567abcd.relay.example.com:8443/", "https://todo.example.com/",
+                      "https://me@clock-0123456789abcdef.abcdefghij234567abcd.relay.example.com:8443/", "https://abcdefghij234567abcd.relay.example.com:8443.evil.org/"] {
+            #expect(!hosts.contains(URL(string: other) ?? u("https://evil.org/")), "\(other)")
+        }
+    }
+
     @Test func originsCompareSchemeHostAndPort() {
         let hosts = SpaceHosts(space: u("http://127.0.0.1:8700/"), pages: [u("http://127.0.0.1:8801/")])
         #expect(hosts.contains(u("http://127.0.0.1:8700/x")))

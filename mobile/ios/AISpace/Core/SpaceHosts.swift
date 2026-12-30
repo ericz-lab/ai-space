@@ -9,6 +9,8 @@ import Foundation
 struct SpaceHosts: Equatable {
     private(set) var origins: Set<String>
     private(set) var domain: String?
+    /// The Space's own address at a relay, whose apps are each one name below it on the same port.
+    private(set) var entry: URL?
 
     init(space: URL, pages: [URL] = [], domain: String? = nil) {
         origins = Set(([space] + pages).compactMap(Self.origin))
@@ -20,6 +22,18 @@ struct SpaceHosts: Equatable {
         }
     }
 
+    /// A Space this device is paired with: its panel's origin, and an app's page at
+    /// `https://<app>-<hash>.<name>.<relay>` on the same port (docs/remote.md#app-pages). Nothing the Space says
+    /// widens that. Every Space on a relay is under the same domain, so the next one's names are not this one's.
+    init(paired space: URL) {
+        origins = Set([Self.origin(space)].compactMap { $0 })
+        entry = space
+    }
+
+    init(_ connection: Connection, catalogue: Catalogue?) {
+        if connection.isPaired { self.init(paired: connection.url) } else { self.init(space: connection.url, catalogue: catalogue) }
+    }
+
     init(space: URL, catalogue: Catalogue?) {
         let pages = (catalogue?.apps ?? []).filter { $0.reach != .link }.compactMap { $0.pageURL(space: space) }
         self.init(space: space, pages: pages, domain: catalogue?.domain)
@@ -28,10 +42,21 @@ struct SpaceHosts: Equatable {
     func contains(_ url: URL) -> Bool {
         guard let origin = Self.origin(url) else { return false }
         if origins.contains(origin) { return true }
+        if let entry { return Self.isApp(url, of: entry) }
         guard let domain, url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
               url.port == nil || url.port == 443
         else { return false }
         return host == domain || host.hasSuffix("." + domain)
+    }
+
+    /// Whether an address is an app's of the Space at `entry`: one label more, the same scheme and port.
+    private static func isApp(_ url: URL, of entry: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", entry.scheme?.lowercased() == "https", (url.port ?? 443) == (entry.port ?? 443),
+              url.user == nil, url.password == nil,
+              let host = url.host?.lowercased(), let name = entry.host?.lowercased(), host.hasSuffix("." + name)
+        else { return false }
+        let app = host.dropLast(name.count + 1)
+        return !app.isEmpty && !app.contains(".")
     }
 
     /// `scheme://host:port` with the default port written out; nil for anything but http(s).

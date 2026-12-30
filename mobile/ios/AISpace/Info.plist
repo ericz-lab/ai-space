@@ -61,7 +61,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Show a machine on the same network straight from it, without the way through the Space.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Pages of your Space can take a photo or video to upload.</string>
+	<string>Scan the code your computer shows to connect this device. Pages of your Space can also take a photo or video to upload.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use the microphone for voice input in search and pages of your Space.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -100,6 +100,15 @@ struct WebFailure: View {
             } actions: {
                 retry
             }
+        case .unreachable(let reason) where session.isRemote:
+            ContentUnavailableView {
+                Label("Can't reach your computer", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text("Check that it is on and online. This is tried again by itself.")
+                Text(verbatim: reason).font(.caption).foregroundStyle(.tertiary)
+            } actions: {
+                retry
+            }
         case .unreachable(let reason):
             ContentUnavailableView {
                 // The Space's own page, or one of an app or of another site.

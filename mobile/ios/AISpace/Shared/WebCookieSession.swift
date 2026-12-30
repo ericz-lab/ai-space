@@ -45,6 +45,13 @@ final class WebCookieSession: NSObject, WKNavigationDelegate, WKHTTPCookieStoreO
         return cookies
     }
 
+    /// Keeps a paired device's credential in the store; false when it is not there afterwards.
+    func keep(_ credential: HTTPCookie) async -> Bool {
+        _ = await cookies()
+        await dataStore.httpCookieStore.setCookie(credential)
+        return await dataStore.httpCookieStore.allCookies().contains { $0.name == credential.name && $0.value == credential.value && $0.isHTTPOnly && $0.isSecure }
+    }
+
     /// Empties the store, the cookies first. WebKit may hold its files for as long as the app runs.
     func empty() async {
         let store = dataStore.httpCookieStore

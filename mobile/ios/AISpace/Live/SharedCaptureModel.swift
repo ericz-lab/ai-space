@@ -217,7 +217,7 @@ final class SharedCaptureModel: ObservableObject {
     private static func api(for space: Connection) throws -> SpaceAPI {
         // Detect Keychain entitlement/read failures instead of silently treating them as logout.
         _ = try ShareAccess.cookies(for: space)
-        return SpaceAPI(base: space.url) {
+        return SpaceAPI(base: space.url, isRemote: space.isPaired) {
             // Re-read for every request: sign-out/removal must not leave a cached credential.
             guard let current = try? ShareAccess.store().connections(), current.contains(space) else { return [] }
             return (try? ShareAccess.cookies(for: space)) ?? []

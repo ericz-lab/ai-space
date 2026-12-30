@@ -11,7 +11,7 @@ phone ── TLS, end to end ─────────────────
               └──────── dialled by the Space ─── remote entry (a socket file) ─► routes
 ```
 
-No account, no Cloudflare and no client on the phone but a browser are needed. What is needed is a relay on a machine with a public address, and a name under a domain that points to it. The default is `relay.ai-space.me:8443`; `SPACE_RELAY=relay.example.com:8443` names another one, which anybody can run ([Running a relay](#running-a-relay)).
+No account, no Cloudflare and no client on the phone but a browser are needed; the iPhone client does the same and comes back by itself ([The iPhone client](#the-iphone-client)). What is needed is a relay on a machine with a public address, and a name under a domain that points to it. The default is `relay.ai-space.me:8443`; `SPACE_RELAY=relay.example.com:8443` names another one, which anybody can run ([Running a relay](#running-a-relay)).
 
 ## The relay
 
@@ -60,6 +60,24 @@ One address needs no device: a W-Page preview (`/pages/open/…`), whose signatu
 ## App pages
 
 A packaged app opens on a host of its own under the Space's name, through the package gateway ([app-packages.md](app-packages.md)), so an app's script never shares an origin with the panel. The panel opens it with a one-use address, as it does elsewhere. An app of a connected Space opens through this one too, never by a session at the other Space, which would outlive the phone's removal. An app installed from source runs on its own port outside the gateway and does not open this way.
+
+## A phone's network
+
+Seen twice on a real iPhone on China Mobile data on 2026-12-29: the connection opened, what the phone sent arrived at the Space, and nothing that was sent back was ever received, on every connection made in that moment, while the relay sent it again for over a minute. Connections made a little later worked. Nobody says that such a connection is dead, so a browser waits for ever; the page of `/pair` and a client have to end the wait themselves.
+
+What helps is a short end to each try (4 to 6 seconds without a byte) and the next one on another connection. That connection has to be a new one: a browser, or a client's HTTP library, keeps connections for the next request and hands out the dead one again. A pairing can be asked again without harm, because the claim is what is answered. A write may have arrived, so it is not sent twice.
+
+## The iPhone client
+
+`mobile/ios` ([README](../mobile/ios/README.md#a-paired-space)). Add a Space, then Scan the code, or paste the link. The app pairs natively through `/pair/claim` and `/pair/wait`, keeps the credential in that Space's own WebKit store, and opens the shell. Its terminal, its own requests and the app pages use the same credential. It keeps the last picture of the shell on show while it connects again, and says "scan again" when the device was removed on the computer.
+
+**Android is not done.** `mobile/android` has none of this, and whether the page `/pair` works in its web view has not been tried; a browser on the phone does. It would need:
+
+- a scanner (CameraX with a QR decoder, or Google's code scanner where Play services are) and the paste way, with the same rules for the link;
+- the two pairing requests, each on an HTTP client with an empty connection pool, and the credential put into the `CookieManager` of the Space's profile and read from there by the client's own requests;
+- the host rule for a paired Space (its own name and one label below it, same port) in the client's navigation policy;
+- short tries for the page load and for what the page reads. `WebView` has no way to close its pooled connections either, so the dead ones have to be used up as `Web/OldConnections.swift` does, or the client has to hand the page its answers from its own HTTP client (`shouldInterceptRequest`, which cannot stream);
+- the screen that asks for a new code, on `/pair` as a page visit and on a 401 with `auth: "unpaired"`.
 
 ## Routes
 

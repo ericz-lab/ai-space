@@ -44,7 +44,7 @@ struct SpacesSheet: View {
                         .confirmationDialog(Text("Sign out of \(connection.name)?"), isPresented: $model.confirmingSignOut, titleVisibility: .visible) {
                             Button("Sign Out", role: .destructive) { model.signOut(connection) }
                         } message: {
-                            Text("This clears the Space's cookies and saved pages from this iPhone.")
+                            Text(connection.isPaired ? "This takes this device's access and its saved pages away. To use the Space again, scan a new code on the computer." : "This clears the Space's cookies and saved pages from this iPhone.")
                         }
                 } footer: {
                     Text("Version \(Bundle.main.shortVersion)").frame(maxWidth: .infinity).padding(.top, 12)
@@ -63,7 +63,7 @@ struct SpacesSheet: View {
             Button("Remove", role: .destructive) { model.remove(c.id) }
             Button("Cancel", role: .cancel) {}
         } message: { c in
-            Text("Its address and sign-in are forgotten on this iPhone. Nothing changes on the server.")
+            Text(c.isPaired ? "Its address and this device's access are forgotten here. The computer keeps this device in its list until you remove it there." : "Its address and sign-in are forgotten on this iPhone. Nothing changes on the server.")
         }
         .presentationDetents([.medium, .large])
         .sheet(isPresented: Binding(get: { model.showingAdd && model.showingSpaces }, set: { model.showingAdd = $0 })) {

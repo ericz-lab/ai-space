@@ -6,6 +6,8 @@ enum SpaceState: Equatable {
     case connecting
     case ready
     case authenticationRequired
+    /// The Space's remote entry does not know this device (any more): only a new code lets it in (docs/remote.md#pairing).
+    case unpaired
     case unreachable(String)
     case incompatible(String)
 
@@ -22,9 +24,12 @@ enum SpaceState: Equatable {
 enum SpaceCheck {
     static let path = "/api/panel/layout"
 
+    /// How long the question waits, in milliseconds; short where a network swallows answers (WeakNetwork).
+    static let patience = 15_000, shortPatience = 5_000
+
     /// Runs in an isolated content world of the page; page scripts cannot see or change it.
     static let script = """
-    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return [r.status, r.headers.get("content-type") || "", r.type === "opaqueredirect" ? "" : await r.text()];
     """
 
@@ -41,10 +46,22 @@ enum SpaceCheck {
         return (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? String
     }
 
+    /// The remote entry's word for a device that is not let in (src/space/remote/entry.ts `stranger`).
+    static func isUnpaired(_ status: Int, _ body: Data) -> Bool {
+        guard status == 401 else { return false }
+        return (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["auth"] as? String == "unpaired"
+    }
+
+    /// The page the remote entry sends such a device's visits to.
+    static func isPairingPage(_ url: URL, of space: URL) -> Bool {
+        ConnectionRules.sameOrigin(url, space) && url.path == "/pair"
+    }
+
     /// `unreachable` when nobody answered the question, which is no verdict on the page that asked it.
     static func classify(status: Int, contentType: String, body: String) -> SpaceState {
         // The page is the Space's own, whatever this route says to this person.
         if refusal(status, Data(body.utf8)) != nil { return .ready }
+        if isUnpaired(status, Data(body.utf8)) { return .unpaired }
         // A redirect away from the API, typically to an access layer's login page.
         if status == 0 || (300..<400).contains(status) || status == 401 || status == 403 {
             return .authenticationRequired

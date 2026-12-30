@@ -14,10 +14,11 @@ struct ShellView: View {
     var body: some View {
         let failed = session.state.isFailure
         // A sign-in in front of the Space is a page like any other: it keeps clear of the bars and scrolls.
-        let away = session.hasContent && !failed && !session.showsSpacePage
+        let unpaired = session.state == .unpaired
+        let away = session.hasContent && !failed && !unpaired && !session.showsSpacePage
         // An older Space has no page here; what it is asked for the first time is not shown before it answered,
         // or has had time to.
-        let waiting = !failed && (!session.hasContent || (fronts.asking.contains(connection.id) && !away && !session.isSlow))
+        let waiting = !failed && !unpaired && (!session.hasContent || (fronts.asking.contains(connection.id) && !away && !session.isSlow))
         VStack(spacing: 0) {
             if away {
                 HStack(spacing: 0) {
@@ -26,10 +27,12 @@ struct ShellView: View {
                 }
                 .background(.bar)
             }
-            if session.unanswered, !failed, !waiting {
+            // The shell as it was, while iOS has ended its page and it is had anew.
+            let look = waiting ? session.lastLook : nil
+            if !failed, session.unanswered && !waiting || look != nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("The Space does not answer. Trying again…").foregroundStyle(.secondary)
+                    Text(session.isRemote ? "Connecting again…" : "The Space does not answer. Trying again…").foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     spacesButton
                 }
@@ -40,8 +43,10 @@ struct ShellView: View {
                 Color(uiColor: session.pageBackground).ignoresSafeArea()
                 ShellContainer(session: session)
                     .ignoresSafeArea(edges: away ? .bottom : .all)
-                    .opacity(failed ? 0 : 1)
-                if waiting {
+                    .opacity(failed || unpaired ? 0 : 1)
+                if let look {
+                    LastLook(picture: look).ignoresSafeArea()
+                } else if waiting {
                     PageWaiting(session: session)
                         .safeAreaInset(edge: .bottom) { if session.isSlow { spacesButton.padding(.bottom, 24) } }
                         .background(Theme.ground.ignoresSafeArea())
@@ -51,6 +56,10 @@ struct ShellView: View {
                     // Another Space may answer where this one does not.
                     WebFailure(session: session, network: model.network)
                         .safeAreaInset(edge: .bottom) { spacesButton.padding(.bottom, 24) }
+                        .background(Theme.ground.ignoresSafeArea())
+                }
+                if unpaired {
+                    UnpairedView(model: model, connection: connection)
                         .background(Theme.ground.ignoresSafeArea())
                 }
             }
@@ -73,6 +82,20 @@ struct ShellView: View {
     }
 }
 
+/// A picture of the shell at the size it had. It stands at the bottom, so that the line above it covers its empty
+/// top and what is in it stays where it was.
+private struct LastLook: View {
+    let picture: UIImage
+
+    var body: some View {
+        GeometryReader { space in
+            Image(uiImage: picture).resizable().aspectRatio(contentMode: .fill)
+                .frame(width: space.size.width, height: space.size.height, alignment: .bottom).clipped()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// What stands in for a page until it is there; after a while it says that this is not the usual.
 struct PageWaiting: View {
     @ObservedObject var session: WebSession
@@ -80,8 +103,11 @@ struct PageWaiting: View {
     var body: some View {
         VStack(spacing: 14) {
             ConnectingMark()
-            Text("Connecting…").font(.subheadline).foregroundStyle(.secondary)
-            if session.isSlow {
+            Text(session.isRetrying ? "Connecting again…" : "Connecting…").font(.subheadline).foregroundStyle(.secondary)
+            if session.isRetrying {
+                Text("Nothing came back over this network, so it is tried over a new connection.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
+            } else if session.isSlow {
                 Text("This takes longer than usual: the connection is slow, or the Space is busy.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 40)
             }
