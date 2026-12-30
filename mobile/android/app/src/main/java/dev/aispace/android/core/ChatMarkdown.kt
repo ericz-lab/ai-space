@@ -40,13 +40,13 @@ sealed class MdBlock {
 
 /**
  * Where a picture a reply names is fetched from, as the panel's chat does (src/web/chat-markdown.ts
- * `imageSrc`): an http(s) URL as written; an absolute path to a PNG, JPEG, GIF or WebP on the
+ * `imageSrc`): an http(s) URL as written; an absolute path (`/w/a.png`, `C:/w/a.png`) to a PNG, JPEG, GIF or WebP on the
  * agent's machine through the conversation's image route,
  * `<agent base>/sessions/:sid/image?path=` (src/space/agents/reply-images.ts), which the hub
  * forwards for a peer's agent since the base is then `/api/peers/<peer>/agents/...`.
  */
 object ReplyImages {
-    private val picturePath = Regex("^/[^\\x00]*\\.(?:png|jpe?g|gif|webp)$", RegexOption.IGNORE_CASE)
+    private val picturePath = Regex("^(?:/|[a-z]:[\\\\/])[^\\x00]*\\.(?:png|jpe?g|gif|webp)$", RegexOption.IGNORE_CASE)
 
     fun isWeb(src: String): Boolean = src.startsWith("http://", ignoreCase = true) || src.startsWith("https://", ignoreCase = true)
 
@@ -70,7 +70,8 @@ object ReplyImages {
 }
 
 object ChatMarkdown {
-    private val fence = Regex("^(`{3,}|~{3,})\\s*([^`\\s]*).*$")
+    /** With a backtick after them, three are inline code (```` ```npm install``` ````). */
+    private val fence = Regex("^(`{3,}(?=[^`]*$)|~{3,})\\s*([^`\\s]*).*$")
     private val heading = Regex("^(#{1,6})\\s+(.*?)\\s*#*\\s*$")
     private val rule = Regex("^(?:-[ \\t]*){3,}$|^(?:\\*[ \\t]*){3,}$|^(?:_[ \\t]*){3,}$")
     private val listItem = Regex("^(\\s*)([-+*]|\\d{1,9}[.)])\\s+(.*)$")
@@ -79,8 +80,8 @@ object ChatMarkdown {
     private val separatorCell = Regex("^:?-+:?$")
     /** A separator row still being written: only pipes, colons, dashes and spaces, with a pipe and a dash. */
     private val partialSeparator = Regex("^[\\s|:\\-]*$")
-    /** A picture alone on its line: `![alt](src)`, the source without spaces. */
-    private val image = Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$")
+    /** A picture alone on its line: `![alt](src)`, the source without spaces, a title after it left out. */
+    private val image = Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+(?:\"[^\"]*\"|'[^']*'))?\\s*\\)$")
 
     fun parse(source: String): List<MdBlock> = try {
         blocks(source.replace("\r\n", "\n").replace('\r', '\n').split("\n"), atEnd = true)
@@ -362,5 +363,77 @@ object ChatMarkdown {
             i += Character.charCount(cp)
         }
         return n
+    }
+}
+
+/** Which marks inside a line are emphasis and which belong to a name or a path, as the panel reads them (src/web/chat-markdown.ts). */
+object InlineMarks {
+    /** A path on Windows up to its last backslash: a drive or `\\server`, a folder's name of a few words too. */
+    private val windowsPath = Regex(
+        "(?:[A-Za-z]:|\\\\\\\\(?:\\\\\\\\)?[A-Za-z0-9][\\w.$-]*)\\\\(?:(?:\\*{1,2}|[^\\\\\\s:*?|`]*(?: [^\\\\\\s:*?|\\[\\]`]+){0,3})\\\\)*",
+    ).toPattern()
+    private val title = Regex("\\s+(?:\"[^\"]*\"|'[^']*')$")
+
+    private fun slash(c: Char?) = c == '/' || c == '\\'
+    private fun word(c: Char?) = c != null && (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9')
+    private fun space(c: Char?) = c == null || c.isWhitespace()
+
+    /** Whether the [mark] (`**`, `__`, `*` or `_`) at [at] may begin emphasis. */
+    fun opens(text: String, at: Int, mark: String): Boolean {
+        val before = text.getOrNull(at - 1)
+        val after = text.getOrNull(at + mark.length)
+        val next = text.getOrNull(at + mark.length + 1)
+        if (space(after)) return false
+        return when (mark) {
+            "**" -> !(slash(before) && (slash(after) || after!! in ".,;:)]|，。、；：）")) && !(slash(after) && next == '*')
+            "__" -> !word(before) && !slash(before)
+            "*" -> !slash(before) && !(after == '.' && word(next))
+            else -> before == null || !before.isLetterOrDigit()
+        }
+    }
+
+    private fun closes(text: String, at: Int, mark: String): Boolean {
+        val before = text.getOrNull(at - 1)
+        val after = text.getOrNull(at + mark.length)
+        if (space(before)) return false
+        return when (mark) {
+            "**" -> !(slash(before) && slash(after))
+            "__" -> !word(after) && !slash(after) && !(after == '.' && word(text.getOrNull(at + 3)))
+            "*" -> !slash(before) && before != '*' && after != '*'
+            else -> before != '_' && (after == null || !after.isLetterOrDigit() && after != '_')
+        }
+    }
+
+    /** Where the emphasis a [mark] at [at] begins ends, or -1. */
+    fun end(text: String, at: Int, mark: String): Int {
+        if (!opens(text, at, mark)) return -1
+        var end = text.indexOf(mark, at + mark.length + 1)
+        while (end >= 0 && !closes(text, end, mark)) end = text.indexOf(mark, end + 1)
+        return end
+    }
+
+    /** Whether [path] begins with a drive (`C:/`), so it names a file and no address. */
+    fun isDrive(path: String): Boolean = word(path.getOrNull(0)) && path.getOrNull(1) == ':' && slash(path.getOrNull(2))
+
+    /** Where the Windows path at [at] ends, after its last backslash; [at] itself when none begins there. */
+    fun pathEnd(text: String, at: Int): Int {
+        val drive = text[at] != '\\' && text.getOrNull(at + 1) == ':'
+        if (!drive && !(text[at] == '\\' && text.getOrNull(at + 1) == '\\')) return at
+        val before = text.getOrNull(at - 1)
+        if (word(before) || before == '\\') return at
+        val m = windowsPath.matcher(text).region(at, text.length)
+        return if (m.lookingAt()) m.end() else at
+    }
+
+    /** A Windows path with two backslashes written for one read as one, save the pair a server's name begins with. */
+    fun path(written: String): String {
+        val start = written.takeWhile { it == '\\' }.length
+        return (if (start >= 2) "\\\\" else "") + written.drop(if (start >= 2) start else 0).replace("\\\\", "\\")
+    }
+
+    /** A link's target without the title after it (`https://… "The docs"`). */
+    fun target(written: String): String {
+        val url = written.trim().replace(title, "")
+        return if (url.isNotEmpty() && pathEnd(url, 0) > 0) path(url) else url
     }
 }
