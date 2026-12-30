@@ -39,7 +39,7 @@ An app names one of two kinds of model in a call's `model`, per call, or names n
 | kind | written as | examples | goes to |
 | --- | --- | --- | --- |
 | a runtime's model | `runtime/<model or tier>`, `machine:runtime/<model or tier>`, a bare tier, or a bare model on the default runtime | `codex/intermediate`, `claude/haiku`, `david:codex/basic`, `basic`, `sonnet` | that runtime, an agent CLI (Codex CLI, Claude Code, DeepSeek Harness), with its fallback list ([runtimes.md](runtimes.md)) |
-| a model gateway model | `provider/model` with a provider of `gateway.yaml`, or a group of it by its bare name | `ds/deepseek-chat`, `oa/gpt-image-1`, `fast` | the built-in model gateway directly, with no runtime ([model-gateway.md](model-gateway.md)) |
+| a model gateway model | `provider/model` with a provider of `gateway.yaml`, or a group of it by its bare name | `ds/deepseek-chat`, `or/anthropic/claude-sonnet-4.5` (the name after the first `/` is the vendor's and may hold more), `oa/gpt-image-1`, `fast` | the built-in model gateway directly, with no runtime ([model-gateway.md](model-gateway.md)) |
 
 ```jsonc
 { "model": "ds/deepseek-chat", "tag": "summary", "prompt": "…" }          // POST /api/model/run: the gateway answers
@@ -61,11 +61,11 @@ Failover is the gateway's own: a group's next member when one fails on credit, q
 
 ## Backends
 
-A call to a runtime runs on one of the space's runtimes ([runtimes.md](runtimes.md)): the request's `model` names it as a prefix (`api/claude-haiku-4-5`), a bare model goes to the default runtime. Which runtimes exist is `<workspace>/runtimes.yaml`, or, without the file, the one Claude Code runtime the `.env` variables describe:
+A call to a runtime runs on one of the space's runtimes ([runtimes.md](runtimes.md)): the request's `model` names it as a prefix (`api/claude-haiku-5-5`), a bare model goes to the default runtime. Which runtimes exist is `<workspace>/runtimes.yaml`, or, without the file, the one Claude Code runtime the `.env` variables describe:
 
 | variable | backend | how a call runs |
 | --- | --- | --- |
-| `SPACE_MODEL_API_KEY` | `api` | `POST /v1/messages` on the Anthropic API. Aliases `haiku`, `sonnet`, `opus` map to the current model ids; any other model name is passed through. Cost is computed from list prices for the models the service knows. Tools are refused: the API backend has none. |
+| `SPACE_MODEL_API_KEY` | `api` | `POST /v1/messages` on the Anthropic API. Aliases `haiku`, `sonnet`, `opus` map to `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`; any other model name is passed through. Cost is computed from list prices for the models the service knows. Tools are refused: the API backend has none. |
 | `SPACE_MODEL_SSH_HOST` | `ssh:<host>` | `ssh <host> bash -lc 'claude -p --output-format json --model … [--allowedTools …]'` with the prompt on stdin, borrowing that machine's `claude` login. Every argument is validated against a safe character set before it becomes part of the remote command. |
 | neither | `local` | This machine's `claude -p …`, same arguments, same stdin. |
 
@@ -83,7 +83,7 @@ So a default slim call gets `--safe-mode` (no project customizations, skills, pl
 
 A call may carry files (`CompleteInput.files`: the chat service's image attachments, or a request's `images`). The Claude Code runtime then adds `Read` to the call's tools and ends the prompt with a note naming each file and where it is. Locally that is the path the caller gave. Over ssh the prompt and the files travel on the one stdin as a tar archive built in memory (`src/space/runtimes/tar.ts`); the remote command is `dir=/tmp/sc-<16 hex>; mkdir "$dir" && tar -xf - -C "$dir" && claude … < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`, so the directory is gone whatever the CLI did. File names are generated (`a17.png`), never the person's, and are checked against the same safe character set as every other word. Codex completions stage images locally or carry them in the SSH archive, attach them with `--image`, and remove the staged copies after completion. The API runtime sends each image as a base64 image block after a text block naming it. The dsh runtime refuses a call with files.
 
-Thinking is the other fixed cost. The CLI thinks before every answer; on that same translation it spent 500 to 800 thinking tokens for a 46-token answer, so output tokens, priced five times input, were nine tenths of the call. A request's `thinking` becomes `MAX_THINKING_TOKENS` in the runtime's environment: `0` turns thinking off (the translation then costs a third and takes a third of the time), a positive number caps it. Absent, the runtime's default applies. Claude Code applies the cap only to models with a fixed thinking budget: on Opus 5.5, Sonnet 5.5, Haiku 5.5 and the Fable models it has no effect (`0` included) and the effort level decides how much they think. The API backend does not enable extended thinking at all.
+Thinking is the other fixed cost. The CLI thinks before every answer; on that same translation it spent 500 to 800 thinking tokens for a 46-token answer, so output tokens, priced five times input, were nine tenths of the call. A request's `thinking` becomes `MAX_THINKING_TOKENS` in the runtime's environment: `0` turns thinking off (the translation then costs a third and takes a third of the time), a positive number caps it. Absent, the runtime's default applies. Claude Code applies the cap only to models with a fixed thinking budget: on Opus 5.5, Sonnet 5.5, Haiku 5.5 and the Fable models it has no effect (`0` included) and the effort level decides how much they think. The API backend ignores `thinking`. Its `haiku` alias is sent with thinking off; Sonnet 5.5, Opus 5.5 and a model named by its id think as the API's default has it, and that counts toward `maxTokens`.
 
 `SPACE_MODEL_BIN` replaces the `claude` command (a wrapper script, the test stand-in); with a `runtimes.yaml` the runtime's `bin` does. `SPACE_MODEL_MAX_CONCURRENCY` (default 4) caps the calls running at once; the rest wait in order, and one whose request is cancelled while waiting leaves the queue at once, recorded as `aborted`. `SPACE_MODEL_DEFAULT` (default `sonnet`) is the model when a request names none. `SPACE_MODEL_RETENTION_DAYS` limits how much ledger is kept (older rows are pruned on insert); the default, 0, keeps everything, since the panel's history reads from the ledger.
 
@@ -137,7 +137,7 @@ A comment line (`: keepalive`) goes out every 15 s while nothing else does, so a
 | `machine` | The machine that ran it when not this one: a peer, a `machines:` login or a runtime's own ssh host; absent for this machine. |
 | `origin` | `run` (an app's request, or a call the Server made itself: a Live Desk session, app `livedesk`), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
 | `status`, `error` | `ok` or `error` with the reason. |
-| `startedAt`, `durationMs` | Wall clock of the whole call including any wait for a slot. |
+| `startedAt`, `durationMs` | When the call got its slot, and the wall clock from there to its end, over every runtime tried. The wait for a slot is not counted; a call cancelled while waiting has 0. |
 | `promptChars`, `outputChars` | Sizes only; prompts and answers are not stored. |
 | `usage` | `inputTokens`, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, as reported; absent when the runtime reported none. |
 | `fallbackFrom` | The first choice (`[machine:]runtime/model`) when another entry of its [fallback list](model-machines.md#fallback) answered; absent otherwise. |
@@ -325,7 +325,7 @@ An app that shows the answer while it is written adds `stream: true` and reads t
 | An app's daily budget, or the Space's, is used up | `429 budget exceeded` before any runtime, with the budget and `Retry-After`; one ledger row with `backend: budget` ([Budgets](#budgets)). |
 | ssh host unreachable | Same: `ssh` exits non-zero, the call fails with its stderr. |
 | Call longer than `timeoutMs` | The process is killed; the call fails with `timed out`. |
-| More calls than the cap | They wait in order; `GET /api/model/status` shows how many. A waiting call's `durationMs` includes the wait. |
+| More calls than the cap | They wait in order; `GET /api/model/status` shows how many. `durationMs` starts when a call gets its slot, so the wait is not in it. |
 | ai-space restarts mid-call | Graceful restarts wait up to `SPACE_DRAIN_SECONDS` (default 300 s) for in-flight calls to finish, then record `interrupted` ledger rows for any still running ([Restarts](#restarts)). Only an ungraceful crash or `SIGKILL` kills the process without writing a row. |
 | An app sends the operator token | It must name `app` in the body; without it, 400. |
 | A prompt over 2 MB | 400. |

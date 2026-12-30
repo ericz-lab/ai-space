@@ -395,6 +395,8 @@ export async function servePreview(store: Store, req: Request, path: PreviewPath
   return serveFile({
     store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
     headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
+    // The frame's page has the overlay and the tab's has not, at one address: a tag that said the same let a browser show the tab's copy in the frame.
+    variant: tab ? "tab" : "frame",
     rewrite: (text, kind) => {
       const fixed = rootLinks(text, base);
       return kind === "html" && !tab ? injectOverlay(fixed, OVERLAY_PATH) : fixed;

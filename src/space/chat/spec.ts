@@ -49,7 +49,7 @@ export function parseTurnInput(body: Record<string, unknown>): TurnInput {
 
   let model: string | undefined;
   if (body.model !== undefined) {
-    if (typeof body.model !== "string" || !MODEL_PATTERN.test(body.model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -)");
+    if (typeof body.model !== "string" || !MODEL_PATTERN.test(body.model)) throw new Error("model must be a model alias or id (letters, digits, . _ : -; after a / also / @ +)");
     model = body.model;
   }
 

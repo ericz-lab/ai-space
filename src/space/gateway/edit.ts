@@ -18,6 +18,8 @@ export type ProviderEntry = {
   preset?: string;
   messages?: string;
   openai?: string;
+  /** Written by hand only; the page carries it through. */
+  realtime?: string;
   auth?: GatewayAuth;
   apiKeyEnv?: string;
   models: string[];
@@ -105,6 +107,37 @@ export function withComment(line: string, comments: Map<string, string>): string
   return c ? `${line}   ${c}` : line;
 }
 
+/**
+ * The whole-line comments of an old block, by the key they stand above; one inside a key's nested
+ * lines belongs to that key. A key the edit takes out takes its comments along.
+ */
+function commentLinesOf(old: string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let indent = -1;
+  let key: string | undefined;
+  let notes: string[] = [];
+  for (const l of old.slice(1)) {
+    if (!content(l)) {
+      if (l.trim()) notes.push(l.trim());
+      continue;
+    }
+    if (indent < 0) indent = indentOf(l);
+    if (indentOf(l) === indent) key = /^\s*(["']?)([A-Za-z0-9._-]+)\1:/.exec(l)?.[2] ?? key;
+    if (key !== undefined && notes.length) out.set(key, [...(out.get(key) ?? []), ...notes]);
+    notes = [];
+  }
+  return out;
+}
+
+/** The new block's lines (its key line first), each under the comments its key had. */
+function withCommentLines(lines: string[], old: string[]): string[] {
+  const notes = commentLinesOf(old);
+  return lines.flatMap((l, i) => {
+    const key = i === 0 ? undefined : /^\s*([A-Za-z0-9._-]+):/.exec(l)?.[1];
+    return [...(key === undefined ? [] : (notes.get(key) ?? []).map((c) => " ".repeat(indentOf(l)) + c)), l];
+  });
+}
+
 function providerLines(name: string, p: ProviderEntry, pad: string, old: string[]): string[] {
   const comments = commentsOf(old);
   const inner = pad + pad;
@@ -112,6 +145,7 @@ function providerLines(name: string, p: ProviderEntry, pad: string, old: string[
   if (p.preset) out.push(`${inner}preset: ${scalar(p.preset)}`);
   if (p.messages) out.push(`${inner}messages: ${scalar(p.messages)}`);
   if (p.openai) out.push(`${inner}openai: ${scalar(p.openai)}`);
+  if (p.realtime) out.push(`${inner}realtime: ${scalar(p.realtime)}`);
   if (p.auth) out.push(`${inner}auth: ${p.auth}`);
   if (p.apiKeyEnv) out.push(`${inner}apiKeyEnv: ${p.apiKeyEnv}`);
   out.push(`${inner}models: [${p.models.map(scalar).join(", ")}]`);
@@ -120,13 +154,13 @@ function providerLines(name: string, p: ProviderEntry, pad: string, old: string[
   if (p.disabled) out.push(`${inner}disabled: true`);
   // The key line keeps its comment whatever changed below it.
   const keyComment = old[0] ? /^\s*(["']?)[A-Za-z0-9._-]+\1:\s*(#.*)$/.exec(old[0])?.[2] : undefined;
-  return out.map((l, i) => (i === 0 ? (keyComment ? `${l}   ${keyComment}` : l) : withComment(l, comments)));
+  return withCommentLines(out.map((l, i) => (i === 0 ? (keyComment ? `${l}   ${keyComment}` : l) : withComment(l, comments))), old);
 }
 
 /** What a parsed provider says, in the fields the page writes, to compare an edit's result with what was asked. */
-function shape(p: GatewayProvider | undefined, presetBases: { messages?: string; openai?: string; auth?: string } = {}): string {
+function shape(p: GatewayProvider | undefined, presetBases: { messages?: string; openai?: string; realtime?: string; auth?: string } = {}): string {
   if (!p) return "none";
-  return JSON.stringify({ preset: p.preset, messages: p.messages ?? presetBases.messages, openai: p.openai ?? presetBases.openai, auth: p.auth, apiKeyEnv: p.apiKeyEnv, models: p.models, disabled: Boolean(p.disabled), kinds: p.kinds ?? {} });
+  return JSON.stringify({ preset: p.preset, messages: p.messages ?? presetBases.messages, openai: p.openai ?? presetBases.openai, realtime: p.realtime ?? presetBases.realtime, auth: p.auth, apiKeyEnv: p.apiKeyEnv, models: p.models, disabled: Boolean(p.disabled), kinds: p.kinds ?? {} });
 }
 
 const kindsOf = (e: ProviderEntry) => {
@@ -189,8 +223,8 @@ export function setProviderText(current: string | undefined, name: string, entry
   const got = after.providers.find((p) => p.name === name);
   if (before && !sameExcept(before, after, name)) throw new GatewayEditError(`could not change provider ${name} in ${GATEWAY_FILE} safely; change it by hand`);
   if (entry) {
-    const want: GatewayProvider = { name, auth: entry.auth ?? got?.auth ?? "bearer", models: [...new Set(entry.models)], ...(entry.messages ? { messages: entry.messages } : {}), ...(entry.openai ? { openai: entry.openai } : {}), ...(entry.apiKeyEnv ? { apiKeyEnv: entry.apiKeyEnv } : {}), ...(entry.preset ? { preset: entry.preset } : {}), ...(entry.disabled ? { disabled: true } : {}), ...(kindsOf(entry) ? { kinds: kindsOf(entry) } : {}) };
-    const bases = { messages: got?.messages, openai: got?.openai };
+    const want: GatewayProvider = { name, auth: entry.auth ?? got?.auth ?? "bearer", models: [...new Set(entry.models)], ...(entry.messages ? { messages: entry.messages } : {}), ...(entry.openai ? { openai: entry.openai } : {}), ...(entry.realtime ? { realtime: entry.realtime } : {}), ...(entry.apiKeyEnv ? { apiKeyEnv: entry.apiKeyEnv } : {}), ...(entry.preset ? { preset: entry.preset } : {}), ...(entry.disabled ? { disabled: true } : {}), ...(kindsOf(entry) ? { kinds: kindsOf(entry) } : {}) };
+    const bases = { messages: got?.messages, openai: got?.openai, realtime: got?.realtime };
     if (shape(got) !== shape(want, entry.preset ? bases : {})) throw new GatewayEditError(`could not write provider ${name} to ${GATEWAY_FILE} as asked; change it by hand`);
   } else if (got) throw new GatewayEditError(`could not remove provider ${name} from ${GATEWAY_FILE}; change it by hand`);
   return out;
@@ -206,7 +240,7 @@ export function setGroupsText(current: string, groups: Record<string, string[]>,
   const comments = commentsOf(old);
   const names = Object.keys(groups);
   const next = names.length ? [block ? lines[block.at]! : "groups:", ...names.map((n) => withComment(`${pad}${n}: [${groups[n]!.map(scalar).join(", ")}]`, comments))] : [];
-  if (block) lines.splice(block.at, block.last - block.at + 1, ...next);
+  if (block) lines.splice(block.at, block.last - block.at + 1, ...withCommentLines(next, old));
   else if (next.length) {
     const providers = topBlock(lines, "providers");
     lines.splice(providers ? providers.last + 1 : lines.length, 0, ...next);

@@ -65,6 +65,20 @@ describe("import whiteboard", () => {
     db.close();
   });
 
+  test("an arrow at a picture that is gone ends at its point; the board is still imported", async () => {
+    const { dir, db } = appData();
+    const { store } = memoryStore();
+    const arrow = { id: "a1", type: "arrow", start: { point: { x: 100, y: 30 }, bind: "s1" }, end: { point: { x: 20, y: 200.04 }, bind: "s2" }, style: {} };
+    db.query("UPDATE boards SET doc = ? WHERE id = 'b1'").run(doc([arrow, shape("s1", 0), { id: "s2", type: "image", rect: rect(0, 200, 40, 40), asset: "missing", style: {} }]));
+    const r = await importBoards({ store, config, from: dir });
+    expect(states(r)).toContainEqual(["launch-plan", "new"]);
+    expect(JSON.stringify(r)).toContain("image s2");
+    const file = store.files("launch-plan")!.files["board.json"]!;
+    const board = JSON.parse(new TextDecoder().decode((await store.objects.get(file.sha))!)) as { items: { id: string }[] };
+    expect(board.items.find((i) => i.id === "a1")).toMatchObject({ from: "s1", to: [20, 200] });
+    db.close();
+  });
+
   test("a file that is not there, or is another database, is refused", async () => {
     const { store } = memoryStore();
     const dir = mkdtempSync(join(tmpdir(), "boards-data-"));

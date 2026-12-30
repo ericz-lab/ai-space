@@ -30,10 +30,17 @@ import { FILE_NAME_PATTERN, Unsupported } from "./types.ts";
 export const DEFAULT_API_URL = "https://api.anthropic.com/v1/messages";
 
 export const API_MODELS: Record<string, string> = {
-  haiku: "claude-haiku-4-5",
-  sonnet: "claude-sonnet-5",
-  opus: "claude-opus-5",
+  haiku: "claude-haiku-5-5",
+  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-5",
 };
+
+/**
+ * What an alias sends besides its id. Haiku 5.5 thinks unless told not to, and thinking counts toward
+ * max_tokens: the alias stands for short, cheap calls, whose small caps would end before any text.
+ * The other two cannot answer with `disabled`, and a model named by its id is sent as is.
+ */
+const ALIAS_BODY: Record<string, Record<string, unknown>> = { haiku: { thinking: { type: "disabled" } } };
 
 /** Whose list prices Claude's models are priced at (docs/prices.md); Claude Code's too (kinds.ts). */
 export const ANTHROPIC_VENDOR = "anthropic";
@@ -178,7 +185,7 @@ async function runApi(input: CompleteInput, o: { apiKey: string; apiUrl: string;
     res = await o.fetch(o.apiUrl, {
       method: "POST",
       headers: { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model, max_tokens: input.maxTokens, system: input.system, messages: [{ role: "user", content }] }),
+      body: JSON.stringify({ model, max_tokens: input.maxTokens, system: input.system, messages: [{ role: "user", content }], ...ALIAS_BODY[input.model] }),
       signal,
     });
   } catch (e) {

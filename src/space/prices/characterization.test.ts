@@ -28,7 +28,7 @@ const home = async () => { const d = await mkdtemp(join(tmpdir(), "space-prices-
 // models.dev's api.json, cut down to what these cases read (values as listed on 2026-11-24).
 const MODELS_DEV = {
   openai: { api: "https://api.openai.com/v1", models: { "gpt-9-nova": { cost: { input: 3, output: 12, cache_read: 0.3 } } } },
-  anthropic: { api: "https://api.anthropic.com/v1", models: { "claude-opus-5-5": { cost: { input: 4, output: 20, cache_read: 0.2, cache_write: 5 } }, "claude-opus-5": { cost: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 } } } },
+  anthropic: { api: "https://api.anthropic.com/v1", models: { "claude-opus-4-8": { cost: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 } }, "claude-opus-5": { cost: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 } } } },
   deepseek: { api: "https://api.deepseek.com", models: { "deepseek-flash": { cost: { input: 0.15, output: 0.6, cache_read: 0.003 } } } },
   "minimax-cn": { api: "https://api.minimaxi.com/anthropic/v1", models: { "MiniMax-M3": { cost: { input: 0.3137, output: 1.2549, cache_read: 0.0627 } } } },
 };
@@ -89,7 +89,7 @@ test("gateway calls: each of the four layers", async () => {
   expect(gw(b, minimaxCn, "MiniMax-M3", usage(M, M))?.source).toBe("models.dev minimax-cn");
   expect(gw(b, minimaxCn, "MiniMax-M3", usage(M, M))?.usd).toBeCloseTo(0.3137 + 1.2549, 9);
   // models.dev for Anthropic's own host.
-  expect(gw(b, { name: "anthropic", preset: "anthropic", ...GATEWAY_PRESETS.anthropic! }, "claude-opus-5-5", usage(M, M, M, M))).toEqual({ source: "models.dev anthropic", usd: 4 + 20 + 0.2 + 5 });
+  expect(gw(b, { name: "anthropic", preset: "anthropic", ...GATEWAY_PRESETS.anthropic! }, "claude-opus-4-8", usage(M, M, M, M))).toEqual({ source: "models.dev anthropic", usd: 5 + 25 + 0.5 + 6.25 });
 });
 
 test("gateway calls: a CNY Model Watch price with the owner's rate", async () => {
@@ -116,6 +116,8 @@ test("speech: ASR minutes at OpenAI's list price, TTS characters at MiniMax's", 
 });
 
 test("runtimes: anthropic-api and deepseek-harness at their list prices (DeepSeek at peak)", () => {
+  expect(apiCost("claude-opus-5-5", usage(M, M, M, M))).toBeCloseTo(4 + 20 + 0.2 + 5, 9);
+  // The models the aliases named before keep their prices.
   expect(apiCost("claude-opus-5", usage(M, M, M, M))).toBeCloseTo(5 + 25 + 0.5 + 6.25, 9);
   expect(apiCost("claude-haiku-4-5", usage(M, 0))).toBeCloseTo(1, 9);
   expect(apiCost("claude-sonnet-5", usage(0, M, 0, M))).toBeCloseTo(10 + 2.5, 9);
@@ -132,10 +134,10 @@ test("changed on purpose: one list price per vendor whatever the path (old figur
   expect(gw(b, ds, "deepseek-flash", usage(M, M))).toEqual({ source: "ai-space deepseek 2026-11-24", usd: 1.5 });
   // deepseek-v4-flash through deepseek-harness: was unpriced, now the flash peak price.
   expect(dshCost("deepseek-v4-flash", usage(M, M))).toBeCloseTo(1.5, 9);
-  // anthropic-api naming a model outside its three: was unpriced, now models.dev's list price.
+  // anthropic-api naming a model outside its table: was unpriced, now models.dev's list price.
   activePrices().useCatalog(trimModelsDev(MODELS_DEV, new Date("2026-11-24T00:00:00Z")));
   try {
-    expect(apiCost("claude-opus-5-5", usage(M, M))).toBeCloseTo(24, 9);
+    expect(apiCost("claude-opus-4-8", usage(M, M))).toBeCloseTo(30, 9);
   } finally {
     activePrices().useCatalog(undefined);
   }
