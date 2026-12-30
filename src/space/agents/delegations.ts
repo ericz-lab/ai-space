@@ -7,7 +7,7 @@ import { type TeamStore, delegable } from "../team/store.ts";
 import { DIRECT_ROLE, type DelegationNoteView, type DelegationState, type DelegationView, ENDED_STATES, delegateName, delegationLabel, raceLabel, resultHeader } from "./delegation-view.ts";
 import { ChildLimitError, type Delegation, type DelegationNote, type DelegationStore } from "./delegation-store.ts";
 import type { ChatImage } from "./images.ts";
-import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
+import { type RemoteMachines, answerLost, mayHaveArrived, peerAgentPath, readRunEvents, runOfRequest, splitDelegate } from "./delegations-remote.ts";
 import { type RunCaller, modeOfLevel } from "./run-tokens.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
 import { type TurnBody, type TurnStart, startTurn, turnAnswer } from "./turn.ts";
@@ -60,6 +60,8 @@ const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, 
  *   read again after the last seq when it drops; `to_seq` is the last event whose effect is recorded,
  *   so a replay after a restart reads nothing twice. While the machine does not answer the
  *   delegation stays running with `unreachable_since`; after `REMOTE_GIVE_UP_MS` it is `interrupted`.
+ *   The turn is asked for under a `request_id`: when its answer is lost, the machine is asked whether
+ *   it has it, and until it says so the delegation is running with no `run_id`, not failed.
  */
 
 /** Result-triggered turns in a row on one session before the person is asked. */
@@ -141,6 +143,11 @@ export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsuppor
 /** The agent a delegation went to, with its machine: `<peer>/<app>/<agent>` or `<app>/<agent>`. */
 export const delegateOf = (d: Pick<Delegation, "toAgent" | "toMachine">) => (d.toMachine ? `${d.toMachine}/${d.toAgent}` : d.toAgent);
 
+/** Who a brief's header says it is from. */
+const fromName = (d: Pick<Delegation, "fromAgent">) => (d.fromAgent === DIRECTOR_AGENT ? "the Director" : d.fromAgent);
+/** The line a delegate's brief goes under; a racer's has its race too. */
+const plainHeader = (d: Pick<Delegation, "id" | "fromAgent">) => `〔${delegationLabel(d.id)} · from ${fromName(d)}〕`;
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export class DelegationService {
@@ -166,6 +173,8 @@ export class DelegationService {
   private pending: Promise<unknown>[] = [];
   /** Starts that wait for the person's answer, by who asks for what: the same start asked again joins it. */
   private readonly awaiting = new Map<string, Promise<DelegationView>>();
+  /** Delegations whose turn is being asked for on another machine now. */
+  private readonly launching = new Set<number>();
   /** Places held for races, by root. */
   private readonly reserved = new Map<string, number>();
 
@@ -191,11 +200,12 @@ export class DelegationService {
    * After a restart: delegations whose run is gone are marked as the run was, and their results
    * delivered. A delegate on another machine is followed again on its machine's event stream, from the
    * start: it tells whether the run still runs, how it ended while this Space was down, and its steps.
+   * One whose turn was asked for and never answered is looked for there.
    */
   start(): void {
     for (const d of this.store.unsettled()) {
       if ((d.state === "running" || d.state === "waiting") && d.toMachine) {
-        if (d.runId) this.followRemote(d.id);
+        if (d.runId || d.requestId) this.followRemote(d.id);
         else this.finish(d.id, "interrupted", "ai-space restarted before the delegate's turn started", "");
       } else if (d.state === "running" || d.state === "waiting") {
         const run = d.runId ? this.runs.get(d.runId) : null;
@@ -566,9 +576,8 @@ export class DelegationService {
     }
     const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
     const permissionMode = modeOfLevel(permission);
-    const from = caller.agent === DIRECTOR_AGENT ? "the Director" : caller.agent;
     // A racer's header names its race and lane, and its lane's words go before the brief (the brief stays last).
-    const header = input.race ? `〔${delegationLabel(d.id)} · from ${from} · ${raceLabel(input.race.id)}, racer ${input.race.lane} of ${input.race.of} on ${input.model ?? "its model"}〕` : `〔${delegationLabel(d.id)} · from ${from}〕`;
+    const header = input.race ? `〔${delegationLabel(d.id)} · from ${fromName(d)} · ${raceLabel(input.race.id)}, racer ${input.race.lane} of ${input.race.of} on ${input.model ?? "its model"}〕` : plainHeader(d);
     const model = input.model ?? member.model;
     const body = {
       message: [header, ...(input.race ? [input.race.words, ""] : []), brief].join("\n"),
@@ -579,36 +588,94 @@ export class DelegationService {
     };
     let turn: TurnStart;
     if (where.machine) {
-      // On the peer: its chat route, through the peer client (the hub's link is the owner there).
-      let res: Response;
+      this.launching.add(d.id);
       try {
-        res = await this.opts.machines!.request(where.machine, peerAgentPath(where.agent, "/chat"), { method: "POST", headers: { "content-type": "application/json", accept: "text/event-stream" }, body: JSON.stringify({ ...body, delegated: true }), signal: AbortSignal.timeout(60_000) });
+        const asked = await this.startRemote(d, body);
+        if (asked === "unknown") {
+          this.followRemote(d.id);
+          return this.view(d.id)!;
+        }
+        turn = asked;
       } catch (e) {
         const reason = clip(String((e as Error).message ?? e), 300);
-        this.store.note(d.id, "result", `The delegate's turn did not start: ${where.machine} did not answer (${reason})`);
-        this.store.patch(d.id, { state: "error", endedAt: this.now(), delivered: "skipped" });
-        this.changed(d.id);
-        throw new DelegationError(502, `${delegateName(member)}'s turn did not start: ${where.machine} did not answer (${reason})`, "machine-offline");
+        throw this.notStarted(d, `${where.machine} did not answer (${reason})`, 502, "machine-offline");
+      } finally {
+        this.launching.delete(d.id);
       }
-      turn = await turnAnswer(res);
     } else {
       // The delegate's turn knows its delegation: for its worktrees (docs/worktrees.md), and for what it starts itself.
       turn = await startTurn(this.opts.chat, where.agent, body, { delegation: d.id });
     }
-    if (!turn.started) {
-      const reason = clip(turn.reason || `HTTP ${turn.status}`, 600);
-      this.store.note(d.id, "result", `The delegate's turn did not start: ${reason}`);
-      this.store.patch(d.id, { state: "error", endedAt: this.now(), delivered: "skipped" });
-      this.changed(d.id);
-      throw new DelegationError(turn.busy ? 409 : 502, `${delegateName(member)}'s turn did not start: ${reason}`, turn.busy ? "busy" : "not-started");
-    }
-    const { runId } = turn;
-    this.store.patch(d.id, { runId, ...(toSession ? { toSession } : {}) });
-    this.publish("delegation.started", { id: d.id, ...(d.orderId !== null ? { order: d.orderId } : {}), ...(context.topicId !== null ? { topic: context.topicId } : {}), from: caller.agent, to: member.agent, role: member.role, ...(d.parentId !== null ? { parent: d.parentId } : {}) });
+    if (!turn.started) throw this.notStarted(d, clip(turn.reason || `HTTP ${turn.status}`, 600), turn.busy ? 409 : 502, turn.busy ? "busy" : "not-started");
+    this.started(d.id, turn.runId);
     if (where.machine) this.followRemote(d.id);
-    else this.follow(d.id, runId);
+    else this.follow(d.id, turn.runId);
     this.changed(d.id);
     return this.view(d.id)!;
+  }
+
+  /** A turn that did not start: recorded, and the refusal its delegator gets. */
+  private notStarted(d: Delegation, reason: string, status: number, code: string): DelegationError {
+    this.store.note(d.id, "result", `The delegate's turn did not start: ${reason}`);
+    this.store.patch(d.id, { state: "error", endedAt: this.now(), delivered: "skipped" });
+    this.changed(d.id);
+    return new DelegationError(status, `${delegateName({ role: d.toRole, agent: delegateOf(d) })}'s turn did not start: ${reason}`, code);
+  }
+
+  /** The delegate's turn runs: its run is recorded and published, once. */
+  private started(id: number, runId: string): void {
+    const d = this.store.get(id);
+    if (!d || d.runId || ENDED_STATES.includes(d.state)) return;
+    const earlier = d.continued === null ? undefined : this.store.get(d.continued);
+    const toSession = earlier ? this.sessionOfDelegate(earlier) : null;
+    this.store.patch(id, { runId, ...(toSession ? { toSession } : {}) });
+    const session = d.rootSession ?? d.fromSession;
+    const topicId = (session && this.opts.orders?.of(session).topicId) || null;
+    this.publish("delegation.started", { id, ...(d.orderId !== null ? { order: d.orderId } : {}), ...(topicId !== null ? { topic: topicId } : {}), from: d.fromAgent, to: delegateOf(d), role: d.toRole, ...(d.parentId !== null ? { parent: d.parentId } : {}) });
+  }
+
+  /**
+   * Ask another machine for the delegate's turn: its chat route, through the peer client (the hub's link
+   * is the owner there). An answer that is lost says nothing about the turn, so the machine is asked
+   * whether it has it; `unknown`: it does not answer that either. Throws when the request never got there.
+   */
+  private async startRemote(d: Delegation, body: TurnBody): Promise<TurnStart | "unknown"> {
+    const requestId = crypto.randomUUID();
+    this.store.patch(d.id, { requestId });
+    let lost: string;
+    try {
+      const res = await this.opts.machines!.request(d.toMachine, peerAgentPath(d.toAgent, "/chat"), { method: "POST", headers: { "content-type": "application/json", accept: "text/event-stream" }, body: JSON.stringify({ requestId, ...body, delegated: true }), signal: AbortSignal.timeout(60_000) });
+      const turn = await turnAnswer(res);
+      if (turn.started || !answerLost(turn.status, turn.text)) return turn;
+      lost = `HTTP ${turn.status}`;
+    } catch (e) {
+      if (!mayHaveArrived(e)) throw e;
+      lost = clip(String((e as Error).message ?? e), 300);
+    }
+    let runId: string | null;
+    try {
+      runId = await this.findRemote(d.id);
+    } catch {
+      this.unreachable(d.id, `${lost}; whether its turn started is not known`);
+      return "unknown";
+    }
+    if (runId) return { started: true, runId };
+    return { started: false, status: 502, busy: false, reason: `the request was lost on the way to ${d.toMachine} (${lost})`, text: "" };
+  }
+
+  /**
+   * The run on another machine that has the delegate's turn, whose answer was lost; null when it has none.
+   * Asked twice before that is believed: the request may still be on its way, and an older machine lists
+   * a run only once it has begun. Throws when the machine does not answer.
+   */
+  private async findRemote(id: number): Promise<string | null> {
+    const d = this.store.get(id);
+    if (!d?.requestId || !this.opts.machines) return null;
+    const sent = { requestId: d.requestId, message: `${plainHeader(d)}\n${this.store.notes(id)[0]?.text ?? ""}` };
+    const first = await runOfRequest(this.opts.machines, d.toMachine, d.toAgent, sent);
+    if (first) return first;
+    await Bun.sleep((this.opts.remote?.retryMs ?? REMOTE_RETRY_MS)[1] ?? 2_000);
+    return runOfRequest(this.opts.machines, d.toMachine, d.toAgent, sent);
   }
 
   /** `say`: the message added to the delegate's running turn, or the reason it was not. Never queued. */
@@ -617,6 +684,7 @@ export class DelegationService {
     const text = typeof message === "string" ? message.trim() : "";
     if (!text) throw new DelegationError(400, "the message is empty");
     if (text.length > MAX_SAY) throw new DelegationError(400, `the message is ${text.length} characters; the limit is ${MAX_SAY}`);
+    if (d.toMachine && !d.runId && !ENDED_STATES.includes(d.state)) return { ok: false, reason: "unreachable", error: `${d.toMachine} has not said yet whether ${delegationLabel(id)} started; the message was not sent` };
     let outcome: SayOutcome;
     const running = (d.state === "running" || d.state === "waiting") && !!d.runId && (d.toMachine ? true : this.runs.get(d.runId)?.status === "running");
     // Taken before the message goes: the run may end, and stop being followed, while it is on its way.
@@ -693,7 +761,11 @@ export class DelegationService {
    * it started that goes on (`children`: how many run).
    */
   async halt(caller: RunCaller | null, id: number): Promise<{ stopped: boolean; last: string; children?: number }> {
-    const d = this.own(caller, id);
+    let d = this.own(caller, id);
+    if (d.toMachine && !d.runId && !ENDED_STATES.includes(d.state)) {
+      if (!(await this.settleStart(d, caller ? "delegator" : "person"))) return { stopped: true, last: "" };
+      d = this.store.get(id)!;
+    }
     if ((d.state !== "running" && d.state !== "waiting") || !d.runId) return { stopped: false, last: this.resultText(d) };
     const last = finalText(await this.linesOf(d));
     const by = caller ? "delegator" : "person";
@@ -710,6 +782,28 @@ export class DelegationService {
     }
     const children = this.store.openChildren(id).filter((c) => c.state === "running" || c.state === "waiting").length;
     return { stopped, last, ...(children ? { children } : {}) };
+  }
+
+  /**
+   * A stop of a delegate whose start another machine never confirmed: whether it runs there. One that
+   * does not is ended here; when the machine does not say, nothing is claimed.
+   */
+  private async settleStart(d: Delegation, by: "delegator" | "person"): Promise<boolean> {
+    if (this.launching.has(d.id)) throw new DelegationError(409, `${delegationLabel(d.id)} is being started on ${d.toMachine}; try again in a moment`, "starting");
+    let runId: string | null;
+    try {
+      runId = await this.findRemote(d.id);
+    } catch (e) {
+      throw new DelegationError(502, `${d.toMachine} did not answer (${clip(String((e as Error).message ?? e), 200)}); whether ${delegationLabel(d.id)} runs there is not known`, "unreachable");
+    }
+    if (runId) this.started(d.id, runId);
+    else if (!ENDED_STATES.includes(this.store.get(d.id)!.state)) {
+      this.stopping.set(d.id, by);
+      this.store.note(d.id, "stop", by === "person" ? "Stopped by the person." : "Stopped by the delegator.", { reason: by });
+      this.publish("delegation.noted", { id: d.id, kind: "stop" });
+      this.finish(d.id, "stopped", `it had not started on ${d.toMachine}`, "");
+    }
+    return runId !== null;
   }
 
   /** Stop a delegate on another machine; throws when the machine does not answer (the run may go on there). */
@@ -822,7 +916,7 @@ export class DelegationService {
    * (the steps are rebuilt; what `to_seq` covers is not applied again), read again after the last
    * seq whenever it drops. While the machine does not answer the delegation stays as it is, with
    * `unreachable_since`; past `REMOTE_GIVE_UP_MS` it ends `interrupted`. A run the machine no longer
-   * knows ends the same way.
+   * knows ends the same way. One with no run yet (the answer to its start was lost) is looked for first.
    */
   private followRemote(id: number): void {
     if (this.followed.has(id)) return;
@@ -845,14 +939,23 @@ export class DelegationService {
     };
     while (!signal.aborted) {
       const d = this.store.get(id);
-      if (!d || ENDED_STATES.includes(d.state) || !d.runId) {
+      if (!d || ENDED_STATES.includes(d.state)) {
         this.followed.delete(id);
         return;
       }
       if (!machines) return end("interrupted", `this Space no longer reaches ${d.toMachine}`);
-      const path = peerAgentPath(d.toAgent, `/runs/${encodeURIComponent(d.runId)}`);
       let problem = "";
       try {
+        if (!d.runId) {
+          const runId = await this.findRemote(id);
+          if (signal.aborted) return;
+          if (!runId) return end("error", `the turn did not start: the request was lost on the way to ${d.toMachine}`);
+          this.started(id, runId);
+          this.reachable(id);
+          this.changed(id);
+          continue;
+        }
+        const path = peerAgentPath(d.toAgent, `/runs/${encodeURIComponent(d.runId)}`);
         const res = await machines.request(d.toMachine, `${path}/events?after=${after}`, { headers: { accept: "text/event-stream" }, signal });
         if (res.status === 404) {
           await res.body?.cancel().catch(() => {});
