@@ -46,7 +46,7 @@ const text = (t: string) => JSON.stringify({ type: "assistant", message: { conte
 const delta = (t: string) => JSON.stringify({ type: "stream_event", event: { delta: { type: "text_delta", text: t } } });
 
 describe("run registry", () => {
-  test("onChange tells a run's session, and when it begins and ceases to wait for the person; the watch does not", () => {
+  test("onChange tells a run's session, and when it begins and ceases to wait for the person or has one of several answers; the watch does not", () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));
     const told: string[] = [], news: string[] = [];
@@ -57,11 +57,11 @@ describe("run registry", () => {
     cb.onSession?.("sid-1");
     for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash" }));
     for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_resolved", id }));
-    expect(told).toEqual(["session sid-1 0", "asking sid-1 1", "asking sid-1 0"]);
+    expect(told).toEqual(["session sid-1 0", "asking sid-1 1", "answered sid-1 1", "asking sid-1 0"]);
     expect(news).toEqual(["run"]);
     off();
     cb.onSession?.("sid-2");
-    expect(told).toHaveLength(3);
+    expect(told).toHaveLength(4);
   });
 
   test("a side question is followed and stopped by its id, and is in no list, no row and no news; what it asks is refused", async () => {

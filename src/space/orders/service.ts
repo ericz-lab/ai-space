@@ -4,6 +4,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { nextUntold } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
@@ -384,8 +385,7 @@ export class OrdersService {
     const told = this.told.get(topicId);
     const topic = told?.size ? this.store.topic(topicId) : undefined;
     if (!told || topic?.state !== "needs-you") return undefined;
-    const open = this.requests(topic);
-    return open.some((r) => told.has(r.id)) ? undefined : open[0];
+    return nextUntold(told, this.requests(topic), (r) => r.id);
   }
 
   /**

@@ -193,6 +193,8 @@ describe("a session that waits, in front of the person or not", () => {
       status, sent, now, toHandle,
       ask: (title = "rm -rf build") => said([JSON.stringify({ type: "approval_request", id: "a", tool: "Bash", title })], "approval_request"),
       answer: () => said([], "approval_resolved"),
+      /** The requests open now, by title, after one came or was answered. */
+      open: (titles: string[], type: "approval_request" | "approval_resolved") => said(titles.map((title) => JSON.stringify({ type: "approval_request", id: title, tool: "Bash", title })), type),
       /** A device shows it, as a conversation, until the returned function is called. */
       look: () => open.look([PAGE]),
     };
@@ -218,6 +220,34 @@ describe("a session that waits, in front of the person or not", () => {
     expect([...s.toHandle]).toEqual([]);
     s.ask("ls");
     expect(s.sent.map((n) => n.text)).toEqual(["Bash: rm -rf build", "Bash: ls"]);
+    s.status.close();
+  });
+
+  test("a request that came while another waited is told of once that one is answered, unless it is answered soon too", async () => {
+    const s = waiting();
+    s.open(["ls"], "approval_request");
+    s.open(["ls", "rm x"], "approval_request");
+    await later();
+    expect(s.sent.map((n) => n.text)).toEqual(["Bash: ls"]);
+    s.open(["rm x"], "approval_resolved");
+    expect(s.sent).toHaveLength(1);
+    await later();
+    expect(s.sent.map((n) => n.text)).toEqual(["Bash: ls", "Bash: rm x"]);
+    s.open(["rm x", "pwd"], "approval_request");
+    s.open(["pwd"], "approval_resolved");
+    s.open([], "approval_resolved");
+    await later();
+    expect(s.sent).toHaveLength(2);
+    // Answered in front of the session, which is then left with the other open.
+    s.open(["a"], "approval_request");
+    s.open(["a", "b"], "approval_request");
+    const leave = s.look();
+    s.open(["b"], "approval_resolved");
+    await later();
+    expect(s.sent).toHaveLength(3);
+    leave();
+    await later();
+    expect(s.sent.at(-1)!.text).toBe("Bash: b");
     s.status.close();
   });
 

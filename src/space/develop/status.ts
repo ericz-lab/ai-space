@@ -3,7 +3,7 @@ import { NO_RUNTIME } from "../agents/turn.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
 import { SPACE_APP } from "../space-app.ts";
-import { type TurnWords, endWords, needsWords } from "../notify/turn.ts";
+import { type TurnWords, endWords, needsWords, nextUntold, requestIds } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import { type Price, costOf, costOfSum, pricedAnswer } from "../prices/price.ts";
 import type { Totals } from "../runtimes/claude-figures.ts";
@@ -98,8 +98,8 @@ export type DevelopStatusOptions = {
 /** As ordinary conversations have it (conversations/notices.ts): a reload or a page that connects again is no leaving. */
 const UNANSWERED_MS = 20_000;
 
-/** A session that waits for the person: whether it was told of, and the time it has left since it was last looked at. */
-type Need = { told: boolean; timer?: ReturnType<typeof setTimeout> };
+/** A session that waits for the person: the requests they were told of (absent: none yet), and the time it has left since it was last looked at. */
+type Need = { told?: Set<string>; timer?: ReturnType<typeof setTimeout> };
 
 const needsKey = (id: number) => `develop:${id}:needs`;
 
@@ -325,9 +325,9 @@ export class DevelopStatus implements DevelopHooks {
     }
     else if (changed) {
       this.answered(id);
-      this.needs.set(id, { told: false });
+      this.needs.set(id, {});
       this.notifyNeeds(id);
-    }
+    } else this.anotherWaits(id);
     if (tell) this.emit(id);
   }
 
@@ -434,25 +434,39 @@ export class DevelopStatus implements DevelopHooks {
     this.opts.notify(n).catch((e: Error) => this.log(`session ${n.session}: notification not sent: ${e.message}`));
   }
 
-  /** Tell of a session that waits, unless it was told of or someone looks at it: then once it was left (`left`). */
+  /** Tell of a session that waits, unless someone looks at it: then once it was left (`left`). Once for each wait, but for what is left when they answered what they were told of (`nextUntold`). */
   private notifyNeeds(id: number): void {
     const need = this.needs.get(id);
     const s = this.opts.store.session(id);
-    if (!need || need.told || !s?.runId || this.notifySetting() === "off" || this.isOpen(id)) return;
-    need.told = true;
+    if (!need || !s?.runId || !this.toTell(id, need) || this.notifySetting() === "off" || this.isOpen(id)) return;
+    const [first] = requestIds(this.opts.runs.openRequests(s.runId));
+    need.told = new Set([...(need.told ?? []), ...(first === undefined ? [] : [first])]);
     this.send({ ...needsWords(s.title || `Develop session #${id}`, this.opts.runs.openRequests(s.runId), "The Developer asks you something."), url: this.url(id), key: needsKey(id), session: id });
+  }
+
+  private toTell(id: number, need: Need): boolean {
+    if (!need.told) return true;
+    const runId = this.opts.store.session(id)?.runId;
+    return !!runId && nextUntold(need.told, requestIds(this.opts.runs.openRequests(runId)), (r) => r) !== undefined;
+  }
+
+  /** One of several requests was answered: after a moment, in which they may answer the rest too, the person is told of the next. */
+  private anotherWaits(id: number): void {
+    const need = this.needs.get(id);
+    if (need?.told && !need.timer && this.toTell(id, need)) this.tellLater(id, need);
   }
 
   /** A page stopped showing something: what waits and was not told of has its time from now, and is told of unless a page shows it then. */
   private left(): void {
-    for (const [id, need] of this.needs) {
-      if (need.told || need.timer) continue;
-      need.timer = setTimeout(() => {
-        need.timer = undefined;
-        this.notifyNeeds(id);
-      }, this.opts.unansweredMs ?? UNANSWERED_MS);
-      need.timer.unref?.();
-    }
+    for (const [id, need] of this.needs) if (!need.timer && this.toTell(id, need)) this.tellLater(id, need);
+  }
+
+  private tellLater(id: number, need: Need): void {
+    need.timer = setTimeout(() => {
+      need.timer = undefined;
+      this.notifyNeeds(id);
+    }, this.opts.unansweredMs ?? UNANSWERED_MS);
+    need.timer.unref?.();
   }
 
   private answered(id: number): void {

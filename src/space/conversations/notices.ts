@@ -4,7 +4,7 @@ import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts"
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
-import { type TurnWords, endWords, needsWords } from "../notify/turn.ts";
+import { type TurnWords, endWords, needsWords, nextUntold, requestIds } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
@@ -50,9 +50,9 @@ export type ConversationNoticesOptions = {
  */
 const UNANSWERED_MS = 20_000;
 
-/** What waits: where it shows (any of `at` open: seen), and what to send. */
-type Need = { at: string[]; notice: () => ConversationNotice };
-type Wait = { need: () => Need | undefined; timer?: ReturnType<typeof setTimeout>; /** The key of the notice that told of it. */ told?: string };
+/** What waits: where it shows (any of `at` open: seen), the ids of the requests open now, and what to send: it names the first. */
+type Need = { at: string[]; open: string[]; notice: () => ConversationNotice };
+type Wait = { need: () => Need | undefined; timer?: ReturnType<typeof setTimeout>; /** The key of the notice that told of it. */ told?: string; /** The requests the person was told of. */ asked: Set<string> };
 
 export class ConversationNotices {
   /** Each run (and each delegation on another machine) that waits for the person. */
@@ -62,7 +62,7 @@ export class ConversationNotices {
   constructor(private readonly opts: ConversationNoticesOptions) {
     this.offs = [
       opts.runs.onChange((change, run) => {
-        if (change === "asking") this.follow(run.id, opts.runs.askingOf(run.id).length > 0, () => this.needOf(run));
+        if (change !== "session") this.follow(run.id, opts.runs.askingOf(run.id).length > 0, () => this.needOf(run));
       }),
       opts.runs.watch((news) => {
         if (news.type !== "run") return;
@@ -74,7 +74,7 @@ export class ConversationNotices {
       }) ?? (() => {}),
       // Left without an answer: what was seen and not told of has its time again.
       opts.open.onLeave(() => {
-        for (const [key, w] of this.waits) if (!w.told && !w.timer) this.arm(key, w);
+        for (const [key, w] of this.waits) if (!w.timer && this.toTell(w)) this.arm(key, w);
       }),
     ];
   }
@@ -90,10 +90,20 @@ export class ConversationNotices {
   private follow(key: string, waiting: boolean, need: Wait["need"], answered = true): void {
     const now = this.waits.get(key);
     if (!waiting) return this.over(key, answered);
-    if (now) return void (now.need = need);
-    const w: Wait = { need };
+    if (now) {
+      now.need = need;
+      // Another request may wait still, once the one they were told of is answered.
+      if (now.told && !now.timer && this.toTell(now)) this.arm(key, now);
+      return;
+    }
+    const w: Wait = { need, asked: new Set() };
     this.waits.set(key, w);
     this.arm(key, w);
+  }
+
+  /** Whether a wait has something the person was not told of: all of it, or what is left after they answered (`nextUntold`). */
+  private toTell(w: Wait): boolean {
+    return !w.told || nextUntold(w.asked, w.need()?.open ?? [], (id) => id) !== undefined;
   }
 
   private over(key: string, answered = false): void {
@@ -114,9 +124,10 @@ export class ConversationNotices {
     w.timer = setTimeout(() => {
       w.timer = undefined;
       const need = this.waits.get(key) === w && this.opts.setting() !== "off" ? w.need() : undefined;
-      if (!need || this.seen(need.at)) return;
+      if (!need || !this.toTell(w) || this.seen(need.at)) return;
       const notice = need.notice();
       w.told = notice.key;
+      if (need.open[0] !== undefined) w.asked.add(need.open[0]);
       this.send(notice);
     }, this.opts.unansweredMs ?? UNANSWERED_MS);
     w.timer.unref?.();
@@ -129,7 +140,7 @@ export class ConversationNotices {
     if (row?.source !== "chat" || this.opts.isTalk(row.id)) return undefined;
     const from = this.rootOf(run.id);
     if (from?.source === "topic") return undefined;
-    return { at: [row.id, ...(from ? [from.id] : [])], notice: () => this.noticeOf(row, run, "needs", needsWords(nameOf(row), runs.openRequests(run.id), "The agent asks you something.")) };
+    return { at: [row.id, ...(from ? [from.id] : [])], open: requestIds(runs.openRequests(run.id)), notice: () => this.noticeOf(row, run, "needs", needsWords(nameOf(row), runs.openRequests(run.id), "The agent asks you something.")) };
   }
 
   /** A delegate on another machine: that machine says nothing, and the answer is given where the delegator is. */
@@ -138,7 +149,8 @@ export class ConversationNotices {
     const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
     if (!row || row.source === "topic") return undefined;
     const text = clip(`${d.to.title || d.to.role} on ${d.to.machine}: ${d.asking[0] ?? "asks you something"}`, 300);
-    return { at: [row.id], notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: needsKey(row.id) }) };
+    // Its requests come without their ids: the words are what tells them apart.
+    return { at: [row.id], open: d.asking, notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: needsKey(row.id) }) };
   }
 
   // ------------------------------------------------------------------ ends
