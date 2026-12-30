@@ -233,9 +233,12 @@ export class DesktopPlayer {
     else for (const k of keys) this.send({ type: "key", ...k });
   }
 
-  /** Stop or resume sending input, on the viewer's side only; keys held are let go first. */
+  /** Stop or resume sending input, on the viewer's side only; keys and buttons held are let go first. */
   setViewOnly(on: boolean): void {
-    if (on) this.releaseKeys();
+    if (on) {
+      this.releaseKeys();
+      this.releaseButtons();
+    }
     this.viewOnly = on;
     this.placeCursor();
   }
@@ -648,6 +651,9 @@ export class DesktopPlayer {
     };
     on("pointerdown", button);
     on("pointerup", button);
+    // The system took the touch over (an edge swipe, a call): no pointerup comes, and the event has no place of its own.
+    on("pointercancel", () => this.releaseButtons());
+    on("lostpointercapture", () => this.releaseButtons());
     on("contextmenu", (e) => e.preventDefault());
     on(
       "wheel",
@@ -694,6 +700,14 @@ export class DesktopPlayer {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
     });
+  }
+
+  /** Lets go of the buttons held on the machine, where its pointer was put last. */
+  private releaseButtons(): void {
+    const at = this.moveQueued ?? this.hostAt;
+    this.moveQueued = undefined;
+    if (!this.buttonsDown || !at) return;
+    this.send({ type: "pointer", x: at.x, y: at.y, buttons: 0 });
   }
 
   private releaseKeys(keepModifiers = false): void {

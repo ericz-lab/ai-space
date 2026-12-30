@@ -8,7 +8,7 @@ import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } 
 import { cleanChips, Conversations } from "./chat.ts";
 import { loadConfig, siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
-import { MemoryObjects } from "./objects.ts";
+import { DiskObjects, MemoryObjects } from "./objects.ts";
 import { cleanOrigin, originFromEnv, sessionsOf } from "./origin.ts";
 import { injectOverlay } from "./overlay.ts";
 import { continueMessage, describeChips, editorMessage, parseEvent } from "./prompt.ts";
@@ -257,6 +257,40 @@ describe("public side", () => {
     expect(await (await get("/p/demo/")).text()).not.toContain("overlay");
   });
 
+  test("a part of a file is answered as one (Range), as players ask for video", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pages-range-"));
+    const bytes = Uint8Array.from({ length: 1000 }, (_, i) => i % 251);
+    for (const objects of [new MemoryObjects(), new DiskObjects(dir)]) {
+      const store = new Store(new Database(":memory:"), objects, opts);
+      await store.publish({ name: "clip", uploads: [{ path: "index.html", bytes: enc("<video src=a.mp4></video>") }, { path: "a.mp4", bytes }] });
+      const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: siteHandler(store, { domain: "" }) });
+      try {
+        const get = async (range: string, more: Record<string, string> = {}, method = "GET") => {
+          const r = await fetch(new URL("/p/clip/a.mp4", server.url), { method, headers: { range, ...more } });
+          return { status: r.status, range: r.headers.get("content-range"), body: await r.bytes(), etag: r.headers.get("etag")!, accept: r.headers.get("accept-ranges") };
+        };
+        const first = await get("bytes=0-1");
+        expect(first).toMatchObject({ status: 206, range: "bytes 0-1/1000", body: bytes.slice(0, 2), accept: "bytes" });
+        expect(await get("bytes=990-")).toMatchObject({ status: 206, range: "bytes 990-999/1000", body: bytes.slice(990) });
+        expect(await get("bytes=990-5000")).toMatchObject({ status: 206, range: "bytes 990-999/1000", body: bytes.slice(990) });
+        expect(await get("bytes=-3")).toMatchObject({ status: 206, range: "bytes 997-999/1000", body: bytes.slice(997) });
+        expect(await get("bytes=1000-")).toMatchObject({ status: 416, range: "bytes */1000" });
+        expect(await get("bytes=0-1", { "if-range": first.etag })).toMatchObject({ status: 206 });
+        // Several parts, a unit nobody knows, another version of the file, or only its headers: the whole file.
+        for (const whole of [await get("bytes=0-1,5-6"), await get("lines=1-2"), await get("bytes=5-1"), await get("bytes=0-1", { "if-range": '"old"' })]) expect(whole).toMatchObject({ status: 200, range: null, body: bytes });
+        expect(await get("bytes=0-1", {}, "HEAD")).toMatchObject({ status: 200, range: null });
+      } finally {
+        await server.stop(true);
+      }
+      // The preview: a file as it is in parts, one whose links are rewritten whole.
+      const preview = previewHandler(store);
+      const see = (path: string) => preview(new Request(`http://127.0.0.1/pages/preview/clip@1/${path}`, { headers: { range: "bytes=0-1" } }));
+      expect((await see("a.mp4")).status).toBe(206);
+      expect((await see("")).status).toBe(200);
+    }
+    rmSync(dir, { recursive: true });
+  });
+
   test("a path named like an Object member is a miss, not a file", async () => {
     const { store } = setup();
     await store.publish({ name: "plain", uploads: [{ path: "index.html", bytes: enc("x") }, { path: "a.css", bytes: enc("y") }] });
@@ -319,6 +353,41 @@ describe("admin side", () => {
     const evil = await routes["/api/pages/sites/:name"]!.DELETE!(req("/api/pages/sites/site", { method: "DELETE", headers: { origin: "https://site.example.test", host: "127.0.0.1:8700" } }, { name: "site" }));
     expect(evil.status).toBe(403);
     expect(store.get("site")).not.toBeNull();
+  });
+
+  test("hidden files and secrets are left out of a folder and of a zip, and named; .well-known stays", async () => {
+    const { store } = setup();
+    const config = loadConfig("/x/data", 8700, {});
+    const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as unknown as Routes;
+    const files = {
+      "site/index.html": "<h1>hi</h1>", "site/.env": "KEY=x", "site/.vscode/a.json": "{}", "site/.vscode/b.json": "{}", "site/keys/id_ed25519": "x", "site/keys/id_ed25519.pub": "x",
+      "site/server.key": "-----BEGIN PRIVATE KEY-----\n", "site/talk.key": "slides", "site/.well-known/security.txt": "ok", "site/.well-known/.env": "x", "site/.DS_Store": "x",
+    };
+    const form = new FormData();
+    for (const [path, text] of Object.entries(files)) {
+      form.append("file", new File([text], path.split("/").at(-1)!));
+      form.append("path", path);
+    }
+    for (const body of [form, makeZip(files)]) {
+      const res = await routes["/api/pages/sites"]!.POST!(req("/api/pages/sites?filename=site", { method: "POST", body: body as BodyInit }));
+      const r = (await res.json()) as { site: { name: string }; warnings: { code: string; text: string; paths?: string[] }[] };
+      expect(Object.keys(store.files(r.site.name)!.files).sort()).toEqual([".well-known/security.txt", "index.html", "keys/id_ed25519.pub", "talk.key"]);
+      expect(r.warnings).toEqual([{ code: "left_out", text: expect.stringContaining(".env, .vscode/, "), paths: [".env", ".vscode/", ".well-known/.env", "keys/id_ed25519", "server.key"] }]);
+    }
+    // One hidden file named by the person is the page itself.
+    expect((await store.publish({ hint: "draft", uploads: [{ path: ".draft.html", bytes: enc("x") }] })).files).toBe(1);
+  });
+
+  test("a version published with hidden files before is served as it was, also after a hand edit", async () => {
+    const { store } = setup();
+    const board = (n: number) => enc(JSON.stringify({ title: `v${n}`, canvas: true, items: [] }));
+    await store.publish({ name: "old", uploads: [{ path: "board.json", bytes: board(1) }, { path: "a.txt", bytes: enc("kept") }] });
+    // As an older Space stored it.
+    store.db.query("UPDATE pages_versions SET files = replace(files, 'a.txt', '.data/a.txt')").run();
+    const serve = siteHandler(store, { domain: "" });
+    expect(await (await serve(new Request("http://127.0.0.1/p/old/.data/a.txt"))).text()).toBe("kept");
+    await store.edit("old", { file: "board.json", base: store.files("old")!.files["board.json"]!.sha, uploads: [{ path: "board.json", bytes: board(2) }] });
+    expect(await (await serve(new Request("http://127.0.0.1/p/old/.data/a.txt"))).text()).toBe("kept");
   });
 
   test("a board changed by hand: saved over the version read, refused over another, only for a kind that can be edited", async () => {
@@ -766,6 +835,30 @@ describe("conversation", () => {
       const e = await say("e");
       expect([copy(d), copy(e)]).toEqual([expect.any(String), expect.any(String)]);
     });
+
+    test("deleting the page removes its comments' folders, but names and keeps what was never published or is worked in", async () => {
+      const { space } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
+      const w = await world(space);
+      for (const name of ["demo", "demo-2"]) await w.store.publish({ name, uploads: html("one") });
+      const say = async (name: string) => {
+        const m = await w.chat.send(name, { text: "x", chips: [] });
+        await w.settle();
+        return { id: m.id, dir: join(w.work, readdirSync(w.work).find((d) => d.startsWith(`${name}@${m.id}-`))!) };
+      };
+      const [same, changed, other] = [await say("demo"), await say("demo"), await say("demo-2")];
+      await Bun.write(join(changed.dir, "index.html"), "never published");
+      await Bun.write(join(w.work, "demo", "index.html"), "the source");
+      const running = await say("demo");
+      w.store.db.query("UPDATE pages_messages SET status = 'running' WHERE id = ?").run(running.id);
+      const routes = apiRoutes({ store: w.store, config: w.config, chat: w.chat }) as unknown as Routes;
+      const remove = async (name: string) => (await routes["/api/pages/sites/:name"]!.DELETE!(req(`/api/pages/sites/${name}`, { method: "DELETE" }, { name }))).json();
+      expect(await remove("demo")).toEqual({ ok: true, kept: [changed.dir, running.dir] });
+      expect(same.dir).not.toBe(changed.dir);
+      expect(readdirSync(w.work).map((d) => join(w.work, d)).sort()).toEqual([join(w.work, "demo"), changed.dir, running.dir, other.dir].sort());
+      expect(await remove("demo-2")).toEqual({ ok: true, kept: [] });
+      expect(await remove("demo-2")).toMatchObject({ error: "not_found" });
+      rmSync(w.work, { recursive: true, force: true });
+    });
   });
 
   test("threads: a message with selections opens one, a follow-up carries its element, resolve and delete", async () => {
@@ -796,6 +889,12 @@ describe("conversation", () => {
     expect(follow.chips.map((c) => c.selector)).toEqual(["body > h1"]);
     expect(calls.at(-1)!.body.sessionId).toBe("editor-sess-1");
     expect(calls.at(-1)!.body.message).toContain("body > h1");
+    expect(calls.at(-1)!.body.message).not.toContain("was picked on version");
+    // On another version the selector may name another element: the agent is told.
+    await w.store.publish({ name: "demo", uploads: html("<h1>new</h1><h1>a</h1>") });
+    await w.chat.send("demo", { text: "still", chips: [], thread: th.id });
+    await w.settle();
+    expect(calls.at(-1)!.body.message).toContain("1 was picked on version 1");
     // Writing in a resolved thread reopens it.
     expect(w.store.thread(th.id)!.resolved).toBe(false);
     expect(w.chat.resolve("demo", th.id, true)).toMatchObject({ resolved: true });

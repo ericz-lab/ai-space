@@ -30,3 +30,21 @@ export function bypassLoopback<T extends Env>(env: T): T {
   });
   return env;
 }
+
+/**
+ * The HTTP proxy `env` names for a TLS connection to the name `host`, as `fetch` would take it; undefined without one,
+ * and when `NO_PROXY` lists the host or a domain it is in.
+ */
+export function proxyFor(host: string, port: number, env: Env): URL | undefined {
+  const raw = env.https_proxy?.trim() || env.HTTPS_PROXY?.trim();
+  if (!raw) return undefined;
+  const name = host.toLowerCase();
+  const direct = (env.no_proxy?.trim() || env.NO_PROXY || "").toLowerCase().split(/[\s,]+/).filter(Boolean).some((entry) => {
+    if (entry === "*") return true;
+    const [, domain = "", only] = /^(?:\*?\.)?(.*?)(?::(\d+))?$/.exec(entry) ?? [];
+    return domain !== "" && (!only || Number(only) === port) && (name === domain || name.endsWith(`.${domain}`));
+  });
+  if (direct) return undefined;
+  const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`);
+  return url && (url.protocol === "http:" || url.protocol === "https:") ? url : undefined;
+}

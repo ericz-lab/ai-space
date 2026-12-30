@@ -79,6 +79,7 @@ export const slides: WebKind = {
         v.setMarks(counts);
       },
       rect: (a, key) => anchors.rect(a, key),
+      changed: (a, key) => anchors.changed(a, key),
       reveal: (a) => {
         if (a.part && part(a.part) && a.part !== v.current.id) v.goTo(a.part);
         else if (a.part && v.overview) v.setOverview(false);

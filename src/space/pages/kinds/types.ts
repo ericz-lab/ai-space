@@ -25,8 +25,8 @@ export type RootContext = {
   send(body: string | Uint8Array, contentType: string, headers?: Record<string, string>): Response;
 };
 
-/** Something wrong in a page that still publishes: a code (`<id>_...`) and an English sentence with the details. */
-export type Warning = { code: string; text: string };
+/** Something wrong in a page that still publishes: a code (`<id>_...`) and an English sentence with the details; `paths`: the files it is about. */
+export type Warning = { code: string; text: string; paths?: string[] };
 
 export interface Kind {
   /** Stable id, stored nowhere but used in the API (`Site.kind`), the web registry and file names. */

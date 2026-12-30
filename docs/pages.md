@@ -78,7 +78,8 @@ conversation a comment goes to is not pruned under it. The app lost them after t
 - **The pages listener** (`Pages.start`) binds 127.0.0.1 only and answers GET and HEAD under
   `/p/<name>/` (and `<name>.<domain>` in subdomain mode), with the files as published and nothing
   injected. HTML is sent with `cache-control: no-cache` and an ETag, other files with
-  `max-age=300`. Secret links add a random tail and `X-Robots-Tag: noindex`. A page that asks for
+  `max-age=300`. A single `Range` is answered with that part (206), so a video plays and jumps without
+  coming whole, in the preview and from another machine too. Secret links add a random tail and `X-Robots-Tag: noindex`. A page that asks for
   `/style.css` is sent to its own `/p/<name>/style.css` by its Referer. When the default port is
   taken the listener takes any free port and logs it (pages' addresses follow it, unless
   `SPACE_PAGES_PUBLIC_URL` is set); `SPACE_PAGES_PORT=off` turns it off.
@@ -159,6 +160,14 @@ to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
 
+### A pin on another version
+
+A comment on an HTML page is on an element, by its selector and its words (`overlay.ts`, `refind`). A selector
+counts positions, so on a new version the element at it must still have those words. Otherwise the pin goes to
+the one element with the same tag and words. When there is none, or several, it stays in place and the
+card says the text here has changed. A message in a thread opened on another version tells the agent which
+one, as the selector may name a neighbour by now.
+
 ### The files a comment hands over
 
 The page editor, and a conversation whose page was changed by hand since, get the page's current files
@@ -172,6 +181,8 @@ So each comment has a new folder, and no folder that exists is written to:
 - **Tidying.** Once a conversation has taken a comment with a new folder, the folders of its earlier
   comments are removed if they hold exactly the files of a version the page still has. A folder with
   anything else in it stays, and so does the one the page was last published from.
+- **Deleting the page** removes its comments' folders by the same rule. One with something unpublished in it, or
+  with a turn at work in it, stays, and the answer names it (`kept`; the view and `space pages rm` say it).
 
 `space pages export NAME` is asked for by name and still replaces `work/NAME/`.
 
@@ -261,9 +272,15 @@ Code: `kinds/whiteboard/edit.ts` (each edit as a function from items to items, n
 | `versions NAME` | the versions kept, newest first, the current one marked, and who published each |
 | `rollback NAME VERSION` | the page's address shows VERSION |
 | `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again; another DIR must be new or empty |
-| `rm NAME [--yes]` | delete the page and its versions |
+| `rm NAME [--yes]` | delete the page, its versions and [its comments' folders](#the-files-a-comment-hands-over) |
 | `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
 | `import whiteboard --from DIR\|main.db [--dry-run]` | the Whiteboard app's boards as whiteboard pages ([below](#importing-the-whiteboard-apps-boards)) |
+
+**What is left out.** Pages are public by default and a folder is published whole, so hidden files (all but
+`.well-known`) and well-known secrets (`id_ed25519`, `*.p12`, `credentials.json`, a `.pem` or `.key` that holds
+a private key, ...; `left-out.ts`) are not published. The command does not send them, and the Server leaves
+them out of every upload, a zip and the view's included; both name them (`left_out`). A file named by itself
+is published. Versions stored before are served as they are, and a hand edit keeps their files.
 
 The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
 example of each but the design in `examples/`; `kinds/design.md` holds a whole `canvas.json`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` and `.agents/skills/` on boot; an
@@ -307,7 +324,7 @@ arrowheads, and a note takes the nearest of the pages' eight papers.
 
 - `src/space/pages/`: `index.ts` (`Pages`: config, store, conversation, routes, the listener),
   `store.ts`, `objects.ts`, `sites.ts` (the listener's handler), `shell.ts`, `overlay.ts`,
-  `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `export.ts`, `import.ts`, `import-boards.ts`, `config.ts`,
+  `chat.ts`, `prompt.ts`, `agents.ts`, `api.ts`, `left-out.ts`, `export.ts`, `import.ts`, `import-boards.ts`, `config.ts`,
   `origin.ts`, `zip.ts`, `errors.ts`, `kinds/` (one folder per kind).
 - `src/web/pages/`: the view (`index.html`, `app.ts`, `threads.ts`, `ui.ts`, `i18n.ts`, `styles.css`
   on the Space Tiles kit) and each kind's viewer and public page (`kinds/<kind>/`).

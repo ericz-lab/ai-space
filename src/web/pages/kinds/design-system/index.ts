@@ -105,6 +105,7 @@ export const designSystem: WebKind = {
         if (!r.width && !r.height) return undefined;
         return { x: r.left - hb.left, y: r.top - hb.top, w: r.width, h: r.height };
       },
+      changed: (a, key) => a.kind !== "item" && anchors.changed(a, key),
       reveal: (a) => {
         if (a.kind === "item") {
           const el = book.find(a.key ?? "", a.data);

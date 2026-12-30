@@ -728,7 +728,7 @@ W-Pages built in (docs/pages.md), moved from the wpages app:
 
 - `index.ts` (`Pages`: config, store, the conversation, the routes, the pages listener on 127.0.0.1)
 - `config.ts` (`SPACE_PAGES_*`, the listener's port, addresses), `errors.ts` (error codes and their text)
-- `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `zip.ts`
+- `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `left-out.ts` (the hidden files and secrets a publish leaves out), `zip.ts`
 - `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
 - `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
 - `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`), `import-boards.ts` (`space pages import whiteboard`)
@@ -817,7 +817,7 @@ Remote access (docs/remote.md):
 - `api.ts` (`/api/remote`)
 - `entry.ts` (the listener for what comes through the relay: `RemoteDoor`, which decides who gets in, and `remoteRoutes`, which puts it before every route), `through.ts` (`isRemote`: whether a request came that way)
 - `pairing.ts` (`PairingBook`: codes, claims, the answer), `page.ts` (`/pair`, what the device shows)
-- `link.ts` (the Space's connection to the relay), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
+- `link.ts` (the Space's connection to the relay), `tunnel.ts` (the way to it through an HTTP proxy), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
 - `acme.ts`, `csr.ts` (a certificate by DNS proofs)
 - `relay.ts` (the relay and its limits), `register.ts` (`Register`: the Spaces a relay knows, their places, the queue, the week's certificates, the month's amounts), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit and a limit on what stands still), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`: the lists, the status socket, the bounded log)
 - `testing.ts` (a certificate authority for tests).
@@ -1095,7 +1095,7 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/proxy-env.ts
 
-`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy).
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`.
 
 ### src/space/release-names.ts
 

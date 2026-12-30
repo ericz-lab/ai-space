@@ -8,10 +8,10 @@
  * To the parent: { wpages: 1, type: "ready" | "pick" | "rects" | "press" | "escape", ... }; a pick
  * carries the element and the clicked point inside it (x, y as fractions of its box); rects are in
  * the frame's viewport coordinates, and `rects` maps each tracked key to its box or null when no
- * element matches.
- * From the parent: { wpages: 1, type: "mode", on, accent }, { type: "track", anchors: [{ key, selector, tag?, text? }] },
- * { type: "reveal", selector, tag?, text? }. An anchor whose selector matches nothing is looked for by
- * its tag and text, so an element a new version only moved is still found.
+ * element matches; `changed` lists the keys whose element has other words than when it was picked.
+ * From the parent: { wpages: 1, type: "mode", on, accent }, { type: "track", anchors: [{ key, selector, tag?, text?, quote? }] },
+ * { type: "reveal", selector, tag?, text?, quote? }. A selector counts positions, so in a new version it
+ * may match nothing or another element: the one with the anchor's tag and words is looked for then.
  * On a design's canvas a shield covers each board, so the viewer passes the pointer in: { type:
  * "hoverAt", x, y } (no x: hide the highlight) and { type: "pickAt", x, y } in the board's px; a
  * pickAt on no element (the page's background) answers { type: "pickNone", x, y }.
@@ -74,17 +74,33 @@ export const OVERLAY_JS = String.raw`(function () {
     b.style.width = r.width + 4 + "px"; b.style.height = r.height + 4 + "px";
   }
   function find(sel) { try { return document.querySelector(sel); } catch (e) { return null; } }
-  // An element the page's new version moved: the one element with the same tag and the same text.
+  function words(el) { return (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(); }
+  function holds(a, w) { return cut(w, 400) === a.text || !!a.quote && w.indexOf(a.quote.replace(/…$/, "")) >= 0; }
+  function only(list, ok) { var hits = Array.prototype.filter.call(list, ok); return hits.length === 1 ? hits[0] : null; }
+  // Where an anchor is in this document. The selector counts positions: one paragraph added above, and it
+  // matches the one before. So its element must have the anchor's words; else the one element with the same
+  // tag and words is it, and when there is none (or several) it stays where it was, marked as changed.
   function refind(a) {
     var el = find(a.selector);
-    if (el || !a.tag || !a.text) return el;
-    var hits = Array.prototype.filter.call(document.getElementsByTagName(a.tag), function (x) { return cut(x.innerText || x.textContent, 400) === a.text; });
-    return hits.length === 1 ? hits[0] : null;
+    if (!a.tag || !a.text || el && holds(a, words(el))) return { el: el, changed: false };
+    var list = document.getElementsByTagName(a.tag);
+    var moved = only(list, function (x) { return cut(words(x), 400) === a.text; }) || (a.quote ? only(list, function (x) { return holds(a, words(x)); }) : null);
+    return { el: moved || el, changed: !moved && !!el };
+  }
+  // Reading the words of a page is slow and boxes are reported on every scroll: an anchor is looked for again only when the content changed.
+  var content = 0;
+  function where(a) {
+    if (!a.found || a.at !== content) { a.found = refind(a); a.at = content; }
+    return a.found;
   }
   function report(force) {
-    var rects = {};
-    anchors.forEach(function (a) { var el = refind(a); rects[a.key] = el ? box(el.getBoundingClientRect()) : null; });
-    var msg = { type: "rects", rects: rects, vw: window.innerWidth, vh: window.innerHeight };
+    var rects = {}, changed = [];
+    anchors.forEach(function (a) {
+      var f = where(a);
+      rects[a.key] = f.el ? box(f.el.getBoundingClientRect()) : null;
+      if (f.changed) changed.push(a.key);
+    });
+    var msg = { type: "rects", rects: rects, changed: changed, vw: window.innerWidth, vh: window.innerHeight };
     var s = JSON.stringify(msg);
     if (!force && s === last) return;
     last = s; post(msg);
@@ -92,9 +108,13 @@ export const OVERLAY_JS = String.raw`(function () {
   var raf = 0;
   function soon() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; report(false); }); }
   window.addEventListener("scroll", soon, true);
-  window.addEventListener("resize", soon);
-  window.addEventListener("load", soon);
-  if (window.MutationObserver) new MutationObserver(soon).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  function again() { content++; soon(); }
+  window.addEventListener("resize", again);
+  window.addEventListener("load", again);
+  if (window.MutationObserver) new MutationObserver(function (list) {
+    if (list.some(function (m) { return m.type !== "attributes" || m.attributeName === "id"; })) content++;
+    soon();
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   if (window.ResizeObserver) new ResizeObserver(soon).observe(document.documentElement);
   document.addEventListener("mousemove", function (e) {
     if (!on) return;
@@ -111,7 +131,7 @@ export const OVERLAY_JS = String.raw`(function () {
     var range = sel.getRangeAt(0), node = range.commonAncestorContainer;
     var el = usable(node.nodeType === 1 ? node : node.parentElement) || document.body;
     var d = describe(el), rr = range.getBoundingClientRect(), p = frac(el, rr.right, rr.top);
-    post({ type: "pick", kind: "text", path: location.pathname, selector: d.selector, quote: quote, text: d.text, html: d.html, rect: d.rect, x: p.x, y: p.y });
+    post({ type: "pick", kind: "text", path: location.pathname, selector: d.selector, tag: d.tag, quote: quote, text: d.text, html: d.html, rect: d.rect, x: p.x, y: p.y });
     return true;
   }
   document.addEventListener("mouseup", function () {
@@ -156,7 +176,7 @@ export const OVERLAY_JS = String.raw`(function () {
       var pd = describe(pk), pp = frac(pk, m.x, m.y);
       post({ type: "pick", kind: "element", path: location.pathname, selector: pd.selector, tag: pd.tag, text: pd.text, html: pd.html, rect: pd.rect, x: pp.x, y: pp.y });
     } else if (m.type === "reveal" && typeof m.selector === "string") {
-      var el = refind(m);
+      var el = refind(m).el;
       if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
       soon();
     }
