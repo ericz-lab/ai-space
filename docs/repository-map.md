@@ -1100,6 +1100,10 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 `bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`.
 
+### src/space/secret-text.ts
+
+Secrets known by the name before them (`DB_PASSWORD=`, `"token": "…"`, `Authorization: Token`, `Cookie:`), one rule for both readers: `hideNamedSecrets` for what a page sends (`feedback/context.ts` `redact`), `hasNamedSecret` for a memory fact about to travel (`agents/memory-sync.ts`). It imports nothing and is bundled into the Fix this script.
+
 ### src/space/release-names.ts
 
 Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) and what a Server archive is called (`releaseOs`, `serverArchiveStem`, `SERVER_ARCHIVE`): one copy for `release/server.ts`, `manifest.ts`, `mirror.ts` and `space upgrade`, which may not import `release/`. It imports nothing; its test checks that `release/get.sh` and `get.ps1`, which run before Bun is there, keep the same repository and mirror.

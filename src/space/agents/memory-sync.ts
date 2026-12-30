@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { array, bodyFields, decode, decodeValue, integer, number, object, optional, record, string } from "../decode.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { error, json } from "../http.ts";
+import { hasNamedSecret } from "../secret-text.ts";
 import { MEMORY_INDEX, isMemoryName, memoryMeta, refreshIndex } from "./memory.ts";
 
 /**
@@ -61,7 +62,6 @@ const SECRET_PATTERNS: [string, RegExp][] = [
   ["an AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
   ["a Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}/],
   ["a bearer token", /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/],
-  ["a secret assigned a value", /\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)\b\s*[:=]\s*["']?[^\s"'<>]{8,}/i],
 ];
 
 /**
@@ -71,6 +71,7 @@ const SECRET_PATTERNS: [string, RegExp][] = [
 export function syncCheck(text: string, machines: readonly string[]): string[] {
   const reasons: string[] = [];
   for (const [why, re] of SECRET_PATTERNS) if (re.test(text)) reasons.push(why);
+  if (hasNamedSecret(text)) reasons.push("a secret assigned a value");
   if (memoryMeta(text.slice(0, 4096)).machine) return reasons;
   for (const [why, re] of MACHINE_PATTERNS) if (re.test(text)) reasons.push(`${why}, without machine:`);
   // A name of one or two letters would match ordinary words; those machines are not looked for.
