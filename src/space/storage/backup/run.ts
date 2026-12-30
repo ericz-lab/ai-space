@@ -29,7 +29,7 @@ export type BackupJob = {
   spec: BackupSpec;
   appDir?: string;
   shallow?: boolean;
-  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory, `files/memory/`). */
+  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory and the built-in parts' files). */
   extra?: { dir: string; as: string }[];
   postgres?: { name: string; url: string }[];
   blobUrl?: string;
