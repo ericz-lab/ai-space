@@ -174,7 +174,12 @@ export function fencedAt(lines: string[], at: number): { info: string; code: str
 }
 const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
 const HEADING = /^(#{1,6})\s+(.+)$/;
-const isSeparators = (row: string[]) => row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c));
+/** The cells of the line under a table's header, as many as it has; null when the two begin no table. One dash is enough, but alone it is a list's (`- `). */
+function separatorsOf(header: string, line = ""): string[] | null {
+  if (!header.includes("|") || !(line.includes("|") || line.includes("---")) || listItem.test(line)) return null;
+  const row = cells(line);
+  return row.every((c) => /^:?-+:?$/.test(c)) && row.length === cells(header).length ? row : null;
+}
 
 /** What a line does with bold text: whether some is open at its end, and whether it closes what a line before it opened (`within`). */
 function boldOf(line: string, within: boolean): { open: boolean; closes: boolean } {
@@ -195,7 +200,7 @@ function boldByLine(lines: string[], from: number): void {
   if (!lines[from]!.includes("**") || !boldOf(lines[from]!, false).open) return;
   for (let k = from + 1; k < lines.length; k++) {
     const t = lines[k]!.trim();
-    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || (t.includes("|") && isSeparators(cells(lines[k + 1] ?? "")))) return;
+    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || separatorsOf(t, lines[k + 1])) return;
     if (!t.includes("**")) continue;
     if (!boldOf(t, true).closes) return;
     lines[from] = `${lines[from]!.trimEnd()}**`;
@@ -237,25 +242,23 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     }
     let line = lines[i]!;
     let t = line.trim();
-    const separators = cells(lines[i + 1] ?? "");
-    if (line.includes("|") && isSeparators(separators)) {
+    const separators = separatorsOf(line, lines[i + 1]);
+    if (separators) {
       closeLists();
       const headers = cells(line);
-      if (headers.length === separators.length) {
-        const cell = (value: string, index: number, tag: string) => {
-          const sep = separators[index]!;
-          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
-          return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
-        };
-        out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
-        i++;
-        while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
-          const row = cells(lines[++i]!);
-          out += `<tr>${headers.map((_, j) => cell(row[j] ?? "", j, "td")).join("")}</tr>`;
-        }
-        out += "</tbody></table></div>";
-        continue;
+      const cell = (value: string, index: number, tag: string) => {
+        const sep = separators[index]!;
+        const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
+        return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
+      };
+      out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
+      i++;
+      while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
+        const row = cells(lines[++i]!);
+        out += `<tr>${headers.map((_, j) => cell(row[j] ?? "", j, "td")).join("")}</tr>`;
       }
+      out += "</tbody></table></div>";
+      continue;
     }
     if (!t) continue;
     if (RULE.test(t)) { closeLists(); out += "<hr>"; continue; }

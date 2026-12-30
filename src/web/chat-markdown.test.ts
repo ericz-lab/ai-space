@@ -163,3 +163,12 @@ test("a code block in a list loses the list's indent, also one that opens on the
   // A block within the code, further in, does not end it.
   expect(mdHtml("```md\n1. a\n    ```\n    x\n    ```\n```\nb")).toBe("<pre>1. a\n    ```\n    x\n    ```</pre><p>b</p>");
 });
+
+test("one dash under each column makes a table; a list's lone dash does not", () => {
+  expect(mdHtml("| a | b |\n|--|:-:|\n| 1 | 2 |")).toBe('<div class="tblwrap"><table><thead><tr><th>a</th><th style="text-align:center">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:center">2</td></tr></tbody></table></div>');
+  expect(mdHtml("a|b\n-|-:\n1|2")).toContain('<td style="text-align:right">2</td>');
+  expect(mdHtml("| a |\n- ")).toBe("<p>| a |</p><ul><li></li></ul>");
+  expect(mdHtml("- a | b\n- | -")).toBe("<ul><li>a | b</li><li>| -</li></ul>");
+  // Another number of columns is no table, and does not cut the list it stands in.
+  expect(mdHtml("- a | b\n---\n")).toBe("<ul><li>a | b</li></ul><hr>");
+});
