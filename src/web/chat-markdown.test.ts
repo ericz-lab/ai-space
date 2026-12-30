@@ -172,3 +172,12 @@ test("one dash under each column makes a table; a list's lone dash does not", ()
   // Another number of columns is no table, and does not cut the list it stands in.
   expect(mdHtml("- a | b\n---\n")).toBe("<ul><li>a | b</li></ul><hr>");
 });
+
+test("the underscores and stars of names and paths stay", () => {
+  for (const s of ["src/__tests__/x.ts and pkg/__init__.py", "__init__.py", "MY__VAR and OTHER__VAR", "mcp__github__create_issue", "src/**/*.ts and test/**/*.ts", "**/*.ts,**/*.js", "src/**, test/**", "src/**,test/**", "src/*.ts and test/*.ts", "*.ts,*.tsx", "a __ b __ c"]) expect(mdHtml(s)).toBe(`<p>${s}</p>`);
+  // Marks beside words, punctuation and Chinese are marks still.
+  expect(mdHtml("__a__, __b c__ 这是__重点__内容 (__d__)")).toBe("<p><strong>a</strong>, <strong>b c</strong> 这是<strong>重点</strong>内容 (<strong>d</strong>)</p>");
+  expect(mdHtml("___x___ *a* *b* 中*文*字")).toBe("<p><em><strong>x</strong></em> <em>a</em> <em>b</em> 中<em>文</em>字</p>");
+  expect(mdHtml("**src/** **/etc/hosts** **A**/**B** `a`**`b`**")).toBe("<p><strong>src/</strong> <strong>/etc/hosts</strong> <strong>A</strong>/<strong>B</strong> <code>a</code><strong><code>b</code></strong></p>");
+  expect(mdHtml("**see src/**/*.ts\nnow**")).toBe("<p><strong>see src/**/*.ts</strong></p><p><strong>now</strong></p>");
+});

@@ -59,17 +59,30 @@ const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
 /** The same of the source as written, before it is escaped. */
 const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))\)`, "g");
 
+/** `__bold__`, not a name that holds or touches the marks: `mcp__github__search`, `src/__tests__/a.ts`, `__init__.py`. */
+const UNDERSCORED = /(^|[^A-Za-z0-9/])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/]|\.[A-Za-z0-9])/g;
+/** `*italic*`, not the stars of `src/*.ts, test/*.ts`. */
+const STARRED = /(^|[^*/])\*(?!\.[A-Za-z])(?=\S)([^*]*[^*\s/])\*(?!\*)/g;
+
+/** Whether a `**` or `~~` between two pieces of text may open and close: not between two slashes, nor where a path's stars begin or end it (`**` + `/*.ts`, `src/**`). */
+function flanks(before: string, after: string): { opens: boolean; closes: boolean } {
+  const slash = before.endsWith("/");
+  if (slash && after.startsWith("/")) return { opens: false, closes: false };
+  return { opens: /^\S/.test(after) && !after.startsWith("/*") && !(slash && /^[.,;:)\]|，。、；：）]/.test(after)), closes: /\S/.test(before.at(-1) ?? "") };
+}
+
 /** Text between two `mark`s in `tag`: one opens before a character and closes after one, so `2 ** 3 ** 4` stays as written. */
 function between(text: string, mark: string, tag: string): string {
   const parts = text.split(mark);
   let out = parts[0]!;
   let open: number | null = null;
   for (let i = 1; i < parts.length; i++) {
-    if (open !== null && /\S$/.test(parts[i - 1]!)) {
+    const { opens, closes } = flanks(parts[i - 1]!, parts[i]!);
+    if (open !== null && closes) {
       out = `${out.slice(0, open)}<${tag}>${out.slice(open + mark.length)}</${tag}>`;
       open = null;
     } else {
-      if (open === null && /^\S/.test(parts[i]!)) open = out.length;
+      if (open === null && opens) open = out.length;
       out += mark;
     }
     out += parts[i]!;
@@ -129,8 +142,8 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
 ;
   return restore(between(between(text, "**", "strong"), "~~", "del")
-    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-    .replace(/(?<!\*)\*(?=\S)([^*]*[^*\s])\*(?!\*)/g, "<em>$1</em>")
+    .replace(UNDERSCORED, "$1<strong>$2</strong>")
+    .replace(STARRED, "$1<em>$2</em>")
     .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>"));
 }
 function cells(line: string): string[] {
@@ -187,10 +200,11 @@ function boldOf(line: string, within: boolean): { open: boolean; closes: boolean
   let open = within;
   let closes = false;
   for (let i = 1; i < parts.length; i++) {
-    if (open && /\S$/.test(parts[i - 1]!)) {
+    const mark = flanks(parts[i - 1]!, parts[i]!);
+    if (open && mark.closes) {
       open = false;
       closes = true;
-    } else if (!open && /^\S/.test(parts[i]!)) open = true;
+    } else if (!open && mark.opens) open = true;
   }
   return { open, closes: closes && within };
 }
