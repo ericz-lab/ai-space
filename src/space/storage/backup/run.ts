@@ -179,7 +179,10 @@ async function startedAfter(pid: number, lockAgeMs: number): Promise<boolean> {
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  // By the rounded figure: one byte under a megabyte is 1.0 MB, not 1024.0 KB.
+  const kb = (n / 1024).toFixed(1);
+  if (Number(kb) < 1024) return `${kb} KB`;
+  const mb = (n / 1024 / 1024).toFixed(1);
+  if (Number(mb) < 1024) return `${mb} MB`;
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }

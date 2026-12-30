@@ -10,7 +10,7 @@ import { createBackupRoutes } from "./api.ts";
 import { jobFor } from "./cli.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
 import { restoreSnapshot } from "./restore.ts";
-import { type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
+import { formatBytes, type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
 import { createArchive, extractArchive, unpackedFiles } from "./archive.ts";
 import { excludeMatcher, splitPassword } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
@@ -608,4 +608,8 @@ describe("helpers", () => {
     expect(m("main.db", false)).toBe(false);
     expect(m("watchlist.json", false)).toBe(false);
   });
+});
+
+test("a size just below a unit is said in the next one", () => {
+  expect([1023, 1024, 1_048_474, 1_048_575, 1_073_741_823, 5 * 1024 ** 3].map(formatBytes)).toEqual(["1023 B", "1.0 KB", "1023.9 KB", "1.0 MB", "1.00 GB", "5.00 GB"]);
 });

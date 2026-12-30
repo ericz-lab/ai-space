@@ -79,6 +79,9 @@ describe("token counts", () => {
     expect(fmtTokens(42_400)).toBe("42K");
     expect(fmtTokens(2_000_000)).toBe("2.00M");
     expect(fmtTokens(2_689_400_000)).toBe("2.69B");
+    // Just below a unit, the rounded figure takes the next one.
+    expect([9_949, 9_999, 999_499, 999_950, 9_999_999, 999_949_999, 999_999_999].map(fmtTokens)).toEqual(["9.9K", "10K", "999K", "1.00M", "10.0M", "999.9M", "1.00B"]);
+    expect([9_999, 999_499, 999_950].map(fmtTokensShort)).toEqual(["10k", "999k", "1.0M"]);
   });
 
   test("a transcript's count: short, lower-case k", () => {

@@ -99,18 +99,20 @@ export const scheduleText = (s: Schedule, lang: Lang = "en") => {
 // Two formats on purpose: a usage table lines its figures up with a capital unit and more digits,
 // a transcript's footer keeps the count short.
 
+// The unit and its digits are chosen by the rounded figure, so 999,950 is 1.00M, not 1000K.
+
 /** A usage figure: 1234 → 1.2K, 1234567 → 1.23M, 2689400000 → 2.69B; a missing figure is a dash. */
 export const fmtTokens = (n: number | undefined): string => {
   if (n === undefined) return "–";
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K`;
+  if (n >= 999_950_000) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 999_500) return `${(n / 1e6).toFixed(n >= 9_995_000 ? 1 : 2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 9_950 ? 0 : 1)}K`;
   return String(n);
 };
 
 /** A count in a transcript (Develop): 950, 12.3k, 42k, 1.2M. */
 export function fmtTokensShort(n: number): string {
   if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  if (n < 999_500) return `${(n / 1000).toFixed(n < 9_950 ? 1 : 0)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
