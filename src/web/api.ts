@@ -214,7 +214,6 @@ export type WidgetInfo = {
   frame?: { w: number; h: number };
 } & ({ ok: true; items: WidgetItem[]; blocks?: WidgetBlock[]; views?: WidgetViewDef[]; actions?: CardAction[]; asOf?: string; staleAfterMs?: number } | { ok: false; error: string });
 
-/** One peer machine as `GET /api/services` and `GET /api/peers` report it. */
 /** One cell of the model status table (docs/model-machines.md#status): a runtime on a machine ("" = this one). */
 export type MachineCell = {
   machine: string;
@@ -354,7 +353,9 @@ export async function loadPeer<T extends object>(peer: string, path: string, pic
 
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const j = (await r.json()) as T & { ok: boolean; error?: string; code?: string; reason?: string };
+  // A proxy's or a tunnel's own answer is a page, not JSON.
+  const j = (await r.json().catch(() => null)) as (T & { ok: boolean; error?: string; code?: string; reason?: string }) | null;
+  if (!j) throw new Error(`HTTP ${r.status}`);
   if (!j.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), j.code ? { code: j.code } : {}, j.reason ? { reason: j.reason } : {});
   return j;
 }
