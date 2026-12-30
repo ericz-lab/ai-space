@@ -216,6 +216,19 @@ class SpaceApiTests {
         assertTrue(error is SpaceApiError.Http)
     }
 
+    @Test fun anAnswerDueSoonHasAConnectionToItself() = runBlocking {
+        val api = api()
+        repeat(4) { server.enqueue(MockResponse().setBody("{}")) }
+        api.text("/api/apps")
+        repeat(2) { api.answer("POST", "/r", JSONObject(), within = 5_000) }
+        api.text("/api/apps")
+        // Neither took the connection that was kept, which the last read still finds.
+        assertEquals(listOf(0, 0, 0, 1), List(4) { server.takeRequest(5, TimeUnit.SECONDS)!!.sequenceNumber })
+        // Nobody answers: the call ends by itself.
+        val error = runCatching { withTimeout(5_000) { api.answer("POST", "/r", JSONObject(), within = 200) } }.exceptionOrNull()
+        assertTrue("$error", error is IOException)
+    }
+
     @Test fun aNetworkFailureIsNotASignIn() {
         val dead = SpaceApi(URI("http://127.0.0.1:1/"), CookieSource.none)
         try {

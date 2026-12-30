@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,8 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -132,6 +136,7 @@ fun TerminalPage(store: TerminalStore) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     // A surface per tab: each keeps its own emulator and scrollback in its session.
                     TerminalSurface(tab.screen, dark, Modifier.fillMaxSize())
+                    if (tab.session.state == TerminalSession.State.lost) Lost(tab.session, Modifier.align(Alignment.TopCenter))
                     if (tab.session.state == TerminalSession.State.closed) {
                         // A new shell on the same machine, in the tab's place.
                         val machine = machines.firstOrNull { it.id == tab.session.machine.id }
@@ -160,6 +165,29 @@ fun TerminalPage(store: TerminalStore) {
     if (store.showingRecent) RecentSheet(store)
     store.asking?.let { ask -> PassphraseDialog(store, ask) }
     store.confirmingEnd?.let { id -> EndDialog(store, id) }
+}
+
+/** Over a tab whose connection broke: what is on the screen is not live, and typing goes nowhere. */
+@Composable
+private fun Lost(session: TerminalSession, modifier: Modifier) {
+    val t = AiTheme.tokens
+    val shape = RoundedCornerShape(12.dp)
+    val needs = session.needs
+    Row(
+        modifier.fillMaxWidth().padding(8.dp).shadow(6.dp, shape).background(t.solid, shape).padding(start = 14.dp, end = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (needs == null) CircularProgressIndicator(Modifier.size(12.dp), color = t.secondaryText, strokeWidth = 2.dp)
+        Text(
+            needs ?: stringResource(R.string.terminal_reconnecting),
+            style = MaterialTheme.typography.bodySmall,
+            color = t.text,
+            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+        )
+        TextButton(onClick = { session.wake() }) { Text(stringResource(R.string.terminal_retry)) }
+    }
 }
 
 /** An open session is ended only after a question: what runs in it stops. */
@@ -244,6 +272,7 @@ private fun recentDetail(row: TerminalRecent): String {
     when (reason) {
         "exit" -> parts.add(row.exitCode?.let { stringResource(R.string.terminal_exit_code, it) } ?: stringResource(R.string.terminal_ended_signal))
         "closed" -> parts.add(stringResource(R.string.terminal_client_left))
+        "dropped" -> parts.add(stringResource(R.string.terminal_connection_lost))
         "idle" -> parts.add(stringResource(R.string.terminal_idle))
         "killed" -> parts.add(stringResource(R.string.terminal_killed))
         "lost" -> parts.add(stringResource(R.string.terminal_lost))
@@ -295,13 +324,14 @@ private fun TabStrip(store: TerminalStore) {
 private fun TabChip(tab: TerminalTab, session: TerminalSession, selected: Boolean, select: () -> Unit, close: () -> Unit) {
     val t = AiTheme.tokens
     val colour = when (session.state) {
-        TerminalSession.State.connecting -> ThemeTokens.warning
+        TerminalSession.State.connecting, TerminalSession.State.lost -> ThemeTokens.warning
         TerminalSession.State.open -> ThemeTokens.success
         TerminalSession.State.closed -> t.secondaryText
     }
     val state = when (session.state) {
         TerminalSession.State.connecting -> stringResource(R.string.terminal_state_connecting)
         TerminalSession.State.open -> stringResource(R.string.terminal_state_open)
+        TerminalSession.State.lost -> stringResource(R.string.terminal_state_lost)
         TerminalSession.State.closed -> stringResource(R.string.terminal_state_closed)
     }
     Row(
@@ -355,13 +385,13 @@ private fun PassphraseDialog(store: TerminalStore, ask: TerminalStore.Ask) {
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { store.submit(ask.machine) }),
+                    keyboardActions = KeyboardActions(onGo = { store.submit(ask) }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { store.submit(ask.machine) }) { Text(stringResource(R.string.terminal_open)) }
+            TextButton(onClick = { store.submit(ask) }) { Text(stringResource(R.string.terminal_open)) }
         },
         dismissButton = {
             TextButton(onClick = {
