@@ -49,6 +49,33 @@ describe("commit", () => {
     expect(await sh(empty, "status", "--porcelain")).toBe("?? y");
   });
 
+  test("a name changed in case only, where git takes both for one file: committed, what else is staged left alone", async () => {
+    for (const edited of [false, true]) {
+      const dir = await repo(`recased-${edited}`);
+      await mkdir(join(dir, "Lib"));
+      await writeFile(join(dir, "Lib", "Foo.ts"), "one\n");
+      await sh(dir, "add", "-A");
+      await sh(dir, "commit", "-q", "-m", "foo");
+      // As on macOS and Windows, wherever the test runs.
+      await sh(dir, "config", "core.ignorecase", "true");
+      await sh(dir, "mv", "Lib/Foo.ts", "Lib/foo.ts");
+      if (edited) await writeFile(join(dir, "Lib", "foo.ts"), "two\n");
+      await writeFile(join(dir, "a.txt"), "staged\n");
+      await sh(dir, "add", "a.txt");
+      const s = service(dir);
+      await hook(dir, "pre-commit", "exit 1");
+      const before = await sh(dir, "status", "--porcelain");
+      if (!windows) expect(await commit(s, "rename", ["Lib/Foo.ts", "Lib/foo.ts"])).toMatchObject({ state: "failed", reason: "hook" });
+      expect(await sh(dir, "status", "--porcelain")).toBe(before);
+      await hook(dir, "pre-commit", "git diff --cached --name-only --no-renames > .git/seen");
+      expect(await commit(s, "rename", ["Lib/Foo.ts", "Lib/foo.ts"])).toMatchObject({ state: "done", commit: { files: 2, extra: [] } });
+      if (!windows) expect(await Bun.file(join(dir, ".git", "seen")).text()).toBe("Lib/Foo.ts\nLib/foo.ts\n");
+      expect((await sh(dir, "ls-tree", "-r", "--name-only", "HEAD")).split("\n")).toEqual(["Lib/foo.ts", "a.txt", "b.txt"]);
+      expect(await sh(dir, "show", "HEAD:Lib/foo.ts")).toBe(edited ? "two" : "one");
+      expect(await sh(dir, "status", "--porcelain")).toBe("M  a.txt");
+    }
+  });
+
   test("a file that was not listed, changed since, or is not changed any more refuses the commit", async () => {
     const dir = await repo("stamps");
     await writeFile(join(dir, "a.txt"), "two\n");

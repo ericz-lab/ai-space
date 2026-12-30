@@ -593,7 +593,8 @@ request while the branch has no open one. The next step is the filled button.
   times), and the Server refuses the whole commit when one changed since (409 `changed`), so what is
   committed is what the person had in front of them. `git commit --only` takes the ticked paths
   from the working tree and leaves anything else staged as it was; a file staged in part goes in
-  whole. A repository's own hook may still add files: git allows it, and the outcome names them.
+  whole. A name changed in case only (`Foo.ts` to `foo.ts`), which `--only` refuses where the file system
+  takes both for one file, is committed through an index of its own with the same result. A repository's own hook may still add files: git allows it, and the outcome names them.
   "Draft it for me" asks a small model for a message from the ticked files' diff (tag
   `develop.commit`, [model.md](model.md)); it only fills the box, and never over what was typed.
 - **Push** sends the branch to the branch of the same name, never forced, without tags, and sets the
