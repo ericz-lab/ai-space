@@ -1,4 +1,5 @@
-import { approvalTitle, COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { ACP_CLIENT, ACP_PROTOCOL_VERSION, acpOptions, acpOutcome, AcpPeer, acpText, type AcpOption, type RpcId } from "./acp-peer.ts";
+import { approvalTitle, COMPACTING, compactedLine, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, rememberCall, type LiveProcess } from "./live.ts";
 import { commandsLine, type RuntimeCommand, reportedCommands } from "./claude-live.ts";
 import { quiet } from "./process.ts";
 import { SESSION_ID_RE, addCompact, toolHint } from "./transcripts.ts";
@@ -32,7 +33,6 @@ import { CHAT_EFFORTS, type ApprovalDecision, type ChatCallbacks, type ChatHandl
  *   Antigravity's private database files.
  */
 
-const PROTOCOL_VERSION = 1;
 const THOUGHT_LEVEL_CONFIG_ID = "thought_level";
 const TRANSCRIPT_TIMEOUT_MS = 10_000;
 
@@ -59,8 +59,6 @@ type Rpc = {
   error?: { code?: number; message?: string };
 };
 
-type Content = { type?: string; text?: string; content?: unknown };
-
 type Update = {
   sessionUpdate?: string;
   content?: unknown;
@@ -76,8 +74,7 @@ type Update = {
 };
 
 type SeenTool = { title: string; name?: string; input?: unknown };
-type Option = { optionId: string; kind: string };
-type Approval = { rpcId: number | string; options: Option[] };
+type Approval = { rpcId: RpcId; options: AcpOption[] };
 
 type Turn = {
   cb: ChatCallbacks;
@@ -93,23 +90,7 @@ type Turn = {
   stopTimer?: ReturnType<typeof setTimeout>;
 };
 
-/** Read the text of a prompt/update content block or a tool result's content list. */
-export function acpContentText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (content && typeof content === "object" && !Array.isArray(content)) {
-    const c = content as Content;
-    return c.type === "text" && typeof c.text === "string" ? c.text : "";
-  }
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const item of content) {
-    if (!item || typeof item !== "object") continue;
-    const c = item as Content;
-    if (c.type === "content") parts.push(acpContentText(c.content));
-    else if (typeof c.text === "string") parts.push(c.text);
-  }
-  return parts.filter(Boolean).join("\n");
-}
+export { acpText as acpContentText };
 
 function configValue(options: unknown, id: string): string | undefined {
   if (!Array.isArray(options)) return undefined;
@@ -125,18 +106,12 @@ export type AgyLiveOptions = {
 export class AgyLive implements LiveProcess {
   readonly fingerprint: string;
   sid: string | null;
-  alive = true;
-  private readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  private readonly peer: AcpPeer;
   private readonly ready: Promise<string>;
-  private readonly calls = new Map<number, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }>();
   private readonly tools = new Map<string, SeenTool>();
   private readonly first: ChatTurn;
   private current: Turn | null = null;
   private approvals: PendingApprovals<Approval> | null = null;
-  private serial = 0;
-  private stderr: { text: () => string } = { text: () => "" };
-  /** Why stdout could not be read further (an event line over the limit); the turn ends with it. */
-  private readError: string | undefined;
   private model: string | undefined;
   private mode = "default";
   private effort: string | undefined;
@@ -149,25 +124,30 @@ export class AgyLive implements LiveProcess {
     this.first = opts.turn;
     this.fingerprint = agyLiveFingerprint(opts.turn);
     this.sid = opts.turn.fork ? null : opts.turn.sessionId ?? null;
-    const args = [...opts.bin, "acp", ...(opts.turn.permissionMode === "bypassPermissions" ? ["--dangerously-skip-permissions"] : [])];
-    this.proc = Bun.spawn(args, {
+    this.peer = new AcpPeer({
+      cmd: [...opts.bin, "acp", ...(opts.turn.permissionMode === "bypassPermissions" ? ["--dangerously-skip-permissions"] : [])],
       cwd: opts.turn.cwd,
       env: opts.turn.env ?? process.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
+      label: "Antigravity CLI",
+      unexplained: "Antigravity ACP protocol error",
+      onNotify: (method, params) => {
+        if (method === "session/update") this.update(params);
+      },
+      onRequest: (id, method, params) => {
+        if (method !== "session/request_permission" || !params) return false;
+        this.permission(id, params);
+        return true;
+      },
+      onExit: (why) => {
+        if (this.current) this.endTurn(this.current.stopping ? "stopped" : why);
+      },
     });
-    const proc = this.proc;
-    this.stderr = tail(proc.stderr);
-    void readLines(proc.stdout, (line) => this.line(line))
-      .catch((e: unknown) => {
-        this.readError = (e as Error).message;
-        this.kill();
-      })
-      .then(() => proc.exited)
-      .then((code) => this.exited(code));
     this.ready = this.open();
-    this.ready.catch(() => this.kill());
+    this.ready.catch(() => this.peer.kill());
+  }
+
+  get alive(): boolean {
+    return this.peer.alive;
   }
 
   get busy(): boolean {
@@ -187,19 +167,19 @@ export class AgyLive implements LiveProcess {
 
       const wantMode = agyAcpMode(turn.permissionMode);
       if (wantMode !== this.mode) {
-        await this.call("session/set_mode", { sessionId: sid, modeId: wantMode });
+        await this.peer.call("session/set_mode", { sessionId: sid, modeId: wantMode });
         if (this.current !== t) return;
         this.mode = wantMode;
       }
       if (turn.model && turn.model !== this.model) {
-        await this.call("session/set_model", { sessionId: sid, modelId: turn.model });
+        await this.peer.call("session/set_model", { sessionId: sid, modelId: turn.model });
         if (this.current !== t) return;
         this.model = turn.model;
       }
       const wantEffort = turn.effort && (CHAT_EFFORTS as readonly string[]).includes(turn.effort) ? turn.effort : undefined;
       if (wantEffort && wantEffort !== this.effort) {
         try {
-          await this.call("session/set_config_option", { sessionId: sid, configId: THOUGHT_LEVEL_CONFIG_ID, value: wantEffort });
+          await this.peer.call("session/set_config_option", { sessionId: sid, configId: THOUGHT_LEVEL_CONFIG_ID, value: wantEffort });
           if (this.current !== t) return;
           this.effort = wantEffort;
         } catch {
@@ -216,7 +196,7 @@ export class AgyLive implements LiveProcess {
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),
         ...(turn.images ?? []).map((image) => ({ type: "image", data: image.data, mimeType: image.mediaType })),
       ];
-      const result = await this.call("session/prompt", { sessionId: sid, prompt });
+      const result = await this.peer.call("session/prompt", { sessionId: sid, prompt });
       if (this.current !== t) return;
       const reason = String(result.stopReason ?? "end_turn");
       this.flushText(t);
@@ -242,19 +222,11 @@ export class AgyLive implements LiveProcess {
   }
 
   get whenExited(): Promise<number> {
-    return this.proc.exited;
+    return this.peer.whenExited;
   }
 
   close(): void {
-    if (!this.alive) return;
-    if (this.sid) this.write({ jsonrpc: "2.0", id: ++this.serial, method: "session/close", params: { sessionId: this.sid } });
-    this.alive = false;
-    try {
-      quiet(this.proc.stdin.end());
-    } catch {
-      /* already closed */
-    }
-    setTimeout(() => this.kill(), 500).unref?.();
+    this.peer.close(this.sid ? { method: "session/close", params: { sessionId: this.sid } } : undefined);
   }
 
   // ------------------------------------------------------------------ turn operations
@@ -264,12 +236,12 @@ export class AgyLive implements LiveProcess {
     t.stopping = true;
     for (const id of this.approvals?.ids() ?? []) this.respond(t, id, "deny");
     this.cancel();
-    t.stopTimer = setTimeout(() => this.kill(), LIVE_STOP_GRACE_MS);
+    t.stopTimer = setTimeout(() => this.peer.kill(), LIVE_STOP_GRACE_MS);
     t.stopTimer.unref?.();
   }
 
   private cancel(): void {
-    if (this.sid) this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sid } });
+    if (this.sid) this.peer.notify("session/cancel", { sessionId: this.sid });
   }
 
   private respond(t: Turn, id: string, decision: ApprovalDecision): boolean {
@@ -279,24 +251,20 @@ export class AgyLive implements LiveProcess {
     const option = decision === "allow"
       ? approval.options.find((o) => o.kind === "allow_once") ?? approval.options.find((o) => o.kind === "allow_always")
       : approval.options.find((o) => o.kind === "reject_once") ?? approval.options.find((o) => o.kind === "reject_always");
-    this.write({
-      jsonrpc: "2.0",
-      id: approval.rpcId,
-      result: option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } },
-    });
+    this.peer.answer(approval.rpcId, acpOutcome(option));
     return true;
   }
 
   // ------------------------------------------------------------------ protocol
 
   private async open(): Promise<string> {
-    const init = await this.call("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: "ai-space", version: "1.0" } });
+    const init = await this.peer.call("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: ACP_CLIENT });
     const caps = init.agentCapabilities as { promptCapabilities?: { image?: unknown } } | undefined;
     this.imageSupport = caps?.promptCapabilities?.image === true;
     const base = { cwd: this.first.cwd, mcpServers: [] };
     const result = this.first.sessionId
-      ? await this.call(this.first.fork ? "session/fork" : "session/resume", { sessionId: this.first.sessionId, ...base })
-      : await this.call("session/new", {
+      ? await this.peer.call(this.first.fork ? "session/fork" : "session/resume", { sessionId: this.first.sessionId, ...base })
+      : await this.peer.call("session/new", {
           ...base,
           ...(this.first.systemPrompt ? { _meta: { systemPrompt: { append: this.first.systemPrompt } } } : {}),
         });
@@ -311,58 +279,21 @@ export class AgyLive implements LiveProcess {
     return sid;
   }
 
-  private call(method: string, params: unknown): Promise<Record<string, unknown>> {
-    if (!this.alive) return Promise.reject(new Error("Antigravity CLI is not running"));
-    const id = ++this.serial;
-    return new Promise((resolve, reject) => {
-      this.calls.set(id, { resolve, reject });
-      this.write({ jsonrpc: "2.0", id, method, params });
-    });
-  }
-
-  private line(line: string): void {
-    let m: Rpc;
-    try {
-      m = JSON.parse(line) as Rpc;
-    } catch {
-      return;
-    }
-    if (!m || typeof m !== "object") return;
-    if (m.method && m.id !== undefined) return this.serverRequest(m);
-    if (m.id !== undefined) {
-      const call = this.calls.get(Number(m.id));
-      if (!call) return;
-      this.calls.delete(Number(m.id));
-      if (m.error) call.reject(new Error(m.error.message ?? "Antigravity ACP protocol error"));
-      else call.resolve(m.result ?? {});
-      return;
-    }
-    if (m.method === "session/update" && m.params) this.update(m.params);
-  }
-
-  private serverRequest(m: Rpc): void {
-    if (m.method === "session/request_permission" && m.params) return this.permission(m);
-    this.write({ jsonrpc: "2.0", id: m.id!, error: { code: -32601, message: `ai-space does not handle ${m.method}` } });
-  }
-
-  private permission(m: Rpc): void {
-    const params = m.params ?? {};
+  private permission(rpcId: RpcId, params: Record<string, unknown>): void {
     const callId = String((params.toolCall as { toolCallId?: string } | undefined)?.toolCallId ?? "");
     const seen = this.tools.get(callId);
-    const options = (Array.isArray(params.options) ? params.options : [])
-      .filter((o): o is Option => Boolean(o) && typeof o === "object" && typeof (o as Option).optionId === "string" && typeof (o as Option).kind === "string")
-      .map((o) => ({ optionId: o.optionId, kind: o.kind }));
+    const options = acpOptions(params.options);
     const t = this.current;
     if (!t || t.stopping || !this.approvals || (this.sid && typeof params.sessionId === "string" && params.sessionId !== this.sid)) {
-      this.write({ jsonrpc: "2.0", id: m.id!, result: { outcome: { outcome: "cancelled" } } });
+      this.peer.answer(rpcId, acpOutcome(undefined));
       return;
     }
     const input = seen?.input;
     const reason = input && typeof input === "object"
       ? [(input as Record<string, unknown>).description, (input as Record<string, unknown>).justification].find((v) => typeof v === "string" && v)
       : undefined;
-    const id = `agy-${String(m.id)}`;
-    this.approvals.add(id, { rpcId: m.id!, options }, {
+    const id = `agy-${String(rpcId)}`;
+    this.approvals.add(id, { rpcId, options }, {
       tool: seen?.name ?? seen?.title ?? "Tool",
       title: approvalTitle(input) || seen?.title || "Antigravity CLI",
       ...(typeof reason === "string" ? { detail: reason.slice(0, 2000) } : {}),
@@ -393,7 +324,7 @@ export class AgyLive implements LiveProcess {
       // A chunk is a piece of one message, often cut mid-line or mid-word: stream it as
       // a delta and send the message whole later, since a whole `assistant` message is
       // read as a separate paragraph (a blank line between two of them breaks Markdown).
-      const text = acpContentText(u.content);
+      const text = acpText(u.content);
       if (!text) return;
       if (t.compact && t.worded && !t.spoke) t.cb.onEvent(compactedLine("manual", this.used));
       t.spoke = true;
@@ -411,7 +342,7 @@ export class AgyLive implements LiveProcess {
     if (u.sessionUpdate === "tool_call_update" && u.toolCallId && (u.status === "completed" || u.status === "failed")) {
       const seen = this.tools.get(u.toolCallId);
       if (seen && typeof u.title === "string" && u.title) seen.title = u.title;
-      const output = acpContentText(u.content) || (typeof u.rawOutput === "string" ? u.rawOutput : "");
+      const output = acpText(u.content) || (typeof u.rawOutput === "string" ? u.rawOutput : "");
       emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: u.toolCallId, is_error: u.status === "failed", content: clipOutput(output, 12_000) }] } });
     }
   }
@@ -433,33 +364,6 @@ export class AgyLive implements LiveProcess {
     this.current = null;
     this.approvals = null;
     t.cb.onFinish(error);
-  }
-
-  private exited(code: number): void {
-    this.alive = false;
-    for (const call of this.calls.values()) call.reject(new Error("Antigravity CLI exited"));
-    this.calls.clear();
-    if (!this.current) return;
-    this.endTurn(this.current.stopping ? "stopped" : (this.readError ?? (this.stderr.text().trim() || `Antigravity CLI exited with ${code}`)).slice(-800));
-  }
-
-  private write(message: unknown): void {
-    if (!this.alive) return;
-    try {
-      // An asynchronous failure (EPIPE) kills too, so exited() still ends the turn with the error.
-      for (const r of [this.proc.stdin.write(JSON.stringify(message) + "\n"), this.proc.stdin.flush()]) if (r instanceof Promise) r.catch(() => this.kill());
-    } catch {
-      this.kill();
-    }
-  }
-
-  private kill(): void {
-    this.alive = false;
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
   }
 }
 
@@ -573,13 +477,13 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
       if (m.method === "session/update" && m.params) {
         const u = (m.params.update ?? {}) as Update;
         if (u.sessionUpdate === "user_message_chunk") {
-          const text = acpContentText(u.content);
+          const text = acpText(u.content);
           if (asked === "alone" && /^\s/.test(text)) return void (asked = "worded");
           settleCompact(false);
           if (text.trim() === "/compact") asked = "alone";
           else if (text) addUserText(text);
         } else if (u.sessionUpdate === "agent_message_chunk") {
-          const text = acpContentText(u.content);
+          const text = acpText(u.content);
           if (text) {
             settleCompact(true);
             addAiText(text);
@@ -590,7 +494,7 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
         } else if (u.sessionUpdate === "tool_call_update" && u.toolCallId && (u.status === "completed" || u.status === "failed")) {
           const step = calls.get(u.toolCallId);
           if (step) {
-            const output = acpContentText(u.content) || (typeof u.rawOutput === "string" ? u.rawOutput : "");
+            const output = acpText(u.content) || (typeof u.rawOutput === "string" ? u.rawOutput : "");
             step.output = clipOutput(output, 12_000);
             step.failed = u.status === "failed";
           }
@@ -601,6 +505,6 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
       .then(() => proc.exited)
       .then(() => finish(null));
 
-    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: "ai-space", version: "1.0" } } });
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: ACP_CLIENT } });
   });
 }
