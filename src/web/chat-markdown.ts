@@ -1,4 +1,5 @@
 import { splitChoices } from "../space/agents/choices.ts";
+import { hidePipes, mathBlockAt, showPipes, stashMath } from "./math-text.ts";
 
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
@@ -58,7 +59,7 @@ const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").
 
 /** Code between backticks, and a character kept from being markup. */
 const CODE = /(`+)([\s\S]*?[^`])\1(?!`)/g;
-const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~-])/g;
+const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~$-])/g;
 /**
  * A path on Windows up to its last backslash, `C:\Users\me\` or `\\server\share\`, a folder's name of a few words too. Its
  * backslashes are no escapes (`\.codex`), save two for one, as a careful agent writes them.
@@ -133,7 +134,8 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
-  const text = keepPaths(escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`)), BACKSLASH)
+  const coded = escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`));
+  const text = keepPaths(stashMath(coded, stash), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
     .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
       const raw = target(spaced ?? bare!);
@@ -169,13 +171,13 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
 function cells(line: string): string[] {
   const row: string[] = [];
   let escaped = false;
-  for (const part of line.trim().replace(/^\|/, "").split("|")) {
+  for (const part of hidePipes(line.trim().replace(/^\|/, "")).split("|")) {
     if (escaped) row[row.length - 1] += `|${part}`;
     else row.push(part);
     escaped = part.endsWith("\\");
   }
   if (row.length > 1 && !row.at(-1)) row.pop();
-  return row.map((s) => s.trim());
+  return row.map((s) => showPipes(s).trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 /** What opens a code block; with a backtick after them, three are inline code (```` ```npm install``` ````). */
@@ -279,6 +281,13 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       closeLists();
       out += `<pre>${escape(fence.code)}</pre>`;
       i = fence.end;
+      continue;
+    }
+    const math = mathBlockAt(lines, i, escape);
+    if (math) {
+      closeLists();
+      out += math.html;
+      i = math.end;
       continue;
     }
     let line = lines[i]!;

@@ -1579,6 +1579,9 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
   background: color-mix(in srgb, var(--link) 8%, transparent); border-start-end-radius: 8px; border-end-end-radius: 8px; color: var(--muted);
 }
 .md hr { border: 0; border-top: 1px solid var(--glass-border); margin: 10px 0; }
+/* A formula (math.ts); one on its own line scrolls sideways when it is wider than the reply. */
+md-math[display] { display: block; margin: 8px 0; overflow: auto hidden; }
+md-math[display] > .katex-display { margin: 4px 0; }
 /* A table fits the reply's width and its cells wrap: words stay whole, code and links (paths,
    URLs) break anywhere. The wrapper scrolls sideways only when the columns at their narrowest
    (the longest word, or the minimum width) do not fit. */

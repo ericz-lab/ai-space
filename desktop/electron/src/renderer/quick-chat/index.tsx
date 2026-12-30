@@ -24,6 +24,7 @@ import { type AgentInfo, type AppInfo, getJson, isImgIcon } from "../../../../..
 import { loadAuth } from "../../../../../src/web/Auth.tsx";
 import Chat, { type Draft } from "../../../../../src/web/Chat.tsx";
 import { LangContext, loadLang, LOCALE, localized, translate } from "../../../../../src/web/i18n.ts";
+import { startMath } from "../../../../../src/web/math.ts";
 import { markRelColorMath } from "../../../../../src/web/widgets/mono-accent.ts";
 import { linkedAgent } from "../../../../../src/web/panel-link.ts";
 import { initAppearance } from "../../../../../src/web/theme.ts";
@@ -40,6 +41,7 @@ declare global {
 const bridge = window.quickChat;
 initAppearance();
 markRelColorMath();
+startMath();
 
 type Problem = "signin" | "unreachable" | "noagents";
 

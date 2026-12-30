@@ -903,7 +903,7 @@ WebSearch; TodoWrite, Claude Code's Task tools and Codex's plan (`turn/plan/upda
 `update_plan` call) as one row each, a click from the list as it stood then
 ([runtimes.md](runtimes.md#the-list-of-steps)); thinking as a quiet folded row; Task with its nested steps; `mcp__server__tool` (and
 Codex's MCP calls) as server and tool. Replies are Markdown with code blocks split out, each with
-its language and Copy; no syntax colouring.
+its language and Copy; no syntax colouring. [Formulas](panel.md#formulas) are drawn.
 
 **Approvals.** An inline card: Deny, Allow, and "Allow for this session" when the request offers
 that scope (`scopes: ["session"]` on the approval request). Claude Code offers it when its
