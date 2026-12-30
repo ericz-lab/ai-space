@@ -10,6 +10,7 @@ import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
 import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
+import { pastNpmShim } from "./npm-shim.ts";
 import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
@@ -204,7 +205,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const sid = s.sessionId ?? s.newSessionId;
       const cmd = r.open();
       return {
-        argv: [...cmd.bin, ...claudeCliArgs(s)],
+        argv: pastNpmShim([...cmd.bin, ...claudeCliArgs(s)], s.env),
         done: cmd.done,
         env: (spec.gatewayUrl || space ? r.env(s.env) : s.env) ?? s.env,
         conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
@@ -544,7 +545,7 @@ function withShare(shares: TurnShares, line: string): string {
 function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () => void } {
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(cmd, { cwd: folderThere(t.cwd), env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(pastNpmShim(cmd, t.env), { cwd: folderThere(t.cwd), env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     sendInput(proc.stdin, chatInput(t));
   } catch (e) {
     queueMicrotask(() => cb.onFinish(`could not start the runtime: ${(e as Error).message}`));

@@ -13,6 +13,7 @@
 import { access, constants, stat } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { win32 } from "node:path";
+import { pastNpmShim } from "./npm-shim.ts";
 
 export type SpawnOptions = {
   cwd?: string;
@@ -74,7 +75,8 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
   const bin = cmd[0] ?? "";
   if (!(await startable(bin, (opts.env ?? process.env).PATH))) throw new Error(`${bin}: not found or not executable`);
   const setsid = Bun.which("setsid");
-  const proc = Bun.spawn(setsid ? [setsid, ...cmd] : cmd, {
+  const start = pastNpmShim(cmd, opts.env);
+  const proc = Bun.spawn(setsid ? [setsid, ...start] : start, {
     cwd: folderThere(opts.cwd),
     env: opts.env ?? process.env,
     stdin: opts.stdin !== undefined || opts.onStdin ? "pipe" : "ignore",

@@ -193,6 +193,10 @@ A new kind is a name in `RUNTIME_KINDS` (`types.ts`), its spec and the keys `con
 - `chatFeatures` in `types.ts`: what an interactive chat turn does with `plan`, `effort`, a steer and a fork. The panel imports this file, so it holds nothing server-only.
 - `KIND_TRAITS` in `kinds.ts`: the rest of what follows from the kind alone, which the modules that use runtimes ask instead of comparing kind names: the agent CLI's command and sign-in check (the model status table and the inventory), the vendor whose list prices price a chat turn (the Develop page's ledger), whether a chat turn takes images and may resume at an earlier message, how the Develop page's rewind names a turn, the answer options it takes (`full` mode, `serviceTier`, tools, files), whether an agent's manifest tool list applies, the tool that writes a [list of steps](#the-list-of-steps), whether it can run on a `machines:` ssh login, and whether its tiers are offered as the workspace's default model. What also depends on a runtime's configuration (`gateway:`, `provider:`) stays with the code that reads it. `kinds.test.ts` pins one row per kind.
 
+## Windows
+
+A CLI installed with npm on Windows is a `.cmd` file, and cmd.exe changes or cuts a system prompt passed through it. ai-space reads which program the file starts and starts that one itself (`npm-shim.ts`); a `.cmd` of another form is started as it is. Tested on the text of npm's own files, not yet on a Windows machine.
+
 ## Follow-ups
 
 - Further kinds: another coding agent's CLI (its one-shot mode for answers and agent runs, its event stream for chat, usage read from where it records it), model APIs of other vendors.

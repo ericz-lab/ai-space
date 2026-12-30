@@ -1,5 +1,6 @@
 import { TurnShares } from "./claude-figures.ts";
 import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
+import { pastNpmShim } from "./npm-shim.ts";
 import { folderThere, quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
@@ -182,7 +183,7 @@ export class ClaudeLive implements LiveProcess {
     this.model = first.model;
     this.mode = modeOf(first);
     this.effort = effortOf(first);
-    this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: folderThere(first.cwd), env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.proc = Bun.spawn(pastNpmShim([...bin, ...claudeLiveArgs(first, extra)], first.env), { cwd: folderThere(first.cwd), env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     this.initId = this.requestId();
     this.write({ type: "control_request", request_id: this.initId, request: { subtype: "initialize" } });
     const proc = this.proc;

@@ -845,6 +845,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `types.ts` (the three operations, specs, adapter interface)
 - `kinds.ts` (what each runtime kind can do, one row per kind: its CLI and sign-in command, price vendor, chat images, resuming at an earlier message, rewind, the answer options it takes, ssh machines, the default model choice; the modules that use runtimes ask it instead of comparing kind names; `chatFeatures` stays in `types.ts`, which the panel imports)
 - `process.ts` (spawn and collect with process-group kill)
+- `npm-shim.ts` (Windows: the program an npm-installed CLI's `.cmd` starts, docs/runtimes.md#windows)
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
 - `claude-figures.ts` (a turn's own share of the running totals on Claude Code's result lines, docs/develop.md#a-turns-share-of-claude-codes-totals)
