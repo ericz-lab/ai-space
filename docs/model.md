@@ -229,6 +229,7 @@ A daily budget caps what an app's model calls may spend in one day, in tokens, i
 | the orders desk's goal check (`space`, tag `orders.goal`, [orders.md](orders.md#goals)) | yes, in the Space's budget | yes: it runs because a loop did, not the person; a refusal is a failed check, the topic waits for the person and no round starts |
 | a Developer turn on the Develop page (`space`, tag `develop.turn`, [develop.md](develop.md#usage-and-status)) | yes, in the Space's budget: one row per turn with the runtime's tokens and its cost, else the list price | yes: checked before the turn starts; a refusal is `429` and a notice in the session, never a turn cut off |
 | a Develop session's title (`space`, tag `develop.title`, basic tier) | yes, in the Space's budget | yes: a refusal keeps the first line as the title |
+| a drafted commit message on the Develop page (`space`, tag `develop.commit`, basic tier, [develop.md](develop.md#hand-in-commit-push-pull-request)) | yes, in the Space's budget | yes: a refusal drafts none, and the person writes it |
 | a chat's title (`space`, tag `conversation.title`, basic tier, [unified-shell.md](unified-shell.md#as-built-the-conversation)) | yes, in the Space's budget | yes: a refusal keeps the first message as the title |
 | other agent chat in the panel, orders' topic turns and delegations | no | no |
 

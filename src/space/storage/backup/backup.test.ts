@@ -175,18 +175,34 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     await Bun.write(join(memory, "index.lock"), "x");
     const storage = await StorageService.open({ ws, db, log: () => {} });
     const job = await jobFor(SPACE_APP, { ws, storage, appDirs: async () => [] });
-    expect(job.extra).toEqual([{ dir: memory, as: "memory" }]);
+    expect(job.extra?.[0]).toEqual({ dir: memory, as: "memory" });
     const r = await runBackup(deps, job);
     const sidecar = (await readSidecar(deps.target, r.key))!;
     expect(sidecar.entries.map((e) => e.path)).toEqual(["databases/space.db", "files/memory/.git/HEAD", "files/memory/local/ports.md", "files/memory/prefers-zh.md"]);
     const out = join(ws.home, "restored");
     await restoreSnapshot(deps, { app: SPACE_APP, to: out });
     expect(await Bun.file(join(out, "memory", "prefers-zh.md")).text()).toContain("Answer in Chinese.");
-    await expect(restoreSnapshot(deps, { app: SPACE_APP, inPlace: true })).rejects.toThrow("space.db and the workspace memory");
+    await expect(restoreSnapshot(deps, { app: SPACE_APP, inPlace: true })).rejects.toThrow("restore it with --to");
     // No memory yet: noted, not an error.
     await rm(memory, { recursive: true });
     const again = await runBackup(deps, job);
     expect(again.skipped).toContain(`memory/: ${memory} does not exist`);
+  });
+
+  test("the space app's snapshot carries the files W-Pages and the orders keep beside space.db, and no app's", async () => {
+    const sha = "a".repeat(64);
+    await Bun.write(join(ws.data, "pages", "objects", sha), "<h1>Hi</h1>");
+    await Bun.write(join(ws.data, "pages", "work", "plan", "index.html"), "draft");
+    await Bun.write(join(ws.data, "orders", "images", "1.png"), "png");
+    await Bun.write(join(ws.data, "keep", "note.txt"), "an app's");
+    const storage = await StorageService.open({ ws, db, log: () => {} });
+    const r = await runBackup(deps, await jobFor(SPACE_APP, { ws, storage, appDirs: async () => [] }));
+    const sidecar = (await readSidecar(deps.target, r.key))!;
+    expect(sidecar.entries.map((e) => e.path)).toEqual(["databases/space.db", "files/orders/images/1.png", `files/pages/objects/${sha}`, "files/pages/work/plan/index.html"]);
+    const out = join(ws.home, "restored");
+    await restoreSnapshot(deps, { app: SPACE_APP, to: out });
+    expect(await Bun.file(join(out, "pages", "objects", sha)).text()).toBe("<h1>Hi</h1>");
+    expect(await Bun.file(join(out, "orders", "images", "1.png")).text()).toBe("png");
   });
 
   test("a failed run leaves an error row and no half objects", async () => {

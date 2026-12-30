@@ -3,7 +3,7 @@ package dev.aispace.android.core
 import org.junit.Assert.*
 import org.junit.Test
 
-/** The ordered work of a turn, as src/web/chat-steps.test.ts checks it. */
+/** The ordered work of a turn, as src/space/agents/steps.test.ts checks it. */
 class ChatStepsTests {
     private fun tool(id: String, command: String = "pwd") =
         """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"$id","name":"Bash","input":{"command":"$command"}}]}}"""

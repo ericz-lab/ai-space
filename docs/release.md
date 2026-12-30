@@ -261,7 +261,8 @@ the Server for any system and CPU, on any of them:
 - **`payload.json`** beside it: `{product, version, commit, os, arch, file, sha256, size, bun}`.
 
 The tree is the same for every target because the production dependencies must be pure JavaScript:
-a native file among them fails the build. Only the Bun differs. For another target than the host it
+a native file among them fails the build. (pi-tui, which draws `space` in a terminal, brings some it
+does without; `OPTIONAL_NATIVES` leaves them out.) Only the Bun differs. For another target than the host it
 is downloaded from Bun's own release (oven-sh) and checked against its `SHASUMS256.txt`. A Windows
 arm64 archive would carry the x64 `bun.exe`, which Windows on Arm runs emulated (`bunArch` in
 `RELEASE.json`), since Bun 1.3.0 had no Windows arm64 build (1.4.5 has one, not used yet); no release

@@ -137,6 +137,13 @@ export async function run(cmd: string[], cwd: string): Promise<string> {
 }
 
 /**
+ * Folders of native files a dependency does without: `space` in a terminal draws with pi-tui, which tries its
+ * own for a clipboard picture and held modifier keys, and goes on when they are not there. Left out, the tree
+ * stays the same for every system, and no installed release carries a binary nobody signed.
+ */
+export const OPTIONAL_NATIVES = ["@earendil-works/pi-tui/native"];
+
+/**
  * The release tree the Server runs from, at `stage`: the committed files, production
  * dependencies, `runtime/bun` and `RELEASE.json`. `buildServer` puts the installer beside it and
  * packs it.
@@ -168,6 +175,7 @@ export async function stageRelease(opts: { root?: string; stage: string; target?
   console.error(`[release] ${files.length} files`);
 
   await run([process.execPath, "install", "--frozen-lockfile", "--production"], stage);
+  for (const dir of OPTIONAL_NATIVES) await rm(join(stage, "node_modules", dir), { recursive: true, force: true });
   // One tree for every target: a native file would be this machine's alone.
   const natives = await nativeFiles(join(stage, "node_modules"));
   if (natives.length) throw new Error(`the production dependencies are not pure JavaScript, so this tree cannot serve another system: ${natives.join(", ")}`);

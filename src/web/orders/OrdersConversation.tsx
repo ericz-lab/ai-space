@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject }
 import { parseResultHeader, type DelegationView } from "../../space/agents/delegation-view.ts";
 import { stripStatus } from "../../space/orders/status.ts";
 import { mdHtml } from "../chat-markdown.ts";
-import { historySteps, stepGroups } from "../chat-steps.ts";
+import { historySteps, stepGroups } from "../../space/agents/steps.ts";
 import { NoticeStep, ToolGroup, WorkStep } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { IconButton } from "../Window.tsx";

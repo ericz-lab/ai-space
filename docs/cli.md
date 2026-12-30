@@ -17,6 +17,7 @@ The web terminal ([terminal.md](terminal.md)) removed the need for an SSH client
 One executable, `space`, on `PATH` on every machine that runs ai-space, and on the laptop. Nouns then verbs, `gh`-style, one screen of help per level:
 
 ```
+space                                 talk to the Developer in this directory (space code)
 space status                          the machine at a glance
 space ops     ls | scan | ignore | sleeps | set
 space auth    status | init | reset-password | revoke-sessions | device-add | devices | device-revoke
@@ -39,6 +40,8 @@ space interface show | set | rail | add | remove | undo | reset
 space pages   publish | ls | show | versions | rollback | export | rm | import
 space event   ls | emit
 space consumer ls | show | add | rotate | rm
+space hook    ls | show | add | deliveries | rotate | rm
+space messenger ls | connect | disconnect | bind | set | unbind
 space peer    ls | rename | migrate
 space connection ls | create | grant | scopes | same-app | alias | fallback | enable | disable | rm
 space mesh    status
@@ -64,12 +67,12 @@ space task run x ──── HTTP + token ────▶ 127.0.0.1:8700 /api/t
 Rules:
 
 - **One implementation per operation, in the service.** A verb that has a route calls the route; a verb that has none gets the route first, then the verb. The CLI never opens `space.db` for something the API can answer. The exceptions are the commands that must work with ai-space down or before it exists: `init`, `setup`, `start`, `install-defaults`, `codex-upgrade`, `auth *`, `service *`, `upgrade`, `uninstall`, `app env` (reads the storage inventory), `app new`, `app pack`/`inspect-package`/`release`/`keygen`, `backup run`, `backup ls --target`, `backup verify`, `backup restore`, `model import`, `chat import`. They stay disk-bound, as they were. `backup run` is disk-bound on purpose: it is the command the daily task spawns, and an operator typing it wants the synchronous result, not a 202.
-- **Same command anywhere.** On the machine it talks to loopback. From a task's `command:` it inherits `SPACE_API_URL` and `SPACE_APP_TOKEN` from `space.env`, so `space notify send` and `space event emit` need no `--app`. From the laptop it reaches a machine through a forwarded port (`SPACE_API_URL=http://127.0.0.1:8701`) or, simpler, `ssh <host> space ...`, since the binary is there. Peers are not addressed through the hub: a peer exposes `/api/peer/*` only, and its tasks, logs and backups stay on that machine ([peers.md](peers.md)).
+- **Same command anywhere.** On the machine it talks to loopback. From a task's `command:` it inherits `SPACE_API_URL` and `SPACE_APP_TOKEN` from `space.env`, so `space notify send` and `space event emit` need no `--app`. From the laptop it reaches a machine through a forwarded port (`SPACE_API_URL=http://127.0.0.1:8701`) or, simpler, `ssh <host> space ...`, since the binary is there. Peers are not addressed through the hub (only a conversation is, with [`--on`](#on-another-machine)): a peer exposes `/api/peer/*` only, and its tasks, logs and backups stay on that machine ([peers.md](peers.md)).
 - **Readable by default, parseable on request.** Human output is a table with fixed columns, relative times and no color. `--json` prints exactly what the route returned, so an agent or a script gets the API's own shape and nothing invented by the CLI. Errors go to stderr as `space: <what>`; stdout carries only the result, so `eval "$(space app env x)"` and `space task ls --json | jq` stay clean.
-- **stdin only when asked.** A body or a prompt comes from the argument, from `--json-file`, or from stdin when the argument is `-`. The CLI never reads stdin on its own: inside a task or a hook, stdin may be a pipe nobody closes, and a command that waits on it hangs the run.
-- **Questions only on a terminal.** `app uninstall`, `task rm`, `consumer rotate`/`rm`, `connection rm` (and full trust), `app rollback`/`remove-package`, `auth revoke-sessions`, `auth device-revoke`, `orders schedule rm`, `orders issues rm` and `uninstall` ask before acting, and `app install`/`upgrade` of a catalog app asks before trusting a publisher this Space does not trust yet; `--yes` (or `-y`) skips the question (`--trust` the publisher's), and without a terminal the question is a usage error rather than a silent default. Answering no prints `nothing done` (`uninstall`: `nothing removed`) and exits `1`.
+- **stdin only when asked.** A body or a prompt comes from the argument, from `--json-file`, or from stdin when the argument is `-` (`space -p -`). The CLI never reads stdin on its own: inside a task or a hook, stdin may be a pipe nobody closes, and a command that waits on it hangs the run.
+- **Questions only on a terminal.** `app uninstall`, `task rm`, `consumer rotate`/`rm`, `hook rotate`/`rm`, `connection rm` (and full trust), `app rollback`/`remove-package`, `auth revoke-sessions`, `auth device-revoke`, `orders schedule rm`, `orders issues rm` and `uninstall` ask before acting, and `app install`/`upgrade` of a catalog app asks before trusting a publisher this Space does not trust yet; `--yes` (or `-y`) skips the question (`--trust` the publisher's), and without a terminal the question is a usage error rather than a silent default. Answering no prints `nothing done` (`uninstall`: `nothing removed`) and exits `1`.
 - **Say what happens.** A verb that changes something prints one sentence saying what it did (`connection ID removed`), not the route's JSON, unless `--json`. A request that takes a while (an install, a build, a restart) prints one progress line on stderr first; `-q` drops it. A mistyped command or verb names the nearest one (`did you mean: space status?`). When nothing answers, the error names the next step: `space service status`/`start` for this machine, `--url`/`SPACE_API_URL` for another; a `401` names `--token`/`SPACE_API_TOKEN`, and `space status` stops on it rather than showing an empty machine.
-- **Honest exit codes.** `0` done; `1` the operation failed (the server said no, a run failed, a delivery errored under `--wait`); `2` usage; `3` ai-space not reachable. The older `notify` returned `1` for both failure and unreachable; the scheduler's hooks only test for non-zero, so the split is safe.
+- **Honest exit codes.** `0` done; `1` the operation failed (the server said no, a run failed, a delivery errored under `--wait`); `2` usage; `3` ai-space not reachable; `130` for a `space -p` ended with Ctrl+C. The older `notify` returned `1` for both failure and unreachable; the scheduler's hooks only test for non-zero, so the split is safe.
 - **No new dependency.** Argument parsing is by hand, in `src/cli/args.ts` (every flag declared, an unknown one a usage error); there are some thirty nouns, not a hundred flags.
 - **The old spellings keep working.** `bun src/index.ts backup <app>` is what the backup task spawns and what the older docs say. `main.ts` keeps them as aliases (`env` → `app env`, `new-app` → `app new`, `backup` → `backup run`, `backup-verify` → `backup verify`, `backups` → `backup ls`, `restore` → `backup restore`, `model-import` → `model import`, `chat-import` → `chat import`; `notify …` is `notify send …` because `send` is that noun's default verb). An alias followed by `help` (`space backups help`, `space help restore`) prints the help of its noun. Nothing outside the checkout changed on the day the CLI landed.
 
@@ -79,6 +82,7 @@ Rules:
 
 | Command | Does | Route or file |
 | --- | --- | --- |
+| `space` / `space code [PATH] [-c \| -r [ID]] [--on MACHINE] [--model M] [--permission ask\|edit\|plan\|full] [--effort E] [-p WORDS\|- [--deny]]` | a conversation with the Developer in a directory, in the terminal; `-p` sends one message and prints the answer ([below](#space-in-a-terminal)) | `/api/develop/*`, `/api/agents/space/developer/*`, `/api/conversations`; the same under `/api/peers/:peer/` with `--on` |
 | `space auth status` / `init [--password-stdin]` / `reset-password [--password-stdin]` / `revoke-sessions [--yes]` / `device-add <name>` / `devices` / `device-revoke <id> [--yes]` | the owner's password, sessions and device credentials of the built-in sign-in ([auth.md](auth.md)); the password is asked without echo or read from stdin, never an argument | disk (`space.db`), works without ai-space |
 | `space app create NAME [--title T] [--description D]` / `space app build NAME` | apps made inside the Space: the source in `app-src/NAME` from the template, packed and installed or upgraded ([app-studio.md](app-studio.md)) | `/api/studio/*` |
 | `space service status` / `install [--root DIR] [--bun PATH]` / `start` / `stop` / `restart` / `remove` / `workspace` | ai-space's own background service on this machine: the systemd user unit on Linux, the LaunchAgent on a Mac, the Task Scheduler task on Windows; `install` is what `deploy/install.sh` runs, `restart` is for after an `.env` edit ([release.md](release.md#the-background-service)) | disk and systemd, launchd or Windows Task Scheduler, works without ai-space |
@@ -133,6 +137,12 @@ Rules:
 | `space consumer ls` / `show NAME` | external consumers of the bus: events, calls, token hint, last contact; one with its delivery counts ([events.md](events.md#external-consumers)) | `GET /api/consumers`, `GET /api/consumers/:name` |
 | `space consumer add NAME --event E [--filter k=v1,v2] [--call APP/CAP] [--description D]` | create one; `--filter` applies to every event and call; or a JSON body, `-`, `--json-file`; prints the token once | `POST /api/consumers` |
 | `space consumer rotate NAME [--yes]` / `rm NAME [--yes]` | a new token, or revoke; both end the old token and its open streams at once | `POST /api/consumers/:name/rotate`, `DELETE /api/consumers/:name` |
+| `space hook ls` / `show NAME` / `deliveries NAME [--limit N]` | webhooks ([hooks.md](hooks.md)): form, event, last delivery; one with the tasks it starts; what came in and why something was refused | `GET /api/hooks`, `GET /api/hooks/:name`, `GET /api/hooks/:name/deliveries` |
+| `space hook add NAME [--event APP/EVENT] [--github]` | create one, for the event `hooks/NAME` unless named; prints its address and, once, its secret | `POST /api/hooks` |
+| `space hook rotate NAME [--yes]` / `rm NAME [--yes]` | a new secret, or remove; the old secret or the address ends at once | `POST /api/hooks/:name/rotate`, `DELETE /api/hooks/:name` |
+| `space messenger ls` | talking to an agent from Feishu ([messengers.md](messengers.md)): the connection, who may write, what was ignored | `GET /api/messengers` |
+| `space messenger connect feishu [--app-id ID] [--secret-stdin]` / `disconnect feishu [--yes]` | set the Feishu app (asks for its id and secret; a script pipes the secret), or forget it | `POST`, `DELETE /api/messengers/feishu` |
+| `space messenger bind NAME [--id ou_…] [--agent APP/AGENT] [--approve on\|off]` / `set NAME …` / `unbind NAME [--yes]` | let a person write (prints the code they send to the bot), change their agent or whether they may approve, or remove them | `POST /api/messengers/feishu/people`, `PATCH`, `DELETE /api/messengers/feishu/people/:name` |
 | `space peer ls` | how each peer is reached (`connection`, or `legacy` for `SPACE_PEER_*`, with a line naming `space peer migrate` while any is left), health, snapshot age, app counts | `GET /api/peers` |
 | `space peer rename OLD NEW` | rename a peer: its `.env` lines and everything the hub keeps under its name; publishes `space/peer.renamed` ([peers.md](peers.md#renaming-a-peer)) | `POST /api/peers/:peer/rename` |
 | `space peer migrate NAME \| --all [--manual \| --finish] [--dry-run] [--keep-legacy] [--hub-url URL] [--hub-headers H] [--peer-id ID] [--wait S]` | move a `SPACE_PEER_*` peer onto a package connection under the same name, keeping what the hub stores for it: the connection, the peer asked to dial back with full trust (or the commands to run there, `--manual`, then `--finish`), a bounded check, the `.env` lines commented out; no restart; exit 1 when a peer is not moved ([peers.md](peers.md#moving-a-legacy-peer)) | `GET /api/peers`, `POST /api/peers/:peer/migrate` |
@@ -164,11 +174,88 @@ Rules:
 | `space codex-upgrade run [--dry-run] [--no-update] [--no-restart]` | update the Codex CLI, check each codex tier's model, restart so the catalogue gives the tiers ([runtimes.md](runtimes.md#keeping-codex-tiers-current)) | disk, ssh |
 | `space completion zsh\|bash` | a completion script from the same command table the help prints | |
 
-Global flags, before or after the noun: `--json`, `--url <api url>`, `--token <token>`, `-q` (no table header), `--help` at every level. One exception: after `notify send`, `--url` is the notification's link, so the API's address goes before `notify` there. `space` alone and `space <noun>` alone print the help of that level; a noun whose default verb takes no arguments or allows bare invocation (e.g. `status`, `init`, `setup`, `start`, `service`, `usage`, `mesh`) runs it.
+Global flags, before or after the noun: `--json`, `--url <api url>`, `--token <token>`, `-q` (no table header), `--help` at every level. One exception: after `notify send`, `--url` is the notification's link, so the API's address goes before `notify` there. `space` alone opens a conversation in a terminal ([`space` in a terminal](#space-in-a-terminal)); with stdin or stdout not a terminal, or with `--json`, it prints the help, as `space help` always does. `space <noun>` alone prints the help of that noun; a noun whose default verb takes no arguments or allows bare invocation (e.g. `status`, `init`, `setup`, `start`, `service`, `usage`, `mesh`) runs it.
 
 A duration flag (`--every`, `--timeout`) is read as a duration in `space.yaml` is (`parseDuration` in `src/space/scheduler/schedule.ts`): a number with `ms`, `s`, `m`, `h` or `d` in any case (`30m`, `1.5h`, `1H`), or plain milliseconds, rounded down to whole milliseconds and at least 1; `0` is refused.
 
 Two aggregate views deserve one line each. `space status` is composed in the CLI from seven existing routes rather than from a new `/api/status`, because it is the only reader and the routes already answer in milliseconds from the health cache. `space model usage` prints the same table the panel does; the CLI is the place to check a bill from a task or a cron mail without opening a browser.
+
+## `space` in a terminal
+
+```
+cd ~/code/shop
+space                     a conversation with the Developer in this directory
+space -c                  go on with the newest one here
+space -p "why does the cart lose its items?"      one message, the answer on stdout
+```
+
+`space` alone, in a terminal, opens a chat like Claude Code's: the answer as it is written, the tools with their output, approvals and questions, and messages added while the agent works. `space code [PATH]` is the same spelled out, for another directory. When stdin or stdout is not a terminal, `space` alone prints the help, as it always did.
+
+It is a client of the running ai-space, not an agent of its own. The conversation is a session of the [Develop page](develop.md): the Space runs it, with the runtime, the models, the permission and the memory it has there. So:
+
+- the same conversation goes on in the panel and on the phone, and one begun there goes on here;
+- an approval shows in all of them, and the first answer counts;
+- closing the terminal ends nothing: a running turn goes on in the Space, and `space -c` finds it again.
+
+| Flag | Does |
+| --- | --- |
+| `-c`, `--continue` | go on with the newest conversation of the directory; when there is none, it says so and starts a new one |
+| `-r`, `--resume [ID]` | choose from the conversations of every machine, or go on with one: a Develop session's number, `MACHINE/NUMBER` for another machine's |
+| `--on MACHINE` | work on another machine, below |
+| `--model M` | the model, as `/model` lists it (`claude/advanced`) |
+| `--permission ask\|edit\|plan\|full` | what the Developer may do without asking ([permissions.md](permissions.md)); without it a new conversation takes what is set for its project |
+| `--effort low\|medium\|high\|xhigh\|max` | how long the model thinks |
+| `-p`, `--print WORDS` | one message without a screen, [below](#one-message-space--p) |
+
+`--model`, `--permission` and `--effort` are kept with the conversation: it has them the next time too, here and in the panel (another machine's does not, [below](#not-yet)). `/new` begins with what the conversation has by then.
+
+The flags work without the noun (`space -c`, `space --on david ~/work/x`): no noun begins with a dash. A bare word stays a noun, so a mistyped one gets its `did you mean`, and is never read as a path or as a message.
+
+| Key | Does |
+| --- | --- |
+| Enter | send; while a turn runs, add to it, or wait behind it when the runtime cannot take it now |
+| Shift+Enter, Alt+Enter, Ctrl+J | a new line |
+| Esc | stop the running turn |
+| Shift+Tab | the next permission: ask, edit, plan |
+| Ctrl+O | the full output of a tool |
+| ↑ ↓ | earlier messages |
+| Ctrl+C | clear what is typed; twice, leave |
+
+A Windows terminal may not pass Shift+Tab on; `/permission` does the same.
+
+An approval or a question stands above the editor until it is answered, here or elsewhere: ↑ ↓ and Enter, a number on its own, or Esc to deny. It takes no key in its first half second, and none while you write: words, digits and Enter then go into the draft, and ↑, ↓ or Esc goes back to the answers. So a message typed without looking never allows anything.
+
+`/help`, `/model`, `/permission`, `/effort`, `/compact [what to keep]`, `/new`, `/resume`, `/stop` and `/exit` are the screen's own commands; any other `/word` goes to the agent, as its skills do. `@` completes a file of the directory. The words around the conversation are Chinese when `LC_ALL`, `LC_MESSAGES` or `LANG` says so (the first of them that is set), else English.
+
+### On another machine
+
+`space --on david ~/work/x` talks to the Developer of a peer ([peers.md](peers.md)), through the Space the command talks to. PATH is a directory there and is taken as typed, absolute or from `~`. Without it, a terminal offers that machine's projects; without a terminal, the error lists them. An unknown or offline machine is an error that names the ones there are. `space -c --on david` goes on with the newest conversation of that machine: a peer does not tell in which directory each one works.
+
+When `--url` or `SPACE_API_URL` names another address than this workspace's own, the Space may be on another machine, where the current directory means nothing. So PATH, `--on` or `--resume` is required, also for a port of this machine: it may be forwarded, as `http://127.0.0.1:8701` is above. What the Space runs itself (a turn, a task, an app) has the Space's own address in `SPACE_API_URL`, and needs none of them.
+
+### One message: `space -p`
+
+```bash
+space -p "what changed since yesterday?"
+git diff | space -p -                          # - reads the message from stdin
+space -p "run the tests and fix what fails" --permission edit --deny
+space -p "is the build green?" --json | jq -r .text
+```
+
+- **The message** is the word right after `-p`, whatever it looks like (`space -p "--json"` sends `--json`). It is at most 20,000 characters, which a `git diff` reaches quickly.
+- **stdout** is the answer's text as it is written, and nothing else. With `--json` it is one object at the end: `machine`, `session`, `title`, `end` (`done`, `failed`, `stopped`, `lost`), `text`, `error`.
+- **stderr**, when it is a terminal and without `-q`, shows a line per tool, and at the end how to go on with the conversation. The permission the turn runs with is told first when it is not `ask` or the conversation is an earlier one; `full` is told also where stderr is no terminal.
+- **Requests.** Nobody can press Allow here. An approval or a question is told once on stderr, and the turn waits until it is answered in the panel or on the phone. With `--deny` every request is denied at once, so a script never hangs on one.
+- **Exit codes.** `0` done; `1` failed, stopped or lost; `2` usage, also for an empty message; `3` ai-space not reachable; `130` after Ctrl+C and `143` after SIGTERM, which stop the turn on the Space first (a second one leaves at once); `141` when nobody reads stdout any more (`| head -1`), which stops the turn too.
+- **A Space that goes away.** The command takes the line up again. When it has been down for 5 minutes, it ends with `lost`; the turn may still go on there, and `space --resume` shows it.
+- It works with `--continue`, `--resume ID` and `--on`. A message to a conversation whose turn still runs is added to that turn, and what the agent says after reading it is the answer. When the turn ends before the agent read it, there is no answer: stderr says so, and the exit code is `1`.
+
+### Not yet
+
+- **Pictures.** Paste one in the panel; the conversation is the same.
+- **`@` files on another machine.** Type the path; the agent finds it.
+- **A new worktree.** `space develop sessions new PROJECT --worktree` makes one, and `space --resume NUMBER` works in it.
+- **A peer's settings.** The model, permission and effort chosen here for a conversation on another machine are sent with each turn, but not kept with it there. Gone on with later, it runs at `ask`, or at that machine's own level where that allows less, until you choose another.
 
 ## The one new route: logs
 
@@ -199,6 +286,8 @@ src/cli/client.ts         url + token resolution (flags, then env, then <workspa
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
 src/cli/common.ts         JSON bodies, confirmations, progress lines, the app a command acts as
 src/cli/task-view.ts      task lookup (<app>/<name>, bare name, id), schedule and target text
+src/cli/code.ts           `space` alone, `space code` and `space -p`: the flags, and which conversation to open
+src/cli/code/             that conversation: the Space's side (space.ts, session.ts), the screen (ui/), -p's output (print.ts)
 src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
                           app-studio.ts (create, build), app-catalog.ts (catalog, install, upgrade),
                           app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
@@ -208,14 +297,14 @@ src/cli/service.ts        `space service`; upgrade.ts, uninstall.ts and open.ts 
 src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
 src/cli/setup/            setup's walk-through (setup.ts), its tool and extension checks, the Cloudflare plan
 src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
-        develop.ts, dashboard.ts, component.ts, interface.ts, pages.ts, event.ts, consumer.ts, peer.ts, connection.ts, mesh.ts, browser.ts, memory.ts, router.ts,
+        develop.ts, dashboard.ts, component.ts, interface.ts, pages.ts, event.ts, consumer.ts, hook.ts, peer.ts, connection.ts, mesh.ts, browser.ts, memory.ts, router.ts,
         api.ts, completion.ts: one noun each
 src/cli/testing.ts        runCli(): the CLI against a scripted fetch, stdout and stderr collected
 src/cli/testing-golden.ts golden transcripts: each case runs the real verb, compared with __golden__/<test file>.txt
 src/cli/*.test.ts         every verb: the call it makes, the table it prints, the code it exits with
 ```
 
-`bin/space` runs the entry point rather than `main.ts` directly so there is exactly one process shape: `src/index.ts` imports the CLI and hands it `boot`, and the CLI never imports the entry point back. What the entry point and the CLI both need (`loadConfig`, the openers) lives in `src/space/config.ts` and is imported from there; `src/index.ts` exports only `boot`.
+`bin/space` runs the entry point rather than `main.ts` directly so there is exactly one process shape: `src/index.ts` imports the CLI and hands it `boot`, and the CLI never imports the entry point back. Without a word `src/index.ts` is `start`, which is what the service unit runs; so `bin/space` hands on an empty word when it gets none, and `main.ts` decides between the conversation and the help. What the entry point and the CLI both need (`loadConfig`, the openers) lives in `src/space/config.ts` and is imported from there; `src/index.ts` exports only `boot`.
 
 Install: `deploy/install.sh` links `~/.local/bin/space` to `bin/space` of the checkout (the unit and the profile already put `~/.local/bin` on `PATH`, [install.md](install.md) step 1). `package.json` has `"bin": { "space": "bin/space" }`, so a laptop checkout is `bun link` away, and `bun run space …` works without it. The generated workspace `AGENTS.md` ([guide.ts](../src/space/guide.ts)) shows the `space` spellings, the `notify` and `space-app` skills lead with them, and the older documents that still say `bun src/index.ts …` are not wrong: those words are aliases.
 
@@ -227,8 +316,8 @@ Everything in the table, in one change: the skeleton with help and exit codes, t
 
 ## Not in this design
 
-- **Remote operation through the hub.** `space --on david task ls` would need the peer to expose its whole API to the hub, which [peers.md](peers.md) deliberately does not. `ssh david space task ls` is the same keystrokes and keeps the boundary.
-- **A TUI.** Tables and `-f` are enough; the panel is the interactive view.
+- **Remote operation through the hub.** `--on` is for a conversation only. `space --on david task ls` would need the peer to expose its whole API to the hub, which [peers.md](peers.md) deliberately does not. `ssh david space task ls` is the same keystrokes and keeps the boundary.
+- **A TUI for the rest.** The conversation has a screen; for everything else tables and `-f` are enough, and the panel is the interactive view.
 
 Model calls accept `space model run --mode slim|full --system "Custom instructions" PROMPT`.
 The default text-only mode is slim. Full retains native runtime context and tools;

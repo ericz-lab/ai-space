@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { todoItems, todoProgress, type TodoItem, type ToolStep } from "../develop-turns.ts";
+import { todoItems, todoProgress, type TodoItem } from "../../../space/agents/todos.ts";
+import type { ToolStep } from "../develop-turns.ts";
 import { useLang } from "../../i18n.ts";
 import { Row } from "./Row.tsx";
 

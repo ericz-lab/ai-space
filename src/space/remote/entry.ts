@@ -26,10 +26,10 @@ const COOKIE_S = 400 * 86_400;
 const CLOSED = /^\/api\/(?:peer|connections|model-gateway|desktop|peers\/[^/]+\/(?:desktop|migrate|rename)|consumers|service-tokens)(?:\/|$)/;
 /**
  * Read only through this entry: the machines this Space is joined to, the models' providers and keys, whose packages are
- * trusted. And no new task or package file: a task of kind `command` is a terminal by another name, one of kind `http`
+ * trusted, and what lets the outside start work here (webhooks, chat apps). And no new task or package file: a task of kind `command` is a terminal by another name, one of kind `http`
  * asks this machine's own port as this machine, and a file is somebody's code.
  */
-const READ_ONLY = /^\/api\/(?:peers|tasks|(?:panel\/)?packages|(?:panel\/connections|model\/gateway|app-catalog\/publishers)(?:\/.*)?)$/;
+const READ_ONLY = /^\/api\/(?:peers|tasks|(?:panel\/)?packages|(?:panel\/connections|model\/gateway|app-catalog\/publishers|hooks|messengers)(?:\/.*)?)$/;
 const TERMINAL = /^\/api\/(?:peers\/[^/]+\/)?terminal(?:\/|$)/;
 const MANAGE = /^\/api\/remote(?:\/|$)/;
 /**

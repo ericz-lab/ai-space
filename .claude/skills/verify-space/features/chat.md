@@ -7,7 +7,7 @@ The floating agent chat over the launcher (and as its own page): pick an agent, 
 - chat-window: the floating dialog, always mounted and hidden when closed, `src/web/Chat.tsx` (`Chat`)
 - chat-page: the chat alone in a tab, `/classic?page=chat&agent=<id>&session=<sid>`, `src/web/panel-link.ts` (`chatHref`, `pageAgent`, `pageSession`)
 - chat-link: `#chat=<app>/<agent>&text=…` puts a draft in the field and never sends it, `src/web/panel-link.ts` (`parsePanelLink`, `linkedAgent`, `withDraft`)
-- composer: textarea, Enter sends, Shift+Enter breaks the line, IME-safe, `src/web/chat-steps.ts` (`submitsChat`)
+- composer: textarea, Enter sends, Shift+Enter breaks the line, IME-safe, `src/web/chat-keys.ts` (`submitsChat`)
 - pictures: paper clip, paste or drop, at most 4, `src/web/chat-images.ts` (`readChatImages`)
 - model-menu: runtime and tier per agent (`agent.modelOptions`), or the older model menu, `src/web/Chat.tsx`; the choice is captured per queued turn, `src/web/chat-request.ts` (`queuedChatTurn`)
 - permission-menu: ask before changes / edit files / all permissions; for a team member it shows and writes the team's setting, `src/web/chat-request.ts` (`chatPermOfTeam`)

@@ -50,10 +50,12 @@ Removing a device ends its credential, its app sessions and every connection thr
 - **Claims are dropped.** Headers by which a proxy, an app or another Space says who is asking are removed before a route sees them.
 - **Only its own pages.** Every Space on a relay is the same site to a browser, so `SameSite` does not keep them apart. The entry checks `Origin` and `Sec-Fetch-*` itself and refuses what another page sent, reads included.
 - **Closed whatever the device:** the remote desktop, the machine links (`/api/peer`, `/api/connections`), service tokens, the model gateway, sign-in routes, and changing remote access itself.
-- **To be read, not changed:** the machines this Space is joined to, the models' providers and keys, whose packages are trusted. A device also makes no task and installs no package file: a task can be a command, which is a terminal by another name. Tasks that are there can be run, changed and stopped.
+- **To be read, not changed:** the machines this Space is joined to, the models' providers and keys, whose packages are trusted, the [webhooks](hooks.md) and the [chat apps](messengers.md). A device also makes no task and installs no package file: a task can be a command, which is a terminal by another name. Tasks that are there can be run, changed and stopped.
 - **The terminal** is closed until the person turns it on in Settings.
 
 A paired device otherwise acts as the owner. It can talk to the agents, and an agent can run commands within its permission mode, so a phone is let in with the same care as a second keyboard.
+
+A webhook's address (`/hooks/…`) is behind the same lock, so none comes in through the relay: its sender is no paired device ([hooks.md](hooks.md#the-address)).
 
 One address needs no device: a W-Page preview (`/pages/open/…`), whose signature is the permission, as on the Space's own port. A preview address somebody has stays readable until the Space restarts.
 

@@ -13,6 +13,8 @@ How far a turn goes without asking, from the least free to the most:
 | Edit files | `acceptEdits` | also change files where it works |
 | Full | `bypassPermissions` | run any command, as the user the Space runs as |
 
+An [ACP agent](runtimes.md#permission-levels) runs a level only where its runtime names the agent's mode for it, and refuses the turn otherwise.
+
 The page shows it as **Default mode**: a scale of the first three, and under it a switch, "Full by default", which says what it means and asks before it is on. Turned off, it goes back to the step chosen before, or to Ask first.
 
 The level is what a **new conversation starts with**, and what one goes on with where the person picked no other. The person may pick another in that conversation's message box, for it alone. One start does it for them: App, under the start box, begins at Edit files when the level is Ask first, since making an app is writing its files; the box shows it and making the app itself is still asked. An agent can never raise it: the routes that start a turn or change a permission refuse a run token.

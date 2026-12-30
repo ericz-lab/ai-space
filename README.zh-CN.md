@@ -65,7 +65,7 @@
 - 💻 **桌面应用。** Mac、Windows 和 Linux 共用一个客户端：窗口里就是 web 面板，上方一栏用来切换 Space 和 app 标签页；还有托盘或菜单栏图标、收件箱通知、可在任何应用上方打开的快速对话、在任何应用里语音输入，以及悬浮球；首次启动时直接打开本机的 AI Space，不用选择；本机没有时，点一个按钮就会安装应用自带的服务端，只显示一个进度条（之后在设置里启动、停止、更新和卸载）；也可以从一个链接改为连接别的电脑上的 AI Space。→ [桌面客户端](docs/electron-desktop.md)
 - 🗣️ **Live Desk**（默认关闭）。和一个实时语音模型对话：它看着这台电脑的屏幕，开口回答，并把屏幕上的任务交给第二个模型 Operator，由它在你继续说话时一步一步操作应用；不可撤销的操作前先问你，随时可以打断。支持 macOS 和 Linux。→ [Live Desk](docs/livedesk.md)
 - 🌐 **Peers。** 多台机器共用一个面板。→ [peers](docs/peers.md)
-- ⌨️ **Web 终端**（默认关闭），以及覆盖全部 API 能力的 **`space` 命令行**。→ [terminal](docs/terminal.md) · [cli](docs/cli.md)
+- ⌨️ **Web 终端**（默认关闭），以及覆盖全部 API 能力的 **`space` 命令行**；在终端里只输入 `space`，就在当前目录和编程 agent 对话，面板和手机上是同一个对话。→ [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
 ## 🚀 快速开始
 
@@ -170,6 +170,7 @@ ai-space 在一台机器上拥有的一切都放在一个目录里，默认 `~/.
 日常入口是面板。脚本、任务和 SSH 场景下，`PATH` 上有一个 `space` 命令：
 
 ```bash
+space                                 # 在终端里：在当前目录和 Developer 对话
 space status                          # 健康、服务、任务、备份、模型负载、peers
 space app ls                          # 工作区里的所有 app
 space task run <app>/<task> --wait    # 立即运行一个任务并等待结果

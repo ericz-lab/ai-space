@@ -143,4 +143,6 @@ test("cleanEnv drops the hook's repository variables", () => {
 test("commandEnv puts the running Bun's directory first on PATH, once", () => {
   expect(commandEnv({ PATH: ["/usr/bin", "/home/u/.bun/bin"].join(delimiter), GIT_DIR: "." }, "/home/u/.bun/bin/bun")).toEqual({ PATH: ["/home/u/.bun/bin", "/usr/bin"].join(delimiter) });
   expect(commandEnv({}, "/opt/bun/bin/bun").PATH).toBe("/opt/bun/bin");
+  // Windows calls it Path; one of the two spellings is left.
+  expect(commandEnv({ Path: "/git/cmd" }, "/opt/bun/bin/bun", "win32")).toEqual({ PATH: ["/opt/bun/bin", "/git/cmd"].join(delimiter) });
 });

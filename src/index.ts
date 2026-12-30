@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { DEFAULT_CHANNEL } from "./space/notify/types.ts";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, runSource, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SentMessages, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, notStarted, runSource, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
@@ -55,11 +55,13 @@ import { createBrowserRoutes, createPeerBrowserRoutes, waitingOn } from "./space
 import { BrowserService } from "./space/browser/service.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
-import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
+import { DEVELOP_COMMIT_TAG, DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { pullRequestBase, recentBranches } from "./space/develop/branches.ts";
 import { runGh } from "./space/worktrees/pr.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
+import { HandInService } from "./space/develop/handin.ts";
+import { createDevelopHandInRoutes } from "./space/develop/handin-api.ts";
 import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
 import { developerSystemPrompt } from "./space/develop/prompt.ts";
@@ -132,6 +134,13 @@ import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEqual
 import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { createRemoteRoutes } from "./space/remote/api.ts";
+import { createHookReceiverRoutes, createHookRoutes } from "./space/hooks/api.ts";
+import { HooksService } from "./space/hooks/service.ts";
+import { HookStore } from "./space/hooks/store.ts";
+import { createMessengerRoutes } from "./space/messengers/api.ts";
+import { MessengerService } from "./space/messengers/service.ts";
+import { FeishuSettings } from "./space/messengers/settings.ts";
+import { MessengerStore } from "./space/messengers/store.ts";
 import { RemoteAccess } from "./space/remote/service.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -340,7 +349,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   runtimes.setClaude(foundClaude);
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
-  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
+  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [DEVELOP_COMMIT_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
     // ai-space's own calls by tag (docs/model.md#app-models), each on the basic tier unless overridden.
@@ -869,6 +878,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     isDevice: (t) => Boolean(auth.verifyDevice(t)),
     isOther: async (t) => tokenEquals(t, config.hubToken) || runTokens.callerOf(t) !== undefined || Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
   });
+  // Webhooks (docs/hooks.md): a signed request from outside becomes one event.
+  const hooks = new HooksService({ store: new HookStore(store.db), publish: (e) => scheduler.publish(e), tasks: () => store.listTasks() });
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
   const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
@@ -1135,6 +1146,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
   const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
+  // Commit, push and create a pull request, each on the person's own request (docs/develop.md#hand-in-commit-push-pull-request).
+  const developHandIn = new HandInService({
+    target: (id) => developPanels.target(id),
+    pr: { known: (id, branch) => developPanels.lastPr(id, branch), refresh: (id) => developPanels.refreshPr(id) },
+    busy: (cwd) => developRewind.busy({ cwd }),
+    ask: (prompt, system) => spaceCall(model, { prompt, system, model: spaceModel(DEVELOP_COMMIT_TAG), mode: "slim", tag: DEVELOP_COMMIT_TAG, tools: [], timeoutMs: 45_000, maxTokens: 500, thinking: 0 }, { budget: true }),
+  });
   develop = new DevelopService({
     store: developStore,
     hooks: developStatus,
@@ -1219,6 +1237,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     notify: async (n) => void (await notify.sendSpace(n)),
   });
   talks.resume();
+  // Agents talked to from Feishu (docs/messengers.md), with whom delegations may start too.
+  const messengerAgents = () => [
+    ...builtinAgentViews().map((v) => ({ id: v.id, title: v.title })),
+    ...registry.list().filter(({ manifest }) => manifest.status !== "archived").flatMap(({ manifest }) => manifest.agents.map((a) => ({ id: `${manifest.app}/${a.name}`, title: a.title ?? a.name }))),
+  ].filter((a) => !notStarted(a.id));
+  const feishu: MessengerService = new MessengerService({ platform: "feishu", title: "Feishu", store: new MessengerStore(store.db, "feishu"), runs: agentRuns, conversations, permissions, chat: chatRoute, agents: messengerAgents, secrets: () => feishuSettings.secrets() });
+  const feishuSettings: FeishuSettings = new FeishuSettings({ service: feishu, env, envFile: ws.envFile });
   // A conversation that waits for the person, or ended (docs/notify.md#conversations), by the Develop page's setting.
   new ConversationNotices({
     runs: agentRuns,
@@ -1596,6 +1621,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       })],
       ["owner", developRoutes],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
+      ["owner", createDevelopHandInRoutes({ handin: developHandIn, callerApp, person: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
       // Preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
       // and the token check a page in the frame makes, public (docs/develop.md#preview).
@@ -1619,6 +1645,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createUiKitRoutes(uiKit)],
       ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
       ["owner", createRemoteRoutes({ remote: remoteAccess, manager: spaceManager })],
+      ["public", createHookReceiverRoutes({ hooks })],
+      ["owner", createHookRoutes({ hooks, manager: spaceManager })],
+      ["owner", createMessengerRoutes({ feishu, settings: feishuSettings, agents: messengerAgents, manager: spaceManager })],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
       // The panel's entry that opens an app signed in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin).
       ["owner", handoff ? createAssistantOpenRoutes({ mode: handoff, app: (name) => registry.get(name), origins: () => router.directOrigins(), sessions: assistantSessions, panelSession: (req) => auth.verify(cookieValue(req, SESSION_COOKIE))?.id, localViewer: isLocalViewer }) : {}],
@@ -1735,6 +1764,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       void meshListener.start();
     }
   }
+  feishuSettings.start();
   void remoteAccess.start().catch((e) => console.error(`[remote] ${(e as Error).message}`));
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);
   modelGateway.listen("base" in gatewayAt ? gatewayAt.base : undefined, "reason" in gatewayAt ? gatewayAt.reason : undefined);
@@ -1757,6 +1787,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     clearInterval(probeTimer);
     console.log("[space] shutting down");
     scheduler.stop();
+    feishu.close();
     orders.stop();
     orderIssues.stop();
     delegations.stop();
@@ -1814,6 +1845,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   return { supervisor, store, storage, scheduler, bus, busStore, notify, notifyStore, model, modelStore, chat, chatStore, registry, peers, server, backups, agentRuns };
 }
 if (import.meta.main) {
-  // The unit runs `bun src/index.ts` with no word: that is `start`. `bin/space` with no word is `help`.
+  // The unit runs `bun src/index.ts` with no word: that is `start`. `bin/space` with no word passes an empty
+  // one, which is the conversation in a terminal and `help` elsewhere (src/cli/main.ts).
   process.exit(await run(process.argv.length > 2 ? process.argv.slice(2) : ["start"], { boot }));
 }

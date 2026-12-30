@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 /**
  * The panel's line icons on a 16px grid, drawn in the text color (after DeepSeek Harness's tool
  * rows): window controls, composers, the tool rows of a chat's work (one per `ToolVariant`,
- * chat-steps.ts), Orders and Develop.
+ * space/agents/steps.ts), Orders and Develop.
  */
 const GLYPHS = {
   notice: <><circle cx="8" cy="8" r="1.8" /><path d="M5 5A4.2 4.2 0 0 0 5 11" /><path d="M11 5A4.2 4.2 0 0 1 11 11" /><path d="M2.8 2.8A7.3 7.3 0 0 0 2.8 13.2" /><path d="M13.2 2.8A7.3 7.3 0 0 1 13.2 13.2" /></>,

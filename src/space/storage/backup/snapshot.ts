@@ -12,7 +12,7 @@ import { type BackupSpec, DEFAULT_EXCLUDES, type SnapshotEntry, type SnapshotMan
  *   databases/<name>.pgdump pg_dump -Fc of every provisioned postgres database
  *   files/<rel>            every other file in the data dir, minus excludes
  *   blobs/<rel>            the filesystem blob store, when `include` names blobs
- *   files/memory/<rel>     ai-space's own snapshot: the workspace memory (`extra`)
+ *   files/<as>/<rel>       ai-space's own snapshot: the workspace memory and the built-in parts' files (`extra`)
  *   space.yaml             the app manifest at snapshot time
  *   manifest.json          what is in here, with sizes and hashes
  */
@@ -26,7 +26,7 @@ export type SnapshotInput = {
   appDir?: string;
   /** Top-level files only (ai-space's own data dir, whose subdirectories are the apps). */
   shallow?: boolean;
-  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory, `files/memory/`). */
+  /** More directories, copied whole as plain files under `files/<as>/` (ai-space's: the workspace memory and the built-in parts' files). */
   extra?: { dir: string; as: string }[];
   postgres?: { name: string; url: string }[];
   blobUrl?: string;
@@ -105,7 +105,13 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
         if (s.isDirectory()) {
           if (!matcher(relPath, true)) await copyTree(path, relPath);
         } else if (s.isFile() && !matcher(relPath, false)) {
-          manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, extra.as, relPath), `${STAGE_FILES}/${extra.as}/${relPath}`));
+          try {
+            manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, extra.as, relPath), `${STAGE_FILES}/${extra.as}/${relPath}`));
+          } catch (e) {
+            // ai-space goes on while this runs: a file deleted or renamed since the listing must not end the snapshot.
+            if (await Bun.file(path).exists()) throw e;
+            manifest.skipped.push(`${extra.as}/${relPath}: gone while the snapshot was made`);
+          }
         }
       }
     };

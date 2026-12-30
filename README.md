@@ -65,7 +65,7 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 - 💻 **Desktop app.** One client for Mac, Windows and Linux: the web panel in a window of its own, with a bar for Spaces and app tabs, a tray or menu bar icon, inbox notifications, Quick Chat over any app, voice input into any app and a floating ball; at first launch it opens the AI Space on that computer without a question, or, when there is none, installs the Server it carries with one button and one progress bar (started, stopped, updated and uninstalled from Settings afterwards); a link connects to one on another machine instead. → [desktop client](docs/electron-desktop.md)
 - 🗣️ **Live Desk** (off by default). Talk to a realtime voice model that watches this computer's screen and answers aloud; it hands each task on the screen to a second model, the Operator, which works the apps one step at a time while you keep talking; it asks before anything that cannot be undone, and you can interrupt it at any time. macOS and Linux. → [Live Desk](docs/livedesk.md)
 - 🌐 **Peers.** One panel over several machines. → [peers](docs/peers.md)
-- ⌨️ **Web terminal** (off by default) and a **`space` CLI** for everything the API does. → [terminal](docs/terminal.md) · [cli](docs/cli.md)
+- ⌨️ **Web terminal** (off by default) and a **`space` CLI** for everything the API does; `space` alone in a terminal is a chat with your coding agent in that directory, the same conversation the panel and the phone show. → [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
 ## 🚀 Quickstart
 
@@ -170,6 +170,7 @@ More apps come from the **app catalog** ([ai-space-apps](https://github.com/eric
 The panel is the everyday entry. For scripts, tasks and SSH there is one `space` command on `PATH`:
 
 ```bash
+space                                 # in a terminal: talk to the Developer in this directory
 space status                          # health, services, tasks, backups, model load, peers
 space app ls                          # every app in the workspace
 space task run <app>/<task> --wait    # run a task now and wait for the result

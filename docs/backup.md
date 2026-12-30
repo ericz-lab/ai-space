@@ -51,7 +51,7 @@ Four subcommands and two scheduled tasks:
 
 | Piece | Kind | Purpose |
 | --- | --- | --- |
-| `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db` and the workspace memory). |
+| `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db`, the files its built-in parts keep, and the workspace memory). |
 | `backup`, one task per app | scheduler `command` task, source `manifest`, name `backup` | Runs the CLI on the app's schedule. Contributed by the backup module when the manifest syncs; the app does not declare it. |
 | `backup-verify` | CLI and a weekly task owned by `space` | Downloads the newest snapshot of every app, opens it, records the result. Fails when any app has no successful snapshot in the last two days; skips an app whose backup task is disabled. |
 | `backups [<app>] [--target]` | CLI | Lists snapshots (queries the running Space HTTP API by default; `--target`, or `space backup ls [<app>] --target`, reads target sidecars directly without `space.db` or a running Server). |
@@ -74,7 +74,7 @@ For app `<app>` with data dir `D = <workspace>/data/<app>/`, the archive holds:
 
 The source database is opened read-write but never written: a read-only handle cannot create the `-shm` file a WAL database needs, so it fails on a database whose owner closed cleanly.
 
-`space` (ai-space itself) is snapshotted the same way with `D = <workspace>/data/`, top level only: `space.db` and nothing else of it, since every app directory is its own snapshot; beside it the workspace memory, `<workspace>/memory/` whole (its `local/` and, on a hub, its git history included), as `files/memory/` ([app-spec.md](app-spec.md#memory-on-several-machines)). The running ai-space writes `space.db` while the backup process reads it; `VACUUM INTO` takes a read transaction, which never blocks a WAL writer. The index write from the subprocess waits `busy_timeout` like every other connection.
+`space` (ai-space itself) is snapshotted the same way with `D = <workspace>/data/`, top level only: `space.db`, since every app directory is its own snapshot. Two directories there are no app's but ai-space's own, and hold files that rows of `space.db` name: `pages/` (W-Pages, [pages.md](pages.md)) and `orders/images/` (the orders' screenshots, [orders.md](orders.md)). They go in whole, as `files/pages/` and `files/orders/images/`; a built-in part that begins to keep files of its own is added to `SPACE_FILES` in `cli.ts`. A file that is deleted while the snapshot is made is left out and noted. Beside them goes the workspace memory, `<workspace>/memory/` whole (its `local/` and, on a hub, its git history included), as `files/memory/` ([app-spec.md](app-spec.md#memory-on-several-machines)). The running ai-space writes `space.db` while the backup process reads it; `VACUUM INTO` takes a read transaction, which never blocks a WAL writer. The index write from the subprocess waits `busy_timeout` like every other connection.
 
 ## Archive and upload
 
@@ -165,7 +165,7 @@ bun src/index.ts restore <app> [--at <time>] --in-place [--stopped]
 
 Under `SPACE_SUPERVISOR=space`, `SPACE_SERVICE_STOP` is disallowed, so `--in-place` uses `space app stop <app>`, then `restore <app> --in-place --stopped`, then `space app start <app>`.
 
-A postgres dump is unpacked, not loaded; the command prints the `pg_restore` line to run. `space` refuses `--in-place`: its snapshot holds `space.db` and the workspace memory (`memory/` in the restored directory), which are copied back by hand while ai-space is stopped.
+A postgres dump is unpacked, not loaded; the command prints the `pg_restore` line to run. `space` refuses `--in-place`: its snapshot is copied back by hand while ai-space is stopped: `space.db`, `pages/` and `orders/images/` of the restored directory into `<workspace>/data/`, and `memory/` to `<workspace>/memory/`.
 
 There is no restore route in the API. Replacing live data stays a terminal action with the machine's own credentials.
 

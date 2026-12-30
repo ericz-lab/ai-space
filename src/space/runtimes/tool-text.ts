@@ -1,5 +1,5 @@
 /**
- * How a tool call reads in a chat, shared by the live stream (src/web/chat-steps.ts) and restored
+ * How a tool call reads in a chat, shared by the live stream (src/space/agents/steps.ts) and restored
  * transcripts (transcripts.ts). Pure: the panel bundles it.
  */
 

@@ -3,10 +3,11 @@ import { splitChoices } from "../../space/agents/choices.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AppInfo } from "../api.ts";
-import type { ChatJob } from "../chat-steps.ts";
+import type { ChatJob } from "../../space/agents/steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
 import { commandOf } from "../develop/develop-composer-rules.ts";
-import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type TodoItem, type ToolStep } from "../develop/develop-turns.ts";
+import { filePath, toolKind, turnChanges, turnsBeforeRun, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import type { TodoItem } from "../../space/agents/todos.ts";
 import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
 import { errorSaid, repeatsError } from "./failure-words.ts";
@@ -182,8 +183,12 @@ export function mergeChildren(turns: LaidTurn[]): LaidTurn[] {
 
 /** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */
 export const cleanFor = (agent: string) => (agent === "space/director" ? liveWords : (x: string) => x);
-/** What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). */
-export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
+/**
+ * What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). Of the line above a
+ * chat app's message (messengers/text.ts) only who wrote it is left.
+ */
+export const personText = (turn: DevTurn): string | null =>
+  turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "").replace(/^〔From ([^·〕]+) · ([^·〕]+) · written by a person [^〕]*〕\n/, "$2 · $1\n") || turn.person;
 
 /**
  * Where the turn that runs begins in a transcript read while it ran, or its length when it is not in it

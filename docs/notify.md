@@ -2,7 +2,7 @@
 
 The notify service is the Space-layer answer to "tell a human something happened". Apps, scheduled tasks and agents hand ai-space a message; ai-space renders it for each configured chat app, delivers it with retries and rate limits, and keeps a record. Credentials for chat apps live in the workspace once, never in an app.
 
-Status: implemented in `src/space/notify/` (channels, rendering, transports for every kind listed below, outbox engine, API, CLI, task hooks, the `space:notify` skill). This document covers **outbound notifications** to chat channels, the panel's [inbox](#inbox), and the way back from it: a reply or an answer given in the inbox reaches the agent ([Replying from the inbox](#replying-from-the-inbox)). Inbound messages through the chat apps themselves (commands, replies from a phone's chat) are a later stage; the section [Two-way later](#two-way-later) lists what this design keeps open for it.
+Status: implemented in `src/space/notify/` (channels, rendering, transports for every kind listed below, outbox engine, API, CLI, task hooks, the `space:notify` skill). This document covers **outbound notifications** to chat channels, the panel's [inbox](#inbox), and the way back from it: a reply or an answer given in the inbox reaches the agent ([Replying from the inbox](#replying-from-the-inbox)). Talking to an agent from a chat app is a service of its own ([messengers.md](messengers.md), Feishu so far) and does not use these channels; answering a notification in the chat it arrived in is not built ([Two-way later](#two-way-later)).
 
 ## Why a Space service
 
@@ -23,7 +23,7 @@ Goals:
 
 Non-goals, for now:
 
-- Two-way messaging through the chat apps: bot commands, replies, inline buttons that call back. See [Two-way later](#two-way-later). (Replies and buttons in the panel's inbox are built: [Replying from the inbox](#replying-from-the-inbox).)
+- Two-way messaging through these channels: replies to a notification, inline buttons that call back. See [Two-way later](#two-way-later); for a conversation with an agent, [messengers.md](messengers.md). (Replies and buttons in the panel's inbox are built: [Replying from the inbox](#replying-from-the-inbox).)
 - Rich formatting beyond title, body, link and one image. No tables, no embeds, no per-channel layouts.
 - End-user notifications at scale (an app notifying its own users). Channels are the operator's own chats. Fan-out is a few chat ids, not a subscriber list.
 - WhatsApp and personal WeChat. Neither has an official API for a bot to message a person proactively without a business account and approved templates; the unofficial routes risk the account. Enterprise WeChat (WeCom) group robots are supported instead.
@@ -338,13 +338,13 @@ Rules per event: `error` fires on the first failure of a streak and then at most
 
 ## Two-way later
 
-Nothing here is inbound, but three choices keep the door open:
+A conversation with an agent from Feishu is built beside this service, with its own app, people and state ([messengers.md](messengers.md)). Nothing here is inbound, but three choices keep the door open for answering a notification where it arrived:
 
 - Channel URLs already hold the bot token, which is what an inbound Telegram or Discord bot needs. Adding inbound means one long-poll or webhook per channel, not a new credential model.
 - `providerId` on every delivery lets a later stage edit a sent message or thread a reply under it.
 - The `agents` section of the app spec is the natural target for an inbound message: a channel gets a `route: my-app/assistant` and messages become chat turns. That stage is where the panel's chat route and this service meet.
 
-What two-way will need that this design does not provide: per-sender identity and allow-lists, and message state (which user, which thread). App-to-app events already exist on the scheduler side ([event triggers](scheduler.md#event-triggers)); an inbound chat message would become one of those events.
+What that will need that this design does not provide: per-sender identity and allow-lists, and message state (which user, which thread); messengers.md has both for its own chats. App-to-app events already exist on the scheduler side ([event triggers](scheduler.md#event-triggers)); an inbound chat message would become one of those events.
 
 ## Failure modes considered
 

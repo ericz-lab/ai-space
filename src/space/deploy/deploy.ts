@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { loadManifest, type Manifest } from "../manifest/manifest.ts";
 import { installCommands } from "./spec.ts";
-import { hostShell } from "../host-tools.ts";
+import { hostShell, pathOf, withPath } from "../host-tools.ts";
 
 /**
  * The host side of a deploy (docs/app-spec.md#deploy): put a revision into the app directory, then
@@ -55,14 +55,13 @@ export function cleanEnv(env: Record<string, string | undefined> = process.env):
 /**
  * The environment of a manifest command: the hook's, without its repository variables, and with
  * the directory of the Bun running this deploy first on PATH, so `bun install` resolves in a hook
- * whose non-login shell never read the profile that adds ~/.bun/bin.
+ * whose non-login shell never read the profile that adds ~/.bun/bin. On Windows the variable is
+ * `Path`, which a copy of the environment keeps.
  */
-export function commandEnv(env: Record<string, string | undefined> = process.env, bun = process.execPath): Record<string, string> {
-  const out = cleanEnv(env);
+export function commandEnv(env: Record<string, string | undefined> = process.env, bun = process.execPath, platform: string = process.platform): Record<string, string> {
   const dir = dirname(bun);
-  const path = (out.PATH ?? "").split(delimiter).filter(Boolean);
-  out.PATH = [dir, ...path.filter((p) => p !== dir)].join(delimiter);
-  return out;
+  const path = (pathOf(env, platform) ?? "").split(delimiter).filter(Boolean);
+  return cleanEnv(withPath(env, [dir, ...path.filter((p) => p !== dir)].join(delimiter), platform));
 }
 
 export async function prepareDeploy(opts: PrepareOptions): Promise<PrepareResult> {

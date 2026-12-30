@@ -31,6 +31,8 @@ import { type LimitReport, type Totals, type TurnReport, reportedCost, tokensOf,
 
 export const DEVELOP_TURN_TAG = "develop.turn";
 export const DEVELOP_TITLE_TAG = "develop.title";
+/** The usage ledger's tag of a drafted commit message (handin.ts). */
+export const DEVELOP_COMMIT_TAG = "develop.commit";
 
 /** One ledger row (model/store.ts `add`), as this writes it. */
 export type TurnRow = {

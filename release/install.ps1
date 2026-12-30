@@ -92,7 +92,22 @@ function Get-SpacePort([string]$Workspace) {
 function Install-Command {
   $bin = Join-Path $Prefix 'bin'
   New-Item -ItemType Directory -Force -Path $bin | Out-Null
-  $shim = "@echo off`r`nrem Written by the ai-space installer. Runs the release that `current` points at.`r`n`"%~dp0..\current\runtime\bun.exe`" `"%~dp0..\current\src\index.ts`" %*`r`n"
+  # `space` alone hands on an empty word, as bin/space does: without any word src/index.ts starts the Server.
+  $run = '"%~dp0..\current\runtime\bun.exe" "%~dp0..\current\src\index.ts"'
+  # During `space upgrade` this file is written over while cmd.exe runs it, and cmd reads the next line at the
+  # byte where it stopped in the old one: 161, the end of the file up to 0.6.x. So the line after the command
+  # begins at byte 161 here, and has to in every later version (release.test.ts counts): the words of the `rem`
+  # line are chosen for their length. Read elsewhere, cmd would run the rest of some line as a command.
+  $shim = @(
+    '@echo off'
+    'rem Written by the ai-space installer; it runs current.'
+    'if [%1]==[] goto alone'
+    "$run %*"
+    'exit /b %errorlevel%'
+    ':alone'
+    "$run `"`""
+    ''
+  ) -join "`r`n"
   [System.IO.File]::WriteAllText((Join-Path $bin 'space.cmd'), $shim, (New-Object System.Text.ASCIIEncoding))
   if ($env:AI_SPACE_NO_PATH) { return }
   # The user's own Path, read and written in the registry as it stands (its kind, its %VAR%
