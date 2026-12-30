@@ -16,6 +16,7 @@ import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { boxStore } from "./composer/box-store.ts";
+import { Soon } from "./composer/soon.ts";
 import { atRisk, onLeaving } from "../leaving.ts";
 import { LiveVoice, loadVoiceLanguage, voiceLanguage, type VoiceNote } from "../voice.ts";
 import { stored } from "../storage.ts";
@@ -229,6 +230,7 @@ export default function DevelopComposer({
   /** The browser had no room even for the words: they are gone with the page. */
   const [notKept, setUnkept] = useState(false);
   const unkept = useRef(false);
+  const [soon] = useState(() => new Soon());
   useEffect(() => atRisk(() => unkept.current), []);
   useEffect(() => {
     if (loadedFor !== session.id) return;
@@ -237,13 +239,11 @@ export default function DevelopComposer({
       unkept.current = lost;
       setUnkept(lost);
     };
-    const timer = setTimeout(save, 250);
-    const stay = onLeaving(save);
-    return () => {
-      clearTimeout(timer);
-      stay();
-    };
+    soon.set(save);
+    return onLeaving(save);
   }, [text, images, lostImages, loadedFor, session.id]);
+  // Another conversation is opened before that: this one's draft has the last words all the same.
+  useEffect(() => () => soon.now(), [session.id]);
   useEffect(() => {
     if (loadedFor !== session.id) return;
     const take = (said: string, pictures: ChatImage[], why = "") => {
@@ -258,6 +258,7 @@ export default function DevelopComposer({
       if (why) setErr(why);
     };
     const empty = () => {
+      soon.drop();
       stored.remove(draftKey(session.id));
       setText("");
       setImages([]);
@@ -397,7 +398,13 @@ export default function DevelopComposer({
       const rest = token ? `${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart() : text;
       return put(`/btw ${rest}`, `/btw ${rest}`.length);
     }
-    if (token) put(`${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart(), 0);
+    if (token) {
+      const rest = `${text.slice(0, token.start)}${text.slice(token.end)}`.trimStart();
+      put(rest, 0);
+      // The command may open another conversation before that is drawn: it stays in no draft.
+      soon.drop();
+      boxStore.keepDraft(session.id, { text: rest, images, lostImages });
+    }
     if (name === "new") return onNewSession?.();
     if (name === "fork") return onFork?.();
     if (name === "compact") return void compact();
@@ -477,6 +484,7 @@ export default function DevelopComposer({
   /** The words went, and were no message: what else is in the box (pictures, picked elements) stays for the next one. */
   const took = (message: string) => {
     remember(message);
+    if (shown.current === session.id) soon.now();
     redraft(session.id, (d) => ({ ...d, text: "" }));
     put("", 0);
     setWalk({ index: -1, draft: "" });
@@ -527,6 +535,7 @@ export default function DevelopComposer({
     remember(message);
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
+    if (shown.current === session.id) soon.drop();
     stored.remove(draftKey(session.id));
     // Spoken here and gone with the last words, while another session is shown: its box is not this one's.
     if (shown.current === session.id) {

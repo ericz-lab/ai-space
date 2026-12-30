@@ -375,8 +375,8 @@ The draft is kept per session in `localStorage` (`develop.draft.<id>`): the word
 when together they stay under 1.5 MB of base64; larger ones are counted instead, and the restored
 draft says how many to attach again. When the browser's storage is full, the drafts come first: the reports and
 command lists go, then the draft's pictures, then what was sent from other sessions, and if there is no room
-even for the words the box says so. It is written 250 ms after the last change and removed when the
-message goes.
+even for the words the box says so. It is written 250 ms after the last change, or at once when another conversation is opened before that, and
+removed when the message goes.
 
 ### Voice
 
