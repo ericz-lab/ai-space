@@ -93,7 +93,7 @@ test("a turn that waits is told of once, with the conversation as its link and t
   t.ask();
   t.ask("a2"); // still the same wait
   await later();
-  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs`, reply: { kind: "session", agent: ASSISTANT, session: "sess-0001" } }]);
+  expect(s.sent).toEqual([{ level: "warn", title: "Waiting for you: Clean the build", text: "Bash: rm -rf build", plain: "The agent asks you something.", url: `https://home.example/#/talk/${t.id}`, key: `conversation:${t.id}:needs`, reply: { kind: "session", agent: ASSISTANT, session: "sess-0001" } }]);
   // The approval is answered through the target, from the inbox.
   const { reply } = s.sent[0]!;
   const port = sessionReplyPort({ chat: async () => new Response(), runs: s.runs });
@@ -257,7 +257,7 @@ test("a delegate: its wait is told of unless a topic started it or its delegator
   s.delegated({ ...away, state: "waiting" });
   s.delegated({ ...away, id: 10, from: { agent: "space/director", session: "top-0001" }, state: "waiting" });
   await later();
-  expect(s.sent.slice(1)).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Engineer on david: Run the tests?", url: `https://home.example/#/talk/${parent.id}`, key: `conversation:${parent.id}:needs` }]);
+  expect(s.sent.slice(1)).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Engineer on david: Run the tests?", plain: "Engineer on david asks you something.", url: `https://home.example/#/talk/${parent.id}`, key: `conversation:${parent.id}:needs` }]);
   // Two of its delegates there wait: the notice is done with the last of them.
   s.delegated({ ...away, id: 11, state: "waiting" });
   await later();

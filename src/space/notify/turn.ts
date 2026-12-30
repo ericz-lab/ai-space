@@ -1,9 +1,18 @@
+import { redact } from "../feedback/context.ts";
 import { clip } from "../text.ts";
 import { pendingOf } from "./reply.ts";
 import type { Level } from "./types.ts";
 
 /** What a conversation's notification says, a Develop session's and any other's alike (docs/notify.md#conversations). */
-export type TurnWords = { level: Level; title: string; text: string };
+export type TurnWords = { level: Level; title: string; text: string; plain?: string };
+
+/**
+ * What a notification says of a request that waits: `text`, what is asked in one line, a command's secrets hidden,
+ * and `plain`, only that something is asked, which `NotifyService.sendSpace` sends instead when Settings says so.
+ */
+export function askedWords(what: string, plain: string): { text: string; plain: string } {
+  return { text: clip(redact(what.replace(/\s+/g, " ").trim()) || plain, MAX_TEXT), plain: clip(plain, MAX_TEXT) };
+}
 
 const MAX_TEXT = 300;
 
@@ -11,7 +20,7 @@ const MAX_TEXT = 300;
 export function needsWords(name: string, requests: string[], otherwise: string): TurnWords {
   const asked = requests.map((l) => pendingOf("", l)).find(Boolean);
   const what = asked ? (asked.questions?.length || !asked.tool ? asked.title : `${asked.tool}: ${asked.title}`) : "";
-  return { level: "warn", title: `Waiting for you: ${name}`, text: clip(what.replace(/\s+/g, " ").trim() || otherwise, MAX_TEXT) };
+  return { level: "warn", title: `Waiting for you: ${name}`, ...askedWords(what, otherwise) };
 }
 
 /** A turn ended; `limited`: a limit stopped it. */

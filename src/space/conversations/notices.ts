@@ -4,7 +4,7 @@ import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts"
 import { NO_RUNTIME } from "../agents/turn.ts";
 import type { NotifySetting } from "../develop/store.ts";
 import type { ReplyTarget } from "../notify/reply.ts";
-import { type TurnWords, endWords, needsWords } from "../notify/turn.ts";
+import { type TurnWords, askedWords, endWords, needsWords } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import type { OpenConversations } from "./open.ts";
 import type { ConversationRow } from "./store.ts";
@@ -137,8 +137,9 @@ export class ConversationNotices {
     const root = d.root ?? d.from;
     const row = root.session ? this.opts.conversations.rowAt(root.agent, root.session) : undefined;
     if (!row || row.source === "topic") return undefined;
-    const text = clip(`${d.to.title || d.to.role} on ${d.to.machine}: ${d.asking[0] ?? "asks you something"}`, 300);
-    return { at: [row.id], notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, text, url: this.url(row.id), key: needsKey(row.id) }) };
+    const who = `${d.to.title || d.to.role} on ${d.to.machine}`;
+    const words = askedWords(d.asking[0] ? `${who}: ${d.asking[0]}` : "", `${who} asks you something.`);
+    return { at: [row.id], notice: () => ({ level: "warn", title: `Waiting for you: ${nameOf(row)}`, ...words, url: this.url(row.id), key: needsKey(row.id) }) };
   }
 
   // ------------------------------------------------------------------ ends
