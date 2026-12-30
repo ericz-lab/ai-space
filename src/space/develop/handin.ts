@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
-import { lstat, stat } from "node:fs/promises";
+import { lstat, mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandEnv } from "../deploy/deploy.ts";
 import type { SpaceAnswer } from "../model/space-call.ts";
@@ -143,15 +144,23 @@ export function readable(raw: string): string {
   return text.length > OUTPUT_CHARS ? `…${text.slice(text.length - OUTPUT_CHARS + 1)}` : text;
 }
 
-/** Why `git push` failed, from its own words (`LC_MESSAGES=C`, `--porcelain`). */
+/**
+ * Why `git push` failed, from its own words (`LC_MESSAGES=C`, `--porcelain`). A hook's output is among them
+ * and may say anything, a test suite's "Connection refused" too. It runs once the remote has
+ * answered, so when it stops the push git only adds that some refs were not pushed: it names no
+ * ref (a `!` line) and no broken connection.
+ */
 export function pushFailure(text: string, hasHook: boolean): { reason: HandInReason; error: string } {
+  if (hasHook && /^error: failed to push some refs to /m.test(text) && !/^(!\t|send-pack: |error: RPC failed|fatal: the remote end hung up)/m.test(text)) return HOOK_STOPPED;
   if (/\[remote rejected\]/.test(text)) return { reason: "refused", error: /\[remote rejected\] \(([^)]*)\)/.exec(text)?.[1] ?? "the remote declined the push" };
   if (/\[rejected\]/.test(text)) return { reason: "rejected", error: "the remote's branch has commits this one does not have" };
   if (/could not read Username|could not read Password|Authentication failed|Permission denied|terminal prompts disabled|HTTP Basic|returned error: 40[13]|Host key verification failed|Repository not found/i.test(text)) return { reason: "auth", error: "the remote did not accept this machine's credentials" };
   if (/Could not resolve host|unable to access|Could not read from remote repository|Connection (refused|timed out|reset)|does not appear to be a git repository|Operation timed out|Network is unreachable/i.test(text)) return { reason: "unreachable", error: "the remote could not be reached" };
-  if (hasHook) return { reason: "hook", error: "the repository's pre-push hook stopped the push" };
+  if (hasHook) return HOOK_STOPPED;
   return { reason: "error", error: firstLine(text, "git push failed") };
 }
+
+const HOOK_STOPPED = { reason: "hook", error: "the repository's pre-push hook stopped the push" } as const;
 
 /** Why `git commit` failed. */
 export function commitFailure(text: string, hasHook: boolean): { reason: HandInReason; error: string } {
@@ -227,11 +236,48 @@ export class HandInService {
     }
     const paths = [...picked.keys()];
     const fresh = paths.filter((p) => now.get(p)!.untracked);
-    return this.run(id, top, "commit", branch, (say) => this.commitNow(top, message, paths, fresh, say));
+    // `Foo.ts` → `foo.ts` where git takes the two for one file.
+    const gone = new Set(paths.filter((p) => now.get(p)!.status === "deleted"));
+    const folded = new Set(paths.filter((p) => !gone.has(p)).map((p) => p.toLowerCase()));
+    const recased = [...gone].some((p) => folded.has(p.toLowerCase())) && (await git(top, ["config", "--bool", "core.ignorecase"])).out === "true";
+    return this.run(id, top, "commit", branch, (say) => (recased ? this.commitRecased(top, message, paths, gone, say) : this.commitNow(top, message, paths, fresh, say)));
+  }
+
+  /**
+   * `commitNow` when a file's name changed in case only: `--only` takes both names from the working
+   * tree, where the file answers to both, and git refuses the pair. So the commit's index is made
+   * here, as `--only` makes its own: HEAD with these files as they are now.
+   */
+  private async commitRecased(top: string, message: string, paths: string[], gone: Set<string>, say: Say): Promise<Outcome> {
+    const hook = await hasHook(top, COMMIT_HOOKS);
+    const dir = await mkdtemp(join(tmpdir(), "space-develop-"));
+    try {
+      const index = join(dir, "index");
+      const list = (which: string[]) => which.map((p) => `${p}\0`).join("");
+      const steps: [string[], string?][] = [
+        [["read-tree", "HEAD"]],
+        [["update-index", "--force-remove", "-z", "--stdin"], list([...gone])],
+        [["-c", "core.ignorecase=false", "update-index", "--add", "--replace", "-z", "--stdin"], list(paths.filter((p) => !gone.has(p)))],
+      ];
+      for (const [args, stdin] of steps) {
+        const r = await this.git(top, args, { index, say, ...(stdin !== undefined ? { stdin } : {}) });
+        if (r.code !== 0) {
+          const why = commitFailure(textOf(r), false);
+          return failed(why.reason, why.error);
+        }
+      }
+      const r = await this.git(top, ["commit", "--cleanup=whitespace", `--message=${message}`], { index, say });
+      if (r.code !== 0) return notCommitted(r, hook);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    // The person's own index still has them as they were before this commit; what else is staged stays.
+    await this.git(top, ["reset", "--quiet", ...FROM_STDIN], { stdin: nul(paths), say });
+    return committed(top, paths);
   }
 
   private async commitNow(top: string, message: string, paths: string[], fresh: string[], say: Say): Promise<Outcome> {
-    const hook = await hasHook(top, ["pre-commit", "prepare-commit-msg", "commit-msg"]);
+    const hook = await hasHook(top, COMMIT_HOOKS);
     // `--only` commits these files as they are now, whatever else is staged; a file git does not know yet must be named to it first.
     if (fresh.length) {
       const added = await this.git(top, ["add", "--intent-to-add", ...FROM_STDIN], { stdin: nul(fresh), say });
@@ -244,18 +290,9 @@ export class HandInService {
     if (r.code !== 0) {
       // Leave the index as it was found: these files were not known to git.
       if (fresh.length) await this.git(top, ["rm", "--cached", "--force", "--quiet", "--ignore-unmatch", ...FROM_STDIN], { stdin: nul(fresh) });
-      if (r.timedOut) return failed("timeout", "the commit took too long and was stopped");
-      const why = commitFailure(textOf(r), hook);
-      return failed(why.reason, why.error);
+      return notCommitted(r, hook);
     }
-    const [sha, subject, names] = await Promise.all([
-      headOf(top),
-      git(top, ["log", "-1", "--format=%s"]),
-      git(top, ["-c", "core.quotePath=false", "diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]),
-    ]);
-    const all = names.out.split("\0").filter(Boolean);
-    const asked = new Set(paths);
-    return { state: "done", reason: null, error: null, commit: { sha: sha ?? "", subject: subject.out, files: all.length, extra: all.filter((p) => !asked.has(p)) } };
+    return committed(top, paths);
   }
 
   /** A commit message for these files, written by a small model from their diff, for the person to change. Nothing is committed. */
@@ -267,7 +304,7 @@ export class HandInService {
     if (!top) throw new ChangesError(409, `${t.cwd} is not in a git repository`, "not-git");
     const wanted = new Set(paths);
     const diff = await sessionDiff(t, "uncommitted", paths.length <= 200 ? { only: paths } : {});
-    const subjects = await git(top, ["log", "-10", "--format=%s"]);
+    const subjects = await git(top, ["log", "--no-show-signature", "-10", "--format=%s"]);
     const answer = await this.o.ask(draftPrompt(diff.files.filter((f) => wanted.has(f.path) || (f.oldPath !== undefined && wanted.has(f.oldPath))), subjects.code === 0 ? lines(subjects.out) : []), DRAFT_SYSTEM);
     const message = answer.ok ? answer.text.replace(/^```\w*\n?|\n?```$/g, "").trim().slice(0, MAX_MESSAGE) : "";
     if (!message) throw new ChangesError(502, answer.ok ? "the model answered nothing" : answer.error, "draft");
@@ -406,7 +443,7 @@ export class HandInService {
    * environment without the Space's credentials. `remote` keeps GitHub's, which `gh` as git's
    * credential helper reads.
    */
-  private async git(cwd: string, args: string[], o: { stdin?: string; say?: Say; remote?: boolean; limitMs?: number } = {}): Promise<SpawnResult> {
+  private async git(cwd: string, args: string[], o: { stdin?: string; say?: Say; remote?: boolean; limitMs?: number; /** An index of this one's own (`GIT_INDEX_FILE`). */ index?: string } = {}): Promise<SpawnResult> {
     const base = commandEnv(this.o.env?.());
     const env = sessionEnv(base, {
       ...(o.remote ? Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].flatMap((k) => (base[k] ? [[k, base[k]]] : []))) : {}),
@@ -423,9 +460,30 @@ export class HandInService {
       SSH_ASKPASS: "",
       GCM_INTERACTIVE: "never",
       GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+      ...(o.index ? { GIT_INDEX_FILE: o.index } : {}),
     });
     return spawnCollect(["git", ...args], { cwd, env, timeoutMs: o.limitMs ?? this.o.limitMs ?? LIMIT_MS, ...(o.stdin !== undefined ? { stdin: o.stdin } : {}), ...(o.say ? { onOutput: o.say } : {}) });
   }
+}
+
+const COMMIT_HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg"];
+
+function notCommitted(r: SpawnResult, hook: boolean): Outcome {
+  if (r.timedOut) return failed("timeout", "the commit took too long and was stopped");
+  const why = commitFailure(textOf(r), hook);
+  return failed(why.reason, why.error);
+}
+
+/** The commit just made of `paths`: a hook may have added files to it. */
+async function committed(top: string, paths: string[]): Promise<Outcome> {
+  const [sha, subject, names] = await Promise.all([
+    headOf(top),
+    git(top, ["log", "--no-show-signature", "-1", "--format=%s"]),
+    git(top, ["-c", "core.quotePath=false", "diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "HEAD"]),
+  ]);
+  const all = names.out.split("\0").filter(Boolean);
+  const asked = new Set(paths);
+  return { state: "done", reason: null, error: null, commit: { sha: sha ?? "", subject: subject.out, files: all.length, extra: all.filter((p) => !asked.has(p)) } };
 }
 
 const FROM_STDIN = ["--pathspec-from-file=-", "--pathspec-file-nul"];
@@ -537,7 +595,7 @@ async function proposal(top: string, branch: string | null, head: string | null,
   const base = own(t.worktree?.baseRef) ?? own(await defaultBranch(top));
   const bases = [...new Set([...(base ? [base] : []), ...(await recentBranches(top)).flatMap((b) => own(b) ?? [])])];
   if (!base || !head) return { ...none, base, bases };
-  const log = await git(top, ["log", "--reverse", "--max-count=200", "--format=%s%x1f%b%x1e", `refs/remotes/${remote}/${base}..${head}`, "--"]);
+  const log = await git(top, ["log", "--no-show-signature", "--reverse", "--max-count=200", "--format=%s%x1f%b%x1e", `refs/remotes/${remote}/${base}..${head}`, "--"]);
   const commits = (log.code === 0 ? log.out : "").split("\x1e").map((c) => c.trim()).filter(Boolean).map((c) => c.split("\x1f"));
   if (commits.length === 1) return { base, bases, commits: 1, title: (commits[0]![0] ?? "").slice(0, MAX_TITLE), body: (commits[0]![1] ?? "").trim().slice(0, MAX_BODY) };
   return { base, bases, commits: commits.length, title: commits.length ? (t.session.title || branch).slice(0, MAX_TITLE) : "", body: commits.map((c) => `- ${c[0]}`).join("\n").slice(0, MAX_BODY) };

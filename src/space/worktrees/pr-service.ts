@@ -264,41 +264,6 @@ export class WorktreePrs {
     return rec.checkedAt + wait;
   }
 
-  /**
-   * Whether the pull request `gh` found by the branch's name is this worktree's: `held` is the newest
-   * commit of the branch in it. An open one is taken as it is; an ended one counts only with a commit the
-   * worktree made since it was cut from `base_sha`, or when one was seen in it before (a rebase on
-   * GitHub, or a branch reset after the merge, leaves none in common). Asks `gh` for its commits only
-   * when its head is not the branch's tip, once per pull request.
-   */
-  private async judge(w: Worktree, pr: PrFound, prev: Rec | undefined): Promise<{ mine: boolean; held: string | null; tip: string | null } | { lookup: Exclude<PrLookup, "found">; error: string }> {
-    const known = prev?.number === pr.number ? prev.held : null;
-    const over = ENDED.has(pr.state);
-    const ref = await git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`]);
-    // Git says 1 for a branch that is gone; anything else is a repository it could not read.
-    if (ref.code !== 0 && ref.code !== 1) return over ? { lookup: "error", error: `the branch ${w.branch} could not be read: ${gitError(ref)}` } : { mine: true, held: known, tip: null };
-    const tip = ref.code === 0 ? ref.out : null;
-    const answer = (held: string | null) => ({ mine: !over || held !== null, held, tip });
-    // Nothing of its own on the branch, or its tip was seen in this pull request before.
-    if (tip === null || tip === w.baseSha || tip === known) return answer(known);
-    if (tip === pr.head) return answer(tip);
-    // The first parents only: a merge of the base brings in commits that are not the worktree's.
-    const own = await git(w.repo, ["rev-list", "--first-parent", tip, `^${w.baseSha}`, "--"]);
-    const commits = own.code === 0 ? own.out.split("\n").filter(Boolean) : [tip];
-    if (!over) return answer(commits.find((c) => c === pr.head) ?? known);
-    const key = `${pr.url}@${pr.head}`;
-    let theirs = this.commits.get(key);
-    if (!theirs) {
-      const r = await prCommits(this.gh, w.repo, pr.url);
-      if (!r.ok) return { lookup: r.lookup, error: r.error };
-      // Its head too: `gh` lists the first 100 commits only.
-      theirs = [...r.commits, ...(pr.head ? [pr.head] : [])];
-      this.commits.set(key, theirs);
-    }
-    const inIt = new Set(theirs);
-    return answer(commits.find((c) => inIt.has(c)) ?? known);
-  }
-
   /** One `gh pr view` (and the commits of an ended PR, `judge`), kept on the row; a change published, notified when it matters. */
   private async lookup(w: Worktree): Promise<Lookup> {
     let result: Lookup = await lookupPr(this.gh, w.repo, w.branch);
@@ -308,7 +273,7 @@ export class WorktreePrs {
     let tip: string | null = null;
     if (result.lookup === "found") {
       const pr = result.pr;
-      const j = await this.judge(w, pr, prev);
+      const j = await judge(this.gh, w, pr, prev?.number === pr.number ? prev.held : null, this.commits);
       if ("lookup" in j) result = j;
       else if (j.mine) ({ held, tip } = j);
       else {
@@ -408,6 +373,42 @@ export class WorktreePrs {
     });
     return next;
   }
+}
+
+/**
+ * Whether the pull request `gh` found by the branch's name is this worktree's: `held` is the newest
+ * commit of the branch in it. An open one is taken as it is; an ended one counts only with a commit the
+ * worktree made since it was cut from `base_sha`, or when one was seen in it before (a rebase on
+ * GitHub, or a branch reset after the merge, leaves none in common). Asks `gh` for its commits only
+ * when its head is not the branch's tip, once per pull request (`seen`). `known` is what an earlier lookup
+ * of the same pull request answered as `held`. The Develop page asks the same about a checkout's branch, whose
+ * `baseSha` is where it left the default branch, null when nobody can say.
+ */
+export async function judge(gh: GhRunner, w: { repo: string; branch: string; baseSha: string | null }, pr: PrFound, known: string | null, seen: Map<string, string[]>): Promise<{ mine: boolean; held: string | null; tip: string | null } | { lookup: Exclude<PrLookup, "found">; error: string }> {
+  const over = ENDED.has(pr.state);
+  const ref = await git(w.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${w.branch}^{commit}`]);
+  // Git says 1 for a branch that is gone; anything else is a repository it could not read.
+  if (ref.code !== 0 && ref.code !== 1) return over ? { lookup: "error", error: `the branch ${w.branch} could not be read: ${gitError(ref)}` } : { mine: true, held: known, tip: null };
+  const tip = ref.code === 0 ? ref.out : null;
+  const answer = (held: string | null) => ({ mine: !over || held !== null, held, tip });
+  // Nothing of its own on the branch, or its tip was seen in this pull request before.
+  if (tip === null || tip === w.baseSha || tip === known) return answer(known);
+  if (tip === pr.head) return answer(tip);
+  // The first parents only: a merge of the base brings in commits that are not the worktree's.
+  const own = w.baseSha === null ? null : await git(w.repo, ["rev-list", "--first-parent", tip, `^${w.baseSha}`, "--"]);
+  const commits = own?.code === 0 ? own.out.split("\n").filter(Boolean) : [tip];
+  if (!over) return answer(commits.find((c) => c === pr.head) ?? known);
+  const key = `${pr.url}@${pr.head}`;
+  let theirs = seen.get(key);
+  if (!theirs) {
+    const r = await prCommits(gh, w.repo, pr.url);
+    if (!r.ok) return { lookup: r.lookup, error: r.error };
+    // Its head too: `gh` lists the first 100 commits only.
+    theirs = [...r.commits, ...(pr.head ? [pr.head] : [])];
+    seen.set(key, theirs);
+  }
+  const inIt = new Set(theirs);
+  return answer(commits.find((c) => inIt.has(c)) ?? known);
 }
 
 function recOf(r: Row): Rec {

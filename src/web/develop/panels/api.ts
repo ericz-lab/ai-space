@@ -33,7 +33,7 @@ export const loadFile = (id: number, path: string) => getJson<{ file: FileView }
 export const rawUrl = (id: number, path: string) => `${at(id)}/file${q({ path, raw: 1 })}`;
 
 export const loadComments = (id: number) => getJson<{ comments: DevelopCommentView[] }>(`${at(id)}/comments`).then((d) => d.comments);
-export const addComment = (id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; start: number; end: number; body: string }) => sendJson<{ comment: DevelopCommentView }>("POST", `${at(id)}/comments`, c).then((d) => d.comment);
+export const addComment = (id: number, c: { scope: Scope; turn?: number; path: string; oldPath?: string; side: "old" | "new"; start: number; end: number; body: string; seen?: string }) => sendJson<{ comment: DevelopCommentView }>("POST", `${at(id)}/comments`, c).then((d) => d.comment);
 export const editComment = (id: number, cid: number, body: string) => sendJson<{ comment: DevelopCommentView }>("PATCH", `${at(id)}/comments/${cid}`, { body }).then((d) => d.comment);
 export const deleteComment = (id: number, cid: number) => sendJson("DELETE", `${at(id)}/comments/${cid}`);
 export const commentsMessage = (id: number) => getJson<{ message: string; ids: number[] }>(`${at(id)}/comments/message`);

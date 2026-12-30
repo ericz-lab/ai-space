@@ -2,19 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
 import { CommentCard, Composer, FileDiff } from "../../ChangesParts.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
-import { type Selection, STATUS_LETTER, rangeOf, splitPath, tap } from "../../changes-rules.ts";
+import { type Selection, STATUS_LETTER, follow, rangeOf, splitPath, tap } from "../../changes-rules.ts";
 import { LOCALE, useLang } from "../../i18n.ts";
 import { type DevelopCommentView, type Scope, type SessionDiff, addComment, commentsMessage, commentsSent, deleteComment, editComment, loadComments, loadDiff } from "./api.ts";
 import HandIn from "./HandIn.tsx";
 import { inSession } from "./rules.ts";
 import { stored } from "../../storage.ts";
+import { seenText } from "../../../space/develop/seen-lines.ts";
 
 /**
  * The Develop page's Changes tab (docs/develop.md#changes): the session's diff in one of three
  * scopes (uncommitted, against the base, one turn), its files with status and counts, each file's
  * hunks with both line numbers. A tap on a line number starts a comment, a second tap in the same
  * hunk takes the lines between; comments are drafts until "Send to the session" sends them all as
- * one message (a steer while a turn runs, the next turn otherwise). The header says the branch and
+ * one message (a steer while a turn runs, the next turn otherwise). What is typed and not added yet is
+ * kept per session and scope, so another tab or scope does not lose it; while its box is open the diff
+ * stays as it is, and a comment on lines that changed meanwhile follows them. The header says the branch and
  * how far it is from its upstream; under it the work is handed in (HandIn.tsx).
  */
 
@@ -29,16 +32,23 @@ const SCOPES: { id: Scope; label: "develop.p.scope.uncommitted" | "develop.p.sco
 
 const anchor = (session: number, path: string) => `dpc-${session}-${Array.from(new TextEncoder().encode(path), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
+/** A comment being written: its lines, picked on `file` as the diff had it then, and its text. */
+type Draft = { sel: Selection | null; file: DiffFile | null; text: string };
+const NO_DRAFT: Draft = { sel: null, file: null, text: "" };
+/** What was written and not added, by session, scope and turn; the scope last shown, by session; the edits open on comments, by comment. */
+const written = new Map<string, Draft>();
+const shown = new Map<number, { scope: Scope; turn: number | undefined }>();
+const edits = new Map<number, string>();
+
 export default function ChangesPanel({ session, facts, request, api, onSend, reloadFacts }: PanelProps) {
   const { t, lang } = useLang();
-  const first = peekRequest(request, "changes");
+  const first = peekRequest(request, "changes") ?? shown.get(session.id);
   const [scope, setScope] = useState<Scope>(first?.scope ?? "uncommitted");
   const [turn, setTurn] = useState<number | undefined>(first?.turn);
   const [diff, setDiff] = useState<SessionDiff | null>(null);
   const [err, setErr] = useState<{ text: string; reason?: string } | null>(null);
   const [comments, setComments] = useState<DevelopCommentView[]>([]);
-  const [sel, setSel] = useState<Selection | null>(null);
-  const [draft, setDraft] = useState("");
+  const [, redraw] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -55,13 +65,33 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
     setTurn(r.turn);
   }, [request?.at]);
 
+  const key = `${session.id}|${scope}|${turn ?? ""}`;
+  const { sel, file: selFile, text: draft } = written.get(key) ?? NO_DRAFT;
+  const write = (d: Partial<Draft>) => {
+    const next = { ...(written.get(key) ?? NO_DRAFT), ...d };
+    if (next.sel || next.text) written.set(key, next);
+    else written.delete(key);
+    redraw((x) => x + 1);
+  };
+  useEffect(() => void shown.set(session.id, { scope, turn }), [session.id, scope, turn]);
+
+  /** Show a diff just read, the open comment box on the same lines in it; those lines, or null when they changed. */
+  const show = (d: SessionDiff): Draft | null => {
+    setDiff(d);
+    setErr(null);
+    const w = written.get(key);
+    if (!w?.sel || !w.file) return null;
+    const file = d.files.find((f) => f.path === w.sel!.path) ?? null;
+    const sel = file && follow(w.file, file, w.sel);
+    write({ sel, file: sel && file });
+    if (!sel && w.text.trim()) setNote({ ok: false, text: t("develop.p.linesMoved") });
+    return sel && { ...w, sel, file };
+  };
   const load = () => {
     const n = ++loads.current;
     loadDiff(session.id, scope, scope === "turn" ? turn : undefined).then(
       (d) => {
-        if (n !== loads.current) return;
-        setDiff(d);
-        setErr(null);
+        if (n === loads.current) show(d);
       },
       (e: Error & { reason?: string }) => {
         if (n !== loads.current) return;
@@ -70,9 +100,14 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
       },
     );
   };
-  // Read again when the scope changes, and when git's facts say the files moved.
-  const moved = facts?.git ? `${facts.head}|${facts.changedPaths.join("\0")}|${facts.turns.length}` : String(facts?.git);
-  useEffect(load, [session.id, scope, turn, moved]);
+  // Read again when the scope changes, and when git's facts say the files moved; under an open comment box only once it is closed.
+  const moved = facts?.git ? `${facts.head}|${facts.base?.sha}|${facts.changedPaths.join("\0")}|${facts.changedStamp}|${facts.turns.length}` : String(facts?.git);
+  const read = useRef({ key: "", moved: "" });
+  useEffect(() => {
+    if (read.current.key === key && (sel !== null || read.current.moved === moved)) return;
+    read.current = { key, moved };
+    load();
+  }, [key, moved, sel !== null]);
   useEffect(() => {
     loadComments(session.id).then(setComments, fail);
   }, [session.id]);
@@ -91,18 +126,39 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
   const drafts = comments.filter((c) => c.state === "draft");
   const prefix = facts?.git ? facts.prefix : "";
 
-  const add = (file: DiffFile) => {
-    const r = sel && rangeOf(file, sel);
-    if (!r || !draft.trim()) return;
+  const add = async () => {
+    if (!sel || !selFile || !draft.trim()) return;
+    const save = (sel: Selection, file: DiffFile, turn: number | null | undefined) => {
+      const r = rangeOf(file, sel);
+      if (!r) throw new Error(t("develop.p.linesMoved"));
+      const seen = seenText(file.hunks[sel.hunk]!.lines, r.side, r.start, r.end);
+      return addComment(session.id, { scope, ...(scope === "turn" && turn ? { turn } : {}), path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), side: r.side, start: r.start, end: r.end, body: draft, ...(seen !== undefined ? { seen } : {}) });
+    };
     setBusy(true);
-    addComment(session.id, { scope, ...(scope === "turn" && diff?.turn ? { turn: diff.turn } : {}), path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), side: r.side, start: r.start, end: r.end, body: draft })
-      .then((c) => {
-        setComments((cs) => [...cs, c]);
-        setSel(null);
-        setDraft("");
-        setNote(null);
-      }, fail)
-      .finally(() => setBusy(false));
+    try {
+      let c: DevelopCommentView;
+      try {
+        c = await save(sel, selFile, diff?.turn);
+      } catch (e) {
+        const { reason } = e as { reason?: string };
+        if (reason !== "stale" && reason !== "not-in-diff") throw e;
+        // The file was written again since: the same lines, where they are now. Once: an agent may be writing still.
+        const n = ++loads.current;
+        const d = await loadDiff(session.id, scope, scope === "turn" ? turn : undefined);
+        // Another scope is on screen by now: the comment waits in its own.
+        if (n !== loads.current) return;
+        const now = show(d);
+        if (!now?.sel || !now.file) return;
+        c = await save(now.sel, now.file, d.turn);
+      }
+      setComments((cs) => [...cs, c]);
+      setNote(null);
+      write(NO_DRAFT);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
   };
   const send = async () => {
     setBusy(true);
@@ -131,7 +187,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
       <HandIn session={session} facts={facts} reloadFacts={reloadFacts} onMoved={load} />
       <div className="dp-scopes" role="radiogroup" aria-label={t("develop.p.scope")}>
         {SCOPES.map((s) => (
-          <button key={s.id} type="button" role="radio" aria-checked={scope === s.id} className={`dp-scope${scope === s.id ? " on" : ""}`} onClick={() => (setScope(s.id), setTurn(undefined), setSel(null))}>
+          <button key={s.id} type="button" role="radio" aria-checked={scope === s.id} className={`dp-scope${scope === s.id ? " on" : ""}`} onClick={() => (setScope(s.id), setTurn(undefined))}>
             {t(s.label)}
           </button>
         ))}
@@ -207,9 +263,9 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
                   limitMb={Math.round(diff.limits.totalBytes / 1024 / 1024)}
                   comments={here}
                   sel={sel}
-                  onTap={(hunk, index) => setSel(tap(sel, { path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), hunk, index }))}
+                  onTap={(hunk, index) => (setNote(null), write({ sel: tap(sel, { path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), hunk, index }), file: f }))}
                   action={open === null ? null : <button type="button" className="btn2 sm ghost dp-open" onClick={() => api.openFile(open, firstLine(f))}>{t("develop.p.openFile")}</button>}
-                  composer={sel?.path === f.path ? <Composer t={t} idPrefix="dpc-c-" file={f} sel={sel} text={draft} busy={busy} onText={setDraft} onAdd={() => add(f)} onCancel={() => setSel(null)} /> : null}
+                  composer={sel?.path === f.path ? <Composer t={t} idPrefix="dpc-c-" file={f} sel={sel} text={draft} busy={busy} onText={(text) => write({ text })} onAdd={() => void add()} onCancel={() => write({ sel: null, file: null })} /> : null}
                   card={(c) => (
                     <CommentCard
                       key={c.id}
@@ -219,6 +275,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
                       onSave={(body) => editComment(session.id, c.id, body).then((x) => setComments((cs) => cs.map((y) => (y.id === x.id ? x : y))))}
                       onDelete={() => deleteComment(session.id, c.id).then(() => setComments((cs) => cs.filter((y) => y.id !== c.id)))}
                       onError={fail}
+                      edits={edits}
                     />
                   )}
                 />

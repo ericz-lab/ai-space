@@ -17,7 +17,7 @@ import { json as routeJson, type Handler } from "../http.ts";
  *   GET    /api/develop/sessions/:id/tree?path=           { tree }: one directory level
  *   GET    /api/develop/sessions/:id/file?path=[&raw=1]   { file } (raw: a picture's bytes)
  *   GET    /api/develop/sessions/:id/comments             { comments }
- *   POST   /api/develop/sessions/:id/comments             { scope, turn?, path, oldPath?, side, start, end, body } → 201 { comment }
+ *   POST   /api/develop/sessions/:id/comments             { scope, turn?, path, oldPath?, side, start, end, body, seen? } → 201 { comment }; `seen`: the lines as shown (seen-lines.ts), 409 `stale` when they changed
  *   PATCH  /api/develop/sessions/:id/comments/:cid        { body } → { comment }
  *   DELETE /api/develop/sessions/:id/comments/:cid
  *   GET    /api/develop/sessions/:id/comments/message     { message, ids }: the drafts as one message, for the page to send
@@ -126,6 +126,7 @@ export function createDevelopPanelRoutes(opts: DevelopPanelApiOptions): Routes {
           startLine: start,
           endLine: end,
           body: typeof b.body === "string" ? b.body : "",
+          ...(typeof b.seen === "string" ? { seen: b.seen } : {}),
         });
         return json({ comment: commentView(c) }, 201);
       }),

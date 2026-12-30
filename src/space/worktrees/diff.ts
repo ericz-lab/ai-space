@@ -142,35 +142,35 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   return { files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
 }
 
-/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. Returns the bytes of patch text read. */
+/** The hunks of these files, from one `git diff -p`, each by its section's header; what the total cut off is `budget`. Returns the bytes of patch text read. */
 async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<number> {
   if (!files.length) return 0;
   const spec = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])).map(literal);
-  const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
+  const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
   const sections = splitSections(r.text);
-  // A section the cap cut through is not whole: dropped.
-  if (r.cut) sections.pop();
-  let i = 0;
+  // A section the cap cut through is not whole: its file is left out.
+  const cut = r.cut ? sections.at(-1)?.header : undefined;
+  const byHeader = Map.groupBy(sections, (s) => s.header);
   for (const f of files) {
-    const s = sections[i];
-    // Sections come in the order the name-status listed the files; one that does not name this file means the two disagree, and nothing after is trusted.
-    if (s === undefined || !s.header.includes(f.path)) {
+    const header = `diff --git ${quoted(`a/${f.oldPath ?? f.path}`)} ${quoted(`b/${f.path}`)}`;
+    // Two for a file that became a symbolic link, or stopped being one: its removal, then its addition.
+    const own = byHeader.get(header);
+    if (!own || header === cut) {
       f.omitted = "budget";
       continue;
     }
-    i++;
-    if (s.bytes > DIFF_LIMITS.fileBytes) {
+    if (own.reduce((n, s) => n + s.bytes, 0) > DIFF_LIMITS.fileBytes) {
       f.omitted = "large";
       continue;
     }
-    const p = parseSection(s.lines);
-    if (p.binary) {
+    const parts = own.map((s) => parseSection(s.lines));
+    if (parts.some((p) => p.binary)) {
       f.binary = true;
       f.omitted = "binary";
       f.additions = f.deletions = null;
       continue;
     }
-    f.hunks = p.hunks;
+    f.hunks = parts.flatMap((p) => p.hunks);
   }
   return r.bytes;
 }
@@ -263,6 +263,13 @@ export function parseNumstat(out: string): Map<string, Pick<DiffFile, "additions
     m.set(path, { binary, additions: binary ? null : Number(r[1]), deletions: binary ? null : Number(r[2]) });
   }
   return m;
+}
+
+const ESCAPES: Record<string, string> = { "\x07": "\\a", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\v": "\\v", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
+/** A path as git writes it in a header with `core.quotePath=false`: in quotes and escaped when it holds a quote, a backslash or a control character. */
+function quoted(path: string): string {
+  const escaped = path.replace(/["\\\x00-\x1f\x7f]/g, (c) => ESCAPES[c] ?? `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`);
+  return escaped === path ? path : `"${escaped}"`;
 }
 
 type Section = { header: string; lines: string[]; bytes: number };
