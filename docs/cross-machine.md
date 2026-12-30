@@ -221,7 +221,7 @@ The paths go one at a time. Each stage has a gate, and until its gate is met the
 Before stage 5 can close, three gaps have to be filled, because today only the legacy side or spec 1 has them:
 
 - **The peer lists leave packages out.** A peer's tasks, Fix this rows and app-model rows cover the apps it shares with legacy peers ([peers.md](peers.md#peer-side-apipeer)). They have to cover packages before the legacy routes go, or a hub loses sight of them.
-- **Manifest fields spec 2 lacks.** `pets`, `speech` and embed widgets ([app-packages.md](app-packages.md#one-application-declaration)). An app that uses one cannot be migrated yet.
+- **Manifest fields spec 2 lacks.** `speech` and embed widgets ([app-packages.md](app-packages.md#one-application-declaration)). An app that uses one cannot be migrated yet.
 - **Migration of each app** follows [package-migration.md](package-migration.md), one app at a time. Apps with a page that other machines open go first: they gain the most.
 
 Stage 7 deletes how spec-1 apps are reached from another machine, and nothing else. Whether spec 1 itself is removed (the loader, source deployment, the templates) is not decided here: [app-spec.md](app-spec.md) keeps that contract, and apps installed by other people depend on it. A spec-1 app that is still installed after stage 7 runs on its own machine and is opened there.

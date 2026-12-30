@@ -974,8 +974,9 @@ const en = {
 
   "pet.clickMe": "Click me",
   "pet.kind": "Which pet",
-  "pet.builtin.claude": "Claude (built in)",
-  "pet.fromSpace": "It shows what the Space is doing: agents at work, waiting for you, done",
+  "pet.builtin.claude": "Claude",
+  "pet.builtin.dog": "Puppy",
+  "pet.fromSpace": "It shows what the Space is doing: agents at work, waiting for you, done, or a problem",
 
   "desk.title": "Remote Desktop",
   "desk.blurb": "The screen of this machine and of the peers that offer theirs.",
@@ -3851,8 +3852,9 @@ const zh: Record<Key, string> = {
 
   "pet.clickMe": "点我",
   "pet.kind": "选择宠物",
-  "pet.builtin.claude": "Claude（内置）",
-  "pet.fromSpace": "它反映空间的状态：agent 在干活、在等你、做完了",
+  "pet.builtin.claude": "Claude",
+  "pet.builtin.dog": "小狗",
+  "pet.fromSpace": "它反映空间的状态：agent 在干活、在等你、做完了，或者哪里出了问题",
 
   "desk.title": "远程桌面",
   "desk.blurb": "本机以及开放了屏幕的其他机器的桌面。",

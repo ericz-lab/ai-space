@@ -18,7 +18,6 @@ import { localOpenFor } from "../assistant/direct-session.ts";
 import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";
 import { LayoutStore } from "./layout.ts";
-import { PetFeed } from "./pets.ts";
 import { AppRegistry } from "./registry.ts";
 import type { AppView } from "./view.ts";
 import { WidgetFeed } from "./widgets.ts";
@@ -29,7 +28,6 @@ const DOMAIN = "example.com";
 const fakeFetch = (async (input: string | URL | Request) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.endsWith("/api/widget")) return Response.json({ ok: true, items: [{ text: "One", url: "/n/1" }, { text: "Elsewhere", url: "https://other.example.org/x" }], blocks: [{ type: "metric", label: "N", value: 1, url: "/?f=1" }] });
-  if (url.endsWith("/api/mood")) return Response.json({ ok: true, animation: "idle", link: "/today" });
   return new Response("ok");
 }) as typeof fetch;
 
@@ -59,7 +57,7 @@ async function panel(on: boolean, isClient = client, direct?: { origins: () => M
     const localOpen = localOpenFor(m, localUrl, handoff);
     await registry.set(applyEnvOverrides(m, env, { domain: DOMAIN }), { localUrl, ...(localOpen ? { localOpen } : {}) });
   };
-  await register("notes", "name: notes\nurl: /docs\nservice: { command: x, port: 8712 }\nwidgets:\n  - { name: recent, source: /api/widget, link: /#recent }\npets:\n  - { name: cat, sheet: /a.png, grid: 1x2, animations: { walk: { row: 0, frames: 1, ms: 500 }, idle: { row: 1, frames: 1, ms: 500 } }, rest: idle, mood: /api/mood }\n");
+  await register("notes", "name: notes\nurl: /docs\nservice: { command: x, port: 8712 }\nwidgets:\n  - { name: recent, source: /api/widget, link: /#recent }\n");
   await register("usage", "name: usage\nurl: /\nservice: { command: x, port: 8720 }\n");
   await register("site", "name: site\nurl: https://site.example.org/\nservice: { command: x, port: 8730 }\n");
   // An app with an assistant; its widget only where a test looks at it (the other tests read the first widget).
@@ -67,7 +65,7 @@ async function panel(on: boolean, isClient = client, direct?: { origins: () => M
   const peerApp = { id: "david/notes", name: "notes", peer: "david", title: "Notes", icon: "", url: "https://notes.david.example.net/docs", status: "active", manifestOnly: false, hidden: false, agents: [], widgets: [] } as AppView;
   const peers = { apps: () => [peerApp], widgets: () => [], services: () => [], status: () => [], agents: () => [] } as unknown as PeerHub;
   const routes = createPanelRoutes({
-    ws, registry, layout: new LayoutStore(new Database(":memory:")), widgets: new WidgetFeed(registry, { fetch: fakeFetch }), pets: new PetFeed(registry, { fetch: fakeFetch }),
+    ws, registry, layout: new LayoutStore(new Database(":memory:")), widgets: new WidgetFeed(registry, { fetch: fakeFetch }),
     health: new HealthProbe({ fetch: fakeFetch }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeFetch, peers,
     localViewer: (req, server) => localViewer(req, server, { on, client: isClient }),
     ...(direct ? { direct } : {}),
@@ -75,7 +73,7 @@ async function panel(on: boolean, isClient = client, direct?: { origins: () => M
   }) as unknown as Record<string, Record<string, H>>;
   const get = async (path: string, server: unknown, headers: Record<string, string> = {}): Promise<Body> => {
     const req = Object.assign(new Request(`http://127.0.0.1:8700${path}`, { headers }), { params: { app: "notes", name: "cat" } });
-    const route = { "/api/apps/notes": "/api/apps/:app", "/api/pets/notes/cat/mood": "/api/pets/:app/:name/mood" }[path] ?? path;
+    const route = { "/api/apps/notes": "/api/apps/:app" }[path] ?? path;
     return (await routes[route]!.GET!(req, server))!.json();
   };
   const post = async (path: string, server: unknown): Promise<Body> => {
@@ -123,11 +121,6 @@ describe("a viewer at this machine", () => {
     expect(remote).toMatchObject({ link: "https://notes.example.com/#recent", items: [{ url: "https://notes.example.com/n/1" }, { url: "https://other.example.org/x" }], blocks: [{ url: "https://notes.example.com/?f=1" }] });
     expect((await on.post("/api/widgets/notes/recent/refresh", loopback)).widget.items[0].url).toBe("http://127.0.0.1:8712/n/1");
     expect((await on.post("/api/widgets/notes/recent/refresh", undefined)).widget.items[0].url).toBe("https://notes.example.com/n/1");
-  });
-
-  test("a pet's link follows the viewer", async () => {
-    expect((await on.get("/api/pets/notes/cat/mood", loopback)).link).toBe("http://127.0.0.1:8712/today");
-    expect((await on.get("/api/pets/notes/cat/mood", loopback, viaTunnel)).link).toBe("https://notes.example.com/today");
   });
 
   test("SPACE_LOCAL_OPEN=off gives everyone the public url", async () => {

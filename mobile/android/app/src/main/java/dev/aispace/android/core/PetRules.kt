@@ -8,7 +8,7 @@ import kotlin.math.min
 /*
  * The desk pet (docs/app-spec.md#space-mood): the panel's Claude, drawn from the same sheet
  * (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same animations and the
- * same table for the Space's mood as src/web/Pet.tsx (src/web/pet-claude.test.ts compares them, and
+ * same table for the Space's mood as src/web/Pet.tsx (src/web/pets.test.ts compares them, and
  * the iPhone's mobile/ios/AISpace/Shared/PetRules.swift). These are its rules without android.*, so
  * the JVM tests can run them.
  */
@@ -80,7 +80,7 @@ class PetSprite(
     val moodOnce: Map<String, String>,
 ) {
     companion object {
-        /** Claude, as `CLAUDE` in src/web/Pet.tsx (src/web/pet-claude.test.ts compares the two). */
+        /** Claude, as `CLAUDE` in src/web/Pet.tsx (src/web/pets.test.ts compares the two). */
         val claude = PetSprite(
             asset = "pet-claude.webp", columns = 12, rows = 5, width = 80.0, speed = 55.0,
             anims = mapOf(

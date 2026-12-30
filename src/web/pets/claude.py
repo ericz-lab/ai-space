@@ -23,7 +23,7 @@ SIZE = int(arg("--size", "384"))
 SAVE = arg("--save")
 
 # ---- the sheet's contract: claude.ts reads it with --spec, and the CLAUDE sprite in ../Pet.tsx must say
-# the same (pet-claude.test.ts compares them) ----
+# the same (pets.test.ts compares them) ----
 ANIMS = {
     "walk": {"row": 0, "frames": 8, "ms": 320},
     "sleep": {"row": 1, "frames": 12, "ms": 3600},

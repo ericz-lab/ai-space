@@ -26,6 +26,7 @@ const PUBLIC: Record<string, string> = {
   "/apple-touch-icon.png": "apple-touch-icon.png",
   "/icon-512.png": "icon-512.png",
   "/pet-claude.webp": "pet-claude.webp",
+  "/pet-dog.webp": "pet-dog.webp",
   // A person's screen on an agent's browser task (docs/browser.md): the page alone, everything on it comes from guarded routes.
   "/browser": "browser.html",
   // The presets' backdrops (theme.ts `backdrop`), framed behind the page.

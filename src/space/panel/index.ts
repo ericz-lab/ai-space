@@ -6,5 +6,4 @@ export { linkPrompt, parseLinkAnswer } from "./links.ts";
 export { AppRegistry } from "./registry.ts";
 export { runStopCommand } from "./uninstall.ts";
 export { WidgetFeed } from "./widgets.ts";
-export { PetFeed } from "./pets.ts";
 export { SpaceMood } from "./mood.ts";

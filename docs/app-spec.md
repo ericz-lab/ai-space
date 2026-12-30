@@ -90,9 +90,9 @@ i18n:                              # translations of the display text, by langua
 | `url` | string | Public entry URL; the panel shows a tile only for apps that have one. Widget and agent links are resolved relative to it. A `{lang}` placeholder in its query (`https://my-app.example.com/?lang={lang}`) is replaced by the panel's language when the tile is opened; without one the app sees only the browser's language. See [i18n](i18n.md#apps). An `{accent}` placeholder (`?lang={lang}&accent={accent}`) is replaced by the accent of the panel's theme in that browser, `<light>.<dark>` as six hex digits each; see [ui-kit](ui-kit.md#accent). A **path** (`/`, `/docs?lang={lang}`) means "my page, on the hostname the space assigns": it resolves to `https://<name>.<SPACE_DOMAIN><path>` on a space with a domain and to `http://127.0.0.1:<service.port><path>` on one without, so a public app writes `url: /` and is right on every machine; it needs a `service` with a `port`. See [router](router.md). An operator overrides either form per machine with `SPACE_APP_URL_<NAME>` in the workspace `.env` (the app name uppercased, `-` and `.` as `_`); an override without a query of its own keeps the manifest url's query, placeholders included, so `SPACE_APP_URL_TODO=https://todo.example.com` still opens `https://todo.example.com/?lang=zh&accent=…`. |
 | `status` | enum | `paused` keeps the app listed but stops its tasks and service; `archived` hides it and stops everything. Storage is never dropped by a status change. |
 | `repo` | string | The origin URL. |
-| `i18n` | mapping | Translations of `title` and `description`, and by name of the agents', widgets', checks' and pets' text, keyed by language tag (`zh`, `zh-Hant`, `pt-BR`). The panel shows the reader's language when the manifest has it and the plain field otherwise; names are never translated. Only declared agent, widget, check and pet names may appear; the [assistant's presets](#assistant) are translated in their order. See [i18n](i18n.md). |
+| `i18n` | mapping | Translations of `title` and `description`, and by name of the agents', widgets' and checks' text, keyed by language tag (`zh`, `zh-Hant`, `pt-BR`). The panel shows the reader's language when the manifest has it and the plain field otherwise; names are never translated. Only declared agent, widget and check names may appear; the [assistant's presets](#assistant) are translated in their order. See [i18n](i18n.md). |
 
-Sections: `service`, `agents`, `widgets`, `pets`, `skills`, `tasks`, `events`, `provides`, `storage`, `backup`, `model`, `speech`, `assistant`, `checks`, `notify`, `deploy`. Each is optional.
+Sections: `service`, `agents`, `widgets`, `skills`, `tasks`, `events`, `provides`, `storage`, `backup`, `model`, `speech`, `assistant`, `checks`, `notify`, `deploy`. Each is optional.
 
 ```yaml
 i18n:
@@ -368,49 +368,12 @@ A local card with `asOf` also refreshes on demand: its time in the head is a but
 
 Contract for `kind: embed`. `source` is a page the app serves; the panel loads it in a sandboxed iframe of the declared size, in the viewer's theme and language (the page receives `?theme=light|dark&lang=<tag>`, `lang` being the panel's language such as `en` or `zh`; a page may ignore it). ai-space proxies the page (`/api/widgets/:app/:name/embed`), so it must be self-contained: inline styles and scripts, or absolute public URLs. It must work without cookies and without a public origin.
 
-### `pets`
+### Space mood
 
-**Not shown at present.** The web panel's pet menu lists only the pets bundled with it (Claude at present), not the ones apps offer; the `pets:` section is still read and `/api/pets` still lists what apps declare, so a manifest with it stays valid.
-
-A desk pet walks along the bottom of the panel's page, on every screen. The panel has one of its own (Claude); an app can offer more, and through a mood it can make the pet show how the app sees the world: lie down when all is well, sit up when something is off. The operator picks one pet in Settings → General. The panel draws and moves the pet with its own code: the app supplies a picture and a few words of state, and nothing from the app runs in the page.
-
-```yaml
-pets:
-  - name: dog                      # unique within the app; the panel's id is <app>/<name>
-    title: Dog                     # shown in the pet menu; translate it under i18n.<lang>.pets.<name>.title
-    sheet: /pets/dog.png           # path on the app's service, or an https URL; PNG, WebP or GIF, at most 2 MB
-    grid: 4x4                      # cells across x down the sheet, each at most 16; all cells the same size
-    width: 80                      # width on the page in CSS pixels, 24-160; default 70
-    pixelated: true                # draw without smoothing (pixel art); default false
-    animations:                    # by name: row (from 0), frames (from the left), ms for one loop,
-                                   #   pause: ms the first cell is held after each loop, 0-10000; default 0
-      walk: { row: 0, frames: 4, ms: 560 }   # required, facing right; mirrored for walking left
-      lie: { row: 1, frames: 2, ms: 2400 }
-      sit: { row: 2, frames: 2, ms: 1400 }
-      bark: { row: 3, frames: 4, ms: 900, pause: 1100 }   # a burst of barks, a rest, again
-    rest: lie                      # the animation it rests in while no mood is known; default the first after walk
-    mood: /api/pets/dog/mood       # optional: path on the service, or an https URL
-    refresh: 30s                   # how often the mood is read; default 30s, minimum 15s
-```
-
-The pet walks to a random spot, rests a while, and walks again; resting facing left after a walk to the left, the sheet is mirrored. With an animation named `jump`, a click plays it once. An animation with a `pause` plays its loop, then holds the first cell for `pause` before the next loop (so the first cell should be the quiet pose); the bubble gives a small hop as each loop starts. An older panel refuses a `pause` key and with it the whole pet, so an app adds it only once the panels it serves understand it.
-
-Contract for `mood`. `GET <mood>` returns:
+The desk pets come with ai-space (Claude and a dog in the panel, the same Claude on the desktop and in the phone clients) and show how the Space is doing; an app cannot bring one. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session; `src/space/panel/mood.ts`) returns
 
 ```json
-{ "ok": true, "animation": "bark", "move": "stay", "say": { "en": "Woof! seoul: api-center down", "zh": "汪汪！seoul：api-center 不可用" }, "link": "https://ops.example.com/#incidents", "asOf": "2026-10-21T08:40:00Z" }
-```
-
-`animation` must be one the pet declares other than `walk`; it is what the pet rests in. `move` is `roam` (default: it still wanders between rests, and rests longer than a pet without a mood) or `stay` (it walks to the bottom-right corner of the page, clear of the dock, and rests there facing into the page; it follows the corner when the window is resized). `say` is a short line in a bubble over the pet, a string or a map by language tag, at most 80 characters; the bubble shows at once when the line changes, then comes and goes (6 seconds shown, 14 hidden) and shows while the pointer is on the pet; absent means the pet says nothing. `link` is where a click on the pet goes (in a new tab), resolved against the app's `url` like a widget's `link`; only http(s) passes. Any other field is dropped. A failed read, `{ "ok": false }` or an animation the pet does not declare leaves the pet resting in `rest`; the panel never invents a mood.
-
-ai-space reads the sheet and the mood (`/api/pets`, `/api/pets/:app/:name/sheet`, `/api/pets/:app/:name/mood`), so both may be loopback addresses and never reach the browser. It caches the sheet for an hour and the mood for `refresh`, and only ever calls URLs a manifest declares. A path needs a `service`. Pets are local to a machine: a hub does not list its peers' pets. Package (spec 2) manifests do not take `pets` yet.
-
-#### Space mood
-
-The pets that come with ai-space (the panel's Claude, and the same Claude in the desktop and iPhone clients) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
-
-```json
-{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
+{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0, "problems": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
 ```
 
 The first rule that holds sets it:
@@ -421,23 +384,24 @@ The first rule that holds sets it:
 | `error` | a turn failed or timed out in the last 10 minutes, and that agent has not run since | `stay` | that agent's chat |
 | `working` | agent turns are running (a background turn counts) | `roam` | the newest one's chat |
 | `done` | a turn ended well in the last minute | `roam` | that agent's chat |
+| `error` (`reason: problem`) | the Space's watch has a problem open, here or on a peer, that the person does not ignore ([ops.md](ops.md)) | `stay` | none |
 | `waiting` (`reason: inbox`) | the inbox has unread `alert` or `warn` threads, not done, that had news in the last 24 hours | `roam` | the inbox |
 | `waiting` (`reason: feedback`) | a Fix this request waits on the person (`later` or `review`, [feedback.md](feedback.md)) | `roam` | none |
 | `sleep` | no turn started or ended for two hours | `stay` | none |
 | `idle` | otherwise | `roam` | none |
 
-Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
+Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. The problems are its peers' too. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`); the dog (12 × 4: walk, lie, sit, bark) is in the panel only (`DOG.moods`):
 
-| `state` | Claude rests in | played once as it begins |
-| --- | --- | --- |
-| `working` | look | |
-| `waiting` | hop while it stays, look while it roams | |
-| `error` | look | |
-| `done` | look | jump (the spin) |
-| `sleep` | sleep | |
-| `idle` | look, sleep or hop at random, as without a mood | |
+| `state` | Claude rests in | played once as it begins | The dog |
+| --- | --- | --- | --- |
+| `working` | look | | sit |
+| `waiting` | hop while it stays, look while it roams | | bark while it stays, sit while it roams |
+| `error` | look | | bark |
+| `done` | look | jump (the spin) | sit, one bark first |
+| `sleep` | sleep | | lie |
+| `idle` | look, sleep or hop at random, as without a mood | | lie or sit at random |
 
-A click opens `open` (the panel's chat or inbox window; the clients' own pages), else the pet jumps.
+A click opens `open` (the panel's chat or inbox window; the clients' own pages), else the pet jumps, or barks.
 
 ### `skills`
 
@@ -1062,8 +1026,7 @@ notify:
 | New conversation beside an app, `/api/talks`, `/_space/talk.js` | Implemented (`src/space/talks/`, `src/web/talk/`, `src/web/shell/AppView.tsx`, [talks.md](talks.md)) |
 | Chat service, `/api/chat/*`, the widget; the assistant, `/_space/assistant.js` | Implemented (`src/space/chat/`, `src/web/chat-widget/`, `src/space/assistant/`, `src/web/assistant-widget/`); kept for the apps that have them, not for a new one |
 | `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/widgets/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
-| `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
-| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
+| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
 | `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); read and shown by `src/space/ops/` ([ops.md](ops.md#inspections)) |
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` and `<workspace>/.agents/skills/` for sessions that run in the workspace (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |

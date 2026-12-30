@@ -114,6 +114,21 @@ test("many at once are one message; an ignored check and one reported elsewhere 
   expect(told.watch.view().problems).toHaveLength(1);
 });
 
+test("the count for the desk pet: a peer's problems too, not what is ignored nor how a peer sees its own peers", async () => {
+  const other = space();
+  other.state.services = [service("down", "blog")];
+  other.state.peers = [{ name: "far", health: "down" }];
+  await other.scan(3);
+  expect(other.watch.view().problems.map((p) => p.kind).toSorted()).toEqual(["peer", "service"]);
+  const s = space();
+  s.state.services = [service("down")];
+  s.state.peers = [{ name: "david", health: "ok", ops: other.watch.view() }];
+  await s.scan(3);
+  expect(s.watch.openProblems()).toBe(2);
+  s.store.mark("service:notes", "ignored", true, T0);
+  expect(s.watch.openProblems()).toBe(1);
+});
+
 test("notifications off: found all the same", async () => {
   const s = space();
   s.store.saveSettings({ notify: false });

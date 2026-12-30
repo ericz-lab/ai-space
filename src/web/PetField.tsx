@@ -6,8 +6,7 @@ export default function PetField({ pet, onPet }: { pet: string; onPet: (name: st
   const { t } = useLang();
   return (
     <div className="setfield">
-      {/* A menu with one choice asks nothing: it shows once there is a second pet. */}
-      {Object.keys(BUILTIN).length > 1 && <div className="setinput">
+      <div className="setinput">
         <select className="setselect" aria-label={t("pet.kind")} value={pet} onChange={(e) => onPet(e.target.value)}>
           {Object.entries(BUILTIN).map(([name, p]) => (
             <option key={name} value={name}>
@@ -15,8 +14,8 @@ export default function PetField({ pet, onPet }: { pet: string; onPet: (name: st
             </option>
           ))}
         </select>
-      </div>}
-      {pet === "claude" && <p className="setnote">{t("pet.fromSpace")}</p>}
+      </div>
+      <p className="setnote">{t("pet.fromSpace")}</p>
     </div>
   );
 }

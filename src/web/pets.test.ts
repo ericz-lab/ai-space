@@ -1,17 +1,22 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { BUILTIN } from "./Pet.tsx";
-import { CELL_H, CELL_W, COLS, ROWS } from "./pets/claude.ts";
+import * as claude from "./pets/claude.ts";
+import * as dog from "./pets/dog.ts";
 
-test("the Claude pet's sprite says what pets/claude.py renders", async () => {
-  const sprite = BUILTIN.claude!.sprite;
-  // claude.py's ANIMS is a Python dict of plain literals, which is also JSON.
-  const py = await Bun.file(join(import.meta.dir, "pets/claude.py")).text();
+const SHEETS = { claude, dog };
+
+test("every pet has its model here", () => expect(Object.keys(BUILTIN)).toEqual(Object.keys(SHEETS)));
+
+test.each(Object.entries(SHEETS))("the sprite of %s says what its model renders", async (pet, { COLS, ROWS }) => {
+  const sprite = BUILTIN[pet]!.sprite;
+  // The model's ANIMS is a Python dict of plain literals, which is also JSON.
+  const py = await Bun.file(join(import.meta.dir, `pets/${pet}.py`)).text();
   const anims = JSON.parse(/^ANIMS = (\{[\s\S]*?\n\})/m.exec(py)![1]!.replace(/,(\s*\})/g, "$1")) as Record<string, { row: number; frames: number; ms: number }>;
   expect(Object.fromEntries(Object.entries(sprite.anims).map(([name, a]) => [name, { row: a.row, frames: a.frames, ms: a.ms }]))).toEqual(anims);
   expect([sprite.columns, sprite.rows]).toEqual([COLS, ROWS]);
   for (const a of Object.values(anims)) expect(a.frames).toBeLessThanOrEqual(COLS);
-  // The scuttle is drawn for this width and the panel's speed.
+  // The walk is drawn for this width and the panel's speed.
   expect(py).toContain(`WIDTH_PX, SPEED = ${sprite.width}, 55`);
   for (const [name] of sprite.rests) expect(sprite.anims[name]).toBeDefined();
   expect(sprite.anims[sprite.right]).toBeDefined();
@@ -57,8 +62,8 @@ test("the Android pet plays the sheet as the web does", async () => {
   expect(Bun.hash(copy)).toBe(Bun.hash(sheet));
 });
 
-test("the bundled sheet is a WebP of the grid's size", async () => {
-  const bytes = new Uint8Array(await Bun.file(join(import.meta.dir, "public/pet-claude.webp")).arrayBuffer());
+test.each(Object.entries(SHEETS))("the sheet of %s is a WebP of the grid's size", async (pet, { CELL_H, CELL_W, COLS, ROWS }) => {
+  const bytes = new Uint8Array(await Bun.file(join(import.meta.dir, `public/pet-${pet}.webp`)).arrayBuffer());
   const text = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
   expect([text(0, 4), text(8, 12)]).toEqual(["RIFF", "WEBP"]);
   // An extended (VP8X) file, as one with alpha is, carries the canvas size minus one in 24-bit fields.

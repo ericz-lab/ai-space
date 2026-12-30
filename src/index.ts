@@ -6,7 +6,7 @@ import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, Del
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { checkViews } from "./space/panel/api.ts";
 import { appI18n } from "./space/panel/view.ts";
-import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
+import { AppRegistry, HealthProbe, IconPacks, LayoutStore, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
 import { ConnectionPeers, PeerHub, PeerLedgers, PeerStore, createAdoptHandler, createConnectionPeerServe, createMigrateRoutes, createPeerRoutes, createPeerServeHandlers, createPeerServeRoutes, loadPeers, peerMachines, peerRuntimes, renamePeer, handlerOf } from "./space/peers/index.ts";
 import { ModelBudgets, ModelService, ModelStore, RuntimeHealth, createBudgetRoutes, createModelRoutes, createPeerModelRoutes, createPeerUsageRoutes, recordAgentRun, refuseAgentTask } from "./space/model/index.ts";
 import { probeTargets, statusTable } from "./space/model/machines.ts";
@@ -813,7 +813,6 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     registry,
     layout,
     widgets,
-    pets: new PetFeed(registry),
     // The Space's mood for the desk pets (docs/app-spec.md#space-mood); `feedback` is made below and read on a request.
     mood: new SpaceMood({
       running: () => agentRuns.running(),
@@ -825,6 +824,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         const c = feedback.counts();
         return c.later + c.review;
       },
+      problems: () => ops.openProblems(),
       title: (agent) => {
         const builtin = builtinAgentViews().find((v) => v.id === agent);
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
