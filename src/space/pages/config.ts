@@ -12,7 +12,7 @@ export type Config = {
   dataDir: string;
   /** Content-addressed page files: `<objectsDir>/<sha256>`. */
   objectsDir: string;
-  /** Where a page's files are exported for an agent: `<workDir>/<name>/`. */
+  /** Where a page's files are exported for an agent (export.ts). */
   workDir: string;
   /** Subdomain mode: pages also answer on `<name>.<domain>`. Empty = path mode only. */
   domain: string;

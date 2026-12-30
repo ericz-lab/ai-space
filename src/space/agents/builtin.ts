@@ -155,7 +155,7 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
 /**
  * The space's page editor (docs/pages.md#the-conversation): changes a page published in W-Pages when the
  * conversation that published it cannot be continued, on the page's files exported under
- * `data/pages/work/<name>/`. The pages service starts its turns; the person can chat with it too.
+ * `data/pages/work/`. The pages service starts its turns; the person can chat with it too.
  */
 export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
   return {

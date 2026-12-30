@@ -217,12 +217,12 @@ canvas.onwheel = (e) => { e.preventDefault(); send({ t: "scroll", ...at(e), dy: 
 
 let composing = false;
 $("text").addEventListener("compositionstart", () => { composing = true; });
-let ended = null;
-$("text").addEventListener("compositionend", (e) => { composing = false; ended = e.timeStamp; });
+let composedAt = null;
+$("text").addEventListener("compositionend", (e) => { composing = false; composedAt = e.timeStamp; });
 // The Enter that picks a word is the input method's; Safari sends it after the end it caused, with 229 or only an earlier time (src/web/ime-keys.ts).
 const picks = (e) => {
-  const late = ended === null || !navigator.vendor.startsWith("Apple") ? -1 : ended - e.timeStamp;
-  ended = null;
+  const late = composedAt === null || !navigator.vendor.startsWith("Apple") ? -1 : composedAt - e.timeStamp;
+  composedAt = null;
   return e.isComposing || e.keyCode === 229 || (late >= 0 && late < 1000);
 };
 const type = () => {
