@@ -44,7 +44,6 @@ export type PeerMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: PeerScope }[] = [
   { method: "GET", path: "/api/peer/snapshot", scope: "panel" },
   { method: "GET", path: "/api/peer/apps/:app/icon", scope: "panel" },
-  { method: "GET", path: "/api/peer/apps/:app/appcolor", scope: "panel" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/avatar", scope: "panel" },
   { method: "GET", path: "/api/peer/widgets/:app/:name/embed", scope: "panel" },
 

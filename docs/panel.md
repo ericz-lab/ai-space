@@ -496,7 +496,6 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `GET /api/widgets`, `GET /api/widgets/:app/:name/embed`, `POST /api/widgets/:app/:name/action`, `POST /api/widgets/:app/:name/refresh` | widget payloads, embed pages, write-back actions and local cache refresh |
 | `GET /api/pets/mood` | the Space's mood for the built-in pets: agents working, waiting for you, failed or done, recent unread inbox alerts, Fix this requests, idle or asleep; and each agent's own state for its tile's ring ([app-spec.md](app-spec.md#space-mood), [Agent state](#agent-state)) |
 | `GET`/`PUT /api/panel/layout` | order, hidden apps, widget sizes and frames, the widget alignment, removed widgets and screens |
-| `GET /api/panel/appcolor?app=` | the app page's `theme-color`, for the phone shell |
 | `GET`/`PUT /api/panel/icons` | the icon packs with their files, and `{ active: <pack> \| null }` (Icon packs) |
 | `GET`/`PUT`/`DELETE /api/panel/icons/:pack/:kind?id=` | one icon of a pack (`kind`: `app` or `agent`): read, upload as the request body (`content-type` `image/svg+xml`, `image/png` or `image/webp`; creates the pack), remove |
 | `DELETE /api/panel/icons/:pack` | a whole pack; an active one turns packs off |

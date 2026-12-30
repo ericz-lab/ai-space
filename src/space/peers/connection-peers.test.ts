@@ -57,7 +57,6 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/widgets": { GET: () => Response.json({ ok: true, widgets: [] }) },
     "/api/apps/:app": { DELETE: echo("uninstall") },
     "/api/apps/:app/icon": { GET: echo("icon") },
-    "/api/panel/appcolor": { GET: echo("appcolor") },
     "/api/agents/:app/:agent/avatar": { GET: echo("avatar") },
     "/api/widgets/:app/:name/embed": { GET: echo("embed") },
   };
