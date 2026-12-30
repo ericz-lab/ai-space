@@ -12,14 +12,14 @@ import { listSnapshots, readSidecar } from "./catalog.ts";
 import { restoreSnapshot } from "./restore.ts";
 import { formatBytes, type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
 import { createArchive, extractArchive, unpackedFiles } from "./archive.ts";
-import { excludeMatcher, splitPassword } from "./snapshot.ts";
+import { excludeMatcher, splitPassword, stageSnapshot } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
 import { BackupStore } from "./store.ts";
 import { FileTarget, openBackupTarget, parseTargetUrl } from "./target.ts";
 import { SPACE_APP } from "../../space-app.ts";
 import { DEFAULT_SPEC, archiveKey, parseKey, sidecarKey, stamp } from "./types.ts";
 import { verifyApp } from "./verify.ts";
-import { WINDOWS, removeTemp } from "../../testing.ts";
+import { CAN_SYMLINK, WINDOWS, removeTemp } from "../../testing.ts";
 
 /** Tests that make or read an archive need tar and zstd. A Windows machine often lacks zstd; anywhere else its absence must fail. */
 const NO_ARCHIVE = WINDOWS && !Bun.which("zstd");
@@ -149,6 +149,20 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     const sidecar = (await readSidecar(deps.target, r.key))!;
     expect(sidecar.entries.map((e) => e.path)).toEqual(["blobs/img/x.png", "databases/main.db", "files/watchlist.json"]);
     expect(sidecar.excluded).toContain("sessions/");
+  });
+
+  test.skipIf(!CAN_SYMLINK)("a link back to a folder it is in is not followed, any other link is", async () => {
+    const dir = await seedApp("loops");
+    await symlink(".", join(dir, "again"));
+    await symlink("..", join(dir, "sessions", "up"));
+    await symlink("..", join(dir, "blobs", "img", "up"));
+    await symlink("sessions", join(dir, "alias"));
+    await symlink(join(dir, "watchlist.json"), join(dir, "copy.json"));
+    const spec = { ...DEFAULT_SPEC, include: ["databases", "files", "blobs"] as const };
+    const stageDir = join(home, "stage");
+    const m = await stageSnapshot({ app: "loops", dataDir: dir, stageDir, spec: { ...spec, include: [...spec.include] } });
+    expect(m.entries.map((e) => e.path)).toEqual(["blobs/img/x.png", "databases/main.db", "files/alias/tg.session", "files/copy.json", "files/sessions/tg.session", "files/watchlist.json"]);
+    expect(m.skipped.filter((s) => s.includes("a link back"))).toEqual(["again", "alias/up", "sessions/up", "blobs/img/up"].map((p) => `${p}: a link back to a folder it is in`));
   });
 
   test("a file named .db that is not SQLite is copied as a plain file, with a note", async () => {
