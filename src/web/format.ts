@@ -60,7 +60,6 @@ export const untilTime = (iso: string, lang: Lang = "en") => {
   if (Number.isNaN(ms)) return "";
   if (ms < 30_000) return translate(lang, "time.now");
   const m = Math.round(ms / 60000);
-  if (m < 1) return translate(lang, "time.inLessMin");
   if (m < 60) return translate(lang, "time.inMin", { n: m });
   const h = Math.round(m / 60);
   return h < 24 ? translate(lang, "time.inH", { n: h }) : translate(lang, "time.inD", { n: Math.round(h / 24) });
