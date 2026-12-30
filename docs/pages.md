@@ -181,6 +181,8 @@ So each comment has a new folder, and no folder that exists is written to:
 - **Tidying.** Once a conversation has taken a comment with a new folder, the folders of its earlier
   comments are removed if they hold exactly the files of a version the page still has. A folder with
   anything else in it stays, and so does the one the page was last published from.
+- **Deleting the page** removes its comments' folders by the same rule. One with something unpublished in it, or
+  with a turn at work in it, stays, and the answer names it (`kept`; the view and `space pages rm` say it).
 
 `space pages export NAME` is asked for by name and still replaces `work/NAME/`.
 
@@ -270,7 +272,7 @@ Code: `kinds/whiteboard/edit.ts` (each edit as a function from items to items, n
 | `versions NAME` | the versions kept, newest first, the current one marked, and who published each |
 | `rollback NAME VERSION` | the page's address shows VERSION |
 | `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again; another DIR must be new or empty |
-| `rm NAME [--yes]` | delete the page and its versions |
+| `rm NAME [--yes]` | delete the page, its versions and [its comments' folders](#the-files-a-comment-hands-over) |
 | `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
 | `import whiteboard --from DIR\|main.db [--dry-run]` | the Whiteboard app's boards as whiteboard pages ([below](#importing-the-whiteboard-apps-boards)) |
 

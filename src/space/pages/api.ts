@@ -7,7 +7,7 @@
 import { messageView, threadView, type Conversations, type LiveEvent } from "./chat.ts";
 import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
-import { assertExportFolder, exportVersion } from "./export.ts";
+import { assertExportFolder, copiesOf, dropCopy, exportVersion } from "./export.ts";
 import { importBoards } from "./import-boards.ts";
 import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
@@ -214,10 +214,15 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         });
         return json({ ok: true, site: view(site, config) });
       }),
-      DELETE: wrap((req) => {
-        store.remove(req.params.name!);
+      // The folders its comments were given go too; `kept`: those with work in them that no version has.
+      DELETE: wrap(async (req) => {
+        const name = req.params.name!;
+        must(name);
+        const { published, kept } = await copiesOf(store, name, config.workDir, store.messages(name).find((m) => m.status === "running")?.id);
+        store.remove(name);
+        await Promise.all(published.map(dropCopy));
         gcLater();
-        return json({ ok: true });
+        return json({ ok: true, kept });
       }),
     },
     "/api/pages/sites/:name/versions": {

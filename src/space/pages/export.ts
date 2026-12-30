@@ -83,12 +83,39 @@ async function isPublished(store: Store, name: string, dir: string): Promise<boo
   });
 }
 
+/** The message a folder in the work directory was made for, when it is a copy of page `name` (exportCopy). */
+function copyFor(name: string, entry: string): number | null {
+  const id = entry.startsWith(`${name}@`) ? /^(\d+)-/.exec(entry.slice(name.length + 1))?.[1] : undefined;
+  return id ? Number(id) : null;
+}
+
+/**
+ * The copies of a page that is to be deleted: `published` lose nothing with it; `kept` hold something that
+ * is in no version, or the turn `running` is at work there. Asked before the deletion, which takes the versions.
+ */
+export async function copiesOf(store: Store, name: string, workDir: string, running?: number): Promise<{ published: string[]; kept: string[] }> {
+  const out = { published: [] as string[], kept: [] as string[] };
+  const entries = await readdir(workDir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "ENOENT") console.error(`[pages] ${workDir}: ${e.message}`);
+    return [];
+  });
+  for (const entry of entries.sort()) {
+    const id = copyFor(name, entry);
+    if (id === null) continue;
+    const dir = join(workDir, entry);
+    // One that cannot be read is not known to hold nothing.
+    const safe = id !== running && (await isPublished(store, name, dir).catch(() => false));
+    out[safe ? "published" : "kept"].push(dir);
+  }
+  return out;
+}
+
 /** Removes the copies made for the messages `ids`, but for those with something unpublished in them and the one `keep` is in. */
 export async function tidyCopies(store: Store, name: string, workDir: string, ids: Set<number>, keep?: string): Promise<void> {
   for (const entry of await readdir(workDir)) {
-    const id = entry.startsWith(`${name}@`) ? /^(\d+)-/.exec(entry.slice(name.length + 1))?.[1] : undefined;
+    const id = copyFor(name, entry);
     const dir = join(workDir, entry);
-    if (!id || !ids.has(Number(id)) || keep === dir || keep?.startsWith(dir + sep)) continue;
+    if (id === null || !ids.has(id) || keep === dir || keep?.startsWith(dir + sep)) continue;
     if (await isPublished(store, name, dir)) await dropCopy(dir);
   }
 }

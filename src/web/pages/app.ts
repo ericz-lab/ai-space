@@ -487,11 +487,12 @@ async function removeSite(s: Site) {
   try {
     // Closed first, or the page's own "gone" event would answer too; a page that is still there goes on hearing its events.
     closeLive();
-    await api(siteApi(s), { method: "DELETE" }).catch((e: unknown) => {
+    const { kept } = await api<{ kept?: string[] }>(siteApi(s), { method: "DELETE" }).catch((e: unknown) => {
       if (open(s)) openLive(s);
       throw e;
     });
-    toast(t("toast.deleted", { name: s.name }));
+    if (kept?.length) toast(t("toast.deletedKept", { name: s.name, dir: kept.join(", ") }), true);
+    else toast(t("toast.deleted", { name: s.name }));
     await loadSites();
     go("#/");
   } catch (e) {

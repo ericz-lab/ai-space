@@ -835,6 +835,30 @@ describe("conversation", () => {
       const e = await say("e");
       expect([copy(d), copy(e)]).toEqual([expect.any(String), expect.any(String)]);
     });
+
+    test("deleting the page removes its comments' folders, but names and keeps what was never published or is worked in", async () => {
+      const { space } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
+      const w = await world(space);
+      for (const name of ["demo", "demo-2"]) await w.store.publish({ name, uploads: html("one") });
+      const say = async (name: string) => {
+        const m = await w.chat.send(name, { text: "x", chips: [] });
+        await w.settle();
+        return { id: m.id, dir: join(w.work, readdirSync(w.work).find((d) => d.startsWith(`${name}@${m.id}-`))!) };
+      };
+      const [same, changed, other] = [await say("demo"), await say("demo"), await say("demo-2")];
+      await Bun.write(join(changed.dir, "index.html"), "never published");
+      await Bun.write(join(w.work, "demo", "index.html"), "the source");
+      const running = await say("demo");
+      w.store.db.query("UPDATE pages_messages SET status = 'running' WHERE id = ?").run(running.id);
+      const routes = apiRoutes({ store: w.store, config: w.config, chat: w.chat }) as unknown as Routes;
+      const remove = async (name: string) => (await routes["/api/pages/sites/:name"]!.DELETE!(req(`/api/pages/sites/${name}`, { method: "DELETE" }, { name }))).json();
+      expect(await remove("demo")).toEqual({ ok: true, kept: [changed.dir, running.dir] });
+      expect(same.dir).not.toBe(changed.dir);
+      expect(readdirSync(w.work).map((d) => join(w.work, d)).sort()).toEqual([join(w.work, "demo"), changed.dir, running.dir, other.dir].sort());
+      expect(await remove("demo-2")).toEqual({ ok: true, kept: [] });
+      expect(await remove("demo-2")).toMatchObject({ error: "not_found" });
+      rmSync(w.work, { recursive: true, force: true });
+    });
   });
 
   test("threads: a message with selections opens one, a follow-up carries its element, resolve and delete", async () => {

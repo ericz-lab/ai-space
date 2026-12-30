@@ -58,6 +58,12 @@ describe("space pages", () => {
     expect(out.out.at(-1)).toBe("edit them there, then: space pages publish /x/work --name report");
   });
 
+  test("rm says which folders were kept, for the work in them that was never published", async () => {
+    const r = await runCli(["pages", "rm", "report", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, kept: ["/x/work/report@3-ab"] } }), { env });
+    expect(r.out).toEqual(["deleted report"]);
+    expect(r.err.join()).toContain("kept /x/work/report@3-ab");
+  });
+
   test("an error code from the Space reads as its sentence", async () => {
     const r = await runCli(["pages", "versions", "nope"], (t) => t.scripted.reply({ status: 404, body: { ok: false, error: "not_found" } }), { env });
     expect(r.code).toBe(EXIT.failed);

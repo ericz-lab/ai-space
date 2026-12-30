@@ -192,8 +192,9 @@ const rm = async (ctx: Ctx, argv: string[]) => {
   noMore(positional, 1);
   if (!(await confirm(ctx, flags.yes, `Delete ${name} and every version of it? Its address stops working.`))) return 1;
   const c = await ctx.client();
-  await call(() => c.delete(`/api/pages/sites/${name}`));
+  const r = await call(() => c.delete<{ kept?: string[] }>(`/api/pages/sites/${name}`));
   if (!ctx.flags.quiet) ctx.print.line(`deleted ${name}`);
+  for (const dir of r.kept ?? []) ctx.io.err(`kept ${dir}: an agent's work on this page that was never published; remove it yourself if you do not need it`);
   return 0;
 };
 
