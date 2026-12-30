@@ -680,6 +680,8 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
     patch(key, (v) => ({ ...v, agent: agent || v.agent, msgs: [...v.msgs, { role: "user", text, images }] }));
     runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(agent), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
+    const queued = runner(key).queue.length;
+    patch(key, (v) => ({ ...v, queued }));
     void drain(key, base);
   };
   // A question from the box starts a new conversation, unless the current one is still working:
@@ -689,7 +691,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     if (!ask || ask.id === askedRef.current) return;
     askedRef.current = ask.id;
     if (!runner(key).running) {
-      patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined }));
+      patch(key, (v) => ({ ...v, msgs: [], sid: null, forkOf: undefined, jobs: undefined }));
       setHist(null);
     }
     setStick(true);
