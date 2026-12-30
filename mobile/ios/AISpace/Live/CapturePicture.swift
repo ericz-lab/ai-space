@@ -1,6 +1,6 @@
 #if os(macOS)
+// scripts/test.sh builds this file on the Mac for the share editor's tests; no Mac app does.
 import AppKit
-import UniformTypeIdentifiers
 typealias CaptureImage = NSImage
 #else
 import UIKit
@@ -33,18 +33,7 @@ enum CapturePicture {
     static func prepare(_ data: Data) -> Picture? {
         guard data.count <= 40 * 1024 * 1024, let image = preview(data, maxPixelSize: 2048) else { return nil }
         if let kind = ScreenshotRules.sendable(data) { return Picture(data: data, kind: kind, preview: image) }
-        #if os(macOS)
-        for pixels in [2048, 1600, 1280, 1024, 800, 640, 400, 256] {
-            guard let reduced = preview(data, maxPixelSize: pixels),
-                  let cg = reduced.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-            let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-            CGImageDestinationAddImage(destination, cg, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-            if CGImageDestinationFinalize(destination), output.length <= ScreenshotRules.maxBytes {
-                return Picture(data: output as Data, kind: .jpeg, preview: image)
-            }
-        }
-        #else
+        #if canImport(UIKit)
         var scale: CGFloat = 1
         for _ in 0..<8 {
             let size = CGSize(width: max(1, (image.size.width * scale).rounded()), height: max(1, (image.size.height * scale).rounded()))

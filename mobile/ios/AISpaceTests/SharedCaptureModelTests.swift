@@ -1,11 +1,13 @@
-#if canImport(AISpace) && (canImport(UIKit) || canImport(AppKit))
-#if canImport(AppKit)
-import AppKit
-#else
-import UIKit
-#endif
+import Foundation
 import Testing
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
+#if canImport(AISpace)
 @testable import AISpace
+#endif
 
 @MainActor @Suite struct SharedCaptureModelTests {
     @Test func failedUploadKeepsFrozenPayloadAndRetryUsesSameID() async throws {
@@ -119,7 +121,7 @@ import Testing
     }
 
     @Test func boundedPreviewsPreserveAnAlreadySendablePNG() throws {
-        #if os(macOS)
+        #if !canImport(UIKit)
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3200, pixelsHigh: 1600,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0))
@@ -141,6 +143,7 @@ import Testing
         #expect(CapturePicture.prepare(Data("not an image".utf8)) == nil)
     }
 
+    #if canImport(UIKit)
     @Test func sharedKeychainIsolatesSpacesAndClearsTheSession() throws {
         // This test needs the signed Simulator app's shared Keychain entitlement.
         let first = Connection(name: "First", url: URL(string: "https://capture.example.com")!)
@@ -160,6 +163,5 @@ import Testing
         try ShareAccess.clear(first)
         #expect(try ShareAccess.cookies(for: first).isEmpty)
     }
-
+    #endif
 }
-#endif

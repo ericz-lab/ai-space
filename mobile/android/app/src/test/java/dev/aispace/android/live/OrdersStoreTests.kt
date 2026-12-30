@@ -198,7 +198,8 @@ class OrdersStoreTests {
         try {
             on { s.saveSettings(notify = "off") }
             fail("a refused change throws")
-        } catch (e: SpaceApiError.AuthenticationRequired) {
+        } catch (e: SpaceApiError.Http) {
+            assertEquals("orders are the owner's", e.msg)
             assertTrue(on { s.settingsRefused })
         }
         assertEquals("Footer", bodyOf("POST /api/orders/3/move").str("title"))

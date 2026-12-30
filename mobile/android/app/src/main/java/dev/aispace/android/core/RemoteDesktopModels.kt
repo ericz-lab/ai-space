@@ -144,6 +144,9 @@ sealed class DeskTicket {
     data object SignIn : DeskTicket()
     data class Refused(val message: String) : DeskTicket()
 
+    /** Nobody could say (the way to the machine is down), or there is no room now: worth another try. */
+    data class Away(val message: String) : DeskTicket()
+
     companion object {
         fun read(status: Int, body: String): DeskTicket {
             val o = Json.obj(body)
@@ -157,6 +160,7 @@ sealed class DeskTicket {
                 status == 401 && message?.startsWith("passphrase") == true -> Passphrase(message)
                 status in 300..399 || status == 401 -> SignIn
                 status == 403 && message == null -> SignIn
+                SpaceCheck.isAway(status) -> Away(message ?: "HTTP $status")
                 else -> Refused(message ?: "HTTP $status")
             }
         }
@@ -309,6 +313,7 @@ object DeskSend {
     fun lock(): String = """{"type":"lock"}"""
     fun visible(visible: Boolean): String = JSONObject().put("type", "visible").put("visible", visible).toString()
     fun bye(): String = """{"type":"bye"}"""
+    fun ping(): String = """{"type":"ping"}"""
     fun sources(): String = """{"type":"sources"}"""
     fun source(ref: SourceRef): String = when (ref) {
         is SourceRef.Display -> JSONObject().put("type", "source").put("display", ref.id).toString()

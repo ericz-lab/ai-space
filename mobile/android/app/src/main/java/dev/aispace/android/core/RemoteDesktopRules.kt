@@ -102,9 +102,6 @@ object DeskRules {
 
     // ------------------------------------------------------------ a dropped connection
 
-    /** The waits before each attempt to reconnect after a drop, well inside the host's 30 s relock grace. */
-    val RECONNECT_DELAYS_MS = listOf(1000L, 2000L, 4000L, 8000L)
-
     private val ANSWERS = setOf("screen locked", "screen locked: unlock failed", "locked by the viewer", "idle", "killed", "shutdown", "closed", "frames too large for the path")
 
     /** Whether a session that closed by itself is tried again: not when the host said why, nor for a reason that is an answer. */

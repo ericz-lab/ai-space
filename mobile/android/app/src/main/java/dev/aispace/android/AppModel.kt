@@ -768,6 +768,7 @@ class AppModel(private val context: Context) {
         if (!inFront) return
         lookAfterRemote()
         for (t in terminals.values) t.wake()
+        for (d in desktops.values) d.wake()
     }
 
     /** What waits on the connections of before does not come any more. */

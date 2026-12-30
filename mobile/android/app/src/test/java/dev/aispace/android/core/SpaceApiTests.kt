@@ -100,11 +100,16 @@ class SpaceApiTests {
         assertEquals(1, server.requestCount)
     }
 
-    @Test fun unauthorizedAndForbiddenAreASignIn() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(401))
-        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"ok":false,"error":"forbidden"}"""))
+    @Test fun unauthorizedAndAnAccessLayers403AreASignIn() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"ok":false,"error":"unauthorized"}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("<html>Forbidden"))
         assertEquals(SpaceApiError.AuthenticationRequired, failure { api().text("/api/apps") })
         assertEquals(SpaceApiError.AuthenticationRequired, failure { api().data("/api/apps/todo/icon") })
+    }
+
+    @Test fun a403InTheSpacesOwnWordsIsNoSignIn() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"ok":false,"error":"hidden files and secrets are not sent"}"""))
+        assertEquals(SpaceApiError.Http(403, "hidden files and secrets are not sent"), failure { api().data("/api/files/x") })
     }
 
     @Test fun otherFailuresCarryTheServersText() = runBlocking {

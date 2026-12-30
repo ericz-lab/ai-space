@@ -116,6 +116,7 @@ import dev.aispace.android.core.DeskKeys
 import dev.aispace.android.core.DeskPointer
 import dev.aispace.android.core.DeskRules
 import dev.aispace.android.core.DeskScale
+import dev.aispace.android.core.DeskTapSnap
 import dev.aispace.android.core.DeskTouch
 import dev.aispace.android.core.DeskView
 import dev.aispace.android.core.DeskWhy
@@ -263,8 +264,9 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
     var redraw by remember { mutableIntStateOf(0) }
     val view = remember { DeskView() }
     val slop = with(density) { 10.dp.toPx() }
+    val snapWithin = with(density) { DeskTapSnap.WITHIN_DP.dp.toPx() }
     val touch = remember {
-        DeskTouch(view, slop, object : DeskTouch.Out {
+        DeskTouch(view, slop, snapWithin, object : DeskTouch.Out {
             override fun pointer(x: Double, y: Double, buttons: Int) = store.pointer(x, y, buttons)
             override fun wheel(dx: Double, dy: Double) = store.wheel(dx, dy)
             override fun changed() {
@@ -299,11 +301,8 @@ private fun Stage(store: DesktopStore, session: DeskSession, decoder: DesktopDec
                 awaitPointerEventScope {
                     while (true) {
                         val t = touchState
-                        val event = if (t.waitingForLongPress) {
-                            withTimeoutOrNull(DeskTouch.LONG_PRESS_MS) { awaitPointerEvent() }
-                        } else {
-                            awaitPointerEvent()
-                        }
+                        val rest = t.untilLongPress(SystemClock.uptimeMillis())
+                        val event = if (rest != null) withTimeoutOrNull(rest) { awaitPointerEvent() } else awaitPointerEvent()
                         val now = SystemClock.uptimeMillis()
                         if (event == null) {
                             t.longPress(now)

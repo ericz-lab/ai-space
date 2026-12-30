@@ -152,7 +152,7 @@ class RemoteApiTests {
     @Test fun aRouteThatIsNotOpenToADeviceIsNoSignIn() = runBlocking {
         answer = answer.clone().setResponseCode(403).setBody("""{"ok":false,"error":"not over remote access: do this on the computer"}""")
         try { api().text("/api/x"); fail() } catch (e: SpaceApiError.Http) { assertEquals(403, e.code) }
-        try { api(remote = false).text("/api/x"); fail() } catch (e: SpaceApiError.AuthenticationRequired) {}
+        try { api(remote = false).text("/api/x"); fail() } catch (e: SpaceApiError.Http) { assertEquals(403, e.code) }
     }
 
     @Test fun theProbeSaysWhereTheSpaceStands() = runBlocking {

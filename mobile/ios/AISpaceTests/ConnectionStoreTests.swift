@@ -17,10 +17,9 @@ struct ConnectionStoreTests {
         #expect(a.name == "127.0.0.1")
         #expect(store.defaultConnection?.id == a.id)
 
-        store.setDefault(b.id)
         let reread = ConnectionStore(fileURL: file)
         #expect(reread.connections.map(\.id) == [a.id, b.id])
-        #expect(reread.connections.filter(\.isDefault).map(\.id) == [b.id])
+        #expect(reread.connections.filter(\.isDefault).map(\.id) == [a.id])
     }
 
     @Test func aPairedSpaceIsKnownAsOneAndAnOldFileStillReads() throws {
@@ -78,7 +77,7 @@ struct ConnectionStoreTests {
         #expect(store.connections.map(\.name) == ["This Mac", "Seoul", "Old"])
         #expect(store.defaultConnection?.name == "This Mac")
 
-        store.setDefault(store.connections[1].id)
+        store.setPaired(store.connections[1].id)
         let saved = try String(contentsOf: file, encoding: .utf8)
         #expect(!saved.contains("managed"))
         #expect(ConnectionStore(fileURL: file).connections.map(\.name) == ["This Mac", "Seoul", "Old"])

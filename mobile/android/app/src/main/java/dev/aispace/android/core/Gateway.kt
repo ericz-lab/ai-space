@@ -599,9 +599,6 @@ object Gateway {
         else -> State.On
     }
 
-    /** Presets whose offer note is in the dictionaries; any other shows the note as sent. */
-    val OFFER_NOTES = setOf("zhipu", "zai", "minimax", "ark", "ark-plan")
-
     /** "…abcd", or "" without the last four. */
     fun last4(k: GatewayKey): String = k.last4?.let { "…$it" } ?: ""
 

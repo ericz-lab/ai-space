@@ -11,6 +11,11 @@ class ReconnectTests {
         assertEquals(1L, b.next())
     }
 
+    @Test fun aDesktopIsTriedForAsLongAsItIsOnShow() {
+        val b = Backoff.desktop()
+        assertEquals(listOf(1L, 2L, 4L, 8L, 15L, 15L, 15L), List(7) { b.next() / 1000 })
+    }
+
     @Test fun silenceIsAskedAboutAndThenBelieved() {
         val s = Silence(ask = 5_000, dead = 10_000, now = 0)
         val said = (1_000L..10_000L step 1_000).map { s.look(it) }

@@ -60,14 +60,6 @@ class ConnectionStore(private val file: File) {
         }
     }
 
-    fun setDefault(id: UUID) {
-        synchronized(lock) {
-            val list = state.value
-            if (list.none { it.id == id }) return
-            commit(list.map { it.copy(isDefault = it.id == id) })
-        }
-    }
-
     fun remove(id: UUID) {
         synchronized(lock) {
             var list = state.value.filter { it.id != id }

@@ -59,8 +59,9 @@ class RemoteDesktopModelsTests {
         assertEquals(DeskTicket.Passphrase("passphrase wrong"), DeskTicket.read(401, """{"ok":false,"error":"passphrase wrong"}"""))
         assertEquals(DeskTicket.SignIn, DeskTicket.read(401, """{"error":"unauthorized"}"""))
         assertEquals(DeskTicket.SignIn, DeskTicket.read(302, ""))
-        assertEquals(DeskTicket.Refused("too many tries"), DeskTicket.read(429, """{"ok":false,"error":"too many tries"}"""))
-        assertEquals(DeskTicket.Refused("HTTP 500"), DeskTicket.read(500, "oops"))
+        assertEquals(DeskTicket.Away("too many tries"), DeskTicket.read(429, """{"ok":false,"error":"too many tries"}"""))
+        assertEquals(DeskTicket.Away("HTTP 500"), DeskTicket.read(500, "oops"))
+        assertEquals(DeskTicket.Refused("desktop is not enabled"), DeskTicket.read(404, """{"ok":false,"error":"desktop is not enabled"}"""))
         assertEquals(DeskTicket.Refused("no ticket"), DeskTicket.read(200, """{"ok":true}"""))
     }
 

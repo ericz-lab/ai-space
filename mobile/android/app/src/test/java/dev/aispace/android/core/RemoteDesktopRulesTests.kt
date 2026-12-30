@@ -65,7 +65,6 @@ class RemoteDesktopRulesTests {
         assertFalse(DeskRules.reconnects("screen locked", false))
         assertFalse(DeskRules.reconnects("passphrase wrong", false))
         assertFalse(DeskRules.reconnects("helper exited (1)", false))
-        assertEquals(listOf(1000L, 2000L, 4000L, 8000L), DeskRules.RECONNECT_DELAYS_MS)
     }
 
     @Test fun mergesTheRecentSessionsOfEveryMachine() {

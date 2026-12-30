@@ -46,12 +46,6 @@ final class ConnectionStore: ObservableObject {
         save()
     }
 
-    func setDefault(_ id: UUID) {
-        guard connections.contains(where: { $0.id == id }) else { return }
-        for i in connections.indices { connections[i].isDefault = connections[i].id == id }
-        save()
-    }
-
     func remove(_ id: UUID) {
         connections.removeAll { $0.id == id }
         if !connections.isEmpty && !connections.contains(where: \.isDefault) { connections[0].isDefault = true }
