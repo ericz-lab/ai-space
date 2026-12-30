@@ -403,7 +403,9 @@ function platform() {
   return { messenger, arrived, state };
 }
 const hears = (s: Awaited<ReturnType<typeof space>>, id: string, text: string, user = ANN) => s.service().receive({ id, user, tenant: "ten", direct: true, person: true, text });
-const turnsOver = (s: Awaited<ReturnType<typeof space>>, n: number) => eventually(() => s.turns.length === n && s.runs.running().length === 0);
+/** `n` turns are over and every message is worked on: a turn is counted before its run starts, so that no run is going says nothing yet. */
+const turnsOver = (s: Awaited<ReturnType<typeof space>>, n: number) =>
+  eventually(() => s.turns.length === n && s.runs.running().length === 0 && s.db.query<{ n: number }, []>("SELECT count(*) AS n FROM messenger_messages WHERE state != 'done'").get()?.n === 0);
 
 test("answers that could not be sent go out when the connection is back, in order and once", async () => {
   const s = await space();
