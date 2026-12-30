@@ -138,7 +138,8 @@ export type Places = { root: string; left: number };
 /** A start that was checked: whom it goes to, and what it asks the person first (none: nothing). */
 type Ready = { target: ChildTarget; session: string; brief: string; images: ChatImage[]; orderId: number | null; earlier: Delegation | undefined; ask: { title: string; detail?: string } | undefined };
 
-export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable"; error: string };
+/** `unconfirmed`: the other machine may have the message, its answer was lost; every other reason means that it was not taken. */
+export type SayOutcome = { ok: true } | { ok: false; reason: "ended" | "unsupported" | "unreachable" | "unconfirmed"; error: string };
 
 /** The agent a delegation went to, with its machine: `<peer>/<app>/<agent>` or `<app>/<agent>`. */
 export const delegateOf = (d: Pick<Delegation, "toAgent" | "toMachine">) => (d.toMachine ? `${d.toMachine}/${d.toAgent}` : d.toAgent);
@@ -708,15 +709,17 @@ export class DelegationService {
             : { ok: false, reason: "ended", error: `${delegationLabel(id)} ended just now; start again with --continue ${id} to go on in its session` };
         }
       }
-      this.store.note(id, "say", text, { taken: outcome.ok, ...(outcome.ok ? {} : { reason: outcome.reason }) });
-      // Read already, before the runtime's answer to the steer came back.
+      // Read already, before the runtime's answer to the steer came back, or while that answer was lost.
       const unread = followed?.unread;
-      const early = outcome.ok && unread ? unread.findIndex((u) => u.trim() === text) : -1;
+      const early = unread && (outcome.ok || outcome.reason === "unconfirmed") ? unread.findIndex((u) => u.trim() === text) : -1;
+      if (early >= 0) outcome = { ok: true };
+      const taken = outcome.ok ? true : outcome.reason === "unconfirmed" ? undefined : false;
+      this.store.note(id, "say", text, { ...(taken === undefined ? {} : { taken }), ...(outcome.ok ? {} : { reason: outcome.reason }) });
       if (early >= 0) {
         unread!.splice(early, 1);
         this.store.markRead(id, text);
       }
-      this.publish("delegation.noted", { id, kind: "say", taken: outcome.ok });
+      this.publish("delegation.noted", { id, kind: "say", ...(taken === undefined ? {} : { taken }) });
       this.changed(id);
     } finally {
       // The last message on its way recorded: a run that ended meanwhile is finished now, after it.
@@ -728,22 +731,29 @@ export class DelegationService {
     return outcome;
   }
 
-  /** A message for a delegate on another machine: its run's steer route there. */
+  /**
+   * A message for a delegate on another machine: its run's steer route there. An answer lost on the way
+   * back is `unconfirmed`, never "not sent": told that, the delegator says it again and the delegate
+   * hears it twice. The run's own `steer` event, on the stream followed here, settles it.
+   */
   private async sayRemote(d: Delegation, text: string): Promise<SayOutcome> {
     const m = this.opts.machines!;
     const path = peerAgentPath(d.toAgent, `/runs/${encodeURIComponent(d.runId!)}`);
     const unreachable = (e: unknown): SayOutcome => ({ ok: false, reason: "unreachable", error: `${d.toMachine} did not answer (${clip(String((e as Error).message ?? e), 200)}); the message was not sent` });
+    const unconfirmed = (why: string): SayOutcome => ({ ok: false, reason: "unconfirmed", error: `${d.toMachine} may have the message, its answer was lost (${clip(why, 200)}); do not send it again before \`space delegate show ${d.id}\` says whether it was read` });
     let res: Response;
     try {
       res = await m.request(d.toMachine, `${path}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text }), signal: AbortSignal.timeout(15_000) });
     } catch (e) {
-      return unreachable(e);
+      return mayHaveArrived(e) ? unconfirmed(String((e as Error).message ?? e)) : unreachable(e);
     }
     if (res.ok) {
       await res.body?.cancel().catch(() => {});
       return { ok: true };
     }
-    const why = await errorText(res);
+    const answer = await res.text().catch(() => "");
+    if (answerLost(res.status, answer)) return unconfirmed(`HTTP ${res.status}`);
+    const why = refusalText(res.status, answer);
     if (res.status !== 409) return res.status === 404 ? { ok: false, reason: "ended", error: `${delegationLabel(d.id)}'s run is no longer on ${d.toMachine}` } : unreachable(new Error(`HTTP ${res.status}: ${why}`));
     // Refused: still running there (the runtime takes no message now), or it ended just now.
     let status: string | undefined;
@@ -1339,13 +1349,14 @@ type Followed = { lines: string[]; asking: Map<string, string>; unread: string[]
 const tooMany = (what: string) => new DelegationError(409, `${what}: ${MAX_RUNNING} conversations may run at once under the one the person opened. Wait for a result, or stop one`, "too-many");
 
 /** A refusal's `error`, else its status. */
-async function errorText(res: Response): Promise<string> {
-  const text = await res.text().catch(() => "");
+const errorText = async (res: Response) => refusalText(res.status, await res.text().catch(() => ""));
+
+function refusalText(status: number, text: string): string {
   try {
     const e = decode(text, errorAnswer, "refusal").error;
     if (e !== undefined) return clip(e, 300);
   } catch { /* text */ }
-  return clip(text || `HTTP ${res.status}`, 300);
+  return clip(text || `HTTP ${status}`, 300);
 }
 
 function noteView(n: DelegationNote): DelegationNoteView {
@@ -1354,7 +1365,7 @@ function noteView(n: DelegationNote): DelegationNoteView {
     at: new Date(n.at).toISOString(),
     kind: n.kind,
     text: n.text,
-    ...(n.kind === "say" ? { taken: n.taken === true, readAt: n.readAt === null ? null : new Date(n.readAt).toISOString() } : {}),
+    ...(n.kind === "say" ? { ...(n.taken === null ? {} : { taken: n.taken }), readAt: n.readAt === null ? null : new Date(n.readAt).toISOString() } : {}),
     ...(n.reason ? { reason: n.reason } : {}),
   };
 }
