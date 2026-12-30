@@ -814,7 +814,7 @@ Remote access (docs/remote.md):
 - `pairing.ts` (`PairingBook`: codes, claims, the answer), `page.ts` (`/pair`, what the phone shows)
 - `link.ts` (the Space's connection to the relay), `protocol.ts` (what both sides say; names made from keys; `SPACE_RELAY`)
 - `acme.ts`, `csr.ts` (a certificate by DNS proofs)
-- `relay.ts` (the relay), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`)
+- `relay.ts` (the relay and its limits), `register.ts` (`Register`: the Spaces a relay knows, their places, the queue, the week's certificates, the month's amounts), `sni.ts` (the server name of a TLS hello), `splice.ts` (two sockets joined, with a rate limit and a limit on what stands still), `dns.ts` (the relay's name server), `relay-host.ts` (all of it as one program, for `space relay serve`: the lists, the status socket, the bounded log)
 - `testing.ts` (a certificate authority for tests).
 
 ### src/space/router/
