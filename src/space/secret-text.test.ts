@@ -72,15 +72,18 @@ test("a megabyte takes no time, whatever it repeats", () => {
   for (const unit of ["token", "token:", "token=", 'token="', "token='", 'token=\\"', "token=a&", 'token="\\"', "token ", "token\t \n", "cookie:", "cookie:a=", "cookie:a=b;", "a=b;", "authorization:", "authorization: token ", "Token", "aToken=", "a_", "\\", '"', " "]) {
     const text = unit.repeat(Math.ceil(1_000_000 / unit.length));
     for (const t of [text, `token=${text}`, `token="${text}`, `cookie: ${text}`]) {
-      // The best of three: a busy machine may stop one for a second or two, and slow reading is slow each time.
-      let took = Infinity;
-      for (let i = 0; i < 3 && took >= 1500; i++) {
-        const from = performance.now();
-        hideNamedSecrets(t);
-        hasNamedSecret(t);
-        took = Math.min(took, performance.now() - from);
-      }
-      expect([unit, took < 1500]).toEqual([unit, true]);
+      const from = performance.now();
+      hideNamedSecrets(t);
+      hasNamedSecret(t);
+      expect([unit, performance.now() - from < 1500]).toEqual([unit, true]);
     }
   }
 }, 60_000);
+
+test("a value of any length is hidden, and so is what follows it", () => {
+  for (const [open, unit, close] of [['token="', "ab", '"'], ['token="', "ab", ""], ['token="', '\\"', '"'], ["token='", "ab", "'"], ['token=\\"', "ab", '\\"'], ["token=", "ab", ""], ["cookie: ", "a=bcdefghi;", ""]] as const) {
+    const text = `${open}${unit.repeat(2_000_000 / unit.length)}${close}\npassword=hunter2222`;
+    const hidden = hideNamedSecrets(text);
+    expect([open, unit, hidden.length < 100, hidden.endsWith("\npassword=[redacted]"), hasNamedSecret(text)]).toEqual([open, unit, true, true, true]);
+  }
+});
