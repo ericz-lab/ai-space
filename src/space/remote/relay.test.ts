@@ -283,6 +283,8 @@ test("an open relay takes so many new Spaces from one address, and says why it t
 test("an address that holds many Spaces gets no new one in, day after day", async () => {
   const r = await relay({ allows: undefined, limits: { spacesPerAddress: 1 } });
   await space(r);
+  // The address behind the relay's own inner connection, not an empty one that everybody would share.
+  expect([...(r as unknown as { spaces: Map<string, { from: string }> }).spaces.values()].map((s) => s.from)).toEqual(["127.0.0.1"]);
   expect((await space(r)).states.at(-1)).toEqual({ state: "refused", reason: "address" });
 });
 
@@ -291,6 +293,22 @@ test("keys made in bulk are not even looked at after a while", async () => {
   const all = []; for (let i = 0; i < 5; i++) all.push(await control(r));
   expect(all.map((c) => c.said[0]?.error ?? (c.said[0]?.ok ? "in" : "nothing"))).toEqual(["in", "address", "address", "nothing", "nothing"]);
   expect(r.status().turnedAway["too-often"]).toBe(2);
+});
+
+test("a refused Space is not heard again on the same connection", async () => {
+  const { sign } = await import("node:crypto"), { challengeText } = await import("./protocol.ts");
+  const r = await relay({ allows: undefined, limits: { spaces: 0 } }), key = generateKeyPairSync("ed25519").privateKey;
+  const s = connectTls({ host: "127.0.0.1", port: r.port(), servername: `connect.${ZONE}`, ca: tls.cert }), said: Record<string, unknown>[] = [];
+  s.allowHalfOpen = true; s.on("error", () => {}); ends.push(() => s.destroy());
+  s.once("secureConnect", () => sendLine(s, { hello: "control", key: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64url") }));
+  readLines(s, (m) => {
+    if (typeof m.challenge !== "string") return void said.push(m);
+    const sig = sign(null, challengeText(`connect.${ZONE}`, m.challenge), key).toString("base64url");
+    for (let i = 0; i < 20; i++) sendLine(s, { sig });
+  });
+  await until(() => said.length > 0);
+  await Bun.sleep(50);
+  expect([said.map((m) => m.error), r.status().turnedAway]).toEqual([["full"], { full: 1 }]);
 });
 
 test("a new Space waits for a certificate the week does not have, and is told until when", async () => {

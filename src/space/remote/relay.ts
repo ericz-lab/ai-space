@@ -353,6 +353,8 @@ export class Relay {
       if (key && signedChallenge(key.key, this.connectHost, nonce, m.sig)) {
         clearTimeout(late);
         me = this.welcome(socket, spaceLabel(key.der), from);
+        // Told why, and heard no more: asking again on the same connection would pass by the count of knocks.
+        if (!me) { lines.stop(); setTimeout(() => socket.destroy(), 2000).unref?.(); }
         return;
       }
       socket.destroy();
