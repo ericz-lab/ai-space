@@ -137,7 +137,7 @@ A comment line (`: keepalive`) goes out every 15 s while nothing else does, so a
 | `machine` | The machine that ran it when not this one: a peer, a `machines:` login or a runtime's own ssh host; absent for this machine. |
 | `origin` | `run` (an app's request, or a call the Server made itself: a Live Desk session, app `livedesk`), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
 | `status`, `error` | `ok` or `error` with the reason. |
-| `startedAt`, `durationMs` | Wall clock of the whole call including any wait for a slot. |
+| `startedAt`, `durationMs` | When the call got its slot, and the wall clock from there to its end, over every runtime tried. The wait for a slot is not counted; a call cancelled while waiting has 0. |
 | `promptChars`, `outputChars` | Sizes only; prompts and answers are not stored. |
 | `usage` | `inputTokens`, `cacheWriteTokens`, `cacheReadTokens`, `outputTokens`, as reported; absent when the runtime reported none. |
 | `fallbackFrom` | The first choice (`[machine:]runtime/model`) when another entry of its [fallback list](model-machines.md#fallback) answered; absent otherwise. |
@@ -325,7 +325,7 @@ An app that shows the answer while it is written adds `stream: true` and reads t
 | An app's daily budget, or the Space's, is used up | `429 budget exceeded` before any runtime, with the budget and `Retry-After`; one ledger row with `backend: budget` ([Budgets](#budgets)). |
 | ssh host unreachable | Same: `ssh` exits non-zero, the call fails with its stderr. |
 | Call longer than `timeoutMs` | The process is killed; the call fails with `timed out`. |
-| More calls than the cap | They wait in order; `GET /api/model/status` shows how many. A waiting call's `durationMs` includes the wait. |
+| More calls than the cap | They wait in order; `GET /api/model/status` shows how many. `durationMs` starts when a call gets its slot, so the wait is not in it. |
 | ai-space restarts mid-call | Graceful restarts wait up to `SPACE_DRAIN_SECONDS` (default 300 s) for in-flight calls to finish, then record `interrupted` ledger rows for any still running ([Restarts](#restarts)). Only an ungraceful crash or `SIGKILL` kills the process without writing a row. |
 | An app sends the operator token | It must name `app` in the body; without it, 400. |
 | A prompt over 2 MB | 400. |
