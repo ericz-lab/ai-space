@@ -27,7 +27,7 @@ export type RelayLimits = {
   /** A connection where nothing moves for this long is closed. */
   idleMs: number;
 };
-export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 192, streamsPerVisitor: 40, streamsPerAddress: 256, arrivals: [50, 250], visits: [10, 120], visitsPerSpace: [30, 200], bytesPerSecond: 2_000_000, burstBytes: 8_000_000, idleMs: 5 * 60_000 };
+export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 192, streamsPerVisitor: 40, streamsPerAddress: 512, arrivals: [100, 500], visits: [10, 120], visitsPerSpace: [30, 200], bytesPerSecond: 2_000_000, burstBytes: 8_000_000, idleMs: 5 * 60_000 };
 
 export type RelayOptions = {
   zone: string;

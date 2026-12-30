@@ -73,7 +73,7 @@ export async function serveDns(zone: DnsZone, at: { host: string; port: number }
 }
 
 async function listen(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
-  const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (a) socket.send(a, port, address); } } });
+  const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (!a) return; try { socket.send(a, port, address); } catch { /* a sender that cannot be answered, such as port 0 */ } } } });
   const tcp: TcpServer = createServer((c) => {
     let held = Buffer.alloc(0), asked = 0;
     // A resolver asks once or twice and goes. One that keeps asking, or does not read, is ended.
