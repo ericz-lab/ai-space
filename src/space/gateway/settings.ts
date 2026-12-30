@@ -163,6 +163,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       ...(p.preset ? { preset: p.preset } : {}),
       ...(p.messages && p.messages !== preset?.messages ? { messages: p.messages } : {}),
       ...(p.openai && p.openai !== preset?.openai ? { openai: p.openai } : {}),
+      ...(p.realtime && p.realtime !== preset?.realtime ? { realtime: p.realtime } : {}),
       ...(p.auth !== (preset?.auth ?? "bearer") ? { auth: p.auth } : {}),
       ...(p.apiKeyEnv ? { apiKeyEnv: p.apiKeyEnv } : {}),
       models: [...p.models],
