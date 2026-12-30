@@ -25,19 +25,20 @@ export type LocalImage = (path: string) => string | null;
 export type OpensFile = (path: string) => boolean;
 export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile };
 
-/** A link's target that is a file on the agent's machine, `:12` or `#L12` its line; null for an address, an anchor or anything else. */
+/** A link's target that is a file on the agent's machine, `:12`, `:12-20` or `#L12` its line, a heading left out (`a.md#setup`); null for an address, an anchor or anything else. */
 export function fileTarget(raw: string): { path: string; line?: number } | null {
-  const [, path = "", colon, hash] = /^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)?$/.exec(raw) ?? [];
+  const [, named = "", colon, hash] = /^(.*?)(?::(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?$/.exec(raw) ?? [];
+  // A heading comes after a file's ending; a name may hold the sign too (`C#.md`).
+  const path = named.replace(/(\.[a-z\d]+)#[^/#]+$/i, "$1");
   // `C:\` and `C:/` begin a path on Windows, any other word and colon an address.
   if (!path || /^(?:(?![a-z]:[\\/])[a-z][a-z\d+.-]*:|\/\/|[#?])/i.test(path) || !/[\\/.]/.test(path)) return null;
   const line = Number(colon ?? hash);
   return line ? { path, line } : { path };
 }
 
-/** The path a `file:` address names on the agent's machine; anything else as it is. */
+/** The path a link names on the agent's machine: a `file:` address or the path itself, its `%20` read as a space. */
 export function filePath(raw: string): string {
-  const path = /^file:\/\/(?:(?:localhost)?\/(?=[a-z]:[\\/])|(?=[a-z]:[\\/])|(?:localhost)?(?=\/))(.*)$/i.exec(raw)?.[1];
-  if (path === undefined) return raw;
+  const path = raw.replace(/^file:\/\/(?:(?:localhost)?\/(?=[a-z]:[\\/])|(?=[a-z]:[\\/])|(?:localhost)?(?=\/))/i, "");
   try {
     return decodeURIComponent(path);
   } catch {

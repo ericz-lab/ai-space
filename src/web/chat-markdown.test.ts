@@ -203,3 +203,16 @@ test("a file or a picture on a Windows machine opens like any other", () => {
   expect(mdHtml("[shot](C:/Users/me/a.png)", opts)).toContain('<img src="/image?path=C%3A%2FUsers%2Fme%2Fa.png"');
   for (const raw of ["c:alert.x", "data:/a.b", "ab:/c.d"]) expect(fileTarget(raw)).toBeNull();
 });
+
+test("a file link opens at the first line of a range, without its heading, by its decoded name", () => {
+  for (const [raw, line] of [["src/a.ts:12-20", 12], ["src/a.ts:12:3-14:5", 12], ["src/a.ts:4:2", 4], ["src/a.ts#L3-L9", 3], ["src/a.ts#L3C1-L9C2", 3]] as const) expect(fileTarget(raw)).toEqual({ path: "src/a.ts", line });
+  expect(fileTarget("docs/a.md#set-up")).toEqual({ path: "docs/a.md" });
+  expect(fileTarget("docs/C#.md")).toEqual({ path: "docs/C#.md" });
+  const opts: MdOptions = { opensFile: () => true, localImage: (path) => `/image?path=${encodeURIComponent(path)}` };
+  expect(mdHtml("[x](docs/My%20file.md#a)", opts)).toContain('data-file="docs/My file.md"');
+  expect(mdHtml("[x](docs/100%.md)", opts)).toContain('data-file="docs/100%.md"');
+  expect(mdHtml("[a](/w/a%20b.png)\n\n![a](</w/a b.png>)", opts).match(/<img src="\/image\?path=%2Fw%2Fa%20b\.png"/g)).toHaveLength(1);
+  // What is decoded is checked and escaped like the rest.
+  expect(mdHtml("[x](javascript%3Aalert.x)", opts)).toBe("<p>[x](javascript%3Aalert.x)</p>");
+  expect(mdHtml("[`c`](a/%22%3E%3Cb%3E%000%00.md)", opts)).toContain('data-file="a/&quot;&gt;&lt;b&gt;0.md"');
+});
