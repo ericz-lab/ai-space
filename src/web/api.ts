@@ -352,7 +352,11 @@ export async function loadPeer<T extends object>(peer: string, path: string, pic
 }
 
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return answerJson<T>(await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }));
+}
+
+/** What the Space answered to a write; a refusal is thrown in its own words. */
+export async function answerJson<T>(r: Response): Promise<T> {
   // A proxy's or a tunnel's own answer is a page, not JSON.
   const j = (await r.json().catch(() => null)) as (T & { ok: boolean; error?: string; code?: string; reason?: string }) | null;
   if (!j) throw new Error(`HTTP ${r.status}`);

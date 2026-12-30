@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { startChat } from "./develop/develop-api.ts";
 import { postAnswer, steerRun } from "./run-follow.ts";
-import { AnswerLost, postOf, sendOnce, taken } from "./send-once.ts";
+import { AnswerLost, SameAgain, postOf, sendOnce, taken } from "./send-once.ts";
 
 // A person's message is asked about until the Space answers, always as the same request (docs/panel.md#a-message-is-taken-once).
 
@@ -82,4 +82,25 @@ test("an answer to a question is given again when its receipt was lost", async (
   const asked = space(cut(), Response.json({ ok: true }));
   expect(await postAnswer("/api/x", "r1", "q1", "allow")).toBeNull();
   expect(asked).toHaveLength(2);
+});
+
+test("an order sent again after a lost answer is the same order, until something in it changes", async () => {
+  const box = new SameAgain();
+  const bodies: Record<string, unknown>[] = [];
+  const press = (fields: Record<string, unknown>, answer: Response | null) =>
+    box.send("/api/orders", fields, async (post) => {
+      expect(JSON.parse(post.body).id).toBe(post.id);
+      bodies.push(JSON.parse(post.body));
+      if (!answer) throw new AnswerLost();
+      return answer;
+    });
+  const ids = () => bodies.map((b) => b.id);
+  await expect(press({ text: "deploy" }, null)).rejects.toBeInstanceOf(AnswerLost);
+  await press({ text: "deploy" }, Response.json({ ok: true }));
+  expect(bodies[1]).toEqual(bodies[0]!);
+  // Answered: the same words are now another order.
+  await expect(press({ text: "deploy" }, null)).rejects.toBeInstanceOf(AnswerLost);
+  expect(ids()[2]).not.toBe(ids()[0]);
+  await press({ text: "deploy it" }, Response.json({ ok: false, error: "no" }, { status: 400 }));
+  expect(ids()[3]).not.toBe(ids()[2]);
 });

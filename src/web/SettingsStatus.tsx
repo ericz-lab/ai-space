@@ -5,13 +5,23 @@ import { failureText } from "./call-trace.ts";
 import { localized, useLang } from "./i18n.ts";
 import { LOCALE, type Key } from "./messages.ts";
 import { HEALTH, Icon, STATUS } from "./Tiles.tsx";
+import { Refused } from "./live-stream.ts";
 import { offlineLast } from "./offline-last.ts";
-import { Loading } from "./States.tsx";
+import { Loading, Notice } from "./States.tsx";
 import { fmtCostOf } from "./Usage.tsx";
 
 /** A node of the private network as `GET /api/mesh` gives it (src/space/mesh/status.ts). */
 type MeshNode = { name: string; dnsName: string; addresses: string[]; online: boolean; os?: string; tags: string[]; path?: "direct" | "relay" | "idle"; relay?: string };
 type MeshInfo = { available: boolean; self?: MeshNode; nodes: MeshNode[] };
+
+/** The reads the tally rests on: without one of them nobody can say that all is well. */
+type StatusRead = "services" | "runtimes" | "speech" | "backups";
+
+/** The summary line's dot and word: the problems found, else what could not be read, and only then that all is well. */
+export function statusTally(problems: number, unread: number): { cls: string; key: Key } {
+  if (problems) return { cls: "down", key: "status.issues" };
+  return unread ? { cls: "paused", key: "status.notAllRead" } : { cls: "ok", key: "status.allOk" };
+}
 
 /**
  * The status part of the settings, below what the watch found (OpsStatus.tsx, which has the machines): runtimes,
@@ -26,11 +36,19 @@ export default function SettingsStatus() {
   const { lang, t } = useLang();
   // Services: every app that runs a process, with or without a page.
   const [services, setServices] = useState<{ services: ServiceInfo[] } | null>(null);
+  // The reads whose last try failed, with why. What an earlier try gave stays shown.
+  const [unread, setUnread] = useState<Partial<Record<StatusRead, string>>>({});
+  const answered = useCallback((read: StatusRead, error?: unknown) => {
+    setUnread(({ [read]: _, ...rest }) => (error === undefined ? rest : { ...rest, [read]: String((error as Error).message || error) }));
+  }, []);
   const loadServices = useCallback(() => {
     getJson<{ services: ServiceInfo[] }>("/api/services")
-      .then((d) => setServices({ services: d.services || [] }))
-      .catch(() => setServices({ services: [] }));
-  }, []);
+      .then((d) => {
+        setServices({ services: d.services || [] });
+        answered("services");
+      })
+      .catch((e) => answered("services", e));
+  }, [answered]);
   useEffect(loadServices, [loadServices]);
   // Start / stop / restart of a unit the space supervises (docs/supervision.md); one at a time per row.
   const [svcBusy, setSvcBusy] = useState<string | null>(null);
@@ -49,29 +67,39 @@ export default function SettingsStatus() {
   };
   // Every machine's runtimes: installed, signed in, limited, last answer.
   const [machines, setMachines] = useState<{ cells: MachineCell[]; serves: string[]; fallback: Record<string, string[]> } | null>(null);
-  useEffect(() => {
+  const loadMachines = useCallback(() => {
     getJson<{ machines?: MachineCell[]; servesPeers?: string[]; fallback?: Record<string, string[]> }>("/api/model/status")
-      .then((d) => setMachines({ cells: d.machines || [], serves: d.servesPeers || [], fallback: d.fallback || {} }))
-      .catch(() => setMachines({ cells: [], serves: [], fallback: {} }));
-  }, []);
+      .then((d) => {
+        setMachines({ cells: d.machines || [], serves: d.servesPeers || [], fallback: d.fallback || {} });
+        answered("runtimes");
+      })
+      .catch((e) => answered("runtimes", e));
+  }, [answered]);
+  useEffect(loadMachines, [loadMachines]);
   // Speech providers (docs/speech.md#status): the same kind of cell, one per provider, beside the runtimes.
   const [speech, setSpeech] = useState<SpeechStatus | null>(null);
-  useEffect(() => {
-    // An older Space has no /api/speech; the group then stays away.
+  const loadSpeech = useCallback(() => {
     getJson<SpeechStatus>("/api/speech")
-      .then((d) => setSpeech({ ...d, providers: d.providers || [], warnings: d.warnings || [] }))
-      .catch(() => setSpeech(null));
-  }, []);
+      .then((d) => {
+        setSpeech({ ...d, providers: d.providers || [], warnings: d.warnings || [] });
+        answered("speech");
+      })
+      // An older Space has no /api/speech; the group then stays away.
+      .catch((e) => (e instanceof Refused ? setSpeech(null) : answered("speech", e)));
+  }, [answered]);
+  useEffect(loadSpeech, [loadSpeech]);
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [backupsOn, setBackupsOn] = useState(true);
-  useEffect(() => {
+  const loadBackups = useCallback(() => {
     getJson<{ enabled?: boolean; backups: BackupInfo[] }>("/api/backups")
       .then((d) => {
         setBackupsOn(d.enabled !== false);
         setBackups(d.backups || []);
+        answered("backups");
       })
-      .catch(() => setBackups([]));
-  }, []);
+      .catch((e) => answered("backups", e));
+  }, [answered]);
+  useEffect(loadBackups, [loadBackups]);
   // This Space's running time across restarts (docs/usage.md#uptime); an older Space has no route and the row stays away.
   const [uptime, setUptime] = useState<{ currentMs: number; totalMs: number; firstStartedAt: string } | null>(null);
   useEffect(() => {
@@ -88,25 +116,30 @@ export default function SettingsStatus() {
   }, []);
   // The status section has a page of its own, so its rows start shown.
   const [statusOpen, setStatusOpen] = useState(true);
-  const statusLoaded = services !== null && backups !== null;
+  const statusLoaded = (services !== null || unread.services !== undefined) && (backups !== null || unread.backups !== undefined);
   const problems = statusLoaded
-    ? services.services.filter((s) => s.status === "active" && s.health === "down").length +
+    ? (services?.services.filter((s) => s.status === "active" && s.health === "down").length ?? 0) +
       (machines?.cells.filter((c) => c.problem).length ?? 0) +
       (speech?.providers.filter((c) => c.problem).length ?? 0) +
       (speech?.configError ? 1 : 0) +
-      backups.filter((b) => b.stale && !b.retired).length
+      (backups?.filter((b) => b.stale && !b.retired).length ?? 0)
     : 0;
+  const tally = statusTally(problems, Object.keys(unread).length);
   const statusSummary = statusLoaded
     ? [
-        t("settings.countServices", { n: services.services.length }),
-        backupsOn || backups.length ? t("settings.countBackups", { n: backups.length }) : "",
+        services ? t("settings.countServices", { n: services.services.length }) : "",
+        backups && (backupsOn || backups.length) ? t("settings.countBackups", { n: backups.length }) : "",
         mesh ? t("settings.countMesh", { n: mesh.nodes.length + (mesh.self ? 1 : 0) }) : "",
         machines?.cells.length ? t("settings.countRuntimes", { n: machines.cells.length }) : "",
         speech?.providers.length ? t("settings.countSpeech", { n: speech.providers.length }) : "",
       ]
         .filter(Boolean)
-        .join(" · ")
+        .join(" · ") || t("settings.status")
     : t("common.loading");
+  const failure = (read: StatusRead, retry: () => void) =>
+    unread[read] !== undefined && (
+      <Notice tone="danger" action={{ label: t("common.retry"), onClick: retry }}>{t("common.loadFailed", { error: unread[read] })}</Notice>
+    );
   return (
     <>
       {uptime && (
@@ -117,9 +150,9 @@ export default function SettingsStatus() {
       <button className="setrow setlink" aria-expanded={statusOpen} onClick={() => setStatusOpen((o) => !o)}>
         <span className="svc-name">{statusSummary}</span>
         {statusLoaded && (
-          <span className={`status ${problems ? "down" : "ok"}`}>
+          <span className={`status ${tally.cls}`}>
             <i />
-            {problems ? t("status.issues", { n: problems }) : t("status.allOk")}
+            {t(tally.key, { n: problems })}
           </span>
         )}
         <span className={`setchev${statusOpen ? " open" : ""}`}>›</span>
@@ -147,6 +180,7 @@ export default function SettingsStatus() {
           })}
         </>
       )}
+      {unread.runtimes !== undefined && !machines?.cells.length && <p className="sethead sub">{t("settings.runtimes")}</p>}
       {machines && machines.cells.length > 0 && (
         <>
           <p className="sethead sub">{t("settings.runtimes")}</p>
@@ -189,6 +223,7 @@ export default function SettingsStatus() {
           {machines.serves.length > 0 && <p className="setnote">{t("runtimes.serves", { list: machines.serves.join(", ") })}</p>}
         </>
       )}
+      {failure("runtimes", loadMachines)}
       {speech && (speech.providers.length > 0 || speech.configError) && (
         <>
           <p className="sethead sub">{t("settings.speech")}</p>
@@ -251,9 +286,12 @@ export default function SettingsStatus() {
           ))}
         </>
       )}
+      {unread.speech !== undefined && !speech && <p className="sethead sub">{t("settings.speech")}</p>}
+      {failure("speech", loadSpeech)}
       <p className="sethead sub">{t("settings.services")}</p>
+      {failure("services", loadServices)}
       {services === null ? (
-        <Loading small />
+        unread.services === undefined && <Loading small />
       ) : services.services.length ? (
         services.services.map((s) => {
           const unitProblem = s.supervision?.action === "conflict" || s.supervision?.action === "failed";
@@ -289,8 +327,9 @@ export default function SettingsStatus() {
       )}
       {svcError && <p className="setnote err" role="alert">{svcError}</p>}
       <p className="sethead sub">{t("settings.backups")}</p>
+      {failure("backups", loadBackups)}
       {backups === null ? (
-        <Loading small />
+        unread.backups === undefined && <Loading small />
       ) : backups.length ? (
         backups.map((b) => (
           <div

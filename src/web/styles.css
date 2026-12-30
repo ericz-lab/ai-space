@@ -229,8 +229,6 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .sc-catalogue { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .sc-card { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: var(--glass); color: inherit; font: inherit; cursor: pointer; transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease; }
 .sc-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
-.sc-card.off { opacity: 0.6; }
-.sc-why { font-size: 11px; }
 .sc-selected { border: 1px solid var(--glass-border); border-radius: 16px; padding: 12px 14px; }
 .sc-selected h4, .sc-h { margin: 0 0 4px; font-size: 14px; }
 .sc-runline { display: flex; align-items: baseline; gap: 10px; width: 100%; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }

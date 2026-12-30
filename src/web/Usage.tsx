@@ -191,7 +191,8 @@ export default function Usage() {
   const [metric, setMetric] = useState<Metric>("tokens");
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [calls, setCalls] = useState<CallInfo[]>([]);
-  const [apps, setApps] = useState<Record<string, { title: string; i18n?: AppInfo["i18n"] }>>({});
+  const [apps, setApps] = useState<Record<string, { title: string; i18n?: AppInfo["i18n"] }> | null>(null);
+  const [appsErr, setAppsErr] = useState("");
   const [err, setErr] = useState("");
   const [tries, setTries] = useState(0);
 
@@ -209,8 +210,11 @@ export default function Usage() {
     void load();
     getJson<{ apps: AppInfo[] }>("/api/apps?all=1")
       // Keyed by id: a peer's app is `<peer>/<app>`, as its calls are.
-      .then((d) => setApps(Object.fromEntries((d.apps || []).map((a) => [a.id || a.name, { title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}) }]))))
-      .catch(() => {});
+      .then((d) => {
+        setApps(Object.fromEntries((d.apps || []).map((a) => [a.id || a.name, { title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}) }])));
+        setAppsErr("");
+      })
+      .catch((e) => live && setAppsErr(String((e as Error).message || e)));
     const stop = pollWhileVisible(load, 30_000);
     return () => {
       live = false;
@@ -219,7 +223,7 @@ export default function Usage() {
   }, [window, tries]);
 
   const label = (app: string) => {
-    const a = apps[app];
+    const a = apps?.[app];
     return a ? localized(lang as Lang, a).title : app;
   };
   const tot = usage?.totals;
@@ -236,7 +240,7 @@ export default function Usage() {
         </div>
         <div className="task-body">
           <p className="task-note">{t("usage.costNote")}</p>
-          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {(err || appsErr) && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err || appsErr })}</Notice>}
           {usage?.peers
             ?.filter((p) => !p.ok)
             .map((p) => (
@@ -246,7 +250,7 @@ export default function Usage() {
             ))}
           {usage === null && !err && <Loading />}
           {/* A budget is this Space's own (docs/model.md#budgets): its apps, not a peer's `<peer>/<app>`. */}
-          <Budgets apps={Object.entries(apps).filter(([id]) => !id.includes("/")).map(([id]) => ({ id, title: label(id) })).sort((a, b) => a.title.localeCompare(b.title, lang))} />
+          <Budgets apps={apps && Object.entries(apps).filter(([id]) => !id.includes("/")).map(([id]) => ({ id, title: label(id) })).sort((a, b) => a.title.localeCompare(b.title, lang))} />
           <RuntimeLimits />
           {tot && (
             <div className="usage-cards">

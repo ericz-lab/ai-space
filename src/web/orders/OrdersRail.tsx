@@ -25,7 +25,7 @@ import { stored } from "../storage.ts";
  * Done (when it waits for the person or failed), Archive. It stays on the topic while one of its delegations is open.
  */
 
-const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr", issue: "orders.viaIssue", review: "orders.viaReview", race: "orders.viaRace" };
+const VIA_KEY: Record<string, Key> = { voice: "orders.viaVoice", type: "orders.viaType", screenshot: "orders.viaScreenshot", share: "orders.viaShare", pick: "orders.viaPick", paste: "orders.viaPaste", schedule: "orders.viaSchedule", fix: "orders.viaFix", inbox: "orders.viaInbox", pr: "orders.viaPr", issue: "orders.viaIssue", review: "orders.viaReview", race: "orders.viaRace", goal: "orders.viaGoal" };
 const FOLD_KEY = "orders-rail-folded";
 
 function readFolded(): string[] {

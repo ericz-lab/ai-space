@@ -32,7 +32,7 @@ import TalkHead from "./TalkHead.tsx";
 import { useStepLists } from "./TalkSteps.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Added, type Choice, adopt, askAside, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setAdded, setQueue, setSaying, settingsOf, setTold, started, unreadIn, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Added, type Choice, adopt, askAside, beginsAsOrder, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setAdded, setQueue, setSaying, settingsOf, setTold, started, unreadIn, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -157,10 +157,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       const { run } = await deliver(view.id, turn, (ask) => beginTurn(reach, over, turn, view.runId, ask).catch(held));
       // Left meanwhile: what was written after it still goes.
       if (run && away.current) watchQueue(reach, over, run);
-      if (!run) {
-        setSaying(view.id, undefined);
-        if (turn.images.length > 1) setNote(t("talk.oneImage"));
-      }
+      if (!run) setSaying(view.id, undefined);
       refresh();
       return null;
     } catch (e) {
@@ -178,9 +175,9 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     e.preventDefault();
     shell.openTab({ kind: "page", id: name });
   };
-  // What is open in its app beside it goes with the next message, once for each thing.
+  // What is open in its app beside it goes with the next message, once for each thing. An order cannot carry it: the message after it does.
   const front = useFront(appOfTalk(shell.apps, view)?.id);
-  const item = openItem(front), open = item && itemKey(item) !== k.told ? item : null;
+  const item = openItem(front), open = item && !beginsAsOrder(reach) && itemKey(item) !== k.told ? item : null;
   const withOpen = (turn: Turn): Turn => {
     if (!open || commandOf(turn.message)) return turn;
     setTold(view.id, itemKey(open));

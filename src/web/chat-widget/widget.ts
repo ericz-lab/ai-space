@@ -17,7 +17,7 @@
 import { copyText } from "../copy-text.ts";
 import { imeKey, submitsChat } from "../ime-keys.ts";
 import css from "./widget.css" with { type: "text" };
-import { Drafts, giveBack, type DraftStorage } from "./compose.ts";
+import { Drafts, giveBack, shared, type DraftStorage } from "./compose.ts";
 import { strings, type Strings } from "./i18n.ts";
 import { esc, renderMd } from "./md.ts";
 import { requestId } from "../request-id.ts";
@@ -430,7 +430,7 @@ function mount(host: HTMLElement, opts: Options): Widget {
       pending.push(p);
       els.previews.appendChild(el);
       try {
-        if (!thread) await newThread(true);
+        if (!thread) await firstThread(view);
         // An upload belongs to one thread: once the widget has turned away, the preview is already gone with the rest.
         if (my !== view) return;
         const form = new FormData();
@@ -647,7 +647,7 @@ function mount(host: HTMLElement, opts: Options): Widget {
     if (!message) return;
     if (!thread) {
       try {
-        await newThread(true);
+        await firstThread(view);
       } catch (e) {
         if (my === view) toast((e as Error).message);
         return;
@@ -773,6 +773,8 @@ function mount(host: HTMLElement, opts: Options): Widget {
     setBusy();
     return r.thread;
   };
+  /** The thread that a first picture or message needs: one for all that ask before it is there. */
+  const firstThread = shared<number, Thread>(() => newThread(true));
   /** List the scope's threads and open the newest. The caller has already left the old view. */
   const load = async () => {
     const my = view;

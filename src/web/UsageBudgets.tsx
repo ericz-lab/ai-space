@@ -43,8 +43,15 @@ function Meter({ used, limit, text, over }: { used: number; limit: number; text:
   );
 }
 
-/** Daily budgets: the rows, and the form that adds or changes one. `apps` are this Space's own apps with their titles. */
-export function Budgets({ apps }: { apps: { id: string; title: string }[] }) {
+type Named = { id: string; title: string };
+
+/** What a new budget may be for: the whole Space (`""`) and the apps, without those that have one. Saving over one would replace it. */
+export function freeScopes(budgets: { app?: string }[], apps: Named[]): string[] {
+  return ["", ...apps.map((a) => a.id)].filter((id) => !budgets.some((b) => (b.app ?? "") === id));
+}
+
+/** Daily budgets: the rows, and the form that adds or changes one. `apps` are this Space's own apps with their titles; null until they are read. */
+export function Budgets({ apps }: { apps: Named[] | null }) {
   const { lang, t } = useLang();
   const [budgets, setBudgets] = useState<Budget[] | null>(null);
   const [err, setErr] = useState("");
@@ -64,20 +71,25 @@ export function Budgets({ apps }: { apps: { id: string; title: string }[] }) {
     return pollWhileVisible(load, 30_000);
   }, []);
 
-  const nameOf = (b: { app?: string }) => (b.app ? (apps.find((a) => a.id === b.app)?.title ?? b.app) : t("budgets.space"));
+  const nameOf = (b: { app?: string }) => (b.app ? (apps?.find((a) => a.id === b.app)?.title ?? b.app) : t("budgets.space"));
   const pathOf = (app: string) => (app ? `/api/model/budgets/apps/${encodeURIComponent(app)}` : "/api/model/budgets/space");
+
+  // Null until both are read: before that nobody knows what has a budget already.
+  const free = budgets && apps && freeScopes(budgets, apps);
 
   const open = (b?: Budget) => {
     setFormErr("");
     setDraft(
       b
         ? { app: b.app ?? "", tokens: b.tokens !== undefined ? String(b.tokens) : "", cost: b.costUsd !== undefined ? String(b.costUsd) : "", timezone: b.timezone, editing: true }
-        : { app: (budgets ?? []).some((x) => !x.app) ? (apps.find((a) => !(budgets ?? []).some((x) => x.app === a.id))?.id ?? "") : "", tokens: "", cost: "", timezone: browserZone(), editing: false },
+        : { app: free?.[0] ?? "", tokens: "", cost: "", timezone: browserZone(), editing: false },
     );
   };
 
   const save = async () => {
     if (!draft) return;
+    // Set meanwhile, in another window or from a terminal.
+    if (!draft.editing && !free?.includes(draft.app)) return setFormErr(t("budgets.taken"));
     const tokens = draft.tokens.trim() ? parseTokens(draft.tokens) : null;
     const cost = draft.cost.trim() ? Number(draft.cost.trim().replace(/^\$/, "")) : null;
     if (tokens === undefined) return setFormErr(t("budgets.badTokens"));
@@ -112,7 +124,7 @@ export function Budgets({ apps }: { apps: { id: string; title: string }[] }) {
       <div className="task-app">
         <span className="svc-name">{t("budgets.title")}</span>
         {!draft && (
-          <button type="button" className="btn2 sm budgets-add" onClick={() => open()} disabled={busy}>
+          <button type="button" className="btn2 sm budgets-add" onClick={() => open()} disabled={busy || !free?.length} title={free && !free.length ? t("budgets.allSet") : undefined}>
             {t("budgets.add")}
           </button>
         )}
@@ -142,9 +154,8 @@ export function Budgets({ apps }: { apps: { id: string; title: string }[] }) {
           <label>
             <span>{t("budgets.scope")}</span>
             <select className="field sm" value={draft.app} disabled={draft.editing || busy} onChange={(e) => setDraft({ ...draft, app: e.target.value })}>
-              <option value="">{t("budgets.space")}</option>
-              {apps.map((a) => (
-                <option key={a.id} value={a.id}>{a.title}</option>
+              {(!draft.editing && free?.includes(draft.app) ? free : [draft.app]).map((app) => (
+                <option key={app} value={app}>{nameOf({ app })}</option>
               ))}
             </select>
           </label>

@@ -279,6 +279,11 @@ export const closeAside = (key: string) => put(key, { aside: undefined });
 /** What the message box of a conversation is known by: a Develop session here has its number, and with it its files and commands. */
 export const boxOf = (v: Pick<ConversationView, "id" | "source" | "machine" | "ref">): SessionKey => (v.source === "develop" && v.ref !== null && !v.machine ? v.ref : v.id);
 
+/** A topic here that has no conversation yet: its next message is an order for its lead, which takes one picture and nothing that is open beside it (docs/orders.md). */
+export const beginsAsOrder = (c: Pick<Reach, "source" | "sid" | "ref" | "machine">): boolean => c.source === "topic" && !c.sid && c.ref !== null && !c.machine;
+/** Why such a message with more pictures is not sent; the page has its own words for it (`refusal`). */
+export const ONE_PICTURE = "The first message here takes one picture.";
+
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}, send: Send = sendOnce): Promise<{ run: string | null; conversation: string | null }> {
   // The process started for this message is taken: the next one has another.
@@ -286,8 +291,8 @@ export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extr
   // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too. The
   // first turn of a session made there has no id yet, and that Space's number is what names it.
   if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn, send), conversation: null };
-  if (c.source === "topic" && !c.sid && c.ref !== null && !c.machine) {
-    // The topic has no conversation yet: its lead gets the words as an order, with one picture (docs/orders.md).
+  if (beginsAsOrder(c)) {
+    if (turn.images.length > 1) throw new Error(ONE_PICTURE);
     const image = turn.images[0];
     const id = requestId();
     const r = await send({ id, url: "/api/orders", body: JSON.stringify({ id, text: turn.message, topic: c.ref, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}), ...(settings.permission === "plan" ? { mode: "plan" } : {}) }) });
