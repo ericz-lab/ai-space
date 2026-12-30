@@ -1,7 +1,7 @@
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
 import { savesFile } from "./reply-file.ts";
 import { addChatImages, imageURL, leftWords, type ChatImage } from "./chat-images.ts";
-import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
+import { applyJobs, ChatSteps, historySteps, ReplyActivity, statusVars, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
 import { submitsChat } from "./ime-keys.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
@@ -409,7 +409,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       const snapshot = steps.snapshot();
       upd((x) => ({ ...x, steps: snapshot }));
       const status = activity.next(ev, snapshot);
-      if (status !== undefined) upd((x) => ({ ...x, status: status && (status.key === "chat.running" ? tRef.current(status.key, { name: status.name }) : tRef.current(status.key)) }));
+      if (status !== undefined) upd((x) => ({ ...x, status: status && tRef.current(status.key, statusVars(status)) }));
       if (ev.type === "cards" && Array.isArray(ev.cards)) {
         // What a tool did, checked by ai-space (docs/chat-cards.md); the token lets this reply's cards act.
         const shown: ShownCard[] = ev.cards.map((card: Card, index: number) => ({ card, index, ...(typeof ev.token === "string" ? { token: ev.token } : {}) }));

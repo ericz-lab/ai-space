@@ -29,8 +29,8 @@ export type FakeAcp = {
   modes?: string[];
   models?: string[];
   efforts?: string[];
-  /** It takes a config option and does not change it. */
-  stubborn?: boolean;
+  /** It takes a config option and does not change it: any, or those of one category. */
+  stubborn?: boolean | string;
   signedOut?: boolean;
   auth?: string;
   /** The session is refused with this error, after these words on stderr. */
@@ -178,7 +178,7 @@ async function run(as: FakeAcp): Promise<void> {
         return answer({});
       case "session/set_config_option": {
         const category = String(params.configId).replace("cfg-", "");
-        if (!as.stubborn && (category === "mode" || category === "model" || category === "thought_level")) now[category] = String(params.value);
+        if (as.stubborn !== true && as.stubborn !== category && (category === "mode" || category === "model" || category === "thought_level")) now[category] = String(params.value);
         return answer({ configOptions: configOptions() });
       }
       case "session/close":

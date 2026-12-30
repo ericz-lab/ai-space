@@ -32,7 +32,7 @@ export function useSummary(turn: DevTurn, now?: number): string {
   const { t, lang } = useLang();
   const ms = turnDuration(turn, turn.end === "running" ? now : undefined);
   const time = ms !== undefined ? fmtDuration(ms, lang) : "";
-  const head = turn.end === "running" ? (turn.compacting ? t("develop.t.compacting") : time ? t("develop.t.working", { time }) : t("develop.t.workingNoTime"))
+  const head = turn.end === "running" ? (turn.compacting ? t("develop.t.compacting") : turn.retry ? t(turn.retry.key, { detail: turn.retry.detail }) : time ? t("develop.t.working", { time }) : t("develop.t.workingNoTime"))
     : turn.end === "interrupted" ? (time ? t("develop.t.interrupted", { time }) : t("develop.t.interruptedNoTime"))
     : turn.end === "failed" ? (time ? t("develop.t.failed", { time }) : t("develop.t.failedNoTime"))
     : time ? t("develop.t.worked", { time }) : t("develop.t.workedNoTime");

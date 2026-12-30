@@ -366,6 +366,7 @@ The turn's events are the runtime's, translated into Claude Code's `stream-json`
 | `{"type":"approval_resolved","id","decision","answers"?}` | `allow`, `deny`, or `cancelled` when the turn ended or the runtime withdrew the request; an answered question carries `answers` (question id → labels or typed text), a skipped one is `deny` |
 | `{"type":"steer","text"}` | the agent has read a message the person added to the turn |
 | `{"type":"answered","text"}` | Claude Code answered in full while a message added to the turn still waited: the run goes on with that message and its answer follows. The answer is in the stream like any other; this line is for a reader that passes on answers, not steps (`answersOf` in `src/space/feedback/prompt.ts`: messengers, delegations) |
+| `{"type":"system","subtype":"api_retry","error_status"?,"error"?}` | the model service failed a request and the runtime sends it again: Claude Code's own line (`error_status` null when nothing answered), and Codex's `error` notification with `willRetry` written as one (`src/space/runtimes/retry.ts`). The running turn's line says so with the reason, in the panel and the terminal chat, until the next word, call or `status` line; it is never a notification. ACP agents and DeepSeek Harness tell nothing of it |
 | `{"type":"notice","kind":"limit","text"}` | the agent's turns of its own after background reports are no longer shown ([Background work](#background-work)) |
 | `{"type":"notice","kind":"restart","text"}` | the process was started again for the turn's model, permission or effort while its background jobs ran, which ended with it ([a refused switch](#a-refused-switch)) |
 | `{"type":"notice","kind":"declined","text"}` | a connector asked for something that cannot be shown, and it was declined ([connectors](#a-connectors-tool)) |
@@ -467,7 +468,7 @@ Read from what it announces, never from its name:
 | go on with a conversation | `sessionCapabilities.resume`, else `loadSession` | the turn says that a new conversation is needed; within one process it goes on as usual |
 | history | `loadSession`: the agent plays the conversation back, no model is asked | the panel shows none for it |
 | pictures | `promptCapabilities.image` | the turn is refused with that reason |
-| effort | a config option of the category `thought_level` | not offered |
+| effort | a config option of the category `thought_level`; a turn without one goes back to the effort the agent began with. One it refuses is told in a notice and the turn goes on with the effort it has; Antigravity's own adapter does the same | not offered |
 | plan | `modes.plan`, and the agent offers that mode | not offered; the turn is refused |
 | model | a config option of the category `model`, or the older `models` | `models:` is refused with that reason; without it the agent's own model |
 | ai-space's instructions | `sessionCapabilities.systemPrompt` | sent before the conversation's first message, and left out when it is read back |

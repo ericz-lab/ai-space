@@ -115,6 +115,10 @@ export class AgyLive implements LiveProcess {
   private model: string | undefined;
   private mode = "default";
   private effort: string | undefined;
+  /** The effort the session began with: what a turn without one is put back on. */
+  private ownEffort: string | undefined;
+  /** The efforts it refused, each told once. */
+  private readonly refusedEfforts = new Set<string>();
   private imageSupport = false;
   private commands: RuntimeCommand[] | null = null;
   /** How full the context was when the CLI last said. */
@@ -176,14 +180,17 @@ export class AgyLive implements LiveProcess {
         if (this.current !== t) return;
         this.model = turn.model;
       }
-      const wantEffort = turn.effort && (CHAT_EFFORTS as readonly string[]).includes(turn.effort) ? turn.effort : undefined;
+      const wantEffort = turn.effort && (CHAT_EFFORTS as readonly string[]).includes(turn.effort) ? turn.effort : this.ownEffort;
       if (wantEffort && wantEffort !== this.effort) {
         try {
           await this.peer.call("session/set_config_option", { sessionId: sid, configId: THOUGHT_LEVEL_CONFIG_ID, value: wantEffort });
           if (this.current !== t) return;
           this.effort = wantEffort;
-        } catch {
-          /* some models (such as Orchestrator) do not accept standalone thought_level changes */
+        } catch (e) {
+          if (this.current !== t) return;
+          // Some models (such as Orchestrator) do not take an effort of their own: the turn goes on, and says so.
+          if (!this.refusedEfforts.has(wantEffort)) cb.onEvent(JSON.stringify({ type: "notice", text: `Antigravity did not take the effort ${wantEffort} (${(e as Error).message}); it goes on with ${this.effort ?? "its own"}.` }));
+          this.refusedEfforts.add(wantEffort);
         }
       }
 
@@ -275,7 +282,7 @@ export class AgyLive implements LiveProcess {
     if (typeof models?.currentModelId === "string") this.model = models.currentModelId;
     const modes = result.modes as { currentModeId?: unknown } | undefined;
     if (typeof modes?.currentModeId === "string") this.mode = modes.currentModeId;
-    this.effort = configValue(result.configOptions, THOUGHT_LEVEL_CONFIG_ID);
+    this.effort = this.ownEffort = configValue(result.configOptions, THOUGHT_LEVEL_CONFIG_ID);
     return sid;
   }
 

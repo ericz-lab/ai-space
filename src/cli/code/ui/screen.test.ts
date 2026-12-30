@@ -86,6 +86,8 @@ test("while a turn runs the screen says what it does and since when; Esc stops i
   const text = await terminal.until("Running Bash…");
   expect(text).toMatch(/Running Bash… · 1m \ds · Esc to stop/);
   expect(text).toContain("Sent, not read yet: use tabs\nQueued: then deploy\nQueued: and tell me");
+  session.show({ running: true, activity: { key: "chat.retry.status", detail: "502" } });
+  await terminal.until("Trying again: the model service failed with error 502… · 1m");
   terminal.press("draft");
   terminal.press(ESC);
   await until(() => session.stops === 1);
