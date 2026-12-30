@@ -10,7 +10,7 @@ import { asksPart, linesPart } from "../agents/window.ts";
 import { readSessionLines } from "./transcript.ts";
 import { type DevelopStatus, type StatusNews } from "./status.ts";
 import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
-import { json as routeJson, type Handler } from "../http.ts";
+import { json as routeJson, type Handler, mayTakeLong } from "../http.ts";
 import { gatewayModelOf } from "../runtimes/gateway-models.ts";
 
 /**
@@ -111,10 +111,10 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
   const sent = opts.sent ?? new SentMessages(new Database(":memory:"));
   const owner =
     (h: Handler): Handler =>
-    async (req) => {
+    async (req, server) => {
       if (opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, "the Develop page is the owner's");
       try {
-        return await h(req);
+        return await h(req, server);
       } catch (e) {
         if (e instanceof DevelopError || e instanceof PathError) return error(e.status, e.message);
         return error(400, (e as Error).message || String(e));
@@ -256,7 +256,8 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         const project = q.get("project");
         return json({ sessions: await service.views({ ...(project ? { projectId: idOf(project) } : {}), archived: q.get("archived") === "1" }) });
       }),
-      POST: owner(async (req) => {
+      POST: owner(async (req, server) => {
+        mayTakeLong(req, server);
         const { requestId, ...b } = await body(req);
         const id = requestIdIn({ requestId });
         const make = () => madeSession(b);

@@ -83,6 +83,9 @@ const sessionsLs = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
+/** A new worktree may wait for a fetch, a checkout and its hook, as `space worktree add` does. */
+const SESSION_MS = 30 * 60_000;
+
 const sessionsNew = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { worktree: { kind: "bool" }, branch: { kind: "value" }, title: { kind: "value" }, model: { kind: "value" }, permission: { kind: "value" }, effort: { kind: "value" } });
   const project = idOf(need(positional, 0, "PROJECT"), "project");
@@ -98,7 +101,7 @@ const sessionsNew = async (ctx: Ctx, argv: string[]) => {
     ...(flags.permission ? { permission: flags.permission } : {}),
     ...(flags.effort ? { effort: flags.effort } : {}),
   };
-  const r = await (await ctx.client()).post<{ session: SessionView }>("/api/develop/sessions", body);
+  const r = await (await ctx.client()).post<{ session: SessionView }>("/api/develop/sessions", body, { timeoutMs: SESSION_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const s = r.session;
   ctx.print.line(s.cwd);
