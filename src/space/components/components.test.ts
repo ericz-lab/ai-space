@@ -136,7 +136,7 @@ describe("a link in a component", () => {
     }
     const told: { type: string; url?: string }[] = [];
     const heard: [string, (e: unknown) => void, unknown][] = [];
-    const window = { parent: { parent: { postMessage: (m: { type: string }) => told.push(m) } } };
+    const window = { parent: { parent: { postMessage: (m: { type: string }) => told.push(m) } }, addEventListener() {} };
     const document = { baseURI: "https://space.test/api/components/a1/frame", documentElement: { getBoundingClientRect: () => ({ height: 1 }) } };
     const location = { hash: "" };
     new Function("window", "document", "location", "Element", "ResizeObserver", "addEventListener", script)(window, document, location, Element, class { observe() {} }, (type: string, fn: (e: unknown) => void, capture: unknown) => heard.push([type, fn, capture]));
