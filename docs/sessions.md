@@ -96,7 +96,10 @@ button that opens the new topic.
 
 - **What is indexed.** What the person wrote; what the agent wrote and the input of each tool it
   called (the command, the file, the query). Tool output is not: it is large, mostly repeats files,
-  and would drown the conversation's own words.
+  and would drown the conversation's own words. Nor is what a runtime writes into a user message for the
+  model (a slash command's record, a reminder, what an editor has open): those blocks are known by their
+  tags' names (`personWords` in `src/space/runtimes/tool-text.ts`), and are left out wherever a conversation
+  is read back. A message of the person's that begins with a tag (HTML they ask about) is theirs.
 - **When.** A turn's end (every run, whoever started it: the panel, an order, a delegation, a
   background wake) queues its session, which is read again whole from the runtime and replaces what
   the index held of it. At start, every session in `chat_sessions` the index has never seen is

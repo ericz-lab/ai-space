@@ -1,3 +1,5 @@
+import { personWords } from "../runtimes/tool-text.ts";
+
 /**
  * A part of a transcript (docs/panel.md#a-transcript-in-parts): the newest turns, and older ones as they
  * are asked for. It is cut where a turn begins, and only where the page would begin one whether or not
@@ -38,8 +40,8 @@ function partOf(req: Request, items: readonly unknown[], begins: (i: number) => 
 }
 
 const INTERRUPTED = /^\s*\[Request interrupted by user/;
-/** What the person wrote; a runtime's own note to the model begins like a tag. */
-const wrote = (text: string) => !!text.trim() && !text.trimStart().startsWith("<") && !INTERRUPTED.test(text);
+/** Whether the person wrote it, not the runtime for the model. */
+const wrote = (text: string) => !!personWords(text) && !INTERRUPTED.test(text);
 
 type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});

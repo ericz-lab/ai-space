@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { codexHome, findRollouts, rolloutText } from "./codex-rollouts.ts";
 import type { TranscriptMessage, TranscriptStep } from "./types.ts";
-import { clipOutput, monitorInput, taskNotice, toolErrorText } from "./tool-text.ts";
+import { clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
 
 /**
  * Past chat sessions, read back from each runtime's own records so restoring
@@ -97,7 +97,8 @@ export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
                 .map((b) => String(b.text ?? ""))
                 .join("")
             : "";
-      if (text.trim() && !text.trimStart().startsWith("<")) msgs.push({ role: "user", text });
+      const words = personWords(text);
+      if (words) msgs.push({ role: "user", text: words });
       if (Array.isArray(content)) {
         for (const b of content) {
           const step = b?.type === "tool_result" ? calls.get(String(b.tool_use_id)) : undefined;
@@ -378,7 +379,7 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
           && !/^\s*<environment_context>[\s\S]*<\/environment_context>\s*$/.test(text)
           && !/^\s*<image\b[^>]*>\s*$/.test(text) && !/^\s*<\/image>\s*$/.test(text))
         .join("\n");
-      user(text, "response_item");
+      user(personWords(text), "response_item");
     }
     if (data.type === "message" && data.role === "assistant") {
       previousUser = undefined;

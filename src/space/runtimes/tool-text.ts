@@ -28,6 +28,36 @@ export function monitorInput(name: string, input: unknown): string | undefined {
 }
 
 /**
+ * The blocks a runtime, or the program around it, writes into a user message for the model: what a
+ * slash command or a `!` command was and printed, reminders, reports, what is open in an editor. By
+ * name, because a message of the person's may begin with a tag as well (HTML or XML they ask about).
+ */
+const INJECTED = [
+  // Claude Code, its desktop app and its IDE extensions
+  "command-name", "command-message", "command-args", "local-command-caveat", "local-command-stdout", "local-command-stderr",
+  "bash-input", "bash-stdout", "bash-stderr", "system-reminder", "user-prompt-submit-hook", "user-memory-input", "new-diagnostics",
+  "task-notification", "scheduled-task", "teammate-message", "cross-session-message", "coordinator-task", "fork-boilerplate",
+  "side-sessions-event", "ci-monitor-event", "artifact-view-context", "ide_opened_file", "ide_selection",
+  // Codex
+  "environment_context", "user_instructions", "turn_aborted", "subagent_notification", "user_shell_command",
+  "send_user_message_question_reply", "guardian_context_omission", "guardian_tool_descriptions", "guardian_sync_review",
+];
+const INJECTED_RE = new RegExp(`^\\s*<(${INJECTED.join("|")})(?:\\s[^>]*)?>`);
+
+/** What the person wrote of a user message: the injected blocks at its start left out, "" when there is nothing else in it. */
+export function personWords(text: string): string {
+  let rest = text;
+  for (let open = INJECTED_RE.exec(rest); open; open = INJECTED_RE.exec(rest)) {
+    const close = `</${open[1]}>`;
+    const end = rest.indexOf(close, open[0].length);
+    // Cut off before it closes: all of it is the block's.
+    if (end < 0) return "";
+    rest = rest.slice(end + close.length).trimStart();
+  }
+  return rest.trim() ? rest : "";
+}
+
+/**
  * A background job's report as Claude Code hands it to the agent, a user message
  * `<task-notification><task-id>…</task-id><status>…</status><summary>…</summary><event>…</event></task-notification>`:
  * a Monitor event carries `<event>`, an ended job `<status>`. `line` is what the chat shows,

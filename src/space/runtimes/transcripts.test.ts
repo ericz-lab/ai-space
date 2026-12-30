@@ -25,6 +25,32 @@ test("what the CLI queued for the model itself is not a message", () => {
   expect(parsed({ type: "user", message: { content: "go" } }, queued("a reminder", { isMeta: true }), says("ok")).map((m) => m.text)).toEqual(["go", "ok"]);
 });
 
+test("a message that begins with a tag stays in the conversation, and its answer with it", () => {
+  const html = '<div class="card">does not centre, why?';
+  const lines = [
+    { type: "user", message: { content: "hello" } },
+    says("hi"),
+    { type: "user", message: { content: "<command-name>/model</command-name>" } },
+    { type: "user", message: { content: html } },
+    says("Because it is inline."),
+    { type: "user", message: { content: [{ type: "text", text: "<system-reminder>for the model</system-reminder>\n" }, { type: "text", text: "and now?" }] } },
+    says("Now it does."),
+  ];
+  const told = [["hello", "hi"], [html, "Because it is inline."], ["and now?", "Now it does."]];
+  const shown = (events: unknown[]) => buildTurns(events).map((t) => [t.person, ...t.steps.map((s) => (s.kind === "text" ? s.text : s.kind))]);
+  // Read back as messages (the search index's source too), and as the lines a Develop session is drawn from.
+  expect(shown(messagesToEvents(parsed(...lines)))).toEqual(told);
+  expect(shown(lines)).toEqual(told);
+});
+
+test("Codex: a message that begins with a tag is kept in either form, what Codex put in is not", () => {
+  const item = (text: string) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  const lines = [{ type: "session_meta", payload: { id: "s-0000001", cwd: "/w" } }, item("<environment_context>x</environment_context>"), item("<turn_aborted>x</turn_aborted>"), item("<p>why?"), { type: "event_msg", payload: { type: "user_message", message: "<p>why?" } }];
+  const messages = parseCodexTranscript(lines.map((l) => JSON.stringify(l)).join("\n"), "/w", "s-0000001")!;
+  expect(messages).toEqual([{ role: "user", text: "<p>why?" }]);
+  expect(buildTurns(messagesToEvents(messages)).map((t) => t.person)).toEqual(["<p>why?"]);
+});
+
 const listed = (messages: Parameters<typeof messagesToEvents>[0]) => [...readTodos(buildTurns(messagesToEvents(messages))).lists.values()].map((items) => items.map((i) => `${i.text} ${i.status}`));
 
 test("the steps written with the Task tools come together from a stored transcript, over two turns", () => {

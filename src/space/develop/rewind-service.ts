@@ -4,6 +4,7 @@ import { resolve, sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { isArchivedRollout } from "../runtimes/codex-rollouts.ts";
+import { personWords } from "../runtimes/tool-text.ts";
 import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
 import { type Plan, type RestorePoint, RewindError, dropAll, isPersonLine, listPoints, plan, pointOf, prune, restore, snapshotsOfLines } from "./rewind.ts";
 import type { RunsPort } from "./service.ts";
@@ -169,8 +170,8 @@ type Line = Record<string, unknown>;
 const lineRec = (v: unknown): Line | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Line) : undefined);
 const personText = (l: Line): string => {
   const c = lineRec(l.message)?.content;
-  if (typeof c === "string") return c;
-  return Array.isArray(c) ? c.map((b) => (lineRec(b)?.type === "text" ? String(lineRec(b)?.text ?? "") : "")).join("") : "";
+  if (typeof c === "string") return personWords(c);
+  return Array.isArray(c) ? personWords(c.map((b) => (lineRec(b)?.type === "text" ? String(lineRec(b)?.text ?? "") : "")).join("")) : "";
 };
 
 export type RewindServiceOptions = {
