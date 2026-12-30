@@ -10,6 +10,7 @@ import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
 import TerminalNotice, { type TerminalSay, afterCopy } from "./TerminalNotice.tsx";
 import { takeCopies } from "./terminal-copy.ts";
+import { takeCellWidths } from "./terminal-width.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
@@ -278,7 +279,8 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
 
   /** A tab on `m`, for a new session or for the one remembered in `slot`. */
   const addTab = (m: Machine, slot?: string) => {
-    const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, convertEol: false });
+    const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, convertEol: false, allowProposedApi: true });
+    takeCellWidths(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
     const key = `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

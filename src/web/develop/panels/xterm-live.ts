@@ -4,6 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import type { Key } from "../../i18n.ts";
 import { type TerminalSay, afterCopy } from "../../TerminalNotice.tsx";
 import { takeCopies } from "../../terminal-copy.ts";
+import { takeCellWidths } from "../../terminal-width.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "../../terminal-keys.ts";
 import { CLOSED_REASON, type LinkState, TerminalLink, keptSessions } from "../../terminal-link.ts";
 import { currentAppearance, luminance, onAppearance } from "../../theme.ts";
@@ -80,7 +81,8 @@ export function xtermLives(hostClass: string, name: string) {
     liveFor(session: number): Live {
       let l = lives.get(session);
       if (!l) {
-        const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000 });
+        const term = new XTerm({ cursorBlink: true, fontSize: 13, fontFamily: FONT, theme: themeOf(), scrollback: 5000, allowProposedApi: true });
+        takeCellWidths(term);
         const fit = new FitAddon();
         term.loadAddon(fit);
         const host = document.createElement("div");

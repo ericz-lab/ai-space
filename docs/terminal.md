@@ -175,6 +175,7 @@ What the terminal does not do: it does not run as another user, does not confine
 - **Recent sessions** show a shell that waits for its connection, until when, and End for it.
 - **Passphrase**: a field appears when the machine says one is required or the one given was wrong; the entry is kept in memory for the page.
 - **Copies a program makes** (tmux, vim, an agent's CLI: OSC 52, `terminal-copy.ts`) go to the clipboard of the computer the page is on. A browser that wants a click for that, a page over plain http, and a page that does not have the focus get a line over the terminal with a Copy button instead. Writing only: a program that asks what the clipboard holds gets no answer.
+- **Widths** (`terminal-width.ts`): an emoji takes two cells, also one made of several characters (a family, a flag, ⚠️), as the agents' CLIs and most newer terminals count them. xterm's own table is older than most emoji and gave them one, which moved the rest of a line. A program that counts by the C library (`zsh`, `vim`) can still differ for the ones made of several characters.
 - **Terminal**: xterm.js with the fit addon; the shell is resized whenever the pane is. Light and dark themes follow the panel's.
 - A footer line says where the shell runs and what is recorded.
 - **On a phone** (a touch screen or a window under 640px) a row of keys sits under the terminal (Keys on a phone, below). A key cancels its `pointerdown` and `mousedown`, so xterm keeps the focus and the soft keyboard stays up, and goes out through `term.input`, the path typing takes. The full-screen panel follows the visual viewport (`--term-vh`, `--term-top`), so the row sits on the keyboard in iOS Safari and in Android Chrome alike, and the shell is told the rows that can be seen; with the keyboard up the footer line gives way.
@@ -216,6 +217,7 @@ src/space/terminal/   config.ts (SPACE_TERMINAL_*, the environment strip), pty.t
 src/space/auth/passphrase.ts   the passphrase lockout (PassphraseGate) and the one-time tickets (TicketBook), shared with the desktop
 src/web/Terminal.tsx  the panel (xterm.js, tabs, machine picker, passphrase, history)
 src/web/terminal-link.ts   one session as a page holds it: opening, keys and output, noticing a dead connection, taking the shell up again; no xterm in it
+src/web/terminal-width.ts   the cells a character takes
 src/web/terminal-copy.ts, TerminalNotice.tsx   a program's copies, and what the page says over a terminal
 src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its table (Keys on a phone)
 ```
