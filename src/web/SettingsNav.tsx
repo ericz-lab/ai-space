@@ -4,7 +4,7 @@ import { type HostGroup, hostKey, isSectionName, sectionNow } from "./settings-h
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "permissions" | "devices" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "chatapps" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "permissions" | "devices" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "chatapps" | "memory" | "backups" | "usage" | "status" | "packages" | "account";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
@@ -24,6 +24,8 @@ const ICONS: Record<SettingsSection, ReactNode> = {
   chatapps: <><path d="M2 3.4C2 2.8 2.4 2.4 3 2.4H9C9.6 2.4 10 2.8 10 3.4V7C10 7.6 9.6 8 9 8H5.6L3.4 9.8V8H3C2.4 8 2 7.6 2 7Z" /><path d="M12 5.8H13C13.6 5.8 14 6.2 14 6.8V10.6C14 11.2 13.6 11.6 13 11.6H12.6V13.6L10.2 11.6H7.6C7 11.6 6.6 11.2 6.6 10.6" /></>,
   // A notebook with a bookmark: what the agents keep between conversations.
   memory: <><path d="M3.6 2.4H12.4V13.6H3.6Z" /><path d="M5.8 2.4V13.6" /><path d="M8.6 2.4V6.4L9.8 5.4L11 6.4V2.4" /></>,
+  // A drawer box: copies put away.
+  backups: <><rect x="1.8" y="2.6" width="12.4" height="3.4" rx="0.8" /><path d="M2.8 6V12.4C2.8 13 3.2 13.4 3.8 13.4H12.2C12.8 13.4 13.2 13 13.2 12.4V6" /><path d="M6.4 8.8H9.6" /></>,
   usage: <><path d="M2.4 13.6H13.6" /><path d="M4.4 11V7.6" /><path d="M8 11V3.8" /><path d="M11.6 11V6" /></>,
   status: <path d="M1.8 8.4H4.6L6.4 4L9.4 12.4L11.2 8.4H14.2" />,
   packages: <><path d="M8 1.8L13.6 4.6V11.4L8 14.2L2.4 11.4V4.6Z" /><path d="M2.4 4.6L8 7.4L13.6 4.6" /><path d="M8 7.4V14.2" /></>,
@@ -42,6 +44,7 @@ export const SECTION_LABEL: Record<SettingsSection, Key> = {
   notifications: "settings.section.notifications",
   chatapps: "settings.section.chatapps",
   memory: "settings.section.memory",
+  backups: "settings.section.backups",
   usage: "settings.section.usage",
   status: "settings.status",
   packages: "settings.section.packages",

@@ -86,7 +86,7 @@ Upload goes to `SPACE_BACKUP_URL`:
 | --- | --- |
 | `s3://<bucket>/<prefix>/` | Bun's `S3Client` with the workspace `SPACE_S3_*` credentials; large files stream as multipart. Default when S3 is configured and `SPACE_S3_BUCKET` is set: `s3://<SPACE_S3_BUCKET>/backups/<SPACE_NAME>/` (the machine name, hostname when unset). |
 | `file:///abs/dir/` | A directory on this machine or a mounted volume. Useful for a first run and for tests. Boot logs a warning that a same-machine copy is not a backup. |
-| unset | Backups are off, an optional extension like the others: boot logs it, no backup or verification task is registered, `GET /api/backups` answers `enabled: false`, and the clients' settings show no backup status (the panel says they are off). Setting a target and restarting turns them on. |
+| unset, or `off` | Backups are off (`off` also where `SPACE_S3_*` would give a default), an optional extension like the others: boot logs it, no backup or verification task is registered, `GET /api/backups` answers `enabled: false`, and the clients' settings show no backup status (the panel says they are off). Settings → Backups turns them on at once ([Settings](#settings)); after an edit of `.env` by hand, a restart does. |
 
 Object keys:
 
@@ -177,19 +177,42 @@ GET  /api/apps/:app/backups      one app's snapshots from the index, newest firs
 POST /api/apps/:app/backups      run the app's backup task now (bearer token)
 ```
 
-The panel's settings drawer lists every app under Backups with the age of its last successful snapshot, red when older than `SPACE_BACKUP_MAX_AGE_HOURS`; the tooltip carries the last error, the verification result and the next run. The tasks drawer shows the `backup` tasks themselves.
+The panel's Status section lists every app under Backups with the age of its last successful snapshot, red when older than `SPACE_BACKUP_MAX_AGE_HOURS`; the tooltip carries the last error, the verification result and the next run. The tasks drawer shows the `backup` tasks themselves.
+
+## Settings
+
+Settings → Backups chooses the target in the browser (`settings.ts`, `src/web/BackupSettings.tsx`): off, an S3-compatible bucket, or a directory on the Server's machine. `.env` stays the source of truth; the page edits it and the running Server follows without a restart.
+
+```
+GET  /api/backups/settings        the target in force; whether keys are set and the last four characters of the key id, never a key
+POST /api/backups/settings/test   {kind: "dir", dir} or {kind: "s3", endpoint, region, bucket, prefix, accessKeyId, secretAccessKey}
+PUT  /api/backups/settings        the same, or {kind: "off"}
+POST /api/backups/run             snapshot every app now, one after another
+```
+
+All four are the Space's manager's only (`auth/manager.ts`): no app, agent turn or other Space may move the backups.
+
+- **Tested first.** Test and save both write, read, list and delete one small object (`.space-test-<uuid>`), since a run, its verification and its retention need all four. A target that fails is not saved.
+- **Keys of its own.** Keys typed in the page go to `SPACE_BACKUP_S3_*`. `SPACE_S3_*` is what the apps' S3 blob stores run on, so the page never changes it; while the target is on that same account, no second copy of the keys is written. Empty key fields keep the ones in force.
+- **A directory must exist** and lie outside the workspace. A missing one is refused rather than created, because the path of a disk that is not mounted would become a folder on this one. The page says so when it is on the workspace's own disk.
+- **A new target starts empty.** Snapshots stay in the old one and are not moved. The `backups` index is cleared and read again from the new target's sidecars, so the status never counts a snapshot that is elsewhere, and every app is backed up once right away.
+- **A running backup is waited for** (30 seconds, then the change is refused), or it would be recorded under the wrong target.
+- A variable set outside `.env` (the service's unit) wins after every restart, so the page shows it and changes nothing.
+
+Sending snapshots to another connected machine is not offered; mount its disk, or run S3-compatible storage there.
 
 ## Configuration
 
 ```
 SPACE_BACKUP_URL              s3://<bucket>/<prefix>/ or file:///dir/; default s3://<SPACE_S3_BUCKET>/backups/<SPACE_NAME>/ when S3 is configured
+SPACE_BACKUP_S3_*              ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY of an account for backups alone; default SPACE_S3_*
 SPACE_BACKUP_SCHEDULE         hour of the per-app backup tasks;   default "0 3 * * *"
 SPACE_BACKUP_VERIFY_SCHEDULE  the weekly verify task;              default "0 5 * * 1"
 SPACE_BACKUP_MAX_AGE_HOURS    verify fails an app older than this; default 48
 SPACE_BACKUP_TIMEOUT_MIN      task timeout in minutes, unless the app sets backup.timeout; default 30 (verify: twice it)
 ```
 
-`SPACE_S3_*` supply the credentials for an `s3://` target. All of it lives in the workspace `.env`; nothing in a manifest names a bucket or a key.
+`SPACE_BACKUP_S3_*`, else `SPACE_S3_*`, supply the credentials for an `s3://` target. All of it lives in the workspace `.env`; nothing in a manifest names a bucket or a key.
 
 ## Module layout
 
@@ -199,6 +222,8 @@ src/space/storage/backup/
 ├── spec.ts       parse `backup:` (absent, bool or mapping), defaults, per-app minute, scheduleFor
 ├── snapshot.ts   stage one app: VACUUM INTO, pg_dump, file copy with the exclude matcher, manifest.json
 ├── archive.ts    tar | zstd, extract, unpackedFiles, hashFile
+├── config.ts     which target and account the environment names
+├── settings.ts   Settings → Backups: read, test, change the target, back up every app
 ├── target.ts     BackupTarget interface; FileTarget and S3Target (Bun S3Client)
 ├── catalog.ts    listSnapshots / readSidecar: what the target holds
 ├── store.ts      the backups table in space.db; summary for the API; index a foreign sidecar

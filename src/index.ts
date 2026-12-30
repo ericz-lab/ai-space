@@ -47,7 +47,7 @@ import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, creat
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
-import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
+import { BACKUP_TASK, backupConfig, backupTask, createBackupRoutes, createBackupSettingsRoutes, parseBackupSpec, rebuildIndex, spaceManifest, targetId } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
@@ -128,7 +128,7 @@ import { TalkStore } from "./space/talks/store.ts";
 import { TALK_SCRIPT } from "./space/talks/types.ts";
 import { buildTalkScript } from "./web/talk/build.ts";
 import { packReads } from "./space/compress.ts";
-import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
+import { type Config, backupTaskDefaults, openBackups, openStorage, openTarget } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
 import { bearer, connectionCaller, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
@@ -289,7 +289,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${reachHost(config.host)}:${config.port}` });
   const backups = await openBackups(config);
   // No target means backups are off: no task is registered, so none fails or shows as stale.
-  const backupsOn = Boolean(config.backupUrl);
+  let backupUrl = config.backupUrl;
+  let backupId = targetId({ url: config.backupUrl, ...(config.backupS3 ? { s3: config.backupS3 } : {}) });
   const taskDefaults = backupTaskDefaults(ws, config);
   const { channels, errors: channelErrors, grants } = loadChannels(env);
   const notifyStore = new NotifyStore(config.dbPath);
@@ -676,6 +677,34 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     setInterval(rotate, 3_600_000).unref();
   }
 
+  const backupTasks = (manifest: Manifest) => {
+    const backup = backupUrl ? backupTask(manifest.app, parseBackupSpec(manifest.backup), taskDefaults) : undefined;
+    if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
+    return backup ? [backup] : [];
+  };
+  // Settings → Backups wrote a target to the environment (docs/backup.md#settings): open it, and have the tasks follow.
+  const applyBackups = async () => {
+    const next = backupConfig(env, config.name);
+    const { url, s3 } = next;
+    const moved = targetId(next) !== backupId;
+    backupUrl = url;
+    backupId = targetId(next);
+    const target = openTarget({ backupUrl: url, ...(s3 ? { backupS3: s3 } : {}) });
+    backups.target = target;
+    if (moved && target) {
+      await backups.store.clear();
+      void rebuildIndex(backups.store, target, () => backups.target === target).catch((e) => console.error(`[backup] ${target.url} could not be read: ${(e as Error).message}`));
+    }
+    for (const { manifest } of registry.list()) {
+      try {
+        scheduler.syncManifest(Scheduler.schedulable(manifest), backupTasks(manifest));
+      } catch (e) {
+        console.error(`[backup] ${manifest.app}: ${(e as Error).message}`);
+      }
+    }
+    scheduler.syncBuiltin(spaceManifest(taskDefaults, undefined, { backups: Boolean(url) }));
+  };
+
   // Storage first, so a command task started right after sync already sees its DATABASE_URL.
   // Returns the tasks the services contribute for the app: its backup task, unless the manifest opts out.
   const provision = async (manifest: Manifest, localUrl?: string) => {
@@ -686,8 +715,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     for (const n of result.orphaned) console.log(`[storage] ${manifest.app}: ${n} left the manifest, kept as orphaned`);
     notify.syncApp(manifest.app, parseNotifySpec(manifest.notify, { title: manifest.title }));
     bus.syncApp(manifest.app, { events: manifest.events, provides: manifest.provides });
-    const backup = backupsOn ? backupTask(manifest.app, parseBackupSpec(manifest.backup), taskDefaults) : undefined;
-    if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
+    const backup = backupTasks(manifest);
     // An app with an assistant opens on its direct origin for a viewer at this machine, through the panel's open entry.
     const localOpen = localOpenFor(manifest, localUrl, handoff);
     await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}?${ENTRY_HINTS}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
@@ -695,7 +723,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // fails is recorded and shows on the Services list, the rest of the app still registers.
     if (manifest.spec !== 2) await supervisor.apply(manifest);
     void router.sync();
-    return backup ? [backup] : [];
+    return backup;
   };
 
   // What this machine registers for a manifest: boot and the sync routes go through the same step.
@@ -755,7 +783,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     }
   }
   // ai-space's own tasks: the space.db snapshot and the weekly verification of every app's newest snapshot.
-  scheduler.syncBuiltin(spaceManifest(taskDefaults, undefined, { backups: backupsOn }));
+  scheduler.syncBuiltin(spaceManifest(taskDefaults, undefined, { backups: Boolean(backupUrl) }));
   // After the built-in: tasks of an app whose directory disappeared while ai-space was down: no sync registered
   // it, so nothing would ever forget it. A skipped directory of that name is not gone, only broken.
   for (const app of scheduler.leftovers()) {
@@ -1414,7 +1442,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.json();
     },
-    backups: backupsOn,
+    get backups() { return Boolean(backupUrl); },
     outbound: () => notify.channelViews().some((c) => c.name === DEFAULT_CHANNEL && c.enabled),
     reported: (t) => Boolean(config.notifyTasks) || (t.notify?.when.includes("error") ?? false),
     send: async (n) => void (await notify.sendSpace(n)),
@@ -1472,8 +1500,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createStorageRoutes({ storage, token: config.apiToken })],
       ["owner", createBackupRoutes({
         store: backups.store,
-        target: backups.target,
-        enabled: backupsOn,
+        get target() { return backups.target; },
+        get enabled() { return Boolean(backupUrl); },
         token: config.apiToken,
         maxAgeMs: config.backupMaxAgeMs,
         taskFor: (app) => {
@@ -1482,6 +1510,18 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         },
         runNow: (id) => scheduler.runNow(id),
         apps: () => scheduler.apps().filter((app) => store.findTask(app, BACKUP_TASK)?.orphaned === false),
+      })],
+      // Settings → Backups: where snapshots go, from the browser, the manager only.
+      ["owner", createBackupSettingsRoutes({
+        name: config.name,
+        home: ws.home,
+        envFile: ws.envFile,
+        env,
+        manager: spaceManager,
+        apply: applyBackups,
+        tasks: () => store.listTasks().filter((t) => t.name === BACKUP_TASK && !t.orphaned && effectiveEnabled(t)).map((t) => t.id),
+        runNow: (id) => scheduler.runNow(id),
+        running: () => scheduler.running(),
       })],
       ["app", createNotifyRoutes({ notify, store: notifyStore, token: config.apiToken, appForToken: (t) => storage.appForToken(t), replies: { topic: topicReplyPort(orders, ordersStore), session: sessionReplyPort({ chat: chatRoute, runs: agentRuns }), develop: developReplyPort({ chat: chatRoute, runs: agentRuns, service: develop! }) }, publish: publishSpace })],
       ["owner", createInventoryRoutes({

@@ -1,3 +1,4 @@
+import type { BackupStore } from "./store.ts";
 import type { BackupTarget } from "./target.ts";
 import { ARCHIVE_EXT, SIDECAR_EXT, type SnapshotManifest, parseKey, sidecarKey } from "./types.ts";
 
@@ -35,4 +36,21 @@ export async function readSidecar(target: BackupTarget, key: string): Promise<Sn
   const m = JSON.parse(text) as SnapshotManifest;
   if (m.version !== 1 || !m.app || !Array.isArray(m.entries)) throw new Error(`sidecar ${sidecarKey(key)} is not a snapshot manifest`);
   return m;
+}
+
+/**
+ * Index every snapshot `target` holds, after a change of target cleared the index (a snapshot left in
+ * the old one must not make an app look backed up in the new). `current` ends it when the target
+ * changed again meanwhile.
+ */
+export async function rebuildIndex(store: BackupStore, target: BackupTarget, current: () => boolean = () => true): Promise<number> {
+  let n = 0;
+  for (const ref of await listSnapshots(target)) {
+    const sidecar = await readSidecar(target, ref.key);
+    if (!current()) break;
+    if (!sidecar) continue;
+    await store.index(sidecar);
+    n++;
+  }
+  return n;
 }

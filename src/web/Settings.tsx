@@ -22,6 +22,7 @@ import SettingsStatus from "./SettingsStatus.tsx";
 import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
 import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
+import BackupSettings from "./BackupSettings.tsx";
 import MemorySettings from "./MemorySettings.tsx";
 import NotifySettings from "./NotifySettings.tsx";
 import MessengerSettings from "./MessengerSettings.tsx";
@@ -87,7 +88,7 @@ export function useSettings(open: boolean, client?: HostGroup) {
   useEffect(() => {
     if (open) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [open]);
-  const sections: SettingsSection[] = ["general", "appearance", "permissions", "devices", "models", "gateway", "automation", "feedback", "notifications", "chatapps", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
+  const sections: SettingsSection[] = ["general", "appearance", "permissions", "devices", "models", "gateway", "automation", "feedback", "notifications", "chatapps", "memory", "backups", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hosts, setHostSets] = useState(hostGroups);
   const hostSets = client ? [...hosts, client] : hosts;
@@ -330,6 +331,7 @@ export default function Settings(props: {
           {section === "notifications" && <NotifySettings />}
           {section === "chatapps" && <MessengerSettings />}
           {section === "memory" && <MemorySettings />}
+          {section === "backups" && <BackupSettings />}
           {section === "status" && (
             <div className="setcard">
               <OpsStatus {...(p.onAsk ? { onAsk: p.onAsk } : {})} />

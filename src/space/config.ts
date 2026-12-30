@@ -2,7 +2,7 @@ import { homedir, hostname } from "node:os";
 import { type AuthMode, parseAuthMode } from "./auth/gate.ts";
 import { join, resolve } from "node:path";
 import { type S3Config, StorageService, openDatabase, sqliteUrl } from "./storage/index.ts";
-import { BackupStore, type BackupTarget, type TaskDefaults, missingArchiveTools, openBackupTarget } from "./storage/backup/index.ts";
+import { BackupStore, type BackupTarget, type TaskDefaults, backupConfig, missingArchiveTools, openBackupTarget, s3FromEnv } from "./storage/backup/index.ts";
 import { parseRelay, type RelayAddress } from "./remote/protocol.ts";
 import type { Workspace } from "./workspace.ts";
 import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
@@ -105,8 +105,10 @@ export type Config = {
   desktop: DesktopConfig;
   /** The router (docs/router.md): off unless SPACE_ROUTER=caddy, with SPACE_DOMAIN as the wildcard's domain. */
   router: RouterConfig;
-  /** Where snapshots go (SPACE_BACKUP_URL); default s3://<SPACE_S3_BUCKET>/backups/<SPACE_NAME>/ when S3 is configured; empty = backups off, no backup task is registered. */
+  /** Where snapshots go (SPACE_BACKUP_URL); default s3://<SPACE_S3_BUCKET>/backups/<SPACE_NAME>/ when S3 is configured; empty (or `off`) = backups off, no backup task is registered. */
   backupUrl: string;
+  /** The account an s3:// target is opened with: SPACE_BACKUP_S3_*, else `s3`. */
+  backupS3?: S3Config;
   /** Cron for the per-app backup tasks (SPACE_BACKUP_SCHEDULE); each app gets its own minute. */
   backupSchedule: string;
   /** Cron for the weekly verification (SPACE_BACKUP_VERIFY_SCHEDULE). */
@@ -133,9 +135,9 @@ export type Config = {
 };
 
 export function loadConfig(ws: Workspace, env: Record<string, string | undefined> = process.env): Config {
-  const s3Bucket = env.SPACE_S3_BUCKET?.trim() ?? "";
-  const s3Configured = Boolean(env.SPACE_S3_ACCESS_KEY_ID?.trim() && env.SPACE_S3_SECRET_ACCESS_KEY?.trim());
+  const s3 = s3FromEnv(env, "SPACE_S3_");
   const name = env.SPACE_NAME?.trim() || hostname();
+  const backup = backupConfig(env, name);
   const terminal = loadTerminalConfig(env);
   for (const w of terminal.warnings) console.warn(`[terminal] ${w}`);
   const desktop = loadDesktopConfig(env);
@@ -150,8 +152,8 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   const relay = env.SPACE_RELAY?.trim() ? parseRelay(env.SPACE_RELAY) : undefined;
   if (env.SPACE_RELAY?.trim() && !relay) throw new Error("SPACE_RELAY must be a relay's domain, with :port when it is not 443");
   return {
-    // One prefix per machine: several spaces sharing a bucket must not mix their `space/` (and same-named apps') snapshots.
-    backupUrl: env.SPACE_BACKUP_URL?.trim() || (s3Configured && s3Bucket ? `s3://${s3Bucket}/backups/${name}/` : ""),
+    backupUrl: backup.url,
+    ...(backup.s3 ? { backupS3: backup.s3 } : {}),
     backupSchedule: env.SPACE_BACKUP_SCHEDULE?.trim() || "0 3 * * *",
     backupVerifySchedule: env.SPACE_BACKUP_VERIFY_SCHEDULE?.trim() || "0 5 * * 1",
     backupMaxAgeMs: Math.max(1, Number(env.SPACE_BACKUP_MAX_AGE_HOURS ?? 48) || 48) * 3600_000,
@@ -197,17 +199,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
       defaultModel: env.SPACE_MODEL_DEFAULT?.trim() || "sonnet",
     },
     usageRetentionDays: Math.max(0, Number(env.SPACE_USAGE_RETENTION_DAYS ?? 0) || 0),
-    ...(env.SPACE_S3_ACCESS_KEY_ID?.trim() && env.SPACE_S3_SECRET_ACCESS_KEY?.trim()
-      ? {
-          s3: {
-            accessKeyId: env.SPACE_S3_ACCESS_KEY_ID.trim(),
-            secretAccessKey: env.SPACE_S3_SECRET_ACCESS_KEY.trim(),
-            ...(env.SPACE_S3_ENDPOINT?.trim() ? { endpoint: env.SPACE_S3_ENDPOINT.trim() } : {}),
-            ...(env.SPACE_S3_REGION?.trim() ? { region: env.SPACE_S3_REGION.trim() } : {}),
-            ...(env.SPACE_S3_BUCKET?.trim() ? { bucket: env.SPACE_S3_BUCKET.trim() } : {}),
-          },
-        }
-      : {}),
+    ...(s3 ? { s3 } : {}),
   };
 }
 
@@ -255,11 +247,16 @@ export function backupTaskDefaults(ws: Workspace, config: Config): TaskDefaults 
 export async function openBackups(config: Config, log: (m: string) => void = (m) => console.error(m)) {
   const db = await openDatabase(sqliteUrl(config.dbPath));
   const store = await BackupStore.open(db);
+  return { db, store, target: openTarget(config, log) };
+}
+
+/** The target `config` names, undefined when there is none or it cannot be opened (`log` says why). */
+export function openTarget(config: Pick<Config, "backupUrl" | "backupS3">, log: (m: string) => void = (m) => console.error(m)): BackupTarget | undefined {
   let target: BackupTarget | undefined;
-  if (!config.backupUrl) log("[backup] off: SPACE_BACKUP_URL is not set (docs/backup.md)");
+  if (!config.backupUrl) log("[backup] off: no target is set (Settings → Backups, docs/backup.md)");
   else {
     try {
-      target = openBackupTarget(config.backupUrl, config.s3, { log: (m) => log(`[backup] ${m}`) });
+      target = openBackupTarget(config.backupUrl, config.backupS3, { log: (m) => log(`[backup] ${m}`) });
       if (target.kind === "file") log(`[backup] target ${target.url} is on this machine; a copy on the same disk is not a backup`);
     } catch (e) {
       log(`[backup] ${(e as Error).message}`);
@@ -267,5 +264,5 @@ export async function openBackups(config: Config, log: (m: string) => void = (m)
   }
   const tools = config.backupUrl ? missingArchiveTools() : [];
   if (tools.length) log(`[backup] ${tools.join(" and ")} not on PATH; backup tasks will fail until installed`);
-  return { db, store, target };
+  return target;
 }
