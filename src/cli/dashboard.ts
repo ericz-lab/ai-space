@@ -1,8 +1,8 @@
 import { type DashboardItem, type DashboardList, type DashboardView, boardTitle, parseRef } from "../space/dashboards/types.ts";
 import { showLine } from "../space/components/types.ts";
 import { need, noMore, parseArgs } from "./args.ts";
-import { Client } from "./client.ts";
-import { confirm } from "./common.ts";
+import type { Client } from "./client.ts";
+import { confirm, turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 import { ApiError, type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -10,13 +10,6 @@ import { ApiError, type Ctx, type Noun, UsageError } from "./types.ts";
  * `space dashboard` (docs/dashboards.md#commands): the dashboards of the shell, read and changed
  * through the Server. In an agent's turn its `SPACE_RUN_TOKEN` is used, else the operator's token.
  */
-
-/** The client with the turn's run token when there is one. */
-export async function turnClient(ctx: Ctx): Promise<Client> {
-  const base = await ctx.client();
-  const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
-}
 
 /** A dashboard by its id, or by its title when only one has it. */
 async function find(c: Client, name: string): Promise<DashboardView> {
