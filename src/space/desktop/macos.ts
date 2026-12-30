@@ -110,10 +110,10 @@ export async function helperBinary(cacheDir: string, opts: { source?: string; sw
 }
 
 /** The version and signing identity recorded in a bundle's Info.plist. */
-async function bundleInfo(app: string): Promise<{ version: string; sign: string } | undefined> {
+export async function bundleInfo(app: string): Promise<{ version: string; sign: string } | undefined> {
   try {
     const plist = await Bun.file(join(app, "Contents", "Info.plist")).text();
-    const key = (k: string) => new RegExp(`<key>${k}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
+    const key = (k: string) => new RegExp(`<key>${k}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1]?.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
     const version = key("SpaceSourceHash");
     return version ? { version, sign: key("SpaceSignIdentity") ?? "-" } : undefined;
   } catch {

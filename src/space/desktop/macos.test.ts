@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
 import { type HelperHandle, type HelperOptions, probeHost, startHelper } from "./helper.ts";
-import { HELPER_APP_NAME, HELPER_BUNDLE_ID, MACOS_HELPER_SOURCE, findSwiftc, helperBinary, inputPermission, runProbe, screenPermission } from "./macos.ts";
+import { HELPER_APP_NAME, HELPER_BUNDLE_ID, MACOS_HELPER_SOURCE, bundleInfo, findSwiftc, helperBinary, infoPlist, inputPermission, runProbe, screenPermission } from "./macos.ts";
 import { codecFromAnnexB } from "./protocol.ts";
 
 // The macOS helper itself, compiled with swiftc into its app bundle and driven with its test pattern:
@@ -982,4 +982,15 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
       h.kill();
     }
   }, 300_000);
+});
+
+test("a signing identity with & < > is read back from the plist as it was written", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "desk-plist-"));
+  try {
+    const sign = "Developer ID Application: A & B <C> (TEAM)";
+    await Bun.write(join(dir, "Contents", "Info.plist"), infoPlist("v1", sign));
+    expect(await bundleInfo(dir)).toEqual({ version: "v1", sign });
+  } finally {
+    await removeTemp(dir);
+  }
 });
