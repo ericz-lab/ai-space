@@ -1272,8 +1272,9 @@ variables the CLI's environment has that the terminal's does not (and unsets the
 and tier pins (`gatewayClaudeEnv`), the same values `--settings` carries. The terminal session runs
 `/bin/sh <launcher>`; the browser names only the Develop session. The launcher and its pid file are
 removed when the CLI ends whatever way, and any left by a Server that stopped are removed at boot.
-The gateway token is in the CLI's arguments as it is in a chat process's (`ps` shows it to the same
-user); never in the terminal's text or the page.
+The gateway token is in the CLI's environment and in a 0600 settings file removed when the CLI ends,
+as for a chat process ([model-gateway.md](model-gateway.md#claude-code-gateway)); never in its
+arguments, the terminal's text or the page.
 
 ### One writer at a time
 

@@ -28,6 +28,7 @@ import { CliInstalls, createCliInstallRoutes } from "./space/runtimes/install.ts
 import { CliLogins, createCliLoginRoutes } from "./space/runtimes/login.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { type RuntimeSpec, chatFeatures } from "./space/runtimes/types.ts";
+import { ClaudeSettingsFiles } from "./space/runtimes/claude-settings.ts";
 import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
@@ -310,7 +311,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const modelGateway = new ModelGateway({ ...(gatewayLoaded.loaded ? { config: gatewayLoaded.loaded.config } : {}), ...(gatewayLoaded.error ? { error: gatewayLoaded.error } : {}), prices: gatewayPrices });
   for (const w of loaded.warnings) console.warn(`[runtimes] ${w}`);
   for (const r of loaded.config.runtimes) if ("gateway" in r && r.gateway === "space" && !gatewayLoaded.loaded) console.error(`[runtimes] runtime ${r.name} answers through the built-in model gateway, but ${gatewayLoaded.error ?? "there is no gateway.yaml in the workspace"}`);
-  const runtimes = new RuntimeRegistry(loaded.config, { gateway: modelGateway.link });
+  const claudeSettings = new ClaudeSettingsFiles(join(ws.run, "claude-settings"));
+  claudeSettings.sweep();
+  const runtimes = new RuntimeRegistry(loaded.config, { gateway: modelGateway.link, claudeSettings });
   // Codex tiers from the installed CLI's catalogue, in the background: the built-in names serve until it answers.
   void refreshCodexTiers(runtimes, loaded.config.runtimes, (l) => console.log(`[runtimes] ${l}`), undefined, (loaded.config.machines ?? []).map((m) => m.ssh));
   // The bus (docs/events.md): http and stream deliveries of every stored event, and calls between apps.
@@ -1837,6 +1840,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     modelStore.close();
     chatStore.close();
     await backups.db.close();
+    claudeSettings.sweep(); // their tokens end with this process
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown());

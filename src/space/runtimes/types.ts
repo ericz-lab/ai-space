@@ -444,8 +444,10 @@ export type CliStart = {
 };
 
 export type CliLaunch = {
-  /** The whole command line, binary first. May hold a secret (a gateway's `--settings`): never shown. */
+  /** The whole command line, binary first; shown only through `visibleCommand` (develop/cli-launch.ts). */
   argv: string[];
+  /** To be called once, when the CLI ended or never started: removes what was written for it. */
+  done?(): void;
   env: Record<string, string | undefined>;
   /**
    * After the CLI exited: the conversation it wrote since `since` (ms), read from the runtime's own
