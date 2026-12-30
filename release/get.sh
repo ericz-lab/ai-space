@@ -84,9 +84,12 @@ main() {
   # A Server run from a source checkout (deploy/install.sh, a git-push deploy) is updated with git;
   # a release written over its unit would take it away from that checkout. The installed `space`
   # says what its unit runs (an older one without `service info` says nothing, and is no checkout's).
-  local space_cmd="$HOME/.local/bin/space"
-  if [ -x "$space_cmd" ] && "$space_cmd" service info --json 2>/dev/null </dev/null | grep -q '"source": *"checkout"'; then
-    fail "this machine's Server runs from a source checkout ($("$space_cmd" service info --json 2>/dev/null </dev/null | sed -n 's/.*"root": *"\([^"]*\)".*/\1/p' | head -n1)); update it there with git pull and deploy/install.sh. Nothing was changed."
+  # Its answer is read whole before it is matched: piped to `grep -q`, which leaves at the match, a
+  # `space` still writing dies of SIGPIPE and pipefail makes the match a miss.
+  local space_cmd="$HOME/.local/bin/space" info="" checkout='"source": *"checkout"'
+  if [ -x "$space_cmd" ]; then info="$("$space_cmd" service info --json 2>/dev/null </dev/null || true)"; fi
+  if [[ "$info" =~ $checkout ]]; then
+    fail "this machine's Server runs from a source checkout ($(printf '%s\n' "$info" | sed -n 's/.*"root": *"\([^"]*\)".*/\1/p')); update it there with git pull and deploy/install.sh. Nothing was changed."
   fi
 
   version="${AI_SPACE_VERSION:-latest}"
