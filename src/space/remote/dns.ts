@@ -1,0 +1,85 @@
+import { createServer, type Server as TcpServer } from "node:net";
+
+/**
+ * The relay's own name server (docs/remote.md#names-and-certificates). The domain hands the relay's zone to it (one NS
+ * record), and it answers two things: every name in the zone is at the relay's address, and `_acme-challenge.<space>.<zone>`
+ * holds the proof that Space asked for, by which a certificate authority gives the Space a certificate for its own names.
+ * So no Space and no relay needs a key to the domain.
+ */
+
+const A = 1, NS = 2, SOA = 6, TXT = 16, ANY = 255;
+const TTL = 300, PROOF_TTL = 5;
+
+export type DnsZone = {
+  /** `relay.example.com`, lowercase, no dot at the end. */
+  zone: string;
+  /** The relay's public IPv4 address. */
+  address: string;
+  /** The server's own name, as the NS record at the parent says it. */
+  nameServer: string;
+  /** The TXT values at a name of the zone. */
+  proofs: (name: string) => string[];
+};
+
+const labels = (name: string): Buffer => Buffer.concat([...name.split(".").filter(Boolean).map((l) => Buffer.concat([Buffer.from([l.length]), Buffer.from(l, "latin1")])), Buffer.from([0])]);
+const u16 = (n: number) => Buffer.from([n >> 8, n & 255]);
+const u32 = (n: number) => Buffer.from([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
+const record = (name: Buffer, type: number, ttl: number, data: Buffer) => Buffer.concat([name, u16(type), u16(1), u32(ttl), u16(data.length), data]);
+
+/** The answer to one query, or undefined for bytes that are none. */
+export function dnsAnswer(query: Uint8Array, z: DnsZone): Buffer | undefined {
+  const q = Buffer.from(query);
+  if (q.length < 17 || (q[2]! & 0x80) || q.readUInt16BE(4) !== 1) return undefined;
+  const names: string[] = [];
+  let p = 12;
+  for (;;) {
+    const length = q[p];
+    if (length === undefined || length > 63 || p + 1 + length > q.length) return undefined;
+    p++;
+    if (length === 0) break;
+    names.push(q.toString("latin1", p, p + length)); p += length;
+    if (p - 12 > 255) return undefined;
+  }
+  if (p + 4 > q.length) return undefined;
+  const type = q.readUInt16BE(p), cls = q.readUInt16BE(p + 2);
+  const question = q.subarray(12, p + 4), asked = q.subarray(12, p);
+  const name = names.join(".").toLowerCase();
+  const inside = name === z.zone || name.endsWith(`.${z.zone}`);
+  const reply = (code: number, answers: Buffer[], authority: Buffer[] = []) => Buffer.concat([
+    // The id, "a reply, with authority" and the caller's own opcode and recursion bit, then the counts.
+    q.subarray(0, 2), Buffer.from([0x80 | (q[2]! & 0x79) | (inside ? 4 : 0), code]), u16(1), u16(answers.length), u16(authority.length), u16(0), question, ...answers, ...authority,
+  ]);
+  if ((q[2]! & 0x78) !== 0) return reply(4, []);
+  if (!inside || cls !== 1) return reply(5, []);
+  const soa = () => record(labels(z.zone), SOA, TTL, Buffer.concat([labels(z.nameServer), labels(`hostmaster.${z.zone}`), ...[1, 3600, 600, 86_400, PROOF_TTL].map(u32)]));
+  const out: Buffer[] = [];
+  if (name === z.zone && (type === SOA || type === ANY)) out.push(soa());
+  if (name === z.zone && (type === NS || type === ANY)) out.push(record(asked, NS, TTL, labels(z.nameServer)));
+  if (type === TXT || type === ANY) for (const v of z.proofs(name)) out.push(record(asked, TXT, PROOF_TTL, Buffer.concat([Buffer.from([v.length]), Buffer.from(v, "latin1")])));
+  if ((type === A || type === ANY) && !name.startsWith("_")) out.push(record(asked, A, TTL, Buffer.from(z.address.split(".").map(Number))));
+  // Every name exists, so one without the kind asked for is an empty answer, not "no such name".
+  return reply(0, out, out.length ? [] : [soa()]);
+}
+
+/** Answers on UDP and TCP at `host:port` until closed. */
+export async function serveDns(zone: DnsZone, at: { host: string; port: number }): Promise<{ port: number; close: () => void }> {
+  const udp = await Bun.udpSocket({ hostname: at.host, port: at.port, socket: { data(socket, data, port, address) { const a = dnsAnswer(data, zone); if (a) socket.send(a, port, address); } } });
+  const tcp: TcpServer = createServer((c) => {
+    let held = Buffer.alloc(0);
+    c.setTimeout(5000, () => c.destroy());
+    c.on("error", () => c.destroy());
+    c.on("data", (chunk: Buffer) => {
+      held = Buffer.concat([held, chunk]);
+      if (held.length > 1024) return c.destroy();
+      while (held.length >= 2 && held.length >= 2 + held.readUInt16BE(0)) {
+        const size = held.readUInt16BE(0), a = dnsAnswer(held.subarray(2, 2 + size), zone);
+        held = held.subarray(2 + size);
+        if (!a) return c.destroy();
+        c.write(Buffer.concat([u16(a.length), a]));
+      }
+    });
+  });
+  tcp.maxConnections = 50;
+  await new Promise<void>((done, fail) => { tcp.once("error", fail); tcp.listen(udp.port, at.host, done); });
+  return { port: udp.port, close: () => { udp.close(); tcp.close(); } };
+}
