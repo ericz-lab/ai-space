@@ -41,6 +41,10 @@ describe("parseConversion", () => {
     }
   });
 
+  test("three letters that are no currency are words", () => {
+    for (const text of ["2026 budget", "100 people", "30 min run", "5 the end"]) expect([text, parseConversion(text)]).toEqual([text, null]);
+  });
+
   test("every connector, any case, a question mark, spaces or none", () => {
     for (const c of CONNECTORS) {
       for (const text of [`100 usd ${c} cny`, `100USD${c}CNY`, `  100 Usd ${c.toUpperCase()} cNy ？`, `100 usd ${c} cny?`]) {
@@ -115,13 +119,18 @@ describe("extractWhen", () => {
     }
   });
 
+  test("a number that only ends in an hour is no time of day", () => {
+    expect(extractWhen("兑换100点积分", [DATE, TIME], TZ, NOW)).toEqual({ text: "兑换100点积分", args: {} });
+    expect(extractWhen("buy 100pm things", [DATE, TIME], TZ, NOW)).toEqual({ text: "buy 100pm things", args: {} });
+  });
+
   test("a word that only starts with am or pm is no time of day", () => {
     expect(extractWhen("buy 5 amazing things", [DATE, TIME], TZ, NOW)).toEqual({ text: "buy 5 amazing things", args: {} });
     expect(extractWhen("10:30 amend the doc", [DATE, TIME], TZ, NOW)).toEqual({ text: "amend the doc", args: { d: "today", t: "10:30" } });
   });
 
   test("day words and ISO dates, anywhere in the text; the first day word wins", () => {
-    const days: [string, string][] = [["today", "today"], ["今天", "today"], ["Tomorrow", "tomorrow"], ["明天", "tomorrow"], ["后天", addDays(TODAY, 2)], ["2026-11-02", "2026-11-02"]];
+    const days: [string, string][] = [["today", "today"], ["今天", "today"], ["Tomorrow", "tomorrow"], ["明天", "tomorrow"], ["后天", addDays(TODAY, 2)], ["大后天", addDays(TODAY, 3)], ["2026-11-02", "2026-11-02"]];
     for (const [word, value] of days) {
       for (const [text, rest] of [[`${word} ship it`, "ship it"], [`ship ${word} it`, "ship it"], [`ship it ${word}`, "ship it"]] as const) {
         expect([text, extractWhen(text, [DATE], TZ, NOW)]).toEqual([text, { text: rest, args: { d: value } }]);

@@ -21,9 +21,12 @@ const CURRENCY_NAMES: Record<string, string> = {
   $: "USD", "¥": "CNY", "￥": "CNY", "€": "EUR", "£": "GBP", "₩": "KRW",
 };
 
+/** ISO codes, so that "2026 budget" is not BUD to GET. */
+const CODES = new Set(Intl.supportedValuesOf("currency"));
+
 function currency(word: string): string | undefined {
   const w = word.trim();
-  if (/^[A-Za-z]{3}$/.test(w)) return w.toUpperCase();
+  if (/^[A-Za-z]{3}$/.test(w) && CODES.has(w.toUpperCase())) return w.toUpperCase();
   return CURRENCY_NAMES[w.toLowerCase()] ?? CURRENCY_NAMES[w];
 }
 
@@ -47,6 +50,7 @@ export function parseConversion(text: string): { amount: number; from: string; t
 const DAY_WORDS: [RegExp, (today: string) => string][] = [
   [/(^|\s)(today|今天)(?=\s|$)|今天/i, () => "today"],
   [/(^|\s)(tomorrow|明天)(?=\s|$)|明天/i, () => "tomorrow"],
+  [/大后天/, (today) => addDays(today, 3)],
   [/后天/, (today) => addDays(today, 2)],
 ];
 const PERIOD_WORDS: [RegExp, string][] = [
@@ -92,8 +96,9 @@ export function extractWhen(text: string, inputs: ActionInput[], tz: string, now
     }
   }
   if (time && date) {
-    // 15:00, 9:30, 15点, 下午3点, 3pm; am and pm are whole words, so "5 amazing things" is no time
-    const m = /(上午|下午|晚上)?\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)(?:\s*(am|pm)\b)?|(\d{1,2})\s*(am|pm)\b/i.exec(rest);
+    // 15:00, 9:30, 15点, 下午3点, 3pm; am and pm are whole words, so "5 amazing things" is no time, and the
+    // hour is a whole number, so "100点" is none (by the character before it: no lookbehind, old Safari has none)
+    const m = /(上午|下午|晚上|\D)\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)(?:\s*(am|pm)\b)?|\D(\d{1,2})\s*(am|pm)\b/i.exec(rest);
     if (m) {
       let h = Number(m[2] ?? m[6]);
       const min = m[3] ? Number(m[3]) : m[4] ? Number(m[4]) : /点半/.test(m[0]) ? 30 : 0;
@@ -102,7 +107,7 @@ export function extractWhen(text: string, inputs: ActionInput[], tz: string, now
       if (/am/i.test(m[5] ?? m[7] ?? "") && h === 12) h = 0;
       if (h <= 23 && min <= 59) {
         args[time.name] = `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
-        rest = rest.replace(m[0], " ");
+        rest = rest.replace(m[0], /^[上下晚]/.test(m[0]) ? " " : `${m[0][0]} `);
         if (!args[date.name]) args[date.name] = "today";
       }
     }
