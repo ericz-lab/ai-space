@@ -561,7 +561,8 @@ sent only after that.
 ### Files, Terminal, Pull request
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
-  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Read-only.
+  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Text is read as UTF-8,
+  else as GBK (GB18030) when it is that. Read-only.
 - **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
   four shells per session, opened in the session's directory, which the Server resolves from
   the session id (`develop` in the session request, [terminal.md](terminal.md#working-directory));

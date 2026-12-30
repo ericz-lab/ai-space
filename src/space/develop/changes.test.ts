@@ -50,4 +50,23 @@ describe("files", () => {
     await symlink(root, join(dir, "..out"));
     await expect(readFile(dir, "..out/outside.txt")).rejects.toMatchObject({ status: 404 });
   });
+
+  test("GBK text is read as GBK; UTF-8 stays UTF-8, and a Western file is not taken for Chinese", async () => {
+    const dir = await repo("gbk");
+    const read = async (bytes: number[] | Uint8Array) => {
+      await writeFile(join(dir, "t.txt"), new Uint8Array(bytes));
+      return (await readFile(dir, "t.txt")).text;
+    };
+    // "你好, 朱镕基"
+    const gbk = [0xc4, 0xe3, 0xba, 0xc3, 0x2c, 0x20, 0xd6, 0xec, 0xe9, 0x46, 0xbb, 0xf9, 0x0a];
+    expect(await read(gbk)).toBe("你好, 朱镕基\n");
+    expect(await read(new TextEncoder().encode("你好\n"))).toBe("你好\n");
+    // "déjà vu élan" in Latin-1
+    expect(await read([0x64, 0xe9, 0x6a, 0xe0, 0x20, 0x76, 0x75, 0x20, 0xe9, 0x6c, 0x61, 0x6e])).toBe("d�j� vu �lan");
+    // Cut at the limit through a character.
+    const long = new Uint8Array(512 * 1024 + 11).fill(0x61);
+    for (let i = 1; i + 1 < long.length; i += 2) long.set([0xc4, 0xe3], i);
+    const text = await read(long);
+    expect([text?.slice(0, 3), text?.slice(-1), text?.length]).toEqual(["a你你", "你", 1 + (512 * 1024 - 2) / 2]);
+  });
 });
