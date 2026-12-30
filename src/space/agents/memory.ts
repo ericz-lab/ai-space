@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { frontMatter } from "../frontmatter.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import type { Workspace } from "../workspace.ts";
 
@@ -174,8 +175,7 @@ export type MemoryFile = {
 
 /** `name`, `description` and `machine` of a frontmatter, else the first `# ` heading as the title. */
 export function memoryMeta(text: string): { title: string; description: string; machine?: string } {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
-  const field = (key: string) => (new RegExp(`^${key}:[ \\t]*(.*)$`, "m").exec(fm)?.[1] ?? "").trim().replace(/^(["'])([\s\S]*)\1$/, "$2");
+  const field = frontMatter(text);
   const heading = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
   const machine = field("machine").slice(0, 100);
   return { title: (field("name") || heading).slice(0, 200), description: field("description").slice(0, 400), ...(machine ? { machine } : {}) };
