@@ -266,7 +266,8 @@ rules in `develop-composer-rules.ts` and `develop-commands.ts`, the server side 
 
 ### `@` files
 
-Typing `@` where a word starts opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
+Typing `@` where a word starts (also straight after Chinese, Japanese or Korean, written without
+spaces, but not after a Latin letter or a digit: an address, `react@19`) opens the session's files and folders; ↑/↓ and Enter (or Tab) pick,
 Escape closes, several mentions per message. `GET /api/develop/sessions/:id/files?q=` answers:
 
 - **The list.** In a git repository `git ls-files --cached --others --exclude-standard` (tracked,

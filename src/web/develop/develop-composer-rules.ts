@@ -16,20 +16,25 @@ import { isRunning } from "./develop-rules.ts";
 /** The menu a token opens: `@` files anywhere a word starts, `/` commands only as the message's first word. */
 export type Token = { kind: "@" | "/"; query: string; start: number; end: number };
 
+/** Chinese, Japanese and Korean letters, and the punctuation between them: written without spaces, so a word may start or end at any of them. */
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\u3000-\\u303f\\uff00-\\uff0f\\uff1a-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65“”‘’…—";
+/** The last `@` that begins a word: at the start, after white space, an opening bracket or CJK. */
+const MENTION = new RegExp(`^(?:[\\s\\S]*[\\s\\p{Ps}${CJK}])?@(\\S*)$`, "u");
+const WORD_REST = new RegExp(`^[^\\s${CJK}]*`, "u");
+
 /**
  * The `@` or `/` token the caret is in: from the trigger to the caret, with no white space in
- * between; `end` runs on to the end of the word, so a pick replaces the whole of it. `@` counts at
- * the start or after white space (an e-mail address is not a mention); `/` only at the very start.
+ * between; `end` runs on to the end of the word, so a pick replaces the whole of it, but not the
+ * Chinese that goes on right after it. `@` counts where a word may start (an e-mail address and
+ * `react@19` are no mentions); `/` only at the very start.
  */
 export function tokenAt(text: string, caret: number): Token | null {
   const before = text.slice(0, caret);
-  const m = /(^|\s)([@/])(\S*)$/.exec(before);
+  const command = /^\/(\S*)$/.exec(before);
+  const m = command ?? MENTION.exec(before);
   if (!m) return null;
-  const kind = m[2] as "@" | "/";
-  const start = before.length - m[3]!.length - 1;
-  if (kind === "/" && start !== 0) return null;
-  const after = /^\S*/.exec(text.slice(caret))![0];
-  return { kind, query: m[3]!, start, end: caret + after.length };
+  const rest = (command ? /^\S*/ : WORD_REST).exec(text.slice(caret))![0];
+  return { kind: command ? "/" : "@", query: m[1]!, start: before.length - m[1]!.length - 1, end: caret + rest.length };
 }
 
 /**

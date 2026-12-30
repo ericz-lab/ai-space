@@ -42,6 +42,15 @@ describe("the token under the caret", () => {
     expect(tokenAt("@srcXYZ rest", 4)).toEqual({ kind: "@", query: "src", start: 0, end: 7 });
   });
 
+  test("@ straight after Chinese, whose words have no spaces; a pick leaves the Chinese that goes on after it", () => {
+    const at = (text: string) => tokenAt(text, text.length)?.query;
+    expect(["看下@src/web", "（@src", "看，@src", "ファイル@a", "파일@a", "(@src"].map(at)).toEqual(["src/web", "src", "src", "a", "a", "src"]);
+    expect(["react@19", "me@host.com", "看下react@19", "看下/comp"].map(at)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(at("看@src，还有@lib")).toBe("lib");
+    expect(at("@types/react@19")).toBe("types/react@19");
+    expect(tokenAt("看下@srcXY这个文件", 6)).toEqual({ kind: "@", query: "src", start: 2, end: 8 });
+  });
+
   test("a mention: a plain relative path, a directory with /, backticks around white space", () => {
     expect(mentionText("src/api.ts", false)).toBe("src/api.ts");
     expect(mentionText("src/web", true)).toBe("src/web/");
