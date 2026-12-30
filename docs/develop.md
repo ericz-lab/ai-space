@@ -586,7 +586,10 @@ session, scope and turn while the page is loaded, and an open edit of a comment 
   GitHub gives both times, and a link to its run; failing first, then pending, passing, skipped.
   "Send failing checks to the agent" sends all failing checks; ticking some of them sends only
   those ("Send 2 ticked to the agent"). "Send review comments to the agent" as before; a checkout
-  session's pull request is looked up by its branch the same way. The list comes with the tab's
+  session's pull request is looked up by its branch the same way. Branch names are used again, so
+  a merged or closed one counts only when it holds a commit of the branch's own (`judge` in
+  `src/space/worktrees/pr-service.ts`, a checkout's own commits counted from where it left the
+  default branch), here and for what is sent to the agent. The list comes with the tab's
   lookup only: for a worktree, `WorktreePrs.refreshChecks` makes the same one `gh pr view` call
   as a refresh, keeps the counts on the row exactly as `refresh` does (Orders' chip and every other
   reader unchanged) and hands back the checks; the timer's lookups stay counts only. The list is

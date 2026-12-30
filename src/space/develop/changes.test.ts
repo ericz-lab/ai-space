@@ -212,3 +212,42 @@ describe("files", () => {
     expect([text?.slice(0, 3), text?.slice(-1), text?.length]).toEqual(["a你你", "你", 1 + (512 * 1024 - 2) / 2]);
   });
 });
+
+describe("the pull request of a branch name used before", () => {
+  const pr = (state: string, head: string) => JSON.stringify({ number: 7, url: "https://github.com/o/r/pull/7", title: "Old", state, isDraft: false, headRefOid: head, statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example/1", workflowName: "CI" }] });
+  const other = "a".repeat(40);
+  /** `gh` with one pull request, `answer`, whose commits are `commits`. */
+  const gh = (answer: { state: string; head: string; commits: string[] }): GhRunner => async (_cwd, args) => ({ code: 0, out: args.includes("commits") ? JSON.stringify({ commits: answer.commits.map((oid) => ({ oid })) }) : pr(answer.state, answer.head), err: "" });
+
+  test("a checkout: an ended one counts only with the branch's own commit in it, an open one always", async () => {
+    const { dir } = await cloned("pr-reused");
+    const answer = { state: "MERGED", head: other, commits: [other] };
+    const p = panels(dir, gh(answer));
+    // A new branch with nothing of its own, then with a commit the old pull request never had.
+    expect((await p.refreshPr(1)).pr).toMatchObject({ lookup: "none", number: null });
+    await writeFile(join(dir, "a.txt"), "two\n");
+    const mine = await commitAll(dir, "mine");
+    expect((await p.refreshPr(1)).pr).toMatchObject({ lookup: "none", number: null });
+    await expect(p.prMessage(1, "checks")).rejects.toMatchObject({ status: 409, reason: "none" });
+    expect((await p.facts(1)).pr).toMatchObject({ number: null });
+    answer.state = "OPEN";
+    expect((await p.refreshPr(1)).pr).toMatchObject({ lookup: "found", number: 7 });
+    expect((await p.prMessage(1, "checks")).count).toBe(1);
+    // Its own, merged by a squash: the commit is in it though it is nowhere on main.
+    Object.assign(answer, { state: "MERGED", head: mine, commits: [mine] });
+    expect((await p.refreshPr(1)).pr).toMatchObject({ lookup: "found", state: "merged" });
+    // Reset since: what was seen in it stays known.
+    await sh(dir, "reset", "-q", "--hard", "origin/main");
+    expect((await p.refreshPr(1)).pr).toMatchObject({ lookup: "found", state: "merged" });
+  });
+
+  test("a worktree: no message about an ended one that is another branch's", async () => {
+    const { dir } = await cloned("pr-reused-worktree");
+    const w: Worktree = { id: 5, repo: dir, path: dir, branch: "work", baseRef: "origin/main", baseSha: await sh(dir, "rev-parse", "HEAD"), topicId: null, delegationId: null, agent: null, createdAt: 0, removedAt: null };
+    const answer = { state: "CLOSED", head: other, commits: [other] };
+    const p = panels(dir, gh(answer), w);
+    await expect(p.prMessage(1, "checks")).rejects.toMatchObject({ status: 409, reason: "none" });
+    answer.state = "OPEN";
+    expect((await p.prMessage(1, "checks")).count).toBe(1);
+  });
+});

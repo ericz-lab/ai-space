@@ -2,12 +2,12 @@ import type { Database } from "bun:sqlite";
 import { excerptOf } from "../worktrees/diff.ts";
 import { git } from "../worktrees/git.ts";
 import { reviewMessageOf } from "../worktrees/comments.ts";
-import type { PrView } from "../worktrees/pr-service.ts";
-import { type GhRunner, type PrFound, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "../worktrees/pr.ts";
+import { type PrView, judge } from "../worktrees/pr-service.ts";
+import { type GhRunner, type PrFound, type PrLookupResult, checksState, failingChecks, failingChecksMessage, lookupPr, reviewComments, reviewCommentsMessage, runGh, summarize } from "../worktrees/pr.ts";
 // The checks by name (docs/develop.md#panels)
 import { type CheckPick, type CheckView, type PrCheck, checkViews, pickedFailing } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
-import { ChangesError, type ChangesTarget, type GitFacts, type Scope, gitFacts, sessionDiff } from "./changes.ts";
+import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBranch, forkOf, gitFacts, sessionDiff } from "./changes.ts";
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
 import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
@@ -52,7 +52,9 @@ export class PanelService {
   /** The tree taken before a turn, until the turn's run is known (`started`). */
   private readonly pending = new Map<number, Prepared>();
   /** The last lookup of a checkout session's pull request (a worktree's is on its row). */
-  private readonly prs = new Map<number, { branch: string; view: PrView }>();
+  private readonly prs = new Map<number, { branch: string; view: PrView; held: string | null }>();
+  /** The commits of ended pull requests, for `judge`. */
+  private readonly prCommits = new Map<string, string[]>();
   /** The checks by name a refresh read, per session; read again only on the tab's refresh, never by a timer. */
   private readonly checkLists = new Map<number, { at: string; checks: CheckView[] }>();
 
@@ -244,6 +246,25 @@ export class PanelService {
     return list ? { checkList: list } : {};
   }
 
+  /**
+   * The pull request of the session's branch, found by the branch's name; an ended one only when it holds
+   * the branch's own work (`judge`): names are used again. `held` is the newest commit of the branch in it.
+   */
+  private async ownPr(t: ReturnType<PanelService["target"]>, branch: string): Promise<{ found: PrLookupResult; held: string | null }> {
+    const w = t.worktreeRecord;
+    const repo = w?.repo ?? t.cwd;
+    const found = await lookupPr(this.gh, repo, branch);
+    if (found.lookup !== "found") return { found, held: null };
+    const before = w ? this.opts.prs?.view(w.id) : this.knownPr(t.session, branch);
+    const held = w ? before?.held : this.prs.get(t.id)?.held;
+    const dflt = w ? null : await defaultBranch(t.cwd);
+    const baseSha = w ? w.baseSha : dflt && (await forkOf(t.cwd, dflt));
+    const j = await judge(this.gh, { repo, branch, baseSha }, found.pr, (before?.number === found.pr.number && held) || null, this.prCommits);
+    if ("lookup" in j) return { found: j, held: null };
+    if (!j.mine) return { found: { lookup: "none", error: `#${found.pr.number} is ${found.pr.state} and holds no commit of this branch` }, held: null };
+    return { found, held: j.held };
+  }
+
   /** Look the pull request up now: through the worktrees' tracker for a worktree, with the same `gh pr view` for the checkout's branch. */
   async refreshPr(id: number): Promise<SessionPr> {
     const t = this.target(id);
@@ -254,14 +275,16 @@ export class PanelService {
     }
     const branch = await this.branchOf(t.cwd);
     if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
-    const r = await lookupPr(this.gh, t.cwd, branch);
+    const { found: r, held } = await this.ownPr(t, branch);
     const prev = this.knownPr(t.session, branch);
     const at = new Date(this.now()).toISOString();
     const view: PrView =
       r.lookup === "found"
         ? { lookup: "found", error: null, number: r.pr.number, url: r.pr.url, title: r.pr.title, state: r.pr.state, checks: summarize(r.pr.checks), checksState: checksState(summarize(r.pr.checks)), checkedAt: at, following: false }
         : { lookup: r.lookup, error: r.lookup === "none" ? null : r.error, number: r.lookup === "none" ? null : prev?.number ?? null, url: r.lookup === "none" ? null : prev?.url ?? null, title: r.lookup === "none" ? null : prev?.title ?? null, state: r.lookup === "none" ? null : prev?.state ?? null, checks: r.lookup === "none" ? null : prev?.checks ?? null, checksState: r.lookup === "none" ? "none" : prev?.checksState ?? "none", checkedAt: at, following: false };
-    this.prs.set(id, { branch, view });
+    // A lookup that could not look keeps what was known.
+    const was = this.prs.get(id);
+    this.prs.set(id, { branch, view, held: r.lookup === "found" || r.lookup === "none" ? held : was?.branch === branch ? was.held : null });
     return { kind: "checkout", branch, pr: view, ...this.keepChecks(id, r.lookup, r.lookup === "found" ? r.pr.checks : null) };
   }
 
@@ -274,7 +297,7 @@ export class PanelService {
     const repo = t.worktreeRecord?.repo ?? t.cwd;
     const branch = t.worktreeRecord?.branch ?? (await this.branchOf(t.cwd));
     if (!branch) throw new ChangesError(409, "HEAD is detached: there is no branch to look a pull request up for", "detached");
-    const r = await lookupPr(this.gh, repo, branch);
+    const { found: r } = await this.ownPr(t, branch);
     if (r.lookup !== "found") throw new ChangesError(409, r.lookup === "none" ? `the branch ${branch} has no pull request` : `the pull request could not be read: ${r.error}`, r.lookup);
     const pr: PrFound = r.pr;
     const subject = { worktreeId: t.worktreeRecord?.id ?? null, branch, path: t.cwd, number: pr.number, title: pr.title, url: pr.url };
