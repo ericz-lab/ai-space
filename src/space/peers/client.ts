@@ -8,7 +8,7 @@ import type { WidgetView } from "../panel/widgets.ts";
 import { FramedSocket } from "../packages/socket.ts";
 import { fieldsOrNull, lenient, number, object, string, unknown } from "../decode.ts";
 import { type OpsView, opsView } from "../ops/types.ts";
-import { openSocket } from "../proxy-env.ts";
+import { fetchConfigured, openSocket } from "../proxy-env.ts";
 import type { PeerConfig } from "./config.ts";
 import type { PeerStore } from "./store.ts";
 
@@ -381,7 +381,7 @@ export class PeerClient {
   }
 
   private get fetch(): typeof fetch {
-    return this.opts.fetch ?? fetch;
+    return this.opts.fetch ?? fetchConfigured;
   }
 
   private now(): number {

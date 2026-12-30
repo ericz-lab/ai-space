@@ -10,6 +10,7 @@ import { spawnCollect } from "../runtimes/process.ts";
 import { CLI_KINDS, KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { OptionAvailability } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { classifyFailure, type Failure, type FailureKind, REST_MS, restFor } from "./failure.ts";
 
 /**
@@ -326,7 +327,7 @@ export function readVersion(text: string): string | undefined {
 }
 
 /** The default prober: no tokens spent, the same command line the adapter itself would run. */
-export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, string | undefined> = process.env, home = homedir(), fetchFn: typeof fetch = fetch, gatewayProblem?: () => string | undefined): Prober {
+export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, string | undefined> = process.env, home = homedir(), fetchFn: typeof fetch = fetchConfigured, gatewayProblem?: () => string | undefined): Prober {
   // Through the built-in model gateway (docs/model-gateway.md) what counts is that it can answer: a provider on, ai-space on loopback.
   const viaGateway = (): ProbeResult => {
     const problem = gatewayProblem ? gatewayProblem() : "this space has no built-in model gateway";

@@ -157,7 +157,9 @@ Every workspace, new or old, also opens W-Pages' pages listener on `127.0.0.1`, 
 
 The connection to the relay ([remote.md](remote.md#the-relay)) is long-lived, so it goes out directly where that works. Where it does not, `HTTPS_PROXY` is asked for the way (`CONNECT`; an `http://` or `https://` proxy, also with a user and password), unless `NO_PROXY` lists the relay. Direct and proxy are tried in turns until one of them reaches it.
 
-The Server's other long-lived connections outwards take the proxy as its requests do: an encrypted WebSocket (live dictation and Live Desk with Gemini, Feishu's connection, another machine of yours at an `https://` address) goes through `HTTPS_PROXY` with `CONNECT` unless `NO_PROXY` lists its host. One to a plain `http://` address, on your own network, goes out directly. For a machine the proxy cannot reach, name its host in `NO_PROXY`.
+The Server's other long-lived connections outwards take the proxy as its requests do: an encrypted WebSocket (live dictation and Live Desk with Gemini, Feishu's connection, another machine of yours at an `https://` address) goes through `HTTPS_PROXY` with `CONNECT` unless `NO_PROXY` lists its host. One to a plain `http://` address goes out directly.
+
+What you configure at a private address is on your own network, where a proxy that leads out does not: a model provider, a speech server or another machine at `10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`, `fc00::/7`, `fe80::/10`, `*.local` or `*.home.arpa` is reached directly, and Claude Code on a gateway there gets that host in its `NO_PROXY`. Where the proxy does lead to such addresses, set `SPACE_PROXY_PRIVATE=1`. Apps and the agents' other requests follow `NO_PROXY` alone, as does a machine of yours under a public name: list its host there when the proxy cannot reach it.
 
 ### Default apps
 

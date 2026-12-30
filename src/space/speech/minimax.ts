@@ -1,6 +1,7 @@
 import { costOf as gatewayCost, pricedAnswer } from "../prices/price.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { FailureKind } from "../model/failure.ts";
+import { fetchConfigured } from "../proxy-env.ts";
 import { costOf, priceFor } from "./prices.ts";
 import { ProviderError, type GatewayPriced, type MinimaxSpec, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCapability, type TranscribeInput, type TranscribeResult } from "./types.ts";
 import { pcm16Wav, splitWav, wavLayout } from "./wav.ts";
@@ -224,7 +225,7 @@ export class MinimaxAdapter implements SpeechAdapter {
     const timeout = AbortSignal.timeout(timeoutMs);
     let res: Response;
     try {
-      res = await (this.deps.fetch ?? fetch)(`${at.root}${path}`, {
+      res = await (this.deps.fetch ?? fetchConfigured)(`${at.root}${path}`, {
         method: "POST",
         headers: { ...headers, authorization: `Bearer ${at.apiKey}` },
         body,
