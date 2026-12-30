@@ -296,7 +296,7 @@ test("Claude Code live arguments: approvals and questions over stdio, the tier a
   expect(fork.slice(fork.indexOf("--resume"), fork.indexOf("--resume") + 3)).toEqual(["--resume", "s1", "--fork-session"]);
 });
 
-test("Claude Code live chat starts at the turn's effort and restarts the conversation's process when it changes", async () => {
+test("Claude Code live chat starts at the turn's effort and changes it in place, back to the model's own too", async () => {
   const rt = make("claude");
   const first = turn(rt, { message: "one", effort: "high" });
   await first.done;
@@ -307,8 +307,12 @@ test("Claude Code live chat starts at the turn's effort and restarts the convers
   const other = turn(rt, { message: "three", effort: "low", sessionId: first.sid });
   await other.done;
   expect(other.sid).toBe(first.sid!);
-  expect(pidOf(other)).not.toBe(pidOf(first)!);
+  expect(pidOf(other)).toBe(pidOf(first)!);
   expect(texts(other).join(" ")).toContain("[effort low]");
+  const own = turn(rt, { message: "four", sessionId: first.sid });
+  await own.done;
+  expect(pidOf(own)).toBe(pidOf(first)!);
+  expect(texts(own).join(" ")).toContain("[effort default]");
 });
 
 test("Codex live policy: the default asks in a read-only sandbox; all permissions never asks", () => {

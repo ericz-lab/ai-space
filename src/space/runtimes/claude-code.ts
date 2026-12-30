@@ -2,9 +2,9 @@ import { randomBytes } from "node:crypto";
 import { apiCost } from "./anthropic-api.ts";
 import { TurnShares } from "./claude-figures.ts";
 import { ClaudeSettingsFiles } from "./claude-settings.ts";
-import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
+import { ClaudeLive, addDirArgs } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
-import { LivePool } from "./live.ts";
+import { liveFingerprint, LivePool } from "./live.ts";
 import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
@@ -68,7 +68,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
   // Through the built-in model gateway the CLI's own token does not name the process: a new one is
   // issued per process, so a conversation's live process is matched without it.
   // The pool and the process must name a conversation the same way, or no turn ever finds its process.
-  const fingerprint = space ? (t: ChatTurn) => claudeLiveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : claudeLiveFingerprint;
+  const fingerprint = space ? (t: ChatTurn) => liveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : liveFingerprint;
   const live = new LivePool({ fingerprint });
   const settingsFiles = deps.settings ?? new ClaudeSettingsFiles();
 

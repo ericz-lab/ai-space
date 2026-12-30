@@ -128,7 +128,7 @@ async function claude(args: string[]): Promise<void> {
   let model = args.includes("--model") ? args[args.indexOf("--model") + 1]! : "default";
   let mode = args[args.indexOf("--permission-mode") + 1]!;
   const startedFull = mode === "bypassPermissions" || args.some((a) => /^--(allow-)?dangerously-skip-permissions$/.test(a));
-  const effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
+  let effort = args.includes("--effort") ? args[args.indexOf("--effort") + 1]! : "default";
   // A transcript as Claude Code keeps one, when asked; a fork starts from a copy of the original's.
   const keep = process.env.FAKE_LIVE_TRANSCRIPT === "1";
   const file = keep ? claudeTranscriptPath(process.cwd(), sid, homedir()) : "";
@@ -308,6 +308,7 @@ async function claude(args: string[]): Promise<void> {
       if (req.subtype === "set_permission_mode") mode = String(req.mode);
       // `initialize` names the slash commands and skills, as the CLI's answer does (and more the adapter leaves out).
       const response = req.subtype === "initialize" ? { commands: [{ name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "<optional custom summarization instructions>" }, { name: "review", description: "Review a pull request", argumentHint: "" }, { name: "__hidden", description: "", argumentHint: "" }], account: { email: "someone@example.com" } } : {};
+      if (req.subtype === "apply_flag_settings") effort = String((req.settings as Json).effortLevel ?? "default");
       out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response } });
       if (req.subtype === "interrupt" && turn) {
         hear();
