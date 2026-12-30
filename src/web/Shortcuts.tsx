@@ -107,14 +107,13 @@ export default function Shortcuts({ open, onClose, onOpenTasks }: { open: boolea
                   const tx = actionText(a, lang);
                   const key = actionKey(a);
                   return (
-                    <button key={key} type="button" aria-pressed={selected === key} className={`sc-card${selected === key ? " on" : ""}${a.available ? "" : " off"}`} onClick={() => setSelected(selected === key ? null : key)} title={a.available ? tx.description : a.reason}>
+                    <button key={key} type="button" aria-pressed={selected === key} className={`sc-card${selected === key ? " on" : ""}`} onClick={() => setSelected(selected === key ? null : key)} title={tx.description}>
                       <b>{tx.title}</b>
                       <span className="sc-sub">
                         {a.builtin ? t("sc.builtin") : a.app}
                         {a.peer ? ` · ${a.peer}` : ""}
                         {a.effect !== "read" ? ` · ${t(a.effect === "write" ? "sc.effect.write" : "sc.effect.run")}` : ""}
                       </span>
-                      {!a.available && <span className="sc-sub sc-why">{a.reason}</span>}
                     </button>
                   );
                 })}
