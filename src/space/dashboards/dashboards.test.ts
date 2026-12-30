@@ -54,11 +54,11 @@ describe("the first dashboards", () => {
 
 const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { "srt_dir": { agent: "space/director", runId: "r1" }, "srt_other": { agent: "space/engineer", runId: "r2" }, "srt_old": "stale" };
 
-type World = { screens?: Layout["screens"]; catalogue?: Catalogue; used?: (arriving?: string) => boolean; db?: Database };
+type World = { screens?: Layout["screens"]; catalogue?: Catalogue; used?: (arriving?: string) => boolean; onNew?: () => void; db?: Database };
 function boards(world: World = {}) {
   let at = 1000;
-  const { screens = SCREENS, catalogue = CATALOGUE, used = () => true, db = new Database(":memory:") } = world;
-  const service = new DashboardService({ store: new DashboardStore(db), screens: () => screens, catalogue: () => catalogue, componentExists: (id) => id === "c1", used, now: () => ++at });
+  const { screens = SCREENS, catalogue = CATALOGUE, used = () => true, onNew = () => {}, db = new Database(":memory:") } = world;
+  const service = new DashboardService({ store: new DashboardStore(db), screens: () => screens, catalogue: () => catalogue, componentExists: (id) => id === "c1", used, onNew, now: () => ++at });
   const routes = createDashboardRoutes({ service, runCaller: (t) => TOKENS[t], owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
   async function call<T = { ok: boolean; error?: string; dashboard: DashboardView }>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, token?: string): Promise<{ status: number; body: T }> {
     const known = path in routes;
@@ -202,6 +202,15 @@ describe("a new Space", () => {
     const { rail, dashboards } = await boards(NEW).list();
     expect(rail).toEqual(["builtin:store"]);
     expect(dashboards).toMatchObject([{ id: "home", items: [], fills: true }]);
+  });
+
+  test("it is told of once, as its first dashboards are made; a used one is not", async () => {
+    let told = 0;
+    const b = boards({ ...NEW, onNew: () => { told++; } });
+    await b.list();
+    await b.list();
+    await boards({ ...NEW, used: () => true, onNew: () => { told++; } }).list();
+    expect(told).toBe(1);
   });
 
   test("the app whose installation comes before the page was ever opened does not make it a used one; another app does", async () => {
