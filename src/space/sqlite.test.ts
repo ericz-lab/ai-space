@@ -112,7 +112,7 @@ describe("addMissingColumns replaces the stores' hand-rolled copies", () => {
     ["order_topics", "forked_from", "INTEGER"], ["order_topics", "fork_session", "TEXT"], ["orders", "brief", "TEXT"], ["order_topics", "issue_url", "TEXT"],
     ["order_topics", "issue_repo", "TEXT"], ["order_topics", "issue_number", "INTEGER"],
   ] as const).map(([table, column, ddl]) => ({ table, column, ddl }));
-  const worktreeCols: [string, string][] = [["pr_number", "INTEGER"], ["pr_url", "TEXT"], ["pr_state", "TEXT"], ["pr_title", "TEXT"], ["pr_checks_passing", "INTEGER"], ["pr_checks_failing", "INTEGER"], ["pr_checks_pending", "INTEGER"], ["pr_checked_at", "INTEGER"], ["pr_lookup", "TEXT"], ["pr_error", "TEXT"]];
+  const worktreeCols: [string, string][] = [["pr_number", "INTEGER"], ["pr_url", "TEXT"], ["pr_state", "TEXT"], ["pr_title", "TEXT"], ["pr_checks_passing", "INTEGER"], ["pr_checks_failing", "INTEGER"], ["pr_checks_pending", "INTEGER"], ["pr_checked_at", "INTEGER"], ["pr_lookup", "TEXT"], ["pr_error", "TEXT"], ["pr_held", "TEXT"], ["pr_tip", "TEXT"]];
   const statusCols: [string, string][] = [["status", "TEXT NOT NULL DEFAULT 'idle'"], ["usage", "TEXT"], ["notice", "TEXT"], ["title_by", "TEXT NOT NULL DEFAULT 'auto'"]];
   const connectionCols = { scopes: "TEXT NOT NULL DEFAULT '[]'", fullTrust: "INTEGER NOT NULL DEFAULT 0", alias: "TEXT", remoteName: "TEXT", headersEnv: "TEXT", fallback: "TEXT" };
   const sessionNames = ["runtime", "model", "intent_id", "intent_timezone", "parent_sid", "cwd"];

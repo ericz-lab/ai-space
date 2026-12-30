@@ -273,8 +273,8 @@ export class WorktreeService {
       const view = await this.view(w);
       const reasons: SweepReason[] = [];
       if (w.topicId !== null && this.opts.topicArchived?.(w.topicId) === true) reasons.push("topic-archived");
-      // A squash merge leaves no commit of the branch on the base: the pull request's state tells it.
-      if (view.status?.merged || view.pr?.state === "merged") reasons.push("merged");
+      // A squash merge leaves no commit of the branch on the base: the pull request's state tells it, as long as it holds the branch's last commit.
+      if (view.status?.merged || prTookAll(view)) reasons.push("merged");
       if (view.status && !view.status.exists) reasons.push("missing");
       if (reasons.length) out.push({ ...view, sweep: reasons });
     }
@@ -402,6 +402,9 @@ export class WorktreeService {
     return next;
   }
 }
+
+/** The pull request is merged with everything on the branch: no commit came after (OrdersWorktrees.tsx offers Remove by the same rule). */
+const prTookAll = ({ pr, status }: WorktreeView): boolean => pr?.state === "merged" && !!pr.held && (!status?.head || status.head === pr.held);
 
 /** The name when none is given: the topic's, else the delegation's, else the time. */
 function defaultName(b: WorktreeBinding, now: number): string {
