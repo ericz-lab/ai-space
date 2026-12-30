@@ -175,6 +175,35 @@ cases:
       - click: role=button[name="Mark all read"]
       - text: 0 unread
 
+  - id: inbox-reply-draft
+    title: A reply being typed in a thread is still there after another row was opened, and gone once it is sent
+    tags: [inbox, shell]
+    timeout: 15000
+    steps:
+      - goto: /
+      - type: { into: main textarea, text: "reply to this one" }
+      - press: Enter
+      - text: "echo: reply to this one"
+      - js: |-
+          (async () => {
+            const { conversations } = await (await fetch("/api/conversations")).json();
+            const c = conversations.find((x) => x.title.includes("reply to this one"));
+            if (!c?.sid) return false;
+            const say = (title, more) => fetch("/api/notify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: "space", level: "warn", title, text: "e2e", ...more }) });
+            await say("E2E another row");
+            return (await say("E2E takes a reply", { reply: { agent: c.agent, session: c.sid } })).ok;
+          })()
+      - goto: /#/inbox
+      - click: text="E2E takes a reply"
+      - type: { into: .inbox-reply textarea, text: "half a reply" }
+      - click: text="E2E another row"
+      - gone: .inbox-reply textarea
+      - click: text="E2E takes a reply"
+      - js: 'document.querySelector(".inbox-reply textarea")?.value === "half a reply"'
+      - shot: kept
+      - click: .inbox-reply button
+      - js: 'document.querySelector(".inbox-reply textarea")?.value === "" && document.querySelector(".inbox-replies")?.innerText.includes("half a reply")'
+
   - id: orders-window
     title: The Orders window opens with the new-order composer
     tags: [orders]

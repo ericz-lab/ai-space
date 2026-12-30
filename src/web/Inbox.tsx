@@ -149,6 +149,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
     void load();
   };
 
+  // The replies being typed, by thread: another row may be opened to look something up, or another filter.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
   const toggle = (i: InboxItem) => {
     const next = openThread === i.thread ? null : i.thread;
     setOpenThread(next);
@@ -242,7 +245,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                 <div className="task-detail">
                   <div className="inbox-text">{i.text}</div>
                   {i.count > 1 && <p className="task-desc">{t("inbox.since", { n: i.count, at: dateTime(i.firstAt, lang) })}</p>}
-                  {(i.reply || !!i.actions?.length) && <InboxThread item={i} appTitle={appTitle(i.app)} version={version} onChange={changed} />}
+                  {(i.reply || !!i.actions?.length) && <InboxThread item={i} appTitle={appTitle(i.app)} version={version} onChange={changed} draft={drafts[i.thread] ?? ""} onDraft={(next) => setDrafts((d) => ({ ...d, [i.thread]: next(d[i.thread] ?? "") }))} />}
                   <div className="inbox-actions">
                     <InboxActions item={i} onDone={changed} />
                     {i.url && (
