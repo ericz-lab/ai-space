@@ -287,6 +287,22 @@ class GatewayStoreTests {
     }
 
     /** No property of the store holds the key, nor does anything it shows. */
+    @Test fun anotherChangeOnThePageKeepsASpeechOrderBeingEdited() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val s = store(scope)
+        s.refresh()
+        val order = s.draft!!
+        val turned = order.copy(asr = order.asr.reversed())
+        s.edit(turned)
+        s.refresh()
+        assertEquals(turned, s.draft)
+        assertTrue(s.speechChanged)
+        s.cancelSpeech()
+        s.refresh()
+        assertEquals(order, s.draft)
+        scope.cancel()
+    }
+
     private fun assertNoKey(s: GatewayStore, key: String) {
         var c: Class<*>? = s.javaClass
         while (c != null && c != Any::class.java) {

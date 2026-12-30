@@ -102,9 +102,13 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
     private suspend fun readSpeech() {
         try {
             val s = Hub.decode(api.text(Gateway.SPEECH), SpeechInfo)
+            // An order being edited outlives a change made elsewhere on the page.
+            val editing = speechChanged && draft != s.order
             speech = s
-            draft = s.order
-            after = null
+            if (!editing) {
+                draft = s.order
+                after = null
+            }
             speechError = null
         } catch (e: CancellationException) {
             throw e
