@@ -33,16 +33,6 @@ export function parseRelay(raw: string): RelayAddress | undefined {
  */
 export type Refusal = { error: "not-allowed" | "blocked" | "full" | "address" | "wait"; at?: string };
 
-const REFUSED: Record<Refusal["error"], string> = {
-  "not-allowed": "This relay takes only the Spaces on its list, and this one is not on it.",
-  blocked: "Whoever runs this relay has blocked this Space.",
-  full: "All places at this relay are taken. This Space asks again by itself.",
-  address: "Too many new Spaces came to this relay from this network today. This Space asks again by itself.",
-  wait: "This relay lets new Spaces in a few at a time, because only so many get a certificate each week. This Space is in the queue and asks again by itself.",
-};
-/** A refusal as a sentence; a reason this version does not know stays as the relay said it. */
-export const refusalWords = (reason: string, at?: string): string => `${Object.hasOwn(REFUSED, reason) ? REFUSED[reason as Refusal["error"]] : reason}${at ? ` Its turn is about ${at.slice(0, 16).replace("T", " ")} UTC.` : ""}`;
-
 /** What passed for a Space this month, and whether it is slowed down for the rest of it. */
 export type Use = { bytes: number; of: number; slow: boolean; until: string };
 

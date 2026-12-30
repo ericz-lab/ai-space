@@ -13,7 +13,7 @@ import { RemoteDoor, serveEntry } from "./entry.ts";
 import { type LinkOptions, type LinkState, RelayLink } from "./link.ts";
 import { PairingBook, type PairingView } from "./pairing.ts";
 import { PAIR_PATH } from "./page.ts";
-import { DEFAULT_RELAY, refusalWords, type RelayAddress, spaceLabel } from "./protocol.ts";
+import { DEFAULT_RELAY, type RelayAddress, spaceLabel } from "./protocol.ts";
 import type { Apart } from "./trouble.ts";
 
 /**
@@ -122,7 +122,7 @@ export class RemoteAccess {
     const iso = (ms: number) => new Date(ms).toISOString();
     return {
       ...this.settings, state: shown, relay: `${this.relay.zone}:${this.relay.port}`,
-      ...(this.at.state === "refused" ? { problem: refusalWords(this.at.reason, this.at.at), refusal: this.at.reason, ...(this.at.at ? { refusalAt: this.at.at } : {}) } : this.problem ? { problem: this.problem } : {}),
+      ...(this.at.state === "refused" ? { problem: this.at.reason, refusal: this.at.reason, ...(this.at.at ? { refusalAt: this.at.at } : {}) } : this.problem ? { problem: this.problem } : {}),
       ...(shown === "connecting" && this.apart ? { apart: this.apart } : {}), ...(shown === "certificate" && this.problem && this.notBefore > Date.now() ? { retryAt: iso(this.notBefore) } : {}),
       ...(this.entry ? { url: this.entry.door.origin } : {}), ...(this.label ? { label: this.label } : {}),
       devices: this.o.auth.devices().map((d) => ({ id: d.id, name: d.name, createdAt: iso(d.createdAt), lastSeenAt: d.lastSeenAt === null ? null : iso(d.lastSeenAt) })),

@@ -4,7 +4,7 @@ import { connect as connectSocket, createServer as createSocketServer } from "no
 import { connect as connectTls } from "node:tls";
 import { dnsAnswer, serveDns } from "./dns.ts";
 import { type LinkState, RelayLink } from "./link.ts";
-import { parseRelay, readLines, refusalWords, sendLine, spaceLabel } from "./protocol.ts";
+import { parseRelay, readLines, sendLine, spaceLabel } from "./protocol.ts";
 import { addressKey, networkOf, Relay, type RelayOptions } from "./relay.ts";
 import { serverName } from "./sni.ts";
 import { Bucket, Held, Meter, splice } from "./splice.ts";
@@ -270,8 +270,6 @@ test("an open relay takes so many new Spaces from one address, and says why it t
   const a = await space(r), b = await space(r), c = await space(r);
   expect([a, b].map((s) => s.states.at(-1)?.state)).toEqual(["connected", "connected"]);
   expect(c.states.at(-1)).toEqual({ state: "refused", reason: "address" });
-  expect(refusalWords("address")).toContain("asks again by itself");
-  expect(refusalWords("something newer")).toBe("something newer");
   // One it knows comes back whatever the day has seen.
   a.link.stop();
   await until(() => r.labels().length === 1);
@@ -318,7 +316,6 @@ test("a new Space waits for a certificate the week does not have, and is told un
   expect(state).toEqual({ state: "refused", reason: "wait", at: expect.any(String) });
   const days = (Date.parse((state as { at: string }).at) - Date.now()) / 86_400_000;
   expect(days).toBeGreaterThan(6.9); expect(days).toBeLessThanOrEqual(7);
-  expect(refusalWords("wait", "2026-12-30T08:15:00.000Z")).toEndWith("Its turn is about 2026-12-30 08:15 UTC.");
 });
 
 test("a Space whose share of the week went to another is told so when it asks, and its proof is not shown", async () => {
