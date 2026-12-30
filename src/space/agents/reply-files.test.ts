@@ -38,7 +38,8 @@ test("only what the agent said counts, not what its tools read", () => {
 });
 
 test("a path is read from the conversation's directory or the home; a whole one only as it is", () => {
-  const at = (said: string) => wholePath(said, "/w/board", "/h/me");
+  // Windows joins them with its own slash.
+  const at = (said: string) => wholePath(said, "/w/board", "/h/me")?.replaceAll("\\", "/") ?? null;
   expect([at("out/a.png"), at("./a.png"), at("../b/a.png"), at("~/a.png"), at("~//etc/a.png"), at("/w/a.png")]).toEqual(["/w/board/out/a.png", "/w/board/a.png", "/w/b/a.png", "/h/me/a.png", "/h/me/etc/a.png", "/w/a.png"]);
   for (const p of ["", "/w/../a.png", "a\0.png", "x".repeat(1025)]) expect(at(p)).toBeNull();
 });
