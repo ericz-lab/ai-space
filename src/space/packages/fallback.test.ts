@@ -145,6 +145,12 @@ test("both endpoints failing to connect say both reasons", async () => {
   const peer = links();
   peer.refresh();
   await until(() => /^fallback: .+; endpoint: .+/.test(peer.status()[0]!.error ?? ""), "both failures");
+  // The next round says the same, not the last round's words inside its own.
+  const first = peer.status()[0]!.error;
+  peer.refresh();
+  await until(() => peer.status()[0]!.error === undefined, "the next round");
+  await until(() => /^fallback: /.test(peer.status()[0]!.error ?? ""), "both failures again");
+  expect(peer.status()[0]!.error).toBe(first);
   expect(peer.status()[0]!.connected).toBe(false);
 });
 
