@@ -26,6 +26,10 @@ describe("splitParts", () => {
 });
 
 describe("renderText", () => {
+  test("a notification with a title alone says it once", () => {
+    expect(renderText({ ...base, title: "Done", text: "Done" }, "App", PLAIN)).toBe("[App] Done");
+  });
+
   const n: Notification = { ...base, level: "warn", title: "A <b> & c", text: "x < y\n1 & 2", url: "https://x.test/?a=1&b=2" };
 
   test("HTML escapes everything and bolds the headline", () => {

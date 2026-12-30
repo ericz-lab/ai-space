@@ -33,7 +33,8 @@ export function splitParts(n: Notification, appTitle: string): Parts {
   let body: string;
   if (n.title?.trim()) {
     headline = n.title.trim();
-    body = text;
+    // A title alone fills the text with itself (parseNotificationInput): said once.
+    body = text === headline ? "" : text;
   } else {
     const nl = text.indexOf("\n");
     headline = nl < 0 ? text : text.slice(0, nl);
