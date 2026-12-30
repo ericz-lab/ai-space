@@ -19,6 +19,7 @@ import { splitChoices } from "../agents/choices.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
 import {
+  ANOTHER_WAITS_MS,
   MAX_CANDIDATES,
   MAX_IMAGE_BYTES,
   MAX_ORDER_TEXT,
@@ -171,8 +172,6 @@ const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 type Given = { text: string; orders: number[]; read: boolean };
 /** The chat route's longest message (agents/api.ts MAX_MESSAGE). */
 const MAX_TURN_MESSAGE = 20_000;
-/** Time to answer the other requests of a topic one after another before the next one is announced. */
-const ANOTHER_WAITS_MS = 15_000;
 
 export class OrdersService {
   private readonly store: OrdersStore;

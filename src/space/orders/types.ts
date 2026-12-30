@@ -133,6 +133,8 @@ export const MAX_SORT_PROMPT = 7_000;
 export const SORT_TIMEOUT_MS = 60_000;
 /** The longest order text (as `/api/capture/text` takes). */
 export const MAX_ORDER_TEXT = 20_000;
+/** Time to answer the other requests of a topic or group one after another before the next one is announced. */
+export const ANOTHER_WAITS_MS = 15_000;
 /** A screenshot's bytes at most: the bus's call body cap. */
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 /** What an event or a notification carries of a reply or an order, at most. */

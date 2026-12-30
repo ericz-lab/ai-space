@@ -51,7 +51,7 @@ function scripted(turns: Turn[], agent: () => string) {
 
 const DESIGNER = "ai-design/designer";
 
-function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?: boolean } = {}) {
+function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?: boolean; anotherWaitsMs?: number } = {}) {
   const db = opts.db ?? new Database(":memory:");
   const data = opts.data ?? tempDir();
   const store = new OrdersStore(db, { dataDir: data });
@@ -80,7 +80,7 @@ function harness(opts: { db?: Database; data?: string; runs?: RunRegistry; busy?
       throw e;
     }
   };
-  const groups = new GroupService({ store, team, runs, chat, publish: (name, d) => events.push({ name, data: d }), notify: async (n) => { notes.push(n); toHandle.add(n.key); }, settled: (key) => void toHandle.delete(key), log: () => {} });
+  const groups = new GroupService({ store, team, runs, chat, publish: (name, d) => events.push({ name, data: d }), notify: async (n) => { notes.push(n); toHandle.add(n.key); }, settled: (key) => void toHandle.delete(key), anotherWaitsMs: opts.anotherWaitsMs, log: () => {} });
   const service = new OrdersService({ store, team, runs, chat, decide: async () => '{"new": "A topic"}', scheduleTicker: false, log: () => {} });
   service.start();
   groups.start();
@@ -334,6 +334,29 @@ describe("a group", () => {
     show = await h.call(`/api/orders/groups/${g.id}`);
     expect(show.body.messages.map((m: { speaker: string; status: string }) => `${m.speaker}:${m.status}`)).toEqual(["person:said", "engineer:stopped"]);
     expect(show.body.group.state).toBe("done");
+  });
+
+  test("a request that came while another waited is announced once that one is answered, unless it is answered soon too", async () => {
+    const h = harness({ anotherWaitsMs: 20 });
+    const g = (await h.call("/api/orders/groups", "POST", { title: "Ops", members: ["director", "engineer"] })).body.group;
+    await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text: "@engineer clean up" });
+    await h.settle();
+    const [turn] = h.turns;
+    const told = () => h.notes.map((n) => n.text);
+    turn!.ask("one", "rm -rf build");
+    turn!.ask("two", "git push");
+    turn!.ask("three", "npm publish");
+    await Bun.sleep(40);
+    expect(told()).toEqual(["App Engineer: rm -rf build"]);
+    turn!.answered("one");
+    await Bun.sleep(40);
+    expect(told()).toEqual(["App Engineer: rm -rf build", "App Engineer: git push"]);
+    // Both in a row: nothing more to tell.
+    turn!.answered("two");
+    turn!.answered("three");
+    await Bun.sleep(40);
+    expect(told()).toHaveLength(2);
+    expect(h.toHandle.size).toBe(0);
   });
 
   test("a topic's routes do not change a group", async () => {
