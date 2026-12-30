@@ -1,12 +1,13 @@
 import { isFields } from "../decode.ts";
 import { OPERATOR_SHOT_QUALITY, OPERATOR_SHOT_WIDTH } from "./config.ts";
+import { SCREEN_UNCHANGED } from "./evidence.ts";
 import { readUsage } from "../gateway/forward.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { Outcome } from "./queue.ts";
 import { redact } from "./trace.ts";
 import { parseCommands } from "./tools/computer.ts";
-import { IRREVERSIBLE_RE, publishVerb } from "./tools/guard.ts";
+import { IRREVERSIBLE_RE, publishVerb, yesCovers } from "./tools/guard.ts";
 import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutcome, type OperatorReply, type OperatorReport, type TokenCounts, type Tool, type ToolCall, type ToolDecl } from "./types.ts";
 
 /**
@@ -26,7 +27,7 @@ export const OPERATOR_MAX_STEPS = 25;
 export const OPERATOR_WALL_MS = 5 * 60_000;
 /** One model request gives up after this. */
 export const OPERATOR_REQUEST_MS = 45_000;
-/** Steps the gate refused (docs/livedesk.md#irreversible-steps) before the run ends as needs_person. */
+/** Steps the gate refused with no yes between (docs/livedesk.md#irreversible-steps) before the run ends as needs_person. */
 export const OPERATOR_GATE_REFUSALS = 3;
 /** Actions in a row that changed nothing visible (or were not run) end the run: it is stuck. */
 export const OPERATOR_STUCK_STEPS = 4;
@@ -82,21 +83,17 @@ export function gateLook(call: ToolCall, task: string, typedBefore = false): Gat
   const flagged = call.args.irreversible === true ? "this input (marked irreversible)" : undefined;
   for (const raw of call.args.commands.split("\n")) {
     const line = raw.trim();
-    const click = /^(click|double|right)\s+\S+\s+\S+(?:\s+(.*))?$/i.exec(line);
-    // Read as the tool reads it (`click 470 175"Post"` has a name); a line the tool refuses is read loosely.
-    const parsed = parseCommands(line);
-    const read = parsed.ok ? parsed.lines[0] : undefined;
-    if (click || read?.op === "click" || read?.op === "double" || read?.op === "right") {
-      const name = read && "name" in read ? read.name : nameOf(click?.[2]);
+    const click = clickOf(line);
+    if (click) {
+      const name = click.name;
       const verb = name ? publishVerb(name) : undefined;
       if (flagged) return { ...out, needs: flagged };
       if (verb) return { ...out, needs: `a click on ${JSON.stringify(name)}`, byRole: true };
       if (!name && taskWord && (typedBefore || out.typed.length || out.content)) return { ...out, unnamed: `a click with no name after text was typed in a task that says "${taskWord}"` };
       continue;
     }
-    const key = /^key\s+(.*)$/i.exec(line);
-    if (key) {
-      if (taskWord && /(^|[\s+])(enter|return|ret)(\s|$)/i.test(key[1] ?? "")) return { ...out, needs: flagged ?? `Enter in a task that says "${taskWord}"` };
+    if (/^key\s/i.test(line)) {
+      if (taskWord && ENTER_KEY.test(line)) return { ...out, needs: flagged ?? `Enter in a task that says "${taskWord}"` };
       out.content = true;
       continue;
     }
@@ -113,6 +110,48 @@ export function gateLook(call: ToolCall, task: string, typedBefore = false): Gat
     }
   }
   return flagged ? { ...out, needs: flagged } : out;
+}
+
+/** A pointer line that clicks, with the name it gives. Read as the tool reads it (`click 470 175"Post"` has a name); a line the tool refuses is read loosely. */
+function clickOf(line: string): { name?: string } | undefined {
+  const click = /^(click|double|right)\s+\S+\s+\S+(?:\s+(.*))?$/i.exec(line);
+  const parsed = parseCommands(line);
+  const read = parsed.ok ? parsed.lines[0] : undefined;
+  if (!click && read?.op !== "click" && read?.op !== "double" && read?.op !== "right") return undefined;
+  const name = read && "name" in read ? read.name : nameOf(click?.[2]);
+  return name ? { name } : {};
+}
+
+const ENTER_KEY = /^key\s(.*[\s+])?(enter|return|ret)(\s|$)/i;
+
+/** One thing a call does that needs a yes: its line in the call, the name it clicks, and `key`, which only the very same step shares. */
+export type GateAct = { line: number; name?: string; key: string };
+
+/** Every such thing a call does, in order (`gateLook` stops at the first): one yes is good for one of them. */
+export function gateActs(call: ToolCall, task: string): GateAct[] {
+  const whole = JSON.stringify([call.name, call.args]);
+  if (call.name !== "computer" || typeof call.args.commands !== "string") return gateLook(call, task).needs ? [{ line: 1, key: whole }] : [];
+  const taskWord = irreversibleWords(task);
+  const acts: GateAct[] = [];
+  for (const [i, raw] of call.args.commands.split("\n").entries()) {
+    const line = raw.trim();
+    const name = clickOf(line)?.name;
+    const type = /^(?:type|replace)\s+(.*)$/i.exec(line);
+    const enters = taskWord !== undefined && (ENTER_KEY.test(line) || (type !== null && typedOf(type[1]).includes("\n")));
+    if (enters || (name && publishVerb(name))) acts.push({ line: i + 1, ...(name ? { name } : {}), key: JSON.stringify([call.args.app, call.args.window, line]) });
+  }
+  return acts.length || call.args.irreversible !== true ? acts : [{ line: 1, key: whole }];
+}
+
+/**
+ * Whether a step that had its yes did not do its act, so the same step again needs no new one: it failed before
+ * or at the act's own line, or the screen showed nothing of it. A step cut off half way may have done it.
+ */
+function actFailed(s: OperatorStep, act: GateAct): boolean {
+  if (s.outcome.kind === "failed" || s.notRun) return true;
+  if (s.outcome.kind !== "ok" || !isFields(s.result)) return false;
+  if (s.result.ok === false) return typeof s.result.line !== "number" || s.result.line <= act.line;
+  return screenOf(s.result) === SCREEN_UNCHANGED;
 }
 
 /** Text as the gate compares it: compatibility forms, case, quotes and white space aside. */
@@ -385,6 +424,8 @@ export class OperatorRun {
     // The gate (docs/livedesk.md#irreversible-steps): the step a confirm of this run was answered yes after, and the last step that changed the content.
     let yesAt = -1;
     let yesQuestion = "";
+    // A yes is good for one act: the step that used it up (`GateAct.key`), and whether that one failed, so that it alone may run again.
+    let yesUsed: { key: string; failed: boolean } | undefined;
     let contentAt = -1;
     let gated = 0;
     // Content was typed in this run; the field's text as read back after the last typing.
@@ -503,10 +544,16 @@ export class OperatorRun {
       const changesFirst = look.content || (look.typed.length > 0 && !heard(look.typed, yesQuestion));
       // The field read back after the last typing: what it holds must be what the person said yes to.
       const misread = look.needs ? readBackMismatch(lastTyped, yesQuestion) : undefined;
-      const noYes = !!look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst);
+      const acts = look.needs ? gateActs(call, this.gateTask) : [];
+      const act = acts[0];
+      const spent = yesUsed !== undefined && !(yesUsed.failed && yesUsed.key === act?.key);
+      const uncovered = act !== undefined && !yesCovers(yesQuestion, act.name);
+      const noYes = !!look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst || spent || uncovered);
+      // Two such acts in one call: the yes there is covers one of them.
+      const several = !!look.needs && !noYes && acts.length > 1;
       const refuse = (why: string) => {
         gated++;
-        d.trace("operator.gate", { step: this.steps + 1, ...(look.needs ? { needs: look.needs.slice(0, 120) } : {}), ...(look.unnamed ? { unnamed: true } : {}), ...(misread ? { misread: true } : {}), yesAt, contentAt });
+        d.trace("operator.gate", { step: this.steps + 1, ...(look.needs ? { needs: look.needs.slice(0, 120) } : {}), ...(look.unnamed ? { unnamed: true } : {}), ...(misread ? { misread: true } : {}), ...(spent ? { spent: true } : {}), ...(uncovered ? { uncovered: true } : {}), ...(several ? { several: acts.length } : {}), yesAt, contentAt });
         history.push({ call, assistant, result: JSON.stringify({ ok: false, code: "NEEDS_YES", error: why }) }, ...extra);
         last = earlier(why);
         return gated >= OPERATOR_GATE_REFUSALS ? end("needs_person", `Stopped: the step "${stepLabel(call)}" needs the person's yes first, and the Operator did not ask for it.`) : undefined;
@@ -514,11 +561,11 @@ export class OperatorRun {
       const needYesWhy =
         changesFirst && yesAt > contentAt
           ? `Not run: ${look.needs} would act right after text typed in the same call. Type first, then call confirm quoting the exact text and the target, then do the click (or Enter) alone, only on yes.`
-          : `Not run: ${look.needs} cannot be undone or leaves this machine, and ${yesAt < 0 ? "no confirm of this task was answered yes" : "the text changed after the person's yes"}. Call confirm now with one short question that quotes the exact text and names the target (for example "Post "…" on X now?" or "Delete this post on X?"), then do it only on yes.`;
-      if (look.unnamed || misread || (noYes && !look.byRole)) {
+          : `Not run: ${look.needs} cannot be undone or leaves this machine, and ${yesAt < 0 ? "no confirm of this task was answered yes" : yesAt <= contentAt ? "the text changed after the person's yes" : spent ? "the person's yes was for one step and is used up" : `the person's yes was to another question (${JSON.stringify(yesQuestion.slice(0, 120))})`}. Call confirm now with one short question that quotes the exact text and names the target${uncovered && act?.name ? ` and the button ${JSON.stringify(act.name)}` : ""} (for example "Post "…" on X now?" or "Delete this post on X?"), then do it only on yes.`;
+      if (look.unnamed || misread || several || (noYes && !look.byRole)) {
         // Nothing is run: the model is told what the session wants first.
         const r = refuse(
-          look.unnamed ? `Not run: ${look.unnamed}. Name what you click, as the screen shows it (click x y "name"), so the session can tell whether it posts, sends or deletes.` : misread ? `Not run: ${look.needs}, but ${misread}. Fix the text first (replace "the exact text"), check that the result's typed.match is true, ask confirm again quoting it, and only then do it.` : needYesWhy,
+          look.unnamed ? `Not run: ${look.unnamed}. Name what you click, as the screen shows it (click x y "name"), so the session can tell whether it posts, sends or deletes.` : misread ? `Not run: ${look.needs}, but ${misread}. Fix the text first (replace "the exact text"), check that the result's typed.match is true, ask confirm again quoting it, and only then do it.` : several ? `Not run: this call does ${acts.length} things that need the person's yes, and one yes is for one of them. Do the one they said yes to alone, then ask confirm for the next.` : needYesWhy,
         );
         if (r) return r;
         continue;
@@ -548,6 +595,7 @@ export class OperatorRun {
         ...(screenOf(s.result) ? { screen: screenOf(s.result) } : {}),
         ...(s.changed ? { changed: true } : {}),
       });
+      if (act && !noYes) yesUsed = { key: act.key, failed: actFailed(s, act) };
       if (s.outcome.kind === "cancelled") {
         // Cut off by an interrupt the run itself was not stopped by (a pause dropped it): told, and planned again.
         history.push({ call, assistant, result: JSON.stringify({ cancelled: true }) }, ...extra);
@@ -567,6 +615,8 @@ export class OperatorRun {
         if (s.outcome.kind === "ok" && isFields(result) && result.allowed === true) {
           yesAt = this.steps;
           yesQuestion = typeof call.args.question === "string" ? call.args.question : "";
+          yesUsed = undefined;
+          gated = 0;
         }
       } else if (s.outcome.kind === "ok" && !s.notRun && (look.content || (look.typed.length > 0 && !(yesAt > contentAt && heard(look.typed, yesQuestion))))) contentAt = this.steps;
       if (look.typed.length || look.content) typedAny = true;
