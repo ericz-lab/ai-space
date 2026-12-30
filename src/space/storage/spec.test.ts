@@ -30,6 +30,8 @@ describe("parseStorageSpec", () => {
     expect(() => parseStorageSpec({ databases: "x" })).toThrow(/list/);
     expect(() => parseStorageSpec({ databases: [{ backend: "sqlite" }] })).toThrow(/name/);
     expect(() => parseStorageSpec({ databases: ["a", "a"] })).toThrow(/duplicate/);
+    expect(() => parseStorageSpec({ databases: ["cache-a", "cache_a"] })).toThrow("databases cache-a and cache_a would both be DATABASE_URL_CACHE_A");
+    expect(parseStorageSpec({ databases: ["main", "main-a", "main-b"] }).databases).toHaveLength(3);
     expect(() => parseStorageSpec({ databases: ["../x"] })).toThrow(/name/);
   });
 });

@@ -1,4 +1,4 @@
-import { type BlobBackend, type BlobSpec, DEFAULT_DATABASE_NAME, type DatabaseSpec, type Dialect, EMPTY_STORAGE, NAME_PATTERN, PREFIX_PATTERN, type StorageSpec } from "./types.ts";
+import { type BlobBackend, type BlobSpec, DEFAULT_DATABASE_NAME, type DatabaseSpec, type Dialect, EMPTY_STORAGE, NAME_PATTERN, PREFIX_PATTERN, type StorageSpec, databaseEnvName } from "./types.ts";
 import { isFields } from "../decode.ts";
 
 /**
@@ -40,10 +40,14 @@ export function parseStorageSpec(raw: unknown): StorageSpec {
       });
     });
   }
-  const seen = new Set<string>();
+  // By the variable an app gets them in: `cache-a` and `cache_a` would share one, and the later replace the earlier.
+  const seen = new Map<string, string>();
   for (const d of databases) {
-    if (seen.has(d.name)) throw new Error(`storage: duplicate database name: ${d.name}`);
-    seen.add(d.name);
+    const variable = databaseEnvName(d.name);
+    const other = seen.get(variable);
+    if (other === d.name) throw new Error(`storage: duplicate database name: ${d.name}`);
+    if (other !== undefined) throw new Error(`storage: databases ${other} and ${d.name} would both be ${variable}; rename one`);
+    seen.set(variable, d.name);
   }
   const blobs = parseBlobs(raw.blobs);
   return { databases, ...(blobs ? { blobs } : {}) };
