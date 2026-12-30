@@ -85,8 +85,11 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
   const [actErr, setActErr] = useState("");
   const request = useRef(0);
   const id = topic?.id ?? null;
+  // A reload asked for by another topic's order or change, answered after this one was opened, is not this one's.
+  const shown = useRef(id);
+  shown.current = id;
   const load = () => {
-    if (!topic) return;
+    if (!topic || shown.current !== topic.id) return;
     const mine = ++request.current;
     getJson<{ orders: OrderView[]; topic?: TopicView; delegations?: DelegationView[]; transcript?: ImportedTranscript }>(`/api/orders/topics/${topic.id}`)
       .then((d) => { if (mine !== request.current) return; setOrders(d.orders); setDelegations(d.topic?.delegations ?? d.delegations ?? null); setImported(d.transcript ?? null); setErr(""); })
@@ -147,8 +150,10 @@ function useGroupData(group: GroupView | null) {
   const [actErr, setActErr] = useState("");
   const request = useRef(0);
   const id = group?.id ?? null;
+  const shown = useRef(id);
+  shown.current = id;
   const load = () => {
-    if (!group) return;
+    if (!group || shown.current !== group.id) return;
     const mine = ++request.current;
     getJson<{ messages: GroupMessageView[] }>(`/api/orders/groups/${group.id}`)
       .then((d) => { if (mine === request.current) { setMessages(d.messages); setErr(""); } })
