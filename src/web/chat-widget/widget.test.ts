@@ -43,6 +43,9 @@ describe("chat widget", () => {
 
   test("markdown escapes first and renders the usual blocks", () => {
     expect(renderMd("# T\n\n- a <b>\n\n`x`")).toBe("<h2>T</h2><ul><li>a &lt;b&gt;</li></ul><p><code>x</code></p>");
+    expect(renderMd("```npm install```\nthen")).toContain("<code>npm install</code>");
+    expect(renderMd("```npm install```\nthen")).not.toContain("<pre>");
+    expect(renderMd("```sh\nls\n```\nthen")).toBe("<pre><code>ls</code></pre><p>then</p>");
     expect(renderMd("![p](/x/1.png)")).toContain('<img src="/x/1.png"');
     expect(renderMd("![p](javascript:alert(1))")).not.toContain("<img");
   });
