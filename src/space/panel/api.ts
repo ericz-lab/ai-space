@@ -18,7 +18,6 @@ import { error, json, type Handler } from "../http.ts";
 export type CheckView = ManifestCheck & { id: string; app: string; appTitle: string; url: string; i18n?: Record<string, { appTitle?: string; title?: string; description?: string }> };
 import { retireAppDir } from "./uninstall.ts";
 import { EMBED_HEADERS, type WidgetActResult, type WidgetFeed, sourceUrl } from "./widgets.ts";
-import { NoPet, type PetFeed } from "./pets.ts";
 import type { SpaceMood } from "./mood.ts";
 import { bodyFields } from "../decode.ts";
 
@@ -39,10 +38,7 @@ import { bodyFields } from "../decode.ts";
  *   GET    /api/widgets/:app/:name/embed the page of a `kind: embed` widget, proxied from its source
  *   POST   /api/widgets/:app/:name/action   { action, value? }: forwards a declared action to the widget's source, answers the fresh card
  *   POST   /api/widgets/:app/:name/refresh  drops the widget's cache and answers the fresh card (local widgets only)
- *   GET    /api/pets                     the desk pets apps declare (docs/app-spec.md#pets)
  *   GET    /api/pets/mood                the Space's mood for the panel's own pet and the clients' (docs/app-spec.md#space-mood)
- *   GET    /api/pets/:app/:name/sheet    a pet's sprite sheet, proxied from its source
- *   GET    /api/pets/:app/:name/mood     what the pet does now, from its mood source
  *   GET    /api/panel/layout             order + hidden
  *   PUT    /api/panel/layout             { order?: { apps?, agents?, widgets? }, hidden?, sizes?, hiddenWidgets?, screens?, frames?, widgetAlign? }
  *   GET    /api/panel/appcolor?app=      <meta name="theme-color"> of the app's entry page
@@ -77,8 +73,6 @@ export type PanelApiOptions = {
   registry: AppRegistry;
   layout: LayoutStore;
   widgets: WidgetFeed;
-  /** Desk pets apps declare; absent = none are offered. */
-  pets?: PetFeed;
   /** The Space's own mood (agent turns, approvals, inbox, feedback); absent = always idle. */
   mood?: SpaceMood;
   health: HealthProbe;
@@ -165,7 +159,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
       try {
         return await h(req, server);
       } catch (e) {
-        return e instanceof NotFound || e instanceof IconNotFound || e instanceof NoPet ? error(404, e.message) : error(400, (e as Error).message ?? String(e));
+        return e instanceof NotFound || e instanceof IconNotFound ? error(404, e.message) : error(400, (e as Error).message ?? String(e));
       }
     };
 
@@ -419,33 +413,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
       }),
     },
 
-    "/api/pets": {
-      GET: wrap(async () => json({ ok: true, pets: opts.pets?.list(new Set(layout.read().hidden)) ?? [] })),
-    },
-
     "/api/pets/mood": {
       GET: wrap(async () => json(opts.mood?.read() ?? { ok: true, state: "idle", move: "roam", counts: { running: 0, waiting: 0, failed: 0, unread: 0, alerts: 0, feedback: 0, problems: 0 }, agents: {}, asOf: new Date().toISOString() })),
-    },
-
-    "/api/pets/:app/:name/sheet": {
-      GET: wrap(async (req) => {
-        if (!opts.pets) throw new NotFound("no pets");
-        let sheet: { type: string; bytes: Uint8Array };
-        try {
-          sheet = await opts.pets.sheet(name(req.params.app), name(req.params.name));
-        } catch (e) {
-          if (e instanceof NoPet) throw e;
-          return error(502, String((e as Error).message ?? e).slice(0, 200));
-        }
-        return new Response(sheet.bytes as BodyInit, { headers: { "content-type": sheet.type, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" } });
-      }),
-    },
-
-    "/api/pets/:app/:name/mood": {
-      GET: wrap(async (req, server) => {
-        if (!opts.pets) throw new NotFound("no pets");
-        return json(await opts.pets.mood(name(req.params.app), name(req.params.name), isLocal(req, server)));
-      }),
     },
 
     "/api/panel/layout": {

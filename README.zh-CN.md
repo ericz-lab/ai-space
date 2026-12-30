@@ -151,7 +151,7 @@ space remote pair
 
 - **客户端。** 任意浏览器里的 web 面板、Mac / Linux / Windows 上的 AI Space Desktop、移动端 app、`space` CLI，以及用共享 skills 开发 app 的编程 agent。它们都通过同一个 Space API 访问 Space。
 - **AI Space Server。** 每台机器一个 Space。在桌面电脑上，它由 AI Space Desktop 自带并安装；在服务器或无界面的机器上，用一条命令从发布版的服务端归档安装（`curl -fsSL https://ai-space.me/install.sh | bash`），开发和 git-push 部署则从源码安装（`deploy/install.sh`）。Space 服务（Bun）提供 Space API 和面板，处理登录，维护 app 注册表，为 app 分配主机名，并运行 package gateway。
-- **App。** 来自 app 目录的签名包，或在 `app-src` 和 App Studio 里构建的源码 app。每个 app 可以带一个服务、widget、agent、任务和桌宠，并调用共享服务而不是各自造轮子：调度、总线、通知、对话、语音、存储、备份、服务托管、快捷指令、模型、终端和随手改。
+- **App。** 来自 app 目录的签名包，或在 `app-src` 和 App Studio 里构建的源码 app。每个 app 可以带一个服务、widget、agent 和任务，并调用共享服务而不是各自造轮子：调度、总线、通知、对话、语音、存储、备份、服务托管、快捷指令、模型、终端和随手改。
 - **Agent 运行时。** Agent 运行和模型调用交给 Claude Code、Codex、DeepSeek Harness、Antigravity CLI（`agy`，用于对话和 agent 任务）或 Anthropic API，按四个能力档位选择。
 - **工作区。** Space 拥有的一切都以普通文件和 SQLite 存在 `~/.ai-space` 里。
 - **Peers。** 一个 hub Space 用一个面板管理多台机器，把调用、模型运行和终端转发给各个 peer；每个 peer 保留自己的工作区。

@@ -743,7 +743,6 @@ The panel's server side:
 - `icons.ts` (icon packs: the panel's own icons over the manifests', under `<workspace>/icons/`) with `builtin-icons.ts` (the built-in tiles' default icons, which a pack's `space/<name>` replaces; pure, shared with the panel)
 - `health.ts` (service probe)
 - `widgets.ts` (widget feed and cache)
-- `pet-spec.ts` and `pets.ts` (the `pets:` manifest section, the pet list, sheet and mood proxy)
 - `mood.ts` (the Space's own mood for the built-in pets: `/api/pets/mood`)
 - `agent-states.ts` (each agent's working or waiting state in it, for the tiles' rings)
 - `blocks.ts` (the widget blocks contract: types and validation)
