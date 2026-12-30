@@ -75,7 +75,7 @@ import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNearRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
-import { createLogsRoutes } from "./space/logs/index.ts";
+import { createLogsRoutes, ownLogTemplate, rotateOwnLog } from "./space/logs/index.ts";
 import { DashboardService, DashboardStore, createDashboardRoutes, panelCatalogue } from "./space/dashboards/index.ts";
 import { ComponentService, ComponentStore, createComponentRoutes } from "./space/components/index.ts";
 import { InterfaceService, InterfaceStore, createInterfaceRoutes } from "./space/interface/index.ts";
@@ -673,6 +673,19 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // launchd appends to one file per app and never rotates it: keep each under its cap, hourly.
   if (config.supervisor === "space" && manager instanceof Launchctl) {
     const rotate = () => void manager.rotateLogs().then((apps) => apps.forEach((a) => console.error(`[services] ${a}: log rotated`)), (e) => console.error(`[services] log rotation: ${(e as Error).message}`));
+    rotate();
+    setInterval(rotate, 3_600_000).unref();
+  }
+
+  // Neither does what opens ai-space's own log where there is no journal (launchd, the Windows launcher).
+  if (logsToFile()) {
+    const rotate = () => {
+      try {
+        if (rotateOwnLog(join(ws.logs, "space.log"))) console.error("[services] space: log rotated");
+      } catch (e) {
+        console.error(`[services] space: log rotation: ${(e as Error).message}`);
+      }
+    };
     rotate();
     setInterval(rotate, 3_600_000).unref();
   }
@@ -1676,7 +1689,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runCaller: worktreeCaller,
         owner: selfOwner("a worktree's changes are the owner's or the turn's that works in them"),
       })],
-      ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
+      ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: ownLogTemplate(join(ws.logs, "space.log")) } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
       ["owner", createConversationRoutes({

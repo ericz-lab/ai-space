@@ -155,7 +155,7 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 
 - `server.ts` (the Server archive for any system and CPU, `--os --arch`, Windows included: committed tree, pure-JS production dependencies, the pinned Bun, downloaded and checked against Bun's `SHASUMS256.txt` for another target, `RELEASE.json`, and `payload.json` beside it; `--if-stale` keeps a current one)
 - `install.sh` (goes into the archive: releases side by side under `~/.local/share/ai-space`, `current`, rollback when the health check fails)
-- `install.ps1` (the same for Windows: the program under `%LOCALAPPDATA%\ai-space` with a `current` junction, the `space.cmd` command, the Task Scheduler service)
+- `install.ps1` (the same for Windows: the program under `%LOCALAPPDATA%\ai-space` with a `current` junction, the `space.cmd` command and, where the execution policy lets scripts run, `space.ps1`, the Task Scheduler service)
 - `get.sh` and `get.ps1` (the one-command Server install, published as the release's `install.sh` and `install.ps1` that `curl -fsSL https://ai-space.me/install.sh | bash` and `irm …/install.ps1 | iex` reach: the archive for this machine from the R2 mirror or GitHub, checked against `SHA256SUMS`, its own installer run with `AI_SPACE_INSTALLED_BY=script`; they refuse a Server from a source checkout)
 - `smoke.ts` (start an archive with no Bun on PATH, upgrade it on the same workspace)
 - `manifest.ts` (`SHA256SUMS`, `manifest.json` with each file's `stable` name for the mirror, release notes; refuses any file but the clients, the Server archives and the two installers, each once under its versioned name, and a release that lacks one)
@@ -571,7 +571,7 @@ The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk)
 
 ### src/space/logs/
 
-An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
+An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `own-log.ts` (ai-space's own `logs/space.log` on macOS and Windows: kept under 10 MiB, and read with the generation before), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
 
 Design in `docs/cli.md`.
 

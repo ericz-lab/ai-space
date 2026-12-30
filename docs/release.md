@@ -352,7 +352,8 @@ nothing and needs no sudo; run it as the owning user, never as root.
 On Windows 10 and 11 the archive's `install.ps1` (`release/install.ps1`) does the same on Windows
 itself, without WSL: the program under `%LOCALAPPDATA%\ai-space` as `releases\<version>` with a
 junction `current`, the workspace `%USERPROFILE%\.ai-space`, the `space` command
-(`%LOCALAPPDATA%\ai-space\bin\space.cmd`, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
+(`%LOCALAPPDATA%\ai-space\bin\space.cmd`, with a `space.ps1` for PowerShell beside it where the
+execution policy lets scripts run, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
 `Path` alone), and the background service, a Task Scheduler task started at logon
 ([below](#the-background-service)). It needs no elevation, Bun or account, waits for the health
 check, and puts the previous release (or the earlier build of the same version) back when the new
@@ -415,7 +416,7 @@ running, and that difference lives in one place: `space service` (`src/space/ser
 | Starts | at boot, with lingering on (`loginctl enable-linger`, asked for by the installer) | when the user logs in at the Mac |
 | After a crash | restarted (`Restart=on-failure`) | restarted (`KeepAlive`, not after a clean exit) |
 | On stop | SIGTERM, then the drain (`TimeoutStopSec=360`) | SIGTERM, then the drain (`ExitTimeOut` 360) |
-| Its log | the journal: `journalctl --user -u ai-space` | `<workspace>/logs/space.log` |
+| Its log | the journal: `journalctl --user -u ai-space` | `<workspace>/logs/space.log`; at boot and hourly, over 10 MiB, it is kept as `space.log.1` and started over |
 
 On Windows the manager is the Task Scheduler (`src/space/services/schtasks.ts`), and the service is a task, not a Windows service: a service runs in session 0 under another logon, where the user's agent CLIs are neither on the search path nor signed in, while a task in the user's own session has both.
 
@@ -427,7 +428,7 @@ On Windows the manager is the Task Scheduler (`src/space/services/schtasks.ts`),
 | Starts | when the user logs on |
 | After a crash | started again by the Task Scheduler, after a minute at the earliest, five times |
 | On stop | the process and everything it started are ended at once: Windows has no signal to drain on, so work in flight ends with it |
-| Its log | `<workspace>\logs\space.log` |
+| Its log | `<workspace>\logs\space.log`; at boot and hourly, over 10 MiB, it is kept as `space.log.1` and started over |
 
 Whether it runs is read from the workspace's lock (`run\service.lock`, `run\service.json`), which the service holds for its life and which names its pid: the Task Scheduler's own state comes back in the system's language, and its "end" stops the launcher but leaves what the launcher started.
 
