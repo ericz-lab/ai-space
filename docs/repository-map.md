@@ -259,6 +259,8 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `workspace-init.ts` is what `space init` and `install-defaults` do to a workspace: create it with a new `.env` and the `runtimes.yaml` of the agent CLIs found, clone the default apps (or run their installers), link the skills, write the router's first Caddyfile.
 
+`frontmatter.ts` reads the front matter of a SKILL.md or a memory: as YAML, or line by line where it is none.
+
 `skills.ts` links the shared skills and every app's skills into `<workspace>/.claude/skills/` (Claude Code) and `<workspace>/.agents/skills/` (Codex) on boot, `init` and each workspace sync.
 
 `guide.ts` generates the workspace `AGENTS.md` (template with a "This machine" section from `SPACE_NAME`, hostname, user and workspace path, plus the operator's `AGENTS.local.md`, written once) and links `CLAUDE.md` to it, on boot, `init` and each workspace sync, for sessions of any agent tool started by hand there.
