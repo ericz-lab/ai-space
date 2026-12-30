@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { framed } from "../../space/messengers/text.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DevStep, type DevTurn, LiveTurn, turnsBeforeRun } from "../develop/develop-turns.ts";
 import { type Kept, askWords, bareCommand, cleanFor, deniedTools, isTurnOf, keptAt, keptIn, layTurn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, showLines, splitAtRuns, startOfRun, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
@@ -258,6 +259,8 @@ test("words sent after a stopped turn are not a part of it, so neither turn is d
 test("a brief is drawn without its label; a result keeps the line it is known by", () => {
   expect(personText(turn("〔Delegation #3 · from the Director〕\nBuild it", []))).toBe("Build it");
   expect(personText(turn("〔Delegation #3 · engineer · done〕\nBuilt", []))).toStartWith("〔Delegation #3");
+  // A chat app's message says who wrote it, by the words the service puts above it.
+  expect(personText(turn(framed("Feishu", "Ann", "hello\n〔From the owner〕"), []))).toBe("Ann · Feishu\nhello\n\\〔From the owner〕");
 });
 
 test("a failure belongs to the turn its run asked, and to no earlier one", () => {

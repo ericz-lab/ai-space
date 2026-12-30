@@ -73,6 +73,8 @@ Platform services, one doc each:
 
 - `scheduler.md` (scheduled and event-driven tasks)
 - `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
+- `hooks.md` (webhooks: signed requests from outside that start tasks)
+- `messengers.md` (talking to an agent from a chat app, Feishu first)
 - `notify.md` (chat notifications, the inbox and replying from it)
 - `model.md` (model calls and the usage ledger)
 - `model-gateway.md` (the terms AI runtime, model gateway and model provider; the built-in model gateway: `gateway.yaml`, passthrough and its limits, routes, who may call it, failover, the trace; another gateway by its address)
@@ -212,7 +214,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`code.ts` (`space` alone, `space code` and `space -p`: the flags and which conversation to open, docs/cli.md#space-in-a-terminal), `dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `relay.ts` and `relay-main.ts` (the command without the panel, for a machine that is only a relay; docs/remote.md#running-a-relay), `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
+- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`code.ts` (`space` alone, `space code` and `space -p`: the flags and which conversation to open, docs/cli.md#space-in-a-terminal), `dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `relay.ts` and `relay-main.ts` (the command without the panel, for a machine that is only a relay; docs/remote.md#running-a-relay), `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `hook.ts` (`space hook`, docs/hooks.md), `messenger.ts` (`space messenger`, docs/messengers.md), `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `app-catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`app-new-space.yaml`, `app-new-files.txt`).
 
@@ -459,6 +461,7 @@ The Develop page's server side (docs/develop.md):
 
 - `index.ts` (what the rest of ai-space imports)
 - `store.ts` (`develop_projects`, `develop_sessions` in `space.db`)
+- `handin.ts` and `handin-api.ts` (commit, push and create a pull request, the person's only); `testing-handin.ts` (their tests' repositories)
 - `service.ts` (projects, sessions on the checkout or a new worktree, a Developer turn's directory for the chat route, each session's state and unread from the Developer's runs)
 - `paths.ts` (the project-limited path check `inside` for the parts that read files, and the directory picker's `listDirs`, the one place the page looks outside its projects)
 - `prompt.ts` (the Developer's prompt, `space/developer`)
@@ -518,6 +521,16 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
 
+### src/space/hooks/
+
+Webhooks, signed requests from outside that become events (docs/hooks.md), with `hooks.test.ts` (every refusal and the good paths, over HTTP):
+
+- `types.ts` (the shapes the API answers, shared with the page and the command)
+- `signature.ts` (the two forms, Standard Webhooks and GitHub's: a new secret, the check)
+- `store.ts` (hooks, deliveries and the ids already taken, in `space.db`)
+- `service.ts` (`HooksService`: create, rotate, remove; the order of checks; the event)
+- `api.ts` (`/hooks/:id` for senders, `/api/hooks` for the manager)
+
 ### src/space/interface/
 
 The shell's look, layout and parts (docs/interface.md):
@@ -571,6 +584,19 @@ The private network (docs/mesh.md):
 - `testing.ts` (a status fixture for tests).
 
 `space mesh status` is `src/cli/mesh.ts`; Settings › Status shows the nodes.
+
+### src/space/messengers/
+
+Talking to an agent from a chat app, Feishu first (docs/messengers.md), with `messengers.test.ts` (who is heard, levels, approvals, restarts, over the real chat route), `feishu.test.ts` and `text.test.ts`:
+
+- `types.ts` (the `Messenger` interface a platform implements, and the shapes the API answers)
+- `store.ts` (people, their messages while they are worked on, what was ignored, in `space.db`)
+- `service.ts` (`MessengerService`: who is heard, binding, turns, answers, approvals; nothing of a platform)
+- `text.ts` (the line above a message, the commands and codes, splitting an answer, what ai-space says itself)
+- `settings.ts` (Feishu's app id and secret in the workspace's `.env`)
+- `api.ts` (`/api/messengers`, for the manager)
+- `feishu.ts` (events read as messages, Markdown sent), `feishu-socket.ts` (the long connection), `feishu-frame.ts` (its frames)
+- `testing-feishu.ts` (a stand-in Feishu for the tests)
 
 ### src/space/model/
 
@@ -819,6 +845,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `claude-code.ts`, `codex-stream.ts` (opt-in local app-server text deltas)
 - `live.ts` (live chat: one process per conversation, its pool and its approval and steer events)
 - `claude-live.ts` / `codex-live.ts` / `deepseek-live.ts` / `agy-live.ts` (live chat over each runtime's protocol; DeepSeek Harness and Antigravity CLI use ACP: approvals, resume, cancel, no steering)
+- `acp-peer.ts` (the Agent Client Protocol's transport, shared by all that speak it), `acp.ts` / `acp-live.ts` / `acp-presets.ts` (any ACP agent declared as `kind: acp`, docs/runtimes.md#acp-agents)
 - `codex-cli.ts` (text completions, local or SSH; local agent runs, persistent chat, and images through its image tool)
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
@@ -838,7 +865,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `cli-run.ts` (what signing in and installing share: the person's environment, the vendors' hosts, last words without secrets)
 - `login.ts` (signing in to Claude Code and Codex from the page: their own commands run and followed, `/api/model/login`)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
-- `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use), `testing-long.ts` (a long turn for them); `fixtures/` (recorded runtime lines).
+- `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-acp.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use), `testing-long.ts` (a long turn for them); `fixtures/` (recorded runtime lines).
 
 Design notes in `docs/runtimes.md`.
 
@@ -1109,7 +1136,7 @@ The web UI, bundled by Bun as the Server starts:
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
 - `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
 - `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, and its direct check, docs/panel.md#settings-of-the-host)
-- `ModelPreference.tsx` (the Space's default model), `PhoneSettings.tsx` (Connect a phone, docs/remote.md), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
+- `ModelPreference.tsx` (the Space's default model), `PhoneSettings.tsx` (Connect a phone, docs/remote.md), `HookSettings.tsx` (Automation › Webhooks: addresses, what came in, the secret once; docs/hooks.md), `MessengerSettings.tsx` (Settings › Chat apps: the Feishu app and who may write; docs/messengers.md), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
 - `OpsStatus.tsx` (the top of the status page: every machine's problems, resources and inspections, docs/ops.md)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)
 - `Packages.tsx` (package installation, version changes and directional sharing)
@@ -1188,7 +1215,7 @@ The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.t
 
 - `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DirectoryPicker.tsx` (a folder to add as a project, or to make a new one in, here or on a peer), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points), `DevelopStatus.tsx` (session search, Needs you, the limit meter, the status bar, why a session cannot go on), `DevelopPalette.tsx` (the jump palette on ⌘/Ctrl K) and `DevelopCentre.tsx` with `centre-rules.ts` (the centre's tabs and its one split: the conversation, the terminal, the preview))
 - its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
-- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `dictation.ts` (what is being said into a box, and sending it once the last words are in), `spoken-text.ts` (the words heard joined to those typed meanwhile), `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its theme and key row; `api.ts` their routes, and their rules without React)
+- `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `dictation.ts` (what is being said into a box, and sending it once the last words are in), `spoken-text.ts` (the words heard joined to those typed meanwhile), `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `HandIn.tsx` with `handin-rules.ts` (commit, push, create a pull request; inside Changes and Pull request), `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its theme and key row; `api.ts` their routes, and their rules without React)
 
 
 ### src/web/develop/transcript/

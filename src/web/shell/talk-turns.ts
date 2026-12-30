@@ -183,8 +183,12 @@ export function mergeChildren(turns: LaidTurn[]): LaidTurn[] {
 
 /** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */
 export const cleanFor = (agent: string) => (agent === "space/director" ? liveWords : (x: string) => x);
-/** What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). */
-export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
+/**
+ * What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). Of the line above a
+ * chat app's message (messengers/text.ts) only who wrote it is left.
+ */
+export const personText = (turn: DevTurn): string | null =>
+  turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "").replace(/^〔From ([^·〕]+) · ([^·〕]+) · written by a person [^〕]*〕\n/, "$2 · $1\n") || turn.person;
 
 /**
  * Where the turn that runs begins in a transcript read while it ran, or its length when it is not in it

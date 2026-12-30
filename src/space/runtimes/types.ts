@@ -13,7 +13,7 @@ import type { ChatImage } from "../agents/images.ts";
  * runs.
  */
 
-export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli", "agy-cli"] as const;
+export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli", "agy-cli", "acp"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** A runtime's name in the configuration and in the ledger (`claude`, `api`, `dsh`). */
@@ -140,7 +140,7 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number];
  * `compact`, the conversation's context summarized on request (`command` in the chat route); `aside`, a
  * side question answered on a throwaway copy (`aside` there; docs/runtimes.md#compact-and-side-questions).
  * DeepSeek Harness reads `plan` as its read-only default and has none of the others; a runtime
- * without chat has none.
+ * without chat has none. An ACP agent's are its adapter's own `features`: what it announced.
  */
 export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean; fork: boolean; compact: boolean; aside: boolean };
 
@@ -150,11 +150,12 @@ const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
   "deepseek-harness": { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
   "agy-cli": { plan: true, effort: true, steer: false, fork: false, compact: true, aside: true },
   "anthropic-api": { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
+  acp: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
 };
 
-/** A runtime's chat features, from its kind; all false for a runtime that does not chat. */
-export function chatFeatures(r: { kind: string; capabilities: { chat: boolean } }): ChatFeatures {
-  const known = CHAT_FEATURES[r.kind as RuntimeKind];
+/** A runtime's chat features: its own where it tells them, else its kind's; all false for a runtime that does not chat. */
+export function chatFeatures(r: { kind: string; capabilities: { chat: boolean }; features?: ChatFeatures }): ChatFeatures {
+  const known = r.features ?? CHAT_FEATURES[r.kind as RuntimeKind];
   return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false };
 }
 
@@ -388,6 +389,8 @@ export type RuntimeAdapter = {
   /** The machine `complete` runs on when it is not this one (a peer or a `machines:` entry); the ledger's `machine`. */
   readonly machine?: string;
   readonly capabilities: Capabilities;
+  /** The chat features of this very runtime, where they are not its kind's (an ACP agent's, learned from what it announces). */
+  readonly features?: ChatFeatures;
   complete(input: CompleteInput, signal?: AbortSignal, onDelta?: OnDelta): Promise<CompleteOutcome>;
   runAgent(run: AgentRun): Promise<AgentOutcome>;
   /**
@@ -546,11 +549,33 @@ export type AgyCliSpec = {
   bin: string[];
 };
 
+/** The agent's mode that stands for each of ai-space's permission levels, by the agent's own ids. */
+export type AcpModes = { ask?: string; edit?: string; plan?: string; full?: string };
+/** `modes.ask`: the agent has no mode to set, and its own configuration makes it ask before it acts; the owner says so. */
+export const ACP_OWN_ASK = "own";
+
+/**
+ * Any agent that speaks the Agent Client Protocol over stdio (docs/runtimes.md#acp-agents): chat and
+ * agent runs, on this machine only. A preset's values are filled in when the file is read.
+ */
+export type AcpSpec = {
+  name: string;
+  kind: "acp";
+  /** The command and its arguments; together what is started. */
+  bin: string[];
+  args: string[];
+  /** What the messages call it. */
+  title: string;
+  /** Plain settings for the agent's environment; never a key or token. */
+  env: Record<string, string>;
+  modes: AcpModes;
+};
+
 export const MODEL_TIERS = ["basic", "junior", "intermediate", "advanced"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 export type TierModels = Partial<Record<ModelTier, string>>;
 
-export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec | AgyCliSpec) & { models?: TierModels };
+export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec | AgyCliSpec | AcpSpec) & { models?: TierModels };
 
 export type RuntimesConfig = {
   /**

@@ -224,3 +224,39 @@ describe("fallback lists (docs/model-machines.md#fallback)", () => {
     expect(() => parseRuntimesYaml("runtimes:\n  codex: { kind: codex-cli, models: { basic: openai/gpt-6-luna } }\n")).toThrow(/concrete model/);
   });
 });
+
+describe("an ACP agent", () => {
+  const yaml = (body: string) => parseRuntimesYaml(`runtimes:\n  mine:\n    kind: acp\n${body.split("\n").map((l) => `    ${l}`).join("\n")}\n`, {}).config.runtimes[0]!;
+
+  test("is declared with a command, or by a preset whose values the file's own win over", () => {
+    expect(yaml("bin: /opt/agent\nargs: [serve, --stdio]\nenv: { REGION: eu, RETRIES: 3 }\nmodes: { ask: careful }\nmodels: { basic: acme/small-1, advanced: '[\"acme\",\"big\"]' }")).toEqual({
+      name: "mine", kind: "acp", title: "mine", bin: ["/opt/agent"], args: ["serve", "--stdio"], env: { REGION: "eu", RETRIES: "3" }, modes: { ask: "careful" }, models: { basic: "acme/small-1", advanced: '["acme","big"]' },
+    });
+    expect(yaml("preset: gemini-cli")).toEqual({ name: "mine", kind: "acp", title: "Gemini CLI", bin: ["gemini"], args: ["--acp"], env: {}, modes: { ask: "default", edit: "autoEdit", plan: "plan", full: "yolo" } });
+    expect(yaml("preset: gemini-cli\nbin: /opt/gemini\nargs: [--acp, --debug]\nmodes: { plan: look }")).toMatchObject({ bin: ["/opt/gemini"], args: ["--acp", "--debug"], modes: { ask: "default", plan: "look" } });
+    // What asks nothing by itself, or does not say, is not called ask-first.
+    for (const preset of ["opencode", "copilot-cli", "kiro-cli"]) expect(yaml(`preset: ${preset}`)).toMatchObject({ modes: {} });
+    expect(yaml("preset: goose")).toMatchObject({ modes: { ask: "approve", full: "auto" } });
+    expect(yaml("preset: opencode\nmodes: { ask: own }")).toMatchObject({ modes: { ask: "own" } });
+  });
+
+  test("is refused with what is wrong", () => {
+    for (const [body, why] of [
+      ["args: [acp]", "bin must name the agent's command"],
+      ["preset: nobody", "preset must be one of gemini-cli"],
+      ["preset: goose\nssh: box", 'unknown key "ssh"'],
+      ["preset: goose\nenv: { OPENAI_API_KEY: x }", "looks like a secret"],
+      ["preset: goose\nenv: { SPACE_RUN_TOKEN: x }", "ai-space's own"],
+      ["preset: goose\nmodes: { careful: x }", 'unknown level "careful"'],
+      ["preset: gemini-cli\nmodes: { ask: own }", "goes with no other mode"],
+    ] as const) expect(() => yaml(body)).toThrow(why);
+    expect(() => parseRuntimesYaml("runtimes: { a: { kind: acp, preset: goose }, c: { kind: codex-cli } }\nfallback: { c/basic: [a/basic] }", {})).toThrow("(acp) does not support completions");
+  });
+
+  test("offers its own model where none is named, for chat and not for answers", () => {
+    const registry = new RuntimeRegistry(parseRuntimesYaml("runtimes: { a: { kind: acp, preset: goose, models: { advanced: x/big } } }", {}).config);
+    expect(registry.tierOptions().map((o) => [o.value, o.model])).toEqual([["a/intermediate", "a"], ["a/advanced", "x/big"]]);
+    expect(registry.list()[0]).toMatchObject({ kind: "acp", capabilities: { complete: false, agent: true, chat: true }, features: { plan: false, effort: false, fork: false } });
+    expect(registry.resolve("a/x/other").model).toBe("x/other");
+  });
+});

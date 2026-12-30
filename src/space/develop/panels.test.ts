@@ -419,6 +419,11 @@ describe("pull request", () => {
     expect(m.count).toBe(1);
     expect(m.message).toContain(`branch fix checked out in ${dir}, has 1 failing check.`);
     expect(m.message).toContain("fix in that directory");
+    // On another branch it is that branch's no longer; back on the first it is known still.
+    await git(dir, "checkout", "-q", "-b", "next");
+    expect(await p.pr(980)).toEqual({ kind: "checkout", branch: "next", pr: null });
+    expect((await p.facts(980)).pr).toBeNull();
+    expect([p.lastPr(980, "next"), p.lastPr(980, "fix")?.number]).toEqual([null, 12]);
   });
 
   test("no pull request for the branch, and a detached HEAD, say so", async () => {

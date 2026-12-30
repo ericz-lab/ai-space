@@ -74,7 +74,7 @@ describe("dispatch", () => {
   });
 
   test("a mistyped noun is not a path, a mistyped flag names the nearest, a path names the command", async () => {
-    expect(await opened(["work"])).toEqual(["space: unknown command: work (space help lists them)"]);
+    expect(await opened(["work"])).toEqual(["space: unknown command: work; did you mean: space hook?"]);
     expect(await opened(["stauts"])).toEqual(["space: unknown command: stauts; did you mean: space status?"]);
     expect(await opened(["--contineu"])).toEqual(["space: unknown command: --contineu; did you mean: space --continue?"]);
     expect(await opened(["./work"])).toEqual(["space: unknown command: ./work (to work in a directory: space code ./work)"]);

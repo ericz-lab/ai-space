@@ -352,8 +352,8 @@ export async function loadPeer<T extends object>(peer: string, path: string, pic
 
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const j = (await r.json()) as T & { ok: boolean; error?: string; code?: string };
-  if (!j.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), j.code ? { code: j.code } : {});
+  const j = (await r.json()) as T & { ok: boolean; error?: string; code?: string; reason?: string };
+  if (!j.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), j.code ? { code: j.code } : {}, j.reason ? { reason: j.reason } : {});
   return j;
 }
 
@@ -457,7 +457,7 @@ export type InboxThreadView = {
   replies: InboxReplyView[];
 };
 export type InboxReplyView = { id: number; kind: "text" | "action" | "answer"; text: string; ok: boolean; result: string; how?: "order" | "steer" | "turn" | "event" | "answer"; order?: number; url?: string; at: string };
-export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
+export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string; hook?: string };
 export type CapabilityApp = {
   app: string;
   peer?: string;

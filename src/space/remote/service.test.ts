@@ -44,6 +44,8 @@ async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLim
     "/pages/open/*": seen, "/pages/preview/*": (req: Request) => { reached.push("preview"); return Response.redirect(`https://x/pages/open/signed/${new URL(req.url).pathname}`, 302); },
     "/api/threads/:id": { GET: seen }, "/api/terminal/:id": { GET: seen, POST: seen }, "/api/service-tokens": { GET: seen },
     "/api/model/gateway": { GET: seen }, "/api/model/gateway/providers/:name/key": { PUT: seen }, "/api/peers": { GET: seen, POST: seen }, "/api/tasks": { GET: seen, POST: seen }, "/api/tasks/:id": { PATCH: seen }, "/api/packages": { GET: seen, POST: seen }, "/api/peers/:peer/migrate": { POST: seen }, "/api/peers/:peer/rename": { POST: seen }, "/api/panel/connections": { GET: seen, POST: seen }, "/api/panel/connections/:id": { DELETE: seen },
+    "/hooks/:id": { POST: seen }, "/api/hooks": { GET: seen, POST: seen }, "/api/hooks/:name": { DELETE: seen }, "/api/hooks/:name/rotate": { POST: seen },
+    "/api/messengers": { GET: seen }, "/api/messengers/feishu": { POST: seen, DELETE: seen }, "/api/messengers/feishu/people": { POST: seen }, "/api/messengers/feishu/people/:name": { PATCH: seen, DELETE: seen },
   };
   let label = "";
   const ca = await testAuthority(() => [`${label}.${ZONE}`, `*.${label}.${ZONE}`], () => relay.proofs(`_acme-challenge.${label}.${ZONE}`));
@@ -192,10 +194,17 @@ test("a phone reads which machines and models there are, and changes neither", a
   const cookie = await s.pair();
   const status = async (method: string, path: string) => (await s.call(path, { method, headers: { cookie } })).status;
   expect(await status("PATCH", "/api/tasks/a")).toBe(200);
-  for (const path of ["/api/model/gateway", "/api/peers", "/api/panel/connections", "/api/tasks"]) expect(`${path} ${await status("GET", path)}`).toBe(`${path} 200`);
+  for (const path of ["/api/model/gateway", "/api/peers", "/api/panel/connections", "/api/tasks", "/api/hooks", "/api/messengers"]) expect(`${path} ${await status("GET", path)}`).toBe(`${path} 200`);
   s.reached.length = 0;
-  for (const [m, p] of [["PUT", "/api/model/gateway/providers/x/key"], ["POST", "/api/peers"], ["POST", "/api/peers/box/migrate"], ["POST", "/api/peers/box/rename"], ["POST", "/api/panel/connections"], ["DELETE", "/api/panel/connections/x"], ["POST", "/api/tasks"], ["POST", "/api/packages"], ["POST", "/api/panel/packages"], ["GET", "/api/service-tokens"]]) expect(`${p} ${await status(m!, p!)}`).toBe(`${p} 403`);
+  for (const [m, p] of [["PUT", "/api/model/gateway/providers/x/key"], ["POST", "/api/peers"], ["POST", "/api/peers/box/migrate"], ["POST", "/api/peers/box/rename"], ["POST", "/api/panel/connections"], ["DELETE", "/api/panel/connections/x"], ["POST", "/api/tasks"], ["POST", "/api/packages"], ["POST", "/api/panel/packages"], ["GET", "/api/service-tokens"], ["POST", "/api/hooks"], ["DELETE", "/api/hooks/x"], ["POST", "/api/hooks/x/rotate"], ["POST", "/api/messengers/feishu"], ["DELETE", "/api/messengers/feishu"], ["POST", "/api/messengers/feishu/people"], ["PATCH", "/api/messengers/feishu/people/x"], ["DELETE", "/api/messengers/feishu/people/x"]]) expect(`${p} ${await status(m!, p!)}`).toBe(`${p} 403`);
   expect(s.reached).toEqual([]);
+});
+
+test("no webhook comes in through the relay: its sender is no paired device (docs/hooks.md#the-address)", async () => {
+  const s = await setup();
+  await on(s);
+  const r = await s.call("/hooks/abc", { method: "POST", headers: { "x-hub-signature-256": "sha256=00", "content-type": "application/json" }, body: "{}" });
+  expect([r.status, s.reached]).toEqual([401, []]);
 });
 
 test("a Space the relay does not take says so, with the name to put on its list", async () => {

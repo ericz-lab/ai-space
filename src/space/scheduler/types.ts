@@ -81,6 +81,8 @@ export type SpaceEvent = {
   at: number;
   /** The peer it was mirrored from (docs/peers.md); absent = published on this machine. */
   peer?: string;
+  /** The webhook it came in by (docs/hooks.md): its data was written outside this Space. */
+  hook?: string;
 };
 
 export type EventInput = {
@@ -90,6 +92,8 @@ export type EventInput = {
   /** Mirrored from a peer: its name, and the moment it was published there. */
   peer?: string;
   at?: number;
+  /** The webhook it came in by. Set by the hooks service and the peer mirror only, never from what an app publishes. */
+  hook?: string;
 };
 
 export type TaskState = {

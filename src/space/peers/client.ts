@@ -65,7 +65,7 @@ export type PeerModelInfo = {
  * One event of a peer's page, read leniently: an event without a numeric id or a string app and name
  * is skipped, as it always was; a missing or odd `at` falls back to the time it arrived.
  */
-const peerEvent = lenient(object({ id: number, app: string, name: string, at: lenient(string), data: unknown }));
+const peerEvent = lenient(object({ id: number, app: string, name: string, at: lenient(string), data: unknown, hook: lenient(string) }));
 
 /**
  * One request over a package connection's channel (packages/links.ts `request`): what a peer whose config
@@ -294,7 +294,7 @@ export class PeerClient {
     const events = body.events.flatMap((e: unknown, i) => peerEvent(e, `events[${i}]`) ?? []);
     const before = this.cursor;
     if (events.length) {
-      const inputs: EventInput[] = events.map((e) => ({ app: e.app, name: e.name.slice(e.app.length + 1), data: fieldsOrNull(e.data) ?? {}, peer: this.name, at: (e.at !== undefined && Date.parse(e.at)) || this.now() }));
+      const inputs: EventInput[] = events.map((e) => ({ app: e.app, name: e.name.slice(e.app.length + 1), data: fieldsOrNull(e.data) ?? {}, peer: this.name, at: (e.at !== undefined && Date.parse(e.at)) || this.now(), ...(e.hook ? { hook: e.hook } : {}) }));
       this.opts.onEvents?.(this.name, inputs);
       this.cursor = events[events.length - 1]!.id;
     }
