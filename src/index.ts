@@ -55,11 +55,13 @@ import { createBrowserRoutes, createPeerBrowserRoutes, waitingOn } from "./space
 import { BrowserService } from "./space/browser/service.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
-import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
+import { DEVELOP_COMMIT_TAG, DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { pullRequestBase, recentBranches } from "./space/develop/branches.ts";
 import { runGh } from "./space/worktrees/pr.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
+import { HandInService } from "./space/develop/handin.ts";
+import { createDevelopHandInRoutes } from "./space/develop/handin-api.ts";
 import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
 import { developerSystemPrompt } from "./space/develop/prompt.ts";
@@ -340,7 +342,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   runtimes.setClaude(foundClaude);
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
-  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
+  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [DEVELOP_COMMIT_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
     // ai-space's own calls by tag (docs/model.md#app-models), each on the basic tier unless overridden.
@@ -1135,6 +1137,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // Rewind: going back to before a turn, in the files and the conversation, and its undo (docs/develop.md#checkpoints-and-rewind).
   const developRewind = new RewindService({ store: developStore, rewinds: new RewindStore(store.db), runs: agentRuns, runtimeKind: (name) => runtimes.get(name)?.kind, turns: developTurnLog });
+  // Commit, push and create a pull request, each on the person's own request (docs/develop.md#hand-in-commit-push-pull-request).
+  const developHandIn = new HandInService({
+    target: (id) => developPanels.target(id),
+    pr: { known: (id) => developPanels.lastPr(id), refresh: (id) => developPanels.refreshPr(id) },
+    busy: (cwd) => developRewind.busy({ cwd }),
+    ask: (prompt, system) => spaceCall(model, { prompt, system, model: spaceModel(DEVELOP_COMMIT_TAG), mode: "slim", tag: DEVELOP_COMMIT_TAG, tools: [], timeoutMs: 45_000, maxTokens: 500, thinking: 0 }, { budget: true }),
+  });
   develop = new DevelopService({
     store: developStore,
     hooks: developStatus,
@@ -1596,6 +1605,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       })],
       ["owner", developRoutes],
       ["owner", createDevelopPanelRoutes({ panels: developPanels, callerApp })],
+      ["owner", createDevelopHandInRoutes({ handin: developHandIn, callerApp, person: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) })],
       ["owner", createDevelopCliRoutes({ cli: developCli, service: develop!, callerApp })],
       // Preview: the Preview tab's address, the app the session is the source of, the frame's token and a look at a page's headers;
       // and the token check a page in the frame makes, public (docs/develop.md#preview).

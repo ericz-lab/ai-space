@@ -18,7 +18,7 @@ import type { DevelopSession } from "./store.ts";
  * the person's comments on them, the files, the pull request, and the snapshot taken before each turn.
  * What goes to the agent (the comments, the failing checks, the review comments) is answered as one
  * message for the page to send to the session, the way the person's own message goes: a steer while a
- * turn runs, the next turn otherwise. Nothing here commits, pushes or writes a file of the session's.
+ * turn runs, the next turn otherwise. Nothing here commits, pushes or writes a file of the session's: handing the work in is handin.ts.
  */
 
 export const MAX_COMMENT = 4_000;
@@ -208,6 +208,11 @@ export class PanelService {
   private knownPr(s: DevelopSession): PrView | null {
     if (s.worktreeId !== null) return this.opts.prs?.view(s.worktreeId) ?? null;
     return this.prs.get(s.id) ?? null;
+  }
+
+  /** The session's pull request as last looked up; null before a lookup (handin.ts). */
+  lastPr(id: number): PrView | null {
+    return this.knownPr(this.opts.session(id));
   }
 
   private async branchOf(cwd: string): Promise<string | null> {
