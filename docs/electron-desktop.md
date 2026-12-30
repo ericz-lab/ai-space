@@ -120,7 +120,8 @@ needs no data provider and no change in `src/web`. On the way:
 - `Set-Cookie` never reaches the page. The session keeps the cookies.
 - A page of the Space shown inside the panel (a backdrop, an embedded widget) gets a sandbox CSP.
 - The catalogue routes (`/api/apps`, `/api/agents`, `/api/widgets`, `/api/panel/layout`,
-  `/api/peers`, `/api/router`, `/api/space`, `/api/app-catalog`) and pictures are kept on disk.
+  `/api/peers`, `/api/router`, `/api/space`, `/api/app-catalog`) and pictures are kept on disk,
+  up to 100 MB a Space (`CACHE_MAX_BYTES`); past that the ones written longest ago are dropped first.
   When the Space cannot be reached they are answered from there. The panel then draws what it last
   had, under a line saying since when.
 

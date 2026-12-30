@@ -4,7 +4,7 @@
  * live under the cache folder, one file per request. No Electron here.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CachedAnswer, ProxyCache } from "./proxy.ts";
 
@@ -39,9 +39,23 @@ export class JsonFile<T> {
   }
 }
 
-/** The panel's last answers of one Space, on disk. */
+/** What one Space's answers may take on disk. */
+export const CACHE_MAX_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The panel's last answers of one Space, on disk. Past `maxBytes` those written longest ago are dropped, down
+ * to four fifths of it: an address that changes with a version would leave its old picture behind for good.
+ * An answer the panel still asks for is written again each time it comes, so it is not among them.
+ */
 export class FileCache implements ProxyCache {
-  constructor(readonly dir: string) {}
+  /** The folder's size as last measured, with what was written since; undefined before the first write. */
+  private bytes: number | undefined;
+  private trimming: Promise<void> | undefined;
+
+  constructor(
+    readonly dir: string,
+    private readonly maxBytes = CACHE_MAX_BYTES,
+  ) {}
 
   private file(key: string) {
     return join(this.dir, createHash("sha256").update(key).digest("hex").slice(0, 32));
@@ -61,9 +75,38 @@ export class FileCache implements ProxyCache {
   async put(key: string, a: CachedAnswer): Promise<void> {
     await writeAtomic(`${this.file(key)}.bin`, a.body);
     await writeAtomic(`${this.file(key)}.json`, JSON.stringify({ at: a.at, status: a.status, type: a.type, key }));
+    if (this.bytes !== undefined) this.bytes += a.body.byteLength;
+    if (this.bytes === undefined || this.bytes > this.maxBytes) await (this.trimming ??= this.trim().finally(() => (this.trimming = undefined)));
+  }
+
+  /** Measures the folder and drops the oldest answers when it is too large. */
+  private async trim(): Promise<void> {
+    const answers = new Map<string, { names: string[]; bytes: number; written: number }>();
+    let total = 0;
+    for (const name of await readdir(this.dir).catch(() => [])) {
+      const s = await stat(join(this.dir, name)).catch(() => undefined);
+      if (!s?.isFile()) continue;
+      // One answer's files (its body, its facts, a half-written one left by a crash) go together.
+      const id = name.split(".")[0]!;
+      const a = answers.get(id) ?? { names: [], bytes: 0, written: 0 };
+      a.names.push(name);
+      a.bytes += s.size;
+      a.written = Math.max(a.written, s.mtimeMs);
+      answers.set(id, a);
+      total += s.size;
+    }
+    if (total > this.maxBytes) {
+      for (const a of [...answers.values()].sort((x, y) => x.written - y.written)) {
+        if (total <= this.maxBytes * 0.8) break;
+        for (const name of a.names) await rm(join(this.dir, name), { force: true });
+        total -= a.bytes;
+      }
+    }
+    this.bytes = total;
   }
 
   async clear(): Promise<void> {
     await rm(this.dir, { recursive: true, force: true });
+    this.bytes = undefined;
   }
 }
