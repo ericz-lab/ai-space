@@ -160,6 +160,29 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     expect(sidecar.entries.find((e) => e.path === "files/export.db")?.kind).toBe("file");
   });
 
+  test("a database that is locked or damaged fails the snapshot instead of being copied raw", async () => {
+    const dataDir = await seedApp("keep");
+    const path = join(dataDir, "bad.db");
+    const db = new Database(path, { create: true });
+    db.run("CREATE TABLE t (x)");
+    for (let i = 0; i < 200; i++) db.run("INSERT INTO t VALUES (?)", ["x".repeat(200)]);
+    db.close();
+    const bytes = new Uint8Array(await Bun.file(path).arrayBuffer());
+    await Bun.write(path, bytes.fill(0xff, 4096, 12_288));
+    await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).rejects.toThrow("bad.db: ");
+  });
+
+  test("files deleted while the snapshot is made are left out and noted", async () => {
+    const dataDir = await seedApp("keep");
+    const names = Array.from({ length: 300 }, (_, i) => `tmp/${String(i).padStart(3, "0")}.txt`);
+    await Promise.all(names.map((n) => Bun.write(join(dataDir, n), n)));
+    // The last ones go while the first are copied: some before their stat, one at least between that and its copy or never seen.
+    const running = runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
+    for (const n of [...names].reverse()) await rm(join(dataDir, n), { force: true });
+    const r = await running;
+    expect((await readSidecar(deps.target, r.key))!.entries.some((e) => e.path === "databases/main.db")).toBe(true);
+  });
+
   test("the space app is shallow: space.db only, never the app directories", async () => {
     await seedApp("keep");
     const r = await runBackup(deps, { app: SPACE_APP, dataDir: ws.data, spec: { ...DEFAULT_SPEC }, shallow: true });

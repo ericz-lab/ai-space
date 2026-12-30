@@ -51,6 +51,16 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
   const wantFiles = spec.include.includes("files");
   const wantBlobs = spec.include.includes("blobs");
 
+  /** Copies a file into the stage, or notes that it is gone: whoever writes there goes on while this runs, and a file deleted since the listing must not end the snapshot. */
+  const copy = async (kind: SnapshotEntry["kind"], src: string, dest: string, path: string, shown: string) => {
+    try {
+      manifest.entries.push(await copyEntry(kind, src, dest, path));
+    } catch (e) {
+      if (await Bun.file(src).exists()) throw e;
+      manifest.skipped.push(`${shown}: gone while the snapshot was made`);
+    }
+  };
+
   const walk = async (dir: string, rel: string): Promise<void> => {
     let names: string[];
     try {
@@ -77,15 +87,21 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
           snapshotSqlite(path, dest);
           manifest.entries.push({ kind: "sqlite", path: `${STAGE_DATABASES}/${relPath}`, ...(await hashFile(dest)) });
         } catch (e) {
-          // Not a SQLite file after all (an app's own export, say): keep it as a plain file.
           await rm(dest, { force: true });
+          if (!(await Bun.file(path).exists())) {
+            manifest.skipped.push(`${relPath}: gone while the snapshot was made`);
+            continue;
+          }
+          // A database that is locked or damaged fails the snapshot: its raw copy could be torn, and would pass for a good one.
+          if (await isSqlite(path)) throw new Error(`${relPath}: ${(e as Error).message}`, { cause: e });
+          // Not a SQLite file after all (an app's own export, say): keep it as a plain file.
           manifest.skipped.push(`${relPath}: not a SQLite database (${(e as Error).message}); copied as a file`);
-          if (wantFiles) manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, relPath), `${STAGE_FILES}/${relPath}`));
+          if (wantFiles) await copy("file", path, join(stageDir, STAGE_FILES, relPath), `${STAGE_FILES}/${relPath}`, relPath);
         }
         continue;
       }
       if (!wantFiles) continue;
-      manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, relPath), `${STAGE_FILES}/${relPath}`));
+      await copy("file", path, join(stageDir, STAGE_FILES, relPath), `${STAGE_FILES}/${relPath}`, relPath);
     }
   };
   await walk(dataDir, "");
@@ -105,13 +121,7 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
         if (s.isDirectory()) {
           if (!matcher(relPath, true)) await copyTree(path, relPath);
         } else if (s.isFile() && !matcher(relPath, false)) {
-          try {
-            manifest.entries.push(await copyEntry("file", path, join(stageDir, STAGE_FILES, extra.as, relPath), `${STAGE_FILES}/${extra.as}/${relPath}`));
-          } catch (e) {
-            // ai-space goes on while this runs: a file deleted or renamed since the listing must not end the snapshot.
-            if (await Bun.file(path).exists()) throw e;
-            manifest.skipped.push(`${extra.as}/${relPath}: gone while the snapshot was made`);
-          }
+          await copy("file", path, join(stageDir, STAGE_FILES, extra.as, relPath), `${STAGE_FILES}/${extra.as}/${relPath}`, `${extra.as}/${relPath}`);
         }
       }
     };
@@ -134,9 +144,9 @@ export async function stageSnapshot(input: SnapshotInput): Promise<SnapshotManif
         for (const name of (await readdir(dir)).sort()) {
           const path = join(dir, name);
           const relPath = rel ? `${rel}/${name}` : name;
-          const s = await stat(path);
-          if (s.isDirectory()) await copyTree(path, relPath);
-          else if (s.isFile()) manifest.entries.push(await copyEntry("blob", path, join(stageDir, STAGE_BLOBS, relPath), `${STAGE_BLOBS}/${relPath}`));
+          const s = await stat(path).catch(() => undefined);
+          if (s?.isDirectory()) await copyTree(path, relPath);
+          else if (s?.isFile()) await copy("blob", path, join(stageDir, STAGE_BLOBS, relPath), `${STAGE_BLOBS}/${relPath}`, `${STAGE_BLOBS}/${relPath}`);
         }
       };
       await copyTree(blobDir, "");
@@ -167,6 +177,12 @@ export function snapshotSqlite(src: string, dest: string): void {
   } finally {
     db.close();
   }
+}
+
+const SQLITE_HEADER = "SQLite format 3\0";
+
+async function isSqlite(path: string): Promise<boolean> {
+  return (await Bun.file(path).slice(0, SQLITE_HEADER.length).text()) === SQLITE_HEADER;
 }
 
 async function pgDump(url: string, dest: string): Promise<void> {
