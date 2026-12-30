@@ -127,7 +127,7 @@ export function TurnFooter({ turn }: { turn: DevTurn }) {
   if (ms !== undefined) bits.push(fmtDuration(ms, lang));
   if (turn.model) bits.push(turn.model);
   if (turn.usage) bits.push(t("develop.t.tokens", { in: fmtTokensShort(turn.usage.input + turn.usage.cacheRead + turn.usage.cacheWrite), out: fmtTokensShort(turn.usage.output) }));
-  if (turn.costUsd !== undefined) bits.push(`$${turn.costUsd < 0.01 ? turn.costUsd.toFixed(4) : turn.costUsd.toFixed(2)}`);
+  if (turn.costUsd !== undefined) bits.push(`${turn.estimated ? "≈ " : ""}$${turn.costUsd < 0.01 ? turn.costUsd.toFixed(4) : turn.costUsd.toFixed(2)}`);
   if (!bits.length) return null;
   return <span className="develop-footer">{bits.join(" · ")}</span>;
 }

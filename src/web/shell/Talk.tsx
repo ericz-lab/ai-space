@@ -362,7 +362,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           agent={agent}
           running={running}
           report={talk.report}
-          usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
+          usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, estimated: !!session.usage.estimated, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}

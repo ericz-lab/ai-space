@@ -276,14 +276,16 @@ async function claude(args: string[]): Promise<void> {
     spent += 0.0123 * calls;
     sums.in += u.input_tokens;
     sums.out += u.output_tokens;
+    sums.read += u.cache_read_input_tokens;
+    sums.written += u.cache_creation_input_tokens;
     out({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600, rateLimitType: "five_hour", utilization: 0.82 }, session_id: sid });
-    out({ type: "result", subtype: "success", is_error: false, duration_ms: Date.now() - began, num_turns: calls, result: lastSaid || "ok", session_id: sid, usage: u, total_cost_usd: spent, modelUsage: { "claude-sonnet-5-5": { inputTokens: sums.in, outputTokens: sums.out, cacheReadInputTokens: u.cache_read_input_tokens, cacheCreationInputTokens: 800, costUSD: spent, contextWindow: 200_000 } } });
+    out({ type: "result", subtype: "success", is_error: false, duration_ms: Date.now() - began, num_turns: calls, result: lastSaid || "ok", session_id: sid, usage: u, total_cost_usd: spent, modelUsage: { "claude-sonnet-5-5": { inputTokens: sums.in, outputTokens: sums.out, cacheReadInputTokens: sums.read, cacheCreationInputTokens: sums.written, costUSD: spent, contextWindow: 200_000 } } });
     lastSaid = "";
     turn = null;
   };
   let calls = 0;
   let began = 0;
-  const sums = { in: 0, out: 0 };
+  const sums = { in: 0, out: 0, read: 0, written: 0 };
   // A side question's turn is not live: its message is on stdin as plain text. Other one-shot calls (a title) get no answer.
   const oneShot = async function* (): AsyncGenerator<Json> {
     yield { type: "user", message: { role: "user", content: await new Response(Bun.stdin.stream()).text() } };

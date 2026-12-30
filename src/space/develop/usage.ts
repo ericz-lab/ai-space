@@ -1,4 +1,5 @@
 import { fieldsOrNull } from "../decode.ts";
+import { type Totals, equals, growth, holds, totalsOf, usageOf } from "../runtimes/claude-figures.ts";
 import type { Usage } from "../runtimes/types.ts";
 
 /**
@@ -7,9 +8,10 @@ import type { Usage } from "../runtimes/types.ts";
  *
  * - Claude Code: each `result` line carries `usage` (the four token kinds of that turn), and
  *   `total_cost_usd` and `modelUsage` (per model: tokens, `costUSD`, `contextWindow`) summed over
- *   everything the CLI process answered so far, not the turn alone (a recorded live session shows
- *   the second turn's figures holding the first's); `reportedCost` takes the turn's share out of
- *   them when it can tell. Each `assistant` line's `message.usage`
+ *   everything the CLI process answered so far, subagents included, which `usage` leaves out. The
+ *   runtime adds the turn's own share (`turn_cost_usd`, `turn_usage`, runtimes/claude-figures.ts);
+ *   where it could not, at the first turn of a resumed process, `turnShare` takes it out of the
+ *   totals when it can tell. Each `assistant` line's `message.usage`
  *   is one request, so the last one says how full the context is; a `rate_limit_event` line
  *   (`rate_limit_info`: `status`, `rateLimitType`, `resetsAt` in unix seconds, `utilization`) says how
  *   a limit window stands when one is near or hit.
@@ -33,14 +35,16 @@ export type LimitReport = {
 };
 
 /** A result line's figures: the turn's own usage, and the process's running totals (Claude Code). */
-export type ResultFigures = { usage?: Usage; /** The turn's own cost, from the model gateway's trace (`turn_cost_usd`, runtimes/claude-code.ts). */ turnCostUsd?: number; totalCostUsd?: number; inputTokens?: number; outputTokens?: number };
+export type ResultFigures = { usage?: Usage; /** The turn's own share, subagents included, as the runtime took it out (runtimes/claude-figures.ts) or the model gateway's trace says (claude-code.ts). */ turnCostUsd?: number; turnUsage?: Usage; totals?: Totals };
 
 export type TurnReport = {
-  /** The four token kinds, summed over the turn's result lines; absent when none carried usage. */
+  /** The four token kinds, summed over the turn's result lines, with its subagents' where the runtime could tell; absent when none carried usage. */
   usage?: Usage;
+  /** The turn ran subagents. */
+  subagents?: boolean;
   /** Each result line's figures, oldest first. */
   results: ResultFigures[];
-  /** The model that answered (the one `modelUsage` spent most on, else the last assistant line's). */
+  /** The model that answered (the conversation's own, else the one `modelUsage` spent most on). */
   model?: string;
   /** Tokens in the context after the turn (its last request's prompt), and the model's window. */
   contextTokens?: number;
@@ -65,15 +69,6 @@ function parse(line: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-function usageOf(raw: unknown): Usage | undefined {
-  const u = fieldsOrNull(raw);
-  if (!u) return undefined;
-  const input = num(u.input_tokens);
-  const output = num(u.output_tokens);
-  if (input === undefined && output === undefined) return undefined;
-  return { inputTokens: input ?? 0, outputTokens: output ?? 0, cacheReadTokens: num(u.cache_read_input_tokens) ?? 0, cacheWriteTokens: num(u.cache_creation_input_tokens) ?? 0 };
 }
 
 const addUsage = (a: Usage | undefined, b: Usage): Usage =>
@@ -102,26 +97,28 @@ export function turnReport(lines: Iterable<string>): TurnReport {
   let outputChars: number | undefined;
   const limits = new Map<string, LimitReport>();
   let runtimeTurn: string | undefined;
+  let subagents = false;
   for (const line of lines) {
     const ev = parse(line);
     if (!ev) continue;
     if (ev.type === "system" && ev.subtype === "runtime_turn" && typeof ev.turn_id === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(ev.turn_id)) runtimeTurn = ev.turn_id;
-    else if (ev.type === "assistant") lastAssistant = ev;
+    else if (ev.type === "assistant") {
+      if (ev.parent_tool_use_id) subagents = true;
+      else lastAssistant = ev;
+    }
     else if (ev.type === "rate_limit_event") {
       const l = limitOf(ev);
       if (l) limits.set(l.window, l);
     } else if (ev.type === "result") {
       const u = usageOf(ev.usage);
-      if (u) usage = addUsage(usage, u);
+      const whole = usageOf(ev.turn_usage);
+      if (whole ?? u) usage = addUsage(usage, (whole ?? u)!);
       const m = fieldsOrNull(ev.modelUsage);
       if (m && Object.keys(m).length) byModel = m;
-      const models = m ? Object.values(m).map(fieldsOrNull) : [];
-      const sum = (k: string) => (models.length ? models.reduce((n, x) => n + (num(x?.[k]) ?? 0), 0) : undefined);
-      const total = num(ev.total_cost_usd);
+      const totals = totalsOf(ev);
       const own = num(ev.turn_cost_usd);
-      const tin = sum("inputTokens");
-      const tout = sum("outputTokens");
-      results.push({ ...(u ? { usage: u } : {}), ...(own !== undefined ? { turnCostUsd: own } : {}), ...(total !== undefined ? { totalCostUsd: total } : {}), ...(tin !== undefined ? { inputTokens: tin } : {}), ...(tout !== undefined ? { outputTokens: tout } : {}) });
+      if ((num(fieldsOrNull(ev.subagent_stats)?.spawned) ?? 0) > 0) subagents = true;
+      results.push({ ...(u ? { usage: u } : {}), ...(own !== undefined ? { turnCostUsd: own } : {}), ...(whole ? { turnUsage: whole } : {}), ...(totals ? { totals } : {}) });
       const ctx = fieldsOrNull(ev.context);
       if (ctx) context = { tokens: num(ctx.tokens), window: num(ctx.window) };
       if (typeof ev.result === "string" && ev.result) outputChars = ev.result.length;
@@ -129,18 +126,21 @@ export function turnReport(lines: Iterable<string>): TurnReport {
   }
   const report: TurnReport = { results, limits: [...limits.values()] };
   if (usage) report.usage = usage;
+  if (subagents) report.subagents = true;
   if (outputChars !== undefined) report.outputChars = outputChars;
   if (runtimeTurn) report.runtimeTurn = runtimeTurn;
-  // The model: the one the turn spent most on, as `modelUsage` lists them.
+  // The model: the conversation's own, though a subagent on another one may have spent more. `modelUsage` may name it with its variant (`[1m]`).
+  const message = fieldsOrNull(lastAssistant?.message);
+  const said = typeof message?.model === "string" && message.model ? message.model : undefined;
   if (byModel) {
     const ranked = Object.entries(byModel).map(([name, v]) => ({ name, cost: num(fieldsOrNull(v)?.costUSD) ?? 0, window: num(fieldsOrNull(v)?.contextWindow) })).sort((a, b) => b.cost - a.cost);
-    if (ranked[0]) {
-      report.model = ranked[0].name;
-      if (ranked[0].window) report.contextWindow = ranked[0].window;
+    const main = ranked.find((m) => m.name.replace(/\[[^\]]*\]$/, "") === said?.replace(/\[[^\]]*\]$/, "")) ?? ranked[0];
+    if (main) {
+      report.model = main.name;
+      if (main.window) report.contextWindow = main.window;
     }
   }
-  const message = fieldsOrNull(lastAssistant?.message);
-  if (!report.model && typeof message?.model === "string" && message.model) report.model = message.model;
+  if (!report.model && said) report.model = said;
   const last = usageOf(message?.usage);
   if (last) report.contextTokens = last.inputTokens + (last.cacheReadTokens ?? 0) + (last.cacheWriteTokens ?? 0);
   if (context.tokens !== undefined) report.contextTokens = context.tokens;
@@ -151,35 +151,32 @@ export function turnReport(lines: Iterable<string>): TurnReport {
 /** All the tokens of a usage, as the usage window and the budgets count them. */
 export const tokensOf = (u: Usage | undefined): number => (u ? u.inputTokens + u.outputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0) : 0);
 
-/** What a conversation's process had answered by its last result line: its running cost and tokens. */
-export type Totals = { costUsd: number; inputTokens: number; outputTokens: number };
-
 /**
- * The turn's own cost from the runtime's running totals: the whole total when the totals are the
- * turn's own tokens (a process that started with this turn), the growth since `before` when the
- * totals grew by exactly the turn's tokens (the same process), otherwise unknown. `after` is the
+ * The turn's own cost and tokens. The runtime mostly says them; where it could not, the result line
+ * is the first of a process that resumed the conversation, and `before`, the conversation's totals
+ * as last seen here, tells what was spent before the turn. That holds when the growth since then is
+ * the main conversation's tokens exactly, or more of them in a turn that ran subagents (`usage`
+ * leaves those out). Anything else, an unknown start above all, gives no cost. `after` is the
  * totals to compare the next turn with.
  */
-export function reportedCost(results: ResultFigures[], before: Totals | undefined): { costUsd?: number; after?: Totals } {
+export function turnShare(report: Pick<TurnReport, "results" | "subagents">, before: Totals | undefined): { costUsd?: number; usage?: Usage; after?: Totals } {
   let prev = before;
-  let cost: number | undefined = 0;
-  let any = false;
-  for (const r of results) {
-    if (r.turnCostUsd !== undefined) {
-      any = true;
-      if (cost !== undefined) cost += r.turnCostUsd;
-      continue;
+  let cost: number | undefined = report.results.length ? 0 : undefined;
+  let usage: Usage | undefined;
+  for (const r of report.results) {
+    let share: Usage | undefined = r.turnUsage;
+    let own = r.turnCostUsd;
+    if (own === undefined && r.totals && r.usage) {
+      const grown = equals(r.totals, r.usage) ? r.totals : prev && growth(r.totals, prev);
+      if (grown && (equals(grown, r.usage) || (report.subagents && holds(grown, r.usage)))) {
+        const { costUsd, ...tokens } = grown;
+        own = costUsd;
+        share = tokens;
+      }
     }
-    if (r.totalCostUsd === undefined || r.inputTokens === undefined || r.outputTokens === undefined || !r.usage) {
-      cost = undefined;
-      continue;
-    }
-    any = true;
-    const own = r.inputTokens === r.usage.inputTokens && r.outputTokens === r.usage.outputTokens;
-    const grew = !!prev && r.inputTokens - prev.inputTokens === r.usage.inputTokens && r.outputTokens - prev.outputTokens === r.usage.outputTokens && r.totalCostUsd >= prev.costUsd;
-    const share = own ? r.totalCostUsd : grew ? r.totalCostUsd - prev!.costUsd : undefined;
-    cost = cost === undefined || share === undefined ? undefined : cost + share;
-    prev = { costUsd: r.totalCostUsd, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
+    if (share ?? r.usage) usage = addUsage(usage, (share ?? r.usage)!);
+    cost = cost === undefined || own === undefined ? undefined : cost + own;
+    prev = r.totals ?? prev;
   }
-  return { ...(any && cost !== undefined ? { costUsd: cost } : {}), ...(prev && prev !== before ? { after: prev } : {}) };
+  return { ...(cost !== undefined ? { costUsd: cost } : {}), ...(usage ? { usage } : {}), ...(prev && prev !== before ? { after: prev } : {}) };
 }

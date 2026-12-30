@@ -5,11 +5,12 @@ import { classifyFailure } from "../model/failure.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { type TurnWords, clip, endWords, needsWords } from "../notify/turn.ts";
 import { type Price, costOf, pricedAnswer } from "../prices/price.ts";
+import type { Totals } from "../runtimes/claude-figures.ts";
 import type { Usage } from "../runtimes/types.ts";
 import { type DevelopHooks, type RunsPort, type TurnDir, sessionState, titleFrom } from "./service.ts";
 import { type DevelopStatusStore, type DevelopStore, EMPTY_USAGE, NOTIFY_SETTINGS, type NotifySetting, type SessionNotice, type SessionUsage } from "./store.ts";
 import type { TurnLog } from "./turn-log.ts";
-import { type LimitReport, type Totals, type TurnReport, reportedCost, tokensOf, turnReport } from "./usage.ts";
+import { type LimitReport, type TurnReport, tokensOf, turnReport, turnShare } from "./usage.ts";
 
 /**
  * Usage and status of the Develop page's sessions (docs/develop.md#usage-and-status), beside the
@@ -99,7 +100,7 @@ export function turnCost(report: Pick<TurnReport, "usage"> & { costUsd?: number 
 }
 
 /** A session's totals with one more turn. */
-export function addTurn(before: SessionUsage | null, t: { usage?: Usage; costUsd?: number; model?: string; contextTokens?: number; contextWindow?: number; durationMs: number }): SessionUsage {
+export function addTurn(before: SessionUsage | null, t: { usage?: Usage; costUsd?: number; /** The cost is worked out at list prices. */ estimated?: boolean; model?: string; contextTokens?: number; contextWindow?: number; durationMs: number }): SessionUsage {
   const b = before ?? EMPTY_USAGE;
   const u = t.usage;
   return {
@@ -109,6 +110,7 @@ export function addTurn(before: SessionUsage | null, t: { usage?: Usage; costUsd
     cacheWriteTokens: b.cacheWriteTokens + (u?.cacheWriteTokens ?? 0),
     costUsd: t.costUsd === undefined ? b.costUsd : (b.costUsd ?? 0) + t.costUsd,
     unpriced: b.unpriced + (t.costUsd === undefined ? 1 : 0),
+    estimated: (b.estimated ?? 0) + (t.costUsd !== undefined && t.estimated ? 1 : 0),
     turns: b.turns + 1,
     contextTokens: t.contextTokens ?? b.contextTokens,
     contextWindow: t.contextWindow ?? b.contextWindow,
@@ -129,7 +131,7 @@ export class DevelopStatus implements DevelopHooks {
   /** The sessions open in a page someone looks at now, one entry per watch stream. */
   private readonly open = new Map<symbol, number | null>();
   private limitsSeen = new Map<string, LimitReport & { runtime: string; at: number }>();
-  /** Each conversation's running totals at its last result line (Claude Code reports per process, not per turn). */
+  /** Each conversation's running totals at its last result line, for the turn that resumes it (usage.ts `turnShare`); a session's are on its row too. */
   private readonly totals = new Map<string, Totals>();
 
   constructor(private readonly opts: DevelopStatusOptions) {
@@ -290,13 +292,11 @@ export class DevelopStatus implements DevelopHooks {
     const report = turnReport(lines);
     const model = report.model ?? run.model ?? undefined;
     const conversation = run.sid ?? run.sessionId;
-    const reported = reportedCost(report.results, conversation ? this.totals.get(conversation) : undefined);
-    if (conversation && reported.after) {
-      this.totals.delete(conversation);
-      this.totals.set(conversation, reported.after);
-      if (this.totals.size > 500) this.totals.delete(this.totals.keys().next().value!);
-    }
-    const cost = turnCost({ ...report, ...(reported.costUsd !== undefined ? { costUsd: reported.costUsd } : {}) }, model, model ? this.opts.price?.(run.runtime, model) : undefined);
+    const share = turnShare(report, conversation ? (this.totals.get(conversation) ?? (session !== null ? this.opts.status.totals(session) : undefined)) : undefined);
+    if (share.usage) report.usage = share.usage;
+    if (conversation) this.keepTotals(conversation, session, report.results.length ? share.after : null);
+    const estimated = share.costUsd === undefined;
+    const cost = turnCost({ ...report, ...(estimated ? {} : { costUsd: share.costUsd }) }, model, model ? this.opts.price?.(run.runtime, model) : undefined);
     const durationMs = Math.max(0, (run.finishedAt ?? this.now()) - run.startedAt);
     // The ledger has every Developer turn, a session's or a fork's (docs/model.md#develop-turns).
     try {
@@ -315,18 +315,33 @@ export class DevelopStatus implements DevelopHooks {
     if (!s) return;
     // The turn with its figures, for its footer when the transcript is read back (docs/develop.md#transcript).
     try {
-      this.opts.turns?.add({ runId: run.id, sessionId: session, startedAt: run.startedAt, endedAt: run.startedAt + durationMs, status: run.status, ...(model ? { model } : {}), ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), ...(report.runtimeTurn ? { runtimeTurn: report.runtimeTurn } : {}) });
+      this.opts.turns?.add({ runId: run.id, sessionId: session, startedAt: run.startedAt, endedAt: run.startedAt + durationMs, status: run.status, ...(model ? { model } : {}), ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost, ...(estimated ? { estimated } : {}) } : {}), ...(report.runtimeTurn ? { runtimeTurn: report.runtimeTurn } : {}) });
     } catch (e) {
       this.log(`run ${run.id}: its turn was not kept: ${(e as Error).message}`);
     }
     const st = this.opts.status.of(session);
-    this.opts.status.setUsage(session, addTurn(st?.usage ?? null, { ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost } : {}), ...(model ? { model } : {}), ...(report.contextTokens !== undefined ? { contextTokens: report.contextTokens } : {}), ...(report.contextWindow !== undefined ? { contextWindow: report.contextWindow } : {}), durationMs }));
+    this.opts.status.setUsage(session, addTurn(st?.usage ?? null, { ...(report.usage ? { usage: report.usage } : {}), ...(cost !== undefined ? { costUsd: cost, estimated } : {}), ...(model ? { model } : {}), ...(report.contextTokens !== undefined ? { contextTokens: report.contextTokens } : {}), ...(report.contextWindow !== undefined ? { contextWindow: report.contextWindow } : {}), durationMs }));
     // A turn a limit refused or cut off says so, with the reset time when the runtime named one.
     const limitNotice = this.limitNotice(run, report);
     if (limitNotice) this.opts.status.setNotice(session, limitNotice);
     this.refresh(session);
     if (s.runId === run.id && run.status !== "stopped") this.notifyEnded(session, s.title, run, limitNotice);
     if (st?.titleBy === "auto" && run.trigger === "user" && run.message.trim()) void this.writeTitle(session, run.message);
+  }
+
+  /** The conversation's totals for its next turn; null: a turn ended without saying them (its process was killed), so what is known no longer holds. */
+  private keepTotals(conversation: string, session: number | null, after: Totals | null | undefined): void {
+    if (after === undefined) return;
+    this.totals.delete(conversation);
+    if (after) this.totals.set(conversation, after);
+    if (this.totals.size > 500) this.totals.delete(this.totals.keys().next().value!);
+    if (session !== null) this.opts.status.setTotals(session, after);
+  }
+
+  /** The runtime's own CLI goes on with the session's conversation: what it spends is no turn's here. */
+  cliUsed(id: number): void {
+    const sid = this.opts.store.session(id)?.sid;
+    if (sid) this.keepTotals(sid, id, null);
   }
 
   private limitNotice(run: RunInfo, report: TurnReport): SessionNotice | null {

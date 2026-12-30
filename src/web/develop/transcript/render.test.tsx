@@ -201,6 +201,10 @@ describe("a past turn's footer", () => {
     expect(foot).toMatch(/31k in · 200 out/);
     expect(foot).toContain("$0.04");
   });
+  test("a cost worked out at list prices says so", () => {
+    const [turn] = buildTurns(lines({ durationMs: 8_000, status: "done", costUsd: 0.0421, estimated: true }));
+    expect(text(render(h(AgentTurn, { turn: turn!, last: true })))).toContain("≈ $0.04");
+  });
   test("nothing logged: the duration its lines give and no numbers, never an estimate", () => {
     const [turn] = buildTurns(lines());
     const foot = text(render(h(AgentTurn, { turn: turn!, last: true }), "zh"));

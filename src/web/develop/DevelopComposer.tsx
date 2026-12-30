@@ -58,7 +58,7 @@ const SEARCH_DEBOUNCE_MS = 120;
 const SENT_MAX = 50;
 
 /** The session's totals the shell may give (the usage part owns them); every field optional, nothing shown that is absent. */
-export type ComposerUsage = { costUsd?: number | null; contextTokens?: number; contextWindow?: number };
+export type ComposerUsage = { costUsd?: number | null; /** Some of the cost is worked out at list prices. */ estimated?: boolean; contextTokens?: number; contextWindow?: number };
 
 type PillName = "model" | "effort" | "perm";
 
@@ -730,7 +730,7 @@ export default function DevelopComposer({
             {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? savedModel(session.model, t).label) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
             <VoiceButton state={voice?.state ?? "idle"} onPress={press} disabled={session.missing} />
-            <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={canCompact ? () => void compact() : undefined} compactNote={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />
+            <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} estimated={usage?.estimated} onCompact={canCompact ? () => void compact() : undefined} compactNote={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />
             {running && (!plain || empty) && (
               <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
                 <Glyph name="stop" size={14} weight={1.6} />
