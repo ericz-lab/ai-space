@@ -7,7 +7,7 @@ import { type LinkState, RelayLink } from "./link.ts";
 import { parseRelay, spaceLabel } from "./protocol.ts";
 import { Relay, type RelayOptions } from "./relay.ts";
 import { serverName } from "./sni.ts";
-import { Bucket, Meter, splice } from "./splice.ts";
+import { Bucket, Held, Meter, splice } from "./splice.ts";
 import { testCertificate } from "./testing.ts";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -244,10 +244,26 @@ test("the name server ends a caller that asks on and on, and answers \"anything\
 test("a side that ended may still read, until nothing comes any more", async () => {
   const [far, a] = duplexPair({ allowHalfOpen: true }), [near, b] = duplexPair({ allowHalfOpen: true });
   let over = false, got = "";
-  splice(a, b, undefined, () => { over = true; }, 80);
+  splice(a, b, { onClose: () => { over = true; }, halfOpenMs: 80 });
   far.on("data", (d) => { got += d; }); far.on("error", () => {}); near.on("error", () => {}); near.resume();
   far.end();
   for (let i = 0; i < 5; i++) { await Bun.sleep(30); near.write("x"); }
   expect([over, got]).toEqual([false, "xxxx".padEnd(got.length, "x")]);
   await until(() => over, 1000);
+});
+
+test("what nobody reads is bounded: past the limit the one that stood still longest goes, and so does one that never moves", () => {
+  let now = 0;
+  const h = new Held(100, () => now), gone: string[] = [];
+  const add = (name: string, bytes: number) => { const by = {}; h.add(by, () => bytes, () => gone.push(name)); return by; };
+  add("a", 40); now = 1000; const b = add("b", 40);
+  expect([gone, h.bytes]).toEqual([[], 80]);
+  add("c", 40);
+  expect([gone, h.bytes]).toEqual([["a"], 80]);
+  h.drop(b); expect(h.bytes).toBe(40);
+  let grown = 10; h.add({}, () => grown, () => gone.push("d"));
+  grown = 30; h.recount();
+  expect([gone, h.bytes]).toEqual([["a"], 70]);
+  now = 61_000; h.sweep(60_000);
+  expect([gone, h.bytes]).toEqual([["a", "c", "d"], 0]);
 });

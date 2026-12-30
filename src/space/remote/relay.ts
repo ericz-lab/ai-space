@@ -3,7 +3,7 @@ import { type AddressInfo, connect, createServer, type Server, type Socket } fro
 import { createServer as createTlsServer, type Server as TlsServer, type TLSSocket } from "node:tls";
 import { CONNECT_LABEL, helloKey, isSpaceLabel, PING_EVERY_MS, readLines, sendLine, SILENT_MS, signedChallenge, spaceLabel } from "./protocol.ts";
 import { serverName } from "./sni.ts";
-import { Bucket, Meter, splice } from "./splice.ts";
+import { Bucket, Held, Meter, splice } from "./splice.ts";
 
 /**
  * The relay (docs/remote.md#the-relay): one public port where Spaces wait and visitors arrive. It reads the name a
@@ -24,10 +24,13 @@ export type RelayLimits = {
   /** Bytes a second for one Space, both ways together, and what may pass at once. */
   bytesPerSecond: number;
   burstBytes: number;
+  /** What visitors and Spaces that do not read may leave in memory, all together, and `stillMs`: how long one may stand still. */
+  heldBytes: number;
+  stillMs: number;
   /** A connection where nothing moves for this long is closed. */
   idleMs: number;
 };
-export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 192, streamsPerVisitor: 40, streamsPerAddress: 512, arrivals: [100, 500], visits: [10, 120], visitsPerSpace: [30, 200], bytesPerSecond: 2_000_000, burstBytes: 8_000_000, idleMs: 5 * 60_000 };
+export const RELAY_LIMITS: RelayLimits = { spaces: 200, streamsPerSpace: 192, streamsPerVisitor: 40, streamsPerAddress: 512, arrivals: [100, 500], visits: [10, 120], visitsPerSpace: [30, 200], bytesPerSecond: 2_000_000, burstBytes: 8_000_000, heldBytes: 64 * 1024 ** 2, stillMs: 60_000, idleMs: 5 * 60_000 };
 
 export type RelayOptions = {
   zone: string;
@@ -60,11 +63,14 @@ export class Relay {
   private front?: Server;
   private inner?: TlsServer;
   private innerPort = 0;
+  private readonly held: Held;
   private timer?: ReturnType<typeof setInterval>;
+  private count?: ReturnType<typeof setInterval>;
 
   constructor(private readonly o: RelayOptions) {
     this.connectHost = `${CONNECT_LABEL}.${o.zone}`;
     this.limits = { ...RELAY_LIMITS, ...o.limits };
+    this.held = new Held(this.limits.heldBytes);
   }
 
   /** The Spaces connected now. */
@@ -82,6 +88,9 @@ export class Relay {
     await new Promise<void>((done, fail) => { this.front!.once("error", fail); this.front!.listen(this.o.listen.port, this.o.listen.host, done); });
     this.timer = setInterval(() => this.ping(), PING_EVERY_MS);
     this.timer.unref?.();
+    // Often, because a socket that stands still has read its megabyte within a moment.
+    this.count = setInterval(() => this.held.recount(), 100);
+    this.count.unref?.();
   }
 
   /** The certificate Spaces are answered with from now on; connections already made stay. */
@@ -95,7 +104,7 @@ export class Relay {
   }
 
   close(): void {
-    clearInterval(this.timer);
+    clearInterval(this.timer); clearInterval(this.count);
     this.front?.close(); this.inner?.close();
     for (const s of this.open) s.destroy();
     for (const s of this.spaces.values()) s.control.destroy();
@@ -104,6 +113,7 @@ export class Relay {
   }
 
   private ping(): void {
+    this.held.sweep(this.limits.stillMs);
     for (const buckets of [this.arrivals, this.visits]) for (const [from, b] of buckets) if (b.full) buckets.delete(from);
     for (const s of this.spaces.values()) {
       if (Date.now() - s.heardAt > SILENT_MS) s.control.destroy();
@@ -135,7 +145,7 @@ export class Relay {
       socket.unshift(held);
       if (name === this.connectHost) {
         socket.setTimeout(this.limits.idleMs);
-        splice(socket, connect({ host: "127.0.0.1", port: this.innerPort, allowHalfOpen: true, noDelay: true }));
+        splice(socket, connect({ host: "127.0.0.1", port: this.innerPort, allowHalfOpen: true, noDelay: true }), { held: this.held });
       } else this.visitor(socket, name, from);
     };
     socket.on("data", onData);
@@ -188,7 +198,7 @@ export class Relay {
         if (!w || !owner) { socket.destroy(); w?.visitor.destroy(); return; }
         clearTimeout(w.timer);
         // After the microtask in which `stop` puts back what followed the line.
-        queueMicrotask(() => splice(w.visitor, socket, owner.meter));
+        queueMicrotask(() => splice(w.visitor, socket, { pace: owner.meter, held: this.held }));
         return;
       }
       if (m.hello === "control" && !key) {
