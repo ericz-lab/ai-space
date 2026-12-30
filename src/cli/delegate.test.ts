@@ -17,6 +17,14 @@ describe("space delegate", () => {
     expect(r.out[0]).toStartWith("Delegation #3 started: Engineer (space/engineer), permission edit.");
   });
 
+  test("a start the other machine never confirmed says so, and not to start it again", async () => {
+    const lost = { ...delegation, unreachableSince: new Date().toISOString(), to: { ...delegation.to, machine: "david", runId: null } };
+    const r = await runCli(["delegate", "start", "far", "--brief", "x"], (t) => t.scripted.reply({ status: 201, body: { ok: true, delegation: lost } }), { env });
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.out[0]).toStartWith("Delegation #3 started, not confirmed: david stopped answering");
+    expect(r.out[0]).toContain("Do not start it again");
+  });
+
   test("an agent that is not on the team is named by its id, in the list too; stop says what goes on", async () => {
     const to = { agent: "notes/assistant", role: "agent", title: "Notes", session: null };
     const r = await runCli(["delegate", "start", "notes/assistant", "--brief", "x"], (t) => t.scripted.reply({ status: 201, body: { ok: true, delegation: { ...delegation, to } } }), { env });

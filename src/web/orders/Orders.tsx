@@ -107,7 +107,7 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
     setActErr("");
   }, [id]);
   // Again whenever the topic changes: a turn ended, an order came in, one was queued.
-  useEffect(load, [id, topic?.lastActiveAt, topic?.state, topic?.sessionId, topic?.queued]);
+  useEffect(load, [id, topic?.lastActiveAt, topic?.state, topic?.sessionId, topic?.queued, topic?.notRead]);
   const act = (p: Promise<unknown>) => p.then(() => { setActErr(""); onChanged(); load(); }).catch((e) => setActErr(String((e as Error).message || e)));
   return { orders, delegations, messages, imported, err, setErr, actErr, reload: load, act };
 }

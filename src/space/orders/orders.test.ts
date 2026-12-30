@@ -441,6 +441,83 @@ describe("director turns", () => {
     expect(h.store.get(2)!.runId).toBe(h.runs.running()[0]!.id);
   });
 
+  describe("words added to a running turn", () => {
+    const steered = async (steer?: (turn: Turn, input: SteerInput) => void) => {
+      const h = harness({ ...(steer ? { steer } : {}) });
+      await h.service.submit({ text: "Build the app" });
+      await h.service.idle();
+      await h.service.submit({ text: "Use port 9000, not 3000", topicId: 1 });
+      await h.service.idle();
+      const run = h.store.topic(1)!.runId!;
+      const read = () => h.turns[0]!.cb.onEvent(JSON.stringify({ type: "steer", text: h.turns[0]!.steered[0]!.message }));
+      return { ...h, run, read };
+    };
+
+    test("a Stop before the agent read them keeps them as not read; sent again once, however often it is pressed", async () => {
+      const h = await steered();
+      expect(h.store.get(2)).toMatchObject({ runId: h.run, given: "sent" });
+      expect(() => h.service.resend(2)).toThrow("is in the running turn");
+      h.runs.stop(h.run);
+      await Bun.sleep(5);
+      await h.service.idle();
+      expect(h.store.get(2)).toMatchObject({ runId: h.run, given: "unread" });
+      expect(h.store.unreadCount(1)).toBe(1);
+      expect(h.store.counts().get(1)).toMatchObject({ orders: 2, notRead: 1 });
+      // The person stopped the work: nothing starts by itself.
+      expect(h.turns).toHaveLength(1);
+      h.service.releaseNow(2);
+      await h.service.idle();
+      expect(() => h.service.releaseNow(2)).toThrow("is not waiting");
+      await h.service.idle();
+      expect(h.turns).toHaveLength(2);
+      expect(h.turns[1]!.turn.message).toContain("Use port 9000");
+      expect(h.store.get(2)!.given).toBeNull();
+    });
+
+    test("words the agent read before the Stop are taken for good", async () => {
+      const h = await steered();
+      h.read();
+      expect(h.store.get(2)).toMatchObject({ runId: h.run, given: null });
+      h.runs.stop(h.run);
+      await Bun.sleep(5);
+      await h.service.idle();
+      expect(h.store.get(2)!.given).toBeNull();
+      expect(h.turns).toHaveLength(1);
+      expect(() => h.service.releaseNow(2)).toThrow("is not waiting");
+    });
+
+    test("read before the runtime answered the message: read all the same", async () => {
+      const h = await steered((t) => t.cb.onEvent(JSON.stringify({ type: "steer", text: t.steered[0]!.message })));
+      expect(h.store.get(2)).toMatchObject({ runId: h.run, given: null });
+    });
+
+    test("a turn that failed without reading them: the next turn takes them, once", async () => {
+      const h = await steered();
+      h.turns[0]!.cb.onFinish("the CLI crashed");
+      await h.service.idle();
+      expect(h.turns).toHaveLength(2);
+      expect(h.turns[1]!.turn.message).toContain("Use port 9000");
+      expect(h.turns[1]!.turn.message).not.toContain("Build the app");
+      expect(h.store.waiting(1)).toEqual([]);
+    });
+
+    test("a turn that ended while the message was on its way", async () => {
+      const h = await steered((t) => t.end("done", "sid-r"));
+      expect(h.store.get(2)).toMatchObject({ runId: h.run, given: "unread" });
+      expect(h.store.topic(1)!.state).toBe("done");
+    });
+
+    test("a restart in between: what the cut turn never read goes to the next one", async () => {
+      const h = await steered();
+      h.service.stop();
+      const again = harness({ db: h.db, data: h.data });
+      await again.service.idle();
+      expect(again.turns).toHaveLength(1);
+      expect(again.turns[0]!.turn.message).toContain("Use port 9000");
+      expect(again.turns[0]!.turn.message).not.toContain("Build the app");
+    });
+  });
+
   test("a turn that does not start leaves the order waiting and the topic failed; a resend tries again", async () => {
     const h = harness({ decide: () => '{"new": "x"}' });
     const refuse = { on: true };

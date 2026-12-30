@@ -372,6 +372,14 @@ test("the topic centre is never blank: without a transcript the orders show as b
   expect(html).toContain("Needs you");
 });
 
+test("an order a stopped turn never read says so, with a way to send it again", () => {
+  const tp = topic(7, "Port", "done", "2026-12-01T10:00:00Z", [], { notRead: 1 });
+  const orders = [{ id: 2, label: "Order #2", topic: 7, text: "Use port 9000", via: "type", createdAt: "2026-12-01T09:00:00Z", routedBy: "person", waiting: false, runId: "r1", notRead: true }];
+  const centre = render(h(TopicCentre, { open: true, topic: tp, messages: [{ role: "user", text: "Build the app" }], imported: null, orders, known: [], run: { steps: [], live: false, message: null, error: "" }, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: null }));
+  expect(centre).toMatch(/waiting">Use port 9000<small>not read before the work ended<button[^>]*>Send again/);
+  expect(centre).not.toContain("added while it worked");
+});
+
 test("New order is a hero: the question, the box, the team as quick To chips and example orders", () => {
   const html = render(h(NewCentre, { head: headA, composer: h("p", null, "BOX"), quick: [{ role: "director", name: "总管", on: true }, { role: "engineer", name: "Engineer", on: false }], onQuick: noop, onExample: noop, onSchedule: noop }), "zh");
   expect(html).toContain("orders-hero-title");
@@ -401,6 +409,14 @@ test("the board: the team strip, the counts and the three columns of cards; Stop
 });
 
 const schedule: ScheduleView = { id: 1, title: "Morning digest", text: "Sum up yesterday", to: null, model: null, schedule: { kind: "cron", expr: "0 9 * * 1-5", tz: "Asia/Seoul" }, into: "new", topicId: null, enabled: true, createdAt: "2026-12-01T00:00:00Z", lastAt: null, nextAt: "2026-12-08T00:00:00Z", lastOrderId: null };
+
+test("scheduled: a row says why its order was not given", () => {
+  const failed = { lastError: "Engineer (engineer) is disabled on the team", errorAt: "2026-12-07T00:00:00Z" };
+  const html = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [{ ...schedule, ...failed }, { ...schedule, ...failed, id: 2, enabled: false, nextAt: null, schedule: { kind: "at", at: "2026-12-07T00:00:00Z" } }] }, zone: "UTC" }));
+  expect(html.match(/orders-warn-line/g)).toHaveLength(2);
+  expect(html).toMatch(/Not given [^:]*: Engineer \(engineer\) is disabled on the team</);
+  expect(html).toContain("switch it on to give it at once");
+});
 
 test("scheduled: the line in the person's words, the list with switch, cadence and actions, and the form", () => {
   const html = render(h(OrdersSchedules, { members, options, head: headA, onOpenOrder: noop, initial: { schedules: [schedule, { ...schedule, id: 2, title: "Sweep", enabled: false, to: "engineer", schedule: { kind: "every", everyMs: 7_200_000 } }] }, zone: "Asia/Seoul" }));

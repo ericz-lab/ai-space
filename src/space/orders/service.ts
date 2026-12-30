@@ -10,6 +10,7 @@ import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
 import { plainTurnMessage, turnMessage } from "./prompt.ts";
 import { ScheduledOrders } from "./scheduled-orders.ts";
+import type { OrderSchedule } from "./schedules.ts";
 import { gatewayModelGone, gatewayModelOf } from "../runtimes/gateway-models.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { splitChoices } from "../agents/choices.ts";
@@ -71,7 +72,7 @@ export type OrdersServiceOptions = {
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
   /**
-   * Send the `needs-you` notification; `channel` undefined is the default channel. `topic` is the reply
+   * Send the `needs-you` notification, or that a scheduled order could not be given; `channel` undefined is the default channel. `topic` is the reply
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
@@ -160,6 +161,9 @@ export type LeadView = { agent: string; role: string; title: string; i18n?: { zh
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+/** A message on its way into a running turn, and the orders in it. */
+type Given = { text: string; orders: number[]; read: boolean };
 /** The chat route's longest message (agents/api.ts MAX_MESSAGE). */
 const MAX_TURN_MESSAGE = 20_000;
 
@@ -171,7 +175,7 @@ export class OrdersService {
   private sorting: Promise<void> = Promise.resolve();
   private readonly locks = new Map<number, Promise<void>>();
   /** Runs whose events are followed, by run id: the topic and the approvals it waits on. */
-  private readonly followed = new Map<string, { topicId: number; asking: Map<string, string> }>();
+  private readonly followed = new Map<string, Followed>();
   private unwatch: (() => void) | null = null;
   private readonly offs: (() => void)[] = [];
   /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
@@ -216,6 +220,7 @@ export class OrdersService {
       },
       propose: opts.propose,
       proposeTimeoutMs: opts.proposeTimeoutMs,
+      notify: (s, reason) => this.notifyNotGiven(s, reason),
       scheduleTicker: opts.scheduleTicker,
       log: this.log,
       now: this.now,
@@ -269,6 +274,11 @@ export class OrdersService {
         this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
         this.opts.onWaits?.(topic.id);
       }));
+    }
+    // Words given to a turn that is gone were read only if it said so.
+    for (const runId of new Set(this.store.sentTo().map((o) => o.runId!))) {
+      const run = this.runs.get(runId);
+      if (run?.status !== "running") this.settleGiven(runId, run?.status ?? "interrupted");
     }
     this.goals.start();
     this.kickSort();
@@ -455,14 +465,16 @@ export class OrdersService {
 
   /**
    * Release a waiting order now (`POST /api/orders/:id/now`): a queued one is queued no more, and the
-   * topic's orders go into its running turn, or start one when it is idle. 409 when it is not waiting.
+   * topic's orders go into its running turn, or start one when it is idle. One that a turn ended without
+   * reading is given again the same way. 409 when it is neither, so a second press cannot give it twice.
    */
   releaseNow(orderId: number): void {
     const order = this.store.get(orderId);
     if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
-    if (order.runId !== null) throw new OrdersError(409, `${orderLabelOf(order.id)} is not waiting: a turn took it`);
-    this.store.unqueue(order.id);
+    if (order.given === "unread") this.store.taken([order.id], null);
+    else if (order.runId !== null) throw new OrdersError(409, `${orderLabelOf(order.id)} is not waiting: a turn took it`);
+    else this.store.unqueue(order.id);
     void this.dispatch(order.topicId);
   }
 
@@ -489,6 +501,7 @@ export class OrdersService {
     const order = this.store.get(orderId);
     if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
+    if (order.given === "sent") throw new OrdersError(409, `${orderLabelOf(order.id)} is in the running turn, which reads it at its next step`);
     this.store.taken([order.id], null);
     void this.dispatch(order.topicId);
   }
@@ -758,14 +771,23 @@ export class OrdersService {
           this.follow(run.id, topicId);
           return;
         }
+        // Followed from before the words go: the runtime may report them read before it answers.
+        const followed = this.follow(run.id, topicId);
+        const images = await this.images(now);
+        const given: Given = { text: messageOf(now), orders: now.map((o) => o.id), read: false };
+        followed?.given.push(given);
         try {
-          await this.runs.steer(run.id, { message: messageOf(now), images: await this.images(now) });
-          this.store.taken(now.map((o) => o.id), run.id);
+          await this.runs.steer(run.id, { message: given.text, images });
+          this.store.taken(given.orders, run.id, given.read ? null : "sent");
           this.store.touch(topicId);
           this.log(`topic ${topicId}: order${now.length > 1 ? "s" : ""} ${now.map((o) => `#${o.id}`).join(", ")} added to the running turn`);
+          const after = this.runs.get(run.id)?.status ?? "interrupted";
+          // It ended while the words were on their way: its end had nothing to settle yet.
+          if (after !== "running") return this.settleGiven(run.id, after);
           this.setState(topicId, this.followed.get(run.id)?.asking.size ? "needs-you" : "working");
           return;
         } catch (e) {
+          if (followed) followed.given = followed.given.filter((g) => g !== given);
           if (!(e instanceof RunStateError)) throw e;
           // The runtime cannot take a message now: the orders wait for this turn's end, which dispatches again.
           if (this.runs.get(run.id)?.status === "running") {
@@ -885,21 +907,31 @@ export class OrdersService {
     return out;
   }
 
-  /** Follow a run of a topic's lead: its approvals while it runs, its end. */
-  private follow(runId: string, topicId: number): void {
-    if (this.followed.has(runId)) return;
-    const entry = { topicId, asking: new Map<string, string>() };
+  /** Follow a run of a topic's lead: its approvals and the added words it read while it runs, its end. Undefined when it is over. */
+  private follow(runId: string, topicId: number): Followed | undefined {
+    const known = this.followed.get(runId);
+    if (known) return known;
+    const entry: Followed = { topicId, asking: new Map(), given: [] };
     this.followed.set(runId, entry);
     const lines: string[] = [];
     const off = this.runs.subscribe(runId, 0, {
       onEvent: (ev) => {
         lines.push(ev.line);
-        const kind = /^\s*\{\s*"type"\s*:\s*"(approval_request|approval_resolved)"/.exec(ev.line)?.[1];
+        const kind = /^\s*\{\s*"type"\s*:\s*"(approval_request|approval_resolved|steer)"/.exec(ev.line)?.[1];
         if (!kind) return;
-        let parsed: { id?: unknown; title?: unknown; tool?: unknown; questions?: { question?: unknown }[] };
+        let parsed: { id?: unknown; text?: unknown; title?: unknown; tool?: unknown; questions?: { question?: unknown }[] };
         try {
           parsed = JSON.parse(ev.line) as typeof parsed;
         } catch {
+          return;
+        }
+        if (kind === "steer") {
+          const given = typeof parsed.text === "string" ? entry.given.find((g) => !g.read && flat(g.text) === flat(parsed.text as string)) : undefined;
+          if (!given) return;
+          given.read = true;
+          // Only those recorded as sent: before the runtime's answer they still wait, and `deliver` records them read.
+          const sent = this.store.sentTo(runId).filter((o) => given.orders.includes(o.id));
+          this.store.taken(sent.map((o) => o.id), runId);
           return;
         }
         if (typeof parsed.id !== "string") return;
@@ -914,10 +946,28 @@ export class OrdersService {
       },
       onEnd: (run) => {
         this.followed.delete(runId);
+        this.settleGiven(runId, run.status);
         this.ended(entry.topicId, run, lines);
       },
     });
     if (!off) this.followed.delete(runId);
+    return this.followed.get(runId);
+  }
+
+  /**
+   * A turn ended: the orders added to it that it never reported read. A turn that failed or was cut
+   * short leaves them waiting, for the next turn, as orders that were never handed over. After the
+   * person's Stop they are kept as `unread` until the person sends them again: a Stop that started a new
+   * turn by itself would be none. So are those of a turn that ended well without a word about them: it
+   * may have read them, and nothing is given twice unasked.
+   */
+  private settleGiven(runId: string, status: RunInfo["status"]): void {
+    const orders = this.store.sentTo(runId);
+    if (!orders.length) return;
+    const again = status === "error" || status === "timeout" || status === "interrupted";
+    this.store.taken(orders.map((o) => o.id), again ? null : runId, again ? null : "unread");
+    this.log(`${orders.map((o) => `#${o.id}`).join(", ")}: not read before the turn ended (${status}); ${again ? "the next turn takes them" : "kept for the person to send again"}`);
+    if (again) for (const id of new Set(orders.flatMap((o) => o.topicId ?? []))) void this.dispatch(id);
   }
 
   /**
@@ -983,6 +1033,18 @@ export class OrdersService {
     }
   }
 
+  /** A scheduled order could not be given: what and why, where a `needs-you` goes. */
+  private async notifyNotGiven(s: OrderSchedule, reason: string): Promise<void> {
+    const setting = this.settings().notify;
+    if (setting === "off" || !this.opts.notify) return;
+    const then = s.nextAt === null ? "It is switched off now; run it from Orders, Scheduled." : "It tries again at its next time; you are not told again until it worked.";
+    try {
+      await this.opts.notify({ title: `Scheduled order not given: ${s.title}`, text: `${clip(reason.replace(/\s+/g, " ").trim(), 300)}\n${then}`, url: `${this.opts.panelBase ?? ""}/#orders`, key: `order-schedule:${s.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+    } catch (e) {
+      this.log(`schedule ${s.id}: notification not sent: ${(e as Error).message}`);
+    }
+  }
+
   private publish(name: string, data: Record<string, unknown>): void {
     try {
       this.opts.publish?.(name, data);
@@ -1030,6 +1092,9 @@ export class OrdersService {
     return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || activity.full;
   }
 }
+
+/** A followed run of a topic: what it waits on, and the words given to it while it ran. */
+type Followed = { topicId: number; asking: Map<string, string>; given: Given[] };
 
 const orderLabelOf = (id: number) => `Order #${id}`;
 

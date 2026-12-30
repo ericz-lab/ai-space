@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS delegations (
   root_agent   TEXT,
   root_session TEXT,
   depth        INTEGER NOT NULL DEFAULT 1,
-  from_level   TEXT
+  from_level   TEXT,
+  request_id   TEXT
 );
 CREATE INDEX IF NOT EXISTS delegations_from ON delegations(from_agent, from_session, id);
 CREATE TABLE IF NOT EXISTS delegation_notes (
@@ -63,6 +64,7 @@ const ADDED: [column: string, decl: string][] = [
   ["root_session", "TEXT"],
   ["depth", "INTEGER NOT NULL DEFAULT 1"],
   ["from_level", "TEXT"],
+  ["request_id", "TEXT"],
 ];
 
 /** The root has as many conversations running as it may (`create` with a `limit`). */
@@ -105,6 +107,8 @@ export type Delegation = {
   depth: number;
   /** The level the turn that started it ran at, which its result's turn runs at; null in rows older than this. */
   fromLevel: Level | null;
+  /** A delegate on another machine: the id its turn was asked for under (sent.ts), by which the machine tells whether it has it; null in rows older than this. */
+  requestId: string | null;
 };
 
 export type DelegationNote = { delegationId: number; seq: number; at: number; kind: NoteKind; text: string; taken: boolean | null; readAt: number | null; reason: string | null };
@@ -136,6 +140,7 @@ type Row = {
   root_session: string | null;
   depth: number;
   from_level: string | null;
+  request_id: string | null;
 };
 type NoteRow = { delegation_id: number; seq: number; at: number; kind: string; text: string; taken: number | null; read_at: number | null; reason: string | null };
 
@@ -242,10 +247,10 @@ export class DelegationStore {
     return this.db.query<Row, [number]>("SELECT * FROM delegations ORDER BY id DESC LIMIT ?").all(limit).map(delegationOf);
   }
 
-  patch(id: number, p: Partial<Pick<Delegation, "toSession" | "runId" | "state" | "delivered" | "endedAt" | "toSeq" | "unreachableSince">>): void {
+  patch(id: number, p: Partial<Pick<Delegation, "toSession" | "runId" | "state" | "delivered" | "endedAt" | "toSeq" | "unreachableSince" | "requestId">>): void {
     const cols: string[] = [];
     const vals: (string | number | null)[] = [];
-    const map: Record<string, string> = { toSession: "to_session", runId: "run_id", state: "state", delivered: "delivered", endedAt: "ended_at", toSeq: "to_seq", unreachableSince: "unreachable_since" };
+    const map: Record<string, string> = { toSession: "to_session", runId: "run_id", state: "state", delivered: "delivered", endedAt: "ended_at", toSeq: "to_seq", unreachableSince: "unreachable_since", requestId: "request_id" };
     for (const [k, v] of Object.entries(p)) {
       if (v === undefined) continue;
       cols.push(`${map[k]} = ?`);
@@ -314,6 +319,7 @@ function delegationOf(r: Row): Delegation {
     rootSession: r.root_session ?? r.from_session,
     depth: r.depth ?? 1,
     fromLevel: levelOf(r.from_level),
+    requestId: r.request_id ?? null,
   };
 }
 

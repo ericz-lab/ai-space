@@ -473,7 +473,7 @@ describe("scheduled orders", () => {
     const r = await h.call("/api/orders/schedules", "POST", { title: "Morning brief", text: "Summarise my inbox", schedule: cron });
     expect(r.status).toBe(201);
     // 2026-12-07T00:00Z is 09:00 in Seoul: the next run is tomorrow's.
-    expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null });
+    expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null, lastError: null, errorAt: null });
     await h.service.scheduled.tickSchedules();
     expect(h.store.unsorted()).toEqual([]);
     expect(h.store.topics()).toEqual([]);
@@ -543,6 +543,62 @@ describe("scheduled orders", () => {
     expect(h.store.schedules.get(1)).toMatchObject({ lastAt: null, enabled: true, nextAt: h.clock.now + 3_600_000 });
     expect(h.store.schedules.get(2)).toMatchObject({ lastAt: null, enabled: false, nextAt: null });
     expect(h.logs.some((l) => l.includes("the order was not given"))).toBe(true);
+  });
+
+  test("a refused order leaves its reason on the schedule and tells the person once, until an order was given again", async () => {
+    const h = harness();
+    await h.call("/api/orders/schedules", "POST", { title: "Check builds", text: "Check the builds", to: "engineer", schedule: { kind: "every", everyMs: 3_600_000 } });
+    const tick = async () => {
+      h.clock.now += 3_600_000;
+      await h.service.scheduled.tickSchedules();
+      await h.service.idle();
+      return (await h.call("/api/orders/schedules")).body.schedules[0];
+    };
+    h.team.update("engineer", { enabled: false });
+    expect(await tick()).toMatchObject({ lastError: expect.stringContaining("is disabled on the team"), errorAt: new Date(h.clock.now).toISOString(), lastAt: null, enabled: true });
+    expect(h.notes).toHaveLength(1);
+    expect(h.notes[0]).toMatchObject({ title: "Scheduled order not given: Check builds", text: expect.stringContaining("is disabled on the team") });
+    await tick();
+    await tick();
+    expect(h.notes).toHaveLength(1);
+    h.team.update("engineer", { enabled: true });
+    expect(await tick()).toMatchObject({ lastError: null, errorAt: null, lastAt: new Date(h.clock.now).toISOString() });
+    h.team.update("engineer", { enabled: false });
+    await tick();
+    expect(h.notes).toHaveLength(2);
+    // Notifications off: the reason stays on the schedule.
+    h.service.setSettings({ notify: "off" });
+    h.team.update("engineer", { enabled: true });
+    await tick();
+    h.team.update("engineer", { enabled: false });
+    expect((await tick()).lastError).toContain("is disabled");
+    expect(h.notes).toHaveLength(2);
+  });
+
+  test("a one-time order that could not be given is run now, or switched on again and given at once", async () => {
+    const h = harness();
+    const at = { kind: "at", at: "2026-12-07T00:30:00Z" };
+    for (const title of ["Call", "Write"]) await h.call("/api/orders/schedules", "POST", { title, text: title, to: "engineer", schedule: at });
+    h.team.update("engineer", { enabled: false });
+    h.clock.now += 3_600_000;
+    await h.service.scheduled.tickSchedules();
+    expect(h.notes).toHaveLength(2);
+    // The form sends every field; a schedule that is off keeps its reason.
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { title: "Write it", schedule: at, into: "new" })).body.schedule).toMatchObject({ enabled: false, lastError: expect.any(String) });
+    // It does not try again by itself.
+    await h.service.scheduled.tickSchedules();
+    expect(h.store.topics()).toEqual([]);
+    expect((await h.call("/api/orders/schedules/1/run", "POST")).status).toBe(400);
+    h.team.update("engineer", { enabled: true });
+    expect((await h.call("/api/orders/schedules/1/run", "POST")).status).toBe(200);
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { enabled: true })).body.schedule).toMatchObject({ enabled: true, lastError: null });
+    await h.service.scheduled.tickSchedules();
+    await h.service.scheduled.tickSchedules();
+    await h.service.idle();
+    expect(h.store.topics()).toHaveLength(2);
+    for (const id of [1, 2]) expect(h.store.schedules.get(id)).toMatchObject({ enabled: false, nextAt: null, lastError: null, lastAt: h.clock.now });
+    // Given now: its time is past, as for any other.
+    expect((await h.call("/api/orders/schedules/2", "PATCH", { enabled: true })).body.error).toContain("its time is past");
   });
 
   test("an at schedule runs once and disables itself; run now leaves the next run alone; PATCH and DELETE", async () => {
