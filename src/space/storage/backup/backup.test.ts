@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
@@ -172,15 +172,11 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     await expect(runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).rejects.toThrow("bad.db: ");
   });
 
-  test("files deleted while the snapshot is made are left out and noted", async () => {
+  test("a blob that is gone by the time it is read does not end the snapshot", async () => {
     const dataDir = await seedApp("keep");
-    const names = Array.from({ length: 300 }, (_, i) => `tmp/${String(i).padStart(3, "0")}.txt`);
-    await Promise.all(names.map((n) => Bun.write(join(dataDir, n), n)));
-    // The last ones go while the first are copied: some before their stat, one at least between that and its copy or never seen.
-    const running = runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
-    for (const n of [...names].reverse()) await rm(join(dataDir, n), { force: true });
-    const r = await running;
-    expect((await readSidecar(deps.target, r.key))!.entries.some((e) => e.path === "databases/main.db")).toBe(true);
+    await symlink(join(dataDir, "nowhere"), join(dataDir, "blobs", "img", "gone.png"));
+    const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec({ include: ["blobs"] }) });
+    expect((await readSidecar(deps.target, r.key))!.entries.map((e) => e.path)).toEqual(["blobs/img/x.png"]);
   });
 
   test("the space app is shallow: space.db only, never the app directories", async () => {
