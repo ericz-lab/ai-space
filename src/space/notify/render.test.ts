@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DISCORD_MARKDOWN, HTML, PLAIN, renderFields, renderText, splitParts, splitText } from "./render.ts";
+import { DISCORD_MARKDOWN, HTML, PLAIN, renderFields, renderText, renderTextParts, splitParts, splitText } from "./render.ts";
 import type { Notification } from "./types.ts";
 
 const base: Notification = { id: "n_1", app: "my-app", level: "info", text: "Hello", createdAt: 0 };
@@ -43,6 +43,26 @@ describe("renderText", () => {
   test("renderFields gives push channels a title and a body that is never empty", () => {
     expect(renderFields({ ...base, text: "Only headline" }, "App")).toEqual({ title: "[App] Only headline", body: "[App] Only headline" });
     expect(renderFields(n, "App")).toEqual({ title: "⚠️ [App] A <b> & c", body: "x < y\n1 & 2", url: "https://x.test/?a=1&b=2" });
+  });
+});
+
+describe("renderTextParts", () => {
+  test("a long headline is cut into parts whose markup is whole", () => {
+    const text = "a & b < c ".repeat(30).trim();
+    const parts = renderTextParts({ ...base, text: `${text}\nrest` }, "App", HTML, { splitAt: 80 });
+    expect(parts.length).toBeGreaterThan(3);
+    for (const p of parts) {
+      expect(p.length).toBeLessThanOrEqual(80);
+      expect(p.match(/<b>/g)?.length ?? 0).toBe(p.match(/<\/b>/g)?.length ?? 0);
+      expect(p.replace(/&(amp|lt|gt);/g, "")).not.toContain("&");
+    }
+    const plain = parts.map((p) => p.replace(/^\(\d+\/\d+\) /, "").replace(/<\/?b>/g, "")).join("").replace(/\n/g, "");
+    expect(plain).toBe(`[App] ${text}rest`.replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+  });
+
+  test("a text that fits is the one renderText draws", () => {
+    const n: Notification = { ...base, title: "T", text: "x\ny", url: "https://x.test/" };
+    expect(renderTextParts(n, "App", HTML, { splitAt: 4000 })).toEqual([renderText(n, "App", HTML)]);
   });
 });
 
