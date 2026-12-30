@@ -541,12 +541,38 @@ describe("whose pull request it is", () => {
 });
 
 describe("the messages", () => {
+  test("name every check and comment, and say which came without their text and how to read it", () => {
+    const subject = { worktreeId: 1, branch: "b", path: "/p", number: 12, title: "t", url: URL };
+    const threads = Array.from({ length: 30 }, (_, i) => ({ path: `src/f${i}.ts`, line: i, outdated: false, comments: [{ who: "ann", body: `body ${i} ${"y".repeat(1200)}`, url: `${URL}#discussion_r${i}` }] }));
+    const m = reviewCommentsMessage(subject, threads, [], false);
+    expect(m).toContain("has 30 unresolved review comments");
+    for (let i = 0; i < 30; i++) expect(m).toContain(`\n${i + 1}. src/f${i}.ts line ${i}: ann (${URL}#discussion_r${i})`);
+    const without = m.match(/\(text left out\)/g)!.length;
+    expect(m.match(/> body /g)!.length).toBe(30 - without);
+    expect(m).toContain(`${without} of them did not fit here`);
+    expect(m).toContain("gh api repos/acme/notes/pulls/comments/ID");
+    const checks = Array.from({ length: 5 }, (_, i) => ({ name: `c${i}`, workflow: "CI", bucket: "fail" as const, conclusion: "failure", url: job(1, i), log: "x".repeat(4000) }));
+    const c = failingChecksMessage(subject, checks);
+    expect(c).toContain(`5. c4 (workflow CI): failure (text left out) ${job(1, 4)}`);
+    expect(c).toContain("2 of them did not fit here");
+    // Nothing cut: nothing said.
+    expect(failingChecksMessage(subject, checks.slice(0, 1))).not.toContain("did not fit");
+    expect(reviewCommentsMessage(subject, threads.slice(0, 1), [], false)).not.toContain("left out");
+  });
+
   test("stay under an order's limit however many checks and comments there are", async () => {
     const subject = { worktreeId: 1, branch: "b", path: "/p", number: 1, title: "t", url: URL };
     const many = Array.from({ length: 40 }, (_, i) => ({ name: `c${i}`, workflow: "", bucket: "fail" as const, conclusion: "failure", url: null, log: "x".repeat(4000) }));
     expect(failingChecksMessage(subject, many).length).toBeLessThan(20_000);
     const threads = Array.from({ length: 50 }, () => ({ path: "a.ts", line: 1, outdated: false, comments: [{ who: "a", body: "y".repeat(1500), url: "" }] }));
     expect(reviewCommentsMessage(subject, threads, [], true).length).toBeLessThan(20_000);
+    // Even when the names alone do not fit.
+    const long = threads.map((t) => ({ ...t, path: "p".repeat(900) }));
+    const cut = reviewCommentsMessage(subject, long, [], false);
+    expect(cut.length).toBeLessThan(20_000);
+    const listed = cut.match(/^\d+\. /gm)!.length;
+    expect(listed).toBeLessThan(50);
+    expect(cut).toContain(`${50 - listed} more are not listed at all`);
     expect(await reviewComments(standIn().gh, "/r", "https://example.com/not-a-pr")).toMatchObject({ ok: false, lookup: "error" });
   });
 });
