@@ -7,7 +7,7 @@ import { topRightInset } from "../../shared/insets.ts";
 import type { DocView } from "../../../../space/pages/kinds/docs/format.ts";
 import type { Chip, Rect } from "../../types.ts";
 import type { Tracked, WebKind } from "../types.ts";
-import { chipOf, findWords, locate, nthAt, type Found, type TabModel } from "./anchors.ts";
+import { chipOf, findWords, locate, nthAt, type Found, type TabModel, wholeWords } from "./anchors.ts";
 import { Reader } from "./reader.ts";
 import { STRINGS } from "./strings.ts";
 
@@ -93,7 +93,7 @@ export const docs: WebKind = {
       const el = reader.blockEl(f.tab, f.addr);
       if (!el) return null;
       const d = (a.data ?? {}) as { nth?: number };
-      return { el, range: f.quote && a.quote ? rangeOf(el, a.quote, d.nth ?? 0) : null };
+      return { el, range: f.quote && a.quote ? rangeOf(el, wholeWords(a.quote), d.nth ?? 0) : null };
     };
 
     /** Quoted words of the shown anchors, highlighted (where the browser can). */
