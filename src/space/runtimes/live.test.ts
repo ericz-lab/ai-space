@@ -395,6 +395,11 @@ test("Codex: a connector's tool that needs approval asks the person; what a conn
   expect(texts(form).at(-1)).toContain('"action":"decline"');
 });
 
+for (const which of ["claude", "codex"] as const) test(`${which}: a working folder that is gone is named, not the CLI`, () => {
+  const rt = make(which);
+  expect(() => turn(rt, { cwd: "/no/such/folder" })).toThrow("the folder /no/such/folder no longer exists");
+});
+
 test("Codex's token counts reach the turn's result line: each turn's own, and how full the context is", async () => {
   const rt = make("codex");
   const first = turn(rt, { message: "usage" });

@@ -1,6 +1,6 @@
 import { type Fields, isFields } from "../decode.ts";
 import { readLines, tail } from "./live.ts";
-import { descendants, quiet } from "./process.ts";
+import { descendants, folderThere, quiet } from "./process.ts";
 
 /**
  * The client side of the Agent Client Protocol's transport (agentclientprotocol.com, protocol
@@ -59,7 +59,7 @@ export class AcpPeer {
   private readError: string | undefined;
 
   constructor(private readonly opts: AcpPeerOptions) {
-    this.proc = Bun.spawn(opts.cmd, { cwd: opts.cwd, env: opts.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    this.proc = Bun.spawn(opts.cmd, { cwd: folderThere(opts.cwd), env: opts.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))
