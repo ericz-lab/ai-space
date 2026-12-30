@@ -168,7 +168,9 @@ beforeAll(async () => {
   service = newService();
   service.start();
   team.add({ role: "far", title: "Far engineer", i18n: {}, agent: "david/space/engineer", summary: "Changes apps on david.", model: null, permission: "edit", enabled: true });
-  const routes = { ...agentRoutes, ...createPeerRoutes({ hub: peers, layout, registry }), ...createDelegationRoutes({ service, tokens, owner: async () => undefined }) };
+  // The routes of whichever service runs now: a test that restarts makes a new one.
+  const current = new Proxy({} as DelegationService, { get: (_, k) => { const v = service[k as keyof DelegationService] as unknown; return typeof v === "function" ? v.bind(service) : v; } });
+  const routes = { ...agentRoutes, ...createPeerRoutes({ hub: peers, layout, registry }), ...createDelegationRoutes({ service: current, tokens, owner: async () => undefined }) };
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 255, routes: routes as never });
   base = `http://127.0.0.1:${server.port}`;
 });
