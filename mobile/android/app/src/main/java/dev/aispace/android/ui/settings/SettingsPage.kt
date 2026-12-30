@@ -242,7 +242,7 @@ internal fun SignOutDialog(model: AppModel, connection: Connection) {
             containerColor = AiTheme.tokens.solid,
             onDismissRequest = { model.confirmingSignOut = false },
             title = { Text(stringResource(R.string.settings_sign_out_title, connection.name)) },
-            text = { Text(stringResource(R.string.settings_sign_out_detail)) },
+            text = { Text(stringResource(if (connection.isPaired) R.string.pair_sign_out_detail else R.string.settings_sign_out_detail)) },
             confirmButton = {
                 TextButton(onClick = {
                     model.confirmingSignOut = false
@@ -380,6 +380,20 @@ internal fun spaceRows(model: AppModel, connection: Connection, connections: Lis
 private fun RowScope.SpaceRow(model: AppModel, c: Connection, selected: Boolean, selectedLabel: String) {
     val t = AiTheme.tokens
     var menu by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AlertDialog(
+        containerColor = t.solid,
+        onDismissRequest = { asking = false },
+        title = { Text(stringResource(R.string.settings_remove_title, c.name)) },
+        text = { Text(stringResource(if (c.isPaired) R.string.pair_remove_paired_detail else R.string.settings_remove_detail)) },
+        confirmButton = {
+            TextButton(onClick = {
+                asking = false
+                model.remove(c.id)
+            }) { Text(stringResource(R.string.settings_remove), color = ThemeTokens.danger) }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.settings_cancel)) } },
+    )
     Row(
         Modifier
             .weight(1f)
@@ -403,7 +417,7 @@ private fun RowScope.SpaceRow(model: AppModel, c: Connection, selected: Boolean,
                 text = { Text(stringResource(R.string.settings_remove)) },
                 onClick = {
                     menu = false
-                    model.remove(c.id)
+                    asking = true
                 },
                 leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
                 colors = MenuDefaults.itemColors(textColor = ThemeTokens.danger, leadingIconColor = ThemeTokens.danger),

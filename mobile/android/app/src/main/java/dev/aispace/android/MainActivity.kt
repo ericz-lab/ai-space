@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity(), WebHost.Host {
 
     override fun onPause() {
         model.setUsageActive(false)
+        model.leavesFront()
         super.onPause()
     }
 

@@ -53,7 +53,7 @@ class CatalogueLoader(
     /** Reads one route of the Space; the API's own call unless a test supplies the answers. */
     fetch: (suspend (String) -> String)? = null,
 ) {
-    val api: SpaceApi = SpaceApi(connection.url, cookies)
+    val api: SpaceApi = SpaceApi(connection.url, cookies, isRemote = connection.isPaired)
     private val fetch: suspend (String) -> String =
         fetch ?: { path -> String(api.data(path), StandardCharsets.UTF_8) }
 
