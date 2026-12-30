@@ -1,5 +1,8 @@
 export * from "./types.ts";
 export { parseBackupSpec } from "./spec.ts";
+export { backupConfig, s3FromEnv, targetId } from "./config.ts";
+export { createBackupSettingsRoutes } from "./settings.ts";
+export { rebuildIndex } from "./catalog.ts";
 export { openBackupTarget, type BackupTarget } from "./target.ts";
 export { BackupStore } from "./store.ts";
 export { missingArchiveTools } from "./archive.ts";

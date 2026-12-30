@@ -10,7 +10,7 @@ const WINDOWS = process.platform === "win32";
 /**
  * Where snapshots go. Two backends behind one small interface: a directory
  * (`file:///abs/dir/`) and an S3-compatible bucket (`s3://bucket/prefix/`,
- * through Bun's `S3Client` with the workspace `SPACE_S3_*` credentials).
+ * through Bun's `S3Client` with `SPACE_BACKUP_S3_*`, else the workspace `SPACE_S3_*` credentials).
  * Keys are relative to the target root and always `<app>/<stamp>.<ext>`.
  */
 
@@ -50,7 +50,7 @@ export function parseTargetUrl(url: string): { kind: "file"; dir: string } | { k
 export function openBackupTarget(url: string, s3?: S3Config, opts: S3TargetOptions = {}): BackupTarget {
   const parsed = parseTargetUrl(url);
   if (parsed.kind === "file") return new FileTarget(parsed.dir);
-  if (!s3) throw new Error(`SPACE_BACKUP_URL is ${url} but SPACE_S3_ACCESS_KEY_ID / SPACE_S3_SECRET_ACCESS_KEY are not set`);
+  if (!s3) throw new Error(`SPACE_BACKUP_URL is ${url} but SPACE_S3_ACCESS_KEY_ID / SPACE_S3_SECRET_ACCESS_KEY (or SPACE_BACKUP_S3_ACCESS_KEY_ID / …_SECRET_ACCESS_KEY) are not set`);
   return new S3Target(parsed.bucket, parsed.prefix, s3, opts);
 }
 
@@ -88,7 +88,8 @@ export class FileTarget implements BackupTarget {
   }
   async list(prefix: string): Promise<ObjectInfo[]> {
     const out: ObjectInfo[] = [];
-    const walk = async (dir: string) => {
+    // Keys are `<app>/<stamp>.<ext>`: nothing deeper is one, in a directory that may hold other things too.
+    const walk = async (dir: string, depth: number) => {
       let entries: string[];
       try {
         entries = await readdir(dir);
@@ -97,15 +98,17 @@ export class FileTarget implements BackupTarget {
       }
       for (const name of entries.sort()) {
         const p = join(dir, name);
-        const s = await stat(p);
-        if (s.isDirectory()) await walk(p);
-        else {
+        const s = await stat(p).catch(() => undefined); // a broken link, or not ours to read
+        if (!s) continue;
+        if (s.isDirectory()) {
+          if (depth === 0 && (`${name}/`.startsWith(prefix) || prefix.startsWith(`${name}/`))) await walk(p, 1);
+        } else {
           const key = relative(this.dir, p).split(sep).join("/"); // keys use / on every host
           if (key.startsWith(prefix)) out.push({ key, size: s.size });
         }
       }
     };
-    await walk(this.dir);
+    await walk(this.dir, 0);
     return out;
   }
   async delete(key: string): Promise<void> {

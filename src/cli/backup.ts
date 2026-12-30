@@ -67,7 +67,7 @@ async function cliContext(ctx: Ctx, ws: Awaited<ReturnType<Ctx["workspace"]>>["w
   return {
     ws,
     dbPath: config.dbPath,
-    s3: config.s3,
+    s3: config.backupS3,
     backupUrl: config.backupUrl,
     backupMaxAgeMs: config.backupMaxAgeMs,
     serviceStop: config.serviceStop,

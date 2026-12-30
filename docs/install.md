@@ -424,7 +424,7 @@ Check from the laptop: the panel hostname shows the Cloudflare login page, then 
 
 ## 7. Cloudflare R2
 
-Optional (`space setup backup`). Backups go to any S3-compatible bucket (R2 here, or another provider) or to a directory on a mounted disk (`SPACE_BACKUP_URL=file:///mnt/backup/`, no account needed; [backup.md](backup.md)). The bucket itself is only needed when an app declares `storage.blobs: s3`; an app with `storage.blobs: file` uses `<workspace>/data/<app>/blobs/` and needs nothing here. R2 is recommended once files are large (video) or must survive the machine.
+Optional, now or any time later (Settings → Backups in the panel, or `space setup backup`). Backups go to any S3-compatible bucket (R2 here, or another provider) or to a directory on a mounted disk (`SPACE_BACKUP_URL=file:///mnt/backup/`, no account needed; [backup.md](backup.md)). The bucket itself is only needed when an app declares `storage.blobs: s3`; an app with `storage.blobs: file` uses `<workspace>/data/<app>/blobs/` and needs nothing here. R2 is recommended once files are large (video) or must survive the machine.
 
 1. R2 → Create bucket (or `cf r2 buckets create --name <bucket>`). One bucket for the space is enough: each app gets its own prefix (`<app>/`) unless its manifest says otherwise.
 2. R2 → Manage R2 API Tokens → Create API token: permission Object Read & Write, scoped to that bucket, no TTL. This one stays on the dashboard: `cf` offers only short-lived R2 credentials. Note the Access Key ID, Secret Access Key and the S3 endpoint `https://<account-id>.r2.cloudflarestorage.com`.

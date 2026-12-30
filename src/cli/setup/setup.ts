@@ -305,7 +305,12 @@ async function sectionBackup(sec: Section): Promise<void> {
   const where = (await io.ask("Back up to: s3, dir, or skip", { default: hasS3 ? "skip" : "s3", choices: ["s3", "dir", "skip"] })).trim();
   if (where === "s3") {
     const s3 = await askS3(d);
-    if (s3) for (const [k, v] of Object.entries(s3)) set(k, v);
+    if (s3) {
+      for (const [k, v] of Object.entries(s3)) set(k, v);
+      // Turned off, or on elsewhere, in Settings: the bucket just given is meant.
+      const url = current("SPACE_BACKUP_URL");
+      if (url && !url.startsWith("s3://") && s3.SPACE_S3_BUCKET) set("SPACE_BACKUP_URL", `s3://${s3.SPACE_S3_BUCKET}/backups/${current("SPACE_NAME") || d.hostname()}/`);
+    }
   } else if (where === "dir") {
     const cur = current("SPACE_BACKUP_URL").startsWith("file://") ? current("SPACE_BACKUP_URL").slice("file://".length) : "";
     const dir = (await io.ask("  Absolute directory", { default: cur })).trim().replace(/\/?$/, "/");

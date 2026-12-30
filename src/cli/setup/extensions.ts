@@ -42,7 +42,7 @@ export async function extensionEnabled(d: SetupDeps, ext: Extension, env: Record
     case "ingress":
       return Boolean(v("SPACE_PANEL_HOST") || v("SPACE_DOMAIN") || v("SPACE_ROUTER") === "caddy" || (await tunnelRunning(d)));
     case "backup":
-      return Boolean(v("SPACE_BACKUP_URL") || (v("SPACE_S3_ACCESS_KEY_ID") && v("SPACE_S3_SECRET_ACCESS_KEY") && v("SPACE_S3_BUCKET")));
+      return v("SPACE_BACKUP_URL").toLowerCase() !== "off" && Boolean(v("SPACE_BACKUP_URL") || (v("SPACE_S3_ACCESS_KEY_ID") && v("SPACE_S3_SECRET_ACCESS_KEY") && v("SPACE_S3_BUCKET")));
     case "notifications":
       return Boolean(v("SPACE_NOTIFY_DEFAULT"));
     case "peers":

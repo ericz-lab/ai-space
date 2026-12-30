@@ -86,6 +86,11 @@ export class BackupStore {
     await this.db.sql`UPDATE backups SET verified_at = ${v.at}, verify_ok = ${v.ok}, verify_error = ${v.error ?? null} WHERE key = ${key}`;
   }
 
+  /** Forget every snapshot: the index is about to be read again from another target. */
+  async clear(): Promise<void> {
+    await this.db.sql`DELETE FROM backups`;
+  }
+
   async remove(key: string): Promise<void> {
     await this.db.sql`DELETE FROM backups WHERE key = ${key}`;
   }
