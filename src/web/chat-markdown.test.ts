@@ -56,7 +56,7 @@ test("a picture the reply names by its path on the agent's machine is shown thro
   expect(html).toContain(`<a href="${src}" target="_blank" rel="noopener noreferrer">Open it (1600 × 1200)</a>`);
   // Without a conversation to fetch through, or for a path that is no picture, the text stays as written.
   expect(mdHtml(reply)).toContain("![Terrain &amp; map](/home/eric/work/map_v2.png)");
-  expect(mdHtml("![x](work/map.png)", { localImage })).toBe("<p>![x](work/map.png)</p>");
+  expect(mdHtml("![x](work/map.png)")).toBe("<p>![x](work/map.png)</p>");
 });
 test("a picture on the agent's machine that the reply only links is shown below its name, once", () => {
   const localImage = (path: string) => `/image?path=${encodeURIComponent(path)}`;
@@ -197,7 +197,26 @@ test("a file that cannot be opened here is saved by its whole path; one that can
   const localFile = (path: string) => `/s1/file?path=${encodeURIComponent(path)}`;
   expect(mdHtml("[Report & more](/w/a%20b.pdf)", { localFile })).toBe('<p><a class="md-file" href="/s1/file?path=%2Fw%2Fa%20b.pdf" title="/w/a b.pdf" download>Report &amp; more</a></p>');
   expect(mdHtml("[a](/w/a.pdf)", { localFile, opensFile: () => true })).toContain('data-file="/w/a.pdf"');
-  for (const target of ["report.pdf", "~/a.pdf", "/w/folder/"]) expect(mdHtml(`[a](${target})`, { localFile })).toBe(`<p><span class="md-file" title="${target}">a</span></p>`);
+  for (const target of ["out/", "/w/folder/", "../.."]) expect(mdHtml(`[a](${target})`, { localFile })).toBe(`<p><span class="md-file" title="${target}">a</span></p>`);
+});
+
+test("a picture is shown, and a file saved, by a path with a space, from the conversation's directory or the home", () => {
+  const opts: MdOptions = { localImage: (path) => `/image?path=${encodeURIComponent(path)}`, localFile: (path) => `/file?path=${encodeURIComponent(path)}` };
+  const image = (path: string) => `<img src="/image?path=${encodeURIComponent(path)}"`;
+  const file = (path: string, label: string) => `<a class="md-file" href="/file?path=${encodeURIComponent(path)}" title="${path}" download>${label}</a>`;
+  for (const path of ["/w/my chart.png", "/w/Screen Shot (1) of it.png", "out/chart.png", "./chart.png", "../b/chart.png", "chart.png", "my chart.png", "~/Pictures/chart.png", String.raw`C:\Users\me\my chart.png`]) {
+    expect([path, mdHtml(`![c](${path})`, opts)]).toEqual([path, expect.stringContaining(image(path))]);
+  }
+  expect(mdHtml('![c](/w/my chart.png "Q1")', opts)).toContain(image("/w/my chart.png"));
+  expect(mdHtml("[c](/w/my chart.png)\n\n![c](/w/my chart.png)", opts).match(/<img/g)).toHaveLength(1);
+  for (const path of ["report.pdf", "out/report.pdf", "~/report.pdf", "/w/my report.pdf", "my files/a report.pdf"]) expect(mdHtml(`[r](${path})`, opts)).toBe(`<p>${file(path, "r")}</p>`);
+  // What the page does not draw is saved: an SVG may hold scripts.
+  expect(mdHtml("![Flow](/w/flow.svg)", opts)).toBe(`<p>${file("/w/flow.svg", "Flow")}</p>`);
+  expect(mdHtml("![](out/flow.svg)", opts)).toBe(`<p>${file("out/flow.svg", "flow.svg")}</p>`);
+  expect(mdHtml("![Flow](/w/flow.svg)")).toBe("<p>![Flow](/w/flow.svg)</p>");
+  // Words in parentheses are no path, an address with a space none either.
+  for (const s of ["rows[i](a, b.count)", "[x](see the notes)", "![x](javascript:alert(1) a.png)", "![x](//evil.example/a b.png)", "![x](data:image/png a.png)"]) expect([s, mdHtml(s, opts)]).toEqual([s, `<p>${s}</p>`]);
+  expect(mdHtml("![x](https://e.com/a b.png)", opts)).not.toContain("<img");
 });
 
 test("a file or a picture on a Windows machine opens like any other", () => {

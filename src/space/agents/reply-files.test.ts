@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mdHtml } from "../../web/chat-markdown.ts";
 import { CAN_SYMLINK } from "../testing.ts";
-import { heldBack, linksTo, plainPath, replyFile, replyTexts } from "./reply-files.ts";
+import { heldBack, linksTo, plainPath, replyFile, replyTexts, wholePath } from "./reply-files.ts";
 
 test("every file link the chat draws is one the route finds in the reply", () => {
   for (const reply of [
     "[r](/w/report.pdf)", "[r](file:///w/a%20b.docx)", "[r](</w/my report (1).pdf>)", "[r](/w/a(1).pdf \"title\")", "[r](/w/a.ts:12-20)", "[r](/w/a.md#set-up)",
     "[r](/w/a.ts#L3-L9)", "[r](/w/a\\_b.csv)", "[报告](/w/季度 报告.pdf) [r](/w/季度.pdf)", "[r](C:/Users/me/a%20b.ts)", String.raw`[r](C:\Users\me\.x\a.pdf)`, "**[r](/w/100%.zip)**",
+    "[r](out/report.pdf)", "[r](~/a%20b.pdf)", "[r](../my files/a report (1).pdf 'title')", "[r](/w/my report.pdf:12)", "![d](/w/my flow.svg \"a b\")", "![d](flow.svg)",
   ]) {
     const drawn: string[] = [];
     const html = mdHtml(reply, { localFile: (path) => (drawn.push(path), `/file?path=${encodeURIComponent(path)}`) });
@@ -34,6 +35,12 @@ test("only what the agent said counts, not what its tools read", () => {
     JSON.stringify({ type: "stream_event", event: { delta: { type: "text_delta", text: "port.pdf)" } } }),
   ];
   expect(replyTexts(lines)).toEqual(["Here: [r](/w/report.pdf)"]);
+});
+
+test("a path is read from the conversation's directory or the home; a whole one only as it is", () => {
+  const at = (said: string) => wholePath(said, "/w/board", "/h/me");
+  expect([at("out/a.png"), at("./a.png"), at("../b/a.png"), at("~/a.png"), at("~//etc/a.png"), at("/w/a.png")]).toEqual(["/w/board/out/a.png", "/w/board/a.png", "/w/b/a.png", "/h/me/a.png", "/h/me/etc/a.png", "/w/a.png"]);
+  for (const p of ["", "/w/../a.png", "a\0.png", "x".repeat(1025)]) expect(at(p)).toBeNull();
 });
 
 test("an absolute, plain path only", () => {
