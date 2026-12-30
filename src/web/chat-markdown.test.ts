@@ -93,3 +93,49 @@ test("a bare URL in angle brackets or quotes links without the escaped closer", 
   expect(mdHtml("<https://x.com/a>")).toBe('<p>&lt;<a href="https://x.com/a" target="_blank" rel="noopener noreferrer">https://x.com/a</a>&gt;</p>');
   expect(mdHtml('"https://x.com/a"')).toBe('<p>&quot;<a href="https://x.com/a" target="_blank" rel="noopener noreferrer">https://x.com/a</a>&quot;</p>');
 });
+
+const a = (url: string, label = url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+test("parentheses inside a link's target or a bare address belong to it", () => {
+  expect(mdHtml("See [the page](app/(auth)/page.tsx:12) now")).toBe('<p>See <span class="md-file" title="app/(auth)/page.tsx">the page</span> now</p>');
+  expect(mdHtml("[x](</w/a (1)/b c.ts>)")).toBe('<p><span class="md-file" title="/w/a (1)/b c.ts">x</span></p>');
+  expect(mdHtml("[wiki](https://en.wikipedia.org/wiki/A_(b))")).toBe(`<p>${a("https://en.wikipedia.org/wiki/A_(b)", "wiki")}</p>`);
+  expect(mdHtml("[wiki](<https://e.com/A_(b>)")).toBe(`<p>${a("https://e.com/A_(b", "wiki")}</p>`);
+  expect(mdHtml("https://en.wikipedia.org/wiki/A_(b)")).toBe(`<p>${a("https://en.wikipedia.org/wiki/A_(b)")}</p>`);
+  expect(mdHtml("(see https://e.com/A_(b)).")).toBe(`<p>(see ${a("https://e.com/A_(b)")}).</p>`);
+  expect(mdHtml("(https://e.com/a)")).toBe(`<p>(${a("https://e.com/a")})</p>`);
+  expect(mdHtml("([one](https://e.com/a)) ([two](a/b.ts))")).toBe(`<p>(${a("https://e.com/a", "one")}) (<span class="md-file" title="a/b.ts">two</span>)</p>`);
+  const localImage = (path: string) => `/image?path=${encodeURIComponent(path)}`;
+  expect(mdHtml("![p](/w/a(1).png)", { localImage })).toContain('<img src="/image?path=%2Fw%2Fa(1).png" alt="p"');
+  expect(mdHtml("[p](/w/a(1).png)\n\n![p](/w/a(1).png)", { localImage }).match(/<img/g)).toHaveLength(1);
+});
+test("bold goes on over a line break, and ends an address it holds", () => {
+  expect(mdHtml("**第一行\n第二行**后面")).toBe("<p><strong>第一行</strong></p><p><strong>第二行</strong>后面</p>");
+  expect(mdHtml("a **b\nc\nd** e **f**")).toBe("<p>a <strong>b</strong></p><p><strong>c</strong></p><p><strong>d</strong> e <strong>f</strong></p>");
+  expect(mdHtml("- **b\nc**")).toBe("<ul><li><strong>b</strong></li></ul><p><strong>c</strong></p>");
+  // A paragraph ends it, and so does anything that is no paragraph; code is no mark.
+  for (const s of ["**a\n\nb**", "**a\n- b**", "**a\n# b**", "**a\n```\nb**"]) expect(mdHtml(s)).not.toContain("<strong>");
+  expect(mdHtml("`**`a\nb**")).toBe("<p><code>**</code>a</p><p>b**</p>");
+  expect(mdHtml("**https://example.com/a**,next")).toBe(`<p><strong>${a("https://example.com/a")}</strong>,next</p>`);
+  expect(mdHtml("**“中文”**后面")).toBe("<p><strong>“中文”</strong>后面</p>");
+});
+test("marks with spaces inside are no emphasis; struck text is struck", () => {
+  for (const s of ["2 ** 3 ** 4", "2 * 3 * 4", "a ~~ b ~~ c", "~~open", "_中文_后面"]) expect(mdHtml(s)).toBe(`<p>${s}</p>`);
+  expect(mdHtml("2 ** 3 and **bold**")).toBe("<p>2 ** 3 and <strong>bold</strong></p>");
+  expect(mdHtml("~~删除~~ and ~~**both**~~ \\~~kept~~ `~~code~~`")).toBe("<p><del>删除</del> and <del><strong>both</strong></del> ~~kept~~ <code>~~code~~</code></p>");
+  expect(mdHtml("~~https://e.com/a~~ gone")).toBe(`<p><del>${a("https://e.com/a")}</del> gone</p>`);
+});
+test("the wider targets and marks stay inert and quick", () => {
+  for (const s of ["[x](javascript:alert(1))", "[x](<javascript:alert(1)>)", "[x](java(script:alert)(1))", "[x](data:text/html,(a))"]) expect(mdHtml(s)).not.toMatch(/<a|<button/);
+  expect(mdHtml('[x](https://e.com/("onmouseover="alert(1)))')).toContain('href="https://e.com/(&quot;onmouseover=&quot;alert(1))"');
+  expect(mdHtml('[x](<https://e.com/" onmouseover="alert(1)>)')).toContain('href="https://e.com/&quot; onmouseover=&quot;alert(1)"');
+  expect(mdHtml("~~<img src=x onerror=alert(1)>~~")).toBe("<p><del>&lt;img src=x onerror=alert(1)&gt;</del></p>");
+  // Markup made earlier never lands in an attribute; an escaped character is itself there.
+  expect(mdHtml("[x](<https://e.com/ ![onclick=alert(1) y](https://q.test/a.png)>)")).not.toContain('href="https://e.com/ <');
+  expect(mdHtml("[x](https://e.com/`a`)")).not.toContain('href="https://e.com/<');
+  expect(mdHtml("[x](src/a\\_b.ts)")).toBe('<p><span class="md-file" title="src/a_b.ts">x</span></p>');
+  const began = performance.now();
+  for (const s of ["[x](", "[x](a(", "(((", "**a ", "~~a ", "**a\n", "*a ", "https://e.com/)", "[x](<a ", "![x](("]) mdHtml(s.repeat(3000));
+  mdHtml(`https://e.com/${")".repeat(20_000)}`);
+  mdHtml(`[x](${"(a)".repeat(10_000)}`);
+  expect(performance.now() - began).toBeLessThan(3000);
+});
