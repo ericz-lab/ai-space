@@ -6,7 +6,7 @@
  * the pointer means, this what the edit does.
  */
 import { type Fill, type Ink, MAX_DEPTH } from "./format.ts";
-import { type Box, boundsOf, LINE, NOTE, outlineOf, type PConnector, type PFrame, type PItem, type Placed, placeConnector, type Pt, rewrap } from "./layout.ts";
+import { type Box, boundsOf, LINE, midpoint, NOTE, outlineOf, type PConnector, type PFrame, type PItem, type Placed, placeConnector, type Pt, rewrap } from "./layout.ts";
 import { inside, turn } from "./outline.ts";
 
 export type Items = readonly PItem[];
@@ -222,7 +222,11 @@ export function resize(items: Items, picked: ReadonlySet<string>, from: Box, to:
   const X = (v: number) => to.x + (v - from.x) * sx;
   const Y = (v: number) => to.y + (v - from.y) * sy;
   return change(items, new Set(picked), (p) => {
-    if (p.type === "connector") return p.from && p.to ? p : { ...p, points: p.points.map((q): Pt => [X(q[0]), Y(q[1])]), ...spanOf(p.points.map((q): Pt => [X(q[0]), Y(q[1])]), 0) };
+    if (p.type === "connector") {
+      if (p.from && p.to) return p;
+      const points = p.points.map((q): Pt => [X(q[0]), Y(q[1])]);
+      return { ...p, points, labelAt: midpoint(points), ...spanOf(points, 0) };
+    }
     if (p.type === "stroke") {
       const points = p.points.map((q): Pt => [X(q[0]), Y(q[1])]);
       return { ...p, points, ...spanOf(points, p.width / 2) };
@@ -256,7 +260,7 @@ export function rotate(items: Items, picked: ReadonlySet<string>, about: Pt, deg
     }
     if (p.type === "connector") {
       const points = p.points.map((q) => turn(q, about, deg));
-      return { ...p, points, ...spanOf(points, 0) };
+      return { ...p, points, labelAt: midpoint(points), ...spanOf(points, 0) };
     }
     const c = turn([p.x + p.w / 2, p.y + p.h / 2], about, deg);
     const total = ((((p.rotation ?? 0) + deg) % 360) + 360) % 360;

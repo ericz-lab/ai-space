@@ -73,6 +73,15 @@ describe("a board by hand", () => {
     expect((at(side, "t") as { lines: string[] }).lines.length).toBeGreaterThan(1);
   });
 
+  test("a free arrow's label stays on it when it is resized or turned", () => {
+    const items = canvas([{ id: "c", type: "connector", from: [0, 300], to: [200, 300], label: "x" }]);
+    const c = at(items, "c");
+    expect((c as PConnector).labelAt).toEqual([100, 300]);
+    expect((at(resize(items, ids("c"), { x: 0, y: 0, w: 200, h: 300 }, { x: 0, y: 0, w: 400, h: 600 }, true), "c") as PConnector).labelAt).toEqual([200, 600]);
+    const [x, y] = (at(rotate(items, ids("c"), [0, 300], 90), "c") as PConnector).labelAt;
+    expect([Math.round(x), Math.round(y)]).toEqual([0, 400]);
+  });
+
   test("turning and mirroring come back to where they were", () => {
     const items = canvas([box("a", 0, 0), box("b", 200, 0)]);
     const about: [number, number] = [150, 30];
