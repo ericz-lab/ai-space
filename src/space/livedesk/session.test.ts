@@ -2563,6 +2563,17 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       await flush();
       expect(t.models.length).toBe(1);
       expect(JSON.stringify(t.models[0]!.requests[0]!.messages)).toContain("type hello");
+      // Stopped in that moment, by the hotkey or by the word: it never starts, and says so.
+      for (const [id, stop] of [["s1", () => t.s.session.handleText(JSON.stringify({ type: "interrupt" }))], ["s2", () => t.s.adapter.last.emit({ type: "transcript", role: "user", text: "停", final: true })]] as const) {
+        t.s.session.handleBinary(loud);
+        t.s.call(id, "operate", { task: "Open the calendar", app: "Calendar", replace: true });
+        await flush();
+        stop();
+        t.s.clock.advance(START_DELAY_MS);
+        await flush();
+        expect(result(t, id)).toMatchObject({ result: { outcome: "stopped", steps: 0 } });
+        expect(t.models.length).toBe(1);
+      }
       // A quiet microphone: the next one starts at once.
       t.s.clock.advance(SPEAKING_RECENT_MS);
       t.s.call("v3", "operate", { task: "Open the settings menu", replace: true });

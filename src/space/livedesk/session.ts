@@ -157,7 +157,7 @@ type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void; /** Th
  * correction ("不是今天发布", "改一下", "等等", "no, change it"). Such a line answers the question no
  * (docs/livedesk.md#the-operator): the X session of 2026-12-16 posted a text the person had just rejected.
  */
-const OBJECTION = /不是|不对|不要|不行|别|改|换|错|等等|等一下|先不|算了|重新|\b(no|not|don'?t|wait|change|edit|instead|wrong|stop|rather|hold on)\b/i;
+const OBJECTION = /不是|不对|不要|不行|别|停|改|换|错|等等|等一下|先不|算了|重新|\b(no|not|don'?t|wait|change|edit|instead|wrong|stop|rather|hold on)\b/i;
 export function spokenObjection(line: string): boolean {
   return OBJECTION.test(line.normalize("NFKC"));
 }
@@ -839,7 +839,7 @@ export class LiveSession {
         // The person takes back what the Operator's question asks ("不是今天发布"): its answer is no.
         if (e.role === "user" && e.final && this.opQuestion !== undefined && this.confirms.size && spokenAnswer(e.text) === null && spokenObjection(e.text)) this.objected(e.text);
         // A plain "stop" while the Operator works stops it at once, before the voice model has heard it.
-        if (e.role === "user" && e.final && this.operatorRun && !this.confirms.size && spokenStop(e.text)) this.stopOperator("the person said stop");
+        if (e.role === "user" && e.final && (this.operatorRun || this.pendingStart) && !this.confirms.size && spokenStop(e.text)) this.stopOperator("the person said stop");
         // The person's final line is a new request, unless it answered an open question.
         if (e.role === "user" && e.final && !this.heardAnswer(e.text)) this.newTask("speech");
         this.touch();
@@ -2157,8 +2157,17 @@ export class LiveSession {
 
   /** Stops the run going now; the task it was on, or undefined when none runs. */
   private stopOperator(why: string): string | undefined {
+    // An operate still waiting out its start delay is the person's running task too: it must not start after a stop.
+    const pending = this.pendingStart;
+    if (pending) {
+      this.clock.clearTimeout(pending.timer);
+      this.pendingStart = undefined;
+      this.trace.add("operator.stop", { why });
+      this.log(`operator stopped before it started: ${why}`);
+      pending.settle(Promise.resolve({ outcome: "stopped", summary: `Stopped before it started: ${why}.`, changed: [], steps: 0, ms: 0 }));
+    }
     const run = this.operatorRun;
-    if (!run || run.stopped) return undefined;
+    if (!run || run.stopped) return pending?.o.task;
     this.trace.add("operator.stop", { why });
     this.log(`operator stopped: ${why}`);
     run.stop(why);
@@ -2741,7 +2750,6 @@ class InputGate {
       axFocusedIn: (pid) => host.axFocusedIn(pid),
       // A click by accessibility goes to one app and moves no pointer: background work, as `axAct`.
       axPressAt: async (pid, x, y) => {
-        await this.wait(signal);
         await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
