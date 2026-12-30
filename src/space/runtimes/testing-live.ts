@@ -151,7 +151,7 @@ async function claude(args: string[]): Promise<void> {
     lastUuid = uuid;
   };
   // The running turn: what it waits for next.
-  let turn: { waiting: "approval" | "question" | "steer" | "work" | "long" | null; command?: string } | null = null;
+  let turn: { waiting: "approval" | "question" | "steer" | "late" | "work" | "long" | null; command?: string } | null = null;
   // A `work` turn's pending approval: the answer it waits for.
   const pending: { answer: ((r: { behavior: string; updatedPermissions?: unknown[] }) => void) | null } = { answer: null };
   // The process's running cost, as the CLI's `total_cost_usd` is.
@@ -359,6 +359,15 @@ async function claude(args: string[]): Promise<void> {
       held.push({ m, said });
       continue;
     }
+    if (turn?.waiting === "late") {
+      // Read too late for the turn, which ends first: the CLI answers it in a turn of its own.
+      text("the first answer");
+      result();
+      out({ ...m, session_id: sid, isReplay: true });
+      text(`heard: ${said}`);
+      result();
+      continue;
+    }
     out({ ...m, session_id: sid, isReplay: true });
     if (turn?.waiting === "steer") {
       text(`heard: ${said}`);
@@ -430,6 +439,8 @@ async function claude(args: string[]): Promise<void> {
     } else if (asks === "wait") {
       turn = { waiting: "steer" };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "sleep" } }] }, session_id: sid });
+    } else if (asks === "late") {
+      turn = { waiting: "late" };
     } else if (asks === "huge") {
       turn = { waiting: null };
       process.stdout.write(HUGE_LINE);

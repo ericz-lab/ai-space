@@ -27,7 +27,7 @@ Feishu wants an acknowledgement within 3 seconds and sends an event again withou
 
 While a turn started from the chat runs, a next message is added to it where the runtime can take one, and waits for the end otherwise. It is never put into a turn the owner started in the panel. At most 20 messages a minute are taken from a person, and 20 may wait; beyond that they are told so once.
 
-The answer is the turn's final text. Long ones are split. What the owner writes in the same conversation from the panel, and its answers, stay in the panel.
+The answer is the turn's final text. When a message was added as the agent finished, there are two, each sent as it is given. Long ones are split. What the owner writes in the same conversation from the panel, and its answers, stay in the panel.
 
 ## What it may do
 

@@ -390,7 +390,11 @@ export class ClaudeLive implements LiveProcess {
     }
     if (ev.type === "result") {
       // A message added at the end of the turn starts the CLI's next one: the run goes on with it.
-      if (t.steers > 0 && !t.stopping) return;
+      if (t.steers > 0 && !t.stopping) {
+        // Said apart from the run's end, or whoever takes only the last answer never sees this one.
+        if (!ev.is_error && typeof ev.result === "string" && ev.result.trim()) t.cb.onEvent(JSON.stringify({ type: "answered", text: ev.result }));
+        return;
+      }
       // The CLI answered a background report before reading this turn's message: the turn goes on.
       if (t.ownPending && fromNotice(ev) && !t.stopping) return t.cb.onEvent(this.figured(line, ev));
       t.cb.onEvent(this.figured(line, ev));

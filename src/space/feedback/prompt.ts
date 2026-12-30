@@ -1,4 +1,5 @@
 import { splitChoices } from "../agents/choices.ts";
+import { fieldsOrNull } from "../decode.ts";
 import { clientLabel } from "./client.ts";
 import type { FeedbackRow } from "./types.ts";
 
@@ -207,6 +208,30 @@ export function parseResult(text: string, ids: number[]): FixResult {
 
 /** The answer's text from a run's event lines: the `result` envelope, else the last assistant message; without the answers it offers as buttons. */
 export const finalText = (lines: string[]): string => splitChoices(closingText(lines)).text;
+
+/** What an `answered` line says (runtimes/live.ts); undefined for any other line. */
+export function answeredText(line: string): string | undefined {
+  if (!line.startsWith('{"type":"answered"')) return undefined;
+  try {
+    const ev = fieldsOrNull(JSON.parse(line));
+    return splitChoices(typeof ev?.text === "string" ? ev.text : "").text;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every answer of a run, in order: one, unless a message added to it was answered after the first (`finalText` is the last). */
+export function answersOf(lines: string[]): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const [i, line] of lines.entries()) {
+    const said = answeredText(line);
+    if (said === undefined) continue;
+    out.push(said);
+    from = i + 1;
+  }
+  return [...out, finalText(lines.slice(from))].filter((s) => s.trim());
+}
 
 function closingText(lines: string[]): string {
   let last = "";

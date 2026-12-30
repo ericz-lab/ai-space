@@ -324,6 +324,16 @@ describe("start", () => {
     runs.stop(d.runId);
   });
 
+  test("a delegate that finished just as a message came in reports both answers", async () => {
+    const d = await director("wait", { plain: true });
+    const del = (await start(d.token, { to: "engineer", brief: "late" })).body.delegation;
+    await until(() => linesOf(del.to.runId!).some((l) => l.type === "system" && l.subtype === "init"));
+    expect(await (await call(d.token, "POST", `/api/delegations/${del.id}/steer`, { message: "and the icon" })).json()).toEqual({ ok: true });
+    await until(() => view(del.id).state === "done");
+    expect(view(del.id).notes.at(-1)).toMatchObject({ kind: "result", text: "the first answer\n\nheard: and the icon" });
+    runs.stop(d.runId);
+  });
+
   test("a message added just as the delegate ends is refused as ended, recorded, never sent twice", async () => {
     const d = await director("wait", { plain: true });
     const del = (await start(d.token, { to: "engineer", brief: "quick" })).body.delegation;

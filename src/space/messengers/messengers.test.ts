@@ -338,6 +338,18 @@ test("a message during a turn of the chat's joins it, never one of the owner's",
   expect(s.fake.texts(ANN).join()).not.toContain("my own words");
 });
 
+test("a message added as the agent finishes: both answers are sent, in order and once", async () => {
+  const s = await space();
+  await s.bind();
+  await s.write("take your time\nlate");
+  const run = await s.running();
+  expect(await eventually(() => s.runs.steerable(run.id))).toBe(true);
+  await s.write("one more question");
+  await s.says("heard: ");
+  expect(s.turns).toHaveLength(1);
+  expect(s.fake.texts(ANN)).toEqual(["the first answer", expect.stringContaining("one more question")]);
+});
+
 test("/stop ends the turn and what waited behind it", async () => {
   const s = await space();
   await s.bind();

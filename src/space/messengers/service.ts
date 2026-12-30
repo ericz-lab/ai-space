@@ -3,7 +3,7 @@ import type { SteerInput } from "../runtimes/types.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import type { ConversationService } from "../conversations/service.ts";
-import { finalText } from "../feedback/prompt.ts";
+import { answeredText, finalText } from "../feedback/prompt.ts";
 import type { Handler } from "../http.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import type { PermissionService } from "../permissions/service.ts";
@@ -50,7 +50,7 @@ export type MessengerOptions = {
 };
 
 /** A turn a person's messages started. */
-type Turn = { run: string; user: string; message: string; lines: string[]; told: Set<string>; codes: Map<string, string>; question?: PendingRequest; ownerTold: boolean };
+type Turn = { run: string; user: string; message: string; lines: string[]; answers: number; told: Set<string>; codes: Map<string, string>; question?: PendingRequest; ownerTold: boolean };
 
 export class MessengerService {
   private messenger: Messenger | undefined;
@@ -337,10 +337,18 @@ export class MessengerService {
 
   /** Follow a turn to its end, then send what it said. */
   private follow(run: string, m: Pick<MessageRow, "id" | "user">): void {
-    const t: Turn = { run, user: m.user, message: m.id, lines: [], told: new Set(), codes: new Map(), ownerTold: false };
+    const t: Turn = { run, user: m.user, message: m.id, lines: [], answers: 0, told: new Set(), codes: new Map(), ownerTold: false };
     this.turns.set(run, t);
-    this.o.runs.subscribe(run, 0, { onEvent: (e) => t.lines.push(e.line), onEnd: (r) => this.ended(t, r) });
+    this.o.runs.subscribe(run, 0, { onEvent: (e) => this.heard(t, e.line), onEnd: (r) => this.ended(t, r) });
     this.asks(run);
+  }
+
+  /** A line of the turn. An answer given before a message added to it was read goes out at once: the turn's end tells only the last. */
+  private heard(t: Turn, line: string): void {
+    const said = answeredText(line);
+    if (said === undefined) return void t.lines.push(line);
+    t.lines = [];
+    if (this.turns.get(t.run) === t && said.trim()) this.tell(t.user, said.trim(), `${t.message}:answer${++t.answers}`);
   }
 
   private ended(t: Turn, run: RunInfo): void {
