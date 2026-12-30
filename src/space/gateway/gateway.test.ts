@@ -140,6 +140,19 @@ describe("trace store", () => {
 });
 
 describe("who may call it", () => {
+  test("a call let in may stay silent as long as its provider does; one refused may not", async () => {
+    const v = vendor(() => json(message("hi")));
+    started.push(v);
+    const { gateway, base, grant } = serve(`providers:\n  v: { messages: '${v.url}' }\n`);
+    const limits: number[] = [];
+    const server = { requestIP: () => ({ address: "127.0.0.1" }), timeout: (_: Request, seconds: number) => void limits.push(seconds) };
+    const call = (token: string) => createGatewayRoutes(gateway)[`${GATEWAY_PREFIX}/v1/messages`]!.POST(new Request(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ model: "v/m", messages: [] }) }), server);
+    expect((await call("nope")).status).toBe(401);
+    expect(limits).toEqual([]);
+    expect((await call(grant.token)).status).toBe(200);
+    expect(limits).toEqual([0]);
+  });
+
   test("a token ai-space issued, from loopback, with no proxy in between", async () => {
     const v = vendor(() => json(message("hi")));
     started.push(v);
