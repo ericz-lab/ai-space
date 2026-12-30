@@ -3,7 +3,7 @@ import type { Run, Task } from "../scheduler/types.ts";
 import type { NotifyService } from "./engine.ts";
 import { createTaskNotifier } from "./tasks.ts";
 import { htmlCaption } from "./transports.ts";
-import { endWords, needsWords } from "./turn.ts";
+import { askedWords, endWords, needsWords } from "./turn.ts";
 
 /** An emoji on every even place, so that a cut at an odd one would halve it. */
 const long = `x${"😀".repeat(1000)}`;
@@ -24,4 +24,12 @@ test("no notification ends in half an emoji", () => {
   }
   expect(texts).toHaveLength(8);
   expect(texts.filter((t) => !t.isWellFormed() || !t.endsWith("…"))).toEqual([]);
+});
+
+test("what is asked is told without its secrets, beside words that tell nothing of it", () => {
+  const ask = (title: string) => needsWords("a", [JSON.stringify({ type: "approval_request", id: "1", tool: "Bash", title })], "The agent asks you something.");
+  expect(ask("curl -H 'Authorization: Bearer abcdefghijklmnop' https://x && DB_PASSWORD=hunter2 ./run")).toMatchObject({ text: "Bash: curl -H 'Authorization: Bearer [redacted]' https://x && DB_PASSWORD=[redacted] ./run", plain: "The agent asks you something." });
+  // Hidden before the text is cut: the cut leaves no half of a key.
+  expect(ask(`${"x".repeat(270)} sk-ant-abcdefghijklmnopqrstuvwxyz`).text).not.toContain("sk-ant");
+  expect(askedWords(" \n", "It asks.")).toEqual({ text: "It asks.", plain: "It asks." });
 });

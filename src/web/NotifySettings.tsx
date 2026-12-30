@@ -8,7 +8,7 @@ import { Loading } from "./States.tsx";
 
 /**
  * Settings → Notifications: when a conversation tells the person (docs/notify.md#conversations; one
- * setting with the Develop page's own), and (docs/notify.md#inbox) for each app that has sent something, what of it
+ * setting with the Develop page's own), whether the message says what is asked, and (docs/notify.md#inbox) for each app that has sent something, what of it
  * reaches the inbox, and with it the badges and the desktop client's system notifications, which
  * read the inbox: everything, its alerts and warnings only, or nothing. Hidden notifications stay
  * stored and are listed when that app is picked in the inbox; chat channels deliver as before.
@@ -54,6 +54,15 @@ export default function NotifySettings() {
     setTalks(next);
     saveSettings(next).then((d) => setTalks(d.notify), (e: Error) => (setTalks(talks), setError(e.message)));
   };
+  const [asked, setAsked] = useState<boolean | null>(null);
+  useEffect(() => {
+    getJson<{ on: boolean }>("/api/inbox/asked-text").then((d) => setAsked(d.on), () => {});
+  }, []);
+  const saveAsked = (on: boolean) => {
+    setError("");
+    setAsked(on);
+    sendJson<{ on: boolean }>("POST", "/api/inbox/asked-text", { on }).then((d) => setAsked(d.on), (e: Error) => (setAsked(!on), setError(e.message)));
+  };
   const appTitle = (id: string) => (labels[id] ? localized(lang, labels[id]!).title : id);
 
   // The menu shows its new value at once; only the newest save's failure reloads the list.
@@ -74,8 +83,9 @@ export default function NotifySettings() {
   if (!apps) return <div className="setcard">{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
   return (
     <>
-      {talks && (
+      {(talks || asked !== null) && (
         <div className="setcard">
+          {talks && <>
           <label className="setrow">
             <span>{t("notifySettings.talks")}</span>
             <select className="setselect" value={talks} onChange={(e) => saveTalks(TALKS.find((v) => v === e.target.value) ?? talks)}>
@@ -87,6 +97,14 @@ export default function NotifySettings() {
             </select>
           </label>
           <p className="setnote">{t("notifySettings.talksHelp")}</p>
+          </>}
+          {asked !== null && <>
+          <label className="setrow">
+            {t("notifySettings.askedText")}
+            <input type="checkbox" role="switch" checked={asked} onChange={() => saveAsked(!asked)} />
+          </label>
+          <p className="setnote">{t("notifySettings.askedTextHelp")}</p>
+          </>}
         </div>
       )}
       <div className="setcard">

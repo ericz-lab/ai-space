@@ -4,7 +4,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
-import { nextUntold } from "../notify/turn.ts";
+import { askedWords, nextUntold } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
@@ -77,7 +77,7 @@ export type OrdersServiceOptions = {
    * Send the `needs-you` notification, or what became of a scheduled order (`level` info: it is done; absent: something is asked or went wrong); `channel` undefined is the default channel. `topic` is the reply
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
-  notify?: (n: { title: string; text: string; url: string; key: string; level?: "info"; channel?: string; topic?: number }) => Promise<void>;
+  notify?: (n: { title: string; text: string; plain?: string; url: string; key: string; level?: "info"; channel?: string; topic?: number }) => Promise<void>;
   /** The `needs-you` notice with this key was answered, or the topic went on: it asks for nothing any more. */
   settled?: (key: string) => void;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
@@ -1086,7 +1086,7 @@ export class OrdersService {
     const url = `${this.opts.panelBase ?? ""}${this.store.topicUrl(topic.id)}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
-      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
+      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, ...askedWords(asked, `${who} asks you something.`), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`topic ${topic.id}: notification not sent: ${(e as Error).message}`);
     }

@@ -1092,7 +1092,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: n.level ?? "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
+      await notify.sendSpace({ level: n.level ?? "warn", title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
     panelBase,
     channels: () => notify.channelViews().map((c) => c.name),
@@ -1108,7 +1108,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     publish: publishSpace,
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
+      await notify.sendSpace({ level: "warn", title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
     panelBase,
   });
@@ -1155,7 +1155,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     rest: (runtime) => runtimeHealth.resting("", runtime),
     settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
-      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
+      await notify.sendSpace({ level: n.level, title: n.title, text: n.text, plain: n.plain, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
     },
     // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
     title: async (message) => {

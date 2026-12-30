@@ -221,6 +221,15 @@ describe("inbox", () => {
     expect((await post("/api/inbox/mode", { app: "Bad!", mode: "off" })).status).toBe(400);
   });
 
+  test("whether a notice says what is asked: on until it is set off, and kept", async () => {
+    const read = async () => (await fetch(`${base}/api/inbox/asked-text`)).json();
+    expect(await read()).toEqual({ ok: true, on: true });
+    expect(await (await post("/api/inbox/asked-text", { on: false })).json()).toEqual({ ok: true, on: false });
+    expect(await read()).toEqual({ ok: true, on: false });
+    for (const bad of [{}, { on: "no" }]) expect((await post("/api/inbox/asked-text", bad)).status).toBe(400);
+    expect(store.askedText()).toBe(false);
+  });
+
   test("bad input is 400", async () => {
     expect((await post("/api/inbox/quiet", { app: "Bad!", quiet: true })).status).toBe(400);
     expect((await post("/api/inbox/quiet", { app: "my-app" })).status).toBe(400);
