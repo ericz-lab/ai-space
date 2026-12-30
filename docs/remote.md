@@ -94,8 +94,10 @@ space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay
 `deploy/relay/ai-space-relay.service` is a systemd unit. It runs one file, built on any machine:
 
 ```bash
-bun build --compile --target=bun-linux-x64 src/index.ts --outfile ai-space-relay
+bun build --compile --target=bun-linux-x64 src/cli/relay-main.ts --outfile ai-space-relay
 ```
+
+The file is about 100 MB. Over a slow line, `bun build --target=bun src/cli/relay-main.ts --outfile relay.js` makes one of about 1 MB, and `bun build --compile relay.js --outfile ai-space-relay` finishes it on the server.
 
 A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dns` is given the address of its network interface in place of 0.0.0.0.
 
