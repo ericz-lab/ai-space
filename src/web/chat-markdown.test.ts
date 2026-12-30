@@ -216,3 +216,9 @@ test("a file link opens at the first line of a range, without its heading, by it
   expect(mdHtml("[x](javascript%3Aalert.x)", opts)).toBe("<p>[x](javascript%3Aalert.x)</p>");
   expect(mdHtml("[`c`](a/%22%3E%3Cb%3E%000%00.md)", opts)).toContain('data-file="a/&quot;&gt;&lt;b&gt;0.md"');
 });
+
+test("a bare address ends before a closing quote, a dash, a bracket, kana and Hangul", () => {
+  const url = "https://e.com/a";
+  for (const [before, after] of [["“", "”和"], ["‘", "’"], ["", "——然后"], ["", "–b"], ["", "…"], ["«", "»"], ["[see ", "]"], ["([", "])."], ["", "を開く"], ["", "대로"], ["《", "》"]]) expect(mdHtml(`${before}${url}${after}`)).toBe(`<p>${before}${a(url)}${after}</p>`);
+  for (const own of ["https://e.com/?a[]=1", "https://e.com/a[0]", "http://[::1]", "https://e.com/a-b_c"]) expect(mdHtml(`[${own}]`)).toBe(`<p>[${a(own)}]</p>`);
+});

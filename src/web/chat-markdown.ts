@@ -3,14 +3,20 @@ import { splitChoices } from "../space/agents/choices.ts";
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00\x01]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? "");
 // It ends where bold or struck text around it does (`**https://…**, next`).
-export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>　-〿一-鿿＀-￯])+/g;
+// Nor does it hold a dash or a quote of running text (`“https://…”`, `https://…——`), or Chinese, Japanese or Korean.
+export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>\u2013-\u2027«»\u3000-\u9fff\uac00-\ud7af\uff00-\uffef])+/g;
 // Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
-// A closing parenthesis is trailing only when the address did not open it (`…/wiki/A_(b)`).
+// A closing parenthesis or bracket is trailing only when the address did not open it (`…/wiki/A_(b)`).
 export function trimUrl(u: string): string {
-  let extra = 0;
-  for (const c of u) extra += c === ")" ? 1 : c === "(" ? -1 : 0;
+  const extra = { ")": 0, "]": 0 };
+  for (const c of u) {
+    if (c === ")" || c === "]") extra[c]++;
+    else if (c === "(") extra[")"]--;
+    else if (c === "[") extra["]"]--;
+  }
   for (;;) {
-    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u)?.[0].length ?? (u.endsWith(")") && extra-- > 0 ? 1 : 0);
+    const last = u.at(-1);
+    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u)?.[0].length ?? ((last === ")" || last === "]") && extra[last]-- > 0 ? 1 : 0);
     if (!end) return u;
     u = u.slice(0, -end);
   }
