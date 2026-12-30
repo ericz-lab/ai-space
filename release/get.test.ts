@@ -49,7 +49,7 @@ async function release(dir: string, opts: { version: string; badSum?: boolean; m
  * are each run once at the start, side by side, so those checks overlap.
  */
 let stubs = "";
-/** The installed `space` of a test: $GET_TEST_SPACE is the source its unit reports, or "old" for one older than `service info`. */
+/** The installed `space` of a test: $GET_TEST_SPACE is the source its unit reports, or "old" for one older than `service info`; $GET_TEST_SPACE_PAUSE is how long it waits before the last line of its answer. */
 let spaceStub = "";
 async function bin(): Promise<string> {
   const dir = await mkdtemp(join(root, "bin-"));
@@ -89,7 +89,7 @@ async function bin(): Promise<string> {
   return dir;
 }
 
-const SPACE_STUB = `#!/bin/sh\n[ "$GET_TEST_SPACE" != old ] || exit 2\n[ "$1 $2 $3" = "service info --json" ] || exit 2\nprintf '{\\n  "ok": true,\\n  "root": "/home/me/.ai-space/core",\\n  "source": "%s"\\n}\\n' "$GET_TEST_SPACE"\n`;
+const SPACE_STUB = `#!/bin/sh\n[ "$GET_TEST_SPACE" != old ] || exit 2\n[ "$1 $2 $3" = "service info --json" ] || exit 2\nprintf '{\\n  "ok": true,\\n  "root": "/home/me/.ai-space/core",\\n  "source": "%s"\\n' "$GET_TEST_SPACE"\n[ -z "$GET_TEST_SPACE_PAUSE" ] || sleep "$GET_TEST_SPACE_PAUSE"\nprintf '}\\n'\n`;
 
 async function run(dir: string, env: Record<string, string> = {}, opts: { machine?: Machine; manager?: boolean; home?: string } = {}) {
   const home = opts.home ?? (await mkdtemp(join(root, "home-")));
@@ -271,6 +271,19 @@ describe("the one-command installer", () => {
     // A release install is upgraded in place, and an older `space` without `service info` says nothing.
     expect((await run(dir, { GET_TEST_SPACE: "release" }, { home })).installed).toBe("installed 9.9.9");
     expect((await run(dir, { GET_TEST_SPACE: "old" }, { home })).installed).toBe("installed 9.9.9");
+  });
+
+  posixOnly("sees the source checkout also when `space` is still writing after the line that says so", async () => {
+    // Matched in a pipe, `grep -q` left at that line, the rest of the answer met a closed pipe, and
+    // pipefail turned the match into "no checkout": the release was installed over it.
+    const dir = await release(await mkdtemp(join(root, "rel-")), { version: "9.9.9" });
+    const home = await mkdtemp(join(root, "home-"));
+    await mkdir(join(home, ".local", "bin"), { recursive: true });
+    await symlink(spaceStub, join(home, ".local", "bin", "space"));
+    const r = await run(dir, { GET_TEST_SPACE: "checkout", GET_TEST_SPACE_PAUSE: "0.3" }, { home });
+    expect(r.installed).toBeUndefined();
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain("runs from a source checkout (/home/me/.ai-space/core)");
   });
 
   posixOnly("leaves a workspace of the AI Space app alone, on either system", async () => {

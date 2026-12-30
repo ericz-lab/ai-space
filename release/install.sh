@@ -90,7 +90,9 @@ if BUN="$PREFIX/current/runtime/bun" bash "$PREFIX/current/deploy/install.sh"; t
   keep="$(ls -1t | head -n3; echo "$VERSION"; if [ -n "$PREV" ]; then basename "$PREV"; fi)"
   for r in *; do
     case "$r" in *.new|*.old) continue ;; esac
-    printf '%s\n' "$keep" | grep -qxF "$r" || rm -rf "$r"
+    # Not `printf | grep -q`: grep leaves at the match, and under pipefail a printf still writing then
+    # makes the match a miss, which deletes a release to keep.
+    case $'\n'"$keep"$'\n' in *$'\n'"$r"$'\n'*) ;; *) rm -rf "$r" ;; esac
   done
   exit 0
 fi
