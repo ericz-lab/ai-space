@@ -247,6 +247,51 @@ describe("tick and run", () => {
     expect(h.s.removeTask(task.id)).toBe(true);
   });
 
+  test("a failed one-shot is tried again after the backoff, five times in all; a success or a run by hand ends it", async () => {
+    let fail = true;
+    const h = harness({ runner: async () => (fail ? { status: "error", error: "refused" } : { status: "ok" }) });
+    const add = (name: string) => h.s.addTask({ app: "demo", name, schedule: { kind: "at", at: new Date(h.at() + 1000).toISOString() }, target: cmd("true") }).id;
+    const state = (id: string) => h.store.getTask(id)!.state;
+    const step = async (ms: number) => { h.advance(ms); await h.s.tick(); await h.s.idle(); };
+
+    const lost = add("lost");
+    await step(1000);
+    for (const wait of [30_000, 60_000, 5 * 60_000, 15 * 60_000]) {
+      expect(state(lost).nextRunAt).toBe(h.at() + wait);
+      await step(wait);
+    }
+    expect(state(lost)).toMatchObject({ consecutiveErrors: 5, lastStatus: "error" });
+    expect(state(lost).nextRunAt).toBeUndefined();
+    // Given up: a run by hand is one run.
+    h.s.runNow(lost);
+    await h.s.idle();
+    expect(state(lost).nextRunAt).toBeUndefined();
+
+    const late = add("late");
+    const byHand = add("by-hand");
+    await step(1000);
+    fail = false;
+    h.s.runNow(byHand);
+    await h.s.idle();
+    expect(state(byHand).nextRunAt).toBeUndefined();
+    await step(30_000);
+    expect(state(late)).toMatchObject({ consecutiveErrors: 0, lastStatus: "ok" });
+    expect(state(late).nextRunAt).toBeUndefined();
+    expect(h.store.listRuns(byHand)).toHaveLength(2);
+  });
+
+  test("a one-shot whose time is past is refused, but for a manifest's", () => {
+    const h = harness();
+    const past = { kind: "at", at: new Date(h.at() - 1000).toISOString() } as const;
+    expect(() => h.s.addTask({ app: "demo", name: "past", schedule: past, target: cmd("true") })).toThrow(/time is past/);
+    expect(h.s.syncManifest(h.manifest([mt("old", { schedule: past })])).created).toEqual(["old"]);
+    const soon = h.s.addTask({ app: "demo", name: "soon", schedule: { kind: "at", at: new Date(h.at() + 1000).toISOString() }, target: cmd("true") });
+    expect(() => h.s.patchTask(soon.id, { schedule: past })).toThrow(/time is past/);
+    // The same time sent along with another change is not a new one.
+    h.advance(2000);
+    expect(h.s.patchTask(soon.id, { schedule: soon.schedule, enabled: false }).enabled).toBe(false);
+  });
+
   test("a slot that comes due during a run started by hand or by an event still runs, once", async () => {
     let end: () => void = () => {};
     const triggers: string[] = [];

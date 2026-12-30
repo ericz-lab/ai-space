@@ -33,7 +33,8 @@ import {
  * Rules:
  * - a task never overlaps itself (runningAt marker);
  * - every run has a hard timeout (AbortSignal);
- * - errors back off 30s → 1m → 5m → 15m → 60m, reset on success;
+ * - errors back off 30s → 1m → 5m → 15m → 60m, reset on success; a failed one-shot is
+ *   tried again after the same waits, MAX_ONE_SHOT_TRIES times in all;
  * - a tick with nothing due only fills in missing nextRunAt values, it never
  *   advances a past-due one (that would silently skip a run);
  * - stale running markers are cleared on start and after STUCK_RUN_MS, and the
@@ -66,6 +67,8 @@ export const INTERRUPTED = "interrupted: ai-space stopped while the task was run
 const SHUTDOWN = new Error("ai-space is shutting down");
 /** Failed runs an event rides through before it is dropped from the task's queue. */
 export const MAX_EVENT_REDELIVERIES = 5;
+/** Failed runs in a row after which a one-shot (`at`) task is given up. */
+const MAX_ONE_SHOT_TRIES = 5;
 
 export type Runner = (task: Task, ctx: RunContext) => Promise<RunResult>;
 
@@ -432,6 +435,9 @@ export class Scheduler {
       s.nextRunAt = effectiveEnabled(task) ? (before.nextRunAt ?? natural) : undefined;
     } else if (result.status === "error" && natural !== undefined) {
       s.nextRunAt = Math.max(natural, endedAt + backoff);
+    } else if (result.status === "error" && schedule.kind === "at" && effectiveEnabled(task) && before.nextRunAt !== undefined && s.consecutiveErrors < MAX_ONE_SHOT_TRIES) {
+      // A one-shot has no next slot to make up for a failure: what it was made for is still owed.
+      s.nextRunAt = endedAt + backoff;
     } else {
       s.nextRunAt = natural;
     }
@@ -525,6 +531,8 @@ export class Scheduler {
   addTask(input: TaskCreate): Task {
     if (input.target.kind !== "agent" && input.target.model !== undefined) assertTaskModel(input.target.model);
     assertSchedule(input.schedule);
+    // A manifest keeps its one-shots after their time; made by hand, one that can never run is a mistake.
+    if (input.source !== "manifest") assertAhead(input.schedule, this.now());
     assertTriggers(input.triggers);
     if (input.schedule.kind === "manual" && !input.triggers?.length) throw new Error(`task ${input.app}/${input.name} has neither a schedule nor triggers`);
     if (this.store.findTask(input.app, input.name)) throw new Error(`task ${input.app}/${input.name} already exists`);
@@ -562,7 +570,10 @@ export class Scheduler {
     if (!task) throw new Error(`unknown task: ${id}`);
     const now = this.now();
     const before = JSON.stringify(effectiveSchedule(task));
-    if (patch.schedule) assertSchedule(patch.schedule);
+    if (patch.schedule) {
+      assertSchedule(patch.schedule);
+      if (JSON.stringify(patch.schedule) !== before) assertAhead(patch.schedule, now);
+    }
     if (patch.model !== undefined && patch.model !== null) {
       assertTaskModel(patch.model);
       if (!taskSupportsModel(task)) throw new Error("this task has not opted in to model selection");
@@ -702,6 +713,12 @@ function dueAt(task: Task): number {
 function slotMissed(slot: number | undefined, schedule: Schedule, startedAt: number, endedAt: number): number | undefined {
   if (slot === undefined || slot <= startedAt || slot > endedAt) return undefined;
   return schedule.kind === "at" && slot !== Date.parse(schedule.at) ? undefined : slot;
+}
+
+/** Refuse a one-shot whose time is past: it would stand there enabled and never run. */
+function assertAhead(schedule: Schedule, now: number): void {
+  if (schedule.kind !== "at" || nextRunAt(schedule, now) !== undefined) return;
+  throw new Error(`the time is past: ${schedule.at} is ${new Date(Date.parse(schedule.at)).toISOString()}, and it is ${new Date(now).toISOString()} now (write the zone's offset, or Z)`);
 }
 
 function assertTriggers(triggers: EventTrigger[] | undefined): void {

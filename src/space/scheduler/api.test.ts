@@ -127,6 +127,9 @@ describe("scheduler api", () => {
   });
 
   test("bad create bodies are 400 with a message", async () => {
+    const past = await call("/api/tasks", { method: "POST", headers: auth, body: JSON.stringify({ app: "demo", name: "late", schedule: { kind: "at", at: "2020-01-01T09:00:00+09:00" }, target: { kind: "command", command: "true" } }) });
+    expect(past.status).toBe(400);
+    expect(past.body.error).toContain("the time is past: 2020-01-01T09:00:00+09:00 is 2020-01-01T00:00:00.000Z");
     const r = await call("/api/tasks", { method: "POST", headers: auth, body: JSON.stringify({ app: "demo", name: "x", schedule: { kind: "cron", expr: "bad" }, target: { kind: "command", command: "true" } }) });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/invalid cron/);
