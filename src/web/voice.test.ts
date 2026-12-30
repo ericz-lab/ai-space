@@ -395,3 +395,50 @@ test("while the model loads the limit is 50 seconds, said the same way; ready in
   ready.say(200);
   expect([ready.states.at(-1), ready.notes.at(-1)]).toEqual(["recording", null]);
 });
+
+test("a dictation that heard no words says so, live or from the clip", async () => {
+  const live = await recording();
+  live.hear({ type: "ready" });
+  live.say(2);
+  live.hear({ type: "partial", segment_id: 0, text: "uh" });
+  live.voice.stop();
+  // What was only a noise is taken back.
+  live.hear({ type: "final", segment_id: 0, text: "" });
+  live.hear({ type: "done" });
+  expect([live.states.at(-1), live.errors, live.notes]).toEqual(["idle", [], [{ kind: "silent" }]]);
+  const clip = await recording({ clip: [" "] });
+  clip.say(1);
+  clip.drop();
+  clip.voice.stop();
+  await clip.until(() => clip.states.at(-1) === "idle");
+  expect([clip.texts, clip.errors, clip.notes.at(-1)]).toEqual([[], [], { kind: "silent" }]);
+});
+
+test("words from the live link stay when the clip has none, and nothing is said of silence", async () => {
+  const r = await recording({ clip: [""] });
+  r.hear({ type: "ready" });
+  r.hear({ type: "partial", segment_id: 0, text: "Half" });
+  r.say(1);
+  r.drop();
+  r.voice.stop();
+  await r.until(() => r.states.at(-1) === "idle");
+  expect([r.texts.at(-1), r.notes.at(-1)]).toEqual(["Before Half", null]);
+});
+
+test("silent until its time was up: that nothing was heard; the microphone that went off is still named", async () => {
+  const after = longWaits();
+  const up = await recording();
+  up.hear({ type: "ready" });
+  up.say(1);
+  after(80_000);
+  after(10_000);
+  up.hear({ type: "done" });
+  expect(up.notes.at(-1)).toEqual({ kind: "silent" });
+  const off = await recording({ mics: [() => Promise.reject(new DOMException("taken", "NotReadableError"))] });
+  off.hear({ type: "ready" });
+  off.say(1);
+  off.tracks[0]!.onended!();
+  await off.until(() => off.states.at(-1) === "transcribing");
+  off.hear({ type: "done" });
+  expect(off.notes).toEqual([{ kind: "mic" }]);
+});

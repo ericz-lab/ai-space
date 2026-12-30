@@ -74,7 +74,10 @@ export class Dictation {
       const raw: unknown = await r.json().catch(() => null);
       const body = isFields(raw) ? raw : {};
       if (!r.ok || body.ok === false) throw new Error((typeof body.error === "string" && body.error) || `HTTP ${r.status}`);
-      if (!this.disposed && typeof body.text === "string") this.onText(body.text);
+      const text = typeof body.text === "string" ? body.text : "";
+      if (this.disposed) return;
+      if (text.trim()) this.onText(text);
+      else this.onNote({ kind: "silent" });
     } catch (e) {
       if (!this.disposed) this.onError(e instanceof Error ? e.message : String(e));
     }

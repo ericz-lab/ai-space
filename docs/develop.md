@@ -403,6 +403,7 @@ it sends its words:
 - **When the connection drops or the microphone goes off** nothing said is lost: the recorder goes on without
   live words and transcribes the whole recording at the end, or ends as with Stop, as it does at its 90 seconds
   ([panel.md](panel.md#omnibox)). A line under the box says which.
+- **When no words were heard** the line says so. An Enter that waited sends what was typed, if anything was.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the

@@ -175,7 +175,7 @@ The panel's agent chat (`src/web/Chat.tsx`, `src/web/assistant-choice.ts`) reads
   - The same four controls on every app:
     - **The machine and model chip** (`machine · runtime · tier`): opens one menu grouped by machine, this one first. An offline machine is greyed with its reason, and a model without pictures says so. A note says that a new machine or runtime starts a new conversation, and for another machine that it runs in that machine's copy of the app with that machine's data. A pick is written with `PUT /_space/assistant/choice`.
     - **Pictures** by +, paste or drop: 4 at most, 5 MiB each, 10 MiB together, PNG, JPEG, GIF or WebP. The + is off, with the reason, when the model takes no pictures.
-    - **The microphone**: shown only when the speech status allows it and the page is a secure context. Press to start, press to stop. Live partials replace themselves at the caret and finals stay. Without an AudioWorklet, or with live speech unavailable, it records a clip and sends it to `speech/transcribe`.
+    - **The microphone**: shown only when the speech status allows it and the page is a secure context. Press to start, press to stop. Live partials replace themselves at the caret and finals stay. Without an AudioWorklet, or with live speech unavailable, it records a clip and sends it to `speech/transcribe`. When no words were heard, a line under the box says so.
     - **Send**.
 
 Words follow the page's `<html lang>` (en, zh), as do the agent's title and the presets from the manifest's `i18n`. The colours follow its `data-theme` or `prefers-color-scheme`. The loader is about 15 KB (6 KB gzip). The drawer, `main.js`, is about 340 KB (107 KB gzip, two thirds of it React) and is fetched only on the first open.

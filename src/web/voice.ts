@@ -82,9 +82,9 @@ const PANEL: VoicePaths = { live: "/api/speech/live", clip: "/api/voice/transcri
 
 /**
  * What the person should know of a recording that did not simply fail. While it goes on: `link`, without live words;
- * `ending`, `n` seconds are left of `max`. Of how it ended: `mic`, the microphone went off; `limit`, the `max` seconds were up.
+ * `ending`, `n` seconds are left of `max`. Of how it ended: `mic`, the microphone went off; `limit`, the `max` seconds were up; `silent`, no words were heard.
  */
-export type VoiceNote = { kind: "link" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number };
+export type VoiceNote = { kind: "link" } | { kind: "ending"; n: number; max: number } | { kind: "mic" } | { kind: "limit"; max: number } | { kind: "silent" };
 
 /** The recording's frames as a WAV file. */
 export function wavOf(frames: ArrayBuffer[]): Blob {
@@ -138,6 +138,8 @@ export class LiveVoice {
   private readonly cancel = new AbortController();
   private micLosses = 0;
   private note: VoiceNote | null = null;
+  /** Words were heard, and not taken back as a noise. */
+  private heard = false;
   private flushedBytes = 0;
   private transcript: VoiceTranscript;
   /**
@@ -183,6 +185,11 @@ export class LiveVoice {
     if (this.note?.kind === "link" || this.note?.kind === "ending") this.say(null);
     this.onState("idle");
   }
+  /** All the words there are have come. None at all is said: an empty box alone looks like a failure. Why the microphone went off says more. */
+  private complete() {
+    if (!this.heard && this.note?.kind !== "mic") this.say({ kind: "silent" });
+    this.finish();
+  }
   /** A frame to the service; the held burst after ready may fill the socket's buffer once. */
   private send(frame: ArrayBuffer) {
     const socket = this.socket;
@@ -225,8 +232,11 @@ export class LiveVoice {
         const said = isFields(raw) ? raw : {};
         if (!r.ok || typeof said.text !== "string") return this.fail(typeof said.error === "string" ? said.error : `HTTP ${r.status}`);
         // Nothing heard in it: what the live link brought before stays.
-        if (said.text.trim()) this.onText(new VoiceTranscript(this.prefix).update(0, said.text, true));
-        return this.finish();
+        if (said.text.trim()) {
+          this.heard = true;
+          this.onText(new VoiceTranscript(this.prefix).update(0, said.text, true));
+        }
+        return this.complete();
       } catch (error) {
         if (this.disposed) return;
         const wait = CLIP_AGAIN_MS[tried];
@@ -292,7 +302,7 @@ export class LiveVoice {
     this.audioDone = true;
     if (this.lostLink !== undefined) void this.sendClip();
     else if (this.ready) this.socket?.send(JSON.stringify({ type: "stop" }));
-    else if (!this.recordedBytes) this.finish();
+    else if (!this.recordedBytes) this.complete();
   }
   async start() {
     this.onState("connecting");
@@ -347,8 +357,10 @@ export class LiveVoice {
             for (const frame of this.recorded) this.send(frame);
             if (this.audioDone) this.socket?.send(JSON.stringify({ type: "stop" }));
           } else if ((event.type === "partial" || event.type === "final") && Number.isInteger(event.segment_id) && typeof event.text === "string") {
-            this.onText(this.transcript.update(event.segment_id, event.text, event.type === "final"));
-          } else if (event.type === "done") this.finish();
+            const text = this.transcript.update(event.segment_id, event.text, event.type === "final");
+            this.heard = text.trim() !== this.prefix.trim();
+            this.onText(text);
+          } else if (event.type === "done") this.complete();
           // Refused before it began: a clip would fare no better. Later it had begun to hear, so the recording is worth another try.
           else if (event.type === "error") {
             if (this.ready) this.lost(event.message || "Transcription failed");
