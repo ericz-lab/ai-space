@@ -431,8 +431,8 @@ describe("stop and the result", () => {
     for (let i = 0; i < MAX_RESULT_TURNS; i++) {
       db.query("INSERT INTO agent_runs (id, agent, session_id, sid, message, runtime, status, started_at, finished_at, trigger) VALUES (?, 'space/director', ?, ?, 'r', 'claude', 'done', ?, ?, 'delegation')").run(crypto.randomUUID(), session, session, Date.now() + i + 1, Date.now() + i + 1);
     }
-    const held: number[] = [];
-    const off = service.onHeld((v) => held.push(v.id));
+    const held: [number, string][] = [];
+    const off = service.onHeld((v, why) => held.push([v.id, why]));
     const del = dstore.create({ fromAgent: "space/director", fromSession: session, fromRun: d.runId, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "edit", orderId: null, continued: null }, "loop");
     dstore.patch(del.id, { state: "done", endedAt: Date.now() });
     dstore.note(del.id, "result", "back again");
@@ -440,7 +440,7 @@ describe("stop and the result", () => {
     await service.idle();
     off();
     expect(view(del.id).delivered).toBe("held");
-    expect(held).toEqual([del.id]);
+    expect(held).toEqual([[del.id, `${MAX_RESULT_TURNS} results in a row had started a turn by themselves`]]);
     expect(runs.list({ agent: "space/director", limit: 10 }).filter((r) => r.sessionId === session && r.status === "running")).toEqual([]);
   });
 });
