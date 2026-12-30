@@ -272,6 +272,20 @@ stderr:
   usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
 exit 2
 
+## budget set: an app or --space is required
+$ space model budget set --tokens 2M --tz UTC
+stderr:
+  space: name an APP or --space (the budget over every app)
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
+## budget clear: an app or --space is required
+$ space model budget clear
+stderr:
+  space: name an APP or --space (the budget over every app)
+  usage: space model budget [ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space
+exit 2
+
 ## budget set: limits are required
 $ space model budget set notes --tz UTC
 stderr:

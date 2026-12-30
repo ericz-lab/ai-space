@@ -93,6 +93,8 @@ g.case("budget set: the Space's, keeping its zone", ["model", "budget", "set", "
   t.scripted.reply({ status: 200, body: { budget: budget({ costUsd: 5, used: { tokens: 3_000_000, costUsd: 1.2, calls: 52 } }) } });
 });
 g.case("budget set: a new budget needs its zone", ["model", "budget", "set", "notes", "--usd", "1"], reply({ budgets: [] }));
+g.case("budget set: an app or --space is required", ["model", "budget", "set", "--tokens", "2M", "--tz", "UTC"]);
+g.case("budget clear: an app or --space is required", ["model", "budget", "clear"]);
 g.case("budget set: limits are required", ["model", "budget", "set", "notes", "--tz", "UTC"]);
 g.case("budget set: --tokens must be a count", ["model", "budget", "set", "notes", "--tokens", "lots", "--tz", "UTC"]);
 g.case("budget set: an app or --space, not both", ["model", "budget", "set", "notes", "--space", "--tokens", "1k", "--tz", "UTC"]);
