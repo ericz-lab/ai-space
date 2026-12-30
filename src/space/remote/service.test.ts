@@ -25,6 +25,9 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<v
 }
 
 /** A Space behind a relay, as a phone meets it; `reached` counts what got past the door. */
+/** What a phone makes up for itself. */
+const newClaim = () => Buffer.from(crypto.getRandomValues(new Uint8Array(33))).toString("base64url");
+
 async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}, allows: (label: string) => boolean = () => true) {
   const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows, limits: { arrivals: [9999, 9999], visits: [9999, 9999], visitsPerSpace: [9999, 9999], ...limits } });
   await relay.start(); ends.push(() => relay.close());
@@ -60,7 +63,8 @@ async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLim
   /** Pairs one phone the whole way and gives its cookie. */
   const pair = async () => {
     const { id, url } = remote.pair();
-    const { claim } = await (await post("/pair/claim", { code: url.split("#")[1] })).json() as { claim: string };
+    const claim = newClaim();
+    await post("/pair/claim", { code: url.split("#")[1], claim });
     remote.pairings.decide(id, true);
     const cookie = (await post("/pair/wait", { claim })).headers.get("set-cookie")!;
     return cookie.split(";")[0]!;
@@ -119,9 +123,11 @@ test("a phone is let in by a code taken once and a click on the computer, and on
   expect(svg).toStartWith("<svg");
   expect(url).toStartWith(`${s.remote.view().url}/pair#`);
   const code = url.split("#")[1]!;
-  const { claim, number } = await (await s.post("/pair/claim", { code })).json() as { claim: string; number: string };
+  const claim = newClaim();
+  const { number } = await (await s.post("/pair/claim", { code, claim })).json() as { number: string };
   expect(s.remote.pairing(id)).toMatchObject({ state: "claimed", device: "iPhone · Safari", number });
-  expect((await s.post("/pair/claim", { code })).status).toBe(410);
+  expect(await (await s.post("/pair/claim", { code, claim })).json()).toEqual({ ok: true, number });
+  for (const body of [{ code }, { code, claim: newClaim() }]) expect((await s.post("/pair/claim", body)).status).toBe(410);
   const waiting = await s.post("/pair/wait", { claim });
   expect([await waiting.json(), waiting.headers.get("set-cookie")]).toEqual([{ ok: true, state: "claimed" }, null]);
   expect(s.remote.view().devices).toEqual([]);
@@ -130,15 +136,17 @@ test("a phone is let in by a code taken once and a click on the computer, and on
   const cookie = done.headers.get("set-cookie")!;
   expect(cookie).toMatch(/^__Host-space_device=spd_[\w-]+; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/);
   expect(await done.text()).not.toContain("spd_");
-  expect(await (await s.post("/pair/wait", { claim })).json()).toEqual({ ok: true, state: "expired" });
+  expect((await s.post("/pair/wait", { claim })).headers.get("set-cookie")).toBe(cookie);
+  expect(await (await s.post("/pair/wait", { claim: newClaim() })).json()).toEqual({ ok: true, state: "expired" });
   expect(await (await s.call("/api/space", { headers: { cookie: `a=1; ${cookie.split(";")[0]}`, "x-space-app": "notes", "x-forwarded-for": "127.0.0.1", "cf-access-authenticated-user-email": "me" } })).json())
     .toEqual({ owner: true, operator: true, remote: true, cookie: "a=1", app: null, user: null, forwarded: null });
   expect(await (await s.call("/api/auth/session", { headers: { cookie: cookie.split(";")[0]! } })).json()).toMatchObject({ mode: "external" });
 
   const second = s.remote.pair();
-  const c2 = await (await s.post("/pair/claim", { code: second.url.split("#")[1] })).json() as { claim: string };
+  const c2 = newClaim();
+  await s.post("/pair/claim", { code: second.url.split("#")[1], claim: c2 });
   s.remote.pairings.decide(second.id, false);
-  expect(await (await s.post("/pair/wait", { claim: c2.claim })).json()).toEqual({ ok: true, state: "refused" });
+  expect(await (await s.post("/pair/wait", { claim: c2 })).json()).toEqual({ ok: true, state: "refused" });
   expect(s.remote.view().devices).toHaveLength(1);
 });
 

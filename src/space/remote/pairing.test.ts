@@ -6,15 +6,17 @@ const book = () => {
   return { made, pass: (ms: number) => { now += ms; }, b: new PairingBook({ addDevice: (n) => { made.push(n); return `spd_${n}`; }, now: () => now }) };
 };
 
+const MINE = "m".repeat(44), OTHER = "o".repeat(44);
+
 test("a code and a claim are both over after five minutes, and an answer too late lets nobody in", () => {
   const { b, pass, made } = book();
   const a = b.start(), c = b.start();
-  const claim = b.claim(c.code, "Phone")!;
+  expect(b.claim(c.code, MINE, "Phone")?.number).toMatch(/^\d{4}$/);
   pass(PAIRING_MS);
-  expect(b.claim(a.code, "Phone")).toBeUndefined();
+  expect(b.claim(a.code, OTHER, "Phone")).toBeUndefined();
   expect(b.view(a.id)?.state).toBe("expired");
   expect(b.decide(c.id, true)).toBe(false);
-  expect(b.outcome(claim.claim)).toEqual({ state: "expired" });
+  expect(b.outcome(MINE)).toEqual({ state: "expired" });
   expect(made).toEqual([]);
 });
 
@@ -22,18 +24,39 @@ test("nobody is let in on a code no phone took, and a refused one stays out", ()
   const { b, made } = book();
   const a = b.start();
   expect(b.decide(a.id, true)).toBe(false);
-  expect(b.claim("wrong", "x")).toBeUndefined();
-  const { claim } = b.claim(a.code, "x")!;
+  expect(b.claim("wrong", MINE, "x")).toBeUndefined();
+  for (const weak of ["", "short", "x".repeat(65), `${"x".repeat(40)} `]) expect(b.claim(a.code, weak, "x")).toBeUndefined();
+  expect(b.claim(a.code, MINE, "x")).toBeDefined();
   expect(b.decide(a.id, false)).toBe(true);
   expect(b.decide(a.id, true)).toBe(false);
-  expect(b.outcome(claim)).toEqual({ state: "refused" });
+  expect(b.outcome(MINE)).toEqual({ state: "refused" });
   expect(made).toEqual([]);
+});
+
+test("a phone whose network lost an answer asks again and gets the same; nobody else gets in on its code", () => {
+  const { b, pass, made } = book();
+  const a = b.start();
+  const first = b.claim(a.code, MINE, "Phone")!;
+  expect(b.claim(a.code, MINE, "Phone")).toEqual(first);
+  expect(b.claim(a.code, OTHER, "Thief")).toBeUndefined();
+  expect(b.view(a.id)).toMatchObject({ state: "claimed", device: "Phone", number: first.number });
+  b.decide(a.id, true);
+  expect(b.outcome(OTHER)).toEqual({ state: "expired" });
+  // The minute runs from the first time it was given out, however long the phone took to ask.
+  pass(90_000);
+  expect(b.outcome(MINE)).toEqual({ state: "approved", token: "spd_Phone" });
+  pass(59_999);
+  expect(b.outcome(MINE)).toEqual({ state: "approved", token: "spd_Phone" });
+  pass(1);
+  expect(b.outcome(MINE)).toEqual({ state: "expired" });
+  expect(b.view(a.id)?.state).toBe("approved");
+  expect(made).toEqual(["Phone"]);
 });
 
 test("a phone's name for itself is one short line", () => {
   const { b, made } = book();
   const a = b.start();
-  b.claim(a.code, `  My\n\u202Ephone ${"x".repeat(100)}`);
+  b.claim(a.code, MINE, `  My\n\u202Ephone ${"x".repeat(100)}`);
   b.decide(a.id, true);
   expect(made[0]).toMatch(/^My phone x+$/);
   expect(made[0]!.length).toBe(60);
