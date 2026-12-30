@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Fields, decodeValue, fieldsOrNull, isFields, lenient, object, optional, string } from "../decode.ts";
 import { FeishuSocket } from "./feishu-socket.ts";
-import type { Connection, Incoming, Messenger } from "./types.ts";
+import { type Connection, type Incoming, type Messenger, SendLater } from "./types.ts";
 
 /**
  * Feishu behind the `Messenger` interface: its events read as messages, and Markdown sent as rich text through its open
@@ -26,6 +26,8 @@ const CALL_MS = 15_000;
 const TRIES = 5;
 /** Too many requests: the app's, or this chat's. */
 const LIMITED = new Set([99991400, 230020]);
+/** A request that never left: what it carried did not arrive. */
+const UNSENT = new Set(["ECONNREFUSED", "ENOTFOUND"]);
 /** A token that is over or was taken back. */
 const STALE = new Set([99991661, 99991663, 99991664, 99991668, 99991671, 99991677]);
 
@@ -33,6 +35,8 @@ export class Feishu implements Messenger {
   readonly platform = "feishu" as const;
   /** A rich text message takes 30 KB; a Chinese character is three bytes, and JSON escapes some. */
   readonly maxText = 4000;
+  /** Feishu knows a `uuid` for an hour. */
+  readonly onceMs = 55 * 60_000;
   private now: Connection = { state: "connecting" };
   private socket: FeishuSocket | undefined;
   private token: { value: string; until: number } | undefined;
@@ -86,10 +90,17 @@ export class Feishu implements Messenger {
   }
 
   private async post(user: string, type: "post" | "text", content: unknown, uuid: string): Promise<void> {
-    let renewed = false;
+    let renewed = false, unsure = false;
     for (let n = 1; ; n++) {
-      if (this.stopped) throw new FeishuError("stopped");
-      const token = await this.bearer();
+      if (this.stopped) throw new SendLater("stopped", unsure);
+      let token: string;
+      try {
+        token = await this.bearer();
+      } catch (e) {
+        if (!(e instanceof TokenError) || !e.passing || n >= TRIES) throw new SendLater((e as Error).message, unsure);
+        await this.wait(n);
+        continue;
+      }
       let r: Response, a: Fields;
       try {
         r = await fetch(`${this.o.api}/open-apis/im/v1/messages?receive_id_type=open_id`, {
@@ -99,7 +110,8 @@ export class Feishu implements Messenger {
         a = fieldsOrNull(await r.json().catch(() => null)) ?? {};
       } catch (e) {
         // Not known whether it arrived; the same uuid keeps it from being sent twice.
-        if (n >= TRIES) throw new FeishuError((e as Error).message);
+        unsure ||= !UNSENT.has(String((e as { code?: unknown }).code));
+        if (n >= TRIES) throw new SendLater((e as Error).message, unsure);
         await this.wait(n);
         continue;
       }
@@ -110,19 +122,23 @@ export class Feishu implements Messenger {
         this.token = undefined;
         continue;
       }
-      if ((r.status === 429 || r.status >= 500 || LIMITED.has(code)) && n < TRIES) {
+      const why = `${typeof a.msg === "string" ? a.msg : `HTTP ${r.status}`} (${code})`;
+      if (r.status === 429 || r.status >= 500 || LIMITED.has(code)) {
+        unsure ||= r.status >= 500;
+        if (n >= TRIES) throw new SendLater(why, unsure);
         await this.wait(n, Number(r.headers.get("x-ogw-ratelimit-reset")) || undefined);
         continue;
       }
-      throw new FeishuError(`${typeof a.msg === "string" ? a.msg : `HTTP ${r.status}`} (${code})`, r.status === 400 && !LIMITED.has(code) && !STALE.has(code));
+      if (r.status === 401 || STALE.has(code)) throw new SendLater(why, unsure);
+      throw new FeishuError(why, r.status === 400);
     }
   }
 
   private async bearer(): Promise<string> {
     if (this.token && this.token.until > Date.now()) return this.token.value;
-    const r = await fetch(`${this.o.accounts}/oauth/v3/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "client_credentials", client_id: this.o.appId, client_secret: this.o.appSecret }).toString(), signal: AbortSignal.timeout(CALL_MS) }).catch((e: Error) => { throw new FeishuError(e.message); });
+    const r = await fetch(`${this.o.accounts}/oauth/v3/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "client_credentials", client_id: this.o.appId, client_secret: this.o.appSecret }).toString(), signal: AbortSignal.timeout(CALL_MS) }).catch((e: Error) => { throw new TokenError(e.message, true); });
     const a = fieldsOrNull(await r.json().catch(() => null)) ?? {};
-    if (typeof a.access_token !== "string" || !a.access_token || (a.code !== undefined && a.code !== 0)) throw new FeishuError(`no access token: ${typeof a.error_description === "string" ? a.error_description : `HTTP ${r.status}`}`);
+    if (typeof a.access_token !== "string" || !a.access_token || (a.code !== undefined && a.code !== 0)) throw new TokenError(`no access token: ${typeof a.error_description === "string" ? a.error_description : `HTTP ${r.status}`}`, r.status === 429 || r.status >= 500);
     const seconds = typeof a.expires_in === "number" ? a.expires_in : 0;
     this.token = { value: a.access_token, until: Date.now() + Math.max(0, seconds - 300) * 1000 };
     return a.access_token;
@@ -137,6 +153,13 @@ export class Feishu implements Messenger {
 /** `format`: Feishu read the request and did not take what is in it. */
 class FeishuError extends Error {
   constructor(message: string, readonly format = false) {
+    super(message);
+  }
+}
+
+/** `passing`: Feishu could not be asked, as opposed to not taking the app's id and secret. */
+class TokenError extends Error {
+  constructor(message: string, readonly passing: boolean) {
     super(message);
   }
 }

@@ -27,7 +27,7 @@ Feishu wants an acknowledgement within 3 seconds and sends an event again withou
 
 While a turn started from the chat runs, a next message is added to it where the runtime can take one, and waits for the end otherwise. It is never put into a turn the owner started in the panel. At most 20 messages a minute are taken from a person, and 20 may wait; beyond that they are told so once.
 
-The answer is the turn's final text. When a message was added as the agent finished, there are two, each sent as it is given. Long ones are split. What the owner writes in the same conversation from the panel, and its answers, stay in the panel.
+The answer is the turn's final text. When a message was added as the agent finished, there are two, each sent as it is given. One that cannot be sent (no access token, no network, Feishu failing) is kept in `space.db` and tried again when the connection is back and at growing intervals (1 to 30 minutes), also after a restart, for a day. Feishu knows a message it was sent twice for an hour only: an answer that may have arrived already is not tried again after 55 minutes. What is given up is logged and stays in the conversation. Words about the chat itself (a request to approve, "stopped") are not kept. Long ones are split. What the owner writes in the same conversation from the panel, and its answers, stay in the panel.
 
 ## What it may do
 

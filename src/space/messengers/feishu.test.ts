@@ -3,7 +3,7 @@ import { eventually } from "../testing.ts";
 import { Feishu, feishuConfig, incomingOf, plainMarkdown } from "./feishu.ts";
 import { type Frame, decodeFrame, encodeFrame } from "./feishu-frame.ts";
 import { fakeFeishu, received } from "./testing-feishu.ts";
-import type { Incoming } from "./types.ts";
+import { type Incoming, SendLater } from "./types.ts";
 
 /** Feishu's side of the messengers: its frames, its long connection and its messages, against a stand-in. */
 
@@ -106,6 +106,31 @@ test("an answer goes out once: after a rate limit, a stale token, and a lost rep
   await s.feishu.send("ou_ann", "two", "m1#1");
   expect(s.fake.sent.map((m) => [m.type, m.text, m.token])).toEqual([["post", "**hi**", "Bearer t-2"], ["post", "two", "Bearer t-2"]]);
   expect(s.fake.sent[0]!.uuid.length).toBeLessThanOrEqual(50);
+});
+
+test("a token that cannot be had for a moment is asked for again, one that is refused is not", async () => {
+  const s = connect();
+  s.fake.state.tokenAnswers = [{ status: 503, body: {} }, { status: 429, body: {} }];
+  await s.feishu.send("ou_ann", "hi", "m1");
+  expect(s.fake.sent.map((m) => m.text)).toEqual(["hi"]);
+  const wrong = connect({ appSecret: "wrong-wrong" });
+  await expect(wrong.feishu.send("ou_ann", "hi", "m1")).rejects.toBeInstanceOf(SendLater);
+  expect(wrong.fake.state.tokensAsked).toBe(1);
+});
+
+test("a send that failed for now says so, and whether it may have arrived", async () => {
+  const s = connect();
+  const failed = async () => (await s.feishu.send("ou_ann", "hi", "m1").catch((e: unknown) => e)) as SendLater;
+  s.fake.state.tokenAnswers = Array.from({ length: 5 }, () => ({ status: 503, body: {} }));
+  expect(await failed()).toMatchObject({ unsure: false });
+  s.fake.state.answers = Array.from({ length: 5 }, () => ({ status: 429, body: { code: 99991400 } }));
+  expect(await failed()).toMatchObject({ unsure: false });
+  s.fake.state.answers = Array.from({ length: 5 }, () => ({ status: 502, body: {} }));
+  expect(await failed()).toMatchObject({ unsure: true });
+  await s.fake.stop();
+  const gone = await failed();
+  expect(gone).toBeInstanceOf(SendLater);
+  expect(gone.unsure).toBe(false);
 });
 
 test("what Feishu cannot show formatted is sent plain, and what it refuses for good is an error", async () => {
