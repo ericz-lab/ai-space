@@ -8,7 +8,8 @@ import { useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
-import TerminalNotice, { type TerminalSay } from "./TerminalNotice.tsx";
+import TerminalNotice, { type TerminalSay, afterCopy } from "./TerminalNotice.tsx";
+import { takeCopies } from "./terminal-copy.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
@@ -282,6 +283,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     term.loadAddon(fit);
     const key = `${m.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const tab: Tab = { key, machine: m, n: (counters.current[m.name] = (counters.current[m.name] ?? 0) + 1), term, fit, state: "connecting", started: false, slot: slot ?? SLOT + key, ...(slot ? { found: true } : {}) };
+    takeCopies(term, (text) => bump(tab, { say: afterCopy(text, tab.say) }));
     setTabs((all) => [...all, tab]);
     setCur(tab.key);
   };

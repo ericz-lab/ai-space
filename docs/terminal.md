@@ -174,6 +174,7 @@ What the terminal does not do: it does not run as another user, does not confine
 - **A lost connection** (`terminal-link.ts`, shared with Develop's Terminal tab and CLI screen): a line over the terminal says "Connection lost. The shell keeps running; reconnecting…", nothing is written into the output, and the page takes the shell up again as above, after 0.3, 1, 2, 4, 8 and then every 15 seconds, and at once when the network is back or the page is shown again. A machine or a peer that keeps nothing (an older one) ends as before. The browser tab remembers its sessions in its `sessionStorage`, so a page the system threw away in the background finds them again when the terminal is opened; the passphrase is asked for once more there. Reloading or closing the page ends its shells, as it always did.
 - **Recent sessions** show a shell that waits for its connection, until when, and End for it.
 - **Passphrase**: a field appears when the machine says one is required or the one given was wrong; the entry is kept in memory for the page.
+- **Copies a program makes** (tmux, vim, an agent's CLI: OSC 52, `terminal-copy.ts`) go to the clipboard of the computer the page is on. A browser that wants a click for that, a page over plain http, and a page that does not have the focus get a line over the terminal with a Copy button instead. Writing only: a program that asks what the clipboard holds gets no answer.
 - **Terminal**: xterm.js with the fit addon; the shell is resized whenever the pane is. Light and dark themes follow the panel's.
 - A footer line says where the shell runs and what is recorded.
 - **On a phone** (a touch screen or a window under 640px) a row of keys sits under the terminal (Keys on a phone, below). A key cancels its `pointerdown` and `mousedown`, so xterm keeps the focus and the soft keyboard stays up, and goes out through `term.input`, the path typing takes. The full-screen panel follows the visual viewport (`--term-vh`, `--term-top`), so the row sits on the keyboard in iOS Safari and in Android Chrome alike, and the shell is told the rows that can be seen; with the keyboard up the footer line gives way.
@@ -215,6 +216,7 @@ src/space/terminal/   config.ts (SPACE_TERMINAL_*, the environment strip), pty.t
 src/space/auth/passphrase.ts   the passphrase lockout (PassphraseGate) and the one-time tickets (TicketBook), shared with the desktop
 src/web/Terminal.tsx  the panel (xterm.js, tabs, machine picker, passphrase, history)
 src/web/terminal-link.ts   one session as a page holds it: opening, keys and output, noticing a dead connection, taking the shell up again; no xterm in it
+src/web/terminal-copy.ts, TerminalNotice.tsx   a program's copies, and what the page says over a terminal
 src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its table (Keys on a phone)
 ```
 
