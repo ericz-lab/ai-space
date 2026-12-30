@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { assertSchedule, nextRunAt } from "../scheduler/schedule.ts";
 import type { Schedule } from "../scheduler/types.ts";
 import { dateIn, isTimezone } from "../shortcuts/time.ts";
+import { addMissingColumns } from "../sqlite.ts";
 import { MAX_ORDER_TEXT, MAX_TITLE } from "./types.ts";
 
 /**
@@ -42,6 +43,9 @@ export type OrderSchedule = {
   lastAt: number | null;
   nextAt: number | null;
   lastOrderId: number | null;
+  /** Why its last due order was not given, and when; null once one was. */
+  lastError: string | null;
+  errorAt: number | null;
 };
 
 const SCHEMA = `
@@ -58,14 +62,16 @@ CREATE TABLE IF NOT EXISTS order_schedules (
   created_at    INTEGER NOT NULL,
   last_at       INTEGER,
   next_at       INTEGER,
-  last_order_id INTEGER
+  last_order_id INTEGER,
+  last_error    TEXT,
+  error_at      INTEGER
 );
 `;
 
-type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null };
+type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null; last_error: string | null; error_at: number | null };
 
 export type NewSchedule = Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "enabled" | "nextAt">;
-export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId">>;
+export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId" | "lastError" | "errorAt">>;
 
 export class ScheduleStore {
   private readonly now: () => number;
@@ -76,6 +82,7 @@ export class ScheduleStore {
   ) {
     this.now = opts.now ?? Date.now;
     db.exec(SCHEMA);
+    addMissingColumns(db, "order_schedules", { last_error: "TEXT", error_at: "INTEGER" });
   }
 
   list(): OrderSchedule[] {
@@ -102,7 +109,7 @@ export class ScheduleStore {
   }
 
   patch(id: number, p: SchedulePatch): OrderSchedule | undefined {
-    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id" };
+    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id", lastError: "last_error", errorAt: "error_at" };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
     for (const [k, v] of Object.entries(p)) {
@@ -138,6 +145,8 @@ function scheduleOf(r: Row): OrderSchedule {
     lastAt: r.last_at,
     nextAt: r.next_at,
     lastOrderId: r.last_order_id,
+    lastError: r.last_error,
+    errorAt: r.error_at,
   };
 }
 
@@ -158,6 +167,8 @@ export function scheduleView(s: OrderSchedule) {
     lastAt: iso(s.lastAt),
     nextAt: iso(s.nextAt),
     lastOrderId: s.lastOrderId,
+    lastError: s.lastError,
+    errorAt: iso(s.errorAt),
   };
 }
 /** @public The `ScheduleView` docs/orders.md names in `GET /api/orders/schedules`. */

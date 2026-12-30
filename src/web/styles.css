@@ -3543,7 +3543,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-sched-list { display: flex; flex-direction: column; gap: 8px; }
 .orders-sched-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--hairline); background: var(--solid); flex-wrap: wrap; }
 .orders-sched-row.off { background: color-mix(in srgb, var(--text) 3%, transparent); }
-.orders-sched-row.off .orders-sched-main { opacity: 0.65; }
+.orders-sched-row.off .orders-sched-main > :not(.orders-warn-line) { opacity: 0.65; }
 .orders-sched-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .orders-sched-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .orders-sched-title b { font-size: 14px; }

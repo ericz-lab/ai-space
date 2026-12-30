@@ -10,6 +10,7 @@ import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
 import { plainTurnMessage, turnMessage } from "./prompt.ts";
 import { ScheduledOrders } from "./scheduled-orders.ts";
+import type { OrderSchedule } from "./schedules.ts";
 import { gatewayModelGone, gatewayModelOf } from "../runtimes/gateway-models.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { splitChoices } from "../agents/choices.ts";
@@ -71,7 +72,7 @@ export type OrdersServiceOptions = {
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
   /**
-   * Send the `needs-you` notification; `channel` undefined is the default channel. `topic` is the reply
+   * Send the `needs-you` notification, or that a scheduled order could not be given; `channel` undefined is the default channel. `topic` is the reply
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
@@ -219,6 +220,7 @@ export class OrdersService {
       },
       propose: opts.propose,
       proposeTimeoutMs: opts.proposeTimeoutMs,
+      notify: (s, reason) => this.notifyNotGiven(s, reason),
       scheduleTicker: opts.scheduleTicker,
       log: this.log,
       now: this.now,
@@ -1028,6 +1030,18 @@ export class OrdersService {
       await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`topic ${topic.id}: notification not sent: ${(e as Error).message}`);
+    }
+  }
+
+  /** A scheduled order could not be given: what and why, where a `needs-you` goes. */
+  private async notifyNotGiven(s: OrderSchedule, reason: string): Promise<void> {
+    const setting = this.settings().notify;
+    if (setting === "off" || !this.opts.notify) return;
+    const then = s.nextAt === null ? "It is switched off now; run it from Orders, Scheduled." : "It tries again at its next time; you are not told again until it worked.";
+    try {
+      await this.opts.notify({ title: `Scheduled order not given: ${s.title}`, text: `${clip(reason.replace(/\s+/g, " ").trim(), 300)}\n${then}`, url: `${this.opts.panelBase ?? ""}/#orders`, key: `order-schedule:${s.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+    } catch (e) {
+      this.log(`schedule ${s.id}: notification not sent: ${(e as Error).message}`);
     }
   }
 
