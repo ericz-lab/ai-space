@@ -30,6 +30,7 @@ space usage   [--window 30d] [--kind app|agent|builtin]
 space notify  send | ls | channels | test
 space backup  run | ls | verify | restore
 space chat    ls | import | search
+space remote  status | pair | on | off | remove
 space delegate start | say | stop | show | ls | race
 space worktree add | ls | show | rm | pr | sweep | diff
 space develop ls | add | rm | sessions | snapshots
@@ -166,6 +167,7 @@ Rules:
 | `space pages import whiteboard --from DIR\|main.db [--dry-run]` | the Whiteboard app's boards as whiteboard pages, read from a copy of its database; run again it adds what changed since and keeps pages changed here ([pages.md](pages.md#importing-the-whiteboard-apps-boards)) | `POST /api/pages/import` |
 | `space browser …` | web pages an agent works in and the person can take over ([browser.md](browser.md)): `open URL [--account NAME]` prints the task's id and the page as text, `click`, `fill` and `press` act on its numbered things, `ask ID REASON` hands the page to the person and waits until it comes back |
 | `space mesh status` | the private network as this machine's mesh client sees it: each node's address, online, path (`direct`, `relay`, `idle`), home relay, OS and tags, then the connections whose endpoint is a mesh node; one line and exit 1 when there is no running client ([mesh.md](mesh.md#knowing-the-network-srcspacemesh)) | `GET /api/mesh` |
+| `space remote [status]` / `pair` / `on` / `off [--yes]` / `remove ID [--yes]` | opens this Space on a phone or another computer without a domain: whether it can be reached, what keeps it and the devices let in; `pair` turns it on if needed, prints a QR code and a link, shows the device's four digits and asks to allow it. `pair` and `on` need the owner at a terminal of this machine: no `--yes`, nothing piped, not in a turn, a task or an app ([remote.md](remote.md#in-a-terminal)) | `/api/remote*` |
 | `space relay serve DOMAIN --address IP --name-server NAME (--allow FILE \| --open)` | runs a relay on this machine until stopped, for phones to reach Spaces that open no port; needs no workspace ([remote.md](remote.md#running-a-relay)) | none |
 | `space memory [ls] [--shared \| --app APP]` / `show FILE [--app APP]` / `write FILE [--app APP] < TEXT` / `rm FILE [--app APP] [--yes]` / `sync [--now]` / `approve FILE` | the agents' long-term memory: every scope with its file count, agents and directory, or one scope's files (index first, `local/` last, whether this machine's index lists each, the `machine:` of each); print a file (`local/NAME.md` for one of `local/`); write one whole from stdin (not `MEMORY.md`, which is generated); delete one (asks unless `--yes`). Without `--app` the workspace memory ([app-spec.md](app-spec.md#memory)). `sync` shows, on a hub, the workspace memory's sync with each peer, the files held back and why, and the conflicts kept as copies; `--now` runs a round first. `approve` lets the held-back versions of a file travel as they are ([app-spec.md](app-spec.md#memory-on-several-machines)) | `/api/memory*` |
 | `space router show` / `sync` | routes with status; write and reload | `GET /api/router`, `POST /api/router/sync` |
@@ -297,7 +299,7 @@ src/cli/service.ts        `space service`; upgrade.ts, uninstall.ts and open.ts 
 src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
 src/cli/setup/            setup's walk-through (setup.ts), its tool and extension checks, the Cloudflare plan
 src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
-        develop.ts, dashboard.ts, component.ts, interface.ts, pages.ts, event.ts, consumer.ts, hook.ts, peer.ts, connection.ts, mesh.ts, browser.ts, memory.ts, router.ts,
+        develop.ts, dashboard.ts, component.ts, interface.ts, pages.ts, event.ts, consumer.ts, hook.ts, peer.ts, connection.ts, mesh.ts, remote.ts, browser.ts, memory.ts, router.ts,
         api.ts, completion.ts: one noun each
 src/cli/testing.ts        runCli(): the CLI against a scripted fetch, stdout and stderr collected
 src/cli/testing-golden.ts golden transcripts: each case runs the real verb, compared with __golden__/<test file>.txt

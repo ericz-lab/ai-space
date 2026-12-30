@@ -1,6 +1,8 @@
 # Ingress: how the outside reaches a space
 
-Status: decided and in use. Every machine publishes its panel and its apps through a Cloudflare Tunnel (option A below); nothing listens on a public port. This document records the alternatives that were weighed and why they lost, so the choice is not reopened by accident. The install steps are in [install.md](install.md) (steps 5 and 6); every Cloudflare object a space uses, and the `cf` commands that manage them, are in [cloudflare.md](cloudflare.md).
+This is about a domain of your own. To open a Space on your phone or another computer you need none of it: [remote.md](remote.md) goes through a relay, with no account and no open port. A tunnel is for a hostname you choose, for apps installed from source, webhooks and the remote desktop from outside.
+
+Status: decided and in use. Every machine with a domain publishes its panel and its apps through a Cloudflare Tunnel (option A below); nothing listens on a public port. This document records the alternatives that were weighed and why they lost, so the choice is not reopened by accident. The install steps are in [install.md](install.md) (steps 5 and 6); every Cloudflare object a space uses, and the `cf` commands that manage them, are in [cloudflare.md](cloudflare.md).
 
 ## Problem
 

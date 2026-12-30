@@ -46,7 +46,7 @@
 | 一个看板，统计每台机器上 Claude Code 花了多少 | 默认应用 [ai-usage](https://github.com/ericz-lab/ai-usage)，以 widget 显示在面板上 |
 | 一个每天早上自动运行、发现情况就在 Telegram 上提醒你的 agent | 在 app 的 `space.yaml` 里声明一个 `agent` 目标的 `cron` 任务，再加一次 `POST /api/notify` |
 | 一个 app 在另一个 app 变化时做出反应 | 一个 app 发布事件，另一个把它当作任务触发器或 http 投递来消费 |
-| 在手机上向任意 app 的 agent 提问 | 面板里的聊天，放在你自己的域名和 Cloudflare Access 登录之后 |
+| 在手机上向任意 app 的 agent 提问 | 手机上面板里的聊天：扫一次码就能用，不用账号，也不用域名（[远程访问](docs/remote.md)） |
 | 不写胶水代码就搭一个新 app | 交给你的 coding agent；共享 skill [`space-app`](skills/space-app/SKILL.md) 按 [app 规范](docs/app-spec.md) 生成骨架 |
 
 ## 🌟 核心特性
@@ -64,6 +64,7 @@
 - 🖥️ **面板。** 与 agent 的对话、app 和看板都在一个页面里，带搜索、任务历史和收件箱，支持中英文；原来的 App 启动器在 `/classic`；统计每个 app 和 agent 的打开次数与使用时长。→ [shell](docs/unified-shell.md) · [经典面板](docs/panel.md) · [usage](docs/usage.md)
 - 💻 **桌面应用。** Mac、Windows 和 Linux 共用一个客户端：窗口里就是 web 面板，上方一栏用来切换 Space 和 app 标签页；还有托盘或菜单栏图标、收件箱通知、可在任何应用上方打开的快速对话、在任何应用里语音输入，以及悬浮球；首次启动时直接打开本机的 AI Space，不用选择；本机没有时，点一个按钮就会安装应用自带的服务端，只显示一个进度条（之后在设置里启动、停止、更新和卸载）；也可以从一个链接改为连接别的电脑上的 AI Space。→ [桌面客户端](docs/electron-desktop.md)
 - 🗣️ **Live Desk**（默认关闭）。和一个实时语音模型对话：它看着这台电脑的屏幕，开口回答，并把屏幕上的任务交给第二个模型 Operator，由它在你继续说话时一步一步操作应用；不可撤销的操作前先问你，随时可以打断。支持 macOS 和 Linux。→ [Live Desk](docs/livedesk.md)
+- 📱 **在哪里都能打开。** 手机、平板和别的电脑扫一次码或打开一次链接，经你允许后就能进入这个 Space：不用账号，不用域名，不开端口，内容端到端加密。→ [远程访问](docs/remote.md)
 - 🌐 **Peers。** 多台机器共用一个面板。→ [peers](docs/peers.md)
 - ⌨️ **Web 终端**（默认关闭），以及覆盖全部 API 能力的 **`space` 命令行**；在终端里只输入 `space`，就在当前目录和编程 agent 对话，面板和手机上是同一个对话。→ [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
@@ -108,7 +109,7 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 
 `deploy/install.sh` 把 `deploy/ai-space.service` 装进 `~/.config/systemd/user/`，开启 linger，重启服务（在 Mac 上改为写一个 LaunchAgent；两者都由 `space service` 管理）。日志：`space logs space -f`。
 
-然后在 `~/.ai-space/core` 里运行 `bun run setup`。它先做基础配置：检查基础安装需要的工具（bun 和一个已登录的 AI 运行时；git 可选，只有从源码安装 app、`space app new` 和 Fix Engineer 需要它），询问核心配置项，并选择由谁运行各 app 的服务。之后再提供可选扩展，每一项也可以以后单独运行：`space setup github`、`ingress`（经隧道的域名访问，会打印 Cloudflare 的 `cf` 命令）、`backup`、`notifications`、`peers`。
+然后在 `~/.ai-space/core` 里运行 `bun run setup`。它先做基础配置：检查基础安装需要的工具（bun 和一个已登录的 AI 运行时；git 可选，只有从源码安装 app、`space app new` 和 Fix Engineer 需要它），询问核心配置项，并选择由谁运行各 app 的服务。之后再提供可选扩展，每一项也可以以后单独运行：`space setup github`、`ingress`（经隧道使用你自己的域名，会打印 Cloudflare 的 `cf` 命令）、`backup`、`notifications`、`peers`。
 
 </details>
 
@@ -121,11 +122,21 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 | 1 | **一个 coding agent**（[Claude Code](https://claude.com/claude-code)、Codex 等）及其登录 | 它安装 ai-space，面板里的 agent 以它运行，你也用它构建 app |
 | 2 | **一台运行它的电脑**：你自己的 Mac、Windows 或 Linux 电脑，用 AI Space Desktop；或一台常开的机器（带 systemd 的 Linux、Mac 或 Windows），用 Server | 在服务器上，1 核 2G 加 swap 能跑核心；多个 app 同时运行时 2 核 4G 更从容（每个 agent 会话约 150 MB） |
 
-只有这两样，基础安装就已完成：面板在回环地址上，就在那台电脑上打开；如果是远程服务器，则从你的电脑通过 SSH 端口转发打开。新建的 app 是本地 git 仓库。其余的按需添加，每项用 `space setup <名称>`：
+只有这两样，基础安装就已完成：面板在回环地址上，就在那台电脑上打开。新建的 app 是本地 git 仓库。
+
+想在手机或别的电脑上打开它，在哪里都行：用面板的**设置 › 连接设备**，或在没有屏幕的服务器上运行：
+
+```bash
+space remote pair
+```
+
+它会显示一个二维码和一个链接，你允许后设备就能进来。不用账号，也不用域名；在你打开之前它一直是关的。Windows 上的 Server、从源码安装的 app、webhook 和远程桌面暂时不走这条路。→ [远程访问](docs/remote.md)
+
+其余的按需添加，每项用 `space setup <名称>`：
 
 | 扩展 | 需要什么 | 带来什么 |
 | --- | --- | --- |
-| `ingress` | 一个域名和 Cloudflare 账号（免费套餐），或其他带访问控制的隧道 | 面板和每个 app 都有主机名，随处可访问，前面有登录，不开端口 |
+| `ingress` | 一个域名和 Cloudflare 账号（免费套餐），或其他带访问控制的隧道 | 面板和每个 app 都有你自己域名下的主机名，前面有登录，不开端口 |
 | `github` | GitHub CLI（`gh`），已登录 | 每个新 app 在你的账号下建仓库；agent 一次登录即可推送 |
 | `backup` | 一个 S3 兼容存储桶（Cloudflare R2 免费 10 GB）或挂载的目录 | 每个 app 每日快照、每周校验、可恢复 |
 | `notifications` | 一个聊天机器人或 webhook | 任务失败和 app 消息发到你的聊天里 |
@@ -187,8 +198,9 @@ space backup ls                       # 每个 app 数据的快照
 
 一个有 shell 权限的 AI 系统需要清晰的边界。简要来说：
 
-- **不开端口。** 面板和 app 通过 Cloudflare Tunnel 发布，从不监听公网接口。→ [ingress](docs/ingress.md)
-- **前面有登录。** Cloudflare Access 保护面板和每个 app 的主机名。没有它时，让面板只留在回环地址上，或者开启内置登录（`SPACE_AUTH=builtin`，`space auth init`），它保护面板和 Space API；app 的主机名目前仍需要 Access。→ [auth](docs/auth.md)
+- **不开端口。** Space 只向外连接：连到一个读不了内容的中转服务器，或在你自己的域名上走 Cloudflare Tunnel；从不监听公网接口。→ [远程访问](docs/remote.md) · [ingress](docs/ingress.md)
+- **只有你允许的设备。** 经中转服务器来的每个请求，都必须来自你在这台机器上允许过的设备，随时可以移除。
+- **域名前面有登录。** Cloudflare Access 保护面板和每个 app 的主机名。没有它时，让面板只留在回环地址上，或者开启内置登录（`SPACE_AUTH=builtin`，`space auth init`），它保护面板和 Space API；app 的主机名目前仍需要 Access。→ [auth](docs/auth.md)
 - **App 用令牌。** 每个 app 用自己的令牌调用 Space API；来自其他站点页面、不带令牌的写请求一律拒绝。→ [面板信任边界](docs/panel.md#trust-boundary)
 - **Web 终端默认关闭。** 开启后使用一次性票据、同源检查、可选口令、空闲超时、会话数上限，每个会话一条审计记录。→ [terminal](docs/terminal.md)
 - **Agent 以你的账号行事。** 它们以你的用户身份、用你的 coding agent 登录运行。模型调用有并发上限并记入账本，成本始终可见。

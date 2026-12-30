@@ -1,8 +1,8 @@
 # First install on a server
 
-How to bring ai-space up on a fresh Linux machine, from an empty user account to a working space, and then, if you want them, a panel reachable on a domain behind an access layer, backups, notifications and more machines. Everything runs as one non-root user; sudo is needed only for the few system packages named below.
+How to bring ai-space up on a fresh Linux machine, from an empty user account to a working space, your phone and your other computers connected to it, and then, if you want them, a panel on a domain of your own, backups, notifications and more machines. Everything runs as one non-root user; sudo is needed only for the few system packages named below.
 
-What to have before starting is summarised in the README under [What you need](../README.md#what-you-need). The **basic install** (steps 1, 2, 4 and 10) needs only a coding agent and a Linux server: no GitHub account, no Cloudflare account, no domain, no bucket. The panel is then on loopback and opened from your laptop through an SSH port forward. Every other step is an **optional extension**, added afterwards in any order with `space setup <name>`: `github` (step 3), `ingress` (steps 5 and 6), `backup` (step 7), `notifications` (step 8), `peers` (step 9).
+What to have before starting is summarised in the README under [What you need](../README.md#what-you-need). The **basic install** (steps 1, 2, 4 and 10) needs only a coding agent and a Linux server: no GitHub account, no Cloudflare account, no domain, no bucket. The panel is then on loopback. `space remote pair` opens it on your phone and your other computers, from anywhere, with no account and no domain ([Your phone and other computers](#your-phone-and-other-computers)); an SSH port forward works too. Every other step is an **optional extension**, added afterwards in any order with `space setup <name>`: `github` (step 3), `ingress` (steps 5 and 6), `backup` (step 7), `notifications` (step 8), `peers` (step 9).
 
 The order matters: each step only needs what the steps before it produced.
 
@@ -12,7 +12,8 @@ The order matters: each step only needs what the steps before it produced.
 | 2. Claude Code (or Codex) | the runtime login agents run with | panel chat, `agent` tasks, "Add from link" |
 | 3. GitHub CLI · optional, `github` | HTTPS git credentials and an identity | private app repositories, a repository for each new app, agents that push |
 | 4. ai-space core | `~/.ai-space`, the unit on `127.0.0.1:8700`, git-push deploys, `bun run setup` | everything after |
-| 5. Cloudflare Tunnel and DNS · optional, `ingress` | the panel and app hostnames | opening the panel from anywhere without an SSH forward |
+| `space remote pair` ([below](#your-phone-and-other-computers)) | a paired phone or computer | opening the panel from anywhere, without a domain |
+| 5. Cloudflare Tunnel and DNS · optional, `ingress` | the panel and app hostnames on your own domain | only with a domain: apps from source, webhooks and the remote desktop from outside |
 | 6. Cloudflare Access · optional, `ingress` | who may open those hostnames | must exist before the panel hostname does |
 | 7. Cloudflare R2 · optional, `backup` | `SPACE_S3_*` (or a backup directory) | daily backups of every app, apps that declare `storage.blobs: s3` |
 | 8. Notifications · optional, `notifications` | `SPACE_NOTIFY_*` | task failure reports, apps that notify |
@@ -239,9 +240,30 @@ space app ls
 
 If `systemctl --user` says the bus is not available, log out and back in once after `loginctl enable-linger`, or export `XDG_RUNTIME_DIR=/run/user/$(id -u)`.
 
+## Your phone and other computers
+
+On the server, in your own terminal:
+
+```bash
+space remote pair
+```
+
+It asks before it turns remote access on, waits about a minute for a certificate the first time, and prints a QR code and a link. Scan the code with the phone, or open the link in a browser on another computer. The device shows four digits, the terminal shows the same ones, and you allow it there. From then on the device opens the Space by itself, from any network. Run it again for the next device; `space remote` lists them, `space remote remove ID` signs one out. Where the machine has a screen, Settings › Connect a device does the same.
+
+No account, no domain and no open port are involved: the server dials out to a relay, which passes on what it cannot read ([remote.md](remote.md)). Turning it on gets a certificate from Let's Encrypt under its Subscriber Agreement. An agent cannot do this for you; the yes is asked at a terminal.
+
+What does not go this way:
+
+- a Server on Windows, not yet;
+- apps installed from source (packaged apps do open);
+- [webhooks](hooks.md) and the remote desktop;
+- the links between machines ([peers.md](peers.md)).
+
+For those, and for a hostname of your own, there are steps 5 and 6. When a device does not get in, `space remote` says what is wrong and what to do ([remote.md](remote.md#when-it-does-not-work)). The relay's port is 8443: a network that lets out only web traffic can block it.
+
 ## 5. Cloudflare Tunnel and DNS
 
-Optional (`space setup ingress`). Without steps 5 and 6 the panel stays on loopback, and you open it from another machine through an SSH forward: `ssh -L 8700:127.0.0.1:8700 <host>`, then `http://127.0.0.1:8700`. An app with its own port needs that port forwarded the same way; a packaged app opens through the gateway port (`SPACE_PACKAGE_PORT`, which a new workspace has from `init`), forwarded the same way. Do not bind `0.0.0.0` instead of a tunnel: `SPACE_API_TOKEN` protects the API, not the panel, and any other public entry needs an access layer in front of it ([ingress.md](ingress.md)).
+Optional (`space setup ingress`), for a domain of your own. Without steps 5 and 6 the panel stays on loopback; your devices get in as [above](#your-phone-and-other-computers), or from another machine through an SSH forward: `ssh -L 8700:127.0.0.1:8700 <host>`, then `http://127.0.0.1:8700`. An app with its own port needs that port forwarded the same way; a packaged app opens through the gateway port (`SPACE_PACKAGE_PORT`, which a new workspace has from `init`), forwarded the same way. Do not bind `0.0.0.0` instead of a tunnel: `SPACE_API_TOKEN` protects the API, not the panel, and any other public entry needs an access layer in front of it ([ingress.md](ingress.md)).
 
 ai-space binds loopback on purpose. The tunnel publishes chosen ports on hostnames of your domain, TLS included, with nothing listening on the public IP.
 
