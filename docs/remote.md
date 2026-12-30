@@ -73,13 +73,11 @@ What helps is a short end to each try (4 to 6 seconds without a byte) and the ne
 
 `mobile/ios` ([README](../mobile/ios/README.md#a-paired-space)). Add a Space, then Scan the code, or paste the link. The app pairs natively through `/pair/claim` and `/pair/wait`, keeps the credential in that Space's own WebKit store, and opens the shell. Its terminal, its own requests and the app pages use the same credential. It keeps the last picture of the shell on show while it connects again, and says "scan again" when the device was removed on the computer.
 
-**Android is not done.** `mobile/android` has none of this, and whether the page `/pair` works in its web view has not been tried; a browser on the phone does. It would need:
+## The Android client
 
-- a scanner (CameraX with a QR decoder, or Google's code scanner where Play services are) and the paste way, with the same rules for the link;
-- the two pairing requests, each on an HTTP client with an empty connection pool, and the credential put into the `CookieManager` of the Space's profile and read from there by the client's own requests;
-- the host rule for a paired Space (its own name and one label below it, same port) in the client's navigation policy;
-- short tries for the page load and for what the page reads. `WebView` has no way to close its pooled connections either, so the dead ones have to be used up as `Web/OldConnections.swift` does, or the client has to hand the page its answers from its own HTTP client (`shouldInterceptRequest`, which cannot stream);
-- the screen that asks for a new code, on `/pair` as a page visit and on a 401 with `auth: "unpaired"`.
+`mobile/android` ([README](../mobile/android/README.md#a-paired-space)). It does what the iPhone client does, by the same rules: scan the code or paste the link, pair natively, keep the credential in the `CookieManager` of that Space's own WebView profile, say "scan again" when the device was removed. The scanner is the system's camera with ZXing's decoder, so it needs no Google Play services.
+
+`WebView` has no way to close its pooled connections, and there were two ways round that. The client **uses the dead ones up**: a hidden empty page of the Space sends six small requests at once and gives up those that bring nothing, each with its connection. The other way, answering the page from the client's own HTTP library in `shouldInterceptRequest`, was not taken: that call is told neither the body of a write nor when the page gave a request up, and an event stream or a WebSocket cannot go through it, so the page would still have needed its own connections for the part that matters most.
 
 ## Routes
 

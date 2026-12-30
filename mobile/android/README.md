@@ -122,6 +122,26 @@ As the iPhone client does (`core/ScreenshotRules.kt`, `live/ScreenshotCapture.kt
 
 As the iPhone's share extension and its editor (`core/SharedCaptures.kt`, `live/SharedCaptureModel.kt`, `ui/shell/ShareActivity.kt`): ai-space is in the share sheet for one picture (`ACTION_SEND`, `image/*`). The picture is written to the phone before the editor shows (re-encoded as for screenshots when needed); the editor picks the Space when several are saved (the default first), the app that keeps it (`GET /api/capture`, the last pick kept per draft), and a note, written once typing pauses. Save sends `POST /api/capture/image?to=…` with `via=share`, `shared.<ext>` and the draft's id. A failed send, an unreachable Space or a closed editor leave the draft under Settings › General › Pending Shares (the same screen without a picture) to retry or delete; once a send has started, its words and destination are frozen so a retry cannot save twice, and at most 12 pictures wait. Each draft is a picture file and a JSON file in the app's files, changed under one lock. Shared text is not taken: the iPhone and the web panel do not send `POST /api/capture/text` (only the desktop client does), so Android does not either.
 
+## A paired Space
+
+A Space can be reached from any network through a relay ([docs/remote.md](../../docs/remote.md)); what lets this device in is a credential the owner's click on the computer gave it. The rules are the iPhone client's ([its README](../ios/README.md#a-paired-space)); this is how they are kept here.
+
+**Pairing** (`ui/shell/PairingViews.kt`, `live/PairingFlow.kt`, `live/PairingSession.kt`, `core/Pairing.kt`). Add a Space › Scan the code opens the camera (`ui/shell/CodeCamera.kt`: Camera2, and ZXing `core` for the decoding, Apache-2.0, the one new dependency; no Google Play services, no picture kept). The link can be pasted there or typed as the address. Only `https://<host>/pair#<code>` is taken. Refused, expired, out of reach, a certificate that is not the Space's, and a host that pairs nobody each have their own words; out of reach goes on with the same code.
+
+**The credential** is the cookie `__Host-space_device`, kept only in the `CookieManager` of the Space's WebView profile, where the shell, the app pages, the native requests and the terminal find it. The code, the claim and the credential are written to no log and no saved state, and nothing of the app goes into a cloud backup or a transfer to a new phone (`res/xml/data_extraction_rules.xml`). Removing a Space asks first, then empties its profile, its caches and its settings at once; the empty profile's files go at the next launch. When the computer does not know the device any more, the main screen asks for a new code, and scanning keeps the Space's place in the list.
+
+**What opens in the app**: the Space's own name and the names exactly one label below it, on the same port (`core/SpaceHosts.kt`). Every other Space on the relay is a neighbour under the same domain and opens in the browser.
+
+**Over a network that swallows answers** ([docs/remote.md](../../docs/remote.md#a-phones-network)); all of this is for paired Spaces only:
+
+| What | How |
+| --- | --- |
+| Pairing, native reads | Short tries, each on an OkHttp client with a new, empty connection pool. The last try of a read has 30 seconds. Writes are sent once (`core/WeakNetwork.kt`, `core/SpaceApi.kt`). |
+| The shell's page | Six tries, then "Can't reach your computer", tried again by itself (`PageTries`, `web/RemotePage.kt`). From the second one on the screen says that it is connecting again. |
+| WebView's old connections | Used up by a hidden empty page of the same profile (`web/OldConnections.kt`; why this way: [docs/remote.md](../../docs/remote.md#the-android-client)). |
+| Back in front, or another network | The old connections are freed, then the page and the Space are both asked. Only a page that gets no answer where the app does has its waiting requests stopped, which tells the page they failed; it is loaded again only as the last resort. |
+| A page whose process ended | The last picture of the shell stands there, under a line that says it is connecting again. The picture is in memory only. |
+
 ## Layout
 
 ```text
@@ -138,6 +158,7 @@ mobile/android/
                          VoiceModels (voice input's language, transcript, frames and clip), RemoteDesktop*
                          and AnnexB (Remote Desktop's protocol, rules, keys, touch, H.264), Builtins,
                          AppStore (the App Store and the add-app dialog), Shortcuts (the page, interpretation),
+                         Pairing, WeakNetwork, SpaceTraces (a paired Space),
                          OrdersModels, OrdersRules, OrdersSchedule (Orders), Gateway, SpaceStatus, Account,
                          ThemeFile, HiddenWidgets, TaskRoutes, Packages, DeviceUsage (Settings),
                          ChatRuns, ChatMarkdown (chat), WidgetInteract, WidgetLayout, LibraryRules
@@ -146,8 +167,8 @@ mobile/android/
                          TerminalConnection, DesktopStore and DesktopDecoder (Remote Desktop), CatalogStore,
                          ShortcutsStore, AppPaths, RunFollow (a run followed over SSE), OrdersStore (Orders),
                          GatewayStore, StatusStore, AccountStore, HiddenWidgetsStore, TasksStore, PackagesStore,
-                         AgentStates (the tiles' rings)
-    web/                 SpaceProfile, WebSession, downloads, the activity host for pickers and permissions
+                         AgentStates (the tiles' rings), PairingFlow, PairingSession, NetworkWatch (a paired Space)
+    web/                 SpaceProfile, WebSession, RemotePage, OldConnections, downloads, the activity host for pickers and permissions
     ui/                  theme/ (presets, backdrop, glass, mark), common/, home/, settings/, hub/,
                          orders/ (Orders), terminal/, desktop/ (Remote Desktop), shell/ (root, pager, app page, web panel, connect)
     terminal/            vendored Termux emulator and view, RemoteTerminalSession, TerminalSurface
@@ -215,6 +236,8 @@ The desk pet was checked by JVM tests of `core/PetRules.kt` (the iPhone's `PetRu
 Screenshots were checked by JVM tests of `core/ScreenshotRules.kt` and of `ScreenshotCapture` against MockWebServer (targets, the last choice, the same id on a retry, the picker fallback, the focus-counted offer), and on the emulator against a scratch Space with a scratch capture app: `adb shell input keyevent 120` raised the bar with both targets, the photo permission was asked and allowed, the card showed the screenshot, a line was typed, and the app received the PNG with the line and `via=screenshot` ("Saved to Shots #1"). Not checked live: Open on the receipt (the 4 s receipt went before the tap reached it), the limited-access and picker paths, a picture large enough to be re-encoded.
 
 Shared pictures were checked by JVM tests of `SharedCaptureStore` (reopening, independent drafts, refused pictures, stale editors) and of `SharedCaptureModel` with scripted Spaces and against MockWebServer (the iPhone's frozen retry, stale target answers, unavailable targets, typing written on a pause, the limit, the multipart fields), and on the emulator against the scratch Space: `am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/…` opened the editor with Shots chosen; a picture shared while the scratch Server was stopped stayed pending with its note, and after the Server came back it was sent from Settings › Pending Shares ("Shots #3", `via=share`); the delete question; English and Chinese, light and dark. The emulator showed a bug, now fixed: the note dropped keys typed fast. Not checked live: several saved Spaces, a sign-in that has expired, a retry after a send that failed mid-way.
+
+The paired Space (2026-12-29) was checked by JVM tests (link rules, pairing states, tries, host rule, removal, page recovery, QR decoding) and on an Android 16 emulator (WebView 133) against a scratch Server with remote access on, through a relay on this Mac behind a proxy that swallows answers, by screenshots in English and light and in Chinese and dark. **Verified:** pairing by the QR code on a wall of the emulator's virtual room and by a pasted link; answers swallowed before and after Allow; refused, used and unreachable codes, an untrusted certificate (which was sent nothing), a host that is no Space, links that are none; silent connections at launch and all of them silent on coming back; Wi-Fi switched to mobile data in the emulator; six writes whose answers were lost, none sent twice; the page's process ended; an app page in the shell and in a tab; the terminal; the device removed on the computer; the Space removed, with nothing of it left on disk after the next launch; no code or credential in the system log. **Not verified:** a real phone and its camera, a real mobile network, `relay.ai-space.me`, a phone without Google Play services, a long time asleep in the background, a transfer to a new phone. The terminal does not go back to its shell after a lost connection, as the iPhone's does.
 
 ### Async regression checks
 
