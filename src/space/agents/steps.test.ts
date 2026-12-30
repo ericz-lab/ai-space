@@ -198,6 +198,21 @@ test("a tool call shows as running while its input is still being written", () =
   expect(next({ type: "assistant", message: { content: [{ type: "tool_use", id: "w", name: "Write", input: { file_path: "a.md" } }] } })).toEqual({ key: "chat.running", name: "Write" });
   expect(next({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w", content: "ok" }] } })).toEqual({ key: "chat.thinking" });
 });
+test("a request the runtime sends again says why until the turn goes on", () => {
+  const next = statusOf();
+  const retry = (more: object) => next({ type: "system", subtype: "api_retry", attempt: 1, ...more });
+  expect(retry({ error_status: 529, error: "overloaded" })).toEqual({ key: "chat.retry.busy", detail: "" });
+  expect(retry({ error_status: 429 })).toEqual({ key: "chat.retry.rate", detail: "" });
+  expect(retry({ error_status: 502, error: "server_error" })).toEqual({ key: "chat.retry.status", detail: "502" });
+  expect(retry({ error_status: null, error: "unknown" })).toEqual({ key: "chat.retry.line", detail: "" });
+  expect(retry({ error: "the stream\nbroke off" })).toEqual({ key: "chat.retry.other", detail: "the stream broke off" });
+  expect(retry({ error_status: "?", error: 7 })).toEqual({ key: "chat.retry.plain", detail: "" });
+  expect(next({ type: "system", subtype: "context_usage", tokens: 1 })).toBeUndefined();
+  expect(next({ type: "stream_event", event: { type: "message_start", message: {} } })).toEqual({ key: "chat.thinking" });
+  // An approval that waits keeps its line.
+  next({ type: "approval_request", id: "1", tool: "Bash", title: "make" });
+  expect(retry({ error_status: 529 })).toBeUndefined();
+});
 test("an answered approval resumes the status once nothing else waits", () => {
   const next = statusOf();
   next(tool("b"));

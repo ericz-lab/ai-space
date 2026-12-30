@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildLiveTurn, buildTurns, latestTodos, type DevStep, type ToolStep } from "../develop-turns.ts";
+import { buildLiveTurn, buildTurns, latestTodos, type DevStep, type DevTurn, type ToolStep } from "../develop-turns.ts";
 import { LangContext } from "../../i18n.ts";
 import AgentTool from "./AgentTool.tsx";
 import ApprovalCard, { DevelopWaitingStrip } from "./ApprovalCard.tsx";
@@ -15,7 +15,7 @@ import { CompactDivider, StepList, ToolView } from "./Steps.tsx";
 import ThinkingRow from "./ThinkingRow.tsx";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive, sessionCwd } from "./testing-streams.ts";
 import TodoTool, { Checklist, DevelopTodoBar } from "./TodoTool.tsx";
-import { AgentTurn } from "./Turn.tsx";
+import { AgentTurn, useSummary } from "./Turn.tsx";
 import WebTool from "./WebTool.tsx";
 
 const render = (el: ReactElement, lang: "en" | "zh" = "en") =>
@@ -175,6 +175,14 @@ describe("the turn", () => {
   test("the compaction divider stands on its own", () => {
     expect(text(render(h(AgentTurn, { turn: history[1]!, last: false })))).toBe("Context compacted on request · 84k tokens before");
     expect(text(render(h(CompactDivider, { step: { kind: "compact", id: "c", trigger: "auto" } }), "zh"))).toBe("上下文已压缩");
+  });
+
+  test("a running turn says why the model service is asked again", () => {
+    // As the running line under the transcript says it (DevelopConversation.tsx).
+    const Line = ({ turn }: { turn: DevTurn }) => useSummary(turn);
+    const turn = { ...live(claudeLive), retry: { key: "chat.retry.status" as const, detail: "502" } };
+    expect(text(render(h(Line, { turn })))).toContain("Trying again: the model service failed with error 502…");
+    expect(text(render(h(Line, { turn }), "zh"))).toContain("正在重试：模型服务出错（错误 502）…");
   });
 
   test("a running turn shows its last steps with the earlier ones folded; the ended one its tokens and cost", () => {
