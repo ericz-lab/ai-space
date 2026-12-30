@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
-import { appendFile, rm, symlink, writeFile } from "node:fs/promises";
+import { describe, expect, test } from "bun:test";
+import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionDiff } from "./changes.ts";
-import { repo, sh, tempRoot, windows } from "./testing-handin.ts";
+import { listTree, readFile } from "./files.ts";
+import { repo, root, sh, tempRoot, windows } from "./testing-handin.ts";
 
 /**
  * Where the Develop page's reading of a repository went wrong (docs/develop.md#panels), on real ones
@@ -32,4 +33,21 @@ test.skipIf(windows)("a name git writes escaped, or a file that became a symboli
   expect(files.map((f) => f.path).sort()).toEqual(["a.txt", "link.md", "z.md", ...odd].sort());
   for (const f of files) expect([f.path, f.omitted, f.hunks.flatMap((h) => h.lines).filter((l) => l.kind === "add").map((l) => l.text)]).toEqual([f.path, undefined, [f.path === "link.md" ? "a.txt" : "two"]]);
   expect(files.find((f) => f.path === "link.md")).toMatchObject({ status: "type-changed", hunks: [{ lines: [{ kind: "del", text: "one" }] }, { lines: [{ kind: "add" }] }] });
+});
+
+describe("files", () => {
+  test("a name that starts with two dots is inside; .. is not", async () => {
+    const dir = await repo("dots");
+    await writeFile(join(root, "outside.txt"), "outside\n");
+    await mkdir(join(dir, "..notes"));
+    await writeFile(join(dir, "..notes", "n.txt"), "note\n");
+    await writeFile(join(dir, "..todo"), "todo\n");
+    expect((await listTree(dir, "..notes")).entries.map((e) => e.path)).toEqual(["..notes/n.txt"]);
+    expect((await readFile(dir, "..notes/n.txt")).text).toBe("note\n");
+    expect((await readFile(dir, "..todo")).text).toBe("todo\n");
+    for (const bad of ["..", "../outside.txt", "..notes/../../outside.txt", join(root, "outside.txt")]) await expect(readFile(dir, bad)).rejects.toMatchObject({ status: 404 });
+    if (windows) return;
+    await symlink(root, join(dir, "..out"));
+    await expect(readFile(dir, "..out/outside.txt")).rejects.toMatchObject({ status: 404 });
+  });
 });
