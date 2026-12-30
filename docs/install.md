@@ -106,7 +106,7 @@ Optional, in `~/.claude/settings.json`: a default model and any global permissio
 
 ## 3. GitHub CLI
 
-Optional (`space setup github`). Apps live in `~/.ai-space/apps/<name>` and are usually clones of their repositories; agents that work on an app commit and may push. Cloning a public repository needs only git, and committing locally needs only git; `gh` is for private repositories, for `space app new` creating a repository under your account (`SPACE_GITHUB_OWNER`), and for agents that push. Without it, new apps stay local git repositories. Use HTTPS with `gh` as the credential helper: one login, no deploy keys per repo.
+Optional (`space setup github`). Apps live in `~/.ai-space/apps/<name>` and are usually clones of their repositories; agents that work on an app commit and may push. Cloning a public repository needs only git, and committing locally needs only git; `gh` is for private repositories, for `space app new` creating a repository under your account (`SPACE_GITHUB_OWNER`), and for agents that push. Without it, new apps stay local git repositories; answering `none` to the owner's question turns it off again. Use HTTPS with `gh` as the credential helper: one login, no deploy keys per repo.
 
 ```bash
 # Debian/Ubuntu package repo, needs sudo once
