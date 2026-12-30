@@ -43,9 +43,13 @@ export type OrderSchedule = {
   lastAt: number | null;
   nextAt: number | null;
   lastOrderId: number | null;
-  /** Why its last due order was not given, and when; null once one was. */
+  /** Why its last due order was not given, or its turn failed, and when; null once the next one was given. */
   lastError: string | null;
   errorAt: number | null;
+  /** A turn of it failed, the person was told, and none went well since: the next failure is no news. */
+  failing: boolean;
+  /** The last of its orders whose work is over: what goes on in the topic after it is the person's. */
+  overOrderId: number | null;
 };
 
 const SCHEMA = `
@@ -64,14 +68,16 @@ CREATE TABLE IF NOT EXISTS order_schedules (
   next_at       INTEGER,
   last_order_id INTEGER,
   last_error    TEXT,
-  error_at      INTEGER
+  error_at      INTEGER,
+  failing       INTEGER,
+  over_order_id INTEGER
 );
 `;
 
-type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null; last_error: string | null; error_at: number | null };
+type Row = { id: number; title: string; text: string; to_role: string | null; model: string | null; schedule: string; into: string; topic_id: number | null; enabled: number; created_at: number; last_at: number | null; next_at: number | null; last_order_id: number | null; last_error: string | null; error_at: number | null; failing: number | null; over_order_id: number | null };
 
 export type NewSchedule = Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "enabled" | "nextAt">;
-export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId" | "lastError" | "errorAt">>;
+export type SchedulePatch = Partial<Pick<OrderSchedule, "title" | "text" | "to" | "model" | "schedule" | "into" | "topicId" | "enabled" | "lastAt" | "nextAt" | "lastOrderId" | "lastError" | "errorAt" | "failing" | "overOrderId">>;
 
 export class ScheduleStore {
   private readonly now: () => number;
@@ -82,7 +88,9 @@ export class ScheduleStore {
   ) {
     this.now = opts.now ?? Date.now;
     db.exec(SCHEMA);
-    addMissingColumns(db, "order_schedules", { last_error: "TEXT", error_at: "INTEGER" });
+    const added = addMissingColumns(db, "order_schedules", { last_error: "TEXT", error_at: "INTEGER", failing: "INTEGER", over_order_id: "INTEGER" });
+    // What was given before the end of an order was kept: over, whatever its topic does next.
+    if (added.includes("over_order_id")) db.exec("UPDATE order_schedules SET over_order_id = last_order_id");
   }
 
   list(): OrderSchedule[] {
@@ -92,6 +100,11 @@ export class ScheduleStore {
   get(id: number): OrderSchedule | undefined {
     const row = this.db.query<Row, [number]>("SELECT * FROM order_schedules WHERE id = ?").get(id);
     return row ? scheduleOf(row) : undefined;
+  }
+
+  /** The schedules whose last order is in a topic. */
+  ofTopic(topicId: number): OrderSchedule[] {
+    return this.db.query<Row, [number]>("SELECT s.* FROM order_schedules s JOIN orders o ON o.id = s.last_order_id WHERE o.topic_id = ? ORDER BY s.id").all(topicId).map(scheduleOf);
   }
 
   /** Enabled schedules whose next run is at or before `at`, the earliest first. */
@@ -109,7 +122,7 @@ export class ScheduleStore {
   }
 
   patch(id: number, p: SchedulePatch): OrderSchedule | undefined {
-    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id", lastError: "last_error", errorAt: "error_at" };
+    const cols: Record<string, string> = { title: "title", text: "text", to: "to_role", model: "model", schedule: "schedule", into: '"into"', topicId: "topic_id", enabled: "enabled", lastAt: "last_at", nextAt: "next_at", lastOrderId: "last_order_id", lastError: "last_error", errorAt: "error_at", failing: "failing", overOrderId: "over_order_id" };
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
     for (const [k, v] of Object.entries(p)) {
@@ -147,6 +160,8 @@ function scheduleOf(r: Row): OrderSchedule {
     lastOrderId: r.last_order_id,
     lastError: r.last_error,
     errorAt: r.error_at,
+    failing: r.failing === 1,
+    overOrderId: r.over_order_id,
   };
 }
 

@@ -51,7 +51,7 @@ const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claud
 /** Each runtime's chat features in the harness: Claude takes all, Codex no effort, DeepSeek Harness no plan or effort. */
 const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true }, codex: { plan: true, effort: false, steer: true, fork: true, compact: true, aside: true }, dsh: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false } };
 
-function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number } } = {}) {
+function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number }; refuse?: () => string | undefined } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2026-12-07T00:00:00Z") };
   const now = () => clock.now;
   const db = opts.db ?? new Database(":memory:");
@@ -65,9 +65,11 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
   const bodies: (Record<string, unknown> & { path: string })[] = [];
   const prompts: string[] = [];
   const proposals: string[] = [];
-  const notes: { title: string; text: string }[] = [];
+  const notes: { title: string; text: string; url: string; topic?: number }[] = [];
   const logs: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
+    const refused = opts.refuse?.();
+    if (refused) return Response.json({ ok: false, error: refused }, { status: 503 });
     const body = (await req.json()) as Record<string, unknown>;
     const agent = `${req.params.app}/${req.params.agent}`;
     bodies.push({ ...body, path: new URL(req.url).pathname });
@@ -609,6 +611,75 @@ describe("scheduled orders", () => {
     h.team.update("engineer", { enabled: false });
     expect((await tick()).lastError).toContain("is disabled");
     expect(h.notes).toHaveLength(2);
+  });
+
+  test("a scheduled order's turn that does not start or fails is told once with its reason, until one went well", async () => {
+    let refuse: string | undefined = "Not logged in";
+    const h = harness({ refuse: () => refuse });
+    await h.call("/api/orders/schedules", "POST", { title: "Brief", text: "Brief me", schedule: { kind: "every", everyMs: 3_600_000 } });
+    const tick = async (end?: (t: Turn) => void) => {
+      h.clock.now += 3_600_000;
+      await h.service.scheduled.tickSchedules();
+      await h.service.idle();
+      end?.(h.turns.at(-1)!);
+      await h.service.idle();
+      return (await h.call("/api/orders/schedules")).body.schedules[0];
+    };
+    expect(await tick()).toMatchObject({ lastError: "The Director's turn did not start: Not logged in", errorAt: new Date(h.clock.now).toISOString(), lastAt: new Date(h.clock.now).toISOString() });
+    expect(h.notes).toEqual([expect.objectContaining({ title: "Scheduled order failed: Brief", text: expect.stringContaining("Not logged in"), url: "/#order=1", topic: 1 })]);
+    refuse = undefined;
+    // Given again: its row is clean while the turn runs, then says why that one failed; no second notice.
+    expect((await tick()).lastError).toBeNull();
+    h.turns.at(-1)!.cb.onFinish("API quota exceeded");
+    await h.service.idle();
+    expect(h.store.schedules.get(1)!.lastError).toBe("API quota exceeded");
+    expect((await tick((t) => t.end(`I could not reach the calendar.\n${statusLine("failed")}`))).lastError).toBe("I could not reach the calendar.");
+    expect(h.notes).toHaveLength(1);
+    // One that went well ends the streak; a failure in what the person goes on with there is not the schedule's.
+    expect((await tick((t) => t.end("All quiet."))).lastError).toBeNull();
+    const topic = h.store.get(h.store.schedules.get(1)!.lastOrderId!)!.topicId!;
+    await h.service.submit({ text: "And tomorrow?", topicId: topic });
+    await h.service.idle();
+    h.turns.at(-1)!.cb.onFinish("API quota exceeded");
+    await h.service.idle();
+    expect(h.store.schedules.get(1)!.lastError).toBeNull();
+    expect(h.notes).toHaveLength(1);
+    await tick((t) => t.cb.onFinish("API quota exceeded"));
+    expect(h.notes).toHaveLength(2);
+    // Off: the reason stays on the schedule.
+    h.service.setSettings({ notify: "off" });
+    await tick((t) => t.end("Fine."));
+    expect((await tick((t) => t.cb.onFinish("overloaded"))).lastError).toBe("overloaded");
+    expect(h.notes).toHaveLength(2);
+  });
+
+  test("a scheduled order the person stopped is no failure; one a restart cut is", async () => {
+    const h = harness();
+    await h.call("/api/orders/schedules", "POST", { title: "Brief", text: "Brief me", schedule: { kind: "every", everyMs: 3_600_000 } });
+    const tick = async () => {
+      h.clock.now += 3_600_000;
+      await h.service.scheduled.tickSchedules();
+      await h.service.idle();
+      return h.store.topic(h.store.get(h.store.schedules.get(1)!.lastOrderId!)!.topicId!)!;
+    };
+    h.runs.stop((await tick()).runId!);
+    await Bun.sleep(5);
+    expect(h.store.schedules.get(1)!.lastError).toBeNull();
+    await tick();
+    h.service.stop();
+    // The next process: the run is gone.
+    const next = harness({ db: h.db, data: h.data, clock: h.clock });
+    await next.service.idle();
+    expect(next.store.schedules.get(1)!.lastError).toContain("restarted during the turn");
+    expect(next.notes.map((n) => n.title)).toEqual(["Scheduled order failed: Brief"]);
+  });
+
+  test("an older table: the orders it gave are over, so what goes on in their topics is not told of", async () => {
+    const db = new Database(":memory:");
+    db.exec(`CREATE TABLE order_schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, to_role TEXT, model TEXT, schedule TEXT NOT NULL, "into" TEXT NOT NULL DEFAULT 'new', topic_id INTEGER, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, last_at INTEGER, next_at INTEGER, last_order_id INTEGER)`);
+    db.exec(`INSERT INTO order_schedules (title, text, schedule, created_at, last_order_id) VALUES ('Brief', 'Brief me', '{"kind":"every","everyMs":3600000}', 1, 7)`);
+    const h = harness({ db });
+    expect(h.store.schedules.get(1)).toMatchObject({ lastError: null, failing: false, overOrderId: 7 });
   });
 
   test("a one-time order that could not be given is run now, or switched on again and given at once", async () => {

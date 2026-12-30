@@ -18,11 +18,11 @@ import { DEFAULT_PRESET, type Draft, PRESET_KINDS, type Preset, type Schedule, d
  * shown as a card to create, edit or drop; words with no time open the form instead. The form
  * (also Edit) has the title, the instruction, To, the model, a cadence preset and where each run
  * goes. Below, every schedule: its switch, title, cadence in words, next and last run, why its last
- * order was not given (a one-time one is given with Run now or its switch), Run now,
+ * order was not given or failed (a one-time one is given with Run now or its switch), Run now,
  * Edit and Delete (on a second click).
  */
 
-export type ScheduleView = { id: number; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; topicId: number | null; enabled: boolean; createdAt: string; lastAt: string | null; nextAt: string | null; lastOrderId: number | null; /** Why its last due order was not given, and when; absent from an older Space. */ lastError?: string | null; errorAt?: string | null };
+export type ScheduleView = { id: number; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; topicId: number | null; enabled: boolean; createdAt: string; lastAt: string | null; nextAt: string | null; lastOrderId: number | null; /** Why its last due order was not given, or its turn failed, and when; absent from an older Space. */ lastError?: string | null; errorAt?: string | null };
 type Proposal = { title: string; text: string; schedule: Schedule; nextAt: string };
 
 const KIND_KEY: Record<Preset["kind"], Key> = { daily: "orders.sched.kind.daily", weekdays: "orders.sched.kind.weekdays", weekly: "orders.sched.kind.weekly", hours: "orders.sched.kind.hours", once: "orders.sched.kind.once" };
