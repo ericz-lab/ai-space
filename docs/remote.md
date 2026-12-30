@@ -33,7 +33,7 @@ What the Space keeps is in `<workspace>/remote/`, readable by its user alone: `s
 
 ## Pairing
 
-1. On the computer, Settings › Connect a phone shows a QR code: `https://<name>.<relay>/pair#<code>`. The code is in the fragment, which a browser sends to nobody. It works once, for five minutes.
+1. On the computer, Settings › Connect a phone shows a QR code, and Copy link puts what is in it on the clipboard: `https://<name>.<relay>/pair#<code>`. The code is in the fragment, which a browser sends to nobody. It works once, for five minutes.
 2. The phone opens it and hands the code in, with a secret it made up (its claim). Both screens show the same four digits. From then on only that claim is answered, so a phone whose network lost an answer asks again without a new code, and nobody else gets in on the old one.
 3. The person clicks Allow on the computer. Only then is a device credential made ([auth.md](auth.md#device-credentials)); the phone gets it, for a minute after it first asks, as a cookie no script can read (`__Host-space_device`: HttpOnly, Secure, SameSite=Lax).
 

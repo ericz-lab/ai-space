@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PairingView } from "../space/remote/pairing.ts";
 import type { RemoteState, RemoteView } from "../space/remote/service.ts";
 import { getJson, sendJson } from "./api.ts";
+import { useCopied } from "./clipboard.ts";
 import { relTime } from "./format.ts";
 import { type Key, useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
@@ -14,7 +15,7 @@ import { useConfirm } from "./Window.tsx";
  */
 
 type View = RemoteView & { here: boolean };
-type Code = { id: string; svg: string; expiresAt: string };
+type Code = { id: string; url: string; svg: string; expiresAt: string };
 
 const STATE: Partial<Record<RemoteState, Key>> = { connecting: "phone.state.connecting", certificate: "phone.state.certificate", ready: "phone.state.ready", refused: "phone.state.refused" };
 
@@ -31,6 +32,7 @@ export default function PhoneSettings() {
   const [code, setCode] = useState<Code | null>(null);
   const [pairing, setPairing] = useState<PairingView | null>(null);
   const { ask, dialog } = useConfirm();
+  const { copied, copy } = useCopied(2000);
 
   const [unread, setUnread] = useState("");
   // A look that fails later says nothing: the page's own notice tells of an outage or a sign-in that ended.
@@ -104,6 +106,7 @@ export default function PhoneSettings() {
       {shown === "code" && code && <>
         <img className="phone-code" alt={t("phone.codeAlt")} src={`data:image/svg+xml,${encodeURIComponent(code.svg)}`} />
         <p className="setnote">{t("phone.scan")}</p>
+        <div className="setbtns"><button className="btn2" onClick={() => void copy(code.url).then((ok) => { if (!ok) setError(t("phone.copyFailed")); })}>{t(copied === code.url ? "phone.copied" : "phone.copy")}</button></div>
       </>}
       {shown === "ask" && <>
         <p className="phone-ask">{t("phone.ask", { name: pairing!.device ?? "" })}</p>
