@@ -170,7 +170,7 @@ export class RemoteAccess {
       ...(this.o.log ? { log: this.o.log } : {}), ...(this.o.dial ? { dial: this.o.dial } : {}), ...(this.o.retryMs ? { retryMs: this.o.retryMs } : {}),
     });
     this.link.start();
-    this.renew = setInterval(() => void this.ready(), RENEW_LOOK_MS); this.renew.unref?.();
+    this.renew = setInterval(() => void this.stand(), RENEW_LOOK_MS); this.renew.unref?.();
     // A credential may also be taken away by `space auth device-revoke`, another process, or the sign-in's own routes.
     this.watch = setInterval(() => {
       const now = new Set(this.o.auth.devices().map((d) => d.id));
@@ -192,7 +192,12 @@ export class RemoteAccess {
   private moved(s: LinkState): void {
     if (s.state === "refused" && this.at.state !== "refused") this.o.log?.(`[remote] the relay ${this.relay.zone} does not take this space: ${s.reason}`);
     this.at = s;
-    if (s.state === "connected") { this.label = s.host.slice(0, s.host.indexOf(".")); void this.ready(); }
+    if (s.state === "connected") { this.label = s.host.slice(0, s.host.indexOf(".")); void this.stand(); }
+  }
+
+  private async stand(): Promise<void> {
+    try { await this.ready(); }
+    catch (e) { this.problem = (e as Error).message; this.o.log?.(`[remote] the entry did not open: ${this.problem}`); }
   }
 
   /** Makes the entry stand under the name the relay gave, with a certificate that lasts. */
@@ -201,7 +206,7 @@ export class RemoteAccess {
     const { host, port } = this.at;
     this.certificate ??= await this.savedCertificate();
     const c = this.certificate;
-    const left = c?.host === host ? lifeLeft(c.cert) : 0;
+    const left = c?.host === host ? lifeLeft(c) : 0;
     if (c && left > 0) {
       if (this.entry?.host !== host || this.entry.port !== port) await this.openEntry(c, host, port);
       if (left > 1 / 3) return;
@@ -227,7 +232,7 @@ export class RemoteAccess {
       this.o.log?.(`[remote] no certificate for ${host}: ${this.problem}`);
       const wait = CERTIFICATE_RETRY_MS[Math.min(this.failures++, CERTIFICATE_RETRY_MS.length - 1)]!;
       this.notBefore = Date.now() + wait;
-      this.retry = setTimeout(() => void this.ready(), wait + 50);
+      this.retry = setTimeout(() => void this.stand(), wait + 50);
       this.retry.unref?.();
     } finally { if (this.getting?.stop === stop) this.getting = undefined; }
   }
@@ -282,10 +287,12 @@ export class RemoteAccess {
   private async kept(name: string, text: string): Promise<string> { await this.write(name, text); return text; }
 }
 
-/** How much of a certificate's life is left, 0 to 1. */
-function lifeLeft(pem: string): number {
+/** How much of a certificate's life is left, 0 to 1; none of one that is damaged or not its key's. */
+function lifeLeft({ cert, key }: Certificate): number {
   try {
-    const c = new X509Certificate(pem), from = Date.parse(c.validFrom), to = Date.parse(c.validTo);
+    const c = new X509Certificate(cert);
+    if (!c.checkPrivateKey(createPrivateKey(key))) return 0;
+    const from = Date.parse(c.validFrom), to = Date.parse(c.validTo);
     return Math.max(0, (to - Date.now()) / (to - from));
   } catch { return 0; }
 }

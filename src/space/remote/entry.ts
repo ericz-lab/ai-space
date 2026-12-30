@@ -5,6 +5,8 @@ import { hostName } from "../auth/hosts.ts";
 import type { Device } from "../auth/store.ts";
 import { bodyFields } from "../decode.ts";
 import { error, json } from "../http.ts";
+import { OVERLAY_PATH } from "../pages/overlay.ts";
+import { OPEN_BASE } from "../pages/preview.ts";
 import { deviceFromAgent, type PairingBook } from "./pairing.ts";
 import { PAIR_PATH, pairPage } from "./page.ts";
 import { markRemote } from "./through.ts";
@@ -21,14 +23,16 @@ export const DEVICE_COOKIE = "__Host-space_device";
 const COOKIE_S = 400 * 86_400;
 
 /** Never through this entry: other machines' and apps' own roads, the model gateway, a screen, and what manages this entry itself. */
-const CLOSED = /^\/api\/(?:peer|connections|model-gateway|desktop|peers\/[^/]+\/desktop|consumers)(?:\/|$)/;
+const CLOSED = /^\/api\/(?:peer|connections|model-gateway|desktop|peers\/[^/]+\/(?:desktop|migrate|rename)|consumers|service-tokens)(?:\/|$)/;
+/** Read only through this entry: the machines this Space is joined to, the models' providers and keys, whose packages are trusted. */
+const READ_ONLY = /^\/api\/(?:peers|(?:panel\/connections|model\/gateway|app-catalog\/publishers)(?:\/.*)?)$/;
 const TERMINAL = /^\/api\/(?:peers\/[^/]+\/)?terminal(?:\/|$)/;
 const MANAGE = /^\/api\/remote(?:\/|$)/;
 /**
  * A W-Page's preview runs as a document of no origin, whose requests carry no cookie: the signature in its address, given
  * to a paired device only, is the permission for that one version (pages/preview.ts). The overlay is a fixed script.
  */
-const SIGNED = /^\/pages\/(?:open\/|overlay\.js$)/;
+const SIGNED = new Set([`${OPEN_BASE}/*`, OVERLAY_PATH]);
 const SIGN_IN = /^\/api\/auth(?:\/|$)/;
 
 /** What a proxy or another Space may say of a request; from here it would be the visitor's own word. */
@@ -62,12 +66,18 @@ export class RemoteDoor {
     return name.includes(".") && rest === this.o.host && (host.slice(name.length) || ":443") === `:${this.o.port}` ? "app" : undefined;
   }
 
-  /** The answer that keeps a request out, or undefined for one of a paired device's that may go on as the owner's. */
-  async check(req: Request): Promise<Response | undefined> {
-    const url = new URL(req.url), path = url.pathname;
+  /**
+   * The answer that keeps a request out, or undefined for one of a paired device's that may go on as the owner's.
+   * `route` is the key of the route that will answer, none for what no route takes.
+   */
+  async check(req: Request, route?: string): Promise<Response | undefined> {
     for (const name of [...req.headers.keys()]) if (CLAIMS.test(name)) req.headers.delete(name);
     if (this.site(req) !== "panel") return error(421, "not a name of this space");
-    if (SIGNED.test(path) && (req.method === "GET" || req.method === "HEAD")) {
+    const path = new URL(req.url).pathname;
+    // Bun picks the route by the path as it was sent, and `req.url` has its `..` and `\` resolved: one that reads
+    // as another route's path than its own's would be judged as that one.
+    if (route !== undefined && !fits(route, path)) return error(400, "not a plain path");
+    if (route !== undefined && SIGNED.has(route) && (req.method === "GET" || req.method === "HEAD")) {
       req.headers.delete("cookie"); req.headers.delete("authorization");
       markRemote(req);
       return undefined;
@@ -84,7 +94,7 @@ export class RemoteDoor {
     // Any other bearer (the operator's, an app's, a hub's) has no business here, also a right one.
     const device = this.o.verifyDevice(presented || cookieValue(req, DEVICE_COOKIE));
     if (!device || (req.headers.has("authorization") && !presented)) return this.stranger(visit || (!from && req.method === "GET" && (req.headers.get("accept") ?? "").includes("text/html")));
-    if (CLOSED.test(path) || (MANAGE.test(path) && !(path === "/api/remote" && req.method === "GET"))) return error(403, "not over remote access: do this on the computer");
+    if (CLOSED.test(path) || (READ_ONLY.test(path) && req.method !== "GET") || (MANAGE.test(path) && !(path === "/api/remote" && req.method === "GET"))) return error(403, "not over remote access: do this on the computer");
     if (TERMINAL.test(path) && !this.o.terminal()) return error(403, "the terminal is off over remote access");
     if (SIGN_IN.test(path)) return path === "/api/auth/session" && req.method === "GET" ? json({ ok: true, mode: "external", remote: true }) : error(404, "not found");
     this.hideCookie(req);
@@ -135,17 +145,28 @@ export class RemoteDoor {
   }
 }
 
+const patterns = new Map<string, RegExp>();
+/** Whether a resolved path is one of `route`'s own (`/a/:x/*`). */
+function fits(route: string, path: string): boolean {
+  let pattern = patterns.get(route);
+  if (!pattern) {
+    const source = route.split("/").map((s) => (s === "*" ? ".*" : s.startsWith(":") ? "[^/]+" : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("/");
+    patterns.set(route, (pattern = new RegExp(`^${source}$`)));
+  }
+  return pattern.test(path);
+}
+
 const deviceCookie = (token: string) => `${DEVICE_COOKIE}=${token}; Path=/; Max-Age=${COOKIE_S}; HttpOnly; Secure; SameSite=Lax`;
 
 /**
  * The Space's route table behind the door: every handler, of any policy, runs only for a request `check` let through. A
  * static value has nothing to put the check in, so it is not served.
  */
-export function remoteRoutes(routes: Record<string, unknown>, door: RemoteDoor, app: AnyHandler): Record<string, unknown> {
-  const guard = (h: AnyHandler): AnyHandler => async (req, server) => {
+export function remoteRoutes(routes: Record<string, unknown>, door: RemoteDoor, app: AnyHandler): { routes: Record<string, unknown>; rest: AnyHandler } {
+  const guard = (route: string | undefined, h: AnyHandler): AnyHandler => async (req, server) => {
     if (door.site(req) === "app") { door.appRequest(req); return app(req, server); }
     const cookie = door.renewal(req);
-    const refused = await door.check(req);
+    const refused = await door.check(req, route);
     if (refused) return refused;
     const answer = await h(req, server);
     if (!cookie || !(answer instanceof Response)) return answer;
@@ -155,23 +176,26 @@ export function remoteRoutes(routes: Record<string, unknown>, door: RemoteDoor, 
   };
   const out: Record<string, unknown> = {};
   for (const [path, value] of Object.entries(routes)) {
-    if (typeof value === "function") out[path] = guard(value as AnyHandler);
+    if (typeof value === "function") out[path] = guard(path, value as AnyHandler);
     else if (value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).every((k) => /^[A-Z]+$/.test(k))) {
-      out[path] = Object.fromEntries(Object.entries(value).map(([m, h]) => [m, guard(typeof h === "function" ? (h as AnyHandler) : () => error(404, "not found"))]));
-    } else out[path] = guard(() => error(404, "not over remote access"));
+      out[path] = Object.fromEntries(Object.entries(value).map(([m, h]) => [m, guard(path, typeof h === "function" ? (h as AnyHandler) : () => error(404, "not found"))]));
+    } else out[path] = guard(path, () => error(404, "not over remote access"));
   }
-  return out;
+  return { routes: out, rest: guard(undefined, () => error(404, "not found")) };
 }
 
 /** The entry's listener, on a socket file of this machine: no port, and no address that could pass for this machine's own. */
 export function serveEntry(o: { path: string; tls: { key: string; cert: string }; door: RemoteDoor; routes: Record<string, unknown>; app: AnyHandler; websocket: WebSocketHandler<any> }): Server<any> {
-  const rest = remoteRoutes({ "/": () => error(404, "not found") }, o.door, o.app)["/"] as AnyHandler;
+  const { routes, rest } = remoteRoutes(o.routes, o.door, o.app);
   return Bun.serve({
     unix: o.path,
     tls: o.tls,
     idleTimeout: 255,
-    routes: remoteRoutes(o.routes, o.door, o.app),
+    routes,
     websocket: o.websocket,
     fetch: rest,
+    // Never Bun's own error page, which shows the source.
+    development: false,
+    error: () => error(500, "that went wrong"),
   } as never);
 }

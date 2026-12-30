@@ -1,13 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test as always } from "bun:test";
 import { mkdtemp, stat } from "node:fs/promises";
+import { connect as connectTls } from "node:tls";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isOperator, isOwner } from "../auth/caller.ts";
 import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";
 import { DEVICE_COOKIE } from "./entry.ts";
-import { Relay } from "./relay.ts";
+import { Relay, type RelayLimits } from "./relay.ts";
 import { RemoteAccess, type RemoteOptions } from "./service.ts";
 import { testAuthority, testCertificate } from "./testing.ts";
 import { isRemote } from "./through.ts";
@@ -24,8 +25,8 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 5000): Promise<v
 }
 
 /** A Space behind a relay, as a phone meets it; `reached` counts what got past the door. */
-async function setup(over: Partial<RemoteOptions> = {}) {
-  const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows: () => true });
+async function setup(over: Partial<RemoteOptions> = {}, limits: Partial<RelayLimits> = {}) {
+  const relay = new Relay({ zone: ZONE, listen: { host: "127.0.0.1", port: 0 }, tls, allows: () => true, limits: { arrivals: [9999, 9999], visits: [9999, 9999], visitsPerSpace: [9999, 9999], ...limits } });
   await relay.start(); ends.push(() => relay.close());
   const home = await mkdtemp(join(tmpdir(), "r-"));
   const auth = new AuthService(new AuthStore(new Database(":memory:")));
@@ -37,7 +38,9 @@ async function setup(over: Partial<RemoteOptions> = {}) {
     "/api/terminal": { GET: seen }, "/api/peers/:peer/terminal/sessions": { POST: seen }, "/api/remote": { GET: seen, PUT: seen }, "/api/remote/pairings": { POST: seen }, "/api/auth/login": { POST: seen }, "/api/auth/session": { GET: seen },
     "/api/events": { GET: () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("data: 1\n\n")); } }), { headers: { "content-type": "text/event-stream" } }) },
     "/api/socket": { GET: (req: Request, server: Bun.Server<unknown>) => (server.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 })) },
-    "/pages/open/*": seen,
+    "/pages/open/*": seen, "/pages/preview/*": (req: Request) => { reached.push("preview"); return Response.redirect(`https://x/pages/open/signed/${new URL(req.url).pathname}`, 302); },
+    "/api/threads/:id": { GET: seen }, "/api/terminal/:id": { GET: seen, POST: seen }, "/api/service-tokens": { GET: seen },
+    "/api/model/gateway": { GET: seen }, "/api/model/gateway/providers/:name/key": { PUT: seen }, "/api/peers": { GET: seen, POST: seen }, "/api/peers/:peer/migrate": { POST: seen }, "/api/peers/:peer/rename": { POST: seen }, "/api/panel/connections": { GET: seen, POST: seen }, "/api/panel/connections/:id": { DELETE: seen },
   };
   let label = "";
   const ca = await testAuthority(() => [`${label}.${ZONE}`, `*.${label}.${ZONE}`], () => relay.proofs(`_acme-challenge.${label}.${ZONE}`));
@@ -62,7 +65,13 @@ async function setup(over: Partial<RemoteOptions> = {}) {
     const cookie = (await post("/pair/wait", { claim })).headers.get("set-cookie")!;
     return cookie.split(";")[0]!;
   };
-  return { relay, remote, auth, home, reached, origins, ended: () => ended, call, post, pair, options };
+  /** A request as it is written, which `fetch` would tidy up first; its status and body. */
+  const raw = (target: string, o: { method?: string; host?: string; cookie?: string } = {}) => new Promise<string>((done) => {
+    const { host, hostname } = new URL(remote.view().url!); let got = "";
+    const c = connectTls({ host: "127.0.0.1", port: relay.port(), servername: hostname, ca: ca.ca }, () => c.write(`${o.method ?? "GET"} ${target} HTTP/1.1\r\nHost: ${o.host ?? host}\r\nConnection: close\r\n${o.cookie ? `Cookie: ${o.cookie}\r\n` : ""}\r\n`));
+    c.on("data", (d) => { got += d; }); c.on("error", () => {}); c.on("close", () => done(`${got.split(" ")[1] ?? "closed"} ${got.split("\r\n\r\n").slice(1).join("")}`));
+  });
+  return { relay, remote, auth, home, reached, origins, ended: () => ended, call, post, pair, raw, options };
 }
 const on = async (s: Awaited<ReturnType<typeof setup>>) => { await s.remote.set({ enabled: true }); await until(() => s.remote.view().state === "ready"); };
 
@@ -152,6 +161,47 @@ test("a paired phone keeps to what is allowed: no other pairing, no other Space'
   expect(await status("POST", "/api/space", { origin: evil })).toBe(403);
   expect(s.reached).toEqual([]);
   expect(await status("POST", "/api/space", { origin: s.remote.view().url! })).toBe(200);
+});
+
+test("a path that is sent as one route's and reads as another's is refused, to a stranger and to a phone", async () => {
+  const s = await setup();
+  await on(s);
+  const up = "..\\..\\..\\..\\..";
+  const strangers = [`/api/threads/${up}\\pages\\open\\z`, "/pages/preview/../open/xyzsite@1/", "/pages/preview/..\\open\\xyzsite@1/", "/pages/preview/%2e%2e/open/xyzsite@1/", `/pages/open/x/${up}\\api\\space`, "/pages/open/x/../../../api/space", "/pages/preview/../overlay.js", `/api/threads/${up}\\pair`];
+  for (const target of strangers) expect(`${target} ${(await s.raw(target)).slice(0, 3)}`).toMatch(/ 40[014]$/);
+  expect(s.reached).toEqual([]);
+  const cookie = await s.pair();
+  for (const method of ["GET", "POST"]) for (const target of [`/api/terminal/${up}\\api\\space`, `/api/terminal/x\\..\\..\\space`, "/api/terminal/%2e%2e/space", "/api/terminal/../space/../terminal/x"]) await s.raw(target, { method, cookie });
+  expect(s.reached.filter((r) => !r.endsWith(" /api/space"))).toEqual([]);
+  expect(await s.raw("/api/threads/a", { cookie })).toStartWith("200");
+  // An address that is no address gets no page of the server's own.
+  for (const host of ["[", "%", "", "a b"]) expect(await s.raw("/", { host })).not.toMatch(/<html|\.ts/i);
+});
+
+test("a phone reads which machines and models there are, and changes neither", async () => {
+  const s = await setup();
+  await on(s);
+  const cookie = await s.pair();
+  const status = async (method: string, path: string) => (await s.call(path, { method, headers: { cookie } })).status;
+  for (const path of ["/api/model/gateway", "/api/peers", "/api/panel/connections"]) expect(`${path} ${await status("GET", path)}`).toBe(`${path} 200`);
+  s.reached.length = 0;
+  for (const [m, p] of [["PUT", "/api/model/gateway/providers/x/key"], ["POST", "/api/peers"], ["POST", "/api/peers/box/migrate"], ["POST", "/api/peers/box/rename"], ["POST", "/api/panel/connections"], ["DELETE", "/api/panel/connections/x"], ["GET", "/api/service-tokens"]]) expect(`${p} ${await status(m!, p!)}`).toBe(`${p} 403`);
+  expect(s.reached).toEqual([]);
+});
+
+test("a damaged certificate is asked for anew and takes nothing down", async () => {
+  const s = await setup();
+  await on(s);
+  await s.remote.stop();
+  const file = join(s.home, "remote", "certificate.json");
+  const kept = await Bun.file(file).json() as { host: string; key: string; cert: string };
+  await Bun.write(file, JSON.stringify({ ...kept, key: "not a key" }));
+  s.options.acme = { fetch: () => Promise.reject(new Error("asked again")) };
+  const again = new RemoteAccess(s.options);
+  ends.push(() => again.stop());
+  await again.start();
+  await until(() => again.view().problem === "asked again");
+  expect(again.view().state).toBe("certificate");
 });
 
 test("an app's own name goes to the package gateway, and a signed preview needs no cookie", async () => {
