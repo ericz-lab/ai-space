@@ -116,13 +116,13 @@ export type CallRecord = {
 /** What a stream consumer and an http target receive. */
 export type DeliveryPayload = {
   delivery: { id: number; attempt: number };
-  event: { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
+  event: { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string; hook?: string };
   /** Always one element; the same shape a task's http target gets. */
   events: DeliveryPayload["event"][];
 };
 
 export function deliveryPayload(d: Delivery, e: SpaceEvent): DeliveryPayload {
-  const event = { id: e.id, name: e.name, app: e.app, at: new Date(e.at).toISOString(), data: e.data, ...(e.peer ? { peer: e.peer } : {}) };
+  const event = { id: e.id, name: e.name, app: e.app, at: new Date(e.at).toISOString(), data: e.data, ...(e.peer ? { peer: e.peer } : {}), ...(e.hook ? { hook: e.hook } : {}) };
   return { delivery: { id: d.id, attempt: d.attempts }, event, events: [event] };
 }
 

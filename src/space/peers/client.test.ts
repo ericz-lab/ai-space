@@ -108,6 +108,15 @@ describe("a peer's event page", () => {
     ]);
   });
 
+  test("a webhook's event stays marked as one", async () => {
+    const got: (string | undefined)[] = [];
+    const events = [{ id: 1, app: "hooks", name: "hooks/repo", hook: "repo" }, { id: 2, app: "a", name: "a.x", hook: 3 }];
+    const f = async () => Response.json({ ok: true, events, latestId: 2 });
+    const c = new PeerClient(config, { fetch: f as unknown as typeof fetch, onEvents: (_peer, list) => got.push(...list.map((e) => e.hook)) });
+    await c.pullEvents();
+    expect(got).toEqual(["repo", undefined]);
+  });
+
   test("an answer that is not an event list fails the pull", async () => {
     const c = new PeerClient(config, { fetch: (async () => Response.json(null)) as unknown as typeof fetch });
     await expect(c.pullEvents()).rejects.toThrow("events: not an event list");
