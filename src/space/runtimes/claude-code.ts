@@ -11,7 +11,7 @@ import { gatewayFigures } from "../gateway/trace.ts";
 import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
 import { pastNpmShim } from "./npm-shim.ts";
-import { folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { endProcess, folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
 import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES, SSH_HOST_PATTERN, type AgentRun, type Backend, type ChatCallbacks, type ChatTurn, type ClaudeCodeSpec, type CompleteFile, type CompleteInput, type CompleteOutcome, type OnDelta, type RuntimeAdapter, type TierModels, type Usage } from "./types.ts";
@@ -580,5 +580,5 @@ function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () =
     cb.onFinish(code === 0 ? null : (reported || err || `runtime exited with ${code}`).slice(-800));
   })();
 
-  return { kill: () => proc.kill() };
+  return { kill: () => endProcess(proc) };
 }

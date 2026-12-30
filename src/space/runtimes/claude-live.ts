@@ -1,7 +1,7 @@
 import { TurnShares } from "./claude-figures.ts";
 import { approvalTitle, compactionFailed, liveFingerprint, LIVE_STOP_GRACE_MS, LIVE_SWITCH_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { pastNpmShim } from "./npm-shim.ts";
-import { folderThere, quiet } from "./process.ts";
+import { endProcess, folderThere, quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
 /**
@@ -281,7 +281,7 @@ export class ClaudeLive implements LiveProcess {
     } catch {
       /* already closed */
     }
-    setTimeout(() => this.proc.kill(), 2_000).unref?.();
+    setTimeout(() => this.kill(), 2_000).unref?.();
   }
 
   // ------------------------------------------------------------------ turn operations
@@ -615,11 +615,7 @@ export class ClaudeLive implements LiveProcess {
 
   private kill(): void {
     this.alive = false;
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
+    endProcess(this.proc);
   }
 }
 

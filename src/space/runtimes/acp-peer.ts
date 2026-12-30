@@ -1,6 +1,6 @@
 import { type Fields, isFields } from "../decode.ts";
 import { readLines, tail } from "./live.ts";
-import { descendants, folderThere, quiet } from "./process.ts";
+import { endProcess, folderThere, quiet } from "./process.ts";
 
 /**
  * The client side of the Agent Client Protocol's transport (agentclientprotocol.com, protocol
@@ -38,7 +38,7 @@ export type AcpPeerOptions = {
   label: string;
   /** The error of an error answer without words. */
   unexplained: string;
-  /** End the agent's children with it: for a command that may be a wrapper. */
+  /** Ask the agent's children to end with it: for a command that may be a wrapper. */
   tree?: boolean;
   onNotify: (method: string, params: Fields) => void;
   /** A request of the agent's; false when nobody handles it, which is then answered so. */
@@ -111,20 +111,7 @@ export class AcpPeer {
 
   kill(): void {
     this.alive = false;
-    // Listed before anything ends: a parent's children move to init. Nothing to look for once it is gone.
-    const children = this.opts.tree && this.proc.exitCode === null && process.platform !== "win32" ? descendants(this.proc.pid) : [];
-    try {
-      this.proc.kill();
-    } catch {
-      /* already gone */
-    }
-    for (const pid of children) {
-      try {
-        process.kill(pid);
-      } catch {
-        /* already gone */
-      }
-    }
+    endProcess(this.proc, { tree: this.opts.tree });
   }
 
   private line(line: string): void {
