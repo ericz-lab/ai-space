@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Policy } from "./gate.ts";
 import { personsClient } from "./caller.ts";
-import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer, unknownHost } from "./hosts.ts";
+import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer, openBind, unknownHost } from "./hosts.ts";
 
 const rules = hostRules({ panelHost: "space.example.com", domain: "apps.example.net", allowed: "box.tail1234.ts.net, *.lan.example.org" });
 
@@ -113,4 +113,10 @@ describe("fromLoopback and localViewer", () => {
     // The operator token is what agent runs, jobs and scripts call with: their links are read elsewhere.
     for (const t of ["operator-token", "app-token", "hub-token", "consumer-key", "spd_revoked"]) expect(as(t)).toBe(false);
   });
+});
+
+test("a Server other machines reach that asks nobody to sign in is told at boot; loopback and the built-in sign-in are not", () => {
+  for (const h of ["0.0.0.0", "::", "[::]", "192.168.4.131"]) expect(openBind(h, "external")).toContain(`SPACE_HOST=${h}`);
+  for (const h of ["127.0.0.1", "127.0.0.2", "localhost", "::1", "[::1]"]) expect(openBind(h, "external")).toBeUndefined();
+  expect(openBind("0.0.0.0", "builtin")).toBeUndefined();
 });

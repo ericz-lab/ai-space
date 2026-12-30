@@ -170,7 +170,7 @@ What a push of `main` does there (`deploy/post-receive`):
 1. Checks main out into the checkout the installed service runs from: the systemd unit's `WorkingDirectory` on Linux, the LaunchAgent's (`~/Library/LaunchAgents/ai.space.server.plist`) on a Mac, else `<workspace>/core`. The workspace is `SPACE_HOME`, else the unit's, else `~/.ai-space`.
 2. Writes `.deploy` into that checkout: the commit and a fresh deploy id. The Server reads it at start and answers both on `GET /healthz` (`{ ok, version, commit, deploy }`; a release answers its `RELEASE.json` commit).
 3. Runs `deploy/install.sh` (dependencies, the unit, the restart, its own wait for `/healthz`).
-4. Waits, at most `AI_SPACE_DEPLOY_TIMEOUT` seconds (90), for `127.0.0.1:<SPACE_PORT>/healthz` to answer with this deploy's id, so the process before, still answering, is not taken for the new one.
+4. Waits, at most `AI_SPACE_DEPLOY_TIMEOUT` seconds (90), for `/healthz` to answer on `<SPACE_PORT>` at the address `SPACE_HOST` names (loopback when that is every address) with this deploy's id, so the process before, still answering, is not taken for the new one.
 5. When the installer fails or the wait runs out: moves main in the bare repository back to the commit that ran before (the one the last deploy wrote into `.deploy`, else what main was before the push), checks it out, installs it and waits for it the same way. A first install has nothing to go back to and says so; a rollback that fails says so too, with what answers on the port now.
 
 The pusher sees every step, and the last line is one of
@@ -239,11 +239,27 @@ space app ls
 
 If `systemctl --user` says the bus is not available, log out and back in once after `loginctl enable-linger`, or export `XDG_RUNTIME_DIR=/run/user/$(id -u)`.
 
+### A certificate authority of your own
+
+Where HTTPS goes through a company's proxy, or a model provider has a certificate your own authority signed, name the authority's PEM file in the workspace `.env`, by its full path, and restart:
+
+```bash
+NODE_EXTRA_CA_CERTS=/etc/ssl/corp-ca.pem
+```
+
+It is trusted besides the usual authorities, by ai-space's own calls (model providers, the app catalog, notifications) and by what ai-space starts (Claude Code and other Node tools, tasks); a tool that is not built on Node may want a variable of its own, such as `SSL_CERT_FILE`. An app that runs as a service of its own takes it from the app's `.env`. Bun reads the variable only as a process starts, so a Server that finds it in `.env` starts once more in place, with the same process id, and logs `starting again with NODE_EXTRA_CA_CERTS=…` (`src/space/extra-ca.ts`). A file that cannot be read is logged and left out.
+
+Windows cannot replace a process in place: there the line in `.env` reaches only what ai-space starts, and the log says so. Set it for your user instead (`setx NODE_EXTRA_CA_CERTS C:\certs\corp-ca.pem`), sign in to Windows again, and restart.
+
+A `space` command that goes out by itself (`space upgrade`) takes the variable from your shell.
+
 ## 5. Cloudflare Tunnel and DNS
 
 Optional (`space setup ingress`). Without steps 5 and 6 the panel stays on loopback, and you open it from another machine through an SSH forward: `ssh -L 8700:127.0.0.1:8700 <host>`, then `http://127.0.0.1:8700`. An app with its own port needs that port forwarded the same way; a packaged app opens through the gateway port (`SPACE_PACKAGE_PORT`, which a new workspace has from `init`), forwarded the same way. Do not bind `0.0.0.0` instead of a tunnel: `SPACE_API_TOKEN` protects the API, not the panel, and any other public entry needs an access layer in front of it ([ingress.md](ingress.md)).
 
 ai-space binds loopback on purpose. The tunnel publishes chosen ports on hostnames of your domain, TLS included, with nothing listening on the public IP.
+
+A reverse proxy of your own instead of a tunnel must pass on the original `Host` or `X-Forwarded-Host`: [auth.md](auth.md#behind-a-reverse-proxy).
 
 Prerequisites: the domain is on Cloudflare (nameservers switched, zone active) and you have a Zero Trust account (free tier is enough). Which Cloudflare objects a space uses and which tool manages each is in [cloudflare.md](cloudflare.md).
 

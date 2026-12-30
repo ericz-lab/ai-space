@@ -12,7 +12,7 @@
 # which `bun run deploy` (scripts/deploy.ts) reads: git push itself ignores a post-receive's status.
 # Everything is also appended to <workspace>/logs/deploy.log.
 #
-# Environment (the defaults suit a real machine): SPACE_HOME, SPACE_PORT, AI_SPACE_DEPLOY_TIMEOUT
+# Environment (the defaults suit a real machine): SPACE_HOME, SPACE_HOST, SPACE_PORT, AI_SPACE_DEPLOY_TIMEOUT
 # (seconds to wait for the new Server after the installer returns, 90), AI_SPACE_DEPLOY_INTERVAL
 # (seconds between two probes, 1), AI_SPACE_DEPLOY_LOCK_WAIT (seconds a push waits for another
 # deploy on this machine to finish, 900). Plain bash 3.2 (a Mac's /bin/bash), git, curl, sed, tail.
@@ -66,6 +66,14 @@ WORK="${WORK:-$WS/core}"
 PORT="${SPACE_PORT:-}"
 [ -z "$PORT" ] && [ -f "$WS/.env" ] && PORT="$(sed -n 's/^SPACE_PORT=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
 PORT="${PORT:-8700}"
+# The address it is bound to: every address answers on loopback, one alone only there (as deploy/install.sh).
+REACH="${SPACE_HOST:-}"
+[ -z "$REACH" ] && [ -f "$WS/.env" ] && REACH="$(sed -n 's/^SPACE_HOST=//p' "$WS/.env" | head -n 1 | tr -d "\"' \r")"
+case "$REACH" in
+  "" | 0.0.0.0 | :: | "[::]") REACH=127.0.0.1 ;;
+  "["*) ;;
+  *:*) REACH="[$REACH]" ;;
+esac
 TIMEOUT="${AI_SPACE_DEPLOY_TIMEOUT:-90}"
 INTERVAL="${AI_SPACE_DEPLOY_INTERVAL:-1}"
 LOG="$WS/logs/deploy.log"
@@ -116,7 +124,7 @@ fi
 # What answers on the port now: its commit, "unknown" when it names none, "none" when nothing answers.
 running() {
   local body c
-  body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)" || { echo none; return; }
+  body="$(curl -fsS --max-time 3 "http://$REACH:$PORT/healthz" 2>/dev/null)" || { echo none; return; }
   c="$(printf '%s' "$body" | tr -d ' \t\r\n' | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')"
   echo "${c:-unknown}"
 }
@@ -129,7 +137,7 @@ wait_healthy() {
   local id="$1" deadline body
   deadline=$(( $(date +%s) + TIMEOUT ))
   while :; do
-    if body="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)"; then
+    if body="$(curl -fsS --max-time 3 "http://$REACH:$PORT/healthz" 2>/dev/null)"; then
       body="$(printf '%s' "$body" | tr -d ' \t\r\n')"
       case "$body" in
         *"\"deploy\":\"$id\""*) return 0 ;;
@@ -185,7 +193,7 @@ install_commit() {
     echo "  !! deploy/install.sh failed for $(short "$commit")"
     return 1
   fi
-  echo "  -> waiting up to ${TIMEOUT}s for 127.0.0.1:$PORT/healthz to answer as $(short "$commit")"
+  echo "  -> waiting up to ${TIMEOUT}s for $REACH:$PORT/healthz to answer as $(short "$commit")"
   if ! wait_healthy "$id"; then
     echo "  !! no healthy answer from $(short "$commit") within ${TIMEOUT}s (answering now: $(short "$(running)"))"
     return 1
@@ -204,14 +212,14 @@ if [ -n "$PREV" ] && ! git cat-file -e "$PREV^{commit}" 2>/dev/null; then
 fi
 
 if install_commit "$TARGET"; then
-  echo "ai-space deploy: $(short "$TARGET") is running and healthy on 127.0.0.1:$PORT (log: $LOG)"
+  echo "ai-space deploy: $(short "$TARGET") is running and healthy on $REACH:$PORT (log: $LOG)"
   echo "ai-space deploy result: ok commit=$TARGET running=$TARGET"
   exit 0
 fi
 
 if [ -z "$PREV" ]; then
   echo "ai-space deploy: FAILED. $(short "$TARGET") did not come up healthy and there is no earlier commit to go back to (a first install)."
-  echo "ai-space deploy: answering on 127.0.0.1:$PORT now: $(running). Log: $LOG"
+  echo "ai-space deploy: answering on $REACH:$PORT now: $(running). Log: $LOG"
   echo "ai-space deploy result: failed commit=$TARGET running=$(running)"
   exit 2
 fi
@@ -228,6 +236,6 @@ if install_commit "$PREV"; then
   exit 1
 fi
 echo "ai-space deploy: FAILED. $(short "$TARGET") did not come up healthy, and the rollback to $(short "$PREV") did not either."
-echo "ai-space deploy: answering on 127.0.0.1:$PORT now: $(running); checked out in $WORK: $(short "$PREV"). Log: $LOG"
+echo "ai-space deploy: answering on $REACH:$PORT now: $(running); checked out in $WORK: $(short "$PREV"). Log: $LOG"
 echo "ai-space deploy result: failed commit=$TARGET running=$(running)"
 exit 2

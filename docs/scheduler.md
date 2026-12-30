@@ -34,7 +34,7 @@ A task is a schedule and/or event triggers, a target, and bookkeeping state.
 | `timeoutMs` | Hard limit per run. Past it the request is aborted or the process tree is killed. Default 10 minutes. |
 | `enabled`, `overrides` | The manifest value and the operator's overrides (`enabled`, `schedule`). Overrides survive re-sync. |
 | `source` | `manifest` or `api`. |
-| `orphaned` | A manifest task that disappeared from its manifest. Kept for history, never runs. |
+| `orphaned` | A manifest task that disappeared from its manifest, or any task of an app that was uninstalled. Kept for history, never runs. |
 | `state` | `nextRunAt`, `runningAt` (with `runningTrigger` and `runningEvents`), `lastRunAt`, `lastStatus`, `lastError`, `lastDurationMs`, `consecutiveErrors`, and `pending` (queued event ids and when they are due). |
 
 Effective values: a task runs when `overrides.enabled ?? enabled` is true and it is not orphaned, on `overrides.schedule ?? schedule`.
@@ -193,6 +193,8 @@ Rules:
 ### API: dynamic tasks
 
 Tasks created through `POST /api/tasks` have `source: api`. They follow the same engine rules and can be edited or deleted freely. This is the path for tasks an agent creates during a conversation, such as a one-shot reminder with an `at` schedule. The body takes `triggers` in the manifest shape, and may omit `schedule` when it has them.
+
+An API task belongs to the app it names. When that app is uninstalled, or its directory is gone at boot or at a workspace sync, the task becomes orphaned with the app's manifest tasks: it stops, keeps its run history, and can be deleted. When the app is back and active (reinstalled, or its directory returned), its orphaned API tasks run again like its manifest tasks do: same id, same schedule, still off where they were off, and a one-shot whose moment passed meanwhile does not run. A task whose `app` names no app of the workspace is left alone.
 
 ## API
 

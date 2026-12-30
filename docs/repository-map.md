@@ -1054,6 +1054,10 @@ The workspace `.env`, read and changed in one place: `parseEnvText` (what `works
 
 Loopback ports nothing listens on: `freePort` (one the system picks) for a package's process, the package pilot and a new workspace's package gateway, and `portFree` (whether one given port can be bound) for that gateway's preferred port.
 
+### src/space/extra-ca.ts
+
+`NODE_EXTRA_CA_CERTS` of the workspace `.env`: the Server starts again in place with it, since Bun reads it only as a process starts (docs/install.md#a-certificate-authority-of-your-own).
+
 ### src/space/host-fs.ts
 
 File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), moving one whose files may still be open for a moment (`renameDirectory`: an app's version switched right after its program stopped), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
@@ -1078,7 +1082,7 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/port.ts
 
-`SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
+`reachHost`: where a process of this machine reaches a Server bound to `SPACE_HOST` (loopback for a wildcard). `SPACE_PORT` read by one rule (docs/install.md): `DEFAULT_PORT` (8700) when unset or blank, `listenPortOf` for the Server (0 to 65535, anything else refused) and `portOf` for every other reader (0 and a malformed value read as 8700). It imports nothing, so the command line and AI Space Desktop take it without the Server.
 
 ### src/space/release-names.ts
 

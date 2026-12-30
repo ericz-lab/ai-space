@@ -1,5 +1,5 @@
 /**
- * `SPACE_PORT`, the port the Server's API and panel listen on, read by one rule wherever it is read:
+ * `SPACE_PORT`, the port the Server's API and panel listen on (and `reachHost`, the address), read by one rule wherever it is read:
  * by the Server itself, the `space` command, `setup`, `init`, `space service info` and AI Space
  * Desktop. It imports nothing, so the command line takes it without the Server's configuration.
  */
@@ -27,4 +27,15 @@ export function listenPortOf(env: Record<string, string | undefined>): number | 
 export function portOf(env: Record<string, string | undefined>): number {
   const port = listenPortOf(env);
   return port === undefined || port === 0 ? DEFAULT_PORT : port;
+}
+
+/**
+ * The host another process of this machine puts in a URL to reach a Server bound to `host`
+ * (`SPACE_HOST`): loopback for one that listens on every address, an IPv6 address in brackets. The
+ * installers' shell scripts follow the same rule (deploy/install.sh, deploy/post-receive, release/get.sh, install.ps1, get.ps1).
+ */
+export function reachHost(host: string | undefined): string {
+  const h = (host ?? "").trim().replace(/^\[|\]$/g, "");
+  if (!h || h === "0.0.0.0" || h === "::") return "127.0.0.1";
+  return h.includes(":") ? `[${h}]` : h;
 }

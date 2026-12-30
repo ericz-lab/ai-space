@@ -176,8 +176,8 @@ class Away extends Error {
   }
 }
 
-/** Not an answer to what was asked: the Space, the tunnel before it (Cloudflare's 52x and 530) or the machine behind it is away, starts, or is too busy. */
-const away = (status: number) => status >= 500 || status === 408 || status === 425 || status === 429;
+/** Not an answer to what was asked: the Space, the tunnel before it (Cloudflare's 52x and 530) or the machine behind it is away, starts, or is too busy. Or the Space does not know the page's address (421), which holds until its settings change, and the page says so (connection.ts). */
+const away = (status: number) => status >= 500 || status === 421 || status === 408 || status === 425 || status === 429;
 
 /** Why an answer is none, in its own words where it has some: `Refused`, or `Away`. */
 export async function failureOf(r: Response): Promise<Error> {

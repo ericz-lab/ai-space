@@ -189,6 +189,15 @@ describe("the one-command installer", () => {
     expect(r.out).toContain("ssh -L 18765:127.0.0.1:18765 tester@<this machine>");
   });
 
+  posixOnly("names the address the Server is bound to when that is the only one, and no SSH forward to loopback", async () => {
+    const dir = await release(await mkdtemp(join(root, "rel-")), { version: "9.9.9" });
+    const lan = await run(dir, { SPACE_HOST: "192.0.2.1", SSH_CONNECTION: "192.0.2.2 50000 192.0.2.1 22" });
+    expect(lan.out).toContain("Open the panel: http://192.0.2.1:8700/");
+    expect(lan.out).not.toContain("ssh -L");
+    expect((await run(dir, { SPACE_HOST: "0.0.0.0" })).out).toContain("Open the panel: http://127.0.0.1:8700/");
+    expect((await run(dir, { SPACE_HOST: "fd00::7" })).out).toContain("Open the panel: http://[fd00::7]:8700/");
+  });
+
   posixOnly("refuses an archive that does not match SHA256SUMS, before running anything", async () => {
     const dir = await release(await mkdtemp(join(root, "rel-")), { version: "9.9.9", badSum: true });
     const r = await run(dir);

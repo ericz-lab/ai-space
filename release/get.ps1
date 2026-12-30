@@ -134,7 +134,15 @@ function Install-AISpace {
     if ($portLine) { $port = ($portLine -replace '^SPACE_PORT=', '').Trim(" `t`"'") }
   }
   if (-not $port) { $port = '8700' }
-  $url = "http://127.0.0.1:$port/"
+  # Bound to every address it answers on loopback, to one alone only there (as install.ps1).
+  $address = $env:SPACE_HOST
+  if (-not $address -and (Test-Path -LiteralPath $envFile)) {
+    $hostLine = Get-Content -LiteralPath $envFile | Where-Object { $_ -match '^SPACE_HOST=' } | Select-Object -First 1
+    if ($hostLine) { $address = ($hostLine -replace '^SPACE_HOST=', '').Trim(" `t`"'") }
+  }
+  if (-not $address -or @('0.0.0.0', '::', '[::]') -contains $address) { $address = '127.0.0.1' }
+  elseif ($address.Contains(':') -and -not $address.StartsWith('[')) { $address = "[$address]" }
+  $url = "http://${address}:$port/"
 
   Write-Host ''
   Write-Host "ai-space is running. Open the panel: $url"

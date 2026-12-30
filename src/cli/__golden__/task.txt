@@ -128,6 +128,24 @@ stdout:
   failures     1 in a row
 exit 0
 
+## show: an API task whose app was uninstalled
+$ space task show gone/old
+> GET /api/tasks
+> GET /api/tasks/44444444-2222-3333-4444-555555555555/runs?limit=5
+stdout:
+  task         gone/old
+  id           44444444-2222-3333-4444-555555555555
+  description  the morning digest
+  source       api (orphaned: its app was uninstalled)
+  enabled      yes
+  schedule     at 2026-04-01T00:00:00.000Z
+  target       http POST /digest
+  timeout      10m
+  next run     2026-03-02 07:00:00Z (in 19h)
+  last run     2026-03-01 07:00:00Z (5h ago) error 4.2s
+  failures     1 in a row
+exit 0
+
 ## show --json
 $ space task show sync --json
 > GET /api/tasks

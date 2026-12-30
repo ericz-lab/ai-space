@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_PORT, listenPortOf, portOf } from "./port.ts";
+import { DEFAULT_PORT, listenPortOf, portOf, reachHost } from "./port.ts";
 
 const at = (v: string | undefined) => ({ SPACE_PORT: v });
 
@@ -29,4 +29,9 @@ test("a malformed value: the Server refuses it, a reader takes the default", () 
     expect([v, listenPortOf(at(v))]).toEqual([v, undefined]);
     expect([v, portOf(at(v))]).toEqual([v, DEFAULT_PORT]);
   }
+});
+
+test("a Server that listens on every address is reached on loopback, any other where it listens", () => {
+  for (const v of [undefined, "", " ", "0.0.0.0", "::", "[::]", "127.0.0.1"]) expect(reachHost(v)).toBe("127.0.0.1");
+  expect(["192.168.4.131", "localhost", "::1", "[fd00::7]"].map(reachHost)).toEqual(["192.168.4.131", "localhost", "[::1]", "[fd00::7]"]);
 });

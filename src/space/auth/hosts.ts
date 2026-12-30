@@ -120,6 +120,14 @@ type PeerAddress = { requestIP?: (req: Request) => { address: string } | null } 
 
 /** A loopback peer address: 127.0.0.0/8, ::1 or an IPv4-mapped 127 address. */
 export const LOOPBACK_IP = /^(?:127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+
+/** What the log says at boot of a Server that other machines reach and that asks nobody to sign in; undefined when it is not one. */
+export function openBind(host: string, auth: "external" | "builtin"): string | undefined {
+  const h = host.replace(/^\[|\]$/g, "");
+  if (auth === "builtin" || h === "localhost" || LOOPBACK_IP.test(h)) return undefined;
+  return `SPACE_HOST=${host} with SPACE_AUTH=external: ai-space listens beyond this machine and asks nobody to sign in, so whoever reaches the port can use the panel, its agents and their shell. Set SPACE_AUTH=builtin (docs/auth.md#turning-it-on), or keep SPACE_HOST=127.0.0.1 with a tunnel and its access layer in front`;
+}
+
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
 /**
