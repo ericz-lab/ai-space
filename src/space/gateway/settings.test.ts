@@ -240,11 +240,11 @@ describe("providers from the page", () => {
   test("a key kept from an earlier provider of the name survives an add that fails", async () => {
     const v = vendor();
     const { call, env } = await setup();
-    const add = { name: "claude", messages: v.url, models: ["chat-a"] };
-    env.SPACE_GATEWAY_CLAUDE_KEY = KEY2;
-    await writeFile(join(home, ".env"), `SPACE_GATEWAY_CLAUDE_KEY=${KEY2}\n`);
-    expect((await call("POST", "/api/model/gateway/providers", { ...add, key: KEY })).status).toBeGreaterThanOrEqual(400);
-    expect(env.SPACE_GATEWAY_CLAUDE_KEY).toBe(KEY2);
+    const add = { name: "ds", messages: v.url, models: ["chat-a"], kinds: { "chat-a": "no-such-kind" } };
+    env.SPACE_GATEWAY_DS_KEY = KEY2;
+    await writeFile(join(home, ".env"), `SPACE_GATEWAY_DS_KEY=${KEY2}\n`);
+    expect((await call("POST", "/api/model/gateway/providers", { ...add, key: KEY })).status).toBe(400);
+    expect(env.SPACE_GATEWAY_DS_KEY).toBe(KEY2);
     expect(await Bun.file(join(home, ".env")).text()).toContain(KEY2);
   });
 
