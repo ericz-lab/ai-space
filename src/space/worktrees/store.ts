@@ -39,6 +39,9 @@ const ADDED: [column: string, decl: string][] = [
   ["pr_checked_at", "INTEGER"],
   ["pr_lookup", "TEXT"],
   ["pr_error", "TEXT"],
+  // The newest commit of the branch seen in that pull request, and the branch's tip at the last lookup.
+  ["pr_held", "TEXT"],
+  ["pr_tip", "TEXT"],
 ];
 
 export type Worktree = {

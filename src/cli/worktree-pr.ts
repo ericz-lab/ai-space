@@ -59,6 +59,6 @@ export const pr = async (ctx: Ctx, argv: string[]) => {
   ctx.print.line(`Worktree #${id}: ${prLine(p)}`);
   if (p.title) ctx.print.line(`  title    ${p.title}`);
   if (p.url) ctx.print.line(`  url      ${p.url}`);
-  ctx.print.line(`  checked  ${ago(p.checkedAt)}${p.following ? "; followed on a timer" : "; no longer followed (merged, closed or removed)"}`);
+  ctx.print.line(`  checked  ${ago(p.checkedAt)}${p.following ? "; followed on a timer" : "; no longer followed (merged or removed)"}`);
   return 0;
 };

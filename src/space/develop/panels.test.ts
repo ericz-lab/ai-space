@@ -413,7 +413,7 @@ describe("pull request", () => {
     expect(await p.pr(980)).toEqual({ kind: "checkout", branch: "fix", pr: null });
     const r = await p.refreshPr(980);
     expect(r.pr).toMatchObject({ lookup: "found", number: 12, checksState: "failing", checks: { failing: 1, passing: 0, pending: 0 } });
-    expect(calls[0]).toEqual(["pr", "view", "--json", "number,url,title,state,isDraft,statusCheckRollup", "--", "fix"]);
+    expect(calls[0]).toEqual(["pr", "view", "--json", "number,url,title,state,isDraft,headRefOid,statusCheckRollup", "--", "fix"]);
     expect((await p.facts(980)).pr).toEqual({ number: 12, checks: "failing" });
     const m = await p.prMessage(980, "checks");
     expect(m.count).toBe(1);

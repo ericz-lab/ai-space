@@ -12,7 +12,7 @@ import { pollWhileVisible } from "../poll.ts";
 /**
  * A topic's worktrees as a row of chips under its title bar (docs/worktrees.md#in-the-panel): the
  * repository, the branch, ahead and behind its base, uncommitted files, merged. One that can go
- * (merged, its directory gone, its topic archived) and is clean offers Remove; nothing is removed by
+ * (merged with all its commits, its directory gone, its topic archived) and is clean offers Remove; nothing is removed by
  * itself. Read again when the topic changes and, while it works, every 20 s.
  */
 
@@ -53,7 +53,7 @@ export function WorktreeChips({ topicId, archived, working, open, refreshKey }: 
       <ul className="orders-worktrees-list">
         {rows.map((w) => (
           <Fragment key={w.id}>
-            <WorktreeChip w={w} removable={archived || !!w.status?.merged || w.pr?.state === "merged" || w.status?.exists === false} onRemove={() => remove(w.id)} onChanges={() => setChanges(w)} />
+            <WorktreeChip w={w} removable={archived || !!w.status?.merged || (w.pr?.state === "merged" && !!w.pr.held && (!w.status?.head || w.status.head === w.pr.held)) || w.status?.exists === false} onRemove={() => remove(w.id)} onChanges={() => setChanges(w)} />
             <WorktreePrChip w={w} onChanged={load} />
           </Fragment>
         ))}
