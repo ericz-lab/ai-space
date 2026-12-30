@@ -465,7 +465,7 @@ const en = {
   "uninstall.noService": "It has no service to stop.",
   "uninstall.deleteLink": "The link entry is deleted.",
   "uninstall.moveDir": "Its directory leaves the workspace: a symlink is removed, a checkout is moved to the workspace trash. No code is deleted.",
-  "uninstall.forget": "Its tasks, agents and widgets disappear from the panel. The data directory is kept.",
+  "uninstall.forget": "Its scheduled tasks stop, and its agents and widgets disappear from the panel. The tasks' run history and the data directory are kept.",
   "uninstall.zoneHint": "drop an app here to stop its service and remove it from the space; its data stays",
 
   "settings.title": "Settings",
@@ -1548,6 +1548,7 @@ const en = {
   "tasks.noRuns": "No runs yet",
   "tasks.next": "next {time}",
   "tasks.orphaned": "orphaned",
+  "tasks.orphanedNote": "This task no longer runs: its app was uninstalled or paused, or no longer lists it. Its run history is kept.",
   "tasks.off": "off",
   "tasks.running": "running",
   "tasks.error": "error",
@@ -3300,7 +3301,7 @@ const zh: Record<Key, string> = {
   "uninstall.noService": "它没有需要停止的服务。",
   "uninstall.deleteLink": "删除这条链接记录。",
   "uninstall.moveDir": "它的目录移出工作区：符号链接被移除，检出的代码移到工作区回收站。不删除任何代码。",
-  "uninstall.forget": "它的任务、智能体和小组件从面板消失。数据目录保留。",
+  "uninstall.forget": "它的定时任务全部停止，智能体和小组件从面板消失。任务的运行记录和数据目录保留。",
   "uninstall.zoneHint": "把应用拖到这里以停止其服务并从空间移除；数据保留",
 
   "settings.title": "设置",
@@ -4383,6 +4384,7 @@ const zh: Record<Key, string> = {
   "tasks.noRuns": "还没有运行记录",
   "tasks.next": "下次 {time}",
   "tasks.orphaned": "已孤立",
+  "tasks.orphanedNote": "这个任务不再运行：它的应用已卸载或已暂停，或者应用里已经没有它了。运行记录保留。",
   "tasks.off": "已关闭",
   "tasks.running": "运行中",
   "tasks.error": "失败",
