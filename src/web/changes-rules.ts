@@ -1,5 +1,5 @@
 import type { CommentView } from "../space/worktrees/comments.ts";
-import { AROUND } from "../space/develop/seen-lines.ts";
+import { AROUND } from "../space/worktrees/seen-lines.ts";
 import type { DiffFile, DiffLine, DiffSide } from "../space/worktrees/diff.ts";
 
 /**

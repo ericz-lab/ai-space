@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { seenText } from "../space/develop/seen-lines.ts";
+import { seenText } from "../space/worktrees/seen-lines.ts";
 import { parseSection } from "../space/worktrees/diff.ts";
 import { type Selection, follow } from "./changes-rules.ts";
 

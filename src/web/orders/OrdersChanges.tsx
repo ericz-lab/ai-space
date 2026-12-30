@@ -6,7 +6,8 @@ import { Glyph } from "../Glyph.tsx";
 import { CommentCard, Composer, FileDiff } from "../ChangesParts.tsx";
 import { IconButton } from "../Window.tsx";
 import { getJson, sendJson } from "../api.ts";
-import { type Selection, STATUS_LETTER, fileAnchor, rangeOf, splitPath, tap } from "../changes-rules.ts";
+import { seenText } from "../../space/worktrees/seen-lines.ts";
+import { type Selection, STATUS_LETTER, fileAnchor, follow, rangeOf, splitPath, tap } from "../changes-rules.ts";
 import { useLang } from "../i18n.ts";
 import { imeKey } from "../ime-keys.ts";
 
@@ -15,9 +16,17 @@ import { imeKey } from "../ime-keys.ts";
  * from its chip: the changed files, then each file's hunks with both line numbers. A tap on a line
  * number starts a comment there; a second tap in the same hunk takes the lines between. Comments
  * are drafts until "Send to agent" sends them all as one message to the topic; sent ones stay,
- * marked with their order. No syntax colouring: the diff's own colours carry it, and no dependency
+ * marked with their order. What is typed and not added yet is kept per worktree while the sheet is closed;
+ * a comment on lines that changed meanwhile follows them, or asks for them again. No syntax colouring: the diff's own colours carry it, and no dependency
  * is added for one view.
  */
+
+/** A comment being written: its lines, picked on `file` as the diff had it then, and its text. */
+type Draft = { sel: Selection | null; file: DiffFile | null; text: string };
+const NO_DRAFT: Draft = { sel: null, file: null, text: "" };
+/** What was written and not added, by worktree; the edits open on comments, by comment. */
+const written = new Map<number, Draft>();
+const edits = new Map<number, string>();
 
 /** `switcher`: drawn under the head, to open another worktree in its place (a race's racers, OrdersRace.tsx). */
 export function ChangesView({ worktree, onClose, initial, switcher }: { worktree: WorktreeView; onClose: () => void; initial?: { diff: WorktreeDiff; comments: CommentView[] }; switcher?: ReactNode }) {
@@ -26,29 +35,48 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
   const [comments, setComments] = useState<CommentView[]>(initial?.comments ?? []);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
-  const [sel, setSel] = useState<Selection | null>(null);
-  const [draft, setDraft] = useState("");
+  const [, redraw] = useState(0);
   const [busy, setBusy] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const base = `/api/worktrees/${worktree.id}`;
   const fail = (e: unknown) => setErr(String((e as Error).message || e));
+  const { sel, file: selFile, text: draft } = written.get(worktree.id) ?? NO_DRAFT;
+  const write = (d: Partial<Draft>) => {
+    const next = { ...(written.get(worktree.id) ?? NO_DRAFT), ...d };
+    if (next.sel || next.text) written.set(worktree.id, next);
+    else written.delete(worktree.id);
+    redraw((x) => x + 1);
+  };
+  const unpick = () => write({ sel: null, file: null });
+  /** Show a diff just read, the open comment box on the same lines in it; those lines, or null when they changed. */
+  const show = (d: WorktreeDiff): { sel: Selection; file: DiffFile } | null => {
+    setDiff(d);
+    const w = written.get(worktree.id);
+    if (!w?.sel || !w.file) return null;
+    const file = d.files.find((f) => f.path === w.sel!.path) ?? null;
+    const sel = file && follow(w.file, file, w.sel);
+    write({ sel, file: sel && file });
+    if (!sel && w.text.trim()) setErr(t("changes.linesMoved"));
+    return sel && file && { sel, file };
+  };
+  const loadDiff = () => getJson<{ diff: WorktreeDiff }>(`${base}/diff`).then((d) => d.diff);
   const loadComments = () => getJson<{ comments: CommentView[] }>(`${base}/comments`).then((d) => setComments(d.comments)).catch(fail);
   useEffect(() => {
     if (initial) return;
-    getJson<{ diff: WorktreeDiff }>(`${base}/diff`).then((d) => setDiff(d.diff)).catch(fail);
+    loadDiff().then(show).catch(fail);
     void loadComments();
   }, [worktree.id]);
   useEffect(() => root.current?.focus(), []);
   // Escape cancels a selection first, then closes; before the Orders window sees it.
-  const selRef = useRef(sel);
-  selRef.current = sel;
+  const unpickRef = useRef<(() => void) | null>(null);
+  unpickRef.current = sel ? unpick : null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || imeKey(e)) return;
       e.stopPropagation();
       e.preventDefault();
-      if (selRef.current) setSel(null);
+      if (unpickRef.current) unpickRef.current();
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
@@ -56,19 +84,35 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
   }, [onClose]);
 
   const drafts = comments.filter((c) => c.state === "draft").length;
-  const add = (file: DiffFile) => {
-    const r = sel && rangeOf(file, sel);
-    if (!r || !draft.trim()) return;
+  const save = (sel: Selection, file: DiffFile) => {
+    const r = rangeOf(file, sel);
+    if (!r) throw new Error(t("changes.linesMoved"));
+    const seen = seenText(file.hunks[sel.hunk]!.lines, r.side, r.start, r.end);
+    return sendJson<{ comment: CommentView }>("POST", `${base}/comments`, { path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), side: r.side, start: r.start, end: r.end, body: draft, ...(seen !== undefined ? { seen } : {}) }).then((d) => d.comment);
+  };
+  const add = async () => {
+    if (!sel || !selFile || !draft.trim()) return;
     setBusy(true);
-    sendJson<{ comment: CommentView }>("POST", `${base}/comments`, { path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), side: r.side, start: r.start, end: r.end, body: draft })
-      .then((d) => {
-        setComments((cs) => [...cs, d.comment]);
-        setSel(null);
-        setDraft("");
-        setErr("");
-      })
-      .catch(fail)
-      .finally(() => setBusy(false));
+    try {
+      let c: CommentView;
+      try {
+        c = await save(sel, selFile);
+      } catch (e) {
+        const { reason } = e as { reason?: string };
+        if (reason !== "stale" && reason !== "not-in-diff") throw e;
+        // The file was written again since: the same lines, where they are now. Once: an agent may be writing still.
+        const now = show(await loadDiff());
+        if (!now) return;
+        c = await save(now.sel, now.file);
+      }
+      setComments((cs) => [...cs, c]);
+      write(NO_DRAFT);
+      setErr("");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
   };
   const send = () => {
     setBusy(true);
@@ -153,8 +197,8 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
                   limitMb={Math.round(diff.limits.totalBytes / 1024 / 1024)}
                   comments={comments}
                   sel={sel}
-                  onTap={(hunk, index) => setSel(tap(sel, { path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), hunk, index }))}
-                  composer={sel?.path === f.path ? <Composer t={t} idPrefix="chg-c-" file={f} sel={sel} text={draft} busy={busy} onText={setDraft} onAdd={() => add(f)} onCancel={() => setSel(null)} /> : null}
+                  onTap={(hunk, index) => (setErr(""), write({ sel: tap(sel, { path: f.path, ...(f.oldPath ? { oldPath: f.oldPath } : {}), hunk, index }), file: f }))}
+                  composer={sel?.path === f.path ? <Composer t={t} idPrefix="chg-c-" file={f} sel={sel} text={draft} busy={busy} onText={(text) => write({ text })} onAdd={() => void add()} onCancel={unpick} /> : null}
                   card={(c) => (
                     <CommentCard
                       key={c.id}
@@ -164,6 +208,7 @@ export function ChangesView({ worktree, onClose, initial, switcher }: { worktree
                       onSave={(body) => sendJson<{ comment: CommentView }>("PATCH", `${base}/comments/${c.id}`, { body }).then((d) => setComments((cs) => cs.map((x) => (x.id === d.comment.id ? d.comment : x))))}
                       onDelete={() => sendJson("DELETE", `${base}/comments/${c.id}`).then(() => setComments((cs) => cs.filter((x) => x.id !== c.id)))}
                       onError={fail}
+                      edits={edits}
                     />
                   )}
                 />

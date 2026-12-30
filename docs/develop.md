@@ -574,7 +574,7 @@ a typed message: into the running turn when one runs, else as the next turn. The
 sent only after that.
 
 An agent may write the file while a comment is typed. The page sends the lines as it showed them, two
-around them too (`seen`, `seen-lines.ts`), and the Server refuses the comment when its diff says otherwise
+around them too (`seen`, `worktrees/seen-lines.ts`), and the Server refuses the comment when its diff says otherwise
 (409 `stale`). The page then reads the diff again and adds the comment to the same lines where they
 are now (`follow` in `changes-rules.ts`); when they changed, are gone or are there twice, it asks for
 them to be picked again and keeps the text. The diff is read again when a changed file is written

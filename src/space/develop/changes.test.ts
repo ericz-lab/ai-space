@@ -8,7 +8,7 @@ import { gitFacts, sessionDiff } from "./changes.ts";
 import { listTree, readFile } from "./files.ts";
 import { PanelService } from "./panels.ts";
 import { listPoints, plan, pointOf, restore } from "./rewind.ts";
-import { seenText } from "./seen-lines.ts";
+import { seenText } from "../worktrees/seen-lines.ts";
 import { prepare, record } from "./snapshots.ts";
 import { type DevelopSession, DevelopStore } from "./store.ts";
 import { cloned, repo, root, sh, tempRoot, windows } from "./testing-handin.ts";

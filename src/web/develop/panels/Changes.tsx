@@ -8,7 +8,7 @@ import { type DevelopCommentView, type Scope, type SessionDiff, addComment, comm
 import HandIn from "./HandIn.tsx";
 import { inSession } from "./rules.ts";
 import { stored } from "../../storage.ts";
-import { seenText } from "../../../space/develop/seen-lines.ts";
+import { seenText } from "../../../space/worktrees/seen-lines.ts";
 
 /**
  * The Develop page's Changes tab (docs/develop.md#changes): the session's diff in one of three
@@ -84,7 +84,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
     const file = d.files.find((f) => f.path === w.sel!.path) ?? null;
     const sel = file && follow(w.file, file, w.sel);
     write({ sel, file: sel && file });
-    if (!sel && w.text.trim()) setNote({ ok: false, text: t("develop.p.linesMoved") });
+    if (!sel && w.text.trim()) setNote({ ok: false, text: t("changes.linesMoved") });
     return sel && { ...w, sel, file };
   };
   const load = () => {
@@ -130,7 +130,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
     if (!sel || !selFile || !draft.trim()) return;
     const save = (sel: Selection, file: DiffFile, turn: number | null | undefined) => {
       const r = rangeOf(file, sel);
-      if (!r) throw new Error(t("develop.p.linesMoved"));
+      if (!r) throw new Error(t("changes.linesMoved"));
       const seen = seenText(file.hunks[sel.hunk]!.lines, r.side, r.start, r.end);
       return addComment(session.id, { scope, ...(scope === "turn" && turn ? { turn } : {}), path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), side: r.side, start: r.start, end: r.end, body: draft, ...(seen !== undefined ? { seen } : {}) });
     };

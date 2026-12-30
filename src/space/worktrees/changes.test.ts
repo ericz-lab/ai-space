@@ -8,6 +8,7 @@ import type { WorktreeCaller } from "./api.ts";
 import { createChangesRoutes } from "./changes-api.ts";
 import { type CommentView, CommentService, CommentStore, reviewMessage } from "./comments.ts";
 import { DIFF_LIMITS, type DiffFile, excerptOf, parseSection, readDiff } from "./diff.ts";
+import { seenText } from "./seen-lines.ts";
 import { WorktreeService } from "./service.ts";
 import { type Worktree, WorktreeStore } from "./store.ts";
 
@@ -290,6 +291,20 @@ describe("comments", () => {
     comments.remove(w, first.id);
     expect(comments.list(w)).toHaveLength(2);
     expect(() => comments.remove(w, first.id)).toThrow();
+  });
+
+  test("a comment on lines that were written again since they were shown is refused", async () => {
+    const t = (await service.add({ repo, name: "stale" }, { topicId: 7, delegationId: null, agent: null })).worktree;
+    const write = (above: string[], last: string) => Bun.write(join(t.path, "app.ts"), [...above, ...lines(19).trimEnd().split("\n"), last, ""].join("\n"));
+    await write([], "mine");
+    const seen = seenText(file((await readDiff(t)).files, "app.ts").hunks[0]!.lines, "new", 20, 20)!;
+    const at = { path: "app.ts", side: "new", startLine: 20, endLine: 20, body: "Why?", seen } as const;
+    expect((await comments.add(t, at)).hunk).toContain("+mine");
+    await write(["one", "two"], "mine");
+    await expect(comments.add(t, at)).rejects.toMatchObject({ status: 409, reason: "stale" });
+    expect((await comments.add(t, { ...at, startLine: 22, endLine: 22 })).hunk).toContain("+mine");
+    await write([], "other");
+    await expect(comments.add(t, at)).rejects.toMatchObject({ status: 409, reason: "stale" });
   });
 
   test("a worktree without a topic has nowhere to send", async () => {

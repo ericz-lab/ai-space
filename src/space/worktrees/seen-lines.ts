@@ -1,9 +1,9 @@
-import type { DiffLine, DiffSide } from "../worktrees/diff.ts";
+import type { DiffLine, DiffSide } from "./diff.ts";
 
 /**
  * The lines a comment is written on as the person sees them, two more on either side with them: the
  * page sends this with the comment, and the Server saves it only when its own diff says the same
- * (docs/develop.md#comments). Both sides use this one function; it imports nothing, for the page's bundle.
+ * (docs/worktrees.md#comments, docs/develop.md#comments). Both sides use this one function; it imports nothing, for the page's bundle.
  */
 
 /** Lines on either side that tell two equal lines apart. */

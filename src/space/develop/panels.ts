@@ -11,7 +11,7 @@ import { ChangesError, type ChangesTarget, type GitFacts, type Scope, defaultBra
 import { type DevelopComment, DevelopCommentStore } from "./comments.ts";
 import { FILE_LIMITS, listTree, rawImage, readFile } from "./files.ts";
 import { type Prepared, prepare, record } from "./snapshots.ts";
-import { linesText } from "./seen-lines.ts";
+import { linesText } from "../worktrees/seen-lines.ts";
 import { forkOf } from "../worktrees/base.ts";
 import type { DevelopSession } from "./store.ts";
 
