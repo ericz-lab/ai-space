@@ -1,7 +1,5 @@
 package dev.aispace.android.core
 
-import org.json.JSONArray
-import org.json.JSONException
 import java.net.URI
 
 /**
@@ -28,17 +26,6 @@ sealed class SpaceState {
  */
 object SpaceCheck {
     const val path = "/api/panel/layout"
-
-    /**
-     * The check as page script (the body of an async function; iOS runs it in an isolated content
-     * world). It resolves to `[status, contentType, body]`. Android's `evaluateJavascript` does not
-     * wait for a promise, so a caller there has to deliver the result some other way, or make the
-     * request natively and use [classify].
-     */
-    const val script = """
-    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual" });
-    return [r.status, r.headers.get("content-type") || "", r.type === "opaqueredirect" ? "" : await r.text()];
-    """
 
     /**
      * No answer to what was asked, whoever wrote it: the Space, or the tunnel or hub before it, is away,
@@ -71,30 +58,6 @@ object SpaceCheck {
         val o = Json.obj(body) ?: return SpaceState.Incompatible("not an ai-space response")
         if (o.bool("ok") != true || o.obj("layout") == null) return SpaceState.Incompatible("not an ai-space response")
         return SpaceState.Ready
-    }
-
-    /**
-     * The result of the in-page script: `[status, contentType, body]`, as a list, a JSONArray or
-     * the JSON text of one.
-     */
-    fun classifyScriptResult(result: Any?): SpaceState {
-        val parts: List<Any?> = when (result) {
-            is List<*> -> result
-            is JSONArray -> (0 until result.length()).map { result.opt(it) }
-            is String -> try {
-                val a = JSONArray(result)
-                (0 until a.length()).map { a.opt(it) }
-            } catch (e: JSONException) {
-                return SpaceState.Incompatible("unexpected check result")
-            }
-            else -> return SpaceState.Incompatible("unexpected check result")
-        }
-        if (parts.size != 3) return SpaceState.Incompatible("unexpected check result")
-        val status = (parts[0] as? Number)?.toInt()
-        val type = parts[1] as? String
-        val body = parts[2] as? String
-        if (status == null || type == null || body == null) return SpaceState.Incompatible("unexpected check result")
-        return classify(status, type, body)
     }
 
     /**

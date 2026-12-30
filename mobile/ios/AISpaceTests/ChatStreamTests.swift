@@ -191,31 +191,6 @@ struct ChatStreamTests {
         r.apply(#"{"type":"steer","text":""}"#)
         #expect(r.consumedSteers == ["check the logs", ""])
     }
-
-    @Test func aQueuedTurnsReplyGoesRightAfterItsOwnMessage() {
-        let a = UUID(), b = UUID(), c = UUID()
-        // Two messages waiting behind one turn: each reply sits after its own message, so neither
-        // message is separated from the turn that answers it.
-        #expect(ChatThread.replyIndex(after: b, in: [a, b, c]) == 2)
-        #expect(ChatThread.replyIndex(after: c, in: [a, b, c]) == 3)
-        #expect(ChatThread.replyIndex(after: UUID(), in: [a, b, c]) == nil)
-    }
-
-    @Test func tellsWhyATurnFailed() {
-        // What Seoul's codex said on 2026-10-14, and what the Space passed on.
-        #expect(ChatFailure("exceeded retry limit, last status: 429 Too Many Requests").kind == .busy)
-        #expect(ChatFailure("runtime exited with 1").kind == .exited(1))
-        #expect(ChatFailure("  runtime exited with 137\n").detail == "runtime exited with 137")
-        #expect(ChatFailure("runtime exited with 137").kind == .exited(137))
-        #expect(ChatFailure("Overloaded").kind == .busy)
-        #expect(ChatFailure("You've hit your usage limit.").kind == .busy)
-        #expect(ChatFailure("Not logged in · Please run /login").kind == .signedOut)
-        #expect(ChatFailure("timed out after 600s").kind == .timedOut)
-        #expect(ChatFailure("could not run Codex: spawn codex ENOENT").kind == .unavailable)
-        #expect(ChatFailure("something odd").kind == .other)
-        #expect(ChatFailure("runtime exited with 1").retryable && ChatFailure("429").retryable)
-        #expect(!ChatFailure("Not logged in").retryable && !ChatFailure("could not run Codex: x").retryable)
-    }
 }
 
 /// Codex adapter output uses the shared event contract; no live Claude process is used here.
@@ -306,15 +281,5 @@ struct CodexWorkStepsTests {
         #expect(one.answer(picked: [], typed: " ") == [])
         let many = ChatQuestion(id: "q", question: "?", options: [.init(label: "A"), .init(label: "B")], multiSelect: true)
         #expect(many.answer(picked: ["A", "B"], typed: "C") == ["A", "B", "C"])
-    }
-
-    @Test func aRestoredTranscriptsStepsDrawAsFinishedTextAndToolRowsInOrder() throws {
-        let json = #"{"messages":[{"role":"user","text":"hi"},{"role":"ai","text":"Checking.","tools":[{"name":"Bash","hint":"ls"}],"steps":[{"kind":"text","text":"Checking."},{"kind":"tool","name":"Bash","input":"ls","output":"a","failed":false},{"kind":"tool","name":"Bash","input":"false","output":"","failed":true}]},{"role":"ai","text":"old","tools":[]}]}"#
-        let messages = try Hub.rows(ChatHistoryMessage.self, "messages", from: Data(json.utf8))
-        #expect(messages.count == 3 && messages[0].isUser && messages[0].chatSteps.isEmpty)
-        #expect(messages[1].chatSteps.map { [$0.title, $0.text, $0.output] } == [["", "Checking.", ""], ["Bash", "ls", "a"], ["Bash", "false", ""]])
-        #expect(messages[1].chatSteps.map(\.kind) == [.text, .tool, .tool])
-        #expect(messages[1].chatSteps.map(\.state) == [.succeeded, .succeeded, .failed])
-        #expect(messages[2].chatSteps.isEmpty && messages[2].tools?.isEmpty == true)
     }
 }

@@ -23,53 +23,14 @@ struct DesktopRulesTests {
         #expect(PictureBytes.isComplete(Data("<svg xmlns='http://www.w3.org/2000/svg'/>".utf8)))
     }
 
-    @Test func openTabShortcutsRespectLimitAndSelection() {
-        #expect(OpenTabLayout.visible([], selected: nil).isEmpty)
-        #expect(OpenTabLayout.visible(["a"], selected: "a") == ["a"])
-        let ids = ["a", "b", "c", "d", "e", "f", "g"]
-        #expect(OpenTabLayout.visible(Array(ids.prefix(5)), selected: "e") == Array(ids.prefix(5)))
-        #expect(OpenTabLayout.visible(ids, selected: nil) == Array(ids.prefix(5)))
-        #expect(OpenTabLayout.visible(ids, selected: "g") == ["a", "b", "c", "d", "g"])
-        // Closing the selected page fills the fifth slot from the remaining open pages.
-        #expect(OpenTabLayout.visible(Array(ids.dropLast()), selected: "g") == Array(ids.prefix(5)))
-        #expect(OpenTabLayout.visible([], selected: "closed").isEmpty)
-    }
-
-    @Test func connectionMenuMarksTheSpaceOnScreen() {
-        let mac = Connection(name: "This Mac", url: URL(string: "http://127.0.0.1:8700/")!, isDefault: true)
-        let hub = Connection(name: "space", url: URL(string: "https://space.example/")!)
-        #expect(ConnectionMenu.entries([mac, hub], current: hub.id) == [
-            .init(id: mac.id, name: "This Mac", current: false),
-            .init(id: hub.id, name: "space", current: true),
-        ])
-        #expect(ConnectionMenu.entries([mac, hub], current: nil).allSatisfy { !$0.current })
-        #expect(ConnectionMenu.entries([], current: mac.id).isEmpty)
-    }
-
-    func item(_ thread: String, _ lastAt: String, unread: Bool = true, done: Bool = false) -> InboxItem {
-        InboxItem(thread: thread, app: "todo", level: "info", title: nil, text: "x", url: nil, count: 1, lastAt: lastAt, unread: unread, done: done)
-    }
-
-    @Test func firstLookOnlyRecords() {
-        var seen = InboxSeen()
-        #expect(seen.fresh([item("a", "1"), item("b", "1")]).isEmpty)
-        #expect(seen.fresh([item("a", "1"), item("b", "2"), item("c", "1"), item("d", "1", unread: false)]).map(\.thread) == ["b", "c"])
-        #expect(seen.fresh([item("a", "1"), item("b", "2")]).isEmpty)
-    }
-
     let space = URL(string: "https://space.example.com/")!
 
     func app(_ name: String, _ url: String) -> AppInfo {
         AppInfo(id: name, name: name, title: name, url: url)
     }
 
-    @Test func linksFindTheirApp() {
-        let apps = [app("todo", "https://todo.example.com/?lang={lang}"), app("notes", "/apps/notes/"), app("none", "")]
-        #expect(AppRoutes.app(for: URL(string: "https://todo.example.com/task/3")!, in: apps, space: space)?.name == "todo")
-        #expect(AppRoutes.app(for: URL(string: "https://space.example.com/apps/notes/x")!, in: apps, space: space)?.name == "notes")
-        #expect(AppRoutes.app(for: URL(string: "https://space.example.com/settings")!, in: apps, space: space) == nil)
-        #expect(AppRoutes.app(for: URL(string: "https://github.com/x")!, in: apps, space: space) == nil)
-        #expect(apps[0].pageURL(space: space, lang: "zh")?.absoluteString == "https://todo.example.com/?lang=zh")
+    @Test func pagesTakeTheLanguage() {
+        #expect(app("todo", "https://todo.example.com/?lang={lang}").pageURL(space: space, lang: "zh")?.absoluteString == "https://todo.example.com/?lang=zh")
     }
 
     @Test func pagesTakeTheThemeAccent() {

@@ -439,7 +439,7 @@ class WebSession(
     }
 
     /**
-     * Whether the page is ai-space. The iOS client runs [SpaceCheck.script] in the page; Android's
+     * Whether the page is ai-space. The iPhone client asks from inside the page; Android's
      * evaluateJavascript cannot wait for a promise, so the check is the same request made natively with
      * the profile's cookies, which is what the page's own fetch would carry.
      */

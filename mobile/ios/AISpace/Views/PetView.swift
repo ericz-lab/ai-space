@@ -278,7 +278,7 @@ struct PetStage: View {
             .onChange(of: geo.size.width) { _, w in driver.layout(stage: w, width: size.width) }
             .onChange(of: size) { _, s in driver.layout(stage: geo.size.width, width: s.width) }
         }
-        .frame(height: size.width * sheet.aspect + DeskPetRules.bubbleRoom)
+        .frame(height: size.width * sheet.aspect + PetBubble.room)
         .onAppear { driver.run(active && !reduceMotion) }
         .onDisappear { driver.run(false) }
         .onChange(of: active) { _, on in driver.run(on && !reduceMotion) }

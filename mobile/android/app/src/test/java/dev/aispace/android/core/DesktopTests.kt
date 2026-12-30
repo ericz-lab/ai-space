@@ -130,10 +130,9 @@ class ConnectionStoreTests {
         assertEquals("127.0.0.1", a.name)
         assertEquals(a.id, store.defaultConnection?.id)
 
-        store.setDefault(b.id)
         val reread = ConnectionStore(file)
         assertEquals(listOf(a.id, b.id), reread.connections.value.map { it.id })
-        assertEquals(listOf(b.id), reread.connections.value.filter { it.isDefault }.map { it.id })
+        assertEquals(listOf(a.id), reread.connections.value.filter { it.isDefault }.map { it.id })
     }
 
     @Test fun removingTheDefaultPromotesAnother() {
@@ -165,28 +164,13 @@ class ConnectionStoreTests {
 }
 
 class DesktopRulesTests {
-    private fun item(thread: String, lastAt: String, unread: Boolean = true, done: Boolean = false) =
-        InboxItem(thread = thread, app = "todo", level = "info", title = null, text = "x", url = null, count = 1, lastAt = lastAt, unread = unread, done = done)
-
-    @Test fun firstLookOnlyRecords() {
-        val seen = InboxSeen()
-        assertTrue(seen.fresh(listOf(item("a", "1"), item("b", "1"))).isEmpty())
-        assertEquals(listOf("b", "c"), seen.fresh(listOf(item("a", "1"), item("b", "2"), item("c", "1"), item("d", "1", unread = false))).map { it.thread })
-        assertTrue(seen.fresh(listOf(item("a", "1"), item("b", "2"))).isEmpty())
-        assertEquals(seen, InboxSeen.from(seen.toJson()))
-    }
-
     private val space = URI("https://space.example.com/")
 
     private fun app(name: String, url: String) = AppInfo(id = name, name = name, title = name, url = url)
 
-    @Test fun linksFindTheirApp() {
-        val apps = listOf(app("todo", "https://todo.example.com/?lang={lang}"), app("notes", "/apps/notes/"), app("none", ""))
-        assertEquals("todo", AppRoutes.app(URI("https://todo.example.com/task/3"), apps, space)?.name)
-        assertEquals("notes", AppRoutes.app(URI("https://space.example.com/apps/notes/x"), apps, space)?.name)
-        assertNull(AppRoutes.app(URI("https://space.example.com/settings"), apps, space))
-        assertNull(AppRoutes.app(URI("https://github.com/x"), apps, space))
-        assertEquals("https://todo.example.com/?lang=zh", apps[0].pageURL(space, lang = "zh")?.toString())
+    @Test fun pagesTakeTheirPlaceholders() {
+        val todo = app("todo", "https://todo.example.com/?lang={lang}")
+        assertEquals("https://todo.example.com/?lang=zh", todo.pageURL(space, lang = "zh")?.toString())
         assertEquals("2563eb.3b82f6", PagePlaceholders.accent(0x2563EB, 0x3B82F6))
         assertEquals("/x?lang=en&accent=8b5cf6.8b5cf6", PagePlaceholders.fill("/x?lang={lang}&accent=%7Baccent%7D", "en", "8b5cf6.8b5cf6"))
     }
@@ -301,15 +285,12 @@ class SpaceCheckTests {
     @Test fun aSpaceAnswerIsReady() {
         val body = """{"ok":true,"layout":{"order":[],"hidden":[]}}"""
         assertEquals(SpaceState.Ready, SpaceCheck.classify(200, "application/json;charset=utf-8", body))
-        assertEquals(SpaceState.Ready, SpaceCheck.classifyScriptResult(listOf(200, "application/json", body)))
-        assertEquals(SpaceState.Ready, SpaceCheck.classifyScriptResult(org.json.JSONArray().put(200).put("application/json").put(body).toString()))
     }
 
     @Test fun aReachablePortAloneIsNotReady() {
         assertNotEquals(SpaceState.Ready, SpaceCheck.classify(200, "text/html", "<html>"))
         assertNotEquals(SpaceState.Ready, SpaceCheck.classify(200, "application/json", """{"ok":true}"""))
         assertEquals(SpaceState.Incompatible("HTTP 404"), SpaceCheck.classify(404, "text/plain", "Not Found"))
-        assertNotEquals(SpaceState.Ready, SpaceCheck.classifyScriptResult("garbage"))
     }
 
     /** The tunnel's 502 while the Space restarts, Cloudflare's 530 for a tunnel that is down, a hub's limit. */

@@ -151,7 +151,6 @@ struct SpaceTask: Decodable, Hashable, Identifiable {
     struct Base: Decodable, Hashable { var model: String? }
     struct Pending: Decodable, Hashable {
         var events: Int
-        var dueAt: String?
     }
     struct State: Decodable, Hashable {
         var nextRunAt: String?
@@ -301,7 +300,6 @@ struct ModelUsage: Decodable, Hashable {
     var space: String?
     var peers: Lossy<Peer>?
     var totals: ModelTotals
-    var byApp: Lossy<ModelUsageRow>?
     var byTag: Lossy<ModelUsageRow>?
     var byModel: Lossy<ModelUsageRow>?
     var history: History?
