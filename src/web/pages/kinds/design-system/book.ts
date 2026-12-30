@@ -8,6 +8,7 @@
  * Every pickable thing carries `data-key` (a token path, `asset.<file>`, `contrast.<text>.<bg>`,
  * `guide`); components are parts, each a frame of `_k/component/<id>`.
  */
+import { copyText } from "../../../copy-text.ts";
 import type { SystemView } from "../../../../space/pages/kinds/design-system/index.ts";
 import { allTokens, contrast, describeToken, level, type Asset, type Component, type Token, type TypeStyle } from "../../../../space/pages/kinds/design-system/format.ts";
 import { cover } from "../../shared/cover.ts";
@@ -806,9 +807,7 @@ export class Book {
   }
 
   private copy(text: string, shown = text) {
-    const done = () => this.toast(this.o.t("design-system.copied", { text: shown }));
-    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => this.toast(text));
-    else this.toast(text);
+    void copyText(text).then((ok) => this.toast(ok ? this.o.t("design-system.copied", { text: shown }) : text));
   }
 
   toast(text: string) {

@@ -29,16 +29,17 @@ export function readLook(q: URLSearchParams): FrameLook {
   return { lang: q.get("lang") === "zh" ? "zh" : "en", scheme: q.get("scheme") === "dark" ? "dark" : "light", vars };
 }
 
-export type FrameMessage = { type: "ready"; rev: number } | { type: "state"; state: unknown } | { type: "height"; height: number } | { type: "send"; text: string } | { type: "key"; key: ShellKey };
+export type FrameMessage = { type: "ready"; rev: number } | { type: "state"; state: unknown } | { type: "height"; height: number } | { type: "send"; text: string } | { type: "key"; key: ShellKey } | { type: "open"; url: string };
 
 const MAX_SEND = 4000;
+const MAX_URL = 2000;
 
 /** A message from a component's frame, or null for anything else. The sender's window is the page's to check. */
 export function readFrameMessage(raw: unknown): FrameMessage | null {
   try {
     const m = fields(raw, "message");
     if (m.space !== 1) return null;
-    switch (choice(m.type, "type", ["ready", "state", "height", "send", "key"])) {
+    switch (choice(m.type, "type", ["ready", "state", "height", "send", "key", "open"])) {
       case "ready":
         return { type: "ready", rev: integer(m.rev, "rev", 0) };
       case "state":
@@ -50,6 +51,10 @@ export function readFrameMessage(raw: unknown): FrameMessage | null {
       case "send": {
         const text = string(m.text, "text").trim();
         return text && text.length <= MAX_SEND ? { type: "send", text } : null;
+      }
+      case "open": {
+        const url = new URL(string(m.url, "url"));
+        return /^https?:$/.test(url.protocol) && url.href.length <= MAX_URL ? { type: "open", url: url.href } : null;
       }
     }
   } catch {

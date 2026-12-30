@@ -18,6 +18,7 @@ import { type Grab, node } from "../../shared/panzoom.ts";
 import type { MountContext } from "../types.ts";
 import type { Whiteboard } from "./board.ts";
 import { Chrome } from "./chrome.ts";
+import { pictureFile } from "./picture.ts";
 import { type SaveResult, type SaveState, Saver } from "./saver.ts";
 
 export type Tool = "select" | "hand" | "pen" | "highlight" | "eraser" | "arrow" | "line" | "shape" | "text" | "note" | "frame" | "laser";
@@ -836,19 +837,23 @@ export class Editor {
   /** Puts pictures on the board, at a point or in the middle of the view. */
   async addPictures(files: File[], at: Pt = this.middle()) {
     const made: PItem[] = [];
+    const failed: string[] = [];
     let x = at[0];
     const y = at[1];
     for (const f of files) {
-      const ext = ({ "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg", "image/avif": "avif" } as Record<string, string>)[f.type];
-      if (!ext) continue;
-      const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()));
-      const file = `images/${Array.from(sum.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("")}.${ext}`;
+      // A file that is not there any more cannot be read.
+      const file = await pictureFile(f).catch(() => null);
+      if (!file) {
+        failed.push(f.name);
+        continue;
+      }
       if (!this.pictures.has(file)) this.pictures.set(file, { blob: f, url: URL.createObjectURL(f), sent: false });
       const { w, h } = await sizeOf(this.src(file));
       const k = Math.min(1, 640 / w, 640 / h);
       made.push({ id: newId(), type: "image", file, alt: f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 300), x: Math.round(x - (w * k) / 2), y: Math.round(y - (h * k) / 2), w: Math.round(w * k), h: Math.round(h * k) });
       x += w * k + 24;
     }
+    if (failed.length) this.ctx.onError(this.t("notAdded", { names: failed.join(", ") }));
     if (!made.length) return;
     const ids = new Set(made.map((p) => p.id));
     this.tool = "select";

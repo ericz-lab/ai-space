@@ -1202,7 +1202,7 @@ The web UI, bundled by Bun as the Server starts:
 - `PetField.tsx` (pet picker)
 - `Pet.tsx` (desk pet; the bundled pets, Claude at present)
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
-- `clipboard.ts` (`copyText`, with its plain-http fallback, and `useCopied`, a copy button's timed "copied" state)
+- `copy-text.ts` (`copyText`, which also copies over plain http, where `navigator.clipboard` is missing; W-Pages' and the chat widget's bundles share it), `clipboard.ts` (`useCopied`, a copy button's timed "copied" state)
 - `send-once.ts` (a person's message sent with one id and asked about until the Space answers; docs/panel.md#a-message-is-taken-once)
 - `request-id.ts` (`requestId`, the UUID that names one submission, also where `crypto.randomUUID` is missing: plain http; the chat widget's bundle shares it)
 - `messages.ts` (the English and Chinese dictionaries and `translate`, without React, so the desktop client's own pages share them)

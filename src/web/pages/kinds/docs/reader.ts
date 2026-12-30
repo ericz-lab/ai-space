@@ -4,6 +4,7 @@
  * tables that scroll sideways, print. Nothing about comments: the app's kind (index.ts) adds
  * those on top through `blockEl`, `show` and the scroller.
  */
+import { copyText } from "../../../copy-text.ts";
 import { showTab } from "../../shared/strip.ts";
 import { dirOf, joinPath, slugify, type DocView } from "../../../../space/pages/kinds/docs/format.ts";
 import { renderMarkdown, type MdBlock, type MdHeading } from "../../../../space/pages/kinds/docs/markdown.ts";
@@ -213,7 +214,7 @@ export class Reader {
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         const code = bar.parentElement!.querySelector("pre")!.textContent ?? "";
-        void copy(code).then((ok) => {
+        void copyText(code).then((ok) => {
           if (!ok) return;
           b.classList.add("done");
           b.querySelector("span")!.textContent = t("docs.copied");
@@ -232,7 +233,7 @@ export class Reader {
         const hash = `#${tab}/${hd.dataset.slug}`;
         this.go(hash);
         const url = this.o.linkUrl(hash);
-        void copy(url).then((ok) => this.toast(ok ? t("docs.linkCopied") : url));
+        void copyText(url).then((ok) => this.toast(ok ? t("docs.linkCopied") : url));
       });
       hd.append(b);
     }
@@ -391,13 +392,4 @@ export function esc(s: string): string {
 
 function cssEsc(s: string): string {
   return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, "\\$&");
-}
-
-async function copy(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }

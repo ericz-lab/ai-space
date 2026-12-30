@@ -1783,7 +1783,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
   font-size: 13px;
 }
 .win-dialog-title { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.win-dialog-body { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text); }
+.win-dialog-body { margin-top: 8px; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .win-dialog .actions { margin-top: 20px; }
 .win-dialog .modal-list { font-size: 13px; }
 .modal {

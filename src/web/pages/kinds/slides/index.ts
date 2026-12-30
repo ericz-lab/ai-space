@@ -4,6 +4,7 @@
  * slide (its empty area, or the bar's comment button); pins show on the slide they are on, and
  * thumbnails carry a count of each slide's comments.
  */
+import { copyText } from "../../../copy-text.ts";
 import { topRightInset } from "../../shared/insets.ts";
 import type { Deck } from "../../../../space/pages/kinds/slides/format.ts";
 import { FrameAnchors } from "../../shared/frames.ts";
@@ -53,7 +54,7 @@ export const slides: WebKind = {
       src: (s) => ctx.previewUrl(s.file),
       sandbox: ctx.sandbox,
       aloneHref: (s) => ctx.publicUrl(`_k/slide/${s.id}`),
-      onLink: (s) => void navigator.clipboard?.writeText(`${ctx.site.url}#slide-${s.id}`),
+      onLink: (s) => void copyText(`${ctx.site.url}#slide-${s.id}`),
       // The page's own address prints with the slides' backgrounds and fonts as a browser shows them.
       onPrint: () => window.open(`${ctx.publicUrl("")}#print`, "_blank", "noopener"),
       ...(kept.slide ? { start: kept.slide } : {}),
