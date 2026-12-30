@@ -57,10 +57,13 @@ export function instantToLocal(iso: string, zone: string): string {
   return local.toISOString().slice(0, 16);
 }
 
+/** The longest interval the form offers, a week; a longer one is kept as it is (`custom`). */
+const MAX_HOURS = 168;
+
 /** A preset as the schedule the server takes. */
 export function presetToSchedule(p: Preset, zone: string): Schedule {
   if (p.kind === "hours") {
-    if (!Number.isInteger(p.n) || p.n < 1 || p.n > 168) throw new Error("every 1 to 168 hours");
+    if (!Number.isInteger(p.n) || p.n < 1 || p.n > MAX_HOURS) throw new Error(`every 1 to ${MAX_HOURS} hours`);
     return { kind: "every", everyMs: p.n * HOUR };
   }
   if (p.kind === "once") return { kind: "at", at: localToInstant(p.local, zone) };
@@ -74,7 +77,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /** A schedule as one of the presets, for the form; undefined for one the presets cannot say (a cron of another shape). */
 export function scheduleToPreset(s: Schedule, zone: string): Preset | undefined {
-  if (s.kind === "every") return s.everyMs % HOUR === 0 && s.everyMs >= HOUR ? { kind: "hours", n: s.everyMs / HOUR } : undefined;
+  if (s.kind === "every") return s.everyMs % HOUR === 0 && s.everyMs >= HOUR && s.everyMs <= MAX_HOURS * HOUR ? { kind: "hours", n: s.everyMs / HOUR } : undefined;
   if (s.kind === "at") return { kind: "once", local: instantToLocal(s.at, zone) };
   const m = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(s.expr.trim());
   if (!m) return undefined;
