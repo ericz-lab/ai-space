@@ -145,7 +145,8 @@ export class Inbox {
     const { where, args, limit } = listWhere(opts);
     const rows = this.db
       .query<ItemRow, (string | number)[]>(
-        `SELECT * FROM (${THREADS}) WHERE ${where} ORDER BY last_at DESC, thread LIMIT ?`,
+        `SELECT ${ITEM_COLUMNS} FROM (SELECT * FROM (${THREADS}) WHERE ${where} ORDER BY last_at DESC, thread LIMIT ?) f
+         JOIN notifications n ON n.rowid = f.latest ORDER BY f.last_at DESC, f.thread`,
       )
       .all(...args, limit);
     return rows.map(rowToItem);
@@ -190,7 +191,7 @@ export class Inbox {
   /** Unread threads and threads still asking for something to be done, without the threads quiet apps hide. */
   summary(): InboxSummary {
     const row = this.db
-      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE rn = 1 AND ${VISIBLE_SQL}`)
+      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE ${VISIBLE_SQL}`)
       .get(...ACTION_LEVELS);
     return { unread: row?.unread ?? 0, open: row?.open ?? 0 };
   }
@@ -202,8 +203,7 @@ export class Inbox {
   alerts(since: number): number {
     const row = this.db
       .query<{ n: number }, (string | number)[]>(
-        `SELECT COUNT(*) AS n FROM (${THREADS}) WHERE rn = 1
-           AND level IN (${ACTION_LEVELS.map(() => "?").join(", ")})
+        `SELECT COUNT(*) AS n FROM (${THREADS}) WHERE level IN (${ACTION_LEVELS.map(() => "?").join(", ")})
            AND (read_at IS NULL OR read_at < last_at) AND (done_at IS NULL OR done_at < last_at) AND last_at >= ?
            AND ${NOT_OFF_SQL}`,
       )
@@ -217,10 +217,11 @@ export class Inbox {
     // The summary row always comes back; a page with no item joins it to one row of nulls.
     const rows = this.db
       .query<ItemRow & { s_unread: number | null; s_open: number | null }, (string | number)[]>(
-        `WITH th AS MATERIALIZED (SELECT * FROM (${THREADS}) WHERE rn = 1),
+        `WITH th AS MATERIALIZED (${THREADS}),
               s AS (SELECT ${SUMMARY_SQL} FROM th WHERE ${VISIBLE_SQL})
-         SELECT f.*, s.unread AS s_unread, s.open AS s_open FROM s
+         SELECT ${ITEM_COLUMNS}, s.unread AS s_unread, s.open AS s_open FROM s
          LEFT JOIN (SELECT * FROM th WHERE ${where} ORDER BY last_at DESC, thread LIMIT ?) f ON 1
+         LEFT JOIN notifications n ON n.rowid = f.latest
          ORDER BY f.last_at DESC, f.thread`,
       )
       .all(...ACTION_LEVELS, ...args, limit);
@@ -236,7 +237,12 @@ export class Inbox {
    * ignored; returns how many were known.
    */
   mark(threads: string[], patch: { read?: boolean; done?: boolean }, now: number): number {
-    const known = this.db.query<{ n: number }, [string]>(`SELECT COUNT(*) AS n FROM notifications WHERE ${THREAD_SQL} = ?`);
+    const keyed = this.db.query<{ one: number }, [string, string]>("SELECT 1 AS one FROM notifications WHERE app = ? AND key = ? LIMIT 1");
+    const single = this.db.query<{ one: number }, [string]>("SELECT 1 AS one FROM notifications WHERE id = ? AND key IS NULL");
+    const known = (thread: string) => {
+      const k = threadKey(thread);
+      return (k ? keyed.get(k.app, k.key) : single.get(thread)) !== null;
+    };
     const upsert = this.db.query(
       `INSERT INTO inbox_state (thread, read_at, done_at) VALUES (?, ?, ?)
        ON CONFLICT(thread) DO UPDATE SET read_at = excluded.read_at, done_at = excluded.done_at`,
@@ -245,7 +251,7 @@ export class Inbox {
     return this.db.transaction(() => {
       let n = 0;
       for (const thread of new Set(threads)) {
-        if (!(known.get(thread)?.n ?? 0)) continue;
+        if (!known(thread)) continue;
         n++;
         const cur = current.get(thread);
         let readAt = cur?.read_at ?? null;
@@ -347,10 +353,18 @@ type ReplyRow = { id: number; thread: string; notification_id: string; kind: str
 
 type InboxQuery = { app?: string; thread?: string; filter?: InboxFilter; action?: boolean; limit?: number };
 
-/** The conditions of a list over the latest row of each thread (`rn = 1`), and the clamped limit. */
+/** The app and key a keyed thread's name holds (`THREAD_SQL`), or undefined for a notification's own id. */
+function threadKey(thread: string): { app: string; key: string } | undefined {
+  if (!thread.startsWith("k:")) return undefined;
+  const at = thread.indexOf(":", 2);
+  // Without a second `:` it names no thread; a notification's id never starts like this either.
+  return at < 0 ? { app: "", key: "" } : { app: thread.slice(2, at), key: thread.slice(at + 1) };
+}
+
+/** The conditions of a list over the threads (`THREADS`), and the clamped limit. */
 function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]; limit: number } {
   const limit = Math.max(1, Math.min(opts.limit ?? 100, 500));
-  const where: string[] = ["rn = 1"];
+  const where: string[] = [];
   const args: (string | number)[] = [];
   // Asked for one app, the list shows all of it, also what being quiet hides elsewhere.
   if (opts.app) {
@@ -358,8 +372,10 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
     args.push(opts.app);
   } else if (!opts.thread) where.push(VISIBLE_SQL); // a thread asked for by name is shown whatever its app hides
   if (opts.thread) {
-    where.push("thread = ?");
-    args.push(opts.thread);
+    // By the columns the indexes have, not by the name they make up.
+    const k = threadKey(opts.thread);
+    where.push(k ? "app = ? AND key = ?" : "key IS NULL AND latest = (SELECT rowid FROM notifications WHERE id = ?)");
+    args.push(...(k ? [k.app, k.key] : [opts.thread]));
   }
   if (opts.action) {
     where.push(`level IN (${ACTION_LEVELS.map(() => "?").join(", ")})`);
@@ -369,7 +385,7 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
   else if (opts.filter === "open") where.push("(done_at IS NULL OR done_at < last_at)");
   else if (opts.filter === "done") where.push("done_at >= last_at");
   else if (opts.filter === "focus") where.push(`(read_at IS NULL OR read_at < last_at OR (level IN (${ACTION_IN}) AND (done_at IS NULL OR done_at < last_at)))`);
-  return { where: where.join(" AND "), args, limit };
+  return { where: where.join(" AND ") || "1", args, limit };
 }
 
 /** `ACTION_LEVELS` as SQL literals (constants, so no arguments to thread through a query). */
@@ -385,17 +401,24 @@ const VISIBLE_SQL = `(app NOT IN (SELECT app FROM inbox_quiet) OR (level IN (${A
 const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,
   SUM(level IN (${ACTION_LEVELS.map(() => "?").join(", ")}) AND (done_at IS NULL OR done_at < last_at)) AS open`;
 
-/** One row per notification with its thread's count, first time and state; `rn = 1` is the latest of the thread. */
+/**
+ * One row per thread: its count, first and last time, its state, and its latest notification
+ * (`latest`, a rowid; the later one stored when two came at once) with that one's level. The keyed
+ * ones are counted in the index over (app, key, created_at), so a long history is not read row by
+ * row; texts are read only for the page shown (`ITEM_COLUMNS`).
+ */
 const THREADS = `
-  SELECT t.*, s.read_at, s.done_at FROM (
-    SELECT ${THREAD_SQL} AS thread, id, app, level, title, text, url, key, reply_to, actions,
-           ROW_NUMBER() OVER w AS rn,
-           COUNT(*) OVER (PARTITION BY ${THREAD_SQL}) AS cnt,
-           MIN(created_at) OVER (PARTITION BY ${THREAD_SQL}) AS first_at,
-           MAX(created_at) OVER (PARTITION BY ${THREAD_SQL}) AS last_at
-    FROM notifications
-    WINDOW w AS (PARTITION BY ${THREAD_SQL} ORDER BY created_at DESC, rowid DESC)
-  ) t LEFT JOIN inbox_state s ON s.thread = t.thread`;
+  SELECT t.*, l.level, s.read_at, s.done_at FROM (
+    SELECT 'k:' || g.app || ':' || g.key AS thread, g.app, g.key, g.cnt, g.first_at, g.last_at,
+           (SELECT rowid FROM notifications WHERE app = g.app AND key = g.key ORDER BY created_at DESC, rowid DESC LIMIT 1) AS latest
+    FROM (SELECT app, key, COUNT(*) AS cnt, MIN(created_at) AS first_at, MAX(created_at) AS last_at
+          FROM notifications WHERE key IS NOT NULL GROUP BY app, key) g
+    UNION ALL
+    SELECT id, app, NULL, 1, created_at, created_at, rowid FROM notifications WHERE key IS NULL
+  ) t JOIN notifications l ON l.rowid = t.latest LEFT JOIN inbox_state s ON s.thread = t.thread`;
+
+/** An `ItemRow` from a thread `f` and its latest notification `n`. */
+const ITEM_COLUMNS = "f.thread, f.cnt, f.first_at, f.last_at, f.read_at, f.done_at, n.id, n.app, n.level, n.title, n.text, n.url, n.key, n.reply_to, n.actions";
 
 function rowToItem(r: ItemRow): InboxItem {
   const level = isLevel(r.level) ? r.level : "info";
