@@ -106,7 +106,7 @@ A third built-in agent, `space/director`, next to `space/assistant` and `space/u
 - **One per Space.** There is one Director and one set of topics, whoever of the Space's users gives the order.
 - **Turns are interactive** (`interactive: true`), which is what makes approvals and steering possible.
 
-The orders service starts a turn in process, the way the feedback service starts the Fix Engineer (`localFixer` in `src/space/feedback/fixer.ts`): it builds the chat request with the order's words, the screenshot as a chat image, and the topic's session id.
+The orders service starts a turn in process, the way the feedback service starts the Fix Engineer (`localFixer` in `src/space/feedback/fixer.ts`): it builds the chat request with the order's words, the screenshot as a chat image, and the topic's session id. Orders that waited together go in one message, oldest first, as far as it takes their words (20,000 characters) and their pictures (four, 10 MB in all); the rest go in the next one.
 
 ### The model of a topic
 

@@ -1,5 +1,5 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
-import type { ChatImage } from "../agents/images.ts";
+import { type ChatImage, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "../agents/images.ts";
 import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
@@ -852,7 +852,8 @@ export class OrdersService {
       const run = this.running(topic);
       if (run) {
         // A queued order is not steered: it starts the next turn when this one ends.
-        const now = waiting.filter((o) => !o.queued);
+        const all = waiting.filter((o) => !o.queued);
+        const now = withPictures(all);
         if (!now.length) {
           this.follow(run.id, topicId);
           return;
@@ -871,6 +872,8 @@ export class OrdersService {
           // It ended while the words were on their way: its end had nothing to settle yet.
           if (after !== "running") return this.settleGiven(run.id, after);
           this.setState(topicId, this.followed.get(run.id)?.asking.size ? "needs-you" : "working");
+          // Those whose pictures did not fit go in a message of their own.
+          if (now.length < all.length) void this.dispatch(topicId);
           return;
         } catch (e) {
           if (followed) followed.given = followed.given.filter((g) => g !== given);
@@ -886,7 +889,7 @@ export class OrdersService {
       }
       // As many of them, oldest first, as one message takes; the rest wait for this turn's end.
       const batch = waiting.slice(0, 1);
-      for (const o of waiting.slice(1)) {
+      for (const o of withPictures(waiting).slice(1)) {
         if (messageOf([...batch, o]).length > MAX_TURN_MESSAGE) break;
         batch.push(o);
       }
@@ -988,7 +991,7 @@ export class OrdersService {
   private async images(orders: Order[]): Promise<ChatImage[]> {
     const out: ChatImage[] = [];
     for (const o of orders) {
-      if (!o.imagePath || !o.imageMime || out.length >= 4) continue;
+      if (!o.imagePath || !o.imageMime) continue;
       try {
         const bytes = new Uint8Array(await Bun.file(o.imagePath).arrayBuffer());
         out.push({ name: `order-${o.id}.${o.imageMime.split("/")[1]}`, mediaType: o.imageMime, data: Buffer.from(bytes).toString("base64") });
@@ -1204,6 +1207,14 @@ export class OrdersService {
 
 /** A followed run of a topic: what it waits on, and the words given to it while it ran. */
 type Followed = { topicId: number; asking: Map<string, string>; given: Given[] };
+
+/** As many of the orders, oldest first, as one message takes the pictures of. */
+function withPictures(orders: Order[]): Order[] {
+  let count = 0;
+  let bytes = 0;
+  const over = orders.findIndex((o) => o.imagePath !== null && (++count > MAX_CHAT_IMAGES || (bytes += o.imageBytes ?? 0) > MAX_CHAT_IMAGES_BYTES));
+  return over < 0 ? orders : orders.slice(0, over);
+}
 
 const orderLabelOf = (id: number) => `Order #${id}`;
 

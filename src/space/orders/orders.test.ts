@@ -422,6 +422,40 @@ describe("director turns", () => {
     expect(h.store.waiting(1)).toEqual([]);
   });
 
+  test("orders whose pictures do not fit in one message wait for the next, with their picture", async () => {
+    const h = harness({ noSteer: true });
+    await h.service.submit({ text: "start" });
+    await h.service.idle();
+    for (let i = 1; i <= 5; i++) await h.service.submit({ text: `picture ${i}`, topicId: 1, image: { bytes: PNG } });
+    // By their size, too: the chat takes 10 MB in all.
+    for (const words of ["big a", "big b", "big c"]) await h.service.submit({ text: words, topicId: 1, image: { bytes: Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024 - PNG.length)]) } });
+    await h.service.idle();
+    for (let i = 0; i < 3; i++) {
+      h.turns[i]!.end("ok");
+      await h.service.idle();
+    }
+    const given = h.turns.slice(1).map((t) => [t.turn.message.match(/picture \d|big \w/g), t.turn.images!.length]);
+    expect(given).toEqual([[["picture 1", "picture 2", "picture 3", "picture 4"], 4], [["picture 5", "big a", "big b"], 3], [["big c"], 1]]);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
+  test("into a running turn, orders whose pictures do not fit go in a second message", async () => {
+    const h = harness();
+    // Waiting together, as after a restart.
+    for (let i = 1; i <= 5; i++) {
+      const { order } = await h.store.add({ clientId: uuid(), text: `picture ${i}`, image: { bytes: PNG, mime: "image/png" } });
+      if (i === 1) h.store.addTopic("Pictures");
+      h.store.sort(order.id, 1, "person");
+    }
+    h.store.patchTopic(1, { sessionId: "sid-1" });
+    const person = scripted();
+    h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-1", cwd: "/" } });
+    h.service.releaseNow(1);
+    await h.service.idle();
+    expect(person.turns[0]!.steered.map((s) => s.images!.length)).toEqual([4, 1]);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
   test("the turn ends between the busy answer and the steer: the order starts the next turn", async () => {
     // The steer finds the turn over: the runtime ended it the moment the message came.
     const h = harness({ decide: () => '{"continue": 1}', steer: (t) => { t.end("done", "sid-r"); throw new Error("the turn has ended"); } });
