@@ -106,9 +106,10 @@ test("the check holds back machine-specific facts without machine:, and secrets 
   // machine: makes paths and names fine, never a secret.
   expect(syncCheck(fact("Repo", "/home/someone/code on box, port 127.0.0.1:9095", "machine: box\n"), machines)).toEqual([]);
   expect(syncCheck(fact("Key", "token: abcdefgh12345678", "machine: box\n"), machines)).toEqual(["a secret assigned a value"]);
-  for (const secret of ["sk-ant-abcdefghijklmnopqrstu", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", "-----BEGIN OPENSSH PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "password = hunter2hunter2"]) {
+  for (const secret of ["sk-ant-abcdefghijklmnopqrstu", "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAABCDEFGHIJKLMNOP", "-----BEGIN OPENSSH PRIVATE KEY-----", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "password = hunter2hunter2", "OPENAI_API_KEY=qwertyuiop1234", '{"password": "hunter2secret"}', "Authorization: Token abcdef0123456789", "Cookie: sid=abcdef0123456789"]) {
     expect(syncCheck(fact("S", secret, "machine: box\n"), machines).length).toBe(1);
   }
+  for (const plain of ["password: required", "token count: 1234567890", "max_tokens=128000000", "API_KEY=$OPENAI_API_KEY", "{ token: string; password?: string }"]) expect(syncCheck(fact("S", plain), machines)).toEqual([]);
 });
 
 test("a conflict copy is named after the machine and never taken twice", () => {

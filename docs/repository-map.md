@@ -1098,7 +1098,11 @@ The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's 
 
 ### src/space/proxy-env.ts
 
-`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`.
+`bypassLoopback`: with a proxy in an environment, this machine's addresses in its `NO_PROXY` and `no_proxy`, the person's entries kept. Applied to the process itself (`src/cli/main.ts`, `workspace.ts` once the `.env` is read) and to the environments built for apps and for Claude Code on a model gateway (docs/install.md#behind-a-proxy). `proxyFor`: the HTTP proxy the environment names for a host, for the relay link, which is not a `fetch`. `openSocket`: every client WebSocket that leaves this machine, through that proxy.
+
+### src/space/secret-text.ts
+
+Secrets known by the name before them (`DB_PASSWORD=`, `"token": "…"`, `Authorization: Token`, `Cookie:`), one rule for both readers: `hideNamedSecrets` for what a page sends (`feedback/context.ts` `redact`), `hasNamedSecret` for a memory fact about to travel (`agents/memory-sync.ts`). It imports nothing and is bundled into the Fix this script.
 
 ### src/space/release-names.ts
 

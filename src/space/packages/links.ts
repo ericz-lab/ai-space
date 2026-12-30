@@ -7,6 +7,7 @@ import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
+import { openSocket } from "../proxy-env.ts";
 import type { ViewI18n } from "../panel/view.ts";
 import { clientAddress, sameNetwork } from "../router/near.ts";
 
@@ -409,7 +410,7 @@ export class PackageLinks {
     if (typeof extra === "string") { this.errors.set(c.id, extra); return; }
     const timing = { ...DIAL_TIMING, ...this.options.timing };
     let socket: DialSocket;
-    try { socket = new WebSocket(url.replace(/^http/, "ws") + "/api/connections/channel", { headers: { ...extra, authorization: `Bearer ${token}`, "x-space-id": this.connections.spaceId, [PROTOCOL_HEADER]: String(CHANNEL_PROTOCOL) } } as unknown as string[]) as DialSocket; }
+    try { socket = openSocket(url.replace(/^http/, "ws") + "/api/connections/channel", { headers: { ...extra, authorization: `Bearer ${token}`, "x-space-id": this.connections.spaceId, [PROTOCOL_HEADER]: String(CHANNEL_PROTOCOL) } }) as DialSocket; }
     catch { this.errors.set(c.id, "could not open connection"); return; }
     let channel: PackageChannel | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
