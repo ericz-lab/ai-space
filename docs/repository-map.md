@@ -1193,7 +1193,7 @@ The web UI, bundled by Bun as the Server starts:
 - `Pager.tsx` (the row of pages inside the desktop client: one scroller, sideways between pages and down the one in front) with `pager-rules.ts` (its wheel gestures, swipes and pull, without the page)
 - `host-pages.ts` (built-in pages kept mounted inside a host's running panel, steered by the address's fragment) with `page-context.ts` (the page a window is shown as)
 - `PetField.tsx` (pet picker)
-- `Pet.tsx` (desk pet; the bundled pets, Claude at present)
+- `Pet.tsx` (desk pet; the bundled pets: Claude and a dog)
 - `space-mood.ts` (the one loop that reads the Space's mood for the pet and the agent tiles' rings)
 - `clipboard.ts` (`copyText`, with its plain-http fallback, and `useCopied`, a copy button's timed "copied" state)
 - `send-once.ts` (a person's message sent with one id and asked about until the Space answers; docs/panel.md#a-message-is-taken-once)

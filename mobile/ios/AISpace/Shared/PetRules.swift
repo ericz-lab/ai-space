@@ -2,7 +2,7 @@ import Foundation
 
 /// The desk pet (docs/app-spec.md#space-mood): the panel's Claude, drawn from the same sheet
 /// (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same animations and
-/// the same table for the Space's mood as src/web/Pet.tsx (src/web/pet-claude.test.ts compares
+/// the same table for the Space's mood as src/web/Pet.tsx (src/web/pets.test.ts compares
 /// them). These are its rules without UIKit, so the tests can run them on a Mac.
 
 /// The Space's mood as `GET /api/pets/mood` answers it. Every field but `state` may be missing,
@@ -68,7 +68,7 @@ struct PetSprite {
     /// Played once as a state begins.
     let moodOnce: [String: String]
 
-    /// Claude, as `CLAUDE` in src/web/Pet.tsx (src/web/pet-claude.test.ts compares the two).
+    /// Claude, as `CLAUDE` in src/web/Pet.tsx (src/web/pets.test.ts compares the two).
     static let claude = PetSprite(
         resource: "pet-claude", fileExtension: "webp", columns: 12, rows: 5, width: 80, speed: 55,
         anims: [

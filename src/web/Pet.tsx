@@ -4,8 +4,8 @@ import type { Key } from "./messages.ts";
 import { type SpaceMood, useSpaceMood } from "./space-mood.ts";
 
 // Desk pet: a sprite sheet the panel walks along the bottom edge. The pets bundled with the panel are
-// in BUILTIN; at present that is Claude alone, a 3D model rendered into a sheet by pets/claude.ts. It shows the Space's mood (/api/pets/mood, docs/app-spec.md#space-mood) as
-// the other clients' pets do (the iPhone's mobile/ios/AISpace/Shared/PetRules.swift and the desktop
+// in BUILTIN: Claude and a dog, 3D models rendered into sheets by pets/claude.ts and pets/dog.ts. Both show the Space's mood (/api/pets/mood, docs/app-spec.md#space-mood) as
+// the other clients' Claude does (the iPhone's mobile/ios/AISpace/Shared/PetRules.swift and the desktop
 // client's desktop/electron/src/core/pet.ts hold the same table; their tests compare them with this one).
 // The sheet is an <img> moved inside a clipping box rather than a CSS background.
 
@@ -36,7 +36,7 @@ type Sprite = {
 };
 
 /**
- * Claude: the 3D mascot rendered by pets/claude.py, whose ANIMS this repeats (pet-claude.test.ts compares them).
+ * Claude: the 3D mascot rendered by pets/claude.py, whose ANIMS this repeats (pets.test.ts compares them).
  * Its scuttle is drawn for this width and SPEED, so its feet stay planted; change them together with
  * claude.py and re-render.
  */
@@ -57,8 +57,28 @@ const CLAUDE: Sprite = {
   click: "jump",
   moods: { rest: { working: "look", waiting: "look", "waiting/stay": "hop", error: "look", done: "look", sleep: "sleep" }, once: { done: "jump" } },
 };
+/**
+ * A cream puppy with caramel ears: it lies down while all is quiet, sits up while agents work, and barks in its corner
+ * when something waits for the person or went wrong. Its walk is drawn for this width and SPEED too (pets/dog.py).
+ */
+const DOG: Sprite = {
+  src: "/pet-dog.webp",
+  columns: 12,
+  rows: 4,
+  width: 80,
+  anims: {
+    walk: { row: 0, frames: 12, ms: 420 },
+    lie: { row: 1, frames: 12, ms: 3600 },
+    sit: { row: 2, frames: 12, ms: 2400 },
+    bark: { row: 3, frames: 12, ms: 900, pause: 1100 },
+  },
+  right: "walk",
+  rests: [["lie", 0.6], ["sit", 0.4]],
+  click: "bark",
+  moods: { rest: { working: "sit", waiting: "sit", "waiting/stay": "bark", error: "bark", done: "sit", sleep: "lie" }, once: { done: "bark" } },
+};
 /** Pets bundled with the panel, by the name kept in the preferences (`petBuiltin`). A new one is a sheet and an entry here. */
-export const BUILTIN: Record<string, { title: Key; sprite: Sprite }> = { claude: { title: "pet.builtin.claude", sprite: CLAUDE } };
+export const BUILTIN: Record<string, { title: Key; sprite: Sprite }> = { claude: { title: "pet.builtin.claude", sprite: CLAUDE }, dog: { title: "pet.builtin.dog", sprite: DOG } };
 /** The pet shown when none is chosen, or the chosen one is gone. */
 export const DEFAULT_PET = "claude";
 const SPEED = 55; // px/s
