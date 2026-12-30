@@ -7,6 +7,7 @@ import type { DevelopService } from "../develop/service.ts";
 import type { Project } from "../develop/store.ts";
 import { finalText } from "../feedback/prompt.ts";
 import type { Handler } from "../http.ts";
+import { nextUntold, requestIds } from "../notify/turn.ts";
 import type { PermissionService } from "../permissions/service.ts";
 import { LEVEL_MODE, type Level, type SwitchValue, narrower } from "../permissions/types.ts";
 import { SPACE_APP } from "../space-app.ts";
@@ -79,15 +80,19 @@ export class TalkService {
   private readonly lines = new Map<string, Promise<unknown>>();
   /** When each app wrote, in the last hour. */
   private readonly written = new Map<string, number[]>();
+  /** The requests of a turn that waits which the inbox was told of. */
+  private readonly said = new Map<string, Set<string>>();
   private readonly offs: (() => void)[];
 
   constructor(private readonly opts: TalkOptions) {
     this.offs = [
       opts.runs.watch((news) => {
-        if (news.type === "run" && news.run.runtime !== NO_RUNTIME) this.follow(news.run);
+        if (news.type !== "run") return;
+        if (news.run.status !== "running") this.said.delete(news.run.id);
+        if (news.run.runtime !== NO_RUNTIME) this.follow(news.run);
       }),
       opts.runs.onChange((change, run) => {
-        if (change === "asking" && run.runtime !== NO_RUNTIME) this.waits(run);
+        if (change !== "session" && run.runtime !== NO_RUNTIME) this.waits(run);
       }),
     ];
   }
@@ -297,12 +302,19 @@ export class TalkService {
     }
   }
 
-  /** A turn an app started asks for something, and maybe nobody is there: said when it still waits a little later. */
+  /** A turn an app started asks for something, and maybe nobody is there: said when it still waits a little later; once for a wait, and for what is left when they answered what they were told of (`nextUntold`). */
   private waits(run: RunInfo): void {
-    const asking = () => this.opts.runs.waiting().some((r) => r.id === run.id);
-    const id = asking() ? this.opts.conversations.ofRun(run) : undefined;
+    const open = () => requestIds(this.opts.runs.openRequests(run.id));
+    if (!open().length) return void this.said.delete(run.id);
+    const id = this.opts.conversations.ofRun(run);
     const talk = id ? this.opts.store.get(id) : undefined;
-    if (talk) setTimeout(() => asking() && this.tell(talk), this.opts.unansweredMs ?? 60_000).unref();
+    if (!talk) return;
+    setTimeout(() => {
+      const said = this.said.get(run.id), ids = open();
+      if (!ids.length || (said && nextUntold(said, ids, (r) => r) === undefined)) return;
+      this.said.set(run.id, new Set([...(said ?? []), ids[0]!]));
+      this.tell(talk);
+    }, this.opts.unansweredMs ?? 60_000).unref();
   }
 
   private tell(t: TalkRow): void {
