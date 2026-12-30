@@ -75,7 +75,8 @@ out.append(len(taps))
     expect(got).toEqual([[2, false], [1, false], [2, false], 0]);
   });
 
-  test("a keyboard's light says whether Caps Lock is on; without one nothing is said", () => {
+  // Linux names a light with colons (`input3::capslock`), which Windows takes in no folder's name.
+  test.skipIf(process.platform === "win32")("a keyboard's light says whether Caps Lock is on; without one nothing is said", () => {
     const got = py(`
 import os, tempfile
 d = tempfile.mkdtemp()
