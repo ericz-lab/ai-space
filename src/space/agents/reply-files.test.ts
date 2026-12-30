@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mdHtml } from "../../web/chat-markdown.ts";
 import { CAN_SYMLINK } from "../testing.ts";
-import { heldBack, linksTo, plainPath, replyFile, replyTexts } from "./reply-files.ts";
+import { heldBack, linksTo, plainPath, replyFile, replyTexts, wholePath } from "./reply-files.ts";
 
 test("every file link the chat draws is one the route finds in the reply", () => {
   for (const reply of [
     "[r](/w/report.pdf)", "[r](file:///w/a%20b.docx)", "[r](</w/my report (1).pdf>)", "[r](/w/a(1).pdf \"title\")", "[r](/w/a.ts:12-20)", "[r](/w/a.md#set-up)",
     "[r](/w/a.ts#L3-L9)", "[r](/w/a\\_b.csv)", "[报告](/w/季度 报告.pdf) [r](/w/季度.pdf)", "[r](C:/Users/me/a%20b.ts)", String.raw`[r](C:\Users\me\.x\a.pdf)`, "**[r](/w/100%.zip)**",
+    "[r](out/report.pdf)", "[r](~/a%20b.pdf)", "[r](../my files/a report (1).pdf 'title')", "[r](/w/my report.pdf:12)", "![d](/w/my flow.svg \"a b\")", "![d](flow.svg)",
   ]) {
     const drawn: string[] = [];
     const html = mdHtml(reply, { localFile: (path) => (drawn.push(path), `/file?path=${encodeURIComponent(path)}`) });
@@ -36,6 +37,12 @@ test("only what the agent said counts, not what its tools read", () => {
   expect(replyTexts(lines)).toEqual(["Here: [r](/w/report.pdf)"]);
 });
 
+test("a path is read from the conversation's directory or the home; a whole one only as it is", () => {
+  const at = (said: string) => wholePath(said, "/w/board", "/h/me");
+  expect([at("out/a.png"), at("./a.png"), at("../b/a.png"), at("~/a.png"), at("~//etc/a.png"), at("/w/a.png")]).toEqual(["/w/board/out/a.png", "/w/board/a.png", "/w/b/a.png", "/h/me/a.png", "/h/me/etc/a.png", "/w/a.png"]);
+  for (const p of ["", "/w/../a.png", "a\0.png", "x".repeat(1025)]) expect(at(p)).toBeNull();
+});
+
 test("an absolute, plain path only", () => {
   expect(plainPath("/w/a.pdf")).toBe(true);
   for (const p of ["", "w/a.pdf", "~/a.pdf", "/w/../a.pdf", "/w//a.pdf", "/w/\0a"]) expect(plainPath(p)).toBe(false);
@@ -43,11 +50,11 @@ test("an absolute, plain path only", () => {
 
 test("hidden files, secrets and the Space's own state are held back; a hidden folder worked in hides nothing", () => {
   const home = "/h/me/.ai-space";
-  const held = (path: string, ...bases: string[]) => heldBack(path, home, bases);
-  for (const p of ["/h/me/.ssh/config", "/h/me/work/.env", "/w/prod.env", "/w/id_ed25519", "/w/credentials.json", `${home}/.env`, `${home}/data/space.db`, `${home}/run/Caddyfile`, `${home}/remote/account.json`, `${home}/data/board/space.env`]) {
+  const held = (path: string, ...bases: string[]) => heldBack(path, { home, bases, db: "/srv/state/space.sqlite" });
+  for (const p of ["/h/me/.ssh/config", "/h/me/work/.env", "/w/prod.env", "/w/id_ed25519", "/w/credentials.json", `${home}/.env`, `${home}/data/space.db`, `${home}/space.db`, `${home}/space.db-wal`, `${home}/old.db-shm`, "/srv/state/space.sqlite", "/srv/state/space.sqlite-wal", `${home}/run/Caddyfile`, `${home}/remote/account.json`, `${home}/data/board/space.env`]) {
     expect([p, held(p, "/h/me", home)]).toEqual([p, true]);
   }
-  for (const p of ["/w/report.pdf", `${home}/work/map.pdf`, `${home}/data/pages/work/plan/index.html`]) expect([p, held(p)]).toEqual([p, false]);
+  for (const p of ["/w/report.pdf", "/w/shop.db", `${home}/data/board/export.db`, "/srv/state/report.pdf", `${home}/work/map.pdf`, `${home}/data/pages/work/plan/index.html`]) expect([p, held(p)]).toEqual([p, false]);
   expect(held("/w/repo/.claude/worktrees/x/out.pdf")).toBe(true);
   expect(held("/w/repo/.claude/worktrees/x/out.pdf", "/w/repo/.claude/worktrees/x")).toBe(false);
   expect(held("/w/repo/.claude/worktrees/x/.git/config", "/w/repo/.claude/worktrees/x")).toBe(true);
@@ -62,7 +69,7 @@ test("a file is sent to save, in parts where asked, and never as a page", async 
   await Bun.write(join(dir, ".env"), "A=1");
   await Bun.write(join(dir, "empty.txt"), "");
   await mkdir(join(dir, "folder"));
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => replyFile(req, new URL(req.url).searchParams.get("path")!, home, []) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => replyFile(req, new URL(req.url).searchParams.get("path")!, { home, bases: [], db: join(dir, "link.sqlite") }) });
   const get = (name: string, range?: string, more: Record<string, string> = {}) => fetch(`http://127.0.0.1:${server.port}/?path=${encodeURIComponent(join(dir, name))}`, { headers: { ...(range ? { range } : {}), ...more } });
   try {
     const page = await get("季度 'Q1'.html");
@@ -83,6 +90,10 @@ test("a file is sent to save, in parts where asked, and never as a page", async 
     if (CAN_SYMLINK) {
       await symlink(join(dir, ".env"), join(dir, "notes.txt"));
       expect((await get("notes.txt")).status).toBe(403);
+      // The configured path leads to the database, and the database itself is asked for.
+      await Bun.write(join(dir, "real.sqlite"), "db");
+      await symlink(join(dir, "real.sqlite"), join(dir, "link.sqlite"));
+      expect((await get("real.sqlite")).status).toBe(403);
     }
   } finally {
     server.stop(true);

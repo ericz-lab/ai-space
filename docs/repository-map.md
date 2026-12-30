@@ -271,6 +271,8 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `file-download.ts` sends a file of this machine to save: an attachment no browser opens as a page, streamed, in parts for a `Range` (`rangeOf`, which the published pages use too).
 
+`encoding.ts` tells UTF-8 from the GBK that Chinese Windows writes (`gbkText`, `looksChinese`), for the Files panel and the names in a zip, and makes a GBK page UTF-8 (`utf8Html`).
+
 `http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why. `compress.ts` packs the answers worth it: `gzipped(req, res)` for one JSON answer, `packReads(routes)` for the panel's larger reads by name ([panel.md](panel.md#compressed-answers)).
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.

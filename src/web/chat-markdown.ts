@@ -30,7 +30,7 @@ export function trimUrl(u: string): string {
 export type LocalImage = (path: string) => string | null;
 /** Whether a file a reply names can be opened here: its reference is then a button with `data-file` and `data-line`. */
 export type OpensFile = (path: string) => boolean;
-/** Where a file a reply links to by its whole path on the agent's machine is saved from (`…/sessions/:sid/file?path=`), when it cannot be opened here. */
+/** Where a file a reply links to on the agent's machine is saved from (`…/sessions/:sid/file?path=`), when it cannot be opened here. */
 export type LocalFile = (path: string) => string | null;
 export type MdOptions = { localImage?: LocalImage; opensFile?: OpensFile; localFile?: LocalFile };
 
@@ -55,9 +55,10 @@ export function filePath(raw: string): string {
   }
 }
 
-const IMAGE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
-/** A whole path, and not a folder's. */
-const FILE_PATH = /^(?:\/|[a-z]:[\\/])[^\0]*[^\\/\0]$/i;
+/** The pictures the page draws. The Server finds a relative path from the conversation's directory, and `~/` from the home. */
+const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp)$/i;
+/** A path that ends in a folder's slash or dots. */
+const FOLDER = /(?:^|[\\/])\.{0,2}$/;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
@@ -78,12 +79,14 @@ const backslashes = (s: string) => s.replaceAll(BACKSLASH, "\\");
 const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
 // Then a title, `"…"` or `'…'`, which is not shown.
 const title = (quoted: string) => String.raw`(?:[ \t]+(?:${quoted}|'[^'\n]*'))?[ \t]*`;
-const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))${title("&quot;(?:(?!&quot;).)*&quot;")}\)`;
+// A path with spaces, as many agents write one: only what `loosePath` takes for a file.
+const LOOSE_TARGET = String.raw`${BARE_TARGET}(?:[ \t]+${BARE_TARGET})+?`;
+const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET})|(${LOOSE_TARGET}))${title("&quot;(?:(?!&quot;).)*&quot;")}\)`;
 const PICTURE = new RegExp(String.raw`!\[([^\]]*)\]${TARGET}`, "g");
 /** Also what follows the `!` of a picture that could not be drawn, for its reader to leave: a lookbehind would keep iOS before 16.4 from running the script. */
 const LINK = new RegExp(String.raw`\[([^\]]+)\]${TARGET}`, "g");
 /** The same of the source as written, before it is escaped. */
-const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))${title('"[^"\\n]*"')}\)`, "g");
+const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}|${LOOSE_TARGET}))${title('"[^"\\n]*"')}\)`, "g");
 
 /** `__bold__`, not a name that holds or touches the marks: `mcp__github__search`, `src/__tests__/a.ts`, `__init__.py`. */
 const UNDERSCORED = /(^|[^A-Za-z0-9/\x01])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/\x01]|\.[A-Za-z0-9])/g;
@@ -132,25 +135,44 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const imageSrc = (raw: string): string | null => {
     if (/^https?:\/\//i.test(raw)) return raw;
     const path = filePath(unescape(raw));
-    const local = IMAGE_PATH.test(path) ? opts.localImage?.(path) : null;
+    const local = IMAGE_PATH.test(path) && fileTarget(path) ? opts.localImage?.(path) : null;
     return local ? escape(local) : null;
   };
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
+  /** A file by its name: a button where it opens, else a link that saves it; `html` null when it does neither here. */
+  const file = (named: string, label: string): { html: string | null; path: string } | null => {
+    const found = fileTarget(named);
+    if (!found) return null;
+    const path = escape(found.path);
+    if (opts.opensFile?.(found.path)) return { path, html: `<button type="button" class="md-file" title="${path}" data-file="${path}"${found.line ? ` data-line="${found.line}"` : ""}>${label}</button>` };
+    const saved = FOLDER.test(found.path) ? null : opts.localFile?.(found.path);
+    return { path, html: saved ? `<a class="md-file" href="${escape(saved)}" title="${path}" download>${label}</a>` : null };
+  };
+  /** Whether words with spaces where a target stands are a path: `my files/a b.pdf`, not `rows[i](a, b.count)`. */
+  const loosePath = (raw: string) => {
+    const path = fileTarget(filePath(unescape(raw)))?.path;
+    return !!path && /\.[a-z\d]{1,8}$/i.test(path) && (/[\\/]/.test(path) || IMAGE_PATH.test(path));
+  };
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
   const coded = escape(source).replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`));
   const text = keepPaths(stashMath(coded, stash), BACKSLASH)
     .replace(ESCAPED, (_, c: string) => stash(c))
-    .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
-      const raw = target(spaced ?? bare!);
-      const src = raw && imageSrc(raw);
-      return src ? stash(picture(src, alt)) : whole;
+    .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined, loose: string | undefined) => {
+      const raw = target(spaced ?? bare ?? loose!);
+      if (!raw || (loose && !loosePath(raw))) return whole;
+      const src = imageSrc(raw);
+      if (src) return stash(picture(src, alt));
+      // One the page does not draw, an SVG (it may hold scripts), is saved as a file.
+      const named = filePath(unescape(raw));
+      const saved = IMAGE_PATH.test(named) ? null : file(named, alt || escape(named.split(/[\\/]/).at(-1)!));
+      return saved?.html ? stash(saved.html) : whole;
     })
     // An address, or a file by its name: the path is its title.
     // A picture on the agent's machine is shown below its name: some agents only link what they drew.
-    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined, at: number, all: string) => {
-      const raw = target(spaced ?? bare!);
-      if (!raw || all[at - 1] === "!") return whole;
+    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined, loose: string | undefined, at: number, all: string) => {
+      const raw = target(spaced ?? bare ?? loose!);
+      if (!raw || all[at - 1] === "!" || (loose && !loosePath(raw))) return whole;
       if (/^https?:/.test(raw)) return stash(link(raw, label));
       const named = filePath(unescape(raw));
       const src = IMAGE_PATH.test(named) ? imageSrc(raw) : null;
@@ -159,14 +181,8 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
         drawn?.add(named);
         return stash(draw ? `${link(src, label)}${picture(src, "")}` : link(src, label));
       }
-      const file = fileTarget(named);
-      if (!file) return whole;
-      const path = escape(file.path);
-      if (!opts.opensFile?.(file.path)) {
-        const saved = FILE_PATH.test(file.path) ? opts.localFile?.(file.path) : null;
-        return stash(saved ? `<a class="md-file" href="${escape(saved)}" title="${path}" download>${label}</a>` : `<span class="md-file" title="${path}">${label}</span>`);
-      }
-      return stash(`<button type="button" class="md-file" title="${path}" data-file="${path}"${file.line ? ` data-line="${file.line}"` : ""}>${label}</button>`);
+      const found = file(named, label);
+      return found ? stash(found.html ?? `<span class="md-file" title="${found.path}">${label}</span>`) : whole;
     })
     .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
 ;

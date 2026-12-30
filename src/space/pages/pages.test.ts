@@ -15,6 +15,7 @@ import { continueMessage, describeChips, editorMessage, parseEvent } from "./pro
 import { resolve, siteHandler, siteName } from "./sites.ts";
 import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import { normalize, slug, Store } from "./store.ts";
+import { memoryStore } from "./testing.ts";
 import { readZip, ZipError } from "./zip.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -28,14 +29,15 @@ function setup() {
 }
 
 /** A zip with deflated entries, enough for the reader. */
-function makeZip(files: Record<string, string>): Uint8Array {
+/** `names`: the entries' names as bytes, when they are not UTF-8; `flags`: every entry's. */
+function makeZip(files: Record<string, string>, names: Record<string, number[]> = {}, flags = 0): Uint8Array {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   let offset = 0;
   for (const [name, text] of Object.entries(files)) {
     const data = enc(text);
     const comp = deflateRawSync(data);
-    const n = enc(name);
+    const n = names[name] ? new Uint8Array(names[name]) : enc(name);
     const l = new Uint8Array(30 + n.length + comp.length);
     const lv = new DataView(l.buffer);
     lv.setUint32(0, 0x04034b50, true); lv.setUint16(8, 8, true);
@@ -43,7 +45,7 @@ function makeZip(files: Record<string, string>): Uint8Array {
     l.set(n, 30); l.set(comp, 30 + n.length);
     const c = new Uint8Array(46 + n.length);
     const cv = new DataView(c.buffer);
-    cv.setUint32(0, 0x02014b50, true); cv.setUint16(10, 8, true);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(8, flags, true); cv.setUint16(10, 8, true);
     cv.setUint32(20, comp.length, true); cv.setUint32(24, data.length, true); cv.setUint16(28, n.length, true);
     cv.setUint32(42, offset, true); c.set(n, 46);
     locals.push(l); centrals.push(c); offset += l.length;
@@ -107,8 +109,43 @@ describe("zip", () => {
     expect(damage((v) => v.setUint32(directory + 24, 3, true))).toThrow(ZipError); // longer than its size says
     expect(damage(() => {})()[0]!.path).toBe("index.html");
   });
+  test("names without the UTF-8 flag are GBK when they are that, and UTF-8 otherwise", () => {
+    const names = (zip: Uint8Array) => readZip(zip, { maxBytes: 1000, maxFiles: 10 }).map((e) => e.path);
+    const pictures = [0xcd, 0xbc, 0xc6, 0xac]; // 图片
+    const files = { "index.html": "a", "图片/图.png": "b", "图片/新.png": "c" };
+    const gbk = { "图片/图.png": [...pictures, 0x2f, 0xcd, 0xbc, 0x2e, 0x70, 0x6e, 0x67], "图片/新.png": [...pictures, 0x2f, 0xd0, 0xc2, 0x2e, 0x70, 0x6e, 0x67] };
+    expect(names(makeZip(files, gbk))).toEqual(Object.keys(files));
+    // 图.png alone: its two bytes are also a UTF-8 character.
+    expect(names(makeZip({ "图.png": "b" }, { "图.png": [0xcd, 0xbc, 0x2e, 0x70, 0x6e, 0x67] }))).toEqual(["图.png"]);
+    // As macOS writes them, and as the flag says.
+    const own = { "图片/é.png": "a", "Привет.txt": "b", "café.txt": "c" };
+    expect(names(makeZip(own))).toEqual(Object.keys(own));
+    expect(names(makeZip({ "ͼ.png": "a" }, {}, 0x800))).toEqual(["ͼ.png"]);
+    // A Western name is not taken for Chinese.
+    expect(names(makeZip({ x: "a" }, { x: [0x64, 0xe9, 0x6a, 0xe0, 0x2e, 0x61] }))).toEqual(["d\ufffdj\ufffd.a"]);
+  });
   test("respects the size limit", () => {
     expect(() => readZip(makeZip({ "index.html": "x".repeat(100) }), { maxBytes: 10, maxFiles: 10 })).toThrow("limit");
+  });
+});
+
+describe("a GBK page", () => {
+  // <title>你好</title> in GBK, behind `head`.
+  const gbk = (head: string) => new Uint8Array([...enc(`${head}<title>`), 0xc4, 0xe3, 0xba, 0xc3, ...enc("</title>")]);
+  const stored = async (bytes: Uint8Array, path = "index.html") => {
+    const { store } = memoryStore();
+    await store.publish({ name: "old", uploads: [{ path: "index.html", bytes: enc("x") }, { path, bytes }].slice(path === "index.html" ? 1 : 0) });
+    return (await store.objects.get(store.files("old")!.files[path]!.sha))!;
+  };
+  test("is stored as UTF-8 and says so", async () => {
+    const utf8 = '<meta charset="utf-8"><title>你好</title>';
+    expect(dec(await stored(gbk('<meta charset="gb2312">')))).toBe(utf8);
+    expect(dec(await stored(gbk("<META http-equiv=Content-Type content='text/html; charset=GBK'>"), "a/b.htm"))).toBe("<META http-equiv=Content-Type content='text/html; charset=utf-8'><title>你好</title>");
+    expect(dec(await stored(gbk("")))).toBe("<title>你好</title>");
+  });
+  test("any other file stays as it is", async () => {
+    for (const bytes of [enc('<meta charset="gbk"><title>你好</title>'), enc("<title>Привет é</title>"), new Uint8Array([...enc("<p>d"), 0xe9, ...enc("j"), 0xe0]), gbk('<meta charset="shift_jis">')]) expect(await stored(bytes)).toEqual(bytes);
+    expect(await stored(gbk(""), "a.txt")).toEqual(gbk(""));
   });
 });
 
