@@ -38,7 +38,7 @@
  *                             (src/preload/permission-helper.ts, src/renderer/permission-helper/),
  *                             loaded from disk in a session of its own
  *
- * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
+ * The panel's files import react, react-dom, @xterm, croner and katex from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
  * is the repository's (root package.json). Electron is only the runtime: Bun bundles everything.
  */
@@ -50,11 +50,11 @@ const HERE = import.meta.dir;
 const ROOT = resolve(HERE, "..", "..");
 const DIST = join(HERE, "dist");
 
-/** react, react-dom and @xterm from this folder's node_modules, wherever the importing file is. */
+/** Those from this folder's node_modules, wherever the importing file is. */
 const ownModules: BunPlugin = {
   name: "own-modules",
   setup(b) {
-    b.onResolve({ filter: /^(react|react-dom|croner|@xterm\/[a-z-]+)(\/.*)?$/ }, (args) => ({ path: Bun.resolveSync(args.path, HERE) }));
+    b.onResolve({ filter: /^(react|react-dom|croner|katex|@xterm\/[a-z-]+)(\/.*)?$/ }, (args) => ({ path: Bun.resolveSync(args.path, HERE) }));
   },
 };
 
