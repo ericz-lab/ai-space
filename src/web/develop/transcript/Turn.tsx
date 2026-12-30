@@ -3,6 +3,7 @@ import { COUNT_ORDER, foldTurn, turnChanges, turnCounts, turnDuration, type DevT
 import { type ChatImage, imageURL } from "../../chat-images.ts";
 import { fmtDuration, fmtTokensShort } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
+import { LongWords } from "../../LongWords.tsx";
 import type { Key } from "../../messages.ts";
 import { longWords } from "../../shell/failure-words.ts";
 import type { Answer } from "./ApprovalCard.tsx";
@@ -74,10 +75,10 @@ export function PersonMessage({ text, images = [], extra }: { text: string; /** 
         {images.length > 0 && <span className="develop-person-images">{images.map((im, i) => <img key={i} src={imageURL(im)} alt={im.name} />)}</span>}
         {picked ? (
           <>
-            {picked.words}
+            <LongWords text={picked.words} />
             <PickedElements picks={picked.picks} />
           </>
-        ) : text}
+        ) : <LongWords text={text} />}
       </div>
       <div className="develop-actions">
         <CopyButton text={text} label={t("develop.t.copy")} />

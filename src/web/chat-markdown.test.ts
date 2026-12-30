@@ -268,3 +268,28 @@ test("the page's scripts have no regex lookbehind: a syntax error in Safari befo
   expect(built.outputs.some((o) => o.path.endsWith(".js"))).toBe(true);
   expect(found).toEqual([]);
 });
+test("a quote is one block with its empty lines, lists and quotes in it, a sign before a number is none", () => {
+  expect(mdHtml("> a\n>\n>b\n> - one\n>   - two\n> > c")).toBe("<blockquote><p>a</p><p>b</p><ul><li>one<ul><li>two</li></ul></li></ul><blockquote>c</blockquote></blockquote>");
+  expect(mdHtml("> Quote\n\nText\n>\nMore")).toBe("<blockquote>Quote</blockquote><p>Text</p><p>More</p>");
+  expect(mdHtml("> ```sh\n> a > b\n> ```")).toBe("<blockquote><pre>a &gt; b</pre></blockquote>");
+  expect(mdHtml(">90% of them\n>= 3")).toBe("<p>&gt;90% of them</p><p>&gt;= 3</p>");
+  expect(mdBlocks("> a\n> b\nc")).toHaveLength(2);
+  expect(mdHtml(`${">".repeat(20_000)} deep`)).toContain("deep");
+});
+test("a table's cell breaks its line where it says so, code and other text keep the words", () => {
+  expect(mdHtml("a | b\n--|--\nx<br>y<br/>**z** | `<br>`")).toContain("<td>x<br>y<br><strong>z</strong></td><td><code>&lt;br&gt;</code></td>");
+  expect(mdHtml("x<br>y")).toBe("<p>x&lt;br&gt;y</p>");
+});
+test("a bare address goes on in Chinese, Japanese or Korean within its path, not into the words after it", () => {
+  const link = (url: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
+  for (const url of ["https://zh.wikipedia.org/wiki/数学", "https://e.com/docs/安装/第1步.html?a=1", "https://e.com/find?q=天气", "https://e.com/a/2024-年报.pdf", "https://ja.wikipedia.org/wiki/佐々木", "https://ko.wikipedia.org/wiki/한국어"]) {
+    expect(mdHtml(`见 ${url}，然后`)).toBe(`<p>见 ${link(url)}，然后</p>`);
+  }
+  expect(mdHtml("打开https://e.com/a查看")).toBe(`<p>打开${link("https://e.com/a")}查看</p>`);
+  expect(mdHtml("访问 https://e.com/进行注册")).toBe(`<p>访问 ${link("https://e.com/")}进行注册</p>`);
+});
+test("a line of answers that is no offer stays: quoted, or in code", () => {
+  expect(mdHtml("Write:\n> [[choices: a | b]]")).toBe("<p>Write:</p><blockquote>[[choices: a | b]]</blockquote>");
+  expect(mdHtml("```\n[[choices: a | b]]")).toBe("<pre>[[choices: a | b]]</pre>");
+  expect(mdHtml("Which?\n[[choices: a | b]]")).toBe("<p>Which?</p>");
+});

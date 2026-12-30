@@ -12,15 +12,27 @@ const BEGUN = /(?:^|\n)[ \t]*\[(?:\[(?:c(?:h(?:o(?:i(?:c(?:e(?:s(?::[^\n]*)?)?)?
 /** More are not a choice but a list. */
 const MAX_CHOICES = 6;
 
+const FENCE = /^\s*(?:(?:[-+*]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+/** Whether the words end inside a code block: a line there is shown, not meant. */
+function inCode(text: string): boolean {
+  let open = "";
+  for (const line of text.split("\n")) {
+    const [, marks = "", rest = ""] = FENCE.exec(line) ?? [];
+    if (!open) open = marks;
+    else if (marks.startsWith(open) && !rest.trim()) open = "";
+  }
+  return !!open;
+}
+
 /** A reply without its line of answers, and the answers; a press says words, so none is a slash command. `live`: its end is still being written. */
 export function splitChoices(text: string, live = false): { text: string; choices: string[] } {
   const line = LINE.exec(text);
-  if (line) {
+  if (line && !inCode(text.slice(0, line.index))) {
     const choices = [...new Set(line[1]!.split("|").map((s) => s.trim()).filter((s) => s && !s.startsWith("/")))].slice(0, MAX_CHOICES);
     return { text: text.slice(0, line.index).trimEnd(), choices };
   }
   const begun = live ? BEGUN.exec(text) : null;
-  return { text: begun ? text.slice(0, begun.index) : text, choices: [] };
+  return { text: begun && !inCode(text.slice(0, begun.index)) ? text.slice(0, begun.index) : text, choices: [] };
 }
 
 /** Added to the prompt of an agent whose turn a person reads. */

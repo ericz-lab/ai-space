@@ -1,3 +1,4 @@
+import { LongWords } from "./LongWords.tsx";
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
 import { savesFile } from "./reply-file.ts";
 import { addChatImages, imageURL, leftWords, type ChatImage } from "./chat-images.ts";
@@ -1095,7 +1096,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                 {m.cards?.length ? <ChatCards cards={m.cards} apiBase={peerApi(agent.peer)} agent={`${agent.app}/${agent.name}`} app={cardApp(agent, apps, lang)} actionable={!conv.msgs.slice(i + 1).some((x) => x.role === "user")} /> : null}
                 {m.pending?.map((p, j) => <div key={`pending:${j}`} className="chat-steer pending"><b>↳ {t("chat.steerYou")}</b> {linkNodes(p)} <small>· {t("chat.steerPending")}</small></div>)}
                 {m.note && <div className="msg-note" role="status">{m.note}</div>}
-              </> : <><div className="chat-images">{m.images?.map((image, i) => <a key={i} href={imageURL(image)} download={image.name}><img src={imageURL(image)} alt={image.name} /></a>)}</div>{linkNodes(m.text)}</>}
+              </> : <><div className="chat-images">{m.images?.map((image, i) => <a key={i} href={imageURL(image)} download={image.name}><img src={imageURL(image)} alt={image.name} /></a>)}</div><LongWords text={m.text}>{linkNodes(m.text)}</LongWords></>}
               {m.role === "ai" && m.denied.length > 0 && !m.steps?.some((step) => step.kind === "approval") && (
                 <span className="msg-denied">
                   {t("chat.denied", { tools: m.denied.join(", ") })}

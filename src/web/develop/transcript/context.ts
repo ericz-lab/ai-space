@@ -33,7 +33,7 @@ export function useKeepPlace<T extends HTMLElement>(dep: unknown) {
     const top = before.current;
     before.current = null;
     if (!el || top === null) return;
-    const box = el.closest<HTMLElement>(".develop-scroll");
+    const box = el.closest<HTMLElement>(".develop-scroll, .chat-body");
     const moved = el.getBoundingClientRect().top - top;
     if (box && moved) box.scrollTop += moved;
   }, [dep]);

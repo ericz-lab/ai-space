@@ -4,6 +4,7 @@ import { getJson } from "../api.ts";
 import Markdown from "../develop/transcript/Markdown.tsx";
 import { dateTime, relTime } from "../format.ts";
 import { useLang } from "../i18n.ts";
+import { LongWords } from "../LongWords.tsx";
 import { Loading, Notice } from "../States.tsx";
 import { Window } from "../Window.tsx";
 
@@ -67,7 +68,7 @@ function Kept({ app, id }: { app: string; id: number }) {
       {read.messages.map((m) => (
         <div key={m.id} className={`tk-kept-${m.role}`}>
           {m.images.map((i) => <img key={i.url} src={i.url} alt={i.name} />)}
-          {m.role === "user" ? m.text : <Markdown text={m.text} />}
+          {m.role === "user" ? <LongWords text={m.text} /> : <Markdown text={m.text} />}
           {m.error && <p className="tk-error">{m.error}</p>}
         </div>
       ))}

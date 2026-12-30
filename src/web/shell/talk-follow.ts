@@ -197,7 +197,9 @@ export function useFollow(sent: number | string, given?: RefObject<HTMLDivElemen
       const pressed = e.target instanceof Element ? e.target.closest("[aria-expanded]:not([aria-haspopup]), summary") : null;
       if (!pressed) return;
       letGo();
-      if (!following.current) mark = [{ el: pressed, top: pressed.getBoundingClientRect().top - el.getBoundingClientRect().top }];
+      // A button under what it opens would take the reader to the end of it: the beginning stays then.
+      const stays = (pressed.getAttribute("aria-expanded") === "false" && pressed.closest("[data-opens-below]")) || pressed;
+      if (!following.current) mark = [{ el: stays, top: stays.getBoundingClientRect().top - el.getBoundingClientRect().top }];
     };
     settle.current = () => {
       if (!following.current) keep();
