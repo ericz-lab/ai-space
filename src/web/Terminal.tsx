@@ -8,6 +8,7 @@ import { useLang } from "./i18n.ts";
 import { type Appearance, currentAppearance, luminance, onAppearance } from "./theme.ts";
 import { pollWhileVisible } from "./poll.ts";
 import TerminalKeyRow from "./TerminalKeyRow.tsx";
+import TerminalNotice, { type TerminalSay } from "./TerminalNotice.tsx";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
@@ -50,6 +51,8 @@ type Tab = {
   shown?: boolean;
   /** Waits for the machine's passphrase. */
   locked?: boolean;
+  /** What the page has to say over it. */
+  say?: TerminalSay;
   /** The tab was closed. */
   gone?: boolean;
 };
@@ -234,7 +237,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       // A Ctrl or Alt armed on the key row applies to the next character from the keyboard.
       const { data, spent } = typedSequence(d, modsRef.current);
       if (spent) disarm();
-      link.send(enc.encode(data));
+      if (!link.send(enc.encode(data))) bump(tab, { say: { kind: "paste-too-long" } });
     });
     term.onBinary((d) => link.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0))));
     term.onResize(({ cols, rows }) => link.resize(cols, rows));
@@ -471,6 +474,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
           {tabs.map((tab) => (
             <div key={tab.key} className={`term-pane ${tab.key === cur ? "" : "hidden"}`} ref={(el) => mount(tab, el)} />
           ))}
+          {current && <TerminalNotice say={current.say} onDone={() => bump(current, { say: undefined })} t={t} />}
           {current && (current.state === "connecting" || current.state === "lost") && (
             <span className={`term-state ${current.state}`} role="status">
               {t(current.state === "lost" ? "term.lost" : "term.connecting")}

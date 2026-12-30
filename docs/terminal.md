@@ -72,7 +72,7 @@ A phone loses its connection as a matter of course: iOS closes the sockets of an
 
 **Keeping up.** The client reports what it has drawn: `{"type":"ack", offset}`, at least every 64 KB and within a quarter of a second of the last byte. A client more than 512 KB behind gets nothing more until it is within a quarter of that; then `sync` as in step 3: what it missed, or, when that is more than is kept, `screen` and the recent output. So a slow link shows where a flood of output *is*, not all of it, seconds or minutes late. Without `ack` only what waits in the Server's own socket counts, and what a tunnel holds back is not seen.
 
-**Noticing.** A dead connection says nothing. The client sends `{"type":"ping"}`, which is answered `{"type":"pong"}`, and takes a connection that does not answer for lost: the panel asks every 15 seconds and at once when the page is shown again or the network comes back, and waits 5 seconds. The Server counts three unanswered WebSocket pings (80 seconds) as lost.
+**Noticing.** A dead connection says nothing. The client sends `{"type":"ping"}`, which is answered `{"type":"pong"}`, and takes a connection that does not answer for lost: the panel asks every 15 seconds and at once when the page is shown again or the network comes back, and waits 5 seconds (longer while a long paste is still going out in front of the question). The Server counts three unanswered WebSocket pings (80 seconds) as lost.
 
 **What is kept.** The last 512 KB of output, about what the panel's 5000 lines of scrollback hold, in memory, for a session opened with `keep` only; nothing on disk ("Audit, not surveillance", below). Keys pressed while the connection is lost are not sent later: a command that runs minutes after it was typed, into whatever has the shell by then, is worse than one typed again.
 
@@ -223,7 +223,7 @@ src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its ta
 - No PTY backend on the machine: status says `enabled: false` with the reason in the boot log; the session route answers 404 with the reason.
 - The shell binary is missing or not executable: the session opens, the wrapper's stderr arrives in an `error` message, the session ends as `failed`.
 - A slow browser: it gets the recent output once it caught up ([Keeping up](#taking-a-session-up-again)); for a client without `keep`, output is dropped once four megabytes are buffered. The shell is never blocked.
-- A large paste: socket frames are capped at one megabyte; the browser splits or the frame is refused.
+- A large paste: socket frames are capped at one megabyte, so the page sends it in parts of 64 KB. More than 8 MB, which is what may wait in the helper, is not sent at all, and the page says so: a part of a paste is worse than none.
 - A paste into a program that does not read: the rest waits in the helper, and output, resizes, Ctrl-C and closing go on ([The pseudo-terminal](#the-pseudo-terminal)).
 - The hub loses the peer mid-session: the peer keeps the shell; the browser sees its socket close and asks again until the hub reaches the peer.
 - The browser loses the hub, or a package connection drops: the peer sees its socket end without `end` and keeps the shell.

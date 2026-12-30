@@ -4,6 +4,7 @@ import { Glyph } from "../../Glyph.tsx";
 import { type PanelProps, takeRequest } from "../DevelopPanels.tsx";
 import { useLang } from "../../i18n.ts";
 import TerminalKeyRow from "../../TerminalKeyRow.tsx";
+import TerminalNotice from "../../TerminalNotice.tsx";
 import type { TerminalKey } from "../../terminal-keys.ts";
 import { typedCommand } from "./rules.ts";
 import { type Live, closedNote, xtermLives } from "./xterm-live.ts";
@@ -163,7 +164,9 @@ export default function TerminalPanel({ session, request }: PanelProps) {
       </div>
       {l?.state === "lost" && <p className="develop-quiet dp-pad-x" role="status">{t("term.lost")}</p>}
       {l?.state === "closed" && l.note && <p className="develop-quiet dp-pad-x">{closedNote(l.note, t)}</p>}
-      <div className="dp-term-box" ref={box} />
+      <div className="dp-term-box" ref={box}>
+        <TerminalNotice say={l?.say} onDone={() => l && shells.say(l, undefined)} t={t} />
+      </div>
       <TerminalKeyRow mods={m} onKey={pressKey} t={t} />
     </div>
   );

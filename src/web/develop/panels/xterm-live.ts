@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { Key } from "../../i18n.ts";
+import type { TerminalSay } from "../../TerminalNotice.tsx";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "../../terminal-keys.ts";
 import { CLOSED_REASON, type LinkState, TerminalLink, keptSessions } from "../../terminal-link.ts";
 import { currentAppearance, luminance, onAppearance } from "../../theme.ts";
@@ -14,7 +15,7 @@ import { currentAppearance, luminance, onAppearance } from "../../theme.ts";
  * sticky keys, and its own name for the sessions the browser tab remembers.
  */
 
-export type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; link?: TerminalLink; state: LinkState; note: string; typed: string[]; seen: Set<() => void>; unwire?: () => void; /** For the passphrase, or no session was opened: showing it connects again. */ waits?: boolean };
+export type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; link?: TerminalLink; state: LinkState; note: string; typed: string[]; seen: Set<() => void>; unwire?: () => void; /** For the passphrase, or no session was opened: showing it connects again. */ waits?: boolean; /** What the page has to say over it. */ say?: TerminalSay };
 
 const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
 // The Develop terminals' colours: ground, text, cursor and selection from the panel's appearance, and
@@ -130,7 +131,7 @@ export function xtermLives(hostClass: string, name: string) {
         term.onData((d) => {
           const { data, spent } = typedSequence(d, mods.value);
           if (spent) mods.set(NO_MODIFIERS);
-          link.send(enc.encode(data));
+          if (!link.send(enc.encode(data))) kit.say(l, { kind: "paste-too-long" });
         }),
         term.onBinary((d) => link.send(Uint8Array.from(d, (ch) => ch.charCodeAt(0)))),
         term.onResize(({ cols, rows }) => link.resize(cols, rows)),
@@ -141,6 +142,9 @@ export function xtermLives(hostClass: string, name: string) {
       };
       link.start();
     },
+
+    /** Say something over a live's terminal, or nothing any more. */
+    say: (l: Live, say: TerminalSay | undefined) => bump(l, { say }),
 
     /** Forget a live's ended session, for a new one on the same screen. */
     again(l: Live) {
