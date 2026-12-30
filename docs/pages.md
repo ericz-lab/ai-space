@@ -65,6 +65,8 @@ On disk, `<workspace>/data/pages/`:
 - `work/<name>/`: the working copy of a page, where `space pages export` puts a version's files and
   where `space/page-editor` edits. It replaces the app's `data/work/<name>/`.
 
+Both, and the tables, are in ai-space's own daily snapshot (`space`, [backup.md](backup.md#what-goes-into-a-snapshot)).
+
 The sessions a page is bound to (`pages_bindings`, and the conversation that published a page's
 latest version) are exempt from the Space's session retention (`Store.pinnedSessions`), so the
 conversation a comment goes to is not pruned under it. The app lost them after ten newer sessions.

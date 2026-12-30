@@ -169,14 +169,23 @@ async function restore(argv: string[], ctx: CliContext, deps: BackupDeps, out: (
 }
 
 /**
+ * The directories of `data/` that belong to ai-space itself and hold files rows of space.db name: W-Pages' files and
+ * the orders' screenshots. No app's snapshot covers them, so a new one has to be added here.
+ */
+const SPACE_FILES = ["pages", "orders/images"];
+
+/**
  * The job for an app: its data dir, its manifest's backup section, and what the storage inventory knows.
  * When the app's manifest is not found while some space.yaml could not be parsed, that broken file may
  * be the app's own (mid-edit, say): the snapshot is still taken with the default spec, but nothing is
  * pruned, because the default retention could drop snapshots the app's real `keep:` holds on to.
  */
 export async function jobFor(app: string, ctx: Pick<CliContext, "ws" | "storage" | "appDirs">): Promise<BackupJob> {
-  // ai-space's own: space.db and the other top-level files of data/, and the workspace memory beside them.
-  if (app === SPACE_APP) return { app, dataDir: ctx.ws.data, spec: { ...DEFAULT_SPEC }, shallow: true, extra: [{ dir: join(ctx.ws.home, "memory"), as: "memory" }] };
+  // ai-space's own: space.db and the other top-level files of data/, the files its rows name, and the workspace memory.
+  if (app === SPACE_APP) {
+    const extra = [{ dir: join(ctx.ws.home, "memory"), as: "memory" }, ...SPACE_FILES.map((as) => ({ dir: join(ctx.ws.data, as), as }))];
+    return { app, dataDir: ctx.ws.data, spec: { ...DEFAULT_SPEC }, shallow: true, extra };
+  }
   const dataDir = ctx.storage.appDataDir(app);
   if (!(await isDir(dataDir))) throw new Error(`${app} has no data directory (${dataDir})`);
   const { found, unreadable } = await findManifest(app, ctx);
