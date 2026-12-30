@@ -152,6 +152,8 @@ export type GroupServiceOptions = {
   publish?: (name: string, data: Record<string, unknown>) => void;
   /** The `needs-you` notification, as the orders service sends it; the channel follows `orders.notify`. */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  /** The `needs-you` notice with this key was answered, or the group went on. */
+  settled?: (key: string) => void;
   panelBase?: string;
   log?: (line: string) => void;
 };
@@ -579,6 +581,7 @@ export class GroupService {
     this.store.patchTopic(id, { state });
     this.publish("order.state", { topic: { id, title: t.title }, kind: "group", state, ...(t.summary && state !== "working" ? { summary: clip(t.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(t, asked ?? t.summary);
+    else if (state !== "failed") this.opts.settled?.(`orders:group:${id}`);
   }
 
   private async notifyWaiting(t: Topic, asked: string): Promise<void> {

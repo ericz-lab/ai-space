@@ -66,6 +66,8 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
   const bodies: Record<string, unknown>[] = [];
   const events: { name: string; data: Record<string, unknown> }[] = [];
   const notes: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }[] = [];
+  /** The keys the inbox still has to handle. */
+  const toHandle = new Set<string>();
   const prompts: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const body = (await req.json()) as Record<string, unknown>;
@@ -89,7 +91,8 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
       return opts.decide ? await opts.decide(prompt) : '{"new": "A topic"}';
     },
     publish: (name, d) => events.push({ name, data: d }),
-    notify: async (n) => { notes.push(n); },
+    notify: async (n) => { notes.push(n); toHandle.add(n.key); },
+    settled: (key) => void toHandle.delete(key),
     channels: () => ["default", "phone"],
     modelOptions: () => MODELS,
     // The chat sessions' record of a session's runtime; a test names the ones it needs.
@@ -98,7 +101,7 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
     log: () => {},
   });
   service.start();
-  return { db, data, store, team, runs, turns, bodies, events, notes, prompts, service };
+  return { db, data, store, team, runs, turns, bodies, events, notes, toHandle, prompts, service };
 }
 
 describe("status line", () => {
@@ -550,7 +553,10 @@ describe("state, events and the notification", () => {
     expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1", topic: 1 });
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a1", decision: "allow" }));
     expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect([...h.toHandle]).toEqual(["orders:1"]);
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a2", decision: "allow" }));
+    // Answered on its page: the inbox has nothing to handle any more.
+    expect([...h.toHandle]).toEqual([]);
     expect(h.store.topic(1)!.state).toBe("working");
     t.end(`删了 3 个。还有一个在用，要删吗？\n${statusLine("needs-you")}`);
     await h.service.idle();
@@ -716,6 +722,20 @@ describe("capture target and routes", () => {
       expect((await call(path, method, method === "GET" ? undefined : { text: "x" }, params)).status).toBe(403);
     }
   });
+});
+
+test("a turn that fails with its question unanswered leaves the notice, until the person goes on", async () => {
+  const h = harness({ decide: () => '{"new": "Clean up"}' });
+  await h.service.submit({ clientId: uuid(), text: "clean up" });
+  await h.service.idle();
+  h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "rm -rf old/" }));
+  h.turns[0]!.cb.onFinish("timed out");
+  await h.service.idle();
+  expect(h.store.topic(1)!.state).toBe("failed");
+  expect([...h.toHandle]).toEqual(["orders:1"]);
+  await h.service.submit({ clientId: uuid(), text: "again", topicId: 1 });
+  await h.service.idle();
+  expect([...h.toHandle]).toEqual([]);
 });
 
 describe("the person marks a topic done", () => {

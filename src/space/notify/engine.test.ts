@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadChannels } from "./channels.ts";
 import { CAP, CAP_WINDOW_MS, NotifyService, STALE_MS } from "./engine.ts";
+import { Inbox } from "./inbox.ts";
 import { NotifyStore } from "./store.ts";
 import { instantSleep, scriptedFetch } from "./testing.ts";
 import { removeTemp } from "../testing.ts";
@@ -161,6 +162,24 @@ describe("send", () => {
     clock += 2;
     const b = await svc.sendSpace({ text: "needs you again", key: "topic:1", channels: ["ops"], wait: true });
     expect(b.deliveries[0]).toMatchObject({ channel: "ops", status: "sent" });
+  });
+
+  test("what a notice asked for is dealt with: its thread is done, once, until the next one", async () => {
+    const svc = service();
+    const inbox = new Inbox(store.db);
+    let news = 0;
+    await svc.sendSpace({ level: "warn", text: "needs you", key: "topic:1" });
+    await svc.send("my-app", { level: "warn", text: "the app's own", key: "topic:1" });
+    store.watch(() => news++);
+    svc.settleSpace("topic:1");
+    svc.settleSpace("topic:1");
+    svc.settleSpace("topic:2");
+    expect(news).toBe(1);
+    expect(inbox.item("k:space:topic:1")).toMatchObject({ done: true, unread: false });
+    expect(inbox.summary()).toEqual({ unread: 1, open: 1 });
+    clock += 2;
+    await svc.sendSpace({ level: "warn", text: "needs you again", key: "topic:1" });
+    expect(inbox.item("k:space:topic:1")).toMatchObject({ done: false, unread: true });
   });
 
   test("past the per-app cap the rest is skipped and one notice goes out per window", async () => {

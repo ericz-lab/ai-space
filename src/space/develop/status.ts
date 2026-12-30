@@ -77,6 +77,8 @@ export type DevelopStatusOptions = {
   /** The model service's rest of a runtime on this machine (model/health.ts `resting`). */
   rest?: (runtime: string) => { until: string; kind?: string } | undefined;
   notify?: (n: DevelopNotification) => Promise<void>;
+  /** The notice with this key was answered, or the person went on: it asks for nothing any more. */
+  settled?: (key: string) => void;
   /** A short title for a first message from a basic-tier model; undefined when it could not (refused, failed, timed out). */
   title?: (message: string) => Promise<string | undefined>;
   /** Whether the session is open in the shell, as a conversation (conversations/open.ts). */
@@ -98,6 +100,8 @@ const UNANSWERED_MS = 20_000;
 
 /** A session that waits for the person: whether it was told of, and the time it has left since it was last looked at. */
 type Need = { told: boolean; timer?: ReturnType<typeof setTimeout> };
+
+const needsKey = (id: number) => `develop:${id}:needs`;
 
 const LIMITS_KEY = "limits";
 const NOTIFY_KEY = "notify";
@@ -314,7 +318,11 @@ export class DevelopStatus implements DevelopHooks {
     const waiting = !!run && run.status === "running" && this.opts.runs.waiting().some((r) => r.id === run.id);
     const state = sessionState(s.state, s.unread, run, waiting);
     const changed = this.opts.status.setStatus(id, state);
-    if (state !== "needs-you") this.answered(id);
+    if (state !== "needs-you") {
+      this.answered(id);
+      // One that failed with its question unanswered stays for the person to see; so does what a restart ended (`tell` false).
+      if (changed && tell && state !== "failed") this.opts.settled?.(needsKey(id));
+    }
     else if (changed) {
       this.answered(id);
       this.needs.set(id, { told: false });
@@ -432,7 +440,7 @@ export class DevelopStatus implements DevelopHooks {
     const s = this.opts.store.session(id);
     if (!need || need.told || !s?.runId || this.notifySetting() === "off" || this.isOpen(id)) return;
     need.told = true;
-    this.send({ ...needsWords(s.title || `Develop session #${id}`, this.opts.runs.openRequests(s.runId), "The Developer asks you something."), url: this.url(id), key: `develop:${id}:needs`, session: id });
+    this.send({ ...needsWords(s.title || `Develop session #${id}`, this.opts.runs.openRequests(s.runId), "The Developer asks you something."), url: this.url(id), key: needsKey(id), session: id });
   }
 
   /** A page stopped showing something: what waits and was not told of has its time from now, and is told of unless a page shows it then. */

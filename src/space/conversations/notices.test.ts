@@ -61,11 +61,13 @@ function space(setting: NotifySetting = "needs-you") {
   const conversations = new ConversationService({ store: new ConversationStore(db), runs, sessions, orders, patchTopic: () => {}, develop, developService: { updateSession: () => {} } as never });
   const sent: ConversationNotice[] = [];
   const talks = new Set<string>();
+  /** The keys the inbox still has to handle. */
+  const toHandle = new Set<string>();
   const now = { setting };
   let delegated: (d: DelegationView) => void = () => {};
   const notices = new ConversationNotices({
     runs, conversations, open: conversations.open, delegationOf: (id) => delegations.ofRun(id), onDelegation: (fn) => ((delegated = fn), () => {}),
-    isTalk: (id) => talks.has(id), setting: () => now.setting, notify: async (n) => void sent.push(n), panelBase: "https://home.example", unansweredMs: WAIT,
+    isTalk: (id) => talks.has(id), setting: () => now.setting, notify: async (n) => void (sent.push(n), toHandle.add(n.key)), settled: (key) => void toHandle.delete(key), panelBase: "https://home.example", unansweredMs: WAIT,
   });
   cleanups.push(() => notices.close(), () => conversations.close());
   const start = (agent: string, message: string, opts: { sessionId?: string; unattended?: boolean; aside?: boolean } = {}) => {
@@ -80,7 +82,7 @@ function space(setting: NotifySetting = "needs-you") {
       answer: (id = "a1") => cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision: "allow" })),
     };
   };
-  return { runs, orders, develop, delegations, conversations, sent, talks, now, start, answered, delegated: (d: unknown) => delegated(d as DelegationView) };
+  return { runs, orders, develop, delegations, conversations, sent, toHandle, talks, now, start, answered, delegated: (d: unknown) => delegated(d as DelegationView) };
 }
 const later = () => Bun.sleep(WAIT * 2);
 
@@ -109,6 +111,26 @@ test("a turn that waits is told of once, with the conversation as its link and t
   t.cb.onFinish(null);
   await later();
   expect(s.sent).toHaveLength(2);
+});
+
+test("answered in the conversation: the inbox has nothing to handle any more; failed unanswered, it has until the person goes on", async () => {
+  const s = space();
+  const t = s.start(ASSISTANT, "one");
+  t.cb.onSession?.("sess-0001");
+  t.ask();
+  t.ask("a2");
+  await later();
+  const key = `conversation:${t.id}:needs`;
+  t.answer();
+  expect([...s.toHandle]).toEqual([key]);
+  t.answer("a2");
+  expect([...s.toHandle]).toEqual([]);
+  t.ask("a3");
+  await later();
+  t.cb.onFinish("the CLI crashed");
+  expect([...s.toHandle]).toEqual([key]);
+  expect(s.start(ASSISTANT, "go on", { sessionId: "sess-0001" }).id).toBe(t.id);
+  expect([...s.toHandle]).toEqual([]);
 });
 
 test("answered in time, or stopped: nothing is sent", async () => {
@@ -236,6 +258,13 @@ test("a delegate: its wait is told of unless a topic started it or its delegator
   s.delegated({ ...away, id: 10, from: { agent: "space/director", session: "top-0001" }, state: "waiting" });
   await later();
   expect(s.sent.slice(1)).toEqual([{ level: "warn", title: "Waiting for you: Plan it", text: "Engineer on david: Run the tests?", url: `https://home.example/#/talk/${parent.id}`, key: `conversation:${parent.id}:needs` }]);
+  // Two of its delegates there wait: the notice is done with the last of them.
+  s.delegated({ ...away, id: 11, state: "waiting" });
+  await later();
+  s.delegated({ ...away, state: "running" });
+  expect(s.toHandle).toContain(`conversation:${parent.id}:needs`);
+  s.delegated({ ...away, id: 11, state: "done" });
+  expect(s.toHandle).not.toContain(`conversation:${parent.id}:needs`);
 });
 
 test("the chat route marks a turn a person talks with: not a caller that cannot answer, an app, or another Space", async () => {

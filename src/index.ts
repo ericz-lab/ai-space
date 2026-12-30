@@ -1062,6 +1062,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     publish: publishSpace,
     // The topic is the reply target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}), ...(n.topic ? { reply: { kind: "topic", topic: n.topic } } : {}) });
     },
@@ -1077,6 +1078,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     chat: heldChat(chatRoute),
     agentExists,
     publish: publishSpace,
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: "warn", title: n.title, text: n.text, url: n.url, key: n.key, ...(n.channel ? { channels: [n.channel] } : {}) });
     },
@@ -1112,6 +1114,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },
     rest: (runtime) => runtimeHealth.resting("", runtime),
+    settled: (key) => notify.settleSpace(key),
     notify: async (n) => {
       await notify.sendSpace({ level: n.level, title: n.title, text: n.text, url: n.url, key: n.key, reply: { kind: "develop", session: n.session } });
     },
@@ -1266,6 +1269,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     isTalk: (id) => talkStore.origins().has(id),
     setting: () => developStatus.notifySetting(),
     notify: async (n) => void (await notify.sendSpace(n)),
+    settled: (key) => notify.settleSpace(key),
     panelBase,
   });
   // Once the start is over: a call for each, one after the other.

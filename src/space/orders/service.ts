@@ -77,6 +77,8 @@ export type OrdersServiceOptions = {
    * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
    */
   notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
+  /** The `needs-you` notice with this key was answered, or the topic went on: it asks for nothing any more. */
+  settled?: (key: string) => void;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
   panelBase?: string;
   /** The notify channels that exist, for the setting's check. */
@@ -1019,6 +1021,7 @@ export class OrdersService {
     const last = this.store.ofTopic(topicId).pop();
     this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state, ...(last ? { order: last.id } : {}), ...(topic.summary && state !== "working" ? { summary: clip(topic.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary);
+    else if (state !== "failed") this.opts.settled?.(`orders:${topicId}`);
   }
 
   private async notifyWaiting(topic: Topic, asked: string): Promise<void> {
