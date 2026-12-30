@@ -87,7 +87,15 @@ With these the relay answers for `relay.example.com` and everything below it, an
 space relay serve relay.example.com --address 203.0.113.7 --name-server ns-relay.example.com --allow spaces.txt
 ```
 
-`--allow` names a file of the Spaces that may connect, one name a line, read each time one connects; `--open` lets everybody in. A Space that is not on the list shows its name in Settings. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate. It needs no workspace and no running ai-space. `deploy/relay/ai-space-relay.service` is a systemd unit.
+`--allow` names a file of the Spaces that may connect, one name a line, read each time one connects; `--open` lets everybody in. A Space that is not on the list shows its name in Settings. `--listen`, `--dns`, `--public-port` and `--dir` change where it listens and where it keeps its certificate. It needs no workspace and no running ai-space.
+
+`deploy/relay/ai-space-relay.service` is a systemd unit. It runs one file, built on any machine:
+
+```bash
+bun build --compile --target=bun-linux-x64 src/index.ts --outfile ai-space-relay
+```
+
+A machine with systemd-resolved already has 127.0.0.53:53 in use, so there `--dns` is given the address of its network interface in place of 0.0.0.0.
 
 ## Limits
 
