@@ -39,6 +39,7 @@ import { imeKey } from "./ime-keys.ts";
 import { letterKey } from "./letter-key.ts";
 import { type Align, type LayoutWrite, applyWrite } from "./widgets/widget-layout.ts";
 import { stored } from "./storage.ts";
+import { withoutSaved } from "./unsaved-layout.ts";
 import { useLauncherBadges } from "./launcher-badges.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
@@ -87,7 +88,6 @@ function Backdrop() {
   );
 }
 
-/** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
  * `IN_PHONE_APP`: the iPhone client (mobile/ios) shows this page in its Panel tab and has its own
  * screens, library and search in its Home tab, with its own tab bar at the bottom. There the page
@@ -113,6 +113,7 @@ if (PAGE && typeof document !== "undefined") document.documentElement.classList.
 /** The chat's default agent, before the Space's list is read. */
 const SPACE_ASSISTANT: AgentInfo = { id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" };
 
+/** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const { lang, t } = useLang();
   const [apps, setApps] = useState<AppInfo[]>([]);
@@ -537,13 +538,22 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // send it again; otherwise it would only show as a change undone after a reload.
   const [layoutUnsaved, setLayoutUnsaved] = useState(false);
   const unsavedLayout = useRef<Record<string, unknown>>({});
-  const putLayout = (body: Record<string, unknown>) =>
-    sendJson("PUT", "/api/panel/layout", body).catch((e) => {
+  const layoutPuts = useRef({ sent: 0, failed: 0 });
+  const putLayout = (body: Record<string, unknown>) => {
+    const put = ++layoutPuts.current.sent;
+    return sendJson("PUT", "/api/panel/layout", body).then(() => {
+      // Saved after the one that failed: Retry must not put the older value back over it.
+      if (put < layoutPuts.current.failed) return;
+      unsavedLayout.current = withoutSaved(unsavedLayout.current, body);
+      if (!Object.keys(unsavedLayout.current).length) setLayoutUnsaved(false);
+    }, (e) => {
+      layoutPuts.current.failed = Math.max(layoutPuts.current.failed, put);
       console.warn("panel layout not saved:", e);
       const kept = unsavedLayout.current;
       for (const [k, v] of Object.entries(body)) kept[k] = k !== "screens" && kept[k] && typeof v === "object" ? { ...(kept[k] as object), ...(v as object) } : v;
       setLayoutUnsaved(true);
     });
+  };
   const retryLayout = () => {
     const body = unsavedLayout.current;
     unsavedLayout.current = {};
