@@ -12,6 +12,7 @@ import { backupNoun } from "./backup.ts";
 import { chatNoun } from "./chat.ts";
 import { completionNoun } from "./completion.ts";
 import { consumerNoun } from "./consumer.ts";
+import { hookNoun } from "./hook.ts";
 import { delegateNoun } from "./delegate.ts";
 import { ordersNoun } from "./orders.ts";
 import { pagesNoun } from "./pages.ts";
@@ -51,7 +52,7 @@ import { interfaceNoun } from "./interface.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, hookNoun, peerNoun, connectionNoun, meshNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
