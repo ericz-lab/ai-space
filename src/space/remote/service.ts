@@ -12,7 +12,7 @@ import { RemoteDoor, serveEntry } from "./entry.ts";
 import { type LinkOptions, type LinkState, RelayLink } from "./link.ts";
 import { PairingBook, type PairingView } from "./pairing.ts";
 import { PAIR_PATH } from "./page.ts";
-import { DEFAULT_RELAY, type RelayAddress, spaceLabel } from "./protocol.ts";
+import { DEFAULT_RELAY, refusalWords, type RelayAddress, spaceLabel } from "./protocol.ts";
 
 /**
  * Remote access (docs/remote.md): off until the person turns it on. On, the Space dials the relay, gets a certificate
@@ -34,6 +34,9 @@ export type RemoteView = {
   relay: string;
   /** Why it is not ready, in the words of what failed. */
   problem?: string;
+  /** The relay's reason when it does not take this Space (protocol.ts `Refusal`), and about when it will. */
+  refusal?: string;
+  refusalAt?: string;
   url?: string;
   /** The name this Space has at the relay, for a relay that asks for a list. */
   label?: string;
@@ -109,7 +112,7 @@ export class RemoteAccess {
     const iso = (ms: number) => new Date(ms).toISOString();
     return {
       ...this.settings, state: shown, relay: `${this.relay.zone}:${this.relay.port}`,
-      ...(this.at.state === "refused" ? { problem: this.at.reason } : this.problem ? { problem: this.problem } : {}),
+      ...(this.at.state === "refused" ? { problem: refusalWords(this.at.reason, this.at.at), refusal: this.at.reason, ...(this.at.at ? { refusalAt: this.at.at } : {}) } : this.problem ? { problem: this.problem } : {}),
       ...(this.entry ? { url: this.entry.door.origin } : {}), ...(this.label ? { label: this.label } : {}),
       devices: this.o.auth.devices().map((d) => ({ id: d.id, name: d.name, createdAt: iso(d.createdAt), lastSeenAt: d.lastSeenAt === null ? null : iso(d.lastSeenAt) })),
     };

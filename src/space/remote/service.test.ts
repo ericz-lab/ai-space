@@ -214,6 +214,7 @@ test("a Space the relay does not take says so, with the name to put on its list"
   await until(() => s.remote.view().state === "refused");
   const { label, url } = s.remote.view();
   expect([label?.length, url]).toEqual([20, undefined]);
+  expect(s.remote.view()).toMatchObject({ refusal: "not-allowed", problem: "This relay takes only the Spaces on its list, and this one is not on it." });
   listed = label!;
   await s.remote.set({ enabled: false });
   await on(s);
