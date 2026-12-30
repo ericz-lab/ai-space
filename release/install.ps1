@@ -104,6 +104,44 @@ function Get-SpaceHost([string]$Workspace) {
   return $address
 }
 
+# `space` as PowerShell runs it. Through space.cmd its words pass cmd.exe, which ends them at a line break
+# and takes a bare &, |, <, > or %NAME% for its own; PowerShell runs a space.ps1 before a space.cmd, and hands
+# the words on itself. Only where scripts may run: elsewhere PowerShell would refuse this file and not
+# look at space.cmd any more. This process runs with -ExecutionPolicy Bypass, so its own scope does not count.
+function Install-PowerShellCommand([string]$Bin) {
+  $file = Join-Path $Bin 'space.ps1'
+  $policy = $null
+  try { $policy = Get-ExecutionPolicy -List | Where-Object { "$($_.Scope)" -ne 'Process' -and "$($_.ExecutionPolicy)" -ne 'Undefined' } | Select-Object -First 1 } catch {}
+  if (-not $policy -or @('RemoteSigned', 'Unrestricted', 'Bypass') -notcontains "$($policy.ExecutionPolicy)") {
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    return
+  }
+  $script = @'
+# Written by the ai-space installer; it runs current. PowerShell takes this file before space.cmd.
+$bun = "$PSScriptRoot\..\current\runtime\bun.exe"
+$index = "$PSScriptRoot\..\current\src\index.ts"
+# a,b is a list to PowerShell; a program gets it as it was typed.
+$words = @(foreach ($word in $args) { if ($word -is [array]) { $word -join ',' } else { "$word" } })
+# No word goes on as an empty one, as space.cmd does it.
+if ($words.Count -eq 0) { $words = @('') }
+$v = $PSVersionTable.PSVersion
+if ($v.Major -gt 7 -or ($v.Major -eq 7 -and $v.Minor -ge 3)) {
+  $PSNativeCommandArgumentPassing = 'Standard'
+} else {
+  # Before 7.3 PowerShell drops an empty word, leaves a " as it is, and (Windows PowerShell) the \ that ends a quoted word.
+  $words = @(foreach ($word in $words) {
+    if ($word -eq '') { '""'; continue }
+    $word = $word -replace '(\\*)"', '$1$1\"'
+    if ($v.Major -lt 6 -and $word -match '\s') { $word = $word -replace '(\\+)\z', '$1$1' }
+    $word
+  })
+}
+if ($MyInvocation.ExpectingInput) { $input | & $bun $index @words } else { & $bun $index @words }
+exit $LASTEXITCODE
+'@
+  [System.IO.File]::WriteAllText($file, $script, (New-Object System.Text.ASCIIEncoding))
+}
+
 # The `space` command: a small file beside the program that runs whatever `current` points at.
 function Install-Command {
   $bin = Join-Path $Prefix 'bin'
@@ -125,6 +163,7 @@ function Install-Command {
     ''
   ) -join "`r`n"
   [System.IO.File]::WriteAllText((Join-Path $bin 'space.cmd'), $shim, (New-Object System.Text.ASCIIEncoding))
+  Install-PowerShellCommand $bin
   if ($env:AI_SPACE_NO_PATH) { return }
   # The user's own Path, read and written in the registry as it stands (its kind, its %VAR%
   # references), and only when the directory is missing; src/space/services/server.ts takes it off the same way.

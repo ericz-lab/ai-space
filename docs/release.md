@@ -352,7 +352,8 @@ nothing and needs no sudo; run it as the owning user, never as root.
 On Windows 10 and 11 the archive's `install.ps1` (`release/install.ps1`) does the same on Windows
 itself, without WSL: the program under `%LOCALAPPDATA%\ai-space` as `releases\<version>` with a
 junction `current`, the workspace `%USERPROFILE%\.ai-space`, the `space` command
-(`%LOCALAPPDATA%\ai-space\bin\space.cmd`, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
+(`%LOCALAPPDATA%\ai-space\bin\space.cmd`, with a `space.ps1` for PowerShell beside it where the
+execution policy lets scripts run, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
 `Path` alone), and the background service, a Task Scheduler task started at logon
 ([below](#the-background-service)). It needs no elevation, Bun or account, waits for the health
 check, and puts the previous release (or the earlier build of the same version) back when the new
