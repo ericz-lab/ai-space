@@ -26,6 +26,7 @@
  * while the microphone is the WAV and nothing is pasted or put on the clipboard.
  */
 import { app, clipboard, powerMonitor } from "electron";
+import { ownCommand } from "../own-command.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
@@ -321,7 +322,7 @@ export const voiceFeature: Feature = {
         trial,
       };
     }
-    const command = `${process.env.APPIMAGE || process.execPath}${app.isPackaged ? "" : ` ${app.getAppPath()}`}`;
+    const command = ownCommand();
     /** A screenshot run's portal, as `--portal-shot=bound|unavailable` asks (Settings' pictures). */
     function screenshotPortal(): PortalState {
       return argValue("portal-shot") === "unavailable"

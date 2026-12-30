@@ -115,6 +115,8 @@ export type LiveDeskState = {
   registered: boolean;
   taken: boolean;
   wayland: boolean;
+  /** What starts this client from a system shortcut. */
+  command: string;
   running: boolean;
   recordable: boolean;
   recordableForced: boolean;

@@ -33,6 +33,8 @@
  *   order and sends it with the box's own Send button, printing `[quick-order] …`.
  */
 import { app, BrowserWindow, globalShortcut, type IpcMainEvent, ipcMain, nativeImage, nativeTheme, screen } from "electron";
+import { keySession } from "../../shared/key-modes.ts";
+import { ownCommand } from "../own-command.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -165,7 +167,7 @@ class QuickOrder {
         this.ctx.log(`quick order: shortcut ${accelerator} registered`);
       } else this.ctx.log(`quick order: ${accelerator} is held by another app`);
     }
-    const state: QuickOrderState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !this.quiet, wayland: this.ctx.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland" };
+    const state: QuickOrderState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !this.quiet, wayland: keySession(this.ctx.platform, process.env) === "wayland", command: ownCommand() };
     this.ctx.state.feature(NAME, state);
   }
 

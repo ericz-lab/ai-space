@@ -15,6 +15,8 @@
  * - It remembers the last agent of each Space (Settings' `features["quick-chat"].lastAgent`).
  */
 import { app, BrowserWindow, globalShortcut, nativeTheme, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, screen } from "electron";
+import { keySession } from "../../shared/key-modes.ts";
+import { ownCommand } from "../own-command.ts";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveUrl } from "../../core/url.ts";
@@ -105,7 +107,7 @@ class QuickChat {
         this.ctx.log(`quick chat: shortcut ${accelerator} registered`);
       } else this.ctx.log(`quick chat: ${accelerator} is held by another app`);
     }
-    const state: QuickChatState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !this.quiet, wayland: this.ctx.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland" };
+    const state: QuickChatState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !this.quiet, wayland: keySession(this.ctx.platform, process.env) === "wayland", command: ownCommand() };
     this.ctx.state.feature("quick-chat", state);
   }
 
