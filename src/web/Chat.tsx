@@ -1,4 +1,5 @@
 import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
+import { savesFile } from "./reply-file.ts";
 import { addChatImages, imageURL, leftWords, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, type ChatJob, type ChatStep, type HistoryStep } from "../space/agents/steps.ts";
 import { submitsChat } from "./ime-keys.ts";
@@ -287,9 +288,12 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const conv = convs[key] || EMPTY_CONV;
   const patch = (k: string, fn: (v: Conv) => Conv) => setConvs((c) => ({ ...c, [k]: fn(c[k] || { ...EMPTY_CONV }) }));
   const base = agentPath(`${agent.app}/${agent.name}`, agent.peer);
-  // A picture the agent names by its path on its machine, fetched through its conversation (docs/panel.md#chat).
+  // A picture the agent names by its path on its machine, and a file it links to, fetched through its conversation (docs/panel.md#chat).
   const shownSid = conv.sid;
-  const md: MdOptions = shownSid ? { localImage: (path) => `${base}/sessions/${encodeURIComponent(shownSid)}/image?path=${encodeURIComponent(path)}` } : {};
+  const md: MdOptions = shownSid ? {
+    localImage: (path) => `${base}/sessions/${encodeURIComponent(shownSid)}/image?path=${encodeURIComponent(path)}`,
+    localFile: (path) => `${base}/sessions/${encodeURIComponent(shownSid)}/file?path=${encodeURIComponent(path)}`,
+  } : {};
   const selectedBaseModel = pickFor(serverChoices, agent);
   // The group's pick from the Space; the first time it has none, this browser's earlier pick is moved there once.
   useEffect(() => {
@@ -1069,7 +1073,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
             <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
           ) : (
-            <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined}>
+            <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined} onClick={m.role === "ai" ? (e) => void savesFile(e, t) : undefined}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}
                 {m.steps?.length ? stepGroups(m.steps).map((step) => Array.isArray(step) ?

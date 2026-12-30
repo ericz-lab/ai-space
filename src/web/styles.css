@@ -1557,9 +1557,11 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md :is(li, th, td) { unicode-bidi: plaintext; text-align: -webkit-match-parent; text-align: match-parent; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
-/* A file a reply links to: its name, the path its title; pressable where it can be opened. */
+/* A file a reply links to: its name, the path its title; pressable where it can be opened or saved. */
 .md-file { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
-button.md-file { color: var(--link); text-decoration-style: solid; cursor: pointer; }
+button.md-file, .md a.md-file, a.md-file { border: 0; color: var(--link); text-decoration: underline solid color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; }
+.md-file[aria-busy="true"] { opacity: 0.6; }
+.md-file-said { margin-inline-start: 6px; font-size: 0.9em; color: var(--muted); }
 .md a.md-img { display: block; width: fit-content; max-width: 100%; margin: 8px 0; border: 0; }
 .md a.md-img img { display: block; max-width: min(100%, 560px); max-height: 420px; height: auto; border-radius: 10px; border: 1px solid var(--hairline); }
 .msg.user a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); word-break: break-all; }

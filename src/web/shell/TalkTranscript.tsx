@@ -286,7 +286,10 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
     },
     onReview: code === null ? noop : () => openTab.current({ kind: "changes", session: code }),
     md: {
-      ...(reach.sid ? { localImage: (path) => `${reach.base}/sessions/${encodeURIComponent(reach.sid!)}/image?path=${encodeURIComponent(path)}` } : {}),
+      ...(reach.sid ? {
+        localImage: (path) => `${reach.base}/sessions/${encodeURIComponent(reach.sid!)}/image?path=${encodeURIComponent(path)}`,
+        localFile: (path) => `${reach.base}/sessions/${encodeURIComponent(reach.sid!)}/file?path=${encodeURIComponent(path)}`,
+      } : {}),
       ...(code === null ? {} : { opensFile: (path) => inSession(cwd, path) }),
     },
   }), [cwd, code, reach.base, reach.sid]);

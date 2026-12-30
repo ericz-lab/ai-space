@@ -315,7 +315,8 @@ export function Assistant(props: {
   useEffect(() => dock?.subscribe(() => dockTick((n) => n + 1)), [dock]);
   const secondary = dock?.secondaryActions() ?? [];
 
-  const md = cs.sid ? { localImage: (path: string) => routeAt(conv.base, `/sessions/${encodeURIComponent(cs.sid!)}/image?path=${encodeURIComponent(path)}`) } : {};
+  const named = (kind: "image" | "file") => (path: string) => routeAt(conv.base, `/sessions/${encodeURIComponent(cs.sid!)}/${kind}?path=${encodeURIComponent(path)}`);
+  const md = cs.sid ? { localImage: named("image"), localFile: named("file") } : {};
   const actions = state.setup().actions ?? [];
   const replyText = (m: AiMsg) => splitChoices(m.steps.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n")).text;
   const noteText = (n: string) => (n.startsWith("chat.") ? pt(n) : n);

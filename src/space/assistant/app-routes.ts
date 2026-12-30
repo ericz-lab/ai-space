@@ -97,6 +97,7 @@ const AGENT_ROUTES: { suffix: string; method: Method; body?: readonly string[] }
   { suffix: "sessions", method: "GET" },
   { suffix: "sessions/:sid", method: "GET" },
   { suffix: "sessions/:sid/image", method: "GET" },
+  { suffix: "sessions/:sid/file", method: "GET" },
 ];
 /** The chat cards' routes (docs/chat-cards.md), which name no agent in their path. */
 const CARD_ROUTES: { suffix: string; body: readonly string[] }[] = [
@@ -183,7 +184,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     url.searchParams.delete("machine");
     const path = key.replace(/:([a-z]+)/g, (_, k: string) => encodeURIComponent(all[k] ?? ""));
     const headers = new Headers();
-    for (const name of ["accept", "last-event-id"]) {
+    for (const name of ["accept", "last-event-id", "range", "if-range"]) {
       const v = req.headers.get(name);
       if (v) headers.set(name, v);
     }

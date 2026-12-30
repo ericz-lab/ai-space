@@ -12,7 +12,7 @@ export type TranscriptActions = {
   onOpenFile: (path: string, line?: number) => void;
   /** Open the Changes panel at a turn's changes (`turn:<n>`). */
   onReview: (turnId: string) => void;
-  /** How a reply's Markdown reaches what it names on the agent's machine (its pictures). */
+  /** How a reply's Markdown reaches what it names on the agent's machine (its pictures, the files it links to). */
   md?: MdOptions;
 };
 

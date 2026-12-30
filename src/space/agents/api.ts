@@ -47,6 +47,7 @@ import { turnOptions, warmChat } from "./turn.ts";
 import { type Fields, bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
+import { linksTo, plainPath, replyFile, replyTexts } from "./reply-files.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, OPERATOR_AGENT, OPERATOR_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, PLATFORM_ENGINEER_AGENT, PLATFORM_ENGINEER_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
 import { boardsPrompt, spaceAgentPrompt, stepsPrompt } from "./assistant-prompt.ts";
@@ -91,6 +92,7 @@ import { SPACE_ROOT } from "../paths.ts";
  *                                                 no longer has; an `ai` message carries the `cards` of its tool outputs, a `user` one what was
  *                                                 `attached` to it; `context`: the page context the session began with, or null
  *   GET  /api/agents/:app/:agent/sessions/:sid/image?path=   a picture on this machine the agent's replies in the session named (reply-images.ts)
+ *   GET  /api/agents/:app/:agent/sessions/:sid/file?path=   a file on this machine the agent's replies in the session linked, to save (reply-files.ts)
  *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
  *   POST /api/shortcuts/interpret                 { text, timezone } → a basic-tier model's guess: one action with its form filled, or one agent intent; never runs
  *   POST /api/agents/cards/state                   { agent, card } → the card's items as its app answers them now (docs/chat-cards.md)
@@ -697,20 +699,23 @@ export function createAgents(opts: AgentsApiOptions): Agents {
    * Whether the agent's own output in session `sid` named `path`: a run still answering, else its
    * transcript, else a run that ended (its kept events may be megabytes, so they are read last: a
    * runtime without a transcript, or an answer the transcript does not hold as the reply's text).
+   * `inRun` reads a run's lines, `inReply` a reply of the transcript.
    */
-  const sessionNames = async (agent: AgentIdentity, sid: string, path: string): Promise<boolean> => {
+  const sessionSays = async (agent: AgentIdentity, sid: string, inRun: (lines: string[]) => boolean, inReply: (text: string) => boolean): Promise<boolean> => {
     const ofSession = runs.list({ agent: agent.id, limit: 200 }).filter((r) => r.sid === sid || r.sessionId === sid);
     const runNames = (id: string): boolean => {
-      let named = false;
-      const off = runs.subscribe(id, 0, { onEvent: (ev) => { if (!named && namesPath(ev.line, path)) named = true; }, onEnd: () => {} });
+      const lines: string[] = [];
+      const off = runs.subscribe(id, 0, { onEvent: (ev) => void lines.push(ev.line), onEnd: () => {} });
       off?.();
-      return named;
+      return inRun(lines);
     };
     if (ofSession.some((r) => r.status === "running" && runNames(r.id))) return true;
     const messages = await transcriptOf(agent, sid).catch(() => null);
-    if (messages?.some((m) => m.role === "ai" && namesPath(m.text, path))) return true;
+    if (messages?.some((m) => m.role === "ai" && inReply(m.text))) return true;
     return ofSession.some((r) => r.status !== "running" && runNames(r.id));
   };
+  const sessionNames = (agent: AgentIdentity, sid: string, path: string) => sessionSays(agent, sid, (lines) => lines.some((l) => namesPath(l, path)), (text) => namesPath(text, path));
+  const sessionLinks = (agent: AgentIdentity, sid: string, path: string) => sessionSays(agent, sid, (lines) => replyTexts(lines).some((text) => linksTo(text, path)), (text) => linksTo(text, path));
 
   const routes: Routes = {
     "/api/shortcuts/resolve": {
@@ -1181,6 +1186,18 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!replyImageType(path)) return error(400, "path must be the absolute path of a png, jpg, gif or webp picture");
         if (!(await sessionNames(agent, sid, path))) return error(404, "no reply in this conversation names that picture");
         return replyImage(path);
+      }),
+    },
+
+    "/api/agents/:app/:agent/sessions/:sid/file": {
+      GET: wrap(async (req) => {
+        const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
+        const sid = req.params.sid ?? "";
+        if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
+        const path = new URL(req.url).searchParams.get("path") ?? "";
+        if (!plainPath(path)) return error(400, "path must be the absolute path of a file");
+        if (!(await sessionLinks(agent, sid, path))) return error(404, "no reply in this conversation links to that file");
+        return replyFile(req, path, opts.ws.home, [agent.cwd, sessions.cwdOf(agent.id, sid)].filter((d): d is string => !!d));
       }),
     },
   };

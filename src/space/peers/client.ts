@@ -320,8 +320,9 @@ export class PeerClient {
    * body (a file, a page, an SSE stream) is passed through as it arrives.
    * `timeoutMs` is how long the peer may keep silent: before its answer, and between two pieces of it. A large
    * answer on a slow link takes as long as it takes. `keepsCache`: the browser may keep it as long as the peer says.
+   * `keeps`: headers of the answer to hand on beside its type (which part of a file it is).
    */
-  async forward(req: Request, path: string, opts: { timeoutMs?: number; headers?: Record<string, string>; keepsCache?: boolean } = {}): Promise<Response> {
+  async forward(req: Request, path: string, opts: { timeoutMs?: number; headers?: Record<string, string>; keepsCache?: boolean; keeps?: readonly string[] } = {}): Promise<Response> {
     const headers = { ...this.authHeaders(), ...(opts.headers ?? {}) };
     const ct = req.headers.get("content-type");
     if (ct) headers["content-type"] = ct;
@@ -334,7 +335,8 @@ export class PeerClient {
     const runId = up.headers.get("x-run-id");
     const conversation = up.headers.get("x-conversation-id");
     if (runId && req.method === "POST") this.opts.onTurn?.(this.name);
-    return new Response(quiet && up.body ? quiet.over(up.body) : up.body, { status: up.status, headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": (opts.keepsCache && up.ok && up.headers.get("cache-control")) || "no-store", ...(runId ? { "x-run-id": runId } : {}), ...(conversation ? { "x-conversation-id": `${this.name}/${conversation}` } : {}) } });
+    const kept = Object.fromEntries((opts.keeps ?? []).flatMap((name) => { const v = up.headers.get(name); return v === null ? [] : [[name, v]]; }));
+    return new Response(quiet && up.body ? quiet.over(up.body) : up.body, { status: up.status, headers: { ...kept, "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": (opts.keepsCache && up.ok && up.headers.get("cache-control")) || "no-store", ...(runId ? { "x-run-id": runId } : {}), ...(conversation ? { "x-conversation-id": `${this.name}/${conversation}` } : {}) } });
   }
 
   /** A request of this space's own to the peer's `/api/peer/...` path (forwarded model calls); JSON unless the caller asks for something else (a stream). */

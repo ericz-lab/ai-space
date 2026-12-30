@@ -88,7 +88,8 @@ conversation a comment goes to is not pruned under it. The app lost them after t
   images, its next page) carries no session cookie, so the signature, an HMAC over that one version
   with a key made at each start, is the permission; everything the page links to stays under it. It
   serves the version's files to the
-  view's frame with a `sandbox allow-scripts …` CSP (opaque origin), and injects the overlay
+  view's frame with a `sandbox allow-scripts …` CSP (opaque origin; `sandbox.ts`, which the frame
+  carries as well, so a page's own download buttons work in the view), and injects the overlay
   (`/pages/overlay.js`, public policy: a sandboxed frame sends no cookie) that highlights and
   reports elements. Pins and cards are drawn by the view over the frame, never on the page.
 - **The API** (`/api/pages/*`) is owner policy and refuses a cross-origin browser write, as every

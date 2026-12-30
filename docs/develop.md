@@ -403,6 +403,7 @@ it sends its words:
 - **When the connection drops or the microphone goes off** nothing said is lost: the recorder goes on without
   live words and transcribes the whole recording at the end, or ends as with Stop, as it does at its 90 seconds
   ([panel.md](panel.md#omnibox)). A line under the box says which.
+- **When no words were heard** the line says so. An Enter that waited sends what was typed, if anything was.
 - **When the last words cannot be transcribed, or take more than 30 s**, nothing is sent: the box keeps what was
   heard and says why. Words that come later still join it, unsent.
 - **Another conversation opened meanwhile**: the microphone goes off, and a message that waited goes to the
@@ -510,7 +511,7 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 | `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, changedStamp, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `changedStamp` is another value once one of those files was written again; `pr` is `{ number, checks }` once looked up |
 | `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
 | `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
-| `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |
+| `GET …/file?path=[&raw=1\|&download=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP); `download=1` any file as an attachment, in parts for a `Range` |
 | `GET`/`POST …/comments` | the session's line comments; `{ scope, turn?, path, oldPath?, side, start, end, body, seen? }` → 201; 409 `stale` when the lines are not those `seen` holds ([Comments](#comments)) |
 | `PATCH`/`DELETE …/comments/:cid` | edit a draft's body; remove one |
 | `GET …/comments/message` | `{ message, ids }`: the drafts as one review message |
@@ -584,7 +585,7 @@ session, scope and turn while the page is loaded, and an open edit of a comment 
 ### Files, Terminal, Pull request
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
-  wrapping (kept in `space.develop.wrap`), images shown, binary files named. Text is read as UTF-8,
+  wrapping (kept in `space.develop.wrap`), images shown, other binary files (a PDF, sound, film) named, with a download. Text is read as UTF-8,
   else as GBK (GB18030) when it is that. Read-only.
 - **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
   four shells per session, opened in the session's directory, which the Server resolves from

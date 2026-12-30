@@ -267,6 +267,8 @@ Barrels: a service directory's `index.ts`, where there is one, only re-exports t
 
 `sqlite.ts` is how ai-space opens and migrates its own `bun:sqlite` databases: `openSpaceDb(path, options)` opens the file (or `:memory:`) with the pragmas the stores sharing `space.db` agree on (WAL, a 5 s busy timeout) unless the options say otherwise, and `addMissingColumns(db, table, { column: decl })` is the stores' one migration step. Not the apps' database client, which is `storage/db.ts`.
 
+`file-download.ts` sends a file of this machine to save: an attachment no browser opens as a page, streamed, in parts for a `Range` (`rangeOf`, which the published pages use too).
+
 `http.ts` is how a Space route answers: the route `Handler` type (`RouteRequest`, Bun's request with the path's params) and `json(body, status | { status, pretty, headers })` / `error(status, message)` (`{ ok: false, error }`), compact JSON with `application/json; charset=utf-8` and `cache-control: no-store`; the services' routes answer through it, and an answer that differs on purpose keeps its own helper with a comment saying why. `compress.ts` packs the answers worth it: `gzipped(req, res)` for one JSON answer, `packReads(routes)` for the panel's larger reads by name ([panel.md](panel.md#compressed-answers)).
 
 `testing-gen.ts` is for tests only: a seeded PRNG and `checkSequences`, which runs generated operation sequences against a model and the real code and shrinks a failing one; CI runs fixed seeds, `SPACE_TEST_SEEDS=N` runs seeds 1..N.
@@ -287,6 +289,7 @@ Chat with agents:
 - `todos.ts` (a to-do list as Claude's and Codex's tools write it, and how far it is; pure)
 - `anchor.ts` (the page context a chat carries, docs/panel.md#page-context: the anchor a new conversation begins with and one message's attachment, cleaned (shape, limits, `redact`), the marked data blocks put before the message, and taken back off a restored transcript)
 - `reply-images.ts` (a picture an agent's reply names by its path on this machine, served through its conversation: picture types by absolute path only, the size cap; the route checks the agent's own output named it)
+- `reply-files.ts` (a file an agent's reply links to, saved through its conversation: which links count, the hidden files and secrets held back, why a file is not sent)
 - `runtime.ts` (a run's events as SSE)
 - `run-source.ts` (on whose account a turn runs, kept with its run: what a failure is told by)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
@@ -730,7 +733,7 @@ W-Pages built in (docs/pages.md), moved from the wpages app:
 - `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `left-out.ts` (the hidden files and secrets a publish leaves out), `zip.ts`
 - `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
 - `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
-- `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`), `import-boards.ts` (`space pages import whiteboard`)
+- `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `sandbox.ts` (what a previewed page may do, for the preview's policy and the view's frames), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`), `import-boards.ts` (`space pages import whiteboard`)
 - `kinds/` (one folder per kind: page, design, slides, docs, sheets, data, whiteboard, design-system, motion: checks, view data, public page; the whiteboard also has `edit.ts`, the edits a hand makes, and `from-app.ts`, a board of the Whiteboard app)
 - `testing.ts` (helpers for the tests, the kinds' included: a store in memory).
 
@@ -1175,6 +1178,7 @@ The web UI, bundled by Bun as the Server starts:
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
 - `letter-key.ts` (the letter of a shortcut's key press on this person's keyboard; over `src/space/letter-key.ts`)
 - `ime-keys.ts` (which key presses are an input method's, and whether one sends a message; every Enter and Escape of a text field asks it)
+- `reply-file.ts` (the click on a file to save: asked about first, so the page can say why there is none)
 - `chat-markdown.ts` (a reply's Markdown as HTML, escaped first: the person's HTML and non-HTTP links stay inert; `mdBlocks()` gives it block by block, for a reply that is still written)
 - `kept-answers.ts` (a half-given answer to an agent's question, kept in this browser)
 - `chat-images.ts` (pictures read for a message, a too large one made smaller, under the server's limits)

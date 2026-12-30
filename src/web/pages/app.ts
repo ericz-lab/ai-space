@@ -1,6 +1,7 @@
 // The app page: home (every page as a card), new page, and the viewer (a page shown like a browser,
 // with its address and versions). The shown version is mounted by its kind (web/kinds); comments
 // are web/threads.ts. Relative URLs only.
+import { PREVIEW_SANDBOX } from "../../space/pages/sandbox.ts";
 import { imeKey } from "../ime-keys.ts";
 import type { Key, Lang } from "./i18n.ts";
 import { WEB_KINDS, webKind } from "./kinds/index.ts";
@@ -363,7 +364,7 @@ async function mountView(s: Site, v: number) {
     previewUrl: (f) => `${previewAt(s, editing ? shownVersion : v)}${file(f)}`,
     publicUrl: (f) => (old ? `${previewAt(s, v)}${file(f)}` : `${s.url}${file(f)}`),
     ...(editing ? { edit: editOf(s, kind.id) } : {}),
-    sandbox: "allow-scripts allow-forms allow-popups allow-modals",
+    sandbox: PREVIEW_SANDBOX,
     t,
     onError: (text) => toast(text, true),
     events: surfaceEvents,

@@ -193,6 +193,13 @@ test("a Windows path keeps its backslashes, written once or twice", () => {
   expect(mdHtml("a\x01b \x000\x00 `c`")).toBe("<p>ab 0 <code>c</code></p>");
 });
 
+test("a file that cannot be opened here is saved by its whole path; one that can is opened", () => {
+  const localFile = (path: string) => `/s1/file?path=${encodeURIComponent(path)}`;
+  expect(mdHtml("[Report & more](/w/a%20b.pdf)", { localFile })).toBe('<p><a class="md-file" href="/s1/file?path=%2Fw%2Fa%20b.pdf" title="/w/a b.pdf" download>Report &amp; more</a></p>');
+  expect(mdHtml("[a](/w/a.pdf)", { localFile, opensFile: () => true })).toContain('data-file="/w/a.pdf"');
+  for (const target of ["report.pdf", "~/a.pdf", "/w/folder/"]) expect(mdHtml(`[a](${target})`, { localFile })).toBe(`<p><span class="md-file" title="${target}">a</span></p>`);
+});
+
 test("a file or a picture on a Windows machine opens like any other", () => {
   const button = (path: string, label: string, line = "") => `<button type="button" class="md-file" title="${path}" data-file="${path}"${line}>${label}</button>`;
   const opts: MdOptions = { opensFile: () => true, localImage: (path) => `/image?path=${encodeURIComponent(path)}` };

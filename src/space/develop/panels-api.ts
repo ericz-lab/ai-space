@@ -15,7 +15,7 @@ import { json as routeJson, type Handler } from "../http.ts";
  *   GET    /api/develop/sessions/:id/git                  { git: false } | { git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedPaths, turns, pr }
  *   GET    /api/develop/sessions/:id/diff?scope=&turn=    { diff }: scope uncommitted (default), base or turn
  *   GET    /api/develop/sessions/:id/tree?path=           { tree }: one directory level
- *   GET    /api/develop/sessions/:id/file?path=[&raw=1]   { file } (raw: a picture's bytes)
+ *   GET    /api/develop/sessions/:id/file?path=[&raw=1|&download=1]   { file } (raw: a picture's bytes; download: any file, to save)
  *   GET    /api/develop/sessions/:id/comments             { comments }
  *   POST   /api/develop/sessions/:id/comments             { scope, turn?, path, oldPath?, side, start, end, body, seen? } → 201 { comment }; `seen`: the lines as shown (seen-lines.ts), 409 `stale` when they changed
  *   PATCH  /api/develop/sessions/:id/comments/:cid        { body } → { comment }
@@ -105,6 +105,7 @@ export function createDevelopPanelRoutes(opts: DevelopPanelApiOptions): Routes {
         const q = query(req);
         const path = q.get("path") ?? "";
         if (!path) return error(400, "path is required");
+        if (q.get("download") === "1") return panels.download(req, id, path);
         return q.get("raw") === "1" ? await panels.raw(id, path) : json({ file: await panels.file(id, path) });
       }),
     },
