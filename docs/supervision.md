@@ -297,8 +297,8 @@ reconcile table, conflicts, hand-over, uninstall), with these words swapped:
   app goes on writing at the new end).
 - **ai-space itself** is not one of these jobs: restarting it leaves every app running, and the
   next sync finds them `unchanged`. `space service install` manages ai-space's own LaunchAgent
-  (`ai.space.server.plist`), logging to `<workspace>/logs/space.log`, and `space logs space` reads
-  that file automatically on macOS (`SPACE_SERVICE_LOGS` is disallowed under
+  (`ai.space.server.plist`), logging to `<workspace>/logs/space.log`, kept under 10 MiB the same way
+  (`space.log.1`), and `space logs space` reads both files automatically on macOS (`SPACE_SERVICE_LOGS` is disallowed under
   `SPACE_SUPERVISOR=space`).
 
 ## Not in v1

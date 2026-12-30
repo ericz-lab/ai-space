@@ -566,7 +566,7 @@ The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk)
 
 ### src/space/logs/
 
-An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
+An app's log through the operator's command template (`SPACE_SERVICE_LOGS`, `journalctl` by default) until ai-space collects logs itself: `logs.ts` (template, the shell wrapper that forwards the kill, line reader), `own-log.ts` (ai-space's own `logs/space.log` on macOS and Windows: kept under 10 MiB, and read with the generation before), `api.ts` (`GET /api/apps/:app/logs`, text or SSE follow), `index.ts` (what the rest of ai-space imports).
 
 Design in `docs/cli.md`.
 
