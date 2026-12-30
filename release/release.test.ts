@@ -412,6 +412,23 @@ describe("the archive's installer without the background service", () => {
       expect(await readlink(join(home, ".local", "bin", "space"))).toBe(join(home, "prefix", "current", "bin", "space"));
       const asked = (await Bun.file(marks).text()).trim().split("\n");
       expect(asked).toEqual(["service workspace", "init", "service workspace", "init"]);
+
+      // Older releases: the three newest stay, however slowly the shell writes. With the list of
+      // them piped to `grep -q`, a match before the last line counted as none, and the release went.
+      const releases = join(home, "prefix", "releases");
+      for (const [i, version] of ["9.9.8", "9.9.7", "9.9.6"].entries()) {
+        await mkdir(join(releases, version));
+        const at = new Date(Date.now() - (i + 1) * 3_600_000);
+        await utimes(join(releases, version), at, at);
+      }
+      const now = new Date();
+      await utimes(join(releases, "9.9.9"), now, now);
+      const slow = join(dir, "slow-printf.sh");
+      await Bun.write(slow, `printf() {\n  if [ "$1" != '%s\\n' ]; then builtin printf "$@"; return; fi\n  builtin printf "$@" | while IFS= read -r line; do echo "$line"; sleep 0.1; done\n}\n`);
+      const p = Bun.spawn(["bash", join(src, "install.sh")], { env: { ...env, BASH_ENV: slow }, stdout: "ignore", stderr: "pipe" });
+      const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+      expect({ code, err }).toEqual({ code: 0, err: "" });
+      expect((await readdir(releases)).sort()).toEqual(["9.9.7", "9.9.8", "9.9.9"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
