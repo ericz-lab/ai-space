@@ -222,3 +222,12 @@ test("a bare address ends before a closing quote, a dash, a bracket, kana and Ha
   for (const [before, after] of [["“", "”和"], ["‘", "’"], ["", "——然后"], ["", "–b"], ["", "…"], ["«", "»"], ["[see ", "]"], ["([", "])."], ["", "を開く"], ["", "대로"], ["《", "》"]]) expect(mdHtml(`${before}${url}${after}`)).toBe(`<p>${before}${a(url)}${after}</p>`);
   for (const own of ["https://e.com/?a[]=1", "https://e.com/a[0]", "http://[::1]", "https://e.com/a-b_c"]) expect(mdHtml(`[${own}]`)).toBe(`<p>[${a(own)}]</p>`);
 });
+
+test("a link or a picture with a title is one, without the title", () => {
+  for (const s of ['[Docs](https://e.com/a "The docs (new)")', "[Docs](https://e.com/a 'The docs')", '[Docs](<https://e.com/a> "x" )']) expect(mdHtml(s)).toBe(`<p>${a("https://e.com/a", "Docs")}</p>`);
+  expect(mdHtml('[x](src/a.ts:3 "a")')).toBe('<p><span class="md-file" title="src/a.ts">x</span></p>');
+  const localImage = (path: string) => `/image?path=${encodeURIComponent(path)}`;
+  expect(mdHtml('[p](/w/a.png)\n\n![p](/w/a.png "t")', { localImage }).match(/<img/g)).toHaveLength(1);
+  expect(mdHtml('[x](https://e.com/a" onclick="b)')).not.toContain('" onclick');
+  expect(mdHtml('[x](javascript:alert.x "t")')).not.toMatch(/<a|<span|<button/);
+});

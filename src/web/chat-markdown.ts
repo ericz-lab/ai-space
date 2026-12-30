@@ -71,11 +71,13 @@ const BACKSLASH = "\x01";
 const backslashes = (s: string) => s.replaceAll(BACKSLASH, "\\");
 // Where a link or a picture leads: in angle brackets anything, spaces too; else up to the parenthesis that closes it, holding pairs of them (`app/(auth)/page.tsx`).
 const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
-const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))\)`;
+// Then a title, `"…"` or `'…'`, which is not shown.
+const title = (quoted: string) => String.raw`(?:[ \t]+(?:${quoted}|'[^'\n]*'))?[ \t]*`;
+const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))${title("&quot;(?:(?!&quot;).)*&quot;")}\)`;
 const PICTURE = new RegExp(String.raw`!\[([^\]]*)\]${TARGET}`, "g");
 const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
 /** The same of the source as written, before it is escaped. */
-const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))\)`, "g");
+const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))${title('"[^"\\n]*"')}\)`, "g");
 
 /** `__bold__`, not a name that holds or touches the marks: `mcp__github__search`, `src/__tests__/a.ts`, `__init__.py`. */
 const UNDERSCORED = /(^|[^A-Za-z0-9/\x01])__(?=\S)([^_]*[^_\s])__(?![A-Za-z0-9/\x01]|\.[A-Za-z0-9])/g;
