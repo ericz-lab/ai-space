@@ -58,6 +58,7 @@ import { shellUpdate, updateLink } from "../shared/update.ts";
 import { beginUpdate } from "./update/begin.ts";
 import { answerProbe } from "./update/probe.ts";
 import { SIGNIN_TAB, Views } from "./views.ts";
+import { zoomLevel } from "../shared/window-state.ts";
 import { WindowMemory } from "./window-memory.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
@@ -922,7 +923,7 @@ function toTemplate(spec: MenuSpec[]): MenuItemConstructorOptions[] {
     submenu: m.items.map((i): MenuItemConstructorOptions => {
       if (i.type === "separator") return { type: "separator" };
       if (i.type === "role") return { role: i.role as MenuItemConstructorOptions["role"], ...(i.label ? { label: i.label } : {}) };
-      return { label: i.label, enabled: i.enabled, ...(i.accelerator ? { accelerator: i.accelerator } : {}), ...(i.checked !== undefined ? { type: "checkbox" as const, checked: i.checked } : {}), click: () => runCommand(i.id) };
+      return { label: i.label, enabled: i.enabled, ...(i.accelerator ? { accelerator: i.accelerator } : {}), ...(i.hidden ? { visible: false, acceleratorWorksWhenHidden: true } : {}), ...(i.checked !== undefined ? { type: "checkbox" as const, checked: i.checked } : {}), click: () => runCommand(i.id) };
     }),
   }));
 }
@@ -992,6 +993,19 @@ register("open-in-browser", () => {
   const sp = spaces.get(selected);
   if (sp) external(sp.conn.url);
 });
+/** Zoom what the person reads: a page's window that has the keyboard, else the page in front (the shell, an app's tab), else the window's own. */
+function zoom(by: -1 | 0 | 1): void {
+  const front = BrowserWindow.getFocusedWindow();
+  const wc = front && front !== win && views.isPageWindow(front) ? front.webContents : (views.frontPage() ?? win?.webContents);
+  if (!wc || wc.isDestroyed()) return;
+  wc.setZoomLevel(zoomLevel(wc.getZoomLevel(), by));
+  // What stands over the page or beside it (the settings view, the window's top) follows, as after a pinch or Ctrl and the wheel.
+  wc.emit("zoom-changed", {}, by < 0 ? "out" : "in");
+  followTop();
+}
+register("zoom-in", () => zoom(1));
+register("zoom-out", () => zoom(-1));
+register("actual-size", () => zoom(0));
 register("devtools", () => win?.webContents.toggleDevTools());
 register("documentation", () => external("https://ai-space.me"));
 

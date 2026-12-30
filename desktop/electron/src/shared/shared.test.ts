@@ -111,6 +111,17 @@ describe("menu", () => {
       expect(all).toContain(accelerator("Mod+Shift+H", platform));
       expect(menus.find((m) => m.id === "space")!.items.some((i) => i.type === "command" && i.id === "select-space:B")).toBe(true);
     });
+  test("the View menu zooms, with + on its own key, with Shift and on the number pad", () => {
+    for (const lang of ["en", "zh"] as const) {
+      const view = buildMenu({ brand: "AI Space", platform: "win32", lang, connections: [], hasSpace: false, devtools: false }).find((m) => m.id === "view")!;
+      const items = view.items.flatMap((i) => (i.type === "command" ? [i] : []));
+      const keys = (id: string) => items.filter((i) => i.id === id).map((i) => i.accelerator);
+      expect(keys("zoom-in")).toEqual(["Control+Plus", "Control+=", "Control+numadd"]);
+      expect(keys("zoom-out")).toEqual(["Control+-", "Control+numsub"]);
+      expect(keys("actual-size")).toEqual(["Control+0", "Control+num0"]);
+      expect(items.filter((i) => !i.hidden).map((i) => i.label)).toEqual(lang === "en" ? ["Actual Size", "Zoom In", "Zoom Out"] : ["实际大小", "放大", "缩小"]);
+    }
+  });
   test("over the new shell there are no screens, and one history", () => {
     const menus = buildMenu({ brand: "AI Space", platform: "darwin", lang: "en", connections: [{ id: "A", name: "One" }], selected: "A", hasSpace: true, shell: true, devtools: false });
     const items = menus.flatMap((m) => m.items).flatMap((i) => (i.type === "command" ? [[i.id, i.label] as const] : []));

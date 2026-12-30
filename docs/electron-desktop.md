@@ -803,7 +803,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   main display, as large as before as far as there is room. Full screen waits until the screen is
   unlocked. A start with `--size` and the test runs neither read nor write it.
 - **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Library, Screens, New Screen, Settings, Previous and Next Page, Inbox, Chat,
-  Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. The commands act
+  Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. View has Actual Size, Zoom In and Zoom Out (Cmd/Ctrl with 0, + and −; + also
+  without Shift, and all three on the number pad) for the page in front: the Space's, an app's tab, a window a page opened. Chromium keeps the zoom per site. The commands act
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
   - Settings, Inbox and Terminal open that built-in's tab ([The panel's own pages](#the-panels-own-pages));
     Chat sets the panel's `#chat` link (the floating chat).
