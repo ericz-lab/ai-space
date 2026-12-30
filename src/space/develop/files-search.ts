@@ -115,7 +115,8 @@ export function withDirs(files: string[]): Entry[] {
   for (const f of files) {
     for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) dirs.add(f.slice(0, i));
   }
-  return [...files.map((path) => ({ path, dir: false })), ...[...dirs].map((path) => ({ path, dir: true }))];
+  // Git names an untracked repository inside this one as `nested/`: a directory, not a file.
+  return [...files.filter((f) => !f.endsWith("/")).map((path) => ({ path, dir: false })), ...[...dirs].map((path) => ({ path, dir: true }))];
 }
 
 // ---------------------------------------------------------------- listing

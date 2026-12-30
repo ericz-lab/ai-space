@@ -73,6 +73,10 @@ describe("ranking", () => {
     expect(names(rankPaths(entries("b.ts", "src/a.ts", "a.md"), ""))).toEqual(["src", "a.md", "b.ts", "src/a.ts"]);
   });
 
+  test("withDirs takes a nested repository, which git names with a slash, as a directory", () => {
+    expect(withDirs(["a.ts", "nested/"])).toEqual([{ path: "a.ts", dir: false }, { path: "nested", dir: true }]);
+  });
+
   test("withDirs adds every directory above a file once", () => {
     expect(withDirs(["a/b/c.ts", "a/d.ts"])).toEqual([
       { path: "a/b/c.ts", dir: false },
