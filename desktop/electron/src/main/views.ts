@@ -45,6 +45,7 @@ const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
+import { PageLoad } from "./page-load.ts";
 import { panelScript } from "./panel-commands.ts";
 import { type Followed, followShell, type FollowOptions } from "./shell-page.ts";
 import type { SettingsView } from "./settings-view.ts";
@@ -71,6 +72,8 @@ type Tab = {
   crashes: number[];
   /** Loads finished so far: a look at a blank page belongs to one load. */
   loads?: number;
+  /** Its loads of a paired Space's pages, which are begun again when nothing comes (page-load.ts). */
+  steady?: PageLoad;
   /** Windows its pages opened on the app's own origin (`decidePopup`), with their names, and whether each has shown a page yet. */
   popups: { win: BrowserWindow; name: string; committed?: boolean }[];
   /** When it was opened: the bar lists app and page tabs in that order. */
@@ -231,7 +234,7 @@ export class Views {
     // As a press on the page: Back passes over places a page went to without one.
     if (wc) return void wc.executeJavaScript(panelScript({ hash }, this.o.platform), true).catch((e) => this.o.log(`shell: ${(e as Error).message}`));
     tab.problem = null;
-    void tab.view.webContents.loadURL(shellUrl(space.conn.url, hash)).catch(() => {});
+    this.load(tab, shellUrl(space.conn.url, hash));
   }
 
   /** The Space has no shell any more, or is gone. */
@@ -374,6 +377,8 @@ export class Views {
     for (const list of [...this.tabs.values(), [...this.shells.values()]])
       for (const t of list) {
         if (this.alive(t) && t.view.webContents.id === wc.id) {
+          // It came, as a file: not asked for again.
+          t.steady?.over();
           if (t.id === SHELL_TAB) return null;
           if (carrierAction({ kind: "tab", committed: !!t.committed }) !== "close-tab") return null;
           this.o.log(`view: ${t.id} carried a download only; closed`);
@@ -405,7 +410,7 @@ export class Views {
     const key = space.conn.id.toLowerCase();
     let tab = this.tab(key, t.id);
     if (tab && this.alive(tab)) {
-      if (tab.view.webContents.getURL() !== t.url) void tab.view.webContents.loadURL(t.url).catch(() => {});
+      if (tab.view.webContents.getURL() !== t.url) this.load(tab, t.url);
       if (t.icon && !tab.icon) tab.icon = t.icon;
     } else {
       tab = this.create(space, t);
@@ -540,8 +545,9 @@ export class Views {
       if (tab.problem) {
         tab.problem = null;
         this.layout();
-        void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
-      } else wc.reload();
+        this.load(tab, wc.getURL() || tab.home);
+      } else if (tab.steady) tab.steady.start(wc.getURL() || tab.home, () => wc.reload());
+      else wc.reload();
     } else if (c === "browser") this.o.openExternal(browserUrl(wc.getURL() || undefined, tab.home));
     this.o.onChange();
   }
@@ -822,8 +828,47 @@ export class Views {
     } else this.appRules(space, tab, wc, t, leave);
     this.tintOf(tab, wc);
     this.common(space, tab, wc, t);
-    void wc.loadURL(t.url).catch(() => {});
+    if (space.conn.paired) this.steadyOf(space, tab, wc);
+    this.load(tab, t.url);
     return tab;
+  }
+
+  private load(tab: Tab, url: string): void {
+    if (tab.steady) return tab.steady.start(url);
+    void tab.view.webContents.loadURL(url).catch(() => {});
+  }
+
+  private steadyOf(space: Space, tab: Tab, wc: WebContents): void {
+    const steady = new PageLoad({
+      load: (url) => {
+        if (this.alive(tab)) void wc.loadURL(url).catch(() => {});
+      },
+      stop: () => this.alive(tab) && wc.stop(),
+      renew: () => space.steady.renew(),
+      failed: () => {
+        if (!this.alive(tab)) return;
+        this.o.log(`view: ${tab.id} nothing came`);
+        tab.problem = "offline";
+        tab.loading = false;
+        this.layout();
+        this.o.onChange();
+      },
+    });
+    tab.steady = steady;
+    wc.on("did-navigate", () => steady.came());
+    wc.on("dom-ready", () => steady.over());
+    wc.on("destroyed", () => steady.over());
+    // -3: stopped by us, or another load took its place.
+    wc.on("did-fail-load", (_e, code, _d, _url, isMainFrame) => isMainFrame && code !== -3 && steady.over());
+  }
+
+  /** The Space's connections are likely dead (main/index.ts `revive`): a load under way begins again, and its shell's pages look at theirs, as after a browser's own `online`. */
+  revive(connId: string): void {
+    for (const t of this.all()) {
+      if (t.connId.toLowerCase() !== connId.toLowerCase() || !this.alive(t)) continue;
+      t.steady?.retry();
+      if (t.shell && !t.problem && isPanelAddress(t.view.webContents.getURL(), t.space)) void t.view.webContents.executeJavaScript(`window.dispatchEvent(new Event("online"))`).catch(() => {});
+    }
   }
 
   /**
@@ -969,7 +1014,7 @@ export class Views {
       }
       tab.crashes = next.recent;
       setTimeout(() => {
-        if (this.alive(tab)) void wc.loadURL(wc.getURL() || tab.home).catch(() => {});
+        if (this.alive(tab)) this.load(tab, wc.getURL() || tab.home);
       }, next.delayMs);
     });
     wc.on("before-input-event", (e, input) => {
