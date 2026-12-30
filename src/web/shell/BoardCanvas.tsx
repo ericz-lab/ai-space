@@ -91,7 +91,7 @@ export default function BoardCanvas({ id, onZoom, ref, ...props }: CardsProps & 
     const was = viewOf(id);
     kept.current = was !== null;
     // Until the person moves the view, it follows the window; then only the cards stay in sight.
-    const measure = () => draw(kept.current ? keepInSight(was && view.current.z === 1 && view.current.x === PAD ? was : view.current, now.current.items, size()) : viewOn(now.current.items, size(), PAD));
+    const measure = () => draw(kept.current ? keepInSight(view.current, now.current.items, size()) : viewOn(now.current.items, size(), PAD));
     if (was) view.current = was;
     measure();
     const seen = new ResizeObserver(measure);
