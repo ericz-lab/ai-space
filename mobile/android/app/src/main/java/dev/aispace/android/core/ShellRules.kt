@@ -72,13 +72,15 @@ object ShellAddress {
 
     /**
      * The fragment a page of the panel is in the shell: `/#order=12` (a notification's or a receipt's link)
-     * and `/?page=orders&order=12` lead to the same page there. Null for any other address.
+     * and `/?page=orders&order=12` lead to the same page there. Null for any other address, and for `/?next=…`, the Space's sign-in.
      */
     fun fragment(url: URI, space: URI): String? {
         if (!ConnectionRules.sameOrigin(url, space) || url.path !in listOf("", "/", path)) return null
         url.rawFragment?.takeIf { it.isNotEmpty() }?.let { return "#$it" }
         val query = url.rawQuery ?: ""
-        return if (Urls.queryItems(query).firstOrNull()?.first == "page") "#$query" else "#/"
+        val items = Urls.queryItems(query)
+        if (items.any { it.first == "next" }) return null
+        return if (items.firstOrNull()?.first == "page") "#$query" else "#/"
     }
 
     /** Built-in pages by name (`orders`, or `builtin:orders` as a tile is keyed), those this app draws itself aside. */
