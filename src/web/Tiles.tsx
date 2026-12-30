@@ -1,6 +1,6 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type BlockAction, type CardAction, isImgIcon, peerApi, type WidgetBlock, type WidgetInfo } from "./api.ts";
-import { relTime } from "./format.ts";
+import { dateTime, relTime } from "./format.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
@@ -362,7 +362,7 @@ export function Widget({
             <button
               type="button"
               className={`widget-asof widget-refresh${outdated ? " outdated" : ""}${refreshing ? " busy" : ""}`}
-              title={`${new Date(asOf).toLocaleString()} · ${t("widget.refresh")}`}
+              title={`${dateTime(asOf, lang)} · ${t("widget.refresh")}`}
               aria-label={`${outdated ? t("widget.outdated", { time: relTime(asOf, lang) }) : relTime(asOf, lang)} · ${refreshing ? t("widget.refreshing") : t("widget.refresh")}`}
               disabled={!actLive}
               onClick={() => void refresh()}
@@ -373,7 +373,7 @@ export function Widget({
               {outdated ? t("widget.outdated", { time: relTime(asOf, lang) }) : relTime(asOf, lang)}
             </button>
           ) : (
-            <span className={`widget-asof${outdated ? " outdated" : ""}`} title={new Date(asOf).toLocaleString()}>
+            <span className={`widget-asof${outdated ? " outdated" : ""}`} title={dateTime(asOf, lang)}>
               {outdated ? t("widget.outdated", { time: relTime(asOf, lang) }) : relTime(asOf, lang)}
             </span>
           ))}
@@ -402,7 +402,7 @@ export function Widget({
       ) : w.ok ? (
         <div className="widget-list">
           {w.items.slice(0, tall ? 14 : 6).map((it, i) => (
-            <a key={i} href={it.url ? direct(it.url) : link} target="_blank" rel="noopener noreferrer">
+            <a key={i} href={(it.url ? direct(it.url) : link) || undefined} target="_blank" rel="noopener noreferrer">
               <span className="wi-text">{it.text}</span>
               {it.time && <span className="wi-time">{relTime(it.time, lang)}</span>}
             </a>
