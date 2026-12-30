@@ -41,7 +41,7 @@ export default function EarlierChats({ app }: { app: string }) {
           <div className="tk-kept">
             {chats.map((c) => (
               <button key={c.id} type="button" className="tk-menu-row" onClick={() => setChat(c)}>
-                <span className="tk-menu-label">{c.title}</span>
+                <span className="tk-menu-label" dir="auto">{c.title}</span>
                 <small>{relTime(c.at, lang)}</small>
               </button>
             ))}

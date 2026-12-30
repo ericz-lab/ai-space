@@ -537,7 +537,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 queue={queues[session.id] ?? []}
                 onQueueChange={(next) => setQueues((all) => ({ ...all, [session.id]: typeof next === "function" ? next(all[session.id] ?? []) : next }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
-                usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
+                usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, estimated: !!session.usage.estimated, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
                 onAside={ask}
                 onNewSession={() => newSession(projects?.find((x) => x.id === session.projectId) ?? null)}
               />

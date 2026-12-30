@@ -2,9 +2,19 @@ import { splitChoices } from "../space/agents/choices.ts";
 
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
-export const BARE_URL = /https?:\/\/[^\s<>　-〿一-鿿＀-￯]+/g;
+// It ends where bold or struck text around it does (`**https://…**, next`).
+export const BARE_URL = /https?:\/\/(?:(?!\*\*|~~)[^\s<>　-〿一-鿿＀-￯])+/g;
 // Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
-export const trimUrl = (u: string) => u.replace(/(?:[),.;:!?'"*]|&(?:gt|lt|quot);)+$/, "");
+// A closing parenthesis is trailing only when the address did not open it (`…/wiki/A_(b)`).
+export function trimUrl(u: string): string {
+  let extra = 0;
+  for (const c of u) extra += c === ")" ? 1 : c === "(" ? -1 : 0;
+  for (;;) {
+    const end = /(?:[,.;:!?'"*]|&(?:gt|lt|quot);)$/.exec(u)?.[0].length ?? (u.endsWith(")") && extra-- > 0 ? 1 : 0);
+    if (!end) return u;
+    u = u.slice(0, -end);
+  }
+}
 /**
  * Where a picture the reply names by its path on the agent's machine is fetched from
  * (`/api/agents/:app/:agent/sessions/:sid/image?path=`), or null when it cannot be: the
@@ -38,10 +48,46 @@ const IMAGE_PATH = /^\/[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
 // `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
 const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
+/** Code between backticks, and a character kept from being markup. */
+const CODE = /(`+)([\s\S]*?[^`])\1(?!`)/g;
+const ESCAPED = /\\([\\`*{}_\[\]()#+.!|>~-])/g;
+// Where a link or a picture leads: in angle brackets anything, spaces too; else up to the parenthesis that closes it, holding pairs of them (`app/(auth)/page.tsx`).
+const BARE_TARGET = String.raw`(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+`;
+const TARGET = String.raw`\((?:&lt;((?:(?!&[lg]t;).)+)&gt;|(${BARE_TARGET}))\)`;
+const PICTURE = new RegExp(String.raw`!\[([^\]]*)\]${TARGET}`, "g");
+const LINK = new RegExp(String.raw`(?<!!)\[([^\]]+)\]${TARGET}`, "g");
+/** The same of the source as written, before it is escaped. */
+const PICTURE_SOURCE = new RegExp(String.raw`!\[[^\]]*\]\((?:<([^<>\n]+)>|(${BARE_TARGET}))\)`, "g");
+
+/** Text between two `mark`s in `tag`: one opens before a character and closes after one, so `2 ** 3 ** 4` stays as written. */
+function between(text: string, mark: string, tag: string): string {
+  const parts = text.split(mark);
+  let out = parts[0]!;
+  let open: number | null = null;
+  for (let i = 1; i < parts.length; i++) {
+    if (open !== null && /\S$/.test(parts[i - 1]!)) {
+      out = `${out.slice(0, open)}<${tag}>${out.slice(open + mark.length)}</${tag}>`;
+      open = null;
+    } else {
+      if (open === null && /^\S/.test(parts[i]!)) open = out.length;
+      out += mark;
+    }
+    out += parts[i]!;
+  }
+  return out;
+}
+
 /** `drawn` holds the pictures the reply shows; without it, as in a table, a linked picture stays a link. */
 function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): string {
   const slots: string[] = [];
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
+  /** A target as written, its escaped characters read; null when it holds markup already made, which has no place in an attribute. */
+  const target = (raw: string): string | null => {
+    const said = raw.replace(/\x00(\d+)\x00/g, (_, index: string) => slots[Number(index)] ?? "");
+    return said.includes("<") ? null : said;
+  };
+  /** Where markup already made begins in an address, which ends there; its length without any. */
+  const markupAt = (url: string) => [...url.matchAll(/\x00(\d+)\x00/g)].find((m) => slots[Number(m[1])]?.includes("<"))?.index ?? url.length;
   const link = (url: string, label: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   /** A picture's address: an http(s) URL as written, a path on the agent's machine through `localImage`. */
   const imageSrc = (raw: string): string | null => {
@@ -53,18 +99,20 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
   const picture = (src: string, alt: string) => `<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`;
   // A slot may hold earlier ones: code in a link's label.
   const restore = (html: string): string => html.replace(/\x00(\d+)\x00/g, (_, index: string) => restore(slots[Number(index)] ?? ""));
-  return restore(escape(source)
-    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _ticks, code: string) => stash(`<code>${code}</code>`))
-    .replace(/\\([\\`*{}_\[\]()#+.!|>-])/g, (_, c: string) => stash(c))
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt: string, raw: string) => {
-      const src = imageSrc(raw);
+  const text = escape(source)
+    .replace(CODE, (_, _ticks, code: string) => stash(`<code dir="ltr">${code}</code>`))
+    .replace(ESCAPED, (_, c: string) => stash(c))
+    .replace(PICTURE, (whole, alt: string, spaced: string | undefined, bare: string | undefined) => {
+      const raw = target(spaced ?? bare!);
+      const src = raw && imageSrc(raw);
       return src ? stash(picture(src, alt)) : whole;
     })
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, label: string, url: string) => stash(link(url, label)))
-    // A file, by its name: the path is its title. In angle brackets the path may hold spaces.
+    // An address, or a file by its name: the path is its title.
     // A picture on the agent's machine is shown below its name: some agents only link what they drew.
-    .replace(/(?<!!)\[([^\]]+)\]\((?:&lt;((?:(?!&gt;)[^)])+)&gt;|([^)\s]+))\)/g, (whole, label: string, spaced: string | undefined, bare: string | undefined) => {
-      const raw = spaced ?? bare!;
+    .replace(LINK, (whole, label: string, spaced: string | undefined, bare: string | undefined) => {
+      const raw = target(spaced ?? bare!);
+      if (!raw) return whole;
+      if (/^https?:/.test(raw)) return stash(link(raw, label));
       const named = filePath(unescape(raw));
       const src = named.startsWith("/") ? imageSrc(raw) : null;
       if (src) {
@@ -78,10 +126,11 @@ function inline(source: string, opts: MdOptions = {}, drawn?: Set<string>): stri
       if (!opts.opensFile?.(file.path)) return stash(`<span class="md-file" title="${path}">${label}</span>`);
       return stash(`<button type="button" class="md-file" title="${path}" data-file="${path}"${file.line ? ` data-line="${file.line}"` : ""}>${label}</button>`);
     })
-    .replace(BARE_URL, (url) => { const clean = trimUrl(url); return stash(link(clean, clean)) + url.slice(clean.length); })
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(BARE_URL, (url) => { const clean = trimUrl(url.slice(0, markupAt(url))); return stash(link(clean, clean)) + url.slice(clean.length); })
+;
+  return restore(between(between(text, "**", "strong"), "~~", "del")
     .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/(?<!\*)\*(?=\S)([^*]*[^*\s])\*(?!\*)/g, "<em>$1</em>")
     .replace(/(^|\s)_([^_]+)_(?=\s|[.,!?]|$)/g, "$1<em>$2</em>"));
 }
 function cells(line: string): string[] {
@@ -89,8 +138,44 @@ function cells(line: string): string[] {
   return parts.map((s) => s.trim());
 }
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
+const FENCE = /^(`{3,}|~{3,})(.*)$/;
+const RULE = /^(-{3,}|\*{3,}|_{3,})$/;
+const HEADING = /^(#{1,6})\s+(.+)$/;
+const isSeparators = (row: string[]) => row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c));
 
-/** Small streaming-friendly renderer, shared by final replies and individual work messages. */
+/** What a line does with bold text: whether some is open at its end, and whether it closes what a line before it opened (`within`). */
+function boldOf(line: string, within: boolean): { open: boolean; closes: boolean } {
+  const parts = line.trim().replace(CODE, "x").replace(ESCAPED, "x").replace(BARE_URL, "x").split("**");
+  let open = within;
+  let closes = false;
+  for (let i = 1; i < parts.length; i++) {
+    if (open && /\S$/.test(parts[i - 1]!)) {
+      open = false;
+      closes = true;
+    } else if (!open && /^\S/.test(parts[i]!)) open = true;
+  }
+  return { open, closes: closes && within };
+}
+
+/** Bold text that goes on over the lines of a paragraph, each a paragraph here: every line of it gets marks of its own. */
+function boldByLine(lines: string[], from: number): void {
+  if (!lines[from]!.includes("**") || !boldOf(lines[from]!, false).open) return;
+  for (let k = from + 1; k < lines.length; k++) {
+    const t = lines[k]!.trim();
+    if (!t || FENCE.test(t) || RULE.test(t) || HEADING.test(t) || t.startsWith("> ") || listItem.test(lines[k]!) || (t.includes("|") && isSeparators(cells(lines[k + 1] ?? "")))) return;
+    if (!t.includes("**")) continue;
+    if (!boldOf(t, true).closes) return;
+    lines[from] = `${lines[from]!.trimEnd()}**`;
+    for (let j = from + 1; j < k; j++) lines[j] = `**${lines[j]!.trim()}**`;
+    lines[k] = `**${t}`;
+    return;
+  }
+}
+
+/**
+ * Small streaming-friendly renderer, shared by final replies and individual work messages. Each block takes its
+ * direction from its first words (`dir="auto"`); code reads from the left and has no say in it.
+ */
 export const mdHtml = (source: string, opts: MdOptions = {}): string => mdBlocks(source, opts).join("");
 
 /** The same by its blocks, one element each (a list, a table, a paragraph): as a reply is written only the last of them change. */
@@ -98,7 +183,7 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
   // The answers a reply offers are the shell's buttons (space/agents/choices.ts), never words.
   const source = splitChoices(reply).text;
   const lines = source.split("\n");
-  const drawn = new Set(Array.from(source.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g), (m) => filePath(m[1]!)));
+  const drawn = new Set(Array.from(source.matchAll(PICTURE_SOURCE), (m) => filePath((m[1] ?? m[2])!)));
   const blocks: string[] = [];
   let out = "";
   const lists: { indent: number; tag: "ol" | "ul" }[] = [];
@@ -110,9 +195,9 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
     out = "";
   };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const t = line.trim();
-    const fence = /^(`{3,}|~{3,})(.*)$/.exec(t);
+    let line = lines[i]!;
+    let t = line.trim();
+    const fence = FENCE.exec(t);
     if (fence) {
       closeLists();
       const code: string[] = [];
@@ -125,16 +210,16 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       continue;
     }
     const separators = cells(lines[i + 1] ?? "");
-    if (line.includes("|") && separators.length && separators.every((c) => /^:?-{3,}:?$/.test(c))) {
+    if (line.includes("|") && isSeparators(separators)) {
       closeLists();
       const headers = cells(line);
       if (headers.length === separators.length) {
         const cell = (value: string, index: number, tag: string) => {
           const sep = separators[index]!;
-          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : "left";
-          return `<${tag} style="text-align:${align}">${inline(value, opts)}</${tag}>`;
+          const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : sep.startsWith(":") ? "left" : "";
+          return `<${tag}${align && ` style="text-align:${align}"`}>${inline(value, opts)}</${tag}>`;
         };
-        out += `<div class="tblwrap"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
+        out += `<div class="tblwrap" dir="auto"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
         i++;
         while (i + 1 < lines.length && lines[i + 1]!.includes("|") && lines[i + 1]!.trim()) {
           const row = cells(lines[++i]!);
@@ -145,7 +230,12 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       }
     }
     if (!t) continue;
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { closeLists(); out += "<hr>"; continue; }
+    if (RULE.test(t)) { closeLists(); out += "<hr>"; continue; }
+    if (!HEADING.test(t) && !t.startsWith("> ")) {
+      boldByLine(lines, i);
+      line = lines[i]!;
+      t = line.trim();
+    }
     const item = listItem.exec(line);
     if (item) {
       const indent = item[1]!.replace(/\t/g, "    ").length;
@@ -155,17 +245,17 @@ export function mdBlocks(reply: string, opts: MdOptions = {}): string[] {
       if (lists.at(-1)?.indent === indent) out += "</li><li>";
       else {
         if (!lists.length) closeLists();
-        out += `<${tag}${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
+        out += `<${tag} dir="auto"${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
         lists.push({ indent, tag });
       }
       out += inline(item[3]!, opts, drawn);
       continue;
     }
     closeLists();
-    const heading = /^(#{1,6})\s+(.+)$/.exec(t);
-    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
-    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2), opts, drawn)}</blockquote>`;
-    else out += `<p>${inline(t, opts, drawn)}</p>`;
+    const heading = HEADING.exec(t);
+    if (heading) out += `<h${heading[1]!.length} dir="auto">${inline(heading[2]!, opts, drawn)}</h${heading[1]!.length}>`;
+    else if (t.startsWith("> ")) out += `<blockquote dir="auto">${inline(t.slice(2), opts, drawn)}</blockquote>`;
+    else out += `<p dir="auto">${inline(t, opts, drawn)}</p>`;
   }
   closeLists();
   return blocks;

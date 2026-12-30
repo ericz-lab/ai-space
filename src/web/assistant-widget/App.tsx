@@ -393,7 +393,7 @@ export function Assistant(props: {
             </div>
           )}
           {cs.msgs.map((m: Msg, i) => m.role === "user" ? (
-            <div key={i} className="msg user" data-msg={i}>
+            <div key={i} className="msg user" dir="auto" data-msg={i}>
               {m.images?.length ? <div className="chat-images">{m.images.map((img, j) => <img key={j} src={imageURL(img)} alt={img.name} />)}</div> : null}
               {m.text}
               {m.carried.length > 0 && <small className="carried" data-role="carried">{t("carried", { what: carriedText(m.carried) })}</small>}
@@ -440,6 +440,7 @@ export function Assistant(props: {
           {(contextError || imageError || voiceError || choiceError || stopError) && <p className="err" role="alert">{contextError || imageError || voiceError || choiceError || stopError}</p>}
           <div className="box">
             <textarea
+              dir="auto"
               ref={inputRef}
               rows={1}
               value={input}

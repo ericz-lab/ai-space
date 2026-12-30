@@ -65,6 +65,13 @@ const TRANSPORT =
 /** How the model gateway says a provider refused its key (gateway/service.ts), before the provider's own words. */
 export const KEY_REFUSED = "the provider refused its key";
 
+/** How a turn's error begins when its conversation could not be compacted (runtimes/live.ts), before the runtime's reason. */
+export const COMPACTION_FAILED = "the conversation could not be compacted";
+
+/** What was sent does not fit the model's context window, as the CLIs and vendors say it. */
+const TOO_LONG = /prompt is too long|(?:conversation|input|request|context) (?:is )?too long|context.?(?:length|window)[\w ]{0,20}exceed|exceed\w* (?:the |its |your )?(?:[\w']+ )?(?:maximum |max )?context|maximum context length|out of room in the model's context|上下文.{0,10}(?:过长|超出|超过)/i;
+export const tooLong = (error: string): boolean => TOO_LONG.test(error);
+
 /** Why a call failed, and when the account is back if the error said so. */
 export function classifyFailure(error: string, now = Date.now()): Failure {
   const text = error.trim();

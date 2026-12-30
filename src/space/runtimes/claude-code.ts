@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { apiCost } from "./anthropic-api.ts";
+import { TurnShares } from "./claude-figures.ts";
 import { ClaudeSettingsFiles } from "./claude-settings.ts";
 import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
@@ -258,7 +259,7 @@ export function turnCosts(link: Pick<GatewayLink, "trace">, run: string): (line:
     }
     if (ev?.type !== "result") return line;
     const trace = link.trace(run);
-    const { total_cost_usd: _, ...rest } = ev;
+    const { total_cost_usd: _, turn_cost_usd: _listed, ...rest } = ev;
     const own = trace?.costUsd !== undefined && before !== undefined && trace.costUsd >= before ? trace.costUsd - before : undefined;
     // An answer without a price leaves the rest of the process without a figure; a turn that was not answered cost nothing.
     before = trace?.unpriced?.length ? undefined : (trace?.costUsd ?? 0);
@@ -527,6 +528,19 @@ export function chatImageInput(t: ChatTurn): string {
   ] } }) + "\n";
 }
 
+/** A line of a one-shot turn's stream; a `result` line with what the turn used and cost (claude-figures.ts). */
+function withShare(shares: TurnShares, line: string): string {
+  if (!/"type"\s*:\s*"(result|system)"/.test(line)) return line;
+  let ev: Fields | null;
+  try {
+    ev = fieldsOrNull(JSON.parse(line));
+  } catch {
+    return line;
+  }
+  if (ev?.type === "system") shares.init(ev);
+  return ev?.type === "result" ? shares.result(line, ev) : line;
+}
+
 function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () => void } {
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
@@ -538,6 +552,7 @@ function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () =
   }
 
   let sessionSeen = false;
+  const shares = new TurnShares(!!t.sessionId);
   let reported: string | undefined;
   const stderr = new Response(proc.stderr).text();
   const emit = (line: string) => {
@@ -553,7 +568,7 @@ function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () =
         /* partial line */
       }
     }
-    cb.onEvent(line);
+    cb.onEvent(withShare(shares, line));
   };
 
   void (async () => {

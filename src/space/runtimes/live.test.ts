@@ -195,6 +195,19 @@ for (const which of ["claude", "codex"] as const) {
       expect(texts(after)[0]).toContain("echo: two");
     });
 
+    if (which === "claude") test("a compaction the CLI could not do fails the turn with its reason, and the conversation goes on", async () => {
+      const rt = make(which);
+      const first = turn(rt, { message: "one" });
+      await first.done;
+      const c = turn(rt, { message: "/compact fail:Conversation too long to summarize", command: "compact", sessionId: first.sid });
+      await c.done;
+      expect(c.error).toBe("the conversation could not be compacted: Conversation too long to summarize");
+      const after = turn(rt, { message: "two", sessionId: first.sid });
+      await after.done;
+      expect(after.error).toBeNull();
+      expect(texts(after)[0]).toContain("echo: two");
+    });
+
     test("a side question is answered on a copy while the conversation works on, and leaves no process", async () => {
       const rt = make(which);
       const main = turn(rt, { message: "wait" });

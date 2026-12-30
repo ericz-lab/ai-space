@@ -1,5 +1,5 @@
 import type { RunSource } from "../../space/agents/run-source.ts";
-import { classifyFailure, KEY_REFUSED, type FailureKind } from "../../space/model/failure.ts";
+import { classifyFailure, COMPACTION_FAILED, KEY_REFUSED, tooLong, type FailureKind } from "../../space/model/failure.ts";
 import type { GatewayChoices } from "../../space/runtimes/gateway-models.ts";
 import type { Key } from "../i18n.ts";
 
@@ -30,10 +30,15 @@ const SAYS: Record<Exclude<FailureKind, "auth" | "other">, Key> = { credit: "tal
  * (an address or a key of the CLI's own, an older run), it is neither: another model is what helps for certain.
  */
 export function failureWords(error: string, source: RunSource | undefined, now = Date.now()): FailureWords {
+  if (tooLong(error)) return { kind: "other", says: error.startsWith(COMPACTION_FAILED) ? "talk.fail.compact" : "talk.fail.tooLong", act: "model" };
   const { kind, resetsAt } = classifyFailure(error, now);
   if (kind === "auth") {
     if (source?.by === "gateway" || error.includes(KEY_REFUSED)) return { kind, says: "talk.fail.key", act: "key" };
     return source ? { kind, says: "talk.fail.signIn", act: "sign-in" } : { kind, says: "talk.fail.auth", act: "model" };
+  }
+  if (kind === "other" && error.startsWith(COMPACTION_FAILED)) {
+    // Too little was said to compact it: nothing to do about that, and nothing is wrong.
+    return /not enough messages/i.test(error) ? { kind, says: "talk.fail.compactEarly", act: "retry" } : { kind, says: "talk.fail.compact", act: "model" };
   }
   if (kind === "other") return { kind, says: "talk.fail.other", act: "retry" };
   if (kind === "quota" && resetsAt !== undefined) return { kind, says: "talk.fail.quotaUntil", act: "model", resetsAt };
@@ -43,7 +48,13 @@ export function failureWords(error: string, source: RunSource | undefined, now =
 /** A transcript has no word of its own for a turn that failed: Claude Code left its error there as the answer. */
 export function errorSaid(answer: string): string {
   const text = answer.trim();
-  return /^(?:API Error: |Not logged in · Please run \/login$|Invalid API key · )/.test(text) ? text : "";
+  return /^(?:API Error: |Not logged in · Please run \/login$|Invalid API key · |Prompt is too long$)/.test(text) ? text : "";
+}
+
+/** The words for a conversation that no longer fits, which the Develop page puts before the error; undefined for another failure. */
+export function longWords(error: string): Key | undefined {
+  const { says } = failureWords(error, undefined);
+  return says === "talk.fail.tooLong" || says === "talk.fail.compact" || says === "talk.fail.compactEarly" ? says : undefined;
 }
 
 /** Whether words of the answer only repeat the error: Claude Code writes it as its reply as well. */

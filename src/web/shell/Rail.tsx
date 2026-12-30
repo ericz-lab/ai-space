@@ -414,7 +414,7 @@ function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renam
     <li style={indent} aria-level={depth + 1} className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
       <a ref={row} className={`sh-row-main talk${mark === "new" || mark === "failed" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
         {depth > 0 && <span className="sh-branch" aria-hidden="true" />}
-        <span className="sh-label">{title}</span>
+        <span className="sh-label" dir="auto">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}
         {unsent ? <span className="sh-mark needs-you" role="img" aria-label={t("talk.kept.mark")} title={t("talk.kept.mark")} /> : <StateMark mark={mark} />}
       </a>
@@ -436,6 +436,7 @@ function RenameBox({ title, onDone }: { title: string; onDone: (title: string | 
   return (
     <input
       className="field sm sh-rename"
+      dir="auto"
       autoFocus
       value={value}
       maxLength={200}

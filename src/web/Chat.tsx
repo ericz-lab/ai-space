@@ -1068,7 +1068,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
             <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
           ) : (
-            <div key={i} data-msg={i} className={`msg ${m.role}`}>
+            <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}
                 {m.steps?.length ? stepGroups(m.steps).map((step) => Array.isArray(step) ?
@@ -1121,6 +1121,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" multiple onChange={(e) => { void addImages(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <button className="chat-attach" title={t("chat.addImages")} aria-label={t("chat.addImages")} disabled={readingImages || images.length >= 4} onClick={() => fileRef.current?.click()}><Glyph name="attach" size={18} weight={1.3} /></button>
           <textarea
+            dir="auto"
             ref={inputRef}
             rows={1}
             value={input}

@@ -31,6 +31,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
             {editing?.i === i ? (
               <textarea
                 className="develop-queued-edit"
+                dir="auto"
                 aria-label={t("develop.queue.edit")}
                 value={editing.text}
                 rows={Math.min(5, editing.text.split("\n").length)}
@@ -51,7 +52,7 @@ export default function QueueList({ queue, onChange, onSendNow, running, title }
                 }}
               />
             ) : (
-              <button type="button" className="develop-queued-text" title={t("develop.queue.edit")} onClick={() => setEditing({ i, text: q.message })}>
+              <button type="button" className="develop-queued-text" dir="auto" title={t("develop.queue.edit")} onClick={() => setEditing({ i, text: q.message })}>
                 {q.message || "…"}
                 {q.images.length > 0 && <small> · {t("develop.queue.images", { n: q.images.length })}</small>}
               </button>

@@ -96,7 +96,7 @@ export function GroupCentre({ group, messages, run, stopping, onStop, err, focus
     return cause ? t("orders.group.handedBy", { name: name(cause.speaker) }) : undefined;
   };
   const row = (m: GroupMessageView) => {
-    if (m.speaker === "person") return <div key={m.id} className="orders-msg person">{m.text}</div>;
+    if (m.speaker === "person") return <div key={m.id} dir="auto" className="orders-msg person">{m.text}</div>;
     if (m.status === "held") {
       const from = m.cause !== undefined ? byId.get(m.cause)?.speaker ?? "" : "";
       return <p key={m.id} className="orders-quiet orders-held" role="status"><StatusGlyph kind="needs" /> {t("orders.group.held", { from: name(from), to: name(m.text), n: 4 })}</p>;
@@ -256,6 +256,7 @@ export function GroupComposer({ group, onSent, running, inputRef, initialText, i
           </div>
         )}
         <textarea
+          dir="auto"
           ref={(el) => {
             (own as { current: HTMLTextAreaElement | null }).current = el;
             if (inputRef) (inputRef as { current: HTMLTextAreaElement | null }).current = el;

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { type Decoder, decode, lenient, nullable, number, object, oneOf, string } from "../decode.ts";
+import { type Decoder, decode, lenient, nullable, number, object, oneOf, optional, string } from "../decode.ts";
+import type { Totals } from "../runtimes/claude-figures.ts";
 import { addMissingColumns } from "../sqlite.ts";
 
 /**
@@ -226,7 +227,7 @@ export class DevelopStore {
 
 /**
  * A session's running totals over its turns: the four token kinds, the cost (reported, else priced;
- * `unpriced` counts the turns with neither), the context after the last turn and its window, and the
+ * `unpriced` counts the turns with neither, `estimated` those priced at list prices), the context after the last turn and its window, and the
  * last turn on its own. What the composer's ring and the transcript's footer read.
  */
 export type SessionUsage = {
@@ -236,6 +237,7 @@ export type SessionUsage = {
   cacheWriteTokens: number;
   costUsd: number | null;
   unpriced: number;
+  estimated?: number;
   turns: number;
   contextTokens: number | null;
   contextWindow: number | null;
@@ -261,6 +263,7 @@ const STATUS_COLUMNS: [string, string][] = [
   ["status", "TEXT NOT NULL DEFAULT 'idle'"],
   ["usage", "TEXT"],
   ["notice", "TEXT"],
+  ["totals", "TEXT"],
   ["title_by", "TEXT NOT NULL DEFAULT 'auto'"],
 ];
 
@@ -270,10 +273,11 @@ function migrateStatus(db: Database): void {
 }
 
 const usageDecoder: Decoder<SessionUsage> = object({
-  inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, costUsd: nullable(number), unpriced: number, turns: number,
+  inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, costUsd: nullable(number), unpriced: number, estimated: optional(number), turns: number,
   contextTokens: nullable(number), contextWindow: nullable(number), model: nullable(string),
   lastTurn: nullable(object({ tokens: number, costUsd: nullable(number), durationMs: number, model: nullable(string) })),
 });
+const totalsDecoder: Decoder<Totals> = object({ costUsd: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number });
 const noticeDecoder: Decoder<SessionNotice> = object({ kind: oneOf(["budget", "limit"] as const), message: string, resetsAt: nullable(number), at: number });
 
 const read = <T>(json: string | null, d: Decoder<T>, what: string): T | null => {
@@ -308,6 +312,15 @@ export class DevelopStatusStore {
 
   setUsage(id: number, usage: SessionUsage): void {
     this.db.query("UPDATE develop_sessions SET usage = ? WHERE id = ?").run(JSON.stringify(usage), id);
+  }
+
+  /** What the session's conversation had spent as its runtime last said it (runtimes/claude-figures.ts); a rewound one goes on from these too. */
+  totals(id: number): Totals | undefined {
+    return read(this.db.query<{ totals: string | null }, [number]>("SELECT totals FROM develop_sessions WHERE id = ?").get(id)?.totals ?? null, totalsDecoder, "develop session totals") ?? undefined;
+  }
+
+  setTotals(id: number, totals: Totals | null): void {
+    this.db.query("UPDATE develop_sessions SET totals = ? WHERE id = ?").run(totals ? JSON.stringify(totals) : null, id);
   }
 
   setNotice(id: number, notice: SessionNotice | null): void {

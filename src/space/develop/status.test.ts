@@ -23,7 +23,7 @@ import { DevelopService, type SessionView } from "./service.ts";
 import { DEVELOP_TURN_TAG, DevelopStatus, type DevelopNotification, type TurnRow, addTurn, cleanTitle, turnCost } from "./status.ts";
 import { DevelopStatusStore, DevelopStore } from "./store.ts";
 import { TurnLog } from "./turn-log.ts";
-import { limitOf, reportedCost, turnReport } from "./usage.ts";
+import { limitOf, turnReport, turnShare } from "./usage.ts";
 
 /**
  * Usage and status of the Develop page (docs/develop.md#usage-and-status): what the runtimes'
@@ -49,15 +49,16 @@ describe("what the runtimes report", () => {
     expect(r.limits).toEqual([]);
   });
 
-  test("Claude Code's cost is the process's running total: a turn gets its own share, or none when that cannot be told", async () => {
+  test("a turn whose cost the runtime could not take out: from the conversation's totals before it, or none when that cannot be told", async () => {
     const results = (await Bun.file(FIXTURE).text()).split("\n").filter((l) => l.includes('"type":"result"') && l.includes("total_cost_usd"));
-    const [one, two] = results.map((l) => turnReport([l]).results[0]!);
-    const first = reportedCost([one!], undefined);
+    const [one, two] = results.map((l) => turnReport([l]));
+    const first = turnShare(one!, undefined);
     expect(first.costUsd).toBeCloseTo(0.0995355, 7);
-    const second = reportedCost([two!], first.after);
+    const second = turnShare(two!, first.after);
     expect(second.costUsd).toBeCloseTo(0.1053469 - 0.0995355, 7);
-    // The same line without the earlier totals: its total is not its own, so no figure.
-    expect(reportedCost([two!], undefined).costUsd).toBeUndefined();
+    expect(second.usage).toEqual({ inputTokens: 4, outputTokens: 15, cacheReadTokens: 46854, cacheWriteTokens: 242 });
+    // The same line without the earlier totals: its total is not its own, so no figure, and the next turn has one to compare with.
+    expect(turnShare(two!, undefined)).toEqual({ usage: second.usage!, after: second.after! });
     // Then the list price, when the model has one; else nothing.
     const usage = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
     expect(turnCost({ usage }, "m", { input: 3, output: 15 })).toBe(3);
@@ -65,11 +66,40 @@ describe("what the runtimes report", () => {
     expect(turnCost({ usage, costUsd: 0.5 }, "m", { input: 3, output: 15 })).toBe(0.5);
   });
 
-  test("a turn through the model gateway says its own cost: summed, with no totals to compare", () => {
+  /** A result line: the main conversation's own tokens, and the totals with the cost. */
+  const resultLine = (own: number, total: number, cost: number, more: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: "result", usage: { input_tokens: own, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, total_cost_usd: cost, modelUsage: { "claude-opus-5-6": { inputTokens: total, outputTokens: 10, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: cost } }, ...more });
+  const before = { costUsd: 7, inputTokens: 500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const child = JSON.stringify({ type: "assistant", parent_tool_use_id: "toolu_1", message: { model: "claude-haiku-5-5", usage: { input_tokens: 9, output_tokens: 1 } } });
+
+  test("a resumed turn that ran subagents: the growth since the totals known, its tokens too; more than its own without them is not guessed", () => {
+    expect(turnShare(turnReport([child, resultLine(20, 900, 8.5)]), before)).toMatchObject({ costUsd: 1.5, usage: { inputTokens: 400, outputTokens: 10 }, after: { costUsd: 8.5, inputTokens: 900 } });
+    expect(turnShare(turnReport([resultLine(20, 900, 8.5, { subagent_stats: { spawned: 2 } })]), before).costUsd).toBe(1.5);
+    const without = turnShare(turnReport([resultLine(20, 900, 8.5)]), before);
+    expect(without.costUsd).toBeUndefined();
+    expect(without.usage).toMatchObject({ inputTokens: 20 });
+    // Nothing known of the totals before, or totals lower than those: the old spending is in there, or it is another count.
+    expect(turnShare(turnReport([child, resultLine(20, 900, 8.5)]), undefined).costUsd).toBeUndefined();
+    expect(turnShare(turnReport([child, resultLine(20, 400, 2)]), before).costUsd).toBeUndefined();
+    // Totals that started at zero with this turn are its own, whatever was known before.
+    expect(turnShare(turnReport([resultLine(20, 20, 0.1)]), before).costUsd).toBe(0.1);
+  });
+
+  test("a turn whose own share the runtime says: summed, subagents included, the totals kept for the next", () => {
     const line = (cost?: number) => JSON.stringify({ type: "result", usage: { input_tokens: 4, output_tokens: 2 }, modelUsage: { "a/b": { inputTokens: 400, outputTokens: 200 } }, ...(cost !== undefined ? { turn_cost_usd: cost } : {}) });
-    const before = { costUsd: 7, inputTokens: 396, outputTokens: 198 };
-    expect(reportedCost(turnReport([line(0.25), line(0.5)]).results, before)).toEqual({ costUsd: 0.75 });
-    expect(reportedCost(turnReport([line(0.25), line()]).results, before)).toEqual({});
+    const usage = { inputTokens: 8, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    // Through the model gateway: no totals.
+    expect(turnShare(turnReport([line(0.25), line(0.5)]), before)).toEqual({ costUsd: 0.75, usage });
+    expect(turnShare(turnReport([line(0.25), line()]), before)).toEqual({ usage });
+    const said = turnReport([resultLine(20, 900, 8.5, { turn_cost_usd: 1.5, turn_usage: { input_tokens: 400, output_tokens: 10 } })]);
+    expect(said.usage).toMatchObject({ inputTokens: 400 });
+    expect(turnShare(said, undefined)).toMatchObject({ costUsd: 1.5, usage: { inputTokens: 400 }, after: { costUsd: 8.5 } });
+  });
+
+  test("the turn's model and context are the conversation's own, though a subagent's model spent more", () => {
+    const main = JSON.stringify({ type: "assistant", message: { model: "claude-sonnet-5-5", usage: { input_tokens: 70, output_tokens: 1 } } });
+    const r = turnReport([main, child, JSON.stringify({ type: "result", modelUsage: { "claude-haiku-5-5": { costUSD: 3, contextWindow: 200_000 }, "claude-sonnet-5-5[1m]": { costUSD: 1, contextWindow: 1_000_000 } } })]);
+    expect(r).toMatchObject({ model: "claude-sonnet-5-5[1m]", contextWindow: 1_000_000, contextTokens: 70, subagents: true });
   });
 
   test("a rate limit line: the window, how it stands, its reset in milliseconds", () => {
@@ -84,7 +114,7 @@ describe("what the runtimes report", () => {
     // Codex's turn id, as codex-live writes it once `turn/start` answered: kept with the turn.
     expect(turnReport(['{"type":"system","subtype":"runtime_turn","turn_id":"019b2f4e-0c1d-7a00-8e3b-5a9c2d1f0e77"}']).runtimeTurn).toBe("019b2f4e-0c1d-7a00-8e3b-5a9c2d1f0e77");
     expect(turnReport(['{"type":"system","subtype":"runtime_turn","turn_id":"bad id with spaces"}']).runtimeTurn).toBeUndefined();
-    expect(reportedCost(codex.results, undefined).costUsd).toBeUndefined();
+    expect(turnShare(codex, undefined).costUsd).toBeUndefined();
     const bare = turnReport(['{"type":"result","session_id":"s","is_error":false,"result":""}']);
     expect(bare.usage).toBeUndefined();
     expect(bare.contextTokens).toBeUndefined();
@@ -118,6 +148,7 @@ describe("a Developer turn's usage and status", () => {
   const titled: string[] = [];
   let refusal: { message: string; resetsAt: number } | undefined;
   let inShell = 0;
+  let listPrice: { input: number; output: number } | undefined;
   let titleAnswer: string | undefined = "Look at the cart";
   let develop: DevelopService;
   let status: DevelopStatus;
@@ -154,7 +185,7 @@ describe("a Developer turn's usage and status", () => {
       ledger: (row) => rows.push(row),
       budget: () => refusal,
       shown: (id) => id === inShell,
-      price: () => undefined,
+      price: () => listPrice,
       notify: async (n) => void sent.push(n),
       title: async (message) => {
         titled.push(message);
@@ -264,6 +295,33 @@ describe("a Developer turn's usage and status", () => {
     await until(kept.id, (x) => x.state === "done");
     await Bun.sleep(20);
     expect((await view(kept.id)).title.startsWith("fixture:")).toBe(true);
+  });
+
+  test("a turn's cost and tokens hold its subagents': in a new process, in the same one, and in one that resumed the conversation", async () => {
+    const s = await newSession();
+    const sid = "cafe0105-0000-4000-8000-000000000000";
+    const call = { type: "assistant", parent_tool_use_id: "toolu_1", message: { model: "claude-haiku-5-5", content: [] }, session_id: sid };
+    const figures = (total: number, cost: number, more = {}) => ({ is_error: false, result: "ok", total_cost_usd: cost, usage: { input_tokens: 2000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 150 }, modelUsage: { "claude-sonnet-5-5": { inputTokens: total, outputTokens: 20150, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: cost } }, ...more });
+    const next = async (n: number, name: string, last: Record<string, unknown>, extra: Record<string, unknown>[] = []) => {
+      await turn(s.id, await fixture(name, sid, last, extra));
+      return (await until(s.id, (x) => x.usage?.turns === n && x.state === "done")).usage!;
+    };
+    expect(await next(1, "kids-1", figures(402_000, 1.5083), [call])).toMatchObject({ costUsd: 1.5083, estimated: 0, inputTokens: 402_000, outputTokens: 20_150 });
+    expect(rows.at(-1)).toMatchObject({ costUsd: 1.5083, usage: { inputTokens: 402_000 } });
+    // The same process: the growth.
+    expect((await next(2, "kids-2", figures(502_000, 2.0083, { usage: { input_tokens: 2000, output_tokens: 0 } }))).lastTurn!.costUsd).toBeCloseTo(0.5, 6);
+    // The process went; the next one goes on counting from what the conversation had spent.
+    await runtimes.closeLive();
+    expect((await next(3, "kids-3", figures(602_000, 2.2583, { usage: { input_tokens: 2000, output_tokens: 0 } }), [call])).lastTurn!.costUsd).toBeCloseTo(0.25, 6);
+    // Its CLI spent more meanwhile: what was known no longer holds, and the figure says that it is worked out.
+    await runtimes.closeLive();
+    status.cliUsed(s.id);
+    listPrice = { input: 3, output: 15 };
+    const last = await next(4, "kids-4", figures(902_000, 9), [call]);
+    listPrice = undefined;
+    expect(last).toMatchObject({ estimated: 1, lastTurn: { tokens: 2150 } });
+    expect(last.lastTurn!.costUsd).toBeLessThan(0.1);
+    expect(turnLog.of(s.id).map((t) => t.estimated ?? false)).toEqual([false, false, false, true]);
   });
 
   test("a turn a limit stopped says so with the reset time; it is in the ledger as an error", async () => {

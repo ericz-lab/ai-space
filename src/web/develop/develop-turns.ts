@@ -104,6 +104,8 @@ export type DevTurn = {
   durationMs?: number;
   usage?: TurnUsage;
   costUsd?: number;
+  /** The cost is worked out at list prices: the runtime did not say the turn's own. */
+  estimated?: boolean;
   error?: string;
   /** Seen here to its end: its run, and on whose account that ran, where the Space was certain (src/space/agents/run-source.ts). */
   run?: { id: string; source?: RunSource };
@@ -400,9 +402,10 @@ export class TurnBuilder {
       const turn = this.current(at);
       const ms = num(ev.duration_ms);
       if (ms !== undefined) turn.durationMs = ms;
-      const cost = num(ev.turn_cost_usd) ?? num(ev.total_cost_usd);
+      // `total_cost_usd` is the conversation's so far, never the turn's (src/space/runtimes/claude-figures.ts).
+      const cost = num(ev.turn_cost_usd);
       if (cost !== undefined) turn.costUsd = cost;
-      const u = rec(ev.usage);
+      const u = rec(ev.turn_usage) ?? rec(ev.usage);
       if (u && (num(u.input_tokens) !== undefined || num(u.output_tokens) !== undefined)) {
         turn.usage = { input: num(u.input_tokens) ?? 0, output: num(u.output_tokens) ?? 0, cacheRead: num(u.cache_read_input_tokens) ?? 0, cacheWrite: num(u.cache_creation_input_tokens) ?? 0 };
       }
@@ -473,7 +476,7 @@ export class TurnBuilder {
     if (images.length) turn.images = images;
     const n = num(ev.snapshot);
     if (n !== undefined && Number.isSafeInteger(n) && n > 0) turn.snapshot = n;
-    // What the Server logged of the run the message started (docs/develop.md#transcript): never estimated.
+    // What the Server logged of the run the message started (docs/develop.md#transcript).
     const logged = rec(ev.turn);
     if (logged) {
       const ms = num(logged.durationMs);
@@ -481,7 +484,10 @@ export class TurnBuilder {
       const u = rec(logged.usage);
       if (u && (num(u.inputTokens) !== undefined || num(u.outputTokens) !== undefined)) turn.usage = { input: num(u.inputTokens) ?? 0, output: num(u.outputTokens) ?? 0, cacheRead: num(u.cacheReadTokens) ?? 0, cacheWrite: num(u.cacheWriteTokens) ?? 0 };
       const cost = num(logged.costUsd);
-      if (cost !== undefined && cost >= 0) turn.costUsd = cost;
+      if (cost !== undefined && cost >= 0) {
+        turn.costUsd = cost;
+        if (logged.estimated === true) turn.estimated = true;
+      }
       const model = str(logged.model);
       if (model && !turn.model) turn.model = model;
     }
