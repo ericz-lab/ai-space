@@ -597,7 +597,7 @@ The team strip (each enabled member: waiting for you, working on n, or idle; a l
 
 #### Scheduled
 
-One line in the person's words goes to `POST /api/orders/schedules/propose` with the browser's zone; the proposal is a card with Create, Edit and Cancel; a 422 (no time understood) opens the form. The form has the title, the instruction, To, the model, a preset (daily, weekdays, weekly, every N hours, once; a cron the presets cannot say is kept as it is) and where each run goes. The list: the switch, the title and To, the cadence in words with its zone, the next and last run (the last opening its topic), why its last order was not given, Run now, Edit, Delete on a second click, and the note that a schedule runs only while the machine is on.
+One line in the person's words goes to `POST /api/orders/schedules/propose` with the browser's zone; the proposal is a card with Create, Edit and Cancel; a 422 (no time understood) opens the form. The form has the title, the instruction, To, the model, a preset (daily, weekdays, weekly, every N hours, once; a cron the presets cannot say is kept as it is) and where each run goes. Edit sends only the fields the person changed, so a new title leaves the next run where it was, and an edited cron keeps its own zone, which the line under the preset names. The list: the switch, the title and To, the cadence in words with its zone, the next and last run (the last opening its topic), why its last order was not given, Run now, Edit, Delete on a second click, and the note that a schedule runs only while the machine is on.
 
 #### Keys
 

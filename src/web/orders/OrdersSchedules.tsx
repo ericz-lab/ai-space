@@ -9,7 +9,7 @@ import { EmptyState, Loading } from "../States.tsx";
 import { imeKey } from "../ime-keys.ts";
 import { type HeadActions, OrdersHead } from "./OrdersConversation.tsx";
 import { type Member, machineOf, nameIn } from "../orders-rules.ts";
-import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, presetToSchedule, scheduleToPreset, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
+import { DEFAULT_PRESET, type Draft, PRESET_KINDS, type Preset, type Schedule, dayName, draftBody, draftOf, draftSchedule, scheduleWords, tomorrowAtNine, zonedDateTime } from "./orders-schedule.ts";
 
 /**
  * Scheduled orders (定时, docs/orders.md#scheduled-orders), in place of the centre and the rail. On
@@ -24,7 +24,6 @@ import { DEFAULT_PRESET, PRESET_KINDS, type Preset, type Schedule, dayName, pres
 
 export type ScheduleView = { id: number; title: string; text: string; to: string | null; model: string | null; schedule: Schedule; into: "new" | "same"; topicId: number | null; enabled: boolean; createdAt: string; lastAt: string | null; nextAt: string | null; lastOrderId: number | null; /** Why its last due order was not given, and when; absent from an older Space. */ lastError?: string | null; errorAt?: string | null };
 type Proposal = { title: string; text: string; schedule: Schedule; nextAt: string };
-type Draft = { id: number | null; title: string; text: string; to: string; model: string; preset: Preset; into: "new" | "same"; custom?: Schedule };
 
 const KIND_KEY: Record<Preset["kind"], Key> = { daily: "orders.sched.kind.daily", weekdays: "orders.sched.kind.weekdays", weekly: "orders.sched.kind.weekly", hours: "orders.sched.kind.hours", once: "orders.sched.kind.once" };
 
@@ -112,8 +111,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
   };
   const act = (p: Promise<unknown>) => p.then(() => { setErr(""); return load(); }).catch((e) => setErr(String((e as Error).message || e)));
   const edit = (s: ScheduleView) => {
-    const preset = scheduleToPreset(s.schedule, zone);
-    setDraft({ id: s.id, title: s.title, text: s.text, to: s.to ?? "director", model: s.model ?? "", preset: preset ?? DEFAULT_PRESET, into: s.into, ...(preset ? {} : { custom: s.schedule }) });
+    setDraft(draftOf(s, zone));
     setProposal(null);
   };
 
@@ -170,8 +168,7 @@ export default function OrdersSchedules({ members, options, head, onOpenOrder, p
                   {t("common.cancel")}
                 </button>
                 <button type="button" className="btn2 sm" onClick={() => {
-                  const preset = scheduleToPreset(proposal.schedule, zone);
-                  setDraft({ id: null, title: proposal.title, text: proposal.text, to: proposalTo, model: "", preset: preset ?? DEFAULT_PRESET, into: proposalInto, ...(preset ? {} : { custom: proposal.schedule }) });
+                  setDraft(draftOf({ id: null, title: proposal.title, text: proposal.text, to: proposalTo, model: null, schedule: proposal.schedule, into: proposalInto }, zone));
                 }}>
                   {t("orders.sched.edit")}
                 </button>
@@ -254,14 +251,17 @@ function ScheduleForm({ draft, members, options, zone, onCancel, onSave }: { dra
   let schedule: Schedule | null = null;
   let bad = "";
   try {
-    schedule = d.custom ?? presetToSchedule(d.preset, zone);
+    schedule = draftSchedule(d, zone);
   } catch (e) {
     bad = (e as Error).message;
   }
   const submit = async () => {
     if (!d.title.trim() || !d.text.trim() || !schedule || busy) return setErr(!schedule ? bad : t("orders.sched.needWords"));
+    const body = draftBody(d, zone, draft);
+    // Nothing changed: nothing to save.
+    if (!Object.keys(body).length) return onCancel();
     setBusy(true);
-    const ok = await onSave({ title: d.title.trim(), text: d.text.trim(), schedule, into: d.into, to: d.to === "director" ? null : d.to, model: d.model || null });
+    const ok = await onSave(body);
     setBusy(false);
     if (ok) setErr("");
   };
