@@ -1,4 +1,5 @@
 import { cleanEnv } from "../deploy/deploy.ts";
+import { spawnCollect } from "../runtimes/process.ts";
 import { array, boolean, decode, lenient, nullable, number, object, oneOf, optional, string } from "../decode.ts";
 
 /**
@@ -18,18 +19,12 @@ export const GH_LOG_TIMEOUT_MS = 60_000;
 
 /** `gh` as the Server runs it: no shell, no prompt, no pager, no colour, no update check, a time limit. */
 export const runGh: GhRunner = async (cwd, args, timeoutMs = GH_TIMEOUT_MS) => {
-  let proc;
   try {
-    proc = Bun.spawn(["gh", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...cleanEnv(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_SPINNER_DISABLED: "1", GH_PAGER: "cat", NO_COLOR: "1", CLICOLOR: "0", GIT_TERMINAL_PROMPT: "0" } });
+    const r = await spawnCollect(["gh", ...args], { cwd, timeoutMs, env: { ...cleanEnv(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_SPINNER_DISABLED: "1", GH_PAGER: "cat", NO_COLOR: "1", CLICOLOR: "0", GIT_TERMINAL_PROMPT: "0" } });
+    if (r.timedOut) return { code: 124, out: r.stdout.trim(), err: `gh took longer than ${Math.round(timeoutMs / 1000)} s and was stopped\n${r.stderr.trim()}`.trim() };
+    return { code: r.code ?? 1, out: r.stdout.trim(), err: r.stderr.trim() };
   } catch (e) {
     return { code: 127, out: "", err: `gh could not start: ${(e as Error).message}` };
-  }
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
-  try {
-    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return { code, out: out.trim(), err: err.trim() };
-  } finally {
-    clearTimeout(timer);
   }
 };
 
