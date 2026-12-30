@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { kindOf, servesOf } from "../space/gateway/kinds.ts";
 import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
 import { refusedWords } from "./CliSignIn.tsx";
 import Fold from "./Fold.tsx";
@@ -91,7 +92,7 @@ export default function GatewaySettings({ onModels }: { onModels?: () => void })
         {!g.unavailable && (
           <>
             <p className="sethead">{t("gateway.providers")}</p>
-            {g.providers.map((p) => <ProviderRow key={p.name} p={p} preset={g.presets.find((x) => x.name === p.preset)} fresh={fresh === p.name} editable={editable} busy={busy} run={runIn("providers")} lang={lang} t={t} />)}
+            {g.providers.map((p) => <ProviderRow key={p.name} p={p} preset={g.presets.find((x) => x.name === p.preset)} presets={g.presets} fresh={fresh === p.name} editable={editable} busy={busy} run={runIn("providers")} lang={lang} t={t} />)}
             {messages("providers")}
             {editable && (adding || g.providers.length === 0 ? (
               <AddProvider presets={g.presets} taken={g.providers.map((p) => p.name)} busy={busy} run={runIn("providers")} onDone={(name) => { setFresh(name); setAdding(false); }} onCancel={g.providers.length ? () => setAdding(false) : undefined} t={t} />
@@ -175,7 +176,7 @@ export const vendorName = (preset: string | undefined, label: string, t: T) => (
 const ratesMissing = (g: GatewayInfo) => g.providers.some((p) => Object.values(p.prices ?? {}).some((v) => v?.needsRate));
 
 /** One provider: a line with its models or its trouble; opened, its key, models and what can be done to it. */
-export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; /** Added just now. */ fresh?: boolean; start?: boolean; editable: boolean; busy: boolean; run: Run; lang: Lang; t: T }) {
+export function ProviderRow({ p, preset, presets = [], fresh, start, editable, busy, run, lang, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; presets?: GatewayPreset[]; /** Added just now. */ fresh?: boolean; start?: boolean; editable: boolean; busy: boolean; run: Run; lang: Lang; t: T }) {
   // One added without models goes straight to choosing them.
   const [open, setOpen] = useState<"" | "edit" | "key" | "remove">(fresh && editable && !p.models.length ? "edit" : "");
   const [tests, setTests] = useState<GatewayTest[] | null>(null);
@@ -192,12 +193,15 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
   };
   const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? refusedText(p, t) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
   const title = vendorName(p.preset, p.label || p.name, t);
+  const mute = p.serves.text !== true;
+  const count = t("gateway.modelCount", { n: p.models.length });
   return (
     // The name apps write, where the title does not already say it.
-    <Fold icon={<VendorMark preset={p.preset} />} title={title} note={title.toLowerCase() === p.name.toLowerCase() ? undefined : p.name} value={trouble || t("gateway.modelCount", { n: p.models.length })} warn={Boolean(trouble) && !p.disabled} start={start || fresh}>
+    <Fold icon={<VendorMark preset={p.preset} />} title={title} note={title.toLowerCase() === p.name.toLowerCase() ? undefined : p.name} value={trouble || (mute ? t("gateway.countNoChat", { count }) : count)} warn={Boolean(trouble) && !p.disabled} start={start || fresh}>
       <div className="gw-prov">
         <small>{keyText(p, t)}</small>
         <small>{p.models.length ? t("gateway.models", { list: p.models.slice(0, 6).map((m) => (p.kinds?.[m] && p.kinds[m] !== "text" ? `${m} (${kindLabel(p.kinds[m]!, t)})` : m)).join(", ") + (p.models.length > 6 ? ", …" : "") }) : t("gateway.noModels")}</small>
+        {mute && open !== "edit" && <NoChat serves={p.serves} known={editable ? knownMessages(p.openai, presets) : undefined} onUse={(base) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { messages: base }), t("gateway.edited", { name: p.name }))} busy={busy} t={t} />}
         {/* The vendor's base for speech or pictures that the preset leaves out: one click here, not only inside Edit. */}
         {editable && open !== "edit" && preset?.openaiOffer && !preset.openai && !p.openai && (
           <OpenaiOffer name={preset.name} offer={preset.openaiOffer} site={siteOf(preset.sites, p.messages)} current="" onUse={(base) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { openai: base }), t("gateway.offerUsed", { name: p.name, base }))} busy={busy} t={t} />
@@ -218,7 +222,7 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
             ))}
           </ul>
         )}
-        {open === "edit" && <ProviderEditor p={p} preset={preset} busy={busy} run={run} onDone={() => setOpen("")} t={t} />}
+        {open === "edit" && <ProviderEditor p={p} preset={preset} presets={presets} busy={busy} run={run} onDone={() => setOpen("")} t={t} />}
         {open === "key" && <KeyForm busy={busy} onSave={(key) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}/key`, { key }), t("gateway.keyReplaced", { name: p.name })).then((ok) => ok && setOpen(""))} t={t} />}
         {open === "remove" && <RemoveForm p={p} busy={busy} onRemove={(key) => void run(() => sendJson("DELETE", `/api/model/gateway/providers/${p.name}?key=${key}`), t("gateway.removed", { name: p.name }))} onCancel={() => setOpen("")} t={t} />}
         <details className="gw-facts">
@@ -237,7 +241,7 @@ const KIND_ORDER: Exclude<GatewayKind, "realtime">[] = ["text", "asr", "tts", "i
 export const kindLabel = (k: GatewayKind, t: T) => t(`gateway.kind.${k}`);
 
 /** What a provider can serve through the gateway: each kind, or why not (on hover and for screen readers). */
-export function Serves({ serves, t }: { serves: Record<Exclude<GatewayKind, "realtime">, true | string>; t: T }) {
+export function Serves({ serves, t }: { serves: Serves; t: T }) {
   return (
     <small className="gw-serves">
       <span className="cli-dim">{t("gateway.serves")}</span>
@@ -440,6 +444,47 @@ function siteOf(sites: GatewayPreset["sites"], messages: string | undefined): Ga
   return (Object.keys(sites) as GatewaySite[]).find((k) => sites[k].messages === m);
 }
 
+type Serves = GatewayProviderInfo["serves"];
+
+/**
+ * The Messages base of the vendor an OpenAI-style address belongs to, where the presets know one: the address
+ * most vendors show first cannot hold a conversation, the other one on the same host can. None when the
+ * host's bases differ by how the account pays (Volcengine Ark).
+ */
+export function knownMessages(openai: string | undefined, presets: GatewayPreset[]): string | undefined {
+  const host = hostOf(openai);
+  if (!host) return undefined;
+  const bases = presets.flatMap((p) => [p.messages, ...Object.values(p.sites ?? {}).map((s) => s.messages)]);
+  const found = [...new Set(bases.filter((b) => b && hostOf(b) === host))];
+  return found.length === 1 ? found[0] : undefined;
+}
+
+function hostOf(url: string | undefined): string | undefined {
+  return url && URL.canParse(url.trim()) ? new URL(url.trim()).host : undefined;
+}
+
+/** A provider without a Messages base cannot hold a conversation (docs/model-gateway.md#passthrough-and-what-that-means): what it is for, and the base it lacks when that is known. */
+function NoChat({ serves, known, onUse, busy, t }: { serves: Serves; known?: string; onUse: (base: string) => void; busy: boolean; t: T }) {
+  return (
+    <div className="gw-offer">
+      <span>{noChatText(serves, t)}</span>
+      {known && <div><button type="button" className="btn2" disabled={busy} onClick={() => onUse(known)}>{t("gateway.offerUse", { base: known })}</button></div>}
+    </div>
+  );
+}
+
+function noChatText(serves: Serves, t: T): string {
+  const what = (["asr", "tts", "image"] as const).filter((k) => serves[k] === true);
+  // None of the three: a realtime socket is all it has (Gemini's Live API).
+  return t("gateway.noChat", { what: (what.length ? what : (["realtime"] as const)).map((k) => kindLabel(k, t)).join(t("gateway.listSep")) });
+}
+
+/** What is said of a provider just added: in use only once it can answer (`chats`: a model of it is for conversations). */
+export function addedText(name: string, serves: Serves, chats: boolean, t: T): string {
+  // Its line opens above this with what it is for and what it lacks.
+  return t(serves.text !== true ? "gateway.addedNoChat" : chats ? "gateway.added" : "gateway.addedNoModel", { name });
+}
+
 /** International / China: one account works on one site only, so the key decides which. */
 function SiteSwitch({ sites, current, onPick, busy, t }: { sites: NonNullable<GatewayPreset["sites"]>; current: GatewaySite | undefined; onPick: (site: GatewaySite) => void; busy: boolean; t: T }) {
   return (
@@ -460,7 +505,7 @@ function SiteSwitch({ sites, current, onPick, busy, t }: { sites: NonNullable<Ga
 /** Add a provider: pick the vendor, then its key. */
 export function AddProvider({ presets, taken, busy, run, onDone, onCancel, start, t }: { presets: GatewayPreset[]; taken: string[]; busy: boolean; run: Run; onDone: (name: string) => void; /** Absent when there is nothing to go back to. */ onCancel?: () => void; /** A vendor picked at first; "" is an address of one's own. */ start?: string; t: T }) {
   const [vendor, setVendor] = useState<string | null>(start ?? null);
-  if (vendor !== null) return <ProviderForm key={vendor} preset={presets.find((x) => x.name === vendor)} taken={taken} busy={busy} run={run} onDone={onDone} onCancel={() => setVendor(null)} t={t} />;
+  if (vendor !== null) return <ProviderForm key={vendor} preset={presets.find((x) => x.name === vendor)} presets={presets} taken={taken} busy={busy} run={run} onDone={onDone} onCancel={() => setVendor(null)} t={t} />;
   return (
     <div className="gw-vendors">
       <p className="setnote">{t("gateway.pickVendor")}</p>
@@ -474,7 +519,7 @@ export function AddProvider({ presets, taken, busy, run, onDone, onCancel, start
 }
 
 /** The picked vendor's form: a key, and its site where it has two. The rest has an answer already and is under More options; an address of one's own has none, so it shows all. */
-function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { preset?: GatewayPreset; taken: string[]; busy: boolean; run: Run; onDone: (name: string) => void; onCancel: () => void; t: T }) {
+function ProviderForm({ preset: p, presets, taken, busy, run, onDone, onCancel, t }: { preset?: GatewayPreset; presets: GatewayPreset[]; taken: string[]; busy: boolean; run: Run; onDone: (name: string) => void; onCancel: () => void; t: T }) {
   const freeName = (base: string) => {
     let n = base;
     for (let i = 2; taken.includes(n); i++) n = `${base}-${i}`;
@@ -490,7 +535,11 @@ function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { pr
   const custom = !p;
   const body = () => ({ ...(p ? { preset: p.name } : { auth }), ...(messages.trim() ? { messages: messages.trim() } : {}), ...(openai.trim() ? { openai: openai.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}) });
   const ready = /^[a-z][a-z0-9-]{0,31}$/.test(name) && !taken.includes(name) && (custom ? Boolean(messages.trim() || openai.trim()) : Boolean(key.trim()));
-  const add = () => void run(() => sendJson("POST", "/api/model/gateway/providers", { name, models, kinds: kindsOf(models, kinds), ...body() }), t("gateway.added", { name })).then((ok) => ok && onDone(name));
+  const serves = servesOf({ preset: p?.name, messages: messages.trim() || p?.messages, openai: openai.trim() || p?.openai });
+  // An address of one's own says nothing until there is one.
+  const mute = serves.text !== true && (!custom || Boolean(openai.trim()));
+  const chats = models.some((m) => kindOf({ kinds, preset: p?.name }, m) === "text");
+  const add = () => void run(() => sendJson("POST", "/api/model/gateway/providers", { name, models, kinds: kindsOf(models, kinds), ...body() }), addedText(name, serves, chats, t)).then((ok) => ok && onDone(name));
   const nameField = (
     <label className="gw-field">
       <span>{t("gateway.name")}</span>
@@ -515,6 +564,7 @@ function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { pr
       <div><VendorMark preset={p?.name} /><b>{p ? vendorName(p.name, p.label, t) : t("gateway.custom")}</b></div>
       {custom && nameField}
       {custom && bases}
+      {mute && <NoChat serves={serves} known={knownMessages(openai, presets)} onUse={setMessages} busy={busy} t={t} />}
       <label className="gw-field">
         <span>{t("gateway.key")}</span>
         <input className="field sm" type="password" autoFocus={!custom} autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && ready) { e.preventDefault(); add(); } }} />
@@ -558,12 +608,14 @@ function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { pr
 }
 
 /** Edit a provider: its models, and its bases. */
-function ProviderEditor({ p, preset, busy, run, onDone, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; busy: boolean; run: Run; onDone: () => void; t: T }) {
+function ProviderEditor({ p, preset, presets, busy, run, onDone, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; presets: GatewayPreset[]; busy: boolean; run: Run; onDone: () => void; t: T }) {
   const sites = preset?.sites;
   const [models, setModels] = useState(p.models);
   const [kinds, setKinds] = useState<Record<string, GatewayKind>>(p.kinds ?? {});
   const [messages, setMessages] = useState(p.messages ?? "");
   const [openai, setOpenai] = useState(p.openai ?? "");
+  // An emptied base is the preset's again.
+  const serves = servesOf({ preset: p.preset, messages: messages.trim() || preset?.messages, openai: openai.trim() || preset?.openai });
   const save = () => {
     const body: Record<string, unknown> = { models, kinds: kindsOf(models, kinds) };
     if (messages.trim() !== (p.messages ?? "")) body.messages = messages.trim();
@@ -583,6 +635,7 @@ function ProviderEditor({ p, preset, busy, run, onDone, t }: { p: GatewayProvide
         <span>{t("gateway.openaiBase")}</span>
         <input className="field sm" value={openai} spellCheck={false} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
       </label>
+      {serves.text !== true && Boolean(preset || openai.trim()) && <NoChat serves={serves} known={knownMessages(openai, presets)} onUse={setMessages} busy={busy} t={t} />}
       {preset?.openaiOffer && !preset.openai && !p.openai && <OpenaiOffer name={preset.name} offer={preset.openaiOffer} site={siteOf(sites, messages.trim() || preset.messages)} current={openai} onUse={setOpenai} busy={busy} t={t} />}
       {p.preset && <small className="cli-dim">{t("gateway.baseClear")}</small>}
       <div className="setbtns">
