@@ -38,6 +38,7 @@ import dev.aispace.android.core.ShellRail
 import dev.aispace.android.core.ShellSupport
 import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
+import dev.aispace.android.core.SpaceTraces
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
 import dev.aispace.android.live.AccountStore
@@ -863,12 +864,16 @@ class AppModel(private val context: Context) {
     }
 
     fun remove(id: UUID) {
+        val gone = store.connection(id) ?: return
+        val profile = profile(id)
         discard(id)
+        context.getSharedPreferences("device-usage", Context.MODE_PRIVATE).edit().remove((ConnectionRules.origin(gone.url) ?: gone.url).toString()).apply()
         screens.forget(id)
         store.remove(id)
         if (selectedID == id) selectedID = store.defaultConnection?.id
-        // The profile's files go once no web view uses it any more.
+        // Its access and its data go now; the profile's files once no web view uses it any more.
         scope.launch {
+            profile.empty()
             delay(1000)
             SpaceProfile.delete(context, id)
         }
@@ -951,26 +956,25 @@ class AppModel(private val context: Context) {
         catalogs.remove(id)?.dismissAsks()
         storeUpdates.remove(id)
         storeOffers.remove(id)
-        prefs.edit().remove("${StoreRules.WELCOME_KEY}.$id").apply()
         panels.remove(id)?.stop()
         shells.remove(id)?.stop()
         shellSupports.remove(id)
         shellAsked.remove(id)
         rails.remove(id)
-        prefs.edit().remove("shell:$id").remove("shellGround:$id").apply()
-        loaders.remove(id)?.forget()
+        // The saved catalogue may never have been opened in this launch.
+        loaders.remove(id)?.forget() ?: cache.remove(id)
         settings.remove(id)
         backdrops.remove(id)
         AppPaths.backdrops(id).deleteRecursively()
         forgetChats(id)
         terminals.remove(id)?.closeAll()
         desktops.remove(id)?.closeAll()
-        prefs.edit().remove("desktopPrefs.$id").apply()
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
         AppPaths.icons(id).deleteRecursively()
         icons.remove(id)
         profiles.remove(id)
+        prefs.edit().apply { SpaceTraces.of(id, prefs.all.keys).forEach { remove(it) } }.apply()
     }
 
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */

@@ -102,6 +102,12 @@ class SpaceProfile(context: Context, val id: UUID) {
         }
     }
 
+    /** What a removed Space leaves: all of its profile's data. Where every Space shares the one profile, the others stay signed in. */
+    @MainThread
+    suspend fun empty() {
+        if (supported) clear()
+    }
+
     companion object {
         private const val TAG = "ai-space"
         private const val PREFIX = "space-"
