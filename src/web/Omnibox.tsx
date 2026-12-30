@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalcError, evaluate, format } from "../space/shortcuts/calc.ts";
 import ActionRunner, { ValueCard } from "./ActionRunner.tsx";
 import { getJson, recordOpen, sendJson } from "./api.ts";
-import { copyText } from "./clipboard.ts";
+import { copyText } from "./copy-text.ts";
 import { useLang } from "./i18n.ts";
 import type { Entry } from "./Library.tsx";
 import { opensByDefault, rank } from "../space/shortcuts/ranking.ts";

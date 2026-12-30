@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
 import type { AgentInfo } from "../api.ts";
 import type { ChatJob } from "../../space/agents/steps.ts";
-import { copyText } from "../clipboard.ts";
+import { copyText } from "../copy-text.ts";
 import { JobsBadge } from "../ChatToolRow.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { localized, useLang } from "../i18n.ts";

@@ -5,6 +5,7 @@
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { type BarItem, PRESS_MS, type MicLending, type BarOption, type PageMessage, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
+import { copyText } from "../copy-text.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { useAppearance } from "../theme.ts";
@@ -67,7 +68,7 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
 async function allow(m: Extract<PageMessage, { type: "pick" | "copy" | "open" }>, pressed: boolean, send: AppBar["send"]) {
   if (m.type === "open") return void (pressed && window.open(m.href, "_blank", "noopener,noreferrer"));
   if (m.type === "copy") {
-    const ok = pressed && (await navigator.clipboard.writeText(m.text).then(() => true, () => false));
+    const ok = pressed && (await copyText(m.text));
     return send({ type: "copied", id: m.id, ok });
   }
   if (!pressed) return send({ type: "files", id: m.id, files: [] });

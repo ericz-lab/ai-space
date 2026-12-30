@@ -7,6 +7,7 @@
  * scene id and time; when the scene got shorter, at the nearest time in it; the element by the
  * overlay (selector, then tag and text). A scene that is gone docks the pin as detached.
  */
+import { copyText } from "../../../copy-text.ts";
 import { clock, type Timed, type TimedScene } from "../../../../space/pages/kinds/motion/format.ts";
 import { hoverAt, pickAt } from "../../shared/cover.ts";
 import type { Chip, Rect } from "../../types.ts";
@@ -180,7 +181,7 @@ export const motion: WebKind = {
       sandbox: ctx.sandbox,
       ...(ctx.readOnly ? {} : { onComment: (s: TimedScene) => ctx.events.commentPart(s.id) }),
       onMarker: (key) => ctx.events.open(key),
-      onLink: (t) => void navigator.clipboard?.writeText(`${ctx.site.url}#t=${t}`),
+      onLink: (t) => void copyText(`${ctx.site.url}#t=${t}`),
       onFrames: () => built && tellAll(),
       onTime: () => {
         // Pins are placed again when the moment shown changes what is on screen, and every frame while one shows.

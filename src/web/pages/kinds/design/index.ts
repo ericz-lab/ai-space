@@ -3,6 +3,7 @@
  * with its own frame. The reference for a kind with parts: everything about comments goes through
  * the Surface it returns.
  */
+import { copyText } from "../../../copy-text.ts";
 import type { Placed } from "../../../../space/pages/kinds/design/format.ts";
 import { FrameAnchors } from "../../shared/frames.ts";
 import type { WebKind } from "../types.ts";
@@ -46,7 +47,7 @@ export const design: WebKind = {
       src: (b) => ctx.previewUrl(b.file),
       sandbox: ctx.sandbox,
       aloneHref: (b) => ctx.publicUrl(b.file),
-      onLink: (b) => void navigator.clipboard?.writeText(`${ctx.site.url}#board-${b.id}`),
+      onLink: (b) => void copyText(`${ctx.site.url}#board-${b.id}`),
       tools: (b) => {
         if (ctx.readOnly) return [];
         const c = document.createElement("button");

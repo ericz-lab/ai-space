@@ -2,6 +2,7 @@
  * A design on the pages port: the canvas alone, in any browser (served by src/kinds/design through
  * src/shell.ts). Boards load from their own files beside it; `#board-<id>` shows that board.
  */
+import { copyText } from "../../../copy-text.ts";
 import type { Placed, PlacedBoard } from "../../../../space/pages/kinds/design/format.ts";
 import { publicLang, readData, setHead, toast } from "../../shared/public.ts";
 import { Boards } from "./boards.ts";
@@ -27,7 +28,7 @@ const view = new Boards({
   onLink: (b) => {
     const url = `${location.href.split("#")[0]}#board-${b.id}`;
     history.replaceState(null, "", `#board-${b.id}`);
-    navigator.clipboard?.writeText(url).then(() => toast(s["design.copied"]!), () => toast(url));
+    void copyText(url).then((ok) => toast(ok ? s["design.copied"]! : url));
   },
 });
 const show = () => {

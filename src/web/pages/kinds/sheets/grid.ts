@@ -6,6 +6,7 @@
  * Used by the pages port's viewer (public.ts) and the app's viewer (index.ts), which adds comments
  * through `commenting` and `onPick`.
  */
+import { copyText } from "../../../copy-text.ts";
 import { showTab } from "../../shared/strip.ts";
 import { type Box, boxName, colName } from "../../../../space/pages/kinds/sheets/a1.ts";
 import type { Workbook } from "../../../../space/pages/kinds/sheets/format.ts";
@@ -797,8 +798,7 @@ export class Grid {
 
   private copyLink() {
     const url = this.o.linkFor(this.sheetId, this.box());
-    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(() => this.toast(this.o.t("sheets.linkCopied")), () => this.toast(url));
-    else this.toast(url);
+    void copyText(url).then((ok) => this.toast(ok ? this.o.t("sheets.linkCopied") : url));
   }
 
   // ---------------------------------------------------------------- the column menu: sort and filter

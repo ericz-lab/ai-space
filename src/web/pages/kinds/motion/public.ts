@@ -3,6 +3,7 @@
  * src/shell.ts). Scenes load from `_k/scene/<id>` beside it. `#t=12.5` opens at that moment,
  * `#scene-<id>` at that scene; the link button copies the moment shown.
  */
+import { copyText } from "../../../copy-text.ts";
 import { clock, type Timed } from "../../../../space/pages/kinds/motion/format.ts";
 import { publicLang, readData, setHead, toast } from "../../shared/public.ts";
 import { Player } from "./player.ts";
@@ -45,7 +46,7 @@ const player = new Player({
   onLink: (t) => {
     const url = `${location.href.split("#")[0]}#t=${t}`;
     history.replaceState(null, "", `#t=${t}`);
-    navigator.clipboard?.writeText(url).then(() => toast(w("copied")), () => toast(url));
+    void copyText(url).then((ok) => toast(ok ? w("copied") : url));
   },
 });
 window.addEventListener("hashchange", () => {
