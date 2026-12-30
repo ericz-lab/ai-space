@@ -99,7 +99,8 @@ const scheduleCmd = async (ctx: Ctx, argv: string[]) => {
   if (action === "rm") {
     const id = idOf();
     if (!(await confirm(ctx, flags.yes, `Delete scheduled order #${id}? Orders it gave stay.`))) return 1;
-    await c.delete(`/api/orders/schedules/${id}`);
+    const r = await c.delete(`/api/orders/schedules/${id}`);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
     ctx.print.line(`Schedule #${id} deleted`);
     return 0;
   }

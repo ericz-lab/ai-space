@@ -73,7 +73,8 @@ const show = async (ctx: Ctx, argv: string[]) => {
 const write = async (ctx: Ctx, argv: string[]) => {
   const { name, app } = one(argv);
   if (ctx.io.isTTY) throw new UsageError("pipe the file's text on stdin");
-  await (await ctx.client()).json("PUT", `${base(app)}/${encodeURIComponent(name)}`, { text: await ctx.io.stdin() });
+  const r = await (await ctx.client()).json("PUT", `${base(app)}/${encodeURIComponent(name)}`, { text: await ctx.io.stdin() });
+  if (ctx.flags.json) return ctx.print.data(r), 0;
   ctx.print.line(`wrote ${name}`);
   return 0;
 };
@@ -82,7 +83,8 @@ const write = async (ctx: Ctx, argv: string[]) => {
 const rm = async (ctx: Ctx, argv: string[]) => {
   const { name, app, flags } = one(argv, { yes: { kind: "bool" } });
   if (!(await confirm(ctx, flags.yes === true, `delete ${name} from the ${app ? `${app} app's` : "workspace"} memory?`))) return 1;
-  await (await ctx.client()).delete(`${base(app)}/${encodeURIComponent(name)}`);
+  const r = await (await ctx.client()).delete(`${base(app)}/${encodeURIComponent(name)}`);
+  if (ctx.flags.json) return ctx.print.data(r), 0;
   ctx.print.line(`deleted ${name}`);
   return 0;
 };
