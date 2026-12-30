@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
-import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } from "./api.ts";
+import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks, servePreview } from "./api.ts";
 import { cleanChips, Conversations } from "./chat.ts";
 import { loadConfig, siteUrl, type Config } from "./config.ts";
 import { PageError } from "./errors.ts";
@@ -552,6 +552,15 @@ describe("admin side", () => {
     const body = await v1.text();
     expect(body).toContain("<h1>one</h1>");
     expect(body).toContain('<script src="/pages/overlay.js"></script></body>');
+    // The same address in a tab of its own, without the overlay: neither copy answers for the other.
+    const asTab = (h: Record<string, string> = {}) => servePreview(store, new Request("http://127.0.0.1:8700/pages/preview/demo@1/", { headers: h }), { name: "demo", num: 1, rest: "/" }, { base: "/pages/preview/demo@1", tab: true });
+    const tab = await asTab();
+    expect(await tab.text()).not.toContain("overlay");
+    const [framed, tabbed] = [v1.headers.get("etag")!, tab.headers.get("etag")!];
+    expect((await get("/pages/preview/demo@1/", { "if-none-match": tabbed })).status).toBe(200);
+    expect((await asTab({ "if-none-match": framed })).status).toBe(200);
+    expect((await get("/pages/preview/demo@1/", { "if-none-match": framed })).status).toBe(304);
+    expect((await asTab({ "if-none-match": tabbed })).status).toBe(304);
     expect((await get("/pages/preview/demo@1")).headers.get("location")).toBe("/pages/preview/demo@1/");
     expect((await get("/pages/preview/demo@9/")).status).toBe(404);
     expect(await (await get("/pages/preview/demo@2/")).text()).toContain('<link href="/pages/preview/demo@2/a.css">');

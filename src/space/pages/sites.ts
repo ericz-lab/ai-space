@@ -107,6 +107,8 @@ export type Serve = {
   headers?: Record<string, string>;
   /** Rewrites HTML and CSS bodies (the preview injects the selection overlay and fixes root links). */
   rewrite?: (text: string, kind: "html" | "css") => string;
+  /** Which rewriting `rewrite` does, part of the ETag: one address can serve the same file in two forms. */
+  variant?: string;
 };
 
 export async function serveFile(s: Serve): Promise<Response> {
@@ -114,7 +116,7 @@ export async function serveFile(s: Serve): Promise<Response> {
   const entry = s.files[s.file] as FileEntry;
   const isHtml = entry.type.startsWith("text/html");
   const kind = isHtml ? "html" : entry.type.startsWith("text/css") ? "css" : null;
-  const etag = s.rewrite ? `"${entry.sha}-p1"` : `"${entry.sha}"`;
+  const etag = s.rewrite ? `"${entry.sha}-${s.variant ?? "p"}"` : `"${entry.sha}"`;
   const headers: Record<string, string> = {
     ...BASE_HEADERS,
     "content-type": entry.type,
