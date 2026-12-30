@@ -46,7 +46,8 @@ export class Saver {
   /** Saves what there is to save now; done when it is saved or could not be. */
   async flush(): Promise<void> {
     clearTimeout(this.timer);
-    if (this.running) await this.running;
+    // Again: another flush that waited too may have begun the next save.
+    while (this.running) await this.running;
     if (this.dirty && this.state !== "conflict") await this.run();
   }
 
