@@ -495,7 +495,7 @@ unknown session; an error answers `{ ok: false, error, reason? }`.
 
 | Route | |
 | --- | --- |
-| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedPaths, turns, pr }`; `pr` is `{ number, checks }` once looked up |
+| `GET …/git` | `{ git: false }` or `{ git: true, top, prefix, branch, head, upstream, ahead, behind, base, baseNote, changed, changedError, changedPaths, turns, pr }`; `changed` is null, and `changedError` says why, when `git status` failed (the tab's badge is then "?"); `pr` is `{ number, checks }` once looked up |
 | `GET …/diff?scope=uncommitted\|base\|turn[&turn=n]` | `{ diff: { scope, from, to, files, … } }` in the worktree diff's shape; 409 `not-git`, `no-base`, `no-turns`, 404 `no-turn` |
 | `GET …/tree?path=` | `{ path, entries: [{ name, path, kind, link, outside, ignored, size }], truncated }`, one directory (lazy) |
 | `GET …/file?path=[&raw=1]` | `{ file: { path, size, binary, image, text, truncated, limit } }`; `raw=1` serves an image's bytes (not SVG; `nosniff`, a sandbox CSP) |

@@ -1712,6 +1712,7 @@ const en = {
   // Develop: panels (docs/develop.md#panels)
   "develop.p.resize": "Panel width: drag, or use the arrow keys; double-click resets it",
   "develop.p.changedBadge": "{n} files changed",
+  "develop.p.changedUnknown": "Changed files unknown: git status failed",
   "develop.p.failingBadge": "checks failing",
   "develop.p.notGit": "Not a git repository",
   "develop.p.notGitHint": "This folder is not in a git repository, so there are no changes to show. Files and Terminal still work.",
@@ -4594,6 +4595,7 @@ const zh: Record<Key, string> = {
   // Develop: panels (docs/develop.md#panels)
   "develop.p.resize": "面板宽度：拖动或用方向键调整，双击恢复",
   "develop.p.changedBadge": "{n} 个文件有改动",
+  "develop.p.changedUnknown": "改动的文件数未知：git status 失败",
   "develop.p.failingBadge": "检查未通过",
   "develop.p.notGit": "不是 git 仓库",
   "develop.p.notGitHint": "这个文件夹不在 git 仓库里，没有改动可显示。文件和终端仍可使用。",

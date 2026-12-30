@@ -140,7 +140,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request, a
     keep(clampWidth(width + (e.key === "ArrowLeft" ? 24 : -24), page()));
   };
 
-  const changed = facts?.git ? facts.changed : 0;
+  const changed = facts?.git ? facts.changed : 0; // null: git could not say
   const failing = facts?.pr?.checks === "failing";
   return (
     <aside className="develop-panels" aria-label={t("develop.panels")} ref={aside} style={{ "--develop-panels-w": `${clampWidth(width, typeof window === "undefined" ? 1440 : page())}px` } as React.CSSProperties}>
@@ -151,7 +151,8 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request, a
         {TABS.map((x) => (
           <button key={x.id} type="button" role="tab" id={`develop-tab-${x.id}`} aria-controls="develop-tabpanel" data-tab={x.id} aria-selected={x.id === current.id} tabIndex={x.id === current.id ? 0 : -1} className={`develop-tab${x.id === current.id ? " on" : ""}`} onClick={() => onTab(x.id)}>
             {t(x.label)}
-            {x.id === "changes" && changed > 0 && <span className="dp-badge" aria-label={t("develop.p.changedBadge", { n: changed })}>{changed > 999 ? "999+" : changed}</span>}
+            {x.id === "changes" && changed === null && <span className="dp-badge" role="img" aria-label={t("develop.p.changedUnknown")} title={facts?.git ? (facts.changedError ?? undefined) : undefined}>?</span>}
+            {x.id === "changes" && changed !== null && changed > 0 && <span className="dp-badge" aria-label={t("develop.p.changedBadge", { n: changed })}>{changed > 999 ? "999+" : changed}</span>}
             {x.id === "pr" && failing && <span className="dp-dot" role="img" aria-label={t("develop.p.failingBadge")} />}
           </button>
         ))}

@@ -1,6 +1,6 @@
 import { relative, sep } from "node:path";
 import { type RangeDiff, readRange } from "../worktrees/diff.ts";
-import { git } from "../worktrees/git.ts";
+import { git, gitError } from "../worktrees/git.ts";
 import { type Snapshot, headOf, list, topOf, treeNow } from "./snapshots.ts";
 
 /**
@@ -51,8 +51,9 @@ export type GitFacts =
       base: Base | null;
       /** Why there is no base, or why it is HEAD itself. */
       baseNote: string | null;
-      /** Files changed and not committed (untracked included), by their paths from the top. */
-      changed: number;
+      /** Files changed and not committed (untracked included), by their paths from the top; `changed` is null when git could not say, and `changedError` why. */
+      changed: number | null;
+      changedError: string | null;
       changedPaths: string[];
       turns: Snapshot[];
     };
@@ -111,11 +112,11 @@ export async function baseOf(top: string, head: string | null, t: ChangesTarget)
   return { base: { ref, sha: mb.out, how: "merge-base" }, note: mb.out === head ? `HEAD is on ${ref}: against the base is the same as uncommitted` : null };
 }
 
-/** `git status` as paths from the top: changed, staged, untracked (each file of an untracked folder). */
-async function changedPaths(top: string): Promise<string[]> {
+/** `git status` as paths from the top: changed, staged, untracked (each file of an untracked folder); or why it could not be read. */
+async function changedPaths(top: string): Promise<{ paths: string[]; error: string | null }> {
   // No optional locks: reading the status must not rewrite the person's index while the agent works in it.
   const r = await git(top, ["--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=dirty"]);
-  if (r.code !== 0) return [];
+  if (r.code !== 0) return { paths: [], error: `git status failed: ${gitError(r)}` };
   const t = r.out.split("\0");
   const out: string[] = [];
   for (let i = 0; i < t.length; i++) {
@@ -125,13 +126,13 @@ async function changedPaths(top: string): Promise<string[]> {
     // A rename or copy is followed by the path it came from.
     if (e[0] === "R" || e[0] === "C") i++;
   }
-  return out;
+  return { paths: out, error: null };
 }
 
 export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
   const top = await topOf(t.cwd);
   if (!top) return { git: false };
-  const [head, branchR, upstreamR, paths, turns] = await Promise.all([
+  const [head, branchR, upstreamR, status, turns] = await Promise.all([
     headOf(top),
     git(t.cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
     git(t.cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
@@ -159,8 +160,9 @@ export async function gitFacts(t: ChangesTarget): Promise<GitFacts> {
     behind,
     base,
     baseNote: note,
-    changed: paths.length,
-    changedPaths: paths.slice(0, MAX_PATHS),
+    changed: status.error === null ? status.paths.length : null,
+    changedError: status.error,
+    changedPaths: status.paths.slice(0, MAX_PATHS),
     turns,
   };
 }

@@ -74,6 +74,14 @@ test.skipIf(windows)("a name git writes escaped, or a file that became a symboli
   expect(files.find((f) => f.path === "link.md")).toMatchObject({ status: "type-changed", hunks: [{ lines: [{ kind: "del", text: "one" }] }, { lines: [{ kind: "add" }] }] });
 });
 
+test("a status git cannot read is unknown, not no changes", async () => {
+  const dir = await repo("bad-index");
+  await writeFile(join(dir, "a.txt"), "two\n");
+  expect(await gitFacts({ id: 1, cwd: dir })).toMatchObject({ changed: 1, changedError: null });
+  await writeFile(join(dir, ".git", "index"), "not an index");
+  expect(await gitFacts({ id: 1, cwd: dir })).toMatchObject({ changed: null, changedPaths: [], changedError: expect.stringContaining("git status failed") });
+});
+
 describe("a repository inside the tree", () => {
   test("one without a commit does not stop the snapshot; its files are not in it", async () => {
     const dir = await repo("nested-empty");
