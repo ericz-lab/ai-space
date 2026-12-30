@@ -53,6 +53,12 @@ export type RewindRecord = {
   undoneAt: number | null;
 };
 
+/** A turn that started without a snapshot of its files: taking it took too long, or failed. */
+export type MissedSnapshot = { runId: string; /** When the turn was sent (ms). */ at: number; why: "late" | "failed" };
+
+/** The newest of them a session keeps. */
+const MISSED_KEPT = 200;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS develop_rewinds (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,6 +77,14 @@ CREATE TABLE IF NOT EXISTS develop_rewinds (
   undone_at    INTEGER
 );
 CREATE INDEX IF NOT EXISTS develop_rewinds_session ON develop_rewinds(session_id, id DESC);
+CREATE TABLE IF NOT EXISTS develop_missed_snapshots (
+  run_id       TEXT PRIMARY KEY,
+  session_id   INTEGER NOT NULL,
+  at           INTEGER NOT NULL,
+  why          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS develop_missed_snapshots_session ON develop_missed_snapshots(session_id, at DESC);
+CREATE TRIGGER IF NOT EXISTS develop_missed_snapshots_gone AFTER DELETE ON develop_sessions BEGIN DELETE FROM develop_missed_snapshots WHERE session_id = OLD.id; END;
 `;
 
 type Row = { id: number; session_id: number; at: number; turn_uuid: string | null; turn_text: string; point: string | null; what: string; undo: string | null; commits_after: number; counts: string | null; exact: number; conversation: string | null; open: number; undone_at: number | null };
@@ -104,7 +118,7 @@ const recordOf = (r: Row): RewindRecord => ({
   undoneAt: r.undone_at,
 });
 
-/** The rewinds' table and the session column a conversation rewind needs (`fork_at`). */
+/** The rewinds' table, the turns without a snapshot, and the session column a conversation rewind needs (`fork_at`). */
 export class RewindStore {
   constructor(
     private readonly db: Database,
@@ -147,6 +161,16 @@ export class RewindStore {
   undone(id: number): void {
     this.db.query("UPDATE develop_rewinds SET open = 0, undone_at = ? WHERE id = ?").run(this.now(), id);
     this.db.query("UPDATE develop_sessions SET last_active_at = ? WHERE id = (SELECT session_id FROM develop_rewinds WHERE id = ?)").run(this.now(), id);
+  }
+
+  addMissed(sessionId: number, m: MissedSnapshot): void {
+    this.db.query("INSERT OR REPLACE INTO develop_missed_snapshots (run_id, session_id, at, why) VALUES (?, ?, ?, ?)").run(m.runId, sessionId, m.at, m.why);
+    this.db.query("DELETE FROM develop_missed_snapshots WHERE session_id = ? AND run_id NOT IN (SELECT run_id FROM develop_missed_snapshots WHERE session_id = ? ORDER BY at DESC LIMIT ?)").run(sessionId, sessionId, MISSED_KEPT);
+  }
+
+  /** The session's turns without a snapshot, newest first. */
+  missed(sessionId: number): MissedSnapshot[] {
+    return this.db.query<{ run_id: string; at: number; why: string }, [number]>("SELECT run_id, at, why FROM develop_missed_snapshots WHERE session_id = ? ORDER BY at DESC").all(sessionId).map((r) => ({ runId: r.run_id, at: r.at, why: r.why === "late" ? "late" : "failed" }));
   }
 
   removeSession(sessionId: number): void {
@@ -409,7 +433,7 @@ export class RewindService {
     else if (req.point) target = await pointOf(top, s.id, req.point);
     else if (req.turn) {
       const n = await this.snapshotOfTurn(s, top, req.turn, conv.lines);
-      if (n === null) files = { ok: false, reason: "no-snapshot", message: "this turn has no snapshot (it was before snapshots, in the conversation this one was forked from, or the snapshot was pruned)" };
+      if (n === null) files = { ok: false, reason: "no-snapshot", message: "this turn has no snapshot (it was before snapshots, in the conversation this one was forked from, the snapshot could not be taken in time, or it was pruned)" };
       else target = await pointOf(top, s.id, `turn:${n}`).catch(() => null);
       if (n !== null && !target) files = { ok: false, reason: "no-snapshot", message: "this turn's snapshot was pruned" };
     }
@@ -527,12 +551,12 @@ export class RewindService {
     return { record: { ...last, open: false, undoneAt: this.now() }, exact, differ };
   }
 
-  /** The session's restore points, newest first, and its recent rewinds. */
-  async points(id: number): Promise<{ git: boolean; points: RestorePoint[]; rewinds: RewindRecord[]; open: RewindRecord | null }> {
+  /** The session's restore points, newest first, its recent rewinds, and its turns without a snapshot. */
+  async points(id: number): Promise<{ git: boolean; points: RestorePoint[]; rewinds: RewindRecord[]; open: RewindRecord | null; missed: MissedSnapshot[] }> {
     const s = this.session(id);
     const top = await topOf(s.cwd).catch(() => null);
     const points = top ? (await listPoints(top, s.id)).sort((a, b) => b.atMs - a.atMs) : [];
-    return { git: !!top, points, rewinds: this.opts.rewinds.list(id), open: this.opts.rewinds.open(id) ?? null };
+    return { git: !!top, points, rewinds: this.opts.rewinds.list(id), open: this.opts.rewinds.open(id) ?? null, missed: this.opts.rewinds.missed(id) };
   }
 
   /** Drop the oldest points beyond the caps now (or all of them). */

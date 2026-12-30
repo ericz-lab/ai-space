@@ -143,6 +143,8 @@ stdout:
     restore README.md
   2 commit(s) were made after it; they are kept, only the files change.
   1 of these files have staged changes; they stay staged.
+  data/run.bin is too large for a snapshot: it stays as it is now.
+  old.mp4 is too large for a snapshot: it is gone and does not come back.
   The files as they are now are kept first as an undo point. Run again with --yes to restore.
 exit 0
 

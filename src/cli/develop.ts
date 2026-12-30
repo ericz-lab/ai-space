@@ -137,7 +137,7 @@ const sessionsArchive = async (ctx: Ctx, argv: string[]) => {
 // ---------------------------------------------------------------- rewind: snapshots (docs/develop.md#checkpoints-and-rewind)
 
 type PointView = { id: string; kind: "turn" | "undo"; n: number; at: string; trigger: string | null; branch?: string | null; head: string | null };
-type PlanView = { files: { path: string; action: "change" | "remove" | "restore" }[]; counts: { change: number; remove: number; restore: number }; staged: string[]; commitsAfter: number; now: string; prefix: string };
+type PlanView = { files: { path: string; action: "change" | "remove" | "restore" }[]; counts: { change: number; remove: number; restore: number }; staged: string[]; leftOut: { path: string; gone: boolean }[]; commitsAfter: number; now: string; prefix: string };
 type PreviewView = { files: { ok: boolean; message?: string; reason?: string }; plan: PlanView | null };
 
 const snapshotsLs = async (ctx: Ctx, argv: string[]) => {
@@ -180,6 +180,7 @@ const snapshotsRestore = async (ctx: Ctx, argv: string[]) => {
     if (p.files.length > 50) ctx.print.line(`  … and ${p.files.length - 50} more`);
     if (p.commitsAfter) ctx.print.line(`${p.commitsAfter} commit(s) were made after it; they are kept, only the files change.`);
     if (p.staged.length) ctx.print.line(`${p.staged.length} of these files have staged changes; they stay staged.`);
+    for (const f of p.leftOut) ctx.print.line(`${f.path} is too large for a snapshot: ${f.gone ? "it is gone and does not come back" : "it stays as it is now"}.`);
     ctx.print.line(`The files as they are now are kept first as an undo point. Run again with --yes to restore.`);
     return 0;
   }

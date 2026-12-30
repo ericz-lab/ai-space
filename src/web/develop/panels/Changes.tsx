@@ -249,6 +249,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
           )}
           <div className="dp-diff">
             {!diff.files.length && <p className="develop-quiet">{t("develop.p.noChanges")}</p>}
+            {diff.leftOut.length > 0 && <p className="chg-quiet">{t("develop.p.leftOut", { n: diff.leftOut.length, paths: diff.leftOut.slice(0, 3).join(", ") + (diff.leftOut.length > 3 ? ", …" : "") })}</p>}
             {diff.files.length > 0 && <p className="chg-quiet chg-hint">{t("changes.hint")}</p>}
             {diff.files.map((f) => {
               const open = f.status === "deleted" ? null : inSession(prefix, f.path);
