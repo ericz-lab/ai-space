@@ -229,6 +229,21 @@ function records(text: string, file: string): string[][] {
   return rows;
 }
 
+/** The cells a function answers from: for a table and a column (row) written as a number, that column (row) alone. */
+function lookedUp(name: string, args: Node[]): Node[] {
+  const table = args[name.endsWith("LOOKUP") ? 1 : 0];
+  if (table?.t !== "ref") return table ? [table] : [];
+  const nth = (i: number) => {
+    const a = args[i];
+    return a?.t === "num" && a.v >= 1 ? Math.floor(a.v) - 1 : undefined;
+  };
+  const col = name === "VLOOKUP" ? nth(2) : name === "INDEX" ? nth(2) : undefined;
+  const row = name === "HLOOKUP" ? nth(2) : undefined;
+  if (col !== undefined && table.c1 + col <= table.c2) return [{ ...table, c1: table.c1 + col, c2: table.c1 + col }];
+  if (row !== undefined && table.r1 + row <= table.r2) return [{ ...table, r1: table.r1 + row, r2: table.r1 + row }];
+  return [table];
+}
+
 function hintOf(node: Node, hint: (s: number, r: number, c: number) => Hint, book: Book): Hint {
   switch (node.t) {
     case "ref":
@@ -237,7 +252,7 @@ function hintOf(node: Node, hint: (s: number, r: number, c: number) => Hint, boo
       if (DATE_FNS.has(node.name)) return "d";
       if (["MIN", "MAX", "IF", "IFERROR", "IFNA", "INDEX", "VLOOKUP", "HLOOKUP", "XLOOKUP", "LARGE", "SMALL", "MEDIAN", "AVERAGE"].includes(node.name)) {
         // The answer comes from the cells read: it looks like them.
-        const from = node.name === "IF" || node.name === "IFERROR" || node.name === "IFNA" ? node.args.slice(1) : node.name.endsWith("LOOKUP") ? node.args.slice(1, 2) : node.args.slice(0, 1);
+        const from = node.name === "IF" || node.name === "IFERROR" || node.name === "IFNA" ? node.args.slice(1) : node.name === "XLOOKUP" ? node.args.slice(2, 4) : lookedUp(node.name, node.args);
         for (const a of from) {
           if (a.t === "ref" && a.sheet >= 0) {
             const size = book.size(a.sheet);
@@ -496,5 +511,3 @@ export function patternAt(sh: SheetSpec, r: number, c: number): string | undefin
   for (const f of sh.formats) if (r >= f.box.r1 && r <= f.box.r2 && c >= f.box.c1 && c <= f.box.c2) p = f.fmt;
   return p;
 }
-
-export { MAX_ROW };

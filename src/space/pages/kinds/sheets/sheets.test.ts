@@ -100,6 +100,16 @@ describe("spreadsheet pages", () => {
     expect(summary.cells[7]![10]).toMatchObject({ v: "Over plan" });
   });
 
+  test("a looked-up cell is a date only when the cells it answers from are", () => {
+    const spec = JSON.stringify({ sheets: [{ id: "q", file: "q.csv" }, { id: "items", title: "Items", file: "items.csv" }] });
+    const csv: Record<string, string> = {
+      "items.csv": "Item,Start,Price\nTea,2026-01-05,120\nCup,2026-02-01,80",
+      "q.csv": ['=VLOOKUP("Tea",Items!A2:C3,3,FALSE)', "=INDEX(Items!A2:C3,1,3)", "=XLOOKUP(DATE(2026,1,5),Items!B2:B3,Items!C2:C3)", '=VLOOKUP("Tea",Items!A2:C3,2,FALSE)', '=XLOOKUP("Tea",Items!A2:A3,Items!B2:B3)'].map((f) => `x,"${f.replace(/"/g, '""')}"`).join("\n"),
+    };
+    const book = readWorkbook(spec, () => true, (p) => csv[p]!, todaySerial(), true);
+    expect(book.sheets[0]!.cells.map((row) => [(row[1] as { v: unknown }).v, (row[1] as { t?: string }).t])).toEqual([[120, undefined], [120, undefined], [120, undefined], [46027, "d"], [46027, "d"]]);
+  });
+
   test("the pages port shows the workbook at the root and each sheet as CSV under _k", async () => {
     const { store } = setup();
     await store.publish({ name: "budget", uploads: example() });
