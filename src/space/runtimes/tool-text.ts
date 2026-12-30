@@ -88,6 +88,22 @@ export const CARD_LINE_PREFIX = "::space-card ";
 export const CARD_LINE_MAX = 16 * 1024;
 export const CARDS_PER_REPLY = 4;
 
+/** Terminal sequences: colours and cursor moves (CSI), titles and links (OSC), a character set, a single control. */
+const SEQUENCES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][0-9A-Za-z]|[=>78A-Z])/g;
+
+/** An output as a terminal would leave it on the screen: no colour codes, and of a line drawn again and again (a progress bar) the last drawing. */
+export function plainOutput(text: string): string {
+  if (!/[\x1b\r]/.test(text)) return text;
+  return text
+    .replace(SEQUENCES, "")
+    .split("\n")
+    .map((line) => {
+      const drawn = line.replace(/\r+$/, "");
+      return drawn.slice(drawn.lastIndexOf("\r") + 1);
+    })
+    .join("\n");
+}
+
 /** The longest output a step keeps, live and restored. */
 export const OUTPUT_MAX = 12_000;
 /** The line that stands in an output for what was cut from its middle; a client may say it in its own language. */
@@ -109,11 +125,12 @@ function withoutMiddle(text: string, max: number): string {
 }
 
 /**
- * A tool's output cut to `max` characters, its beginning and its end kept, and its card lines whole
+ * A tool's output as plain text (`plainOutput`), cut to `max` characters: its beginning and its end kept, its card lines whole
  * after them: the cards of a long output (a batch add that printed a page first) still reach the
  * chat. What was cut once is not cut again.
  */
-export function clipOutput(text: string, max: number): string {
+export function clipOutput(raw: string, max: number): string {
+  const text = plainOutput(raw);
   if (text.length <= max) return text;
   if (!text.includes(CARD_LINE_PREFIX)) return withoutMiddle(text, max);
   const cards: string[] = [];

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LEFT_OUT, clipOutput, monitorInput, personWords, taskNotice, toolErrorText } from "./tool-text.ts";
+import { LEFT_OUT, clipOutput, monitorInput, personWords, plainOutput, taskNotice, toolErrorText } from "./tool-text.ts";
 import { parseClaudeTranscript } from "./transcripts.ts";
 
 /** What Claude Code answers when a model calls Monitor before loading its schema. */
@@ -81,6 +81,17 @@ describe("what the person wrote of a user message", () => {
   test("the words after an injected block are kept, the block is not", () => {
     expect(personWords("<system-reminder>\none\n</system-reminder>\n<system-reminder>two</system-reminder>\n\n<b>bold</b> is not bold")).toBe("<b>bold</b> is not bold");
   });
+});
+
+test("an output reads as a terminal would leave it: no colour codes, a progress line once", () => {
+  expect(plainOutput("\x1b[31mfailed\x1b[39m 1 \x1b[1;38;5;231mok\x1b[0m\x1b[K")).toBe("failed 1 ok");
+  expect(plainOutput("\x1b]0;title\x07see \x1b]8;;https://x.dev\x1b\\the docs\x1b]8;;\x1b\\")).toBe("see the docs");
+  expect(plainOutput("get\n 10%\r 50%\r100%\ndone")).toBe("get\n100%\ndone");
+  // A line that ends in \\r keeps its words; Windows line ends are line ends.
+  expect(plainOutput("50%\r100%\r\na\r\nb")).toBe("100%\na\nb");
+  expect(plainOutput("a [31m] in words")).toBe("a [31m] in words");
+  // Before the cut: what is thrown away takes no room.
+  expect(clipOutput(`${"50%\r".repeat(10_000)}100%`, 12_000)).toBe("100%");
 });
 
 describe("a long output", () => {
