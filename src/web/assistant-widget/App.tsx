@@ -15,9 +15,9 @@ import { browserDictation, Dictation, dictationMode } from "./dictation.ts";
 import { type Key, type Lang, tr } from "./i18n.ts";
 import type { AssistantState } from "./queue.ts";
 import {
-  type Anchor, type AssistantConfig, type AssistantOptions, anchorFor, attachOf, baseFor, type ChatImage, checkImages, chipModel,
+  type Anchor, type AssistantConfig, type AssistantOptions, anchorFor, askWithin, attachOf, baseFor, type ChatImage, checkImages, chipModel,
   draftKey, type ImageProblem, type MenuItem, pageMoved, parseOptions, parseSessions, parseSpeech, readContext, type Session, type Speech,
-  spliceDictation, startsOver, type Attach, defaultAnchor, localizeConfig,
+  spliceDictation, startsOver, withoutSent, type Attach, defaultAnchor, localizeConfig,
 } from "./rules.ts";
 
 /**
@@ -39,6 +39,8 @@ const readDraft = (k: string) => { try { return local?.getItem(k) ?? ""; } catch
 const writeDraft = (k: string, v: string) => { try { if (v) local?.setItem(k, v); else local?.removeItem(k); } catch { /* blocked */ } };
 const isImg = (s?: string) => !!s && (/^(https?:)?\/\//.test(s) || s.startsWith("/") || s.startsWith("data:image/"));
 
+/** How long the first turn waits for the page to say what it shows. */
+const CONTEXT_MS = 10_000;
 const ICON = {
   close: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>,
   compose: <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" /><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z" /></svg>,
@@ -120,13 +122,7 @@ export function Assistant(props: {
   const askPage = async (): Promise<{ anchor: Anchor; selection?: string }> => {
     const fn = state.setup().context;
     if (!fn) return { anchor: defaultAnchor(document.title) };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10_000);
-    try {
-      return readContext(await fn({ scope: state.scope(), signal: ctrl.signal }), document.title);
-    } finally {
-      clearTimeout(timer);
-    }
+    return readContext(await askWithin((signal) => fn({ scope: state.scope(), signal }), CONTEXT_MS, t("contextSlow")), document.title);
   };
   useEffect(() => bus.on((ev) => {
     if (ev.type === "selection") { setOffered(ev.text.trim().slice(0, 2000)); setSelectionOn(false); }
@@ -230,10 +226,14 @@ export function Assistant(props: {
       ...(selectionOn && offered ? { selection: offered } : {}),
     };
     const turn = { message, ...(images.length ? { images: images.map(({ bytes: _b, ...img }) => img) } : {}), ...(context ? { context } : {}), ...(attach.items || attach.selection ? { attach } : {}) };
-    if (text === input) setInput("");
-    setImages([]);
-    setPendingAttach(null);
-    if (selectionOn) { setOffered(null); setSelectionOn(false); }
+    // The page may have taken a while to answer: only what was sent leaves the box.
+    if (text === input) {
+      setInputRaw((now) => withoutSent(now, text));
+      writeDraft(dk, withoutSent(readDraft(dk), text));
+    }
+    setImages((now) => now.filter((img) => !images.includes(img)));
+    setPendingAttach((now) => (now === pendingAttach ? null : now));
+    if (selectionOn) { setOffered((now) => (now === offered ? null : now)); setSelectionOn(false); }
     if (context) convMeta.current = { machine, runtime: options?.effective.runtime ?? "" };
     await conv.send(turn);
   };

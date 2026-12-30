@@ -160,6 +160,21 @@ export type Attach = { items?: AnchorItem[]; selection?: string };
 
 const SELECTION_MAX = 2_000;
 
+/** The page's answer, waited for `ms` at most: the signal tells the page, and one that does not listen to it holds nothing up. */
+export function askWithin<T>(ask: (signal: AbortSignal) => T | Promise<T>, ms: number, tooSlow: string): Promise<T> {
+  const ctrl = new AbortController();
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(tooSlow));
+      ctrl.abort();
+    }, ms);
+    void (async () => ask(ctrl.signal))().then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** What stays in the box when `sent` leaves it: what was typed since. */
+export const withoutSent = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+
 /**
  * What the app's `context()` answered, as the widget uses it: the anchor (a summary always: the
  * page's title when the app gave none) and the selection it offers, apart. Throws on an answer
