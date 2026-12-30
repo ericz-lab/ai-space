@@ -1,10 +1,11 @@
 /**
- * A version's files written out as a folder: an agent's working copy (`<workDir>/<name>/`, which the
- * editor works in and `space pages export` fills by default) or any folder the owner names.
+ * A version's files written out as a folder: the working copy `space pages export` fills by default
+ * (`<workDir>/<name>/`), any folder the owner names, or a comment's own copy (`<workDir>/<name>@<message>-<random>/`).
  */
-import { mkdir, readdir, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { PageError } from "./errors.ts";
+import { sha256 } from "./objects.ts";
 import type { Store } from "./store.ts";
 
 /** Whether `dir` is a working copy: a folder inside `workDir`, not `workDir` itself. */
@@ -43,4 +44,51 @@ export async function exportVersion(store: Store, name: string, dir: string, num
     files++;
   }
   return { version: found.num, files, missing };
+}
+
+/**
+ * The page's current files in a new folder of their own, for the turn message `id` starts. Nothing is
+ * replaced, so it does not matter who is working in the page's other folders, nor whether the turn is
+ * taken in the end. `@` cannot be in a page's name.
+ */
+export async function exportCopy(store: Store, name: string, workDir: string, id: number): Promise<string> {
+  await mkdir(workDir, { recursive: true });
+  const dir = await mkdtemp(join(workDir, `${name}@${id}-`));
+  try {
+    await exportVersion(store, name, dir);
+  } catch (e) {
+    await dropCopy(dir);
+    throw e;
+  }
+  return dir;
+}
+
+/** Removes a copy nobody was given. */
+export async function dropCopy(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true }).catch((e: Error) => console.error(`[pages] ${dir}: ${e.message}`));
+}
+
+/** Whether `dir` holds exactly the files of a version the page still has, so that removing it loses nothing. */
+async function isPublished(store: Store, name: string, dir: string): Promise<boolean> {
+  const held = new Map<string, string>();
+  for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (e.isDirectory()) continue;
+    if (!e.isFile()) return false;
+    const file = join(e.parentPath, e.name);
+    held.set(relative(dir, file).split(sep).join("/"), sha256(await Bun.file(file).bytes()));
+  }
+  return store.versions(name).some((v) => {
+    const files = Object.entries(store.files(name, v.num)?.files ?? {});
+    return files.length === held.size && files.every(([path, f]) => held.get(path) === f.sha);
+  });
+}
+
+/** Removes the copies made for the messages `ids`, but for those with something unpublished in them and the one `keep` is in. */
+export async function tidyCopies(store: Store, name: string, workDir: string, ids: Set<number>, keep?: string): Promise<void> {
+  for (const entry of await readdir(workDir)) {
+    const id = entry.startsWith(`${name}@`) ? /^(\d+)-/.exec(entry.slice(name.length + 1))?.[1] : undefined;
+    const dir = join(workDir, entry);
+    if (!id || !ids.has(Number(id)) || keep === dir || keep?.startsWith(dir + sep)) continue;
+    if (await isPublished(store, name, dir)) await dropCopy(dir);
+  }
 }

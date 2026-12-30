@@ -631,8 +631,10 @@ describe("conversation", () => {
     await w.settle();
     expect(calls[0]).toMatchObject({ agent: "space/page-editor" });
     expect(calls[0]!.body.sessionId).toBeUndefined();
-    expect(calls[0]!.body.message).toContain(join(w.work, "demo"));
-    expect(readFileSync(join(w.work, "demo", "css", "s.css"), "utf8")).toBe("p{}");
+    const [copy] = readdirSync(w.work);
+    expect(copy).toStartWith(`demo@${first.id}-`);
+    expect(calls[0]!.body.message).toContain(`${join(w.work, copy!)} --name demo`);
+    expect(readFileSync(join(w.work, copy!, "css", "s.css"), "utf8")).toBe("p{}");
     expect(w.store.message(first.id)).toMatchObject({ status: "done", mode: "new", session: "editor-sess-1" });
     expect(w.store.binding("demo")).toMatchObject({ agent: "space/page-editor", session: "editor-sess-1" });
     // The second message continues the editor's conversation.
@@ -663,6 +665,107 @@ describe("conversation", () => {
     const m = await w.chat.send("demo", { text: "x", chips: [] });
     expect(m).toMatchObject({ status: "failed", error: "conversation_busy" });
     expect(calls).toHaveLength(1);
+  });
+
+  describe("the files in the work directory", () => {
+    const board = (text: string) => [{ path: "board.json", bytes: enc(JSON.stringify({ title: "Plan", canvas: true, items: [{ id: "a", type: "note", text, x: 0, y: 0, w: 100, h: 100 }] })) }];
+    /** A page its conversation made in work/<name>/, with work of the agent there that is not published. */
+    async function unpublished(space: Space, name: string, agent: string, uploads: { path: string; bytes: Uint8Array }[]) {
+      const w = await world(space);
+      const dir = join(w.work, name);
+      await w.store.publish({ name, uploads, origin: { claudeSession: "sess-writer-01", spaceAgent: agent, source: dir } });
+      await Bun.write(join(dir, uploads[0]!.path), "half done");
+      await Bun.write(join(dir, "notes.md"), "research");
+      const kept = () => [readFileSync(join(dir, uploads[0]!.path), "utf8"), readFileSync(join(dir, "notes.md"), "utf8")];
+      const copies = () => readdirSync(w.work).filter((d) => d !== name).sort();
+      return { ...w, kept, copies };
+    }
+    /** Changed by hand in the viewer, so the conversation is given the files. */
+    const byHand = (store: Store) => store.edit("plan", { file: "board.json", base: store.files("plan")!.files["board.json"]!.sha, uploads: board("hand") });
+
+    for (const busy of [true, false]) {
+      const how = busy ? "refused" : "taken";
+      test(`a comment ${how} by the conversation that made the page leaves its folder alone`, async () => {
+        const { space, calls } = fakeSpace({ sessions: { "notes/writer": ["sess-writer-01"] }, busy });
+        const w = await unpublished(space, "plan", "notes/writer", board("one"));
+        await byHand(w.store);
+        const m = await w.chat.send("plan", { text: "blue", chips: [] });
+        await w.settle();
+        expect(w.store.message(m.id)).toMatchObject(busy ? { status: "failed", error: "conversation_busy" } : { status: "done", mode: "continued" });
+        expect(w.kept()).toEqual(["half done", "research"]);
+        expect(w.copies()).toHaveLength(busy ? 0 : 1);
+        if (busy) return;
+        const copy = join(w.work, w.copies()[0]!);
+        expect(calls[0]!.body.message).toContain(copy);
+        expect(readFileSync(join(copy, "board.json"), "utf8")).toContain("hand");
+      });
+
+      test(`a comment ${how} by the editor's own conversation leaves its folder alone`, async () => {
+        const { space, calls } = fakeSpace({ sessions: { "space/page-editor": ["sess-writer-01"] }, busy });
+        const w = await unpublished(space, "demo", "space/page-editor", html("one"));
+        await w.chat.send("demo", { text: "blue", chips: [] });
+        await w.settle();
+        expect(calls[0]!.body.sessionId).toBe("sess-writer-01");
+        expect(w.kept()).toEqual(["half done", "research"]);
+        expect(w.copies()).toHaveLength(busy ? 0 : 1);
+      });
+
+      test(`a comment ${how} by a new conversation leaves the page's folder alone`, async () => {
+        const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, busy });
+        const w = await unpublished(space, "demo", "notes/writer", html("one"));
+        // The conversation that made the page cannot be continued.
+        const chat = space.chat;
+        space.chat = async (a, body) => {
+          if (a.app === "notes") throw new SpaceError(404, "no such agent");
+          return chat(a, body);
+        };
+        await w.chat.send("demo", { text: "blue", chips: [] });
+        await w.settle();
+        expect(calls.map((c) => c.agent)).toEqual(["space/page-editor"]);
+        expect(w.kept()).toEqual(["half done", "research"]);
+        expect(w.copies()).toHaveLength(busy ? 0 : 1);
+      });
+    }
+
+    test("a turn that starts while the comment is on its way loses nothing it writes", async () => {
+      const { space } = fakeSpace({ sessions: { "space/page-editor": ["sess-writer-01"] }, busy: true });
+      const w = await unpublished(space, "demo", "space/page-editor", html("one"));
+      const chat = space.chat;
+      // Free when the comment was sent; another turn is there first, and writes, before this one is refused.
+      space.chat = async (a, body) => {
+        await Bun.write(join(w.work, "demo", "notes.md"), "written meanwhile");
+        return chat(a, body);
+      };
+      expect(await w.chat.send("demo", { text: "blue", chips: [] })).toMatchObject({ error: "conversation_busy" });
+      expect(w.kept()).toEqual(["half done", "written meanwhile"]);
+    });
+
+    test("earlier copies go when the conversation has a newer one, but not with unpublished work in them, nor another conversation's", async () => {
+      const { space, calls } = fakeSpace({ sessions: { "space/page-editor": ["editor-sess-1"] }, sid: "editor-sess-1" });
+      const w = await world(space);
+      await w.store.publish({ name: "demo", uploads: html("one") });
+      const copy = (id: number) => readdirSync(w.work).find((d) => d.startsWith(`demo@${id}-`));
+      const say = async (text: string) => {
+        const m = await w.chat.send("demo", { text, chips: [] });
+        await w.settle();
+        return m.id;
+      };
+      const [a, b] = [await say("a"), await say("b")];
+      expect([copy(a), copy(b)]).toEqual([undefined, expect.any(String)]);
+      await Bun.write(join(w.work, copy(b)!, "index.html"), "half done");
+      const c = await say("c");
+      expect(readFileSync(join(w.work, copy(b)!, "index.html"), "utf8")).toBe("half done");
+      // Published since: b's folder holds nothing more than version 2, but c's belongs to another conversation now.
+      await w.store.publish({ name: "demo", uploads: html("half done") });
+      w.store.patchMessage(c, { session: "editor-sess-2" });
+      const d = await say("d");
+      expect([copy(b), copy(c), copy(d)]).toEqual([undefined, expect.any(String), expect.any(String)]);
+      expect(calls.at(-1)!.body.message).toContain(copy(d)!);
+      // The folder the page was last published from is the conversation's source.
+      await w.store.publish({ name: "demo", uploads: html("half done"), origin: { claudeSession: "editor-sess-1", source: join(w.work, copy(d)!) } });
+      const e = await say("e");
+      expect([copy(d), copy(e)]).toEqual([expect.any(String), expect.any(String)]);
+    });
   });
 
   test("threads: a message with selections opens one, a follow-up carries its element, resolve and delete", async () => {

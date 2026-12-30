@@ -62,8 +62,10 @@ On disk, `<workspace>/data/pages/`:
 - `objects/<sha256>`: each file once, content-addressed. A version is a map of path to file;
   publishing adds a version and rollback moves a pointer. The newest 30 versions are kept; files
   no version uses any more are removed.
-- `work/<name>/`: the working copy of a page, where `space pages export` puts a version's files and
-  where `space/page-editor` edits. It replaces the app's `data/work/<name>/`.
+- `work/<name>/`: the working copy of a page, where agents make it and where `space pages export` puts
+  a version's files. It replaces the app's `data/work/<name>/`.
+- `work/<name>@<message>-<random>/`: the files given to the turn a comment started
+  ([below](#the-files-a-comment-hands-over)).
 
 Both, and the tables, are in ai-space's own daily snapshot (`space`, [backup.md](backup.md#what-goes-into-a-snapshot)).
 
@@ -150,12 +152,28 @@ session, and the message is sent to that agent's chat route with `sessionId`. Th
 direct: the app had to find which agent owned a session by asking every agent; now the publishing
 agent is recorded. When there is no such conversation, or continuing it fails, the message starts
 one with the built-in agent **`space/page-editor`** (Page Editor, 网页编辑) on the page's files
-exported to `data/pages/work/<name>/`, and the page is bound to it. The run's reply and steps stream
+exported to [a folder of their own](#the-files-a-comment-hands-over), and the page is bound to it. The run's reply and steps stream
 to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 
 `space/page-editor` (`agents/builtin.ts`, `pageEditorAgentView`) runs in `data/pages/work/`, with the
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
+
+### The files a comment hands over
+
+The page editor, and a conversation whose page was changed by hand since, get the page's current files
+with the comment (`exportCopy`, `src/space/pages/export.ts`). They are written before the turn is asked
+for, since the message names the folder, and only the answer says whether the conversation is free.
+So each comment has a new folder, and no folder that exists is written to:
+
+- **Refused** (the conversation is busy, no turn started): the new folder is removed. The agent's own
+  folder is as it was, also when a turn is at work in it.
+- **Taken**: what an earlier turn left unpublished stays in its folder, and the editor is told so.
+- **Tidying.** Once a conversation has taken a comment with a new folder, the folders of its earlier
+  comments are removed if they hold exactly the files of a version the page still has. A folder with
+  anything else in it stays, and so does the one the page was last published from.
+
+`space pages export NAME` is asked for by name and still replaces `work/NAME/`.
 
 ## Beside a conversation
 

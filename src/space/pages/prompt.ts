@@ -77,7 +77,7 @@ export function editorMessage(page: PageFacts, text: string, chips: Chip[], opts
     `[W-Pages] The web page "${page.name}" (version ${page.version}, ${page.url}) needs a change.`,
     opts.first
       ? `Its current files are in ${opts.workDir} (${page.kind?.rootFiles ?? "index.html"} at the root).`
-      : `Its current files (version ${page.version}) have been exported again into ${opts.workDir}; work from them, not from memory.`,
+      : `Its current files (version ${page.version}) have been exported again into a new folder, ${opts.workDir}; work from them, not from memory. The folder of an earlier message is out of date, but changes you left unpublished there are still in it.`,
     "",
     request(text, chips, page.kind),
     "",
@@ -160,8 +160,8 @@ on (a board: its id and file). Follow that note and the publish-page skill's \`k
 keep part ids as they are (comments are pinned to them).
 
 The user watches the page in W-Pages; it reloads by itself when the new version appears. Later
-messages in this conversation are about the same page; its files are exported again before each,
-so read them again instead of relying on what you remember.`;
+messages in this conversation are about the same page; its files are exported again for each, into
+a new folder, so read them there instead of relying on what you remember.`;
 }
 
 
