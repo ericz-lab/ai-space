@@ -164,7 +164,8 @@ test("a refused microphone is told apart from any other failure", async () => {
 
 const undo: (() => void)[] = [];
 afterEach(() => {
-  for (const f of undo.splice(0)) f();
+  // The last first: a test with two recordings has replaced the first one's stand-ins.
+  for (const f of undo.splice(0).reverse()) f();
 });
 const swap = (key: string, value: unknown) => {
   const was = Object.getOwnPropertyDescriptor(globalThis, key);
