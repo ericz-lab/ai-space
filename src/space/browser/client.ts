@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { ServerWebSocket } from "bun";
 import { decode, type Fields, fields, fieldsOrNull } from "../decode.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
+import type { Profile } from "./ego.ts";
 import type { Page, PageEvents } from "./page.ts";
 
 /**
@@ -49,18 +50,28 @@ export class ClientDoor {
     };
   }
 
-  async open(o: { name: string; account: string } & PageEvents): Promise<Page> {
-    if (!this.connected) throw new Error("the AI Space client is not running on this computer, or its browser is off");
+  /** The profiles of the client's browser, each with its own sign-ins. */
+  async profiles(): Promise<Profile[]> {
+    const { profiles } = await this.call("", "profiles", {});
+    return (Array.isArray(profiles) ? profiles : []).flatMap((raw) => {
+      const p = fieldsOrNull(raw);
+      return p ? [{ id: String(p.id), name: String(p.name), isDefault: p.isDefault === true }] : [];
+    });
+  }
+
+  /** `account` names a profile, or nothing for the one the person keeps for agents; the answer says which it is. */
+  async open(o: { name: string; account: string } & PageEvents): Promise<{ page: Page; account: string }> {
     const task = randomBytes(8).toString("hex");
     this.pages.set(task, { event: o.event, close: o.close });
+    let account = "";
     try {
-      await this.call(task, "open", { name: o.name, account: o.account });
+      account = String((await this.call(task, "open", { name: o.name, account: o.account })).account ?? "");
     } catch (e) {
       this.pages.delete(task);
       throw e;
     }
     const call = (op: string, m: Fields = {}) => this.call(task, op, m);
-    return {
+    const page: Page = {
       call,
       cdp: (method, params = {}) => call("cdp", { method, params }),
       control: (who, reason) => void call("control", { who, reason }).catch(() => undefined),
@@ -68,6 +79,7 @@ export class ClientDoor {
         if (this.pages.delete(task)) await call("close").catch(() => undefined);
       },
     };
+    return { page, account };
   }
 
   stop(): void {
@@ -76,7 +88,7 @@ export class ClientDoor {
 
   private call(task: string, op: string, m: Fields): Promise<Fields> {
     const ws = this.ws;
-    if (ws?.readyState !== 1) return Promise.reject(new Error("the client closed"));
+    if (ws?.readyState !== 1) return Promise.reject(new Error("the AI Space client is not running on this computer, or its browser is off"));
     const id = this.next++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

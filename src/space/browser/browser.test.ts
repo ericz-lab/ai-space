@@ -168,19 +168,21 @@ test("a task in the desktop client: only a person's client offers it, both sides
   client.onmessage = (e) => {
     const m = fieldsOrNull(JSON.parse(String(e.data))) ?? {};
     seen.push(m);
-    const value = m.op === "where" ? { url: "https://shop.example/", title: "Shop" } : m.op === "goto" || m.op === "snapshot" ? { text: "@1 button \"Save\"" } : {};
+    const value = m.op === "profiles" ? { profiles: [{ id: "", name: "Default", isDefault: false }, { id: "p-1", name: "shop", isDefault: true }] } : m.op === "open" ? { account: m.account || "shop" } : m.op === "where" ? { url: "https://shop.example/", title: "Shop" } : m.op === "goto" || m.op === "snapshot" ? { text: "@1 button \"Save\"" } : {};
     if (m.op !== "cdp") return client.send(JSON.stringify({ id: m.id, value }));
     // A screenshot is longer than one message may be.
     const whole = JSON.stringify({ id: m.id, value: { data: "p".repeat(1_500_000) } });
     for (let i = 0; i < whole.length; i += 500_000) client.send(JSON.stringify({ part: whole.slice(i, i + 500_000), last: i + 500_000 >= whole.length }));
   };
   await new Promise((r) => { client.onopen = r; });
-  expect((await call("", { name: "x", url: "https://example.com", in: "client", account: "../x" })).status).toBe(400);
-  const task = fieldsOrNull((await call("", { name: "Order", url: "https://shop.example", in: "client", account: "shop" })).body.task) ?? {};
+  expect((await call("", { name: "x", url: "https://example.com", in: "client", account: "x".repeat(81) })).status).toBe(400);
+  expect((await service.accounts("client")).map((p) => p.name)).toEqual(["Default", "shop"]);
+  const task = fieldsOrNull((await call("", { name: "Order", url: "https://shop.example", in: "client" })).body.task) ?? {};
   expect(task).toMatchObject({ in: "client", account: "shop", title: "Shop", control: "agent" });
-  expect(seen[0]).toMatchObject({ op: "open", name: "Order", account: "shop" });
+  const opened = seen.find((m) => m.op === "open");
+  expect(opened).toMatchObject({ op: "open", name: "Order", account: "" });
   const press = async (event: string, control: string) => {
-    client.send(JSON.stringify({ event, task: seen[0]?.task }));
+    client.send(JSON.stringify({ event, task: opened?.task }));
     for (let i = 0; i < 100 && (await service.list())[0]?.control !== control; i++) await Bun.sleep(10);
     expect((await service.list())[0]?.control).toBe(control as "agent");
   };

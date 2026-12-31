@@ -1,12 +1,14 @@
 /** The sheet "Import from Chrome": a profile, its sites to tick, and what came of it. Drawn from src/main/browser/chrome-import.ts's view. */
-import type { ImportAct, ImportView } from "../../shared/browser.ts";
+import { type ImportAct, type ImportView, NEW_PROFILE } from "../../shared/browser.ts";
 
 const bridge = (window as unknown as { browserImport: { onView(fn: (v: ImportView) => void): void; act(a: ImportAct): void } }).browserImport;
 const at = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const search = at<HTMLInputElement>("search");
 const profile = at<HTMLSelectElement>("profile");
+const into = at<HTMLSelectElement>("into");
 let view: ImportView | undefined;
 let listed = "";
+let target = "";
 const ticked = new Set<string>();
 
 const found = () => view?.sites.filter((s) => s.site.includes(search.value.trim().toLowerCase())) ?? [];
@@ -41,17 +43,24 @@ bridge.onView((v) => {
   document.documentElement.classList.toggle("dark", v.dark);
   document.title = document.querySelector("h1")!.textContent = w.title;
   at("body").textContent = w.body;
-  document.querySelector("label")!.textContent = w.profile;
+  document.querySelector("label[for=profile]")!.textContent = w.profile;
+  document.querySelector("label[for=into]")!.textContent = w.into;
   search.placeholder = w.search;
   search.setAttribute("aria-label", w.search);
   at("all").textContent = w.all;
   at("close").textContent = v.done ? w.close : w.cancel;
-  for (const id of ["folder", "settings"] as const) {
+  for (const id of ["folder", "allow"] as const) {
     at(id).textContent = w[id];
     at(id).hidden = v.problem !== "denied";
   }
   profile.replaceChildren(...v.profiles.map((p) => new Option(p.name, p.dir, false, p.dir === v.profile)));
   profile.disabled = v.busy;
+  // The person's pick stays while the sheet says the same; another Chrome profile, or an import, names its own.
+  const picked = target === `${v.profile} ${v.into}` ? into.value : v.into;
+  target = `${v.profile} ${v.into}`;
+  into.replaceChildren(new Option(w.intoNew, NEW_PROFILE), ...v.targets.map((p) => new Option(p.name, p.id)));
+  into.value = picked;
+  into.disabled = v.busy;
   const say = at("say");
   say.className = v.problem ? "bad" : v.done ? "good" : "";
   say.textContent = v.problem ? w[v.problem] : v.done ?? "";
@@ -74,8 +83,8 @@ at("all").onclick = () => {
   for (const s of shown) if (every) ticked.delete(s.site); else ticked.add(s.site);
   list();
 };
-at("import").onclick = () => bridge.act({ do: "import", sites: [...ticked] });
+at("import").onclick = () => bridge.act({ do: "import", sites: [...ticked], into: into.value });
 at("folder").onclick = () => bridge.act({ do: "folder" });
-at("settings").onclick = () => bridge.act({ do: "settings" });
+at("allow").onclick = () => bridge.act({ do: "allow" });
 at("close").onclick = () => bridge.act({ do: "close" });
 document.onkeydown = (e) => { if (e.key === "Escape") bridge.act({ do: "close" }); };

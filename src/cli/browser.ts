@@ -20,10 +20,11 @@ const list = async (ctx: Ctx, argv: string[]) => {
 };
 
 const accounts = async (ctx: Ctx, argv: string[]) => {
-  noMore(parseArgs(argv, {}).positional, 0);
-  const res = await (await ctx.client()).get<{ accounts: { id: string; name: string; isDefault: boolean }[] }>("/api/browser/accounts", { timeoutMs: 60_000 });
+  const { flags, positional } = parseArgs(argv, { in: { kind: "value" } });
+  noMore(positional, 0);
+  const res = await (await ctx.client()).get<{ accounts: { id: string; name: string; isDefault: boolean }[] }>(`/api/browser/accounts?in=${encodeURIComponent(flags.in ?? "")}`, { timeoutMs: 60_000 });
   if (ctx.flags.json) return ctx.print.data(res.accounts), 0;
-  ctx.print.table(res.accounts, [{ title: "account", get: (a) => a.name }, { title: "default", get: (a) => (a.isDefault ? "yes" : "") }], "ego has no profile");
+  ctx.print.table(res.accounts, [{ title: "account", get: (a) => a.name }, { title: "default", get: (a) => (a.isDefault ? "yes" : "") }], "no profile");
   return 0;
 };
 
@@ -102,8 +103,8 @@ export const browserNoun: Noun = {
   summary: "web pages an agent works in and the person can take over",
   verbs: {
     ls: { usage: "", summary: "the open tasks", run: list },
-    accounts: { usage: "", summary: "ego's profiles, each with its own sign-ins", run: accounts },
-    open: { usage: "URL [--in ego|client] [--account NAME] [--name TEXT]", summary: "open a page in ego or the desktop client, with an account's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
+    accounts: { usage: "[--in ego|client]", summary: "the browser's profiles, each with its own sign-ins", run: accounts },
+    open: { usage: "URL [--in ego|client] [--account NAME] [--name TEXT]", summary: "open a page in ego or the desktop client, with a profile's sign-ins", example: 'space browser open https://example.com --account shop --name "Check the order"', run: open },
     snapshot: { usage: "ID", summary: "the page as text, what can be acted on numbered", run: act(0, () => ({ do: "snapshot" })) },
     goto: { usage: "ID URL", summary: "open another address", run: act(1, ([url]) => ({ do: "goto", url })) },
     click: { usage: "ID REF", summary: "click a numbered thing", run: act(1, ([r]) => ({ do: "click", ref: ref(r) })) },

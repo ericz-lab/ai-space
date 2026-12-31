@@ -13,7 +13,7 @@ body { margin: 0; height: 100vh; padding: 20px; display: flex; flex-direction: c
 h1 { margin: 0; font-size: 17px; }
 p { margin: 0; color: var(--dim); }
 .row { display: flex; align-items: center; gap: 8px; }
-.row label { flex: none; }
+.row label { flex: none; min-width: 84px; }
 select, input[type="search"] { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 7px; }
 #sites { flex: 1; min-height: 0; overflow: auto; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 #sites label { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; }
@@ -35,10 +35,11 @@ button:disabled { opacity: .45; }
 <h1></h1>
 <p id="body"></p>
 <div class="row"><label for="profile"></label><select id="profile"></select></div>
+<div class="row"><label for="into"></label><select id="into"></select></div>
 <div class="row"><input id="search" type="search"><button id="all"></button></div>
 <div id="sites"></div>
 <p id="say" role="status"></p>
-<div class="row foot"><button id="folder" hidden></button><button id="settings" hidden></button><span></span><button id="close"></button><button id="import" class="main"></button></div>
+<div class="row foot"><button id="folder" hidden></button><button id="allow" hidden></button><span></span><button id="close"></button><button id="import" class="main"></button></div>
 <script defer src="./import.js"></script>
 </body>
 </html>

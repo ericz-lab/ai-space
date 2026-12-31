@@ -82,8 +82,10 @@ class EngineLink {
       for (const part of messageParts(JSON.stringify(o))) ws.send(part);
     };
     try {
-      if (m.op === "open") await this.browser.open(task, { name: String(m.name ?? ""), account: m.account }, (event, more) => say({ ...more, event, task }));
-      const value = m.op === "open" ? {} : await this.browser.act(task, String(m.op), m);
+      if (m.op === "profiles") return say({ id: m.id, value: { profiles: this.browser.accounts() } });
+      const value = m.op === "open"
+        ? { account: await this.browser.open(task, { name: String(m.name ?? ""), account: String(m.account ?? "") }, (event, more) => say({ ...more, event, task })) }
+        : await this.browser.act(task, String(m.op), m);
       say({ id: m.id, value });
     } catch (e) {
       say({ id: m.id, error: (e instanceof Error ? e.message : String(e)).slice(0, 500) });

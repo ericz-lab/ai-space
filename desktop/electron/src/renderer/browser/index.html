@@ -12,11 +12,12 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; user-select: none; }
 #top { height: 38px; display: flex; align-items: center; gap: 8px; padding: 6px 8px 0; }
 #spaces { flex: 0 1 auto; max-width: 55%; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding-right: 8px; border-right: 1px solid var(--line); }
-#spaces[hidden] { display: none; }
 .space { flex: none; height: 28px; display: flex; align-items: center; border-radius: 14px; }
 .space:has([aria-pressed="true"]) { background: var(--front); }
 .space:hover { background: var(--hover); }
 .space .title { height: 28px; max-width: 150px; padding: 0 10px; border-radius: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space .ai { margin-left: 6px; padding: 0 5px; border-radius: 5px; font-size: 10px; color: #fff; background: var(--agent); }
+.naming { width: 130px; height: 26px; margin: 0 2px; padding: 0 10px; font: inherit; color: inherit; background: var(--front); border: 1px solid var(--agent); border-radius: 13px; outline: 0; user-select: text; }
 .space .dot { display: inline-block; margin-right: 6px; }
 .space .icon { width: 20px; height: 20px; margin-right: 6px; }
 .space svg { width: 12px; height: 12px; }
@@ -48,7 +49,7 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 </style>
 </head>
 <body>
-<div id="top"><div id="spaces" role="group" hidden></div><div id="tabs" role="tablist"></div></div>
+<div id="top"><div id="spaces" role="group"></div><div id="tabs" role="tablist"></div></div>
 <div id="row">
 <button class="icon" id="back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
 <button class="icon" id="forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>

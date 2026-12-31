@@ -85,9 +85,10 @@ export class BrowserService {
     this.enabled = browserEnabled(opts.env);
   }
 
-  /** ego's profiles, each with its own sign-ins. */
-  accounts(): Promise<Profile[]> {
-    return egoProfiles(this.ego(), this.opts.env);
+  /** The profiles of the browser a task opens in, each with its own sign-ins. */
+  async accounts(asked = ""): Promise<Profile[]> {
+    if (this.where(asked) === "ego") return egoProfiles(this.ego(), this.opts.env);
+    return this.client.profiles().catch((e: Error) => { throw new BrowserError(503, e.message); });
   }
 
   async list(): Promise<TaskView[]> {
@@ -292,17 +293,16 @@ export class BrowserService {
 
   private async inEgo(name: string, account: string, on: PageEvents): Promise<{ page: Page; account: string }> {
     const binary = this.ego();
-    const profiles = account ? await this.accounts() : [];
+    const profiles = account ? await this.accounts("ego") : [];
     const profile = profiles.find((p) => p.name === account || p.id === account);
     if (account && !profile) throw new BrowserError(400, `ego has no profile "${account}"; it has ${profiles.map((p) => p.name).join(", ")}`);
     const page = await EgoPage.open({ binary, env: this.opts.env, door: this.door, name, profile: profile?.id ?? "", ...on }).catch((e: Error) => { throw new BrowserError(503, e.message); });
     return { page, account: profile?.name ?? "" };
   }
 
-  private async inClient(name: string, account: string, on: PageEvents): Promise<{ page: Page; account: string }> {
-    if (!/^[a-z0-9-]{0,40}$/.test(account)) throw new BrowserError(400, "an account of the client's browser is lowercase letters, digits and dashes");
-    const page = await this.client.open({ name, account, ...on }).catch((e: Error) => { throw new BrowserError(503, e.message); });
-    return { page, account };
+  private inClient(name: string, account: string, on: PageEvents): Promise<{ page: Page; account: string }> {
+    if (account.length > 80) throw new BrowserError(400, "a profile's name is shorter");
+    return this.client.open({ name, account, ...on }).catch((e: Error) => { throw new BrowserError(503, e.message); });
   }
 
   private hand(t: Task, to: "agent" | "person", reason = ""): void {

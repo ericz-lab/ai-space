@@ -1,41 +1,48 @@
 /**
  * The client's browser (docs/browser.md#in-the-client): one window whose tabs are in
- * spaces, the person's and one for each agent's task, on sessions of its own (`browserPartition`), so a sign-in made here
+ * spaces, one for each profile (profiles.ts) and one for each agent's task, on sessions of its own (`browserPartition`), so a sign-in made here
  * is there for the next task and no Space's cookies ever are. A page is sandboxed, has no preload and
  * no Node; a pop-up is another tab and keeps its opener, as sign-in windows need.
  */
 import { join } from "node:path";
-import { app, BrowserWindow, nativeTheme, type Session, session as electronSession, type WebContents, WebContentsView } from "electron";
-import { BAR_HEIGHT, BROWSER, type BrowserAct, browserPartition, type BrowserView, chromeIdentity, isAccount, parseAct, STRIP_HEIGHT, typedAddress } from "../../shared/browser.ts";
+import { app, BrowserWindow, dialog, Menu, nativeTheme, type Session, session as electronSession, type WebContents, WebContentsView } from "electron";
+import { BAR_HEIGHT, BROWSER, type BrowserAct, browserPartition, type BrowserView, type BrowserProfile, chromeIdentity, parseAct, STRIP_HEIGHT, typedAddress } from "../../shared/browser.ts";
 import type { Ctx } from "../ctx.ts";
 import { ChromeImport } from "./chrome-import.ts";
 import { BrowserPage, type Fields } from "./page.ts";
+import { Profiles } from "./profiles.ts";
 
 /** `wc` is kept: a view forgets its contents once they are destroyed. */
 type Tab = { id: number; view: WebContentsView; wc: WebContents; page: BrowserPage; account: string; task?: Task };
 type Task = { id: string; name: string; who: "agent" | "person"; reason: string; say: (event: string, m?: Fields) => void };
 
 const MAX_TABS = 40;
-const spaceOf = (t: Tab): string => t.task?.id ?? "";
+/** A profile's id, or a task's with this before it. */
+const TASK = "task:";
+const spaceOf = (t: Tab): string => (t.task ? TASK + t.task.id : t.account);
 
 export class ClientBrowser {
   private win: BrowserWindow | null = null;
   private tabs: Tab[] = [];
   private readonly tasks = new Map<string, Task>();
   private readonly dressed = new WeakSet<Session>();
-  /** The space on show ("" is the person's), and the tab each space is at. */
+  /** The space on show, and the tab each space is at. */
   private space = "";
   private readonly at = new Map<string, number>();
   private next = 1;
   private quitting = false;
+  private naming?: string;
+  private readonly profiles: Profiles;
   private readonly identity;
   private readonly chrome: ChromeImport;
 
   constructor(private readonly ctx: Ctx) {
     this.identity = chromeIdentity({ chrome: process.versions.chrome, platform: ctx.platform, systemVersion: process.getSystemVersion(), arch: process.arch });
-    this.chrome = new ChromeImport(ctx, () => {
+    this.profiles = new Profiles(ctx);
+    this.chrome = new ChromeImport(ctx, this.profiles, (id) => this.sessionOf(id), (id) => {
       // Signed in now: what shows a sign-in page is asked again, but nothing an agent is at.
-      for (const t of this.tabs) if (t.task?.who !== "agent" && /^https?:/i.test(t.wc.getURL())) t.wc.reload();
+      for (const t of this.tabs) if (t.account === id && t.task?.who !== "agent" && /^https?:/i.test(t.wc.getURL())) t.wc.reload();
+      this.go(id);
     });
     app.on("will-quit", () => { this.quitting = true; });
     nativeTheme.on("updated", () => this.draw());
@@ -44,23 +51,31 @@ export class ClientBrowser {
   /** The person opens it: the window as it was, or with a first empty tab. */
   show(): void {
     const win = this.window();
-    if (!this.tabs.length) this.go("");
+    if (!this.tabs.length) this.go(this.profiles.has(this.space) ? this.space : "");
     win.show();
     win.focus();
   }
 
   // Agents' tasks (features/browser.ts carries them from the Server).
 
-  async open(id: string, o: { name: string; account: unknown }, say: Task["say"]): Promise<void> {
-    if (!isAccount(o.account)) throw new Error("no such account");
+  /** The profiles, as an agent may name them. */
+  accounts(): (BrowserProfile & { isDefault: boolean })[] {
+    return this.profiles.all().map((p) => ({ ...p, isDefault: p.id === this.profiles.agents }));
+  }
+
+  /** Answers with the name of the profile it is in. */
+  async open(id: string, o: { name: string; account: string }, say: Task["say"]): Promise<string> {
+    const profile = this.profiles.find(o.account);
+    if (!profile) throw new Error(`the client's browser has no profile "${o.account}"; it has ${this.profiles.all().map((p) => p.name).join(", ")}`);
     const task: Task = { id, name: o.name.slice(0, 80), who: "agent", reason: "", say };
     this.tasks.set(id, task);
     const win = this.window();
     const idle = !win.isVisible() || !this.tabs.length;
-    this.add(o.account, task);
+    this.add(profile.id, task);
     // Seen, without taking the keyboard, or the tab, from what the person is doing.
-    if (idle) this.go(id);
+    if (idle) this.go(TASK + id);
     if (!win.isVisible()) win.showInactive();
+    return profile.name;
   }
 
   async act(id: string, op: string, m: Fields): Promise<Fields> {
@@ -73,7 +88,7 @@ export class ClientBrowser {
       task.reason = typeof m.reason === "string" ? m.reason : "";
       for (const t of this.tabs) if (t.task === task) t.page.answersDialogs = task.who === "agent";
       // Handed over: brought up, unless the person is at something else in this window just now.
-      if (task.who === "person" && !this.win?.isFocused()) this.go(id);
+      if (task.who === "person" && !this.win?.isFocused()) this.go(TASK + id);
       this.draw();
       return {};
     }
@@ -96,7 +111,7 @@ export class ClientBrowser {
 
   private end(id: string): void {
     this.tasks.delete(id);
-    this.at.delete(id);
+    this.at.delete(TASK + id);
     for (const t of this.tabs.filter((x) => x.task?.id === id)) this.close(t);
   }
 
@@ -221,7 +236,7 @@ export class ClientBrowser {
       if (this.tabOf(task.id)) task.say("page");
       else {
         this.tasks.delete(task.id);
-        this.at.delete(task.id);
+        this.at.delete(TASK + task.id);
         task.say("closed");
       }
     }
@@ -231,10 +246,10 @@ export class ClientBrowser {
     if (next) return this.select(next);
     this.at.delete(space);
     if (this.space !== space) return this.draw();
-    // The space is over: the person's own tabs, or the window's end when it was the last of those.
+    // The space has no page left: the person's own tabs, or the window's end when it was the last of those.
     const other = this.tabs.find((t) => !t.task) ?? this.tabs[0];
     if (other) this.go(spaceOf(other));
-    else if (tab.task) this.go("");
+    else if (tab.task) this.go(this.profiles.has(tab.account) ? tab.account : "");
     else setImmediate(() => { if (!this.tabs.length) this.win?.close(); });
   }
 
@@ -244,7 +259,7 @@ export class ClientBrowser {
     const own = this.tabs.filter((t) => spaceOf(t) === space);
     const tab = own.find((t) => t.id === this.at.get(space)) ?? own.at(-1);
     if (tab) this.select(tab);
-    else if (!space) this.add("");
+    else if (!space.startsWith(TASK)) this.add(space);
   }
 
   private front(): Tab | undefined {
@@ -261,16 +276,16 @@ export class ClientBrowser {
 
   private pressed(a: BrowserAct): void {
     const tab = this.front();
-    if (a.do === "new") {
-      this.space = "";
-      return void this.add("");
-    }
-    if (a.do === "space") return this.tasks.has(a.space) || !a.space ? this.go(a.space) : undefined;
+    if (a.do === "new") return this.space.startsWith(TASK) ? undefined : void this.add(this.space);
+    if (a.do === "newProfile") return this.newProfile();
+    if (a.do === "name") return this.name(a.space, a.text);
+    if (a.do === "menu") return this.menu(a.space);
+    if (a.do === "space") return this.profiles.has(a.space) || this.tasks.has(a.space.slice(TASK.length)) ? this.go(a.space) : undefined;
     if (a.do === "end") {
-      for (const t of this.tabs.filter((x) => x.task && x.task.id === a.space)) this.close(t);
+      for (const t of this.tabs.filter((x) => x.task && spaceOf(x) === a.space)) this.close(t);
       return;
     }
-    if (a.do === "import") return void (this.win && this.imports && this.chrome.open(this.win, this.sessionOf(tab?.account ?? "")));
+    if (a.do === "import") return void (this.win && this.imports && this.chrome.open(this.win));
     if (a.do === "tab" || a.do === "close") {
       const t = this.tabs.find((x) => x.id === a.id);
       if (!t) return;
@@ -290,6 +305,47 @@ export class ClientBrowser {
       void tab.page.load(url).catch((e: Error) => this.ctx.log(`browser: ${e.message}`));
       wc.focus();
     }
+  }
+
+  private newProfile(): void {
+    const id = this.profiles.freeId();
+    this.profiles.add(id, this.ctx.i18n.t("browserProfile"));
+    this.naming = id;
+    this.go(id);
+  }
+
+  /** Typed in the bar; nothing typed leaves the name it has. */
+  private name(id: string, text: string): void {
+    this.naming = undefined;
+    if (text.trim() && this.profiles.has(id)) this.profiles.rename(id, text);
+    this.draw();
+  }
+
+  private menu(id: string): void {
+    if (!this.win || !this.profiles.has(id)) return;
+    const t = this.ctx.i18n.t;
+    Menu.buildFromTemplate([
+      { label: t("browserProfileRename"), click: () => { this.naming = id; this.draw(); } },
+      { label: t("browserProfileAgents"), type: "checkbox", checked: this.profiles.agents === id, click: () => { this.profiles.forAgents(id); this.draw(); } },
+      { type: "separator" },
+      { label: t("browserProfileDelete"), enabled: !!id && !this.tabs.some((x) => x.task && x.account === id), click: () => void this.remove(id) },
+    ]).popup({ window: this.win });
+  }
+
+  /** A profile goes with its tabs and its sign-ins, once the person says so. */
+  private async remove(id: string): Promise<void> {
+    if (!this.win) return;
+    const t = this.ctx.i18n.t;
+    const { response } = await dialog.showMessageBox(this.win, { type: "warning", message: t("browserProfileDeleteAsk", { name: this.profiles.name(id) }), detail: t("browserProfileDeleteSay"), buttons: [t("browserProfileDelete"), t("browserImportCancel")], defaultId: 1, cancelId: 1 });
+    if (response !== 0 || this.tabs.some((x) => x.task && x.account === id)) return;
+    this.profiles.remove(id);
+    if (this.space === id) this.go("");
+    for (const x of this.tabs.filter((x) => x.account === id)) this.close(x);
+    this.at.delete(id);
+    this.draw();
+    const ses = this.sessionOf(id);
+    await ses.clearStorageData();
+    await ses.clearCache();
   }
 
   /** Chrome's cookies are read on macOS only: elsewhere it seals them in other ways. */
@@ -313,9 +369,13 @@ export class ClientBrowser {
     const tab = this.front();
     const wc = tab && !tab.wc.isDestroyed() ? tab.wc : undefined;
     const view: BrowserView = {
-      spaces: [{ id: "", name: t("browserMine") }, ...[...this.tasks.values()].map((x) => ({ id: x.id, name: x.name || t("browserNewTab"), who: x.who }))],
+      spaces: [
+        ...this.profiles.all().map((p) => ({ ...p, agents: p.id === this.profiles.agents })),
+        ...[...this.tasks.values()].map((x) => ({ id: TASK + x.id, name: x.name || t("browserNewTab"), who: x.who, profile: this.profiles.name(this.tabOf(x.id)?.account ?? "") })),
+      ],
+      ...(this.naming === undefined ? {} : { naming: this.naming }),
       space: this.space,
-      tabs: this.tabs.filter((x) => spaceOf(x) === this.space).map((x) => ({ id: x.id, title: x.wc.isDestroyed() ? "" : x.wc.getTitle(), })),
+      tabs: this.tabs.filter((x) => spaceOf(x) === this.space).map((x) => ({ id: x.id, title: x.wc.isDestroyed() ? "" : x.wc.getTitle().replace(/^about:blank$/, ""), })),
       active: tab?.id ?? 0,
       url: (wc?.getURL() ?? "").replace(/^about:blank$/, ""),
       loading: wc?.isLoading() ?? false,
@@ -324,7 +384,7 @@ export class ClientBrowser {
       ...(tab?.task ? { task: { who: tab.task.who, name: tab.task.name, reason: tab.task.reason } } : {}),
       imports: this.imports,
       dark: nativeTheme.shouldUseDarkColors,
-      words: { import: t("browserImport"), spaces: t("browserSpaces"), endTask: t("browserEndTask"), newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
+      words: { import: t("browserImport"), newProfile: t("browserProfileNew"), profileName: t("browserProfileName"), profileMenu: t("browserProfileMenu"), forAgents: t("browserProfileAgentsSay"), spaces: t("browserSpaces"), endTask: t("browserEndTask"), newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
     };
     this.win.webContents.send(BROWSER.view, view);
   }

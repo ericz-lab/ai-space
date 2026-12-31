@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { browserPartition, chromeIdentity, isAccount, messageParts, parseAct, parseImportAct, typedAddress } from "./browser.ts";
+import { browserKept, browserPartition, chromeIdentity, freeName, isAccount, messageParts, parseAct, parseImportAct, typedAddress } from "./browser.ts";
 
 test("its pages say Chrome, of the version they run on, the same in both places", () => {
   const i = chromeIdentity({ chrome: "156.0.8078.100", platform: "darwin", systemVersion: "27.0.0", arch: "arm64" });
@@ -40,6 +40,21 @@ test("a long message goes in parts that make it again, each under the socket's l
 
 test("the import sheet's presses, and nothing else", () => {
   expect(parseImportAct({ do: "folder" })).toEqual({ do: "folder" });
-  expect(parseImportAct({ do: "import", sites: ["x.com"] })).toEqual({ do: "import", sites: ["x.com"] });
-  for (const bad of [null, "folder", { do: "profile" }, { do: "import", sites: [1] }, { do: "read" }]) expect(parseImportAct(bad)).toBeNull();
+  expect(parseImportAct({ do: "import", sites: ["x.com"], into: "" })).toEqual({ do: "import", sites: ["x.com"], into: "" });
+  for (const bad of [null, "folder", { do: "profile" }, { do: "import", sites: ["x.com"] }, { do: "import", sites: [1], into: "" }, { do: "read" }]) expect(parseImportAct(bad)).toBeNull();
+});
+
+test("what is kept of the profiles: only what can be read, and nobody's id is made up", () => {
+  expect(browserKept(undefined)).toEqual({ profiles: [] });
+  expect(browserKept({ first: "Me", profiles: [{ id: "p-1", name: "Work" }, { id: "../x", name: "No" }, null, { id: "p-2" }], agents: "p-1", chrome: { profile: "Default", sites: ["x.com", 1], into: "p-1" } }))
+    .toEqual({ first: "Me", profiles: [{ id: "p-1", name: "Work" }], agents: "p-1", chrome: { profile: "Default", sites: ["x.com"], into: "p-1" } });
+  // Agents are not left with a profile that is gone.
+  expect(browserKept({ profiles: [], agents: "p-9" })).toEqual({ profiles: [] });
+});
+
+test("a profile's name is its own, since an agent calls it by that", () => {
+  const others = [{ id: "", name: "Default" }, { id: "a", name: "Work" }, { id: "b", name: "Work 2" }];
+  expect(freeName("  My   shop ", others)).toBe("My shop");
+  expect(freeName("Work", others)).toBe("Work 3");
+  expect(freeName(" ", others)).toBe("Profile");
 });
