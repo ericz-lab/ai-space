@@ -156,3 +156,37 @@ withEgo("a person at the hub takes over a page on a peer; the hub's agents and t
     await peer.stop(true);
   }
 }, 20_000);
+
+test("a task in the desktop client: only a person's client offers it, both sides hand it over, and it ends with the client", async () => {
+  const engine = `${space.url.href.replace("http", "ws")}api/browser/engine`;
+  expect((await fetch(engine.replace("ws", "http"), { headers: { authorization: "Bearer operator" } })).status).toBe(403);
+  expect((await call("", { name: "x", url: "https://example.com", in: "client" })).status).toBe(503);
+  expect((await call("", { name: "x", url: "https://example.com", in: "elsewhere" })).status).toBe(400);
+
+  const seen: Fields[] = [];
+  const client = new WebSocket(engine);
+  client.onmessage = (e) => {
+    const m = fieldsOrNull(JSON.parse(String(e.data))) ?? {};
+    seen.push(m);
+    const value = m.op === "where" ? { url: "https://shop.example/", title: "Shop" } : m.op === "goto" || m.op === "snapshot" ? { text: "@1 button \"Save\"" } : {};
+    client.send(JSON.stringify({ id: m.id, value }));
+  };
+  await new Promise((r) => { client.onopen = r; });
+  expect((await call("", { name: "x", url: "https://example.com", in: "client", account: "../x" })).status).toBe(400);
+  const task = fieldsOrNull((await call("", { name: "Order", url: "https://shop.example", in: "client", account: "shop" })).body.task) ?? {};
+  expect(task).toMatchObject({ in: "client", account: "shop", title: "Shop", control: "agent" });
+  expect(seen[0]).toMatchObject({ op: "open", name: "Order", account: "shop" });
+  const press = async (event: string, control: string) => {
+    client.send(JSON.stringify({ event, task: seen[0]?.task }));
+    for (let i = 0; i < 100 && (await service.list())[0]?.control !== control; i++) await Bun.sleep(10);
+    expect((await service.list())[0]?.control).toBe(control as "agent");
+  };
+  await press("take", "person");
+  expect((await call(`/${task.id}/act`, { do: "snapshot" })).status).toBe(409);
+  await press("give", "agent");
+  expect((await call(`/${task.id}/act`, { do: "snapshot" })).body.text).toContain("Save");
+  expect(seen.filter((m) => m.op === "control").map((m) => m.who)).toEqual(["person", "agent"]);
+  client.close();
+  for (let i = 0; i < 100 && (await service.list()).length; i++) await Bun.sleep(10);
+  expect(await service.list()).toEqual([]);
+});

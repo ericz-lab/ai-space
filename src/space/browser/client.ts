@@ -1,0 +1,115 @@
+import { randomBytes } from "node:crypto";
+import type { ServerWebSocket } from "bun";
+import { decode, type Fields, fields, fieldsOrNull } from "../decode.ts";
+import type { WsAttachment, WsData } from "../terminal/service.ts";
+import type { Page, PageEvents } from "./page.ts";
+
+/**
+ * The desktop client on this computer as the browser under the tasks (docs/browser.md#in-the-client).
+ * It connects here by itself (GET /api/browser/engine, a person's client only) and one socket carries
+ * every task: `{ id, op, task, … }` down, `{ id, value | error }` and `{ event, task, … }` up.
+ */
+
+const CALL_MS = 45_000;
+
+type Socket = ServerWebSocket<WsData>;
+type Pending = { task: string; resolve: (v: Fields) => void; reject: (e: Error) => void };
+
+export class ClientDoor {
+  private ws?: Socket;
+  private next = 1;
+  private readonly pending = new Map<number, Pending>();
+  private readonly pages = new Map<string, PageEvents>();
+
+  get connected(): boolean {
+    return this.ws?.readyState === 1;
+  }
+
+  /** One client's socket. A later one replaces it, and the pages of the one before are gone. */
+  attachment(): WsAttachment {
+    return {
+      open: (ws) => {
+        const before = this.ws;
+        if (before) this.lost("another client took over");
+        this.ws = ws;
+        before?.close(4000, "another client took over");
+      },
+      message: (ws, raw) => {
+        if (ws === this.ws && typeof raw === "string") this.receive(raw);
+      },
+      close: (ws) => {
+        if (ws !== this.ws) return;
+        this.ws = undefined;
+        this.lost("the client closed");
+      },
+    };
+  }
+
+  async open(o: { name: string; account: string } & PageEvents): Promise<Page> {
+    if (!this.connected) throw new Error("the AI Space client is not running on this computer, or its browser is off");
+    const task = randomBytes(8).toString("hex");
+    this.pages.set(task, { event: o.event, close: o.close });
+    try {
+      await this.call(task, "open", { name: o.name, account: o.account });
+    } catch (e) {
+      this.pages.delete(task);
+      throw e;
+    }
+    const call = (op: string, m: Fields = {}) => this.call(task, op, m);
+    return {
+      call,
+      cdp: (method, params = {}) => call("cdp", { method, params }),
+      control: (who, reason) => void call("control", { who, reason }).catch(() => undefined),
+      close: async () => {
+        if (this.pages.delete(task)) await call("close").catch(() => undefined);
+      },
+    };
+  }
+
+  stop(): void {
+    this.ws?.close(1001, "ai-space stopped");
+  }
+
+  private call(task: string, op: string, m: Fields): Promise<Fields> {
+    const ws = this.ws;
+    if (ws?.readyState !== 1) return Promise.reject(new Error("the client closed"));
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${op}: no answer from the client's browser`));
+      }, CALL_MS);
+      this.pending.set(id, { task, resolve: (v) => (clearTimeout(timer), resolve(v)), reject: (e) => (clearTimeout(timer), reject(e)) });
+      ws.send(JSON.stringify({ ...m, id, op, task }));
+    });
+  }
+
+  private receive(raw: string): void {
+    let m: Fields;
+    try {
+      m = decode(raw, fields, "the client's message");
+    } catch {
+      return;
+    }
+    if (typeof m.event === "string") {
+      const task = String(m.task);
+      const page = this.pages.get(task);
+      if (m.event !== "closed") return page?.event(m);
+      this.pages.delete(task);
+      for (const [id, p] of this.pending) if (p.task === task) this.pending.delete(id), p.reject(new Error("the page was closed"));
+      return page?.close();
+    }
+    const p = this.pending.get(Number(m.id));
+    this.pending.delete(Number(m.id));
+    if (typeof m.error === "string") p?.reject(new Error(m.error));
+    else p?.resolve(fieldsOrNull(m.value) ?? {});
+  }
+
+  private lost(why: string): void {
+    for (const p of this.pending.values()) p.reject(new Error(why));
+    this.pending.clear();
+    const pages = [...this.pages.values()];
+    this.pages.clear();
+    for (const p of pages) p.close();
+  }
+}
