@@ -97,6 +97,8 @@ export function spaceEngine(model: string, checkout = REPO): Engine {
     env: (task, place, relay) => ({
       ...baseEnv(place), ...modelEnv(relay),
       SPACE_HARNESS_HOME: place.personal, SPACE_HOME: join(place.home, ".ai-space"), SPACE_HARNESS_CONTEXT: String(task.contextTokens ?? CONTEXT_TOKENS),
+      // The pages stand for the web but are on this machine, which commands reach on macOS and not on Linux.
+      ...(task.pages && process.platform === "linux" ? { SPACE_HARNESS_PRIVATE_WEB: "1" } : {}),
       ...task.env,
     }),
     personal: (path) => (path === "INSTRUCTIONS.md" ? "AGENTS.md" : path),
