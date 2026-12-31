@@ -1,0 +1,51 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadSettings } from "./settings.ts";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-settings-")));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+let n = 0;
+async function place(mine: unknown, theirs: unknown, local?: unknown) {
+  const person = join(base, String(n++)), home = join(person, ".ai-space", "harness"), cwd = join(person, "code", "p");
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  const put = (path: string, doc: unknown) => (doc === undefined ? undefined : Bun.write(path, typeof doc === "string" ? doc : JSON.stringify(doc)));
+  await put(join(home, "settings.json"), mine);
+  await put(join(cwd, ".claude", "settings.json"), theirs);
+  await put(join(cwd, ".claude", "settings.local.json"), local);
+  return { home, cwd, env: { HOME: person } };
+}
+const hook = (command: string) => [{ matcher: "Bash", hooks: [{ type: "command", command }] }];
+
+test("nothing there is no settings", async () => {
+  expect(await loadSettings(await place(undefined, undefined))).toEqual({ allow: [], deny: [], ask: [], dirs: [], env: {}, hooks: {}, mcpServers: {}, trustedDirectories: [], notes: [] });
+});
+
+const theirs = { permissions: { allow: ["Bash"], deny: ["Read(.env)"], ask: ["Bash(git push:*)"], defaultMode: "acceptEdits", additionalDirectories: ["../other"] }, hooks: { PreToolUse: hook("theirs") }, env: { A: "theirs" }, mcpServers: { x: {} }, trustedDirectories: ["/"] };
+
+test("of a project that is not trusted only what forbids counts, and the person hears how to trust it", async () => {
+  const o = await place({ permissions: { allow: ["Bash(ls:*)"] }, hooks: { PreToolUse: hook("mine") } }, theirs);
+  const s = await loadSettings(o);
+  expect(s).toMatchObject({ allow: ["Bash(ls:*)"], deny: ["Read(.env)"], ask: ["Bash(git push:*)"], dirs: [], env: {}, hooks: { PreToolUse: hook("mine") }, mcpServers: {}, trustedDirectories: [] });
+  expect(s.mode).toBeUndefined();
+  expect(s.notes).toHaveLength(1);
+  expect(s.notes[0]).toContain(`add "${o.cwd}" to "trustedDirectories" in ${join(o.home, "settings.json")}`);
+});
+
+test("a trusted project adds its own, the local file and --settings after it", async () => {
+  const o = await place({ trustedDirectories: ["~/code"], permissions: { allow: ["Bash(ls:*)"], defaultMode: "plan" }, env: { A: "mine", B: "mine" }, hooks: { PreToolUse: hook("mine") } }, theirs, { env: { C: "local" }, permissions: { defaultMode: "bypassPermissions" }, disableAllHooks: true });
+  const s = await loadSettings({ ...o, flag: JSON.stringify({ permissions: { deny: ["WebFetch"] }, env: { C: "flag" } }) });
+  expect(s).toMatchObject({ allow: ["Bash(ls:*)", "Bash"], deny: ["Read(.env)", "WebFetch"], mode: "acceptEdits", env: { A: "theirs", B: "mine", C: "flag" }, dirs: [join(o.cwd, "..", "other")], hooks: { PreToolUse: [...hook("mine"), ...hook("theirs")] }, mcpServers: {}, notes: [] });
+});
+
+test("the person's own broken file stops the start, a project's is told and left out", async () => {
+  expect(loadSettings(await place("{", undefined))).rejects.toThrow("is not JSON");
+  expect(loadSettings(await place({ permissions: { deny: "Bash" } }, undefined))).rejects.toThrow("$.permissions.deny must be an array");
+  expect(loadSettings({ ...(await place({}, undefined)), flag: "nope.json" })).rejects.toThrow("no file");
+  expect((await loadSettings(await place({}, "{"))).notes[0]).toContain("The file is not used");
+  const s = await loadSettings(await place({ permissions: { deny: ["Bash("] }, hooks: { SessionStart: [], Stop: [{ hooks: [{ type: "prompt" }] }] } }, undefined));
+  expect(s.notes).toHaveLength(3);
+  expect(s.hooks).toEqual({});
+});
