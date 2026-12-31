@@ -14,6 +14,7 @@ import { agentMessage, pendingMail, quoted } from "./mail.ts";
 import { fitResult } from "./output.ts";
 import { buildSystem, readEnvironment } from "./prompt.ts";
 import type { Skill } from "./skills.ts";
+import { openBoard } from "./swarm.ts";
 import { failed } from "./tools/define.ts";
 import type { Message, SpawnAgent, TokenUsage, Tool, ToolContext, ToolOutcome } from "./types.ts";
 import { addWorktree, dropWorktree, type Worktree, worktreeChanges } from "./worktree.ts";
@@ -333,7 +334,9 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     const both = AbortSignal.any([signal, a.abort.signal]);
     const over = Promise.withResolvers<void>();
     a.run = { signal: both, over: over.promise };
+    const board = a.board ? openBoard(opts.home, a.board) : null;
     try {
+      board?.back(a.name);
       // Taken away because it had changed nothing: the same place and branch again, which is what the agent remembers.
       if (a.worktree?.gone) a.worktree = await addWorktree({ home: opts.home, cwd: a.worktree.from, label: a.name, id: a.id });
       for (;;) {
@@ -364,6 +367,12 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     try {
       return await handedOver(a, end, earlier, usage, toolCalls);
     } finally {
+      try {
+        board?.leave(a.name);
+        board?.close();
+      } catch {
+        /* the board is gone */
+      }
       a.running = false;
       a.run = undefined;
       over.resolve();

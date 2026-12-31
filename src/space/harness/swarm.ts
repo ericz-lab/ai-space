@@ -99,6 +99,13 @@ export class Board {
     });
   }
 
+  /** A member that had ended works again; what it has seen stays seen. */
+  back(name: string): void {
+    this.write(() => {
+      if (this.db.query("UPDATE members SET state = 'running', pid = ?, born = ? WHERE name = ? AND state = 'ended'").run(process.pid, ownBirth(), name).changes) this.changed();
+    });
+  }
+
   /** The member has ended: what it held is open again. */
   leave(name: string): void {
     this.write(() => {

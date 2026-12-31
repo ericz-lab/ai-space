@@ -190,9 +190,9 @@ async function runSwarm(spawner: Spawner, input: SwarmInput, ctx: ToolContext, s
     try {
       return await spawner.start({ description: m.role || m.name, prompt: memberPrompt(m, input), name: m.name, ...(m.type ? { type: m.type } : {}) }, ctx, { board: board.id, signal });
     } catch (e) {
+      board.leave(m.name);
       return { name: m.name, ok: false, error: `it could not start: ${(e as Error).message}` };
     } finally {
-      board.leave(m.name);
       onEnd?.(m.name);
     }
   };

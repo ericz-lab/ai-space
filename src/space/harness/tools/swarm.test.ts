@@ -101,6 +101,24 @@ describe("Swarm", () => {
     await jobs.stopAll();
   });
 
+  test("a member asked to go on after the swarm finishes its task on the board", async () => {
+    const t = team({
+      steps: [
+        forAgent("api", { tools: [board({ action: "claim", id: 1 })] }, /Your part/),
+        forAgent("api", { text: "Half of it." }, /#1 is yours/),
+        forAgent("ui", { text: "ok" }, /Your part/),
+        forAgent("api", { tools: [board({ action: "claim", id: 1 })] }, /Finish #1/),
+        forAgent("api", { tools: [board({ action: "done", id: 1, text: "server.ts" })] }, /#1 is yours/),
+        forAgent("api", { text: "All of it." }, /#1 is done/),
+      ],
+    });
+    expect((await t.use("Swarm", { goal: "g", members, tasks: ["the server"] })).text).toContain("1 of 1 tasks are NOT done");
+    expect((await t.use("SendMessage", { to: "api", message: "Finish #1." })).text).toStartWith("All of it.");
+    const { text } = await t.use("Board", { action: "list" });
+    expect(text).toContain('- #1 the server: done by "api": server.ts');
+    expect(text).toContain('Members: "api" (has ended), "ui" (has ended)');
+  });
+
   test("a stop ends all of them", async () => {
     const t = team({ steps: [forAgent("api", { text: "…", hang: true }), forAgent("ui", { text: "…", hang: true })] });
     const stop = new AbortController();
