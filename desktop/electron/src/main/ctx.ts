@@ -42,6 +42,8 @@ export type Ctx = {
   brand: string;
   version: string;
   platform: Platform;
+  /** This computer is a phone (src/main/linux/phone.ts). */
+  phone: boolean;
   flags: Flags;
   dirs: Dirs;
   log(line: string): void;

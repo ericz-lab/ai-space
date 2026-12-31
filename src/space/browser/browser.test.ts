@@ -47,6 +47,104 @@ withEgo("only web addresses and profiles ego has are opened, and a page that fai
   expect(await service.list()).toEqual([]);
 });
 
+/** A page that keeps what the stand-in's mouse did on it. */
+const listening = () => {
+  const did: string[] = [];
+  const page = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => (did.push(await r.text()), new Response()) });
+  return { did, page, open: async (path = "") => (await service.open({ name: "Simulator", account: "", url: page.url.href + path })).id };
+};
+
+withEgo("a point on the screenshot is clicked where no number reaches", async () => {
+  const { did, page, open } = listening();
+  try {
+    const id = await open();
+    const act = (body: Fields) => call(`/${id}/act`, body);
+    expect(Buffer.from(String((await act({ do: "screenshot" })).body.png), "base64").toString()).toBe("a picture");
+    expect((await act({ do: "click", x: 420, y: 260.5 })).status).toBe(200);
+    expect(did).toEqual(["click 420 260.5"]);
+    for (const at of [{ x: 420 }, { x: -1, y: 5 }, { x: "420", y: 260 }, {}]) expect((await act({ do: "click", ...at })).status).toBe(400);
+    const outside = await act({ do: "click", x: 1728, y: 5 });
+    expect(outside.status).toBe(409);
+    expect(outside.body.error).toContain("1728 by 941");
+    expect(did).toHaveLength(1);
+    await service.finish(id);
+  } finally {
+    await page.stop(true);
+  }
+}, 20_000);
+
+const until = async (done: () => boolean) => {
+  for (const end = Date.now() + 5000; !done(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("it did not happen in time");
+};
+
+withEgo("a hold presses, waits and lets go, on a number or a point, with the mouse or a finger", async () => {
+  const { did, page, open } = listening();
+  try {
+    const id = await open();
+    const hold = async (body: Fields) => {
+      did.length = 0;
+      const from = Date.now();
+      const r = await call(`/${id}/act`, { do: "hold", ...body });
+      return { status: r.status, ms: Date.now() - from, error: r.body.error };
+    };
+    await call(`/${id}/act`, { do: "snapshot" });
+    expect(await hold({ ref: "@3", ms: 300 })).toMatchObject({ status: 200 });
+    expect(did).toEqual(["hover @3", "move 50 20", "down", "up"]);
+    // One second when nothing is said.
+    const finger = await hold({ x: 420, y: 260, touch: true });
+    expect(finger.ms).toBeGreaterThanOrEqual(1000);
+    expect(did).toEqual(['touchStart [{"x":420,"y":260}]', "touchEnd []"]);
+    for (const wrong of [{ x: 1, y: 1, ms: 99 }, { x: 1, y: 1, ms: 10_001 }, { x: 1, y: 1, ms: "1s" }, { ms: 500 }]) {
+      expect((await hold(wrong)).status).toBe(400);
+      expect(did).toEqual([]);
+    }
+    await call(`/${id}/act`, { do: "goto", url: `${page.url}frame` });
+    expect((await hold({ ref: "@3", ms: 100 })).error).toContain("in a frame");
+    expect(did).toEqual(["hover @3"]);
+    await service.finish(id);
+  } finally {
+    await page.stop(true);
+  }
+}, 20_000);
+
+withEgo("a hold that is cut short lets go: asked for, taken over, closed, or refused once", async () => {
+  const { did, page, open } = listening();
+  try {
+    /** What the page saw by the time `cut` was through, the hold asked for 9 seconds. */
+    const during = async (id: string, cut: () => Promise<unknown>) => {
+      did.length = 0;
+      const held = call(`/${id}/act`, { do: "hold", x: 1, y: 2, ms: 9000 });
+      await until(() => did.includes("down"));
+      await cut();
+      expect(did).toEqual(["move 1 2", "down", "up"]);
+      expect((await held).status).toBe(409);
+    };
+    const id = await open();
+    await during(id, () => call(`/${id}/ask`, { reason: "Look" }));
+
+    const other = await open();
+    const ws = new WebSocket(`${space.url.href.replace("http", "ws")}api/browser/ws?ticket=${service.ticket(other)}`);
+    await new Promise((r) => { ws.onopen = r; });
+    await during(other, async () => {
+      ws.send(JSON.stringify({ t: "take" }));
+      await until(() => did.includes("up"));
+    });
+    ws.close();
+
+    const last = await open();
+    await during(last, () => service.finish(last));
+
+    // ego refuses the release while the person has the space in its own window: it is made up for later.
+    const busy = await open("busy");
+    did.length = 0;
+    expect((await call(`/${busy}/act`, { do: "hold", x: 1, y: 2, ms: 100 })).status).toBe(409);
+    await until(() => did.includes("up"));
+    for (const t of [id, other, busy]) await service.finish(t);
+  } finally {
+    await page.stop(true);
+  }
+}, 30_000);
+
 withEgo("the person signs in and gives the page back; meanwhile the agent gets nothing of it", async () => {
   const opened = await call("", { name: "Save a draft", account: "shop", url: "https://shop.example/" });
   const id = String(fieldsOrNull(opened.body.task)?.id);
@@ -191,6 +289,10 @@ test("a task in the desktop client: only a person's client offers it, both sides
   await press("give", "agent");
   expect((await call(`/${task.id}/act`, { do: "snapshot" })).body.text).toContain("Save");
   expect(String((await call(`/${task.id}/act`, { do: "screenshot" })).body.png).length).toBe(1_500_000);
+  // Points and holds are not in the client's browser: refused in words, and nothing of them is sent there.
+  for (const wrong of [{ do: "click", x: 4, y: 2 }, { do: "hold", ref: "@1" }]) expect(await call(`/${task.id}/act`, wrong)).toMatchObject({ status: 400, body: { error: expect.stringContaining("ego only") } });
+  expect((await call(`/${task.id}/act`, { do: "click", ref: "@1" })).status).toBe(200);
+  expect(seen.filter((m) => ["hold", "release", "screenshot"].includes(String(m.op)))).toEqual([]);
   expect(seen.filter((m) => m.op === "control").map((m) => m.who)).toEqual(["person", "agent"]);
   client.close();
   for (let i = 0; i < 100 && (await service.list()).length; i++) await Bun.sleep(10);

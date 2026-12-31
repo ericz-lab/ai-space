@@ -8,6 +8,7 @@ import { type PlainBar, moveBox } from "../develop/DevelopComposer.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { cutText } from "../../space/text.ts";
+import { byFinger } from "../by-finger.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
@@ -95,7 +96,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     address.current = `${agent} ${machine}`;
     setPlace(firstPlace({ agent, machine }, ASSISTANT, readLast()));
   }, [agent, machine]);
-  // The person left the project here: the next start is without one if this one is sent so.
+  // The person left the project here, or chose a machine: the next start is there and without one if this one is sent so.
   const left = useRef(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<PlainBar["prefill"]>(null);
@@ -260,7 +261,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       // Only what the person picked, or what stood in: the rest follows the Space, and a session here keeps its own.
       if (!project || who.machine) writeChoice(id, { ...(permission ? { permission } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}) });
       if (project) writeLast({ machine: who.machine, project });
-      else if (left.current) writeLast({ machine: null, project: null });
+      else if (left.current) writeLast({ machine: who.agent === ASSISTANT ? who.machine : null, project: null });
       if (!app) primeStart(null);
       open(r.conversation, id, boxOf({ ...row, id }));
       if (!here.current && r.run) watchQueue(reachOf({ ...row, id }), settings, r.run);
@@ -315,13 +316,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const moveTo = (to: string | null) => {
     const next = agentOn(people, to, who.agent, ASSISTANT) ?? ASSISTANT;
     rememberMachine(next, to ?? undefined);
-    leave();
+    left.current = true;
     goTo(next, to);
   };
   const takeProject = (p: ProjectView | null) => {
     if (p) primeStart(null);
     left.current = false;
-    writeLast({ machine: p && who.machine, project: p });
+    writeLast({ machine: who.machine, project: p });
     goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
     setPrefill({ text: "", before: true });
   };
@@ -385,7 +386,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
             // On its way, the box is the conversation's already: as high, with the same things in it.
             placeholder={waiting ? "" : going ? t("talk.reply") : t(app ? "talk.aboutApp" : project ? "talk.inProject" : "talk.startSay", { name })}
             rows={going ? 1 : 2}
-            autoFocus={!matchMedia("(pointer: coarse)").matches}
+            autoFocus={!byFinger()}
             prefill={prefill}
             heldBy={anyway === lack ? "" : lack}
             queue={queue}

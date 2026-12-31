@@ -9,6 +9,8 @@
  *   --theme=light|dark     force the appearance
  *   --lang=zh|en           force the language
  *   --platform=win32|linux draw the window as on that system (its title bar), for screenshots
+ *   --phone                draw and behave as on a Linux phone (docs/electron-desktop.md#on-a-linux-phone), with
+ *                          --size=419x936 for its screen; a real one is recognised without it
  *   --size=<w>x<h>         the window's size
  *   --zoom=<f>             the window page's zoom (0.5–3), to draw the bar at another zoom
  *   --full-screen-layout   draw the bar as in full screen (no traffic lights on macOS) without
@@ -71,6 +73,7 @@ export type Flags = {
   theme?: "light" | "dark";
   lang?: "zh" | "en";
   platform?: Platform;
+  phone: boolean;
   size?: { width: number; height: number };
   zoom?: number;
   fullScreenLayout: boolean;
@@ -123,7 +126,8 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("open") ? { open: value("open") } : {}),
     ...(theme === "light" || theme === "dark" ? { theme } : {}),
     ...(lang === "zh" || lang === "en" ? { lang } : {}),
-    ...(platform === "win32" || platform === "linux" || platform === "darwin" ? { platform } : {}),
+    ...(platform === "win32" || platform === "linux" || platform === "darwin" ? { platform } : has("phone") ? { platform: "linux" } : {}),
+    phone: has("phone"),
     ...(size ? { size: { width: Number(size[1]), height: Number(size[2]) } } : {}),
     ...(Number.isFinite(zoom) && zoom >= 0.5 && zoom <= 3 ? { zoom } : {}),
     fullScreenLayout: has("full-screen-layout"),

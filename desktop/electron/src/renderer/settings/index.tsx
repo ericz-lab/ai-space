@@ -37,7 +37,7 @@ function SettingsView() {
     return () => offs.forEach((off) => off());
   }, []);
   useLook(s, s?.selected ? (s.looks[s.selected] ?? null) : null);
-  const w = useMemo(() => (s ? words(s.lang, s.brand) : null), [s?.lang, s?.brand]);
+  const w = useMemo(() => (s ? words(s.lang, s.brand, s.phone) : null), [s?.lang, s?.brand, s?.phone]);
   // Told to show nothing, it keeps what it had, unseen: a half-written address is there again after a search.
   const last = useRef<ClientSection | null>(null);
   if (show?.section) last.current = show.section;

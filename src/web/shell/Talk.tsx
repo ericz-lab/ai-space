@@ -13,6 +13,7 @@ import { toolKind } from "../develop/develop-turns.ts";
 import { RewindDialog, RewindStrip, useRewindState } from "../develop/DevelopRewind.tsx";
 import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { DevelopTodoBar } from "../develop/transcript/TodoTool.tsx";
+import { byFinger } from "../by-finger.ts";
 import { useLang } from "../i18n.ts";
 import { MAY_HAVE } from "../send-once.ts";
 import { tellNarrow } from "../narrow.ts";
@@ -375,7 +376,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           report={talk.report}
           usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, estimated: !!session.usage.estimated, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
           placeholder={t("talk.reply")}
-          autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
+          autoFocus={!compact && !byFinger()}
           prefill={words}
           queueTitle={!k.held ? (k.queue.every((x) => x.behind) ? t("talk.behind") : undefined) : <><span>{t("talk.kept.queue")}{k.held.lostImages > 0 && ` ${t("talk.kept.images", { n: k.held.lostImages })}`}</span><button type="button" className="tk-quiet" onClick={() => releaseQueue(view.id)}>{t("talk.kept.sendAll")}</button></>}
           onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}

@@ -6,7 +6,7 @@
  */
 // First: on Linux in a Wayland session this starts again through XWayland, before Electron opens a display.
 import "./linux/ozone.ts";
-import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, powerMonitor, session, shell } from "electron";
+import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, powerMonitor, screen, session, shell } from "electron";
 import { lookup } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -17,13 +17,14 @@ import { resolveUrl } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
 import type { DownloadsView } from "../shared/downloads.ts";
-import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
+import { type Key, phoneWords, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { appHome, builtinOf, builtinPage, type OpenAction, type OpenContext, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
-import { clientKey, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
+import { clientKey, type ClientSection, hasSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
 import { windowClose } from "../shared/leave.ts";
 import { responseProblem } from "../shared/app-view.ts";
+import { FINGER_SETTINGS } from "../shared/linux-phone.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
@@ -35,11 +36,12 @@ import { appRoute, sectionRoute, SHELL_TAB, type ShellSay, type ShellWindow } fr
 import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
-import { FEATURES } from "./features/index.ts";
+import { featuresFor } from "./features/index.ts";
 import { JsonFile } from "./files.ts";
 import { Ipc, push } from "./ipc.ts";
 import type { LeavePage } from "./leave.ts";
 import { leaveDialog } from "./leave-dialog.ts";
+import { onPhone } from "./linux/phone.ts";
 import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript, shellHash } from "./panel-commands.ts";
@@ -70,6 +72,8 @@ const flags = parseFlags(process.argv);
 if (windowless(process.argv)) flags.hidden = true;
 const platform = asPlatform(process.platform);
 const drawn = flags.platform ?? platform;
+/** This computer is a phone: known once Electron is ready, before the first window (docs/electron-desktop.md#on-a-linux-phone). */
+let phone = flags.phone;
 const quiet = !!flags.screenshot;
 /** A test run, whose windows nobody is to see (src/main/out-of-sight.ts); `--selftest` shows its window, there. */
 const apart = quiet || flags.selftest;
@@ -145,7 +149,10 @@ let pendingLinks: string[] = [];
 let shotReady: (() => void) | null = null;
 
 const lang = () => flags.lang ?? (settings.language === "system" ? pickLang(app.getPreferredSystemLanguages()) : settings.language);
-const t = (key: Key, vars: Vars = {}) => translate(lang(), key, { brand: BRAND.name, ...vars });
+const t = (key: Key, vars: Vars = {}) => {
+  const text = translate(lang(), key, { brand: BRAND.name, ...vars });
+  return phone ? phoneWords(text) : text;
+};
 
 const loginItem: LoginItem =
   !app.isPackaged || process.env.AI_SPACE_LOGIN_DRY === "1"
@@ -207,6 +214,8 @@ const hub = new StateHub({
   brand: BRAND.name,
   version: VERSION,
   platform: drawn,
+  phone,
+  sheet: false,
   lang: "en",
   dark: false,
   settings,
@@ -236,7 +245,7 @@ const settingsView = new SettingsView({
   devTools: flags.devtools,
   quiet,
   log: say,
-  title: () => t("clientSettingsGroup"),
+  title: () => t(phone ? "clientSettingsPhone" : "clientSettingsGroup"),
   onKey: (key) => {
     if (key === "k" || key === "b") return runPanel({ key, mod: true });
     if (selected) views.command(selected, SHELL_TAB, key);
@@ -251,6 +260,8 @@ const views: Views = new Views({
   leave,
   settings: settingsView,
   platform,
+  phone: () => phone,
+  screenSize: flags.phone ? flags.size : undefined,
   devTools: flags.devtools,
   quiet,
   background,
@@ -282,6 +293,7 @@ const views: Views = new Views({
     // The one message for a refused microphone (src/web/mic.ts).
     if (/^aispace:\/\/microphone\/?$/i.test(url)) mic.open();
     if (/^aispace:\/\/restart\/?$/i.test(url)) mic.restart();
+    if (phone && /^aispace:\/\/spaces\b/i.test(url)) return hub.set({ sheet: true });
     // The Space's name in the top the shell draws: its menu, under it.
     const at = /^aispace:\/\/spaces\/?\?x=(\d{1,5})&y=(\d{1,5})$/i.exec(url);
     const zoom = selected ? views.shellZoom(selected) : 1;
@@ -338,13 +350,16 @@ const LIGHTS = { room: 84, x: 16, y: 16 };
 /**
  * The window's top as the shell in front is to draw it, in the place of the bar (docs/electron-desktop.md#one-head).
  * The bar stays where it says or holds what the page cannot: tabs, downloads, a line over the page, and the
- * window's own buttons on Windows and Linux.
+ * window's own buttons on Windows and Linux. On a phone there is none: the page has the whole window while it shows,
+ * and a way to the client's sheet, which holds the rest (docs/electron-desktop.md#on-a-linux-phone).
  */
 function shellTop(connId: string): ShellWindow | null {
   const s = hub.get();
   const status = s.status[connId];
   const page = views.shellView(connId);
-  if (drawn !== "darwin" || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId) || views.list(connId).length) return null;
+  if ((drawn !== "darwin" && !phone) || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId)) return null;
+  if (phone) return { name: spaces.get(connId)?.conn.name ?? "", state: "ok", status: "", room: 0, back: page.canGoBack, forward: page.canGoForward, phone };
+  if (views.list(connId).length) return null;
   if (!status || status.kind === "unreachable" || status.kind === "incompatible" || status.kind === "unpaired" || (status.kind === "signin" && status.via === "access")) return null;
   if ((s.features.downloads as DownloadsView | undefined)?.items.length) return null;
   const say = status.kind === "ready" ? (["ok", "statusConnected"] as const) : status.kind === "signin" ? (["warn", "statusSignedOut"] as const) : (["wait", "statusConnecting"] as const);
@@ -427,6 +442,7 @@ function show(route: string): void {
   if (r === "/" && was !== "/") freshen(selected);
   // A tab frozen under a card of the window's page is put back whatever comes to the front.
   views.thaw();
+  if (hub.get().sheet) hub.set({ sheet: false });
   const id = r.startsWith("/app/") ? decodeURIComponent(r.slice(5)) : null;
   // The panel's document shows the page of a page tab, and leaves it for the Panel (`#screen`); an app's tab covers it as it is.
   const page = selected && id ? views.page(selected, id) : undefined;
@@ -628,11 +644,12 @@ function openSettings(section: ClientSection | null = null, tries = 0): void {
     setTimeout(() => openSettings(section, tries + 1), 100);
     return;
   }
+  if (section && !hasSection(section, phone)) section = null;
   if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
   // No section named (Settings…): the Desktop Client page's top.
   if (place === "shell" && shell) {
     const last = settings.preferencesSection;
-    const to = sectionRoute(clientKey(section ?? (isClientSection(last) ? last : "connections")));
+    const to = sectionRoute(clientKey(section ?? (isClientSection(last) && hasSection(last, phone) ? last : "connections")));
     void settingsView.prepare().then(() => inShell(selected) === shell && goShell(shell, to));
     return;
   }
@@ -844,9 +861,9 @@ function showWindow(route?: string): void {
 let windowMemory: WindowMemory | undefined;
 function openMainWindow(): void {
   // A test run's window and one of a given size leave the person's alone.
-  const memory = apart || flags.size ? null : (windowMemory ??= new WindowMemory(join(dirs.config, FILES.window), say));
-  const place = flags.size ?? memory?.place();
-  win = createMainWindow({ distDir: DIST, ...(place ? { place } : {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
+  const memory = apart || flags.size || phone ? null : (windowMemory ??= new WindowMemory(join(dirs.config, FILES.window), say));
+  const place = flags.size ?? (phone ? screen.getPrimaryDisplay().workArea : memory?.place());
+  win = createMainWindow({ distDir: DIST, phone, ...(place ? { place } : {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
   views.attach(win);
   memory?.follow(win);
   win.on("close", (e) => {
@@ -1015,6 +1032,9 @@ const ctx: Ctx = {
   brand: BRAND.name,
   version: VERSION,
   platform,
+  get phone() {
+    return phone;
+  },
   flags,
   dirs,
   log: say,
@@ -1111,6 +1131,10 @@ function spacesMenu(window: BrowserWindow | null, x: number, y: number): void {
   Menu.buildFromTemplate(items).popup({ ...(window ? { window } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
 }
 ipc.handle("space.menu", (e, x, y) => spacesMenu(BrowserWindow.fromWebContents(e.sender), x, y));
+ipc.handle("sheet.show", (_e, open) => hub.set({ sheet: phone && open === true }));
+ipc.handle("space.select", (_e, id) => {
+  if (typeof id === "string") select(id);
+});
 ipc.handle("space.reload", () => runCommand("reload"));
 ipc.handle("space.look", () => void spaces.get(selected)?.monitor.look());
 ipc.handle("space.signIn", () => signInTo(spaces.get(selected)));
@@ -1266,6 +1290,11 @@ app.on("window-all-closed", () => {
 // ---------------------------------------------------------------- start
 
 async function start(): Promise<void> {
+  phone ||= onPhone(platform);
+  if (phone) {
+    app.commandLine.appendSwitch("blink-settings", FINGER_SETTINGS);
+    hub.set({ phone });
+  }
   if (flags.theme) nativeTheme.themeSource = flags.theme;
   settings = parseSettings(await settingsFile.read());
   savedLanguage = settings.language;
@@ -1322,7 +1351,7 @@ async function start(): Promise<void> {
   });
   selected = connections.default?.id;
 
-  for (const f of FEATURES) await f.register(ctx);
+  for (const f of featuresFor(phone)) await f.register(ctx);
   // The desk pet put on the desktop, or back: the shell's own goes, or comes back.
   let pet = "";
   hub.onChange((s) => {

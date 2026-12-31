@@ -177,12 +177,17 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     else if (place === "inbox") runCommand("inbox");
     else if (place === "search") runCommand("search");
     else if (place === "all") runCommand("home");
+    else if (place === "talk") openUrl(`${sp.conn.url}/#/talk/sess-plan`);
+    else if (place === "drawer") await personClick(page(), "document.querySelector('.sh-bar button')");
     else if (place === "tabs") {
       openKey("app:notes");
       await sleep(800);
       await personClick(page(), "[...document.querySelectorAll('.sh-head-actions a[target=_blank]')].find((e) => e.getClientRects().length)");
       await sleep(800);
       go("/");
+    } else if (place === "sheet" || place === "tab-sheet") {
+      if (place === "tab-sheet") await ownTab("ledger").then(() => sleep(1500));
+      hub.set({ sheet: true });
     } else if (place.startsWith("tab-")) {
       if (!(await ownTab(place.slice("tab-".length)))) return { ok: false, detail: "no tab" };
     } else if (place !== "home") openKey(`app:${place}`);
@@ -226,6 +231,10 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("new conversation", await at(/^(?:\/(?:\?.*)?)?$/), hash());
   onLink("aispace://inbox");
   check("aispace://inbox", await at("/inbox"), hash());
+  onLink("aispace://talk?id=sess-plan");
+  check("aispace://talk", await at("/talk/sess-plan"), hash());
+  onLink("aispace://open?place=%2F%23%2Fwork");
+  check("aispace://open?place", await at("/work"), hash());
   openUrl(`${sp.conn.url}/#order=7`);
   check("an order", await at("/tool/orders/7"), hash());
   openUrl(`${sp.conn.url}/apps/ledger/`);

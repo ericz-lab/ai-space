@@ -22,6 +22,8 @@ const TICK_MS = 5_000;
 const IDLE_MS = 60_000;
 /** The same for a peer asked agent by agent while one of its conversations works, so its end shows. */
 const OLDER_WORKING_MS = 15_000;
+/** The same while the person is told here of what waits there (work/notices.ts). */
+const TELLING_MS = 15_000;
 /** Someone who read the list looks at it for about this long. */
 const LOOKING_MS = 60_000;
 /** Agents of an older peer asked at once. */
@@ -30,7 +32,7 @@ const AT_ONCE = 4;
 const view: Decoder<ConversationView> = object({
   id: string,
   machine: () => null,
-  source: oneOf(["chat", "topic", "develop"] as const),
+  source: oneOf(["chat", "topic", "develop", "outside"] as const),
   agent: string,
   sid: nullable(string),
   ref: nullable(number),
@@ -44,6 +46,14 @@ const view: Decoder<ConversationView> = object({
   pinned: boolean,
   archived: boolean,
   from: optional(object({ app: string, ref: string, title: string })),
+  // What a list of the work shows of it (docs/work.md); a peer from before it sends none.
+  project: optional(string),
+  since: optional(number),
+  ask: lenient(object({ id: string, kind: oneOf(["permission", "question"] as const), text: string, zh: optional(string), count: number, own: optional((): true => true) })),
+  plan: lenient(object({ text: string, done: number, of: number })),
+  quiet: optional((): true => true),
+  stopped: optional((): true => true),
+  open: optional((): true => true),
   parentId: nullable(string),
   childKeys: optional(array(string)),
   createdAt: number,
@@ -79,7 +89,7 @@ export class PeerConversations {
   constructor(
     private readonly hub: PeerHub,
     private readonly store: Pick<ConversationStore, "peerRows" | "setPeerRows">,
-    private readonly opts: { timeoutMs?: number; now?: () => number; /** What the pages here show, by the list's ids: told to the machine of each. */ open?: () => string[] } = {},
+    private readonly opts: { timeoutMs?: number; now?: () => number; /** What the pages here show, by the list's ids: told to the machine of each. */ open?: () => string[]; /** The person is told here of what waits there. */ tells?: () => boolean } = {},
   ) {}
 
   start(): void {
@@ -105,16 +115,16 @@ export class PeerConversations {
   }
 
   /** Every peer's conversations as last heard, under its name here, and how each peer is. */
-  read(): { conversations: ConversationView[]; machines: ConversationMachine[] } {
-    this.readAt = this.now();
+  read(glance = false): { conversations: ConversationView[]; machines: ConversationMachine[]; outside?: ConversationView[] } {
+    if (!glance) this.readAt = this.now();
     const machines: ConversationMachine[] = [];
-    const conversations: ConversationView[] = [];
+    const conversations: ConversationView[] = [], outside: ConversationView[] = [];
     for (const name of this.hub.names()) {
       const h = this.of(name);
       machines.push({ name, online: h.online, heardAt: h.heardAt, ...(h.error ? { error: h.error } : {}) });
-      for (const c of h.rows) conversations.push(named(name, c));
+      for (const c of h.rows) (c.source === "outside" ? outside : conversations).push(named(name, c));
     }
-    return { conversations, machines };
+    return { conversations, machines, outside };
   }
 
   /** Ask one peer now (something changed there); settles when it answered or did not. One on its way may have missed the change: asked again after it. */
@@ -160,10 +170,11 @@ export class PeerConversations {
 
   private tick(): void {
     const looking = this.attending > 0 || this.now() - this.readAt < LOOKING_MS;
+    const idle = this.opts.tells?.() ? TELLING_MS : IDLE_MS;
     for (const name of this.hub.names()) {
       const h = this.of(name);
       if (this.asking.has(name)) continue;
-      const wait = !looking ? IDLE_MS : !h.older ? 0 : h.rows.some((c) => c.state === "working") ? OLDER_WORKING_MS : IDLE_MS;
+      const wait = !looking && !h.older ? idle : !looking ? IDLE_MS : !h.older ? 0 : h.rows.some((c) => c.state === "working") ? OLDER_WORKING_MS : IDLE_MS;
       if (this.now() - h.askedAt >= wait) void this.refresh(name);
     }
   }
@@ -221,7 +232,7 @@ export class PeerConversations {
   private keep(name: string, before: Heard, rows: ConversationView[], digest: string, older: boolean): void {
     const space = this.spaceOf(name);
     // Written when it changed, and now and then for the time it was heard.
-    if (space && (rows !== before.rows || this.now() - (this.store.peerRows(space)?.heardAt ?? 0) > 10 * IDLE_MS)) this.store.setPeerRows(space, JSON.stringify(rows));
+    if (space && (rows !== before.rows || this.now() - (this.store.peerRows(space)?.heardAt ?? 0) > 10 * IDLE_MS)) this.store.setPeerRows(space, JSON.stringify(rows.map(lasting)));
     this.set(name, { rows, digest, heardAt: this.now(), askedAt: before.askedAt, online: true, older });
   }
 
@@ -258,6 +269,9 @@ function olderView(agent: string, s: { sid: string; title: string; ts: number },
   const state = newest?.status === "running" ? "working" : newest && ["error", "timeout", "interrupted"].includes(newest.status) ? "failed" : "idle";
   return { id: `${agent.replace("/", ".")}.${s.sid}`, machine: null, source: "chat", agent, sid: s.sid, ref: null, app: app === "space" ? null : app, title: s.title, state, runId: newest?.id ?? null, unread: false, pinned: false, archived: false, parentId: null, createdAt: s.ts, lastActiveAt: s.ts };
 }
+
+/** A row as it is kept over a restart: not what it asked then, which may be private and is answered by now. */
+const lasting = ({ ask: _ask, plan: _plan, open: _open, ...row }: ConversationView): ConversationView => row;
 
 const named = (machine: string, c: ConversationView): ConversationView => ({ ...c, id: `${machine}/${c.id}`, machine, parentId: c.parentId ? `${machine}/${c.parentId}` : null });
 

@@ -21,6 +21,8 @@ export const background = () => (nativeTheme.shouldUseDarkColors ? BG.dark : BG.
 export type WindowOptions = {
   distDir: string;
   place?: WindowPlace;
+  /** A phone's window has whatever its screen leaves it, a keyboard over half of it too. */
+  phone: boolean;
   devTools: boolean;
   quiet: boolean;
   /** A test run's window: made beside the displays (src/main/out-of-sight.ts). */
@@ -39,8 +41,7 @@ export function createMainWindow(o: WindowOptions): BrowserWindow {
     ...(icon ? { icon } : {}),
     ...place,
     ...(o.apart ? { ...outOfSight(place), enableLargerThanScreen: true } : {}),
-    minWidth: WINDOW_MIN.width,
-    minHeight: WINDOW_MIN.height,
+    ...(o.phone ? {} : { minWidth: WINDOW_MIN.width, minHeight: WINDOW_MIN.height }),
     title: BRAND.name,
     show: false,
     paintWhenInitiallyHidden: true,
@@ -56,7 +57,8 @@ export function createMainWindow(o: WindowOptions): BrowserWindow {
       webviewTag: false,
       spellcheck: false,
       scrollBounce: true,
-      backgroundThrottling: !o.quiet,
+      // On a phone the Space's page covers this one, and Linux then draws it no more: it could not come forward with the sheet.
+      backgroundThrottling: !o.quiet && !o.phone,
       devTools: o.devTools,
     },
   });

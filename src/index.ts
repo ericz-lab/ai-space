@@ -116,6 +116,7 @@ import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
+import { Asks, OutsideSessions, RunPlans, WORK_WIDGET, WorkNotices, WorkService, createOutsideRoutes, createPeerWorkRoutes, createWorkRoutes, hookToken, writeHookFile } from "./space/work/index.ts";
 import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
 import { ConversationNotices } from "./space/conversations/notices.ts";
 import { OpenConversations } from "./space/conversations/open.ts";
@@ -432,6 +433,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
   const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)), sourceOf: (runtime, model) => runSource({ runtimes, signedIn: (name) => runtimeHealth.get("", name)?.signedIn }, runtime, model) });
   const sentMessages = new SentMessages(store.db);
+  const runPlans = new RunPlans(agentRuns);
   /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
   const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
     // A refused sign-in: what the probe said an hour ago may not hold.
@@ -467,8 +469,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record, and the peers' lists; the service is made below, once Orders and Develop exist.
   const conversationStore = new ConversationStore(store.db);
   const openConversations = new OpenConversations();
-  const conversationPeers = new PeerConversations(peers, conversationStore, { open: () => openConversations.all() });
+  const conversationPeers = new PeerConversations(peers, conversationStore, { open: () => openConversations.all(), tells: () => workNotices?.on() ?? false });
   let conversations: ConversationService | undefined;
+  // The work on every machine (docs/work.md), made with the conversations.
+  let work: WorkService | undefined;
+  let workNotices: WorkNotices | undefined;
   // A connection whose other Space grants this one its panel scope is a peer here, under the connection's label.
   const connectionPeers = new ConnectionPeers({ hub: peers, catalogue: packageCatalogue, connections: packageConnections, reserved: (name) => Boolean(registry.get(name)) });
   packageLinks.peerState = (id) => connectionPeers.status().find((s) => s.connection === id);
@@ -876,6 +881,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     registry,
     layout,
     widgets,
+    ownWidgets: async (req) => (work && (await callerApp(req)) === null ? [work.widget()] : []),
     // The Space's mood for the desk pets (docs/app-spec.md#space-mood); `feedback` is made below and read on a request.
     mood: new SpaceMood({
       running: () => agentRuns.running(),
@@ -955,7 +961,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const componentStore = new ComponentStore(store.db);
   const componentExists = (id: string) => componentStore.get(id) !== null;
   const remoteOffer = new RemoteOffer(store.db);
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any(), onNew: () => remoteOffer.begin() });
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists, builtin: () => (layout.read().hiddenWidgets.includes(WORK_WIDGET.id) ? [] : [WORK_WIDGET]), used: (arriving) => registry.list().some((e) => e.manifest.app !== arriving) || conversationStore.any() || ordersStore.any(), onNew: () => remoteOffer.begin() });
   const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
@@ -1288,6 +1294,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
+  // Claude Code sessions started outside ai-space, told of by the plugin's hooks (docs/work.md#work-started-outside-ai-space).
+  const outside = new OutsideSessions();
+  const outsideToken = await hookToken(ws.home);
+  const asks = new Asks({ runs: agentRuns, orders: () => orders, outside });
   conversations = new ConversationService({
     store: conversationStore,
     open: openConversations,
@@ -1301,9 +1311,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peers: conversationPeers,
     spaceId: packageStore.spaceId,
     delegateWaits: (session) => delegations.activity(session).waiting,
+    outside,
+    askOf: (c) => asks.line(c),
+    planOf: (run) => runPlans.of(run),
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
+  work = new WorkService({ name: config.name, conversations, asks, peers: conversationPeers, hub: peers });
+  // Other machines' conversations that wait or ended (docs/work.md#being-told), once the person turned it on.
+  workNotices = new WorkNotices({ db: store.db, conversations, peers: conversationPeers, open: openConversations, setting: () => developStatus.notifySetting(), notify: (n) => notify.sendSpace(n), settled: (key) => notify.settleSpace(key), panelBase });
   conversationPeers.start();
   // Where a talk's address leads: the panel, or this Server on its own machine when no host names one.
   const talkBase = panelBase || `http://localhost:${config.port}`;
@@ -1478,7 +1494,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(browser.enabled ? { browser: createPeerBrowserRoutes(browser) } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, develop: developRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), work: createPeerWorkRoutes(work, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), readiness: { here: readiness.here, routes: createPeerReadinessRoutes(readiness) }, permissions: createPeerPermissionRoutes(permissions), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ops: () => ops.view(), ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(browser.enabled ? { browser: createPeerBrowserRoutes(browser) } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1704,6 +1720,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: ownLogTemplate(join(ws.logs, "space.log")) } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
+      ["self", createOutsideRoutes({ sessions: outside, token: outsideToken })],
+      ["owner", createWorkRoutes({ service: work, notices: workNotices, callerApp })],
       ["owner", createConversationRoutes({
         service: conversations,
         callerApp,
@@ -1860,6 +1878,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       void meshListener.start();
     }
   }
+  await writeHookFile(ws.home, `http://${reachHost(config.host)}:${server.port ?? config.port}`, outsideToken).catch((e) => console.error(`[work] sessions started outside ai-space will not show: ${(e as Error).message}`));
   feishuSettings.start();
   void remoteAccess.start().catch((e) => console.error(`[remote] ${(e as Error).message}`));
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);

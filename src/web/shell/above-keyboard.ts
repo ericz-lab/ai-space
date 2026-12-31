@@ -1,4 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { byFinger, phoneScreen } from "../by-finger.ts";
+import { inDesktopClient } from "../SettingsNav.tsx";
 import { pageZoom } from "../zoom.ts";
 
 /**
@@ -7,14 +9,19 @@ import { pageZoom } from "../zoom.ts";
  * what stood at its lower edge is gone until then. So the page knows the keyboard's height before it opens.
  * Safari lays its keyboard over the page instead and says so in its visual viewport only. It also scrolls the page
  * until the box typed into is in the middle of what is left, even one that was in full view (`stay`).
+ * The desktop client on a Linux phone cuts the view too, for a keyboard that is much lower than a phone's usual one.
  */
 
 /** Less than any phone's keyboard takes of its screen, and more than a browser's own bars do. */
 const LEAST = 240;
+/** The same in the desktop client on a Linux phone, where no browser's bars come and go. */
+export const LEAST_LINUX = 120;
 /** What a keyboard takes of a phone's height until one was seen here: an iPhone's nine-key Pinyin one, the tallest of the usual. */
 const USUAL = 0.43;
 /** The same in Safari, whose own bar stands on the keyboard and whose page is lower than the screen. */
 const USUAL_SAFARI = 0.53;
+/** In the client on a Linux phone, in pixels: Phosh's keyboard, squeekboard, on a phone held upright. */
+const USUAL_LINUX = 210;
 /** A phone on its side has no room for both: its page scrolls instead. */
 const LOW = 560;
 /** A keyboard that did not come by then does not: a real one is connected. */
@@ -22,12 +29,12 @@ const COMES_MS = 600;
 const KEPT = "shell-keyboard";
 
 /** What the keyboard takes of a view that is `full` high without one: nothing while there is none. */
-export const keyboardOf = (view: number, full: number): number => (full - view > LEAST ? full - view : 0);
+export const keyboardOf = (view: number, full: number, least = LEAST): number => (full - view > least ? full - view : 0);
 
 /** The height that stays free above a keyboard, for a page whose top is at `top`; null where there is too little of it. */
-export function heightAbove(full: number, top: number, seen: number, usual = USUAL): number | null {
+export function heightAbove(full: number, top: number, seen: number, usual = USUAL, least = LEAST): number | null {
   if (full < LOW) return null;
-  const keyboard = seen > LEAST && seen < full * 0.6 ? seen : Math.round(full * usual);
+  const keyboard = seen > least && seen < full * 0.6 ? seen : Math.round(full * usual);
   return Math.max(0, full - keyboard - top);
 }
 
@@ -46,18 +53,24 @@ function keyboards(): Seen {
 
 /** What is in view, over a keyboard laid on the page too; a page zoomed with two fingers counts as if it were not. */
 const inView = () => (visualViewport ? Math.round(visualViewport.height * visualViewport.scale) : innerHeight);
+/** The desktop client on a phone. On a computer a window made lower is no keyboard. */
+const linuxPhone = () => inDesktopClient() && phoneScreen(screen);
+const least = () => (linuxPhone() ? LEAST_LINUX : LEAST);
 /** Whether the keyboard lies on the page (Safari) instead of cutting it. */
-const covers = () => keyboardOf(inView(), innerHeight) > 0;
-/** Safari's page ends at its bars; a client's has the whole screen. */
-const usual = () => (screen.height - whole!.full > 60 ? USUAL_SAFARI : USUAL);
+const covers = () => keyboardOf(inView(), innerHeight, least()) > 0;
+/** Safari's page ends at its bars; a phone client's has the whole screen. */
+const usual = () => (linuxPhone() ? USUAL_LINUX / whole!.full : screen.height - whole!.full > 60 ? USUAL_SAFARI : USUAL);
+/** The room above the keyboard `seen` for what is at `top`, on this phone. */
+const roomAbove = (top: number, seen: number) => heightAbove(whole!.full, top, seen, usual(), least());
 
 /** The view without a keyboard. */
 let whole: { wide: number; full: number } | undefined;
 /** What the keyboard takes of the view now; the view and the keyboard are remembered. */
 function look(): number {
-  // Opened with the keyboard there: the screen tells what the view was.
-  whole ??= { wide: innerWidth, full: keyboardOf(innerHeight, screen.height) ? screen.height : innerHeight };
-  const keyboard = innerWidth === whole.wide ? keyboardOf(inView(), whole.full) : 0;
+  // Opened with the keyboard there: the screen tells what the view was. Not on a Linux phone, where the system's
+  // bars take a part of it that nobody tells the page: there the view is known once the keyboard goes.
+  whole ??= { wide: innerWidth, full: !linuxPhone() && keyboardOf(innerHeight, screen.height) ? screen.height : innerHeight };
+  const keyboard = innerWidth === whole.wide ? keyboardOf(inView(), whole.full, least()) : 0;
   if (!keyboard) whole = { wide: innerWidth, full: innerHeight };
   else if (keyboard !== keyboards().last) {
     seen = { last: keyboard, most: Math.max(keyboard, keyboards().most) };
@@ -67,8 +80,6 @@ function look(): number {
   }
   return keyboard;
 }
-
-const byFinger = () => matchMedia("(pointer: coarse)").matches;
 
 /** Calls `sized` whenever a keyboard may have come or gone, on the page or over it. */
 function onSize(sized: () => void): () => void {
@@ -98,7 +109,7 @@ export function useAboveKeyboard(page: RefObject<HTMLElement | null>): number | 
     const measure = () => {
       const keyboard = look();
       if (!page.current) return;
-      const now = heightAbove(whole!.full, page.current.getBoundingClientRect().top, keyboards().most, usual());
+      const now = roomAbove(page.current.getBoundingClientRect().top, keyboards().most);
       // With the keyboard there, only one that would cover something moves it; a lower one is for the next time.
       setHeight((was) => (keyboard && was !== null && now !== null ? Math.min(was, now) : now));
     };
@@ -106,7 +117,7 @@ export function useAboveKeyboard(page: RefObject<HTMLElement | null>): number | 
       const box = e.target;
       if (!(box instanceof HTMLTextAreaElement) || !page.current) return;
       look();
-      const room = heightAbove(whole!.full, 0, keyboards().last, usual());
+      const room = roomAbove(0, keyboards().last);
       // One that the keyboard would cover is Safari's to scroll to.
       if (room !== null && box.getBoundingClientRect().bottom <= room) stay(box);
     };

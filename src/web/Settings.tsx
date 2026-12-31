@@ -28,6 +28,7 @@ import NotifySettings from "./NotifySettings.tsx";
 import MessengerSettings from "./MessengerSettings.tsx";
 import DeviceSettings from "./DeviceSettings.tsx";
 import Permissions from "./shell/Permissions.tsx";
+import { useClientWindow } from "./shell/client-window.ts";
 import { previewAppearance } from "./theme.ts";
 import { hostDirect, saveDirectOpen, saveMeshOpen } from "./direct.ts";
 import HookSettings from "./HookSettings.tsx";
@@ -179,6 +180,7 @@ export default function Settings(props: {
 }) {
   const { state: s, open, onClose, prefs, onTogglePref, ...p } = props;
   const { lang, t } = useLang();
+  const onPhone = useClientWindow()?.phone;
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
   const section = p.client?.awaited ? "" : shownSection(s.picked, s.sections, s.hostSets);
   const hostShown = hostItem(s.hostSets, section);
@@ -206,10 +208,13 @@ export default function Settings(props: {
           {hostShown && <HostSection key={section} section={section} asked={s.picked} />}
           {section === "general" && (
             <div className="setcard">
-              <label className="setrow">
-                {t("settings.hover")}
-                <input type="checkbox" role="switch" checked={!prefs.noPop} onChange={() => onTogglePref("noPop")} />
-              </label>
+              {/* Nothing hovers over a phone. */}
+              {!onPhone && (
+                <label className="setrow">
+                  {t("settings.hover")}
+                  <input type="checkbox" role="switch" checked={!prefs.noPop} onChange={() => onTogglePref("noPop")} />
+                </label>
+              )}
               <label className="setrow">
                 {t("settings.pet")}
                 <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => onTogglePref("noPet")} />

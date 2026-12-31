@@ -25,6 +25,10 @@ import { isSettingsUrl, isShellUrl } from "./scheme.ts";
 export const CLIENT_SECTIONS = ["connections", "local-space", "quick-chat", "quick-order", "voice", "live-desk", "floating-ball", "downloads", "notifications", "general", "desk-pet"] as const;
 export type ClientSection = (typeof CLIENT_SECTIONS)[number];
 
+/** Those a phone has: the others are for what only a computer runs (src/main/features/index.ts). */
+const PHONE_SECTIONS: ReadonlySet<ClientSection> = new Set(["connections", "local-space", "downloads", "notifications", "general"]);
+export const hasSection = (id: ClientSection, phone: boolean) => !phone || PHONE_SECTIONS.has(id);
+
 /** The group's id in the Settings page's navigation; its one item is `client:desktop`, a part of it `client:<section>`. */
 export const CLIENT_GROUP = "client";
 /** The one item the client adds to the Settings page's navigation, at the end of the Space's own sections. */

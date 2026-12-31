@@ -111,7 +111,8 @@ Steps (one key each):
 | `text: …` / `noText: …` | waits for the page's visible text to contain it / to no longer contain it |
 | `js: <expression>` | waits for the expression, evaluated in the page, to be truthy |
 | `api: { path, method?, body?, status?, has? }` | a request from the page (its origin and sign-in); a GET is asked again until its status (2xx by default) and `has` hold, any other method is sent once |
-| `viewport: 375` | a phone (375x812, touch, 2x; `375xH` is one whose view gave way to its keyboard); `1440` or `WxH` for a desktop |
+| `viewport: 375` | a phone (375x812, touch, 2x; `419x936` too; `375xH` is one whose view gave way to its keyboard); `1440` or `WxH` for a desktop |
+| `device: linux-phone` | the desktop client on a phone with Phosh (`DEVICES` in `cases.ts`): 419x936, a mouse as its main pointer (as the client said until 0.6.7), touch points, the client's user agent; before the first `goto`. A `viewport: 419x726` after it is its view above its keyboard, the screen stays |
 | `safeArea: { top?, bottom? }` | what the page reads as `env(safe-area-inset-*)`, in pixels: an iPhone's status bar and home indicator are 59 and 34 |
 | `reload: true` | reloads and waits for the panel |
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |
@@ -120,7 +121,9 @@ A case with `apps: [listener, murmur]` runs on a second Server where a package o
 
 A case with `speech: true` runs on a Server of its own that can dictate, through the stand-in speech server `.claude/skills/verify-space/e2e/speech.ts`: while the made-up microphone records it hears a draft that stops halfway, and the case picks what comes 1.5 s after the stop with the voice language (`localStorage` `panel-voice-language`): `zh` the whole, corrected sentence, `ko` an error, `ja` nothing; `en` is `zh` with a longer draft 2.5 s after the first, which corrects it; `auto` drops the link after the draft. A clip gets the whole sentence, with `ko` an error.
 
-A target is what `control-space` takes: `role=button[name="Send"]` (the accessibility tree's role and exact name; `name^=` for the start of one), `text=Inbox` (contains) or `text="Inbox"` (exact), or a CSS selector. Prefer roles and names: they are what a person sees, and `bun run control-space snapshot` prints them. A case starts with `goto` (or `viewport`), and must check something (`see`, `gone`, `text`, `noText`, `js` or `api`); `cases.ts` refuses a list that breaks these rules before anything starts. Write it against what a person does (tiles, links, keys, menus) and check the result where it lands (the DOM, then the Server through `api`). Run it alone with `--only <id>` and then the whole list, a few times, before committing it.
+A case with `peer: true` runs on a Server to which a second one, `mac`, is connected as a peer: its page shows the work, the agents and the projects of both, and `/api/peers/mac/…` reaches the second.
+
+A target is what `control-space` takes: `role=button[name="Send"]` (the accessibility tree's role and exact name; `name^=` for the start of one), `text=Inbox` (contains) or `text="Inbox"` (exact), or a CSS selector. Prefer roles and names: they are what a person sees, and `bun run control-space snapshot` prints them. A case starts with `goto` (or `viewport`, `device`), and must check something (`see`, `gone`, `text`, `noText`, `js` or `api`); `cases.ts` refuses a list that breaks these rules before anything starts. Write it against what a person does (tiles, links, keys, menus) and check the result where it lands (the DOM, then the Server through `api`). Run it alone with `--only <id>` and then the whole list, a few times, before committing it.
 
 ### The Electron client
 

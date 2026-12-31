@@ -52,6 +52,9 @@ export function t(lang: Lang, key: Key, vars: Vars = {}): string {
   return coreTranslate(lang, key as CoreKey, vars);
 }
 
+/** A phone is no "computer" to the person who holds it. Another computer, or the Space's, stays one. */
+export const phoneWords = (text: string) => text.replace(/\b([Tt]his) (c|C)omputer/g, (_m, a: string, c: string) => `${a} ${c === "C" ? "P" : "p"}hone`).replaceAll("这台电脑", "这台手机");
+
 /** The UI language from the preferred languages: Chinese when the first known one is, else English. */
 export const pickLang = (languages: readonly string[]): Lang => detectLang(languages);
 

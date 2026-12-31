@@ -175,6 +175,16 @@ describe("desktop rules", () => {
     expect(parseDeepLink("aispace://chat?agent=space/assistant&text=hi")).toEqual({ kind: "chat", agent: "space/assistant", text: "hi" });
     expect(parseDeepLink("aispace://open?app=todo")).toEqual({ kind: "open", app: "todo" });
     expect(parseDeepLink("aispace://open")).toBeUndefined();
+    expect(parseDeepLink("aispace://talk?id=0f3a-9c")).toEqual({ kind: "talk", id: "0f3a-9c" });
+    expect(parseDeepLink("aispace://talk")).toBeUndefined();
+    expect(parseDeepLink("aispace://talk?id=../settings")).toBeUndefined();
+    for (const place of ["/#/talk/0d6c-1", "/#/talk/mac%2F0d6c-1", "/#/dashboard/home", "/#/work", "/#/work/mac%2F0d6c-1"]) {
+      expect(parseDeepLink(`aispace://open?place=${encodeURIComponent(place)}`)).toEqual({ kind: "place", place });
+    }
+    // Only a place that shows something: no other page, host or path, and nothing beside the place.
+    for (const place of ["/", "/#/settings", "/#/app/x", "//evil.example/#/work", "https://evil.example/#/work", "/apps/x/", "/#/talk/", "/#/talk/a/b", "/#/talk/a?text=hi", "javascript:1"]) {
+      expect(parseDeepLink(`aispace://open?place=${encodeURIComponent(place)}`)).toBeUndefined();
+    }
     expect(parseDeepLink("aispace://settings")).toEqual({ kind: "settings" });
     expect(parseDeepLink("aispace://")).toEqual({ kind: "show" });
     expect(parseDeepLink("aispace:inbox")).toEqual({ kind: "inbox" });

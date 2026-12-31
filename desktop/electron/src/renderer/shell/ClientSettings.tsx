@@ -19,7 +19,7 @@ import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState
 import { renderToStaticMarkup } from "react-dom/server";
 import { SectionIcon, SettingsNav } from "../../../../../src/web/SettingsNav.tsx";
 import type { HostGroup } from "../../../../../src/web/settings-host.ts";
-import { CLIENT_GROUP, CLIENT_ITEM, CLIENT_SECTIONS, clientKey, type ClientSection, clientSectionOfKey } from "../../shared/client-settings.ts";
+import { CLIENT_GROUP, CLIENT_ITEM, CLIENT_SECTIONS, clientKey, type ClientSection, clientSectionOfKey, hasSection } from "../../shared/client-settings.ts";
 import type { SectionItem } from "../../shared/settings-view.ts";
 import type { Key } from "../../shared/i18n.ts";
 import type { Appearance, UiLanguage } from "../../shared/settings.ts";
@@ -68,9 +68,9 @@ function iconUri(icon: ReactElement): string {
 let uris: string[] | undefined;
 
 /** Every section with its name and icon: the new shell's menu lists them (src/main/settings-view.ts), and the window's own page. */
-export function clientItems(w: Words): SectionItem[] {
+export function clientItems(w: Words, phone = false): SectionItem[] {
   uris ??= SECTIONS.map((x) => iconUri(x.icon));
-  return SECTIONS.map((x, i) => ({ id: x.id, title: w.t(x.label), icon: uris![i]! }));
+  return SECTIONS.map((x, i) => ({ id: x.id, title: w.t(x.label), icon: uris![i]! })).filter((x) => hasSection(x.id, phone));
 }
 
 /** The one item an older Space's Settings page lists, at the end of the Space's own (src/web/settings-host.ts `HostGroup`). */
@@ -184,9 +184,9 @@ export function DeskPetRows() {
  */
 export function ClientSettingsPage({ section }: { section: ClientSection | null }) {
   const { s, w } = useShell();
-  const entry = SECTIONS.find((x) => x.id === (section ?? s.settings.preferencesSection)) ?? SECTIONS[0]!;
+  const entry = SECTIONS.find((x) => x.id === (section ?? s.settings.preferencesSection) && hasSection(x.id, s.phone)) ?? SECTIONS[0]!;
   const beside = s.selected && s.fronts[s.selected] === "shell" && s.status[s.selected]?.kind === "ready";
-  const group = useMemo(() => ({ id: CLIENT_GROUP, title: w.t("clientSettingsGroup"), note: w.t(beside ? "clientSettingsBeside" : "clientSettingsAlone"), items: clientItems(w) }), [w, beside]);
+  const group = useMemo(() => ({ id: CLIENT_GROUP, title: w.t(s.phone ? "clientSettingsPhone" : "clientSettingsGroup"), note: w.t(beside ? "clientSettingsBeside" : "clientSettingsAlone"), items: clientItems(w, s.phone) }), [w, beside, s.phone]);
   return (
     <AloneContext.Provider value={true}>
       <div className="sh dk-settings" role="region" aria-label={w.p("settings.title")}>
@@ -212,16 +212,16 @@ function General() {
     <>
       <div className="setcard">
         <label className="setrow">
-          {w.t(mac ? "menuBarIcon" : "trayIcon")}
+          {w.t(s.phone ? "keepRunning" : mac ? "menuBarIcon" : "trayIcon")}
           <input type="checkbox" role="switch" checked={s.settings.menuBar} onChange={() => set({ menuBar: !s.settings.menuBar })} />
         </label>
-        <p className="setnote">{w.t("menuBarIconBody")}</p>
+        <p className="setnote">{w.t(s.phone ? "keepRunningBody" : "menuBarIconBody")}</p>
         <label className="setrow">
           {w.t("startAtLogin")}
           <input type="checkbox" role="switch" checked={s.settings.launchAtLogin} onChange={() => set({ launchAtLogin: !s.settings.launchAtLogin })} />
         </label>
         <p className="setnote">
-          {w.t("startAtLoginBody")}
+          {w.t(s.phone ? "startAtLoginPhone" : "startAtLoginBody")}
           {s.loginDry ? ` ${w.t("startAtLoginDev")}` : ""}
         </p>
       </div>

@@ -24,7 +24,7 @@ import { Cdp, findChrome } from "../../../../skills/app-fix/cdp.ts";
 import { isFields, string } from "../../../../src/space/decode.ts";
 import { packApplication, readPackageFile } from "../../../../src/space/packages/pack.ts";
 import { assertIsolated, chromeArgs, parseKey, parseTarget, parseViewport, serverEnv, type Target } from "../control-space.ts";
-import { type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
+import { DEVICES, type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
 import { SPEECH_TOKEN, startSpeech } from "./speech.ts";
 
 const ROOT = resolve(import.meta.dir, "../../../..");
@@ -83,8 +83,8 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | und
 
 type Instance = { url: string; runDir: string; serverLog: string; stop(): Promise<void> };
 
-/** A Server on a fresh workspace whose only runtime is the stand-in Claude (runtimes.yaml); `speech`: the address of its speech server. */
-async function startServer(runDir: string, speech?: string): Promise<Instance> {
+/** A Server on a fresh workspace whose only runtime is the stand-in Claude (runtimes.yaml); `speech`: the address of its speech server; `extra`: more of its environment. */
+async function startServer(runDir: string, speech?: string, extra: Record<string, string> = {}): Promise<Instance> {
   const home = join(runDir, "home"), spaceHome = join(runDir, "space"), tmp = join(runDir, "tmp");
   for (const d of [home, spaceHome, tmp]) mkdirSync(d, { recursive: true });
   // The stand-in is a Bun script; the runtime's `bin` is its whole command line.
@@ -93,7 +93,7 @@ async function startServer(runDir: string, speech?: string): Promise<Instance> {
   const port = freePort();
   let packagePort = freePort();
   while (packagePort === port) packagePort = freePort();
-  const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session: "e2e" }), FAKE_LIVE_SESSION: "unique", FAKE_LIVE_RECORD: "1", ...(speech ? { E2E_SPEECH_TOKEN: SPEECH_TOKEN } : {}) };
+  const env = { ...serverEnv({ path: process.env.PATH ?? "/usr/bin:/bin", home, spaceHome, tmp, port, packagePort, session: "e2e" }), FAKE_LIVE_SESSION: "unique", FAKE_LIVE_RECORD: "1", ...(speech ? { E2E_SPEECH_TOKEN: SPEECH_TOKEN } : {}), ...extra };
   assertIsolated(env, runDir);
   const serverLog = join(runDir, "server.log");
   const fd = openSync(serverLog, "a");
@@ -125,6 +125,18 @@ async function startServer(runDir: string, speech?: string): Promise<Instance> {
     throw e;
   }
   return { url, runDir, serverLog, stop };
+}
+
+/** Two Servers, the second one (`mac`) a peer of the first: the first's page shows both. */
+async function startPair(runDir: string): Promise<{ hub: Instance; mac: Instance }> {
+  const token = crypto.randomUUID();
+  const mac = await startServer(join(runDir, "mac"), undefined, { SPACE_NAME: "mac", SPACE_HUB_TOKEN: token });
+  try {
+    return { mac, hub: await startServer(join(runDir, "hub"), undefined, { SPACE_NAME: "phone", SPACE_PEER_MAC: mac.url, SPACE_PEER_MAC_TOKEN: token }) };
+  } catch (e) {
+    await mac.stop();
+    throw e;
+  }
 }
 
 /** Installs a package of that name whose page is `listener/`, as `space app install` does. */
@@ -295,10 +307,31 @@ class Page {
     await this.viewport("1440");
   }
 
+  /** The device of the `device` step: a `viewport` after it is that device's view, its screen stays. */
+  private phone: (typeof DEVICES)[keyof typeof DEVICES] | undefined;
+
+  /**
+   * Chrome's touch emulation makes the finger the main pointer, so it stays off and the page is told the touch points
+   * by a script. It goes before the first `goto`: a page reads the user agent as it loads.
+   */
+  async device(name: keyof typeof DEVICES) {
+    if (this.host) return;
+    this.phone = DEVICES[name];
+    const { width, height, touchPoints, agent } = this.phone;
+    await this.send("Page.addScriptToEvaluateOnNewDocument", { source: `Object.defineProperty(Navigator.prototype, "maxTouchPoints", { configurable: true, get: () => ${touchPoints} });` });
+    await this.send("Emulation.setUserAgentOverride", { userAgent: `${await this.eval<string>("navigator.userAgent")} ${agent}` });
+    await this.viewport(`${width}x${height}`);
+  }
+
   async viewport(spec: string) {
     if (this.host) return;
-    // 375 wide is a phone at any height: `375x463` is one whose view gave way to its keyboard.
-    const vp = parseViewport(spec, /^375(x|$)/.test(spec));
+    if (this.phone) {
+      const { width, height } = parseViewport(spec);
+      await this.send("Emulation.setDeviceMetricsOverride", { width, height, screenWidth: this.phone.width, screenHeight: this.phone.height, deviceScaleFactor: this.phone.scale, mobile: false });
+      return;
+    }
+    // 375 or 419 wide is a phone at any height: `375x463` is one whose view gave way to its keyboard.
+    const vp = parseViewport(spec, /^(375|419)(x|$)/.test(spec));
     await this.send("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: vp.scale, mobile: vp.mobile });
     await this.send("Emulation.setTouchEmulationEnabled", { enabled: vp.mobile, ...(vp.mobile ? { maxTouchPoints: 5 } : {}) });
   }
@@ -489,6 +522,7 @@ async function runStep(page: Page, s: Step, timeout: number, out: string, id: st
   if ("press" in s) return page.press(s.press);
   if ("select" in s) return page.select(s.select.in, s.select.option, timeout);
   if ("viewport" in s) return page.viewport(String(s.viewport));
+  if ("device" in s) return page.device(s.device);
   if ("safeArea" in s) return page.safeArea(s.safeArea);
   if ("shot" in s) return page.screenshot(join(out, `${id}-${s.shot}.png`));
   if ("see" in s) return void (await page.one(s.see, timeout));
@@ -605,7 +639,7 @@ async function main(): Promise<number> {
   const opts = parseOpts(process.argv.slice(2));
   const suite = parseSuite(Bun.YAML.parse(await Bun.file(opts.file).text()));
   // The client's page is the old panel, so the shell's cases have nothing to drive there.
-  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !(c.tags.includes("shell") || c.apps || c.speech));
+  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !(c.tags.includes("shell") || c.apps || c.speech || c.peer));
   if (opts.list) {
     for (const c of suite.cases) console.log(`${c.id.padEnd(28)} ${c.tags.join(",").padEnd(22)} ${c.title}`);
     return 0;
@@ -618,14 +652,15 @@ async function main(): Promise<number> {
   const out = opts.out ?? join(tmpdir(), "ai-space-e2e", stamp);
   mkdirSync(out, { recursive: true });
   const runDir = mkdtempSync(join(tmpdir(), "ai-space-e2e-run-"));
-  let server: Instance | undefined, browser: Browser | undefined, withApps: Instance | undefined, withSpeech: Instance | undefined, speech: ReturnType<typeof startSpeech> | undefined;
+  let server: Instance | undefined, browser: Browser | undefined, withApps: Instance | undefined, withSpeech: Instance | undefined, pair: Awaited<ReturnType<typeof startPair>> | undefined, speech: ReturnType<typeof startSpeech> | undefined;
   const cleanup = async () => {
     await browser?.stop().catch(() => {});
-    await Promise.all([server?.stop().catch(() => {}), withApps?.stop().catch(() => {}), withSpeech?.stop().catch(() => {})]);
+    await Promise.all([server?.stop().catch(() => {}), withApps?.stop().catch(() => {}), withSpeech?.stop().catch(() => {}), pair?.hub.stop().catch(() => {}), pair?.mac.stop().catch(() => {})]);
     speech?.stop();
     if (server && existsSync(server.serverLog)) writeFileSync(join(out, "server.log"), readFileSync(server.serverLog));
     if (withApps && existsSync(withApps.serverLog)) writeFileSync(join(out, "server-apps.log"), readFileSync(withApps.serverLog));
     if (withSpeech && existsSync(withSpeech.serverLog)) writeFileSync(join(out, "server-speech.log"), readFileSync(withSpeech.serverLog));
+    for (const [name, one] of Object.entries(pair ?? {})) if (existsSync(one.serverLog)) writeFileSync(join(out, `server-${name}.log`), readFileSync(one.serverLog));
     rmSync(runDir, { recursive: true, force: true });
   };
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void cleanup().then(() => process.exit(130)));
@@ -652,12 +687,13 @@ async function main(): Promise<number> {
       speech = startSpeech();
       withSpeech = await startServer(join(runDir, "speech"), speech.url);
     }
+    if (cases.some((c) => c.peer)) pair = await startPair(join(runDir, "pair"));
     const bootMs = Date.now() - t0;
     console.error(`[e2e] Server ${server.url} and ${opts.electron ? "Electron" : "Chrome"} up in ${bootMs} ms`);
     const jobs = opts.electron ? 1 : (opts.jobs ?? Math.min(cases.length, 8));
     const allow = suite.allow.map((a) => new RegExp(a));
     const results = await pool(cases, jobs, async (c) => {
-      const r = await runCase(browser!, browser!.base ?? (c.speech ? withSpeech! : c.apps ? withApps! : server!).url, c, allow, out);
+      const r = await runCase(browser!, browser!.base ?? (c.peer ? pair!.hub : c.speech ? withSpeech! : c.apps ? withApps! : server!).url, c, allow, out);
       console.error(`${r.ok ? "  ok  " : "  FAIL"} ${c.id.padEnd(28)} ${String(r.ms).padStart(6)} ms${r.ok ? "" : `  ${r.failedStep ? `at ${r.failedStep}: ` : ""}${(r.error ?? "").split("\n")[0]}`}`);
       return r;
     });

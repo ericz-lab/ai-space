@@ -76,3 +76,9 @@
 .dk-settings .dk-version { text-align: left; }
 .dk-settings .sethost :is(.dk-local-msg, .dk-welcome-msg) { padding: 12px 0; }
 .dk-settings .sethost .dk-form { border: 0; border-radius: 0; background: none; box-shadow: none; }
+
+/* On a phone what can be done with a Space is under its name, not beside what is left of it. */
+[data-phone] .dk-conn { flex-wrap: wrap; }
+[data-phone] .dk-conn > .dk-conn-text { flex: 1 1 100%; }
+[data-phone] .dk-conn > .dk-conn-actions { flex: 1 1 100%; justify-content: flex-start; max-width: none; gap: 8px; }
+[data-phone] :is(.dk-conn-actions, .dk-local-msg .actions) .btn2 { height: 44px; padding: 0 16px; font-size: 14px; }

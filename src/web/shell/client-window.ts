@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { type Decoder, boolean, decodeValue, number, object, oneOf, string } from "../../space/decode.ts";
+import { type Decoder, boolean, decodeValue, number, object, oneOf, optional, string } from "../../space/decode.ts";
 
 /**
  * The desktop client's window around this page (docs/electron-desktop.md#one-head). Where the client gives
@@ -19,8 +19,10 @@ export type ClientWindow = {
   room: number;
   back: boolean;
   forward: boolean;
+  /** The client runs on a phone: its window is this page alone, and the rail's foot leads to its sheet. */
+  phone?: boolean;
 };
-const clientWindow: Decoder<ClientWindow> = object({ name: string, state: oneOf(["ok", "wait", "warn", "bad"]), status: string, room: number, back: boolean, forward: boolean });
+const clientWindow: Decoder<ClientWindow> = object({ name: string, state: oneOf(["ok", "wait", "warn", "bad"]), status: string, room: number, back: boolean, forward: boolean, phone: optional(boolean) });
 
 export function readWindow(raw: string | null): ClientWindow | null {
   if (!raw) return null;
@@ -43,5 +45,7 @@ export const attributeStore = (name: string) => ({
 const given = attributeStore(WINDOW_ATTR);
 export const useClientWindow = (): ClientWindow | null => readWindow(useSyncExternalStore(given.watch, given.now, () => null));
 
+/** The phone clients' sheet: the Spaces, and what the client keeps on this phone. */
+export const SHEET_LINK = "aispace://spaces";
 /** The Spaces to choose from, as a menu of the client's under this point (px of the page's view). */
-export const spacesLink = (x: number, y: number): string => `aispace://spaces?x=${Math.round(x)}&y=${Math.round(y)}`;
+export const spacesLink = (x: number, y: number): string => `${SHEET_LINK}?x=${Math.round(x)}&y=${Math.round(y)}`;

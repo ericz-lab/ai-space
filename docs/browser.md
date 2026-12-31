@@ -10,7 +10,7 @@ An agent's work on a website stops where only the person can go on: a sign-in, a
 
 Each task is a space of its own in ego lite, or a tab of the desktop client's browser, on the machine that does the work. One side has the page at a time:
 
-- **The agent** reads it as text and acts on numbered things (`space browser`, [cli.md](cli.md)).
+- **The agent** reads it as text and acts on numbered things, or on a point of a screenshot (`space browser`, [cli.md](cli.md)).
 - **The person** has it after the agent's `ask`, or after pressing Take over at `/browser#<task>`. They see the page as pictures and answer with touches and text. While they have it, every act of the agent is refused, looking included, and an answer already on its way is dropped.
 
 Only a person's client opens the view (`personsClient`, [auth.md](auth.md)): the operator's token, which agents hold, gets a 403, so an agent cannot give a page back to itself through this API.
@@ -62,6 +62,33 @@ The text is ego's own snapshot: things that can be acted on are numbered (`@3`),
 
 Every raw DevTools call makes ego forget its numbers, and a page somebody watches needs one for each picture. So when ego calls a number stale, the locator it wrote beside that number is tried (`role:button[name="Save"]`); ego refuses one that fits several elements. After a new document none is kept.
 
+### What has no number
+
+This and [press and hold](#press-and-hold) work in ego only; in the client's browser they are refused.
+
+A canvas has no number in the snapshot, nor has a picture that is not a link, and a number says nothing about where inside a thing to press. `click` and `hold` therefore also take a point in place of the number:
+
+```bash
+space browser screenshot 3f2a page.png
+space browser click 3f2a 420,260
+```
+
+The point is in the pixels of `screenshot`, from its top left corner. The screenshot shows what is in sight, one pixel for each CSS pixel, also on a screen with twice as many, so a place read from the picture is the place to name. A point outside it is refused. A snapshot covers the whole page and a screenshot does not: for what is further down, scroll there first (`press ID ArrowDown`).
+
+### Press and hold
+
+```bash
+space browser hold 3f2a @3                      # one second
+space browser hold 3f2a 420,260 --for 2s        # 100 ms to 10 s
+space browser hold 3f2a 420,260 --touch         # with a finger
+```
+
+A hold is real input: down, the wait, up. With the mouse the page gets pointer and mouse events and, at the end, a click; it gets no touch events, as from any mouse. `--touch` is for a page that listens to those only: pointer and touch events while it lasts, the mouse events only after it.
+
+Nothing stays pressed when a hold is cut short. It ends at once, with the button up, when the person takes the page or is asked for it, when the task is closed and when the Server dies; the page sees a shorter press, click included. One case is late: while the person has the space in ego's own window, ego refuses the release too, and it is made up for when ego lets the task go on.
+
+A thing in a frame of the page can be clicked by its number but not held; name its point.
+
 ## The picture
 
 Chrome's screencast sends a JPEG whenever the page changes and nothing while it is still. At most three pictures are on their way to the viewer; of the ones between, only the newest is kept. While the person has the page it is laid out at the size of their screen; afterwards it has the size of its window in ego again.
@@ -107,4 +134,4 @@ Tried on 2026-12-29 from a Mac as the hub with ThinkBook as the peer, both tempo
 - Uploads and downloads from the phone, and saving a QR code shown on the page.
 - Tasks surviving a restart of the Server.
 - A place in the panel; the link comes in a notification.
-- In the client: importing sign-ins on Windows and Linux, Chrome extensions, saved passwords, frames of other sites in what an agent reads, and a browser on a machine without the client running.
+- In the client: pressing and holding, clicking a point of the screenshot, importing sign-ins on Windows and Linux, Chrome extensions, saved passwords, frames of other sites in what an agent reads, and a browser on a machine without the client running.
