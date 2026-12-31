@@ -104,6 +104,14 @@ describe("Bash", () => {
     expect(alive(Number(got.text.split("\n")[1]))).toBe(false);
   });
 
+  // Not on Windows, whose runner now and then stalls for longer than the time there is.
+  test.skipIf(WINDOWS)("a command that ended in time is not timed out while its last output is read", async () => {
+    // What it leaves behind writes on, so its output is read for up to a second more, past the deadline.
+    const got = await call(bashTool, { command: "(while :; do echo tick; sleep 0.02; done) & sleep 0.3; echo boom; exit 7", timeout: 1100 }, fresh());
+    expect(got.text).toContain("\n\nExit code 7\nSomething the command started is still running.");
+    expect(got.detail).toMatchObject({ exitCode: 7 });
+  });
+
   test("a stop ends a command that does not listen, within a second", async () => {
     const stop = new AbortController(), ctx = fresh({ signal: stop.signal });
     const running = call(bashTool, { command: "trap '' TERM; echo on; while :; do sleep 0.05; done" }, ctx);

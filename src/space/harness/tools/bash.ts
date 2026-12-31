@@ -130,12 +130,12 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   else opts.signal.addEventListener("abort", stop, { once: true });
   try {
     await proc.exited;
+    clearTimeout(timer);
     await killing;
     // Its last words may still be in the pipe; something left behind may keep the pipe open for good.
     last = Date.now();
     for (const until = Date.now() + 1000; open > 0 && Date.now() < until && Date.now() - last < 60; ) await Bun.sleep(5);
   } finally {
-    clearTimeout(timer);
     opts.signal.removeEventListener("abort", stop);
   }
   // In bubblewrap everything ends with the command, a moment after it; so does the console Windows gave it.
