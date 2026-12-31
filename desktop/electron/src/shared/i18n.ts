@@ -10,6 +10,7 @@
  * through core's `pickText` in the same language.
  */
 import { type Key as CoreKey, type Lang, detectLang, translate as coreTranslate } from "../core/i18n.ts";
+import * as browser from "./strings/browser.ts";
 import * as client from "./strings/client.ts";
 import * as deskPet from "./strings/desk-pet.ts";
 import * as downloads from "./strings/downloads.ts";
@@ -31,7 +32,7 @@ import * as voice from "./strings/voice.ts";
 export type { Lang };
 
 /** Each feature's words: `import * as <name> from "./strings/<name>.ts"` above and one entry here. */
-const FEATURE_STRINGS = [client, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, pairing, permissionHelper, mic, update, leave] as const;
+const FEATURE_STRINGS = [client, browser, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, pairing, permissionHelper, mic, update, leave] as const;
 
 type TableKey = (typeof FEATURE_STRINGS)[number] extends infer T ? (T extends { en: infer E } ? keyof E : never) : never;
 export type Key = CoreKey | TableKey;

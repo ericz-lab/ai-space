@@ -1,0 +1,69 @@
+/** The browser window's bar: tabs, the address, and the strip that says who has a task's page. Drawn from src/main/browser/window.ts's view. */
+import type { BrowserAct, BrowserView } from "../../shared/browser.ts";
+
+const bar = (window as unknown as { browserBar: { onView(fn: (v: BrowserView) => void): void; act(a: BrowserAct): void } }).browserBar;
+const at = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const tabs = at("tabs");
+const address = at<HTMLInputElement>("address");
+const strip = at("strip");
+const CROSS = "M4 4l8 8M12 4l-8 8";
+const PLUS = "M8 3v10M3 8h10";
+let shown = -1;
+
+function icon(path: string, label: string, act: BrowserAct): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.className = "icon";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg viewBox="0 0 16 16"><path d="${path}"/></svg>`;
+  b.onclick = () => bar.act(act);
+  return b;
+}
+
+for (const id of ["back", "forward", "reload"] as const) at(id).onclick = () => bar.act({ do: id });
+address.onfocus = () => address.select();
+address.onkeydown = (e) => {
+  // Enter that ends an input method's word is not the address's.
+  if (e.key !== "Enter" || e.isComposing) return;
+  bar.act({ do: "go", text: address.value });
+  address.blur();
+};
+
+bar.onView((v) => {
+  document.documentElement.classList.toggle("dark", v.dark);
+  tabs.replaceChildren(
+    ...v.tabs.map((t) => {
+      const tab = document.createElement("div");
+      tab.className = "tab";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(t.id === v.active));
+      if (t.who) tab.append(Object.assign(document.createElement("i"), { className: `dot ${t.who}` }));
+      const title = Object.assign(document.createElement("button"), { className: "title", textContent: t.title || v.words.newTab, title: t.title });
+      title.onclick = () => bar.act({ do: "tab", id: t.id });
+      tab.append(title, icon(CROSS, v.words.closeTab, { do: "close", id: t.id }));
+      return tab;
+    }),
+    icon(PLUS, v.words.newTab, { do: "new" }),
+  );
+  for (const id of ["back", "forward", "reload"] as const) {
+    const b = at<HTMLButtonElement>(id);
+    b.title = v.words[id];
+    b.setAttribute("aria-label", v.words[id]);
+  }
+  at<HTMLButtonElement>("back").disabled = !v.back;
+  at<HTMLButtonElement>("forward").disabled = !v.forward;
+  address.placeholder = v.words.address;
+  address.setAttribute("aria-label", v.words.address);
+  // What is being typed stays, unless another tab came to the front.
+  if (document.activeElement !== address || shown !== v.active) address.value = v.url;
+  if (shown !== v.active && !v.url) address.focus();
+  shown = v.active;
+  strip.hidden = !v.task;
+  if (!v.task) return;
+  const person = v.task.who === "person";
+  strip.className = person ? "person" : "";
+  strip.querySelector("span")!.textContent = [person ? v.words.personHas : v.words.agentHas, v.task.reason || v.task.name].filter(Boolean).join(" · ");
+  const press = strip.querySelector("button")!;
+  press.textContent = person ? v.words.give : v.words.take;
+  press.onclick = () => bar.act({ do: person ? "give" : "take" });
+});

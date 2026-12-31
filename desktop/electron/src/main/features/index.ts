@@ -3,6 +3,7 @@
  * A new feature is one file here exporting a `Feature` and one line in this list.
  */
 import type { Feature } from "../ctx.ts";
+import { browserFeature } from "./browser.ts";
 import { connectionsFeature } from "./connections.ts";
 import { deepLinksFeature } from "./deep-links.ts";
 import { deskPetFeature } from "./desk-pet.ts";
@@ -25,4 +26,4 @@ import { trayFeature } from "./tray.ts";
 import { updateFeature } from "./update.ts";
 import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, updateFeature];
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, browserFeature, updateFeature];

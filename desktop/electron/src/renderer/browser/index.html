@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The browser window's bar (src/renderer/browser/index.ts): its own script, no network. The pages are native views under it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Browser</title>
+<style>
+:root { --bg: #ececee; --front: #fff; --text: #1d1d1f; --dim: #6e6e73; --line: #d2d2d7; --hover: rgb(0 0 0 / .07); --agent: #0a64d8; --person: #1c7c3c; }
+:root.dark { --bg: #242426; --front: #3a3a3c; --text: #f5f5f7; --dim: #a1a1a6; --line: #48484a; --hover: rgb(255 255 255 / .1); --agent: #0a64d8; --person: #1c7c3c; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; user-select: none; }
+#tabs { height: 38px; display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; }
+.tab { flex: 0 1 200px; min-width: 60px; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-radius: 8px; }
+.tab:hover { background: var(--hover); }
+.tab[aria-selected="true"] { background: var(--front); }
+.tab .title { flex: 1; min-width: 0; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--agent); }
+.dot.person { background: var(--person); }
+button { font: inherit; color: inherit; background: none; border: 0; border-radius: 6px; padding: 0; cursor: default; }
+.icon { flex: none; width: 28px; height: 28px; display: grid; place-items: center; }
+.tab .icon { width: 20px; height: 20px; }
+.icon:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .35; }
+:focus-visible { outline: 2px solid var(--agent); outline-offset: -1px; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tab svg { width: 12px; height: 12px; }
+#row { height: 42px; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+#address { flex: 1; height: 30px; margin-left: 4px; padding: 0 12px; font: inherit; color: inherit; background: var(--front); border: 1px solid var(--line); border-radius: 8px; user-select: text; }
+#strip { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px; color: #fff; background: var(--agent); }
+#strip.person { background: var(--person); }
+#strip[hidden] { display: none; }
+#strip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#strip button { height: 28px; padding: 0 12px; color: #1d1d1f; background: #fff; }
+</style>
+</head>
+<body>
+<div id="tabs" role="tablist"></div>
+<div id="row">
+<button class="icon" id="back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+<button class="icon" id="forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+<button class="icon" id="reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg></button>
+<input id="address" spellcheck="false" autocomplete="off">
+</div>
+<div id="strip" role="status" hidden><span></span><button></button></div>
+<script defer src="./index.js"></script>
+</body>
+</html>
