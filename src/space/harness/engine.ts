@@ -111,6 +111,7 @@ const ASIDE_TOOLS = new Set(["Read", "Glob", "Grep", "Bash", "WebFetch", "Skill"
 const STARTS = "it starts another session, which works on by itself and may change files in its folder without asking you";
 const HANDED_OVER = "Background commands started before this conversation are still running";
 const CLOSED = "Nobody can answer any more: the person's side has closed. Go on without this call, and say in your answer what was left out.";
+const NOBODY = "Nobody can be asked now: the conversation waits for the person. Go on without this call, and say in your report what was left out.";
 
 export class Engine {
   private conv: Conversation;
@@ -124,6 +125,8 @@ export class Engine {
   private mail = false;
   /** What the agent must be told of work begun before this conversation. Said once, with the first turn. */
   private news: string | undefined;
+  /** Whether work of an earlier process may be lost and the agent has not been told. */
+  private resumed = true;
   private running: { stop: AbortController; done: Promise<void> } | null = null;
   private readonly cards = new Map<string, (answer: PersonAnswer) => void>();
   private serial = 0;
@@ -161,7 +164,6 @@ export class Engine {
       },
     };
     this.conv = p.conversation;
-    this.news = lostJobs(this.conv.session);
     this.fit = this.fitOf(this.conv.session, () => p.state.model, () => this.todos());
     this.conv.presence.onMail(() => this.mailCame());
   }
@@ -289,6 +291,8 @@ export class Engine {
       .finally(() => {
         this.running = null;
         if (this.closed) return;
+        // With a message waiting the person's side goes on with the run, and the card stays with them.
+        if (stop.signal.aborted || !this.queue.length) this.takeBackCards();
         this.conv.presence.state("idle");
         this.pump();
       });
@@ -326,6 +330,13 @@ export class Engine {
     const text = wordsOf(said.content);
     const hook = await this.conv.hooks.prompt?.(text, signal);
     if (hook?.block) return this.end({ reason: "done", text: this.heldBack(said, hook.block) });
+    if (hook && signal.aborted) {
+      // The hook was stopped with the turn and has not judged the message; kept, it would go to the model with the next one.
+      this.sayBack(said);
+      this.p.out(this.lines.own("The message was stopped before a hook of this project had judged it, so the agent does not get it."));
+      this.p.out(this.lines.interrupted());
+      return this.end({ reason: "aborted" });
+    }
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
     this.sayBack(said, entry.uuid);
@@ -360,6 +371,11 @@ export class Engine {
   }
 
   private tellNews(): void {
+    // Another process that still runs the conversation reports there; what is lost shows once it is gone.
+    if (this.resumed && !this.conv.presence.shared()) {
+      this.resumed = false;
+      this.news = lostJobs(this.conv.session, this.p.jobs.list());
+    }
     if (this.news) this.meta(reminder(this.news));
     this.news = undefined;
   }
@@ -577,7 +593,7 @@ export class Engine {
 
   // ------------------------------------------------------------------ cards
 
-  /** Asks the person and waits; a stop, or a client that went away, takes the card back. */
+  /** Asks the person and waits; a stop, the end of the turn, or a client that went away takes the card back. */
   private card(r: { tool: string; input: unknown; access: Access; toolUseId: string; reason: string; routine?: true }, signal: AbortSignal, agent?: string): Promise<PersonAnswer> {
     if (!this.asks) return Promise.resolve({ behavior: "deny", message: CLOSED });
     const id = `perm-${++this.serial}`;
@@ -603,7 +619,16 @@ export class Engine {
   /** Nothing comes from the person any more. */
   closeInput(): void {
     this.asks = false;
+    this.conv.presence.closing();
     for (const settle of [...this.cards.values()]) settle({ behavior: "deny", message: CLOSED });
+  }
+
+  /** Cards of agents in the background still open when the turn has ended: nobody answers them any more. */
+  private takeBackCards(): void {
+    for (const [id, settle] of [...this.cards]) {
+      this.p.out(this.lines.cancel(id));
+      settle({ behavior: "deny", message: NOBODY });
+    }
   }
 
   // ------------------------------------------------------------------ subagents
@@ -621,7 +646,6 @@ export class Engine {
     }
     const { session, fit, files } = own;
     const { stop: _, prompt: __, ...hooks } = this.conv.hooks;
-    const nobody = "Nobody can be asked now: the conversation waits for the person. Go on without this call, and say in your report what was left out.";
     const r = await runLoop({
       ...this.common(model),
       system: () => a.system,
@@ -631,7 +655,7 @@ export class Engine {
       signal: a.signal,
       permissions: a.cwd === p.cwd ? p.permissions : p.permissionsIn(a.cwd, a.dirs),
       // Between turns nobody follows the conversation, and a card would hang.
-      ...(this.asks ? { ask: (request, stop) => (this.running ? this.card(request, stop, a.agent.name) : Promise.resolve({ behavior: "deny", message: nobody })) } : {}),
+      ...(this.asks ? { ask: (request, stop) => (this.running ? this.card(request, stop, a.agent.name) : Promise.resolve({ behavior: "deny", message: NOBODY })) } : {}),
       hooks,
       incoming: () => a.inbox().map((text): Incoming => ({ kind: "mail", content: [{ type: "text", text }] })),
       compaction: fit,
@@ -661,6 +685,7 @@ export class Engine {
     this.touched.length = 0;
     this.writes = 0;
     this.news = undefined;
+    this.resumed = false;
   }
 
   /**
@@ -854,8 +879,9 @@ const STARTED = /(?:\(job |in the background as )((?:agent|bash)_[a-z0-9]{5})\b/
 /**
  * What the conversation, opened again, still takes for running: background work begun in it of which no report came,
  * for it ended with its process. What stands in a fork from before the copy is the original's, where it may still run.
+ * `own`: this process's jobs.
  */
-function lostJobs(session: Session): string | undefined {
+function lostJobs(session: Session, own: JobView[]): string | undefined {
   const calls = new Map<string, Fields>();
   const open = new Map<string, string>();
   for (const e of session.entries()) {
@@ -880,6 +906,7 @@ function lostJobs(session: Session): string | undefined {
       }
     }
   }
+  for (const j of own) open.delete(j.id);
   if (!open.size) return undefined;
   return `This conversation goes on in a new process. What still ran in the background when the last one ended does not report any more:\n${[...open.values()].map((l) => `- ${l}`).join("\n")}\nDo not wait for it. Part of its work may be done: look before you start it again, and tell the person when it matters for what they asked.`;
 }

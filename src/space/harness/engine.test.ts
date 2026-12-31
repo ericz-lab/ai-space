@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
-import { sendMail } from "./mail.ts";
+import { findRecord, processBirths, sendMail, writeRecord } from "./mail.ts";
 import { memoryDir } from "./memory.ts";
-import type { Line } from "./protocol.ts";
+import { type Line, readLine } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
 import { ModelError } from "./types.ts";
@@ -202,6 +202,36 @@ test("a resumed conversation is told once which background work ended without a 
   expect(await asked({})).toBeUndefined();
 });
 
+test("work of another process that still runs the conversation is not called lost, only when that process is gone", async () => {
+  script({ tools: [{ name: "Agent", input: { description: "research", prompt: "FAR JOB", run_in_background: true } }] }, { when: (r) => of(r, "FAR JOB"), hang: true }, "It works.");
+  const first = await start();
+  await first.say("start it");
+  const id = first.engine.sessionId;
+  // The two run in this process here; the record says that the first is another one.
+  const other = Bun.spawn(["sleep", "30"]);
+  const { died: _, ...record } = findRecord(home, id)!;
+  writeRecord(home, { ...record, pid: other.pid, born: processBirths([other.pid]).get(other.pid)! });
+
+  // Each turn a process of its own, as one without `interactive` is.
+  for (const text of ["how is it going?", "and now?"]) {
+    script("It is at work.");
+    const once = await start({ resume: id });
+    await once.say(text);
+    expect(sent()).not.toContain("goes on in a new process");
+    await once.close();
+  }
+  const { say } = await start({ resume: id });
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30", description: "own server", run_in_background: true } }] }, "It runs.");
+  await say("start the server");
+  expect(sent()).not.toContain("goes on in a new process");
+  other.kill();
+  await other.exited;
+  script("I look what is there.");
+  await say("go on");
+  expect(sent().match(/does not report any more:\\n- research[^"]*/)?.[0]).toBeTruthy();
+  expect(sent().split("goes on in a new process")[1]).not.toContain("own server");
+});
+
 test("so it is with a command that went on into the conversation after a /clear", async () => {
   script({ tools: [{ name: "Bash", input: { command: "sleep 30", run_in_background: true } }] }, "It runs.", "Hello.", "It ended.");
   const { say, engine, close } = await start();
@@ -243,6 +273,62 @@ test("an agent in the background: the turn ends, its report wakes the conversati
   const after = lines.slice(from);
   expect(after.at(-1)).toMatchObject({ type: "result", result: "It counted.", origin: { kind: "task-notification" } });
   expect(after.map((l) => l.subtype ?? l.type)).toEqual(["task_updated", "background_tasks_changed", "init", "task_notification", "assistant", "success"]);
+});
+
+/** A turn that starts an agent in the background and ends, however that is, while the agent asks for its Write. */
+async function cardAtTheEnd(file: string, last: Script) {
+  const path = join(cwd, file), job = `Write ${file}.`;
+  script(
+    { tools: [{ name: "Agent", input: { description: "write", prompt: job, run_in_background: true } }] },
+    { when: (r) => of(r, job), tools: [{ name: "Write", input: { file_path: path, content: "x" } }] },
+    last,
+  );
+  const h = await start({ mode: "default", asks: true });
+  const card = () => h.lines.find((l) => l.request?.subtype === "can_use_tool");
+  const answer = () => {
+    const line = readLine(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: card()!.request_id, response: { behavior: "allow" } } }));
+    if (line.type === "control_response") h.engine.answer(line);
+  };
+  return { ...h, job, path, card, answer, turn: h.say("go") };
+}
+
+for (const stopped of [false, true]) {
+  test(`an agent's card that is open when the turn ${stopped ? "is stopped" : "ends"} is taken back and refused, and its report comes`, async () => {
+    const asked = Promise.withResolvers<string>();
+    const { lines, engine, card, turn, job, path } = await cardAtTheEnd(`open-${stopped}.txt`, stopped ? { hang: true } : () => asked.promise);
+    await until(card, "the card");
+    script({ when: (r) => of(r, job) && lastWords(r.messages).includes("Nobody can be asked now"), text: "I could not write it." }, { when: (r) => lastWords(r.messages).includes("I could not write it."), text: "It is not written." });
+    if (stopped) engine.interrupt();
+    else asked.resolve("Started it.");
+    await turn;
+    await until(() => lines.at(-1)!.result === "It is not written.", "the turn its report begins");
+    const from = lines.findIndex((l) => l.type === "result");
+    // Nothing of the agent's own between the turns: it would open one that never ends.
+    expect(lines.slice(from + 1).map((l) => l.subtype ?? l.type)).toEqual(["control_cancel_request", "task_updated", "background_tasks_changed", "init", "task_notification", "assistant", "success"]);
+    expect(lines[from + 1]!.request_id).toBe(card()!.request_id);
+    expect(await Bun.file(path).exists()).toBe(false);
+  });
+}
+
+test("a card stays open when a message that waits begins the next turn at once", async () => {
+  const first = Promise.withResolvers<string>(), second = Promise.withResolvers<string>();
+  let last = false;
+  const { lines, engine, card, answer, turn, job, path } = await cardAtTheEnd("later.txt", () => {
+    last = true;
+    return first.promise;
+  });
+  await until(() => last && card(), "the card, and the turn's last request");
+  script(() => second.promise, { when: (r) => of(r, job), text: "Written." });
+  engine.say(message("and hurry"));
+  first.resolve("Started it.");
+  await until(() => sent().includes("and hurry"), "the next turn");
+  answer();
+  await until(() => !engine.agentsRun(), "the agent's end");
+  expect(await Bun.file(path).text()).toBe("x");
+  script("It is written.");
+  second.resolve("I hurry.");
+  await turn;
+  expect(lines.some((l) => l.type === "control_cancel_request")).toBe(false);
 });
 
 test("a stop reaches the agent that is waited for", async () => {
@@ -339,6 +425,38 @@ test("a stop while the hook thinks leaves the message to a turn of its own", asy
   expect((await turn).result).toContain("no secrets");
   expect(repliedTo(lines)).toEqual(["work", "the SECRET is 3"]);
   expect(await Bun.file(fileOf(engine.sessionId)).text()).not.toContain("SECRET");
+});
+
+test("a turn stopped while the hook judges its message does not keep the message", async () => {
+  const begun = join(root, "judging");
+  const slow = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `grep -q SECRET && { touch '${begun}'; sleep 5; echo 'no secrets' >&2; exit 2; } || exit 0` }] }] } });
+  const { say, lines, engine } = await start({ settings: slow });
+  const asked = model.requests.length, from = performance.now();
+  const turn = say("my SECRET is 4");
+  while (!(await Bun.file(begun).exists())) await Bun.sleep(10);
+  engine.interrupt();
+  expect(await turn).toMatchObject({ is_error: true, result: "" });
+  expect(performance.now() - from).toBeLessThan(3_000);
+  expect(model.requests.length).toBe(asked);
+  expect(repliedTo(lines)).toEqual(["my SECRET is 4"]);
+  expect(lines.find((l) => l.message?.model === "<synthetic>")!.message.content[0].text).toContain("the agent does not get it");
+  script("Hello.");
+  await say("hello");
+  expect(sent()).toContain("hello");
+  expect(sent()).not.toContain("SECRET");
+});
+
+test("a turn stopped before it asked the model keeps its message when no hook judges messages", async () => {
+  const other = JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "exit 0" }] }] } });
+  for (const settings of [undefined, other]) {
+    const { say, engine } = await start(settings ? { settings } : {});
+    const turn = say("fix the parser");
+    engine.interrupt();
+    await turn;
+    script("Which one?");
+    await say("the second one");
+    expect(sent()).toContain("fix the parser");
+  }
 });
 
 test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {

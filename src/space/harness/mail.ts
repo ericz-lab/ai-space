@@ -246,6 +246,8 @@ const record = d.object({
   from: d.nullable(d.string),
   /** Its process was started by that session. Else somebody has opened the session since, or it is one of a person. */
   child: d.lenient(d.boolean),
+  /** Its driver has let it go: it may finish what runs, or be ended over it any moment. */
+  closing: d.lenient(d.boolean),
   /** What it was started for, short. */
   task: d.nullable(d.string),
   pid: d.number,
@@ -330,6 +332,10 @@ export interface Presence {
   /** The session that started this one, when this process was started for it. */
   readonly from: string | null;
   readonly name: string | null;
+  /** Another process runs this session too, and what it does in the background still reports there. */
+  shared(): boolean;
+  /** Nobody writes to this process any more. */
+  closing(): void;
   /** At the start and the end of every turn. */
   state(state: "busy" | "idle"): void;
   /** What came since the last call, as texts for the model; each comes once. */
@@ -380,9 +386,21 @@ export function joinSessions(opts: { home: string; session: string; cwd: string;
     startedAt: now(),
     updatedAt: now(),
   };
+  /** The record of another process that runs the session as well, as it was when this one last wrote over it. */
+  let other: SessionRecord | null = null;
+  const shared = () => !!other && runningOf([other]).size > 0;
+  const isMine = (r: SessionRecord) => r.pid === mine.pid && r.born === mine.born;
+  /** Another process may have taken the session over. */
+  const ours = () => {
+    const r = readRecord(home, session);
+    return !r || isMine(r);
+  };
   const save = (change: Partial<SessionRecord>) => {
     mine = { ...mine, ...change, updatedAt: now() };
     try {
+      const r = readRecord(home, session);
+      // One that is `starting` names the process that starts it, not one that runs it.
+      if (r && !isMine(r)) other = !r.closing && (r.state === "busy" || r.state === "idle") ? r : null;
       writeRecord(home, mine);
     } catch {
       /* a full disk must not end the conversation */
@@ -408,6 +426,10 @@ export function joinSessions(opts: { home: string; session: string; cwd: string;
   return {
     from: mine.from,
     name: mine.name,
+    shared,
+    closing() {
+      if (!closed && ours()) save({ closing: true });
+    },
     state(state) {
       if (closed) return;
       if (state === "busy") reported = false;
@@ -444,10 +466,11 @@ export function joinSessions(opts: { home: string; session: string; cwd: string;
       watcher?.close();
       if (timer) clearInterval(timer);
       if (child && !reported) this.report({ ok: false, text: "It was stopped before it finished." });
-      // Another process may have taken the session over.
-      const r = readRecord(home, session);
-      if (!r || (r.pid === mine.pid && r.born === mine.born)) save({ state: "ended" });
       try {
+        if (ours()) {
+          if (other && shared()) writeRecord(home, other);
+          else save({ state: "ended" });
+        }
         rmdirSync(box); // only when it is empty
       } catch {
         /* mail waits for the next start */
