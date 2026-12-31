@@ -45,6 +45,17 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     expect(run("cat ~/.zshrc; echo gone > /dev/null").out).toBe("mine");
   });
 
+  test("/tmp takes new files, and what was there before is kept", () => {
+    const before = realpathSync(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
+    try {
+      const later = findSandbox({ ...process.env, HOME: person });
+      const go = (command: string) => Bun.spawnSync(later.wrap(command, { cwd, writable: [cwd], network: false }), { cwd }).exitCode;
+      expect([go(`echo x > ${name}`), go(`cat ${name} && echo y >> ${name}`), go(`echo x > ${before}/x`), go(`rmdir ${before}`), go(`mv ${before} ${name}-moved`)].map((code) => code === 0)).toEqual([true, true, false, false, false]);
+    } finally {
+      for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
+    }
+  });
+
   test("its shell gets quotes, here-documents and an exit code through", () => {
     expect(run("cat <<'E'\n\"a\" $b\nE\nexit 7")).toEqual({ code: 7, out: '"a" $b', err: "" });
   });

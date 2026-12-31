@@ -97,7 +97,7 @@ MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth 
 
 macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works. `bypassPermissions` runs without. Where a machine has neither, commands ask.
 
-- Writes go to the work directories, a temporary directory (`$TMPDIR`, not `/tmp`) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
+- Writes go to the work directories, a temporary directory (`$TMPDIR`), new files in `/tmp` (what was there when the session began is kept) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
 - `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*` stay read-only.
 - Everything can be read.
 - The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's own ports are always open, so a program in the sandbox reaches the services that run here.

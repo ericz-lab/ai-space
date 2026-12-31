@@ -6,13 +6,15 @@ import type { Sandbox } from "./types.ts";
 
 /**
  * The machine's sandbox for commands (docs/harness.md#sandbox): Seatbelt on macOS, bubblewrap on Linux, where it
- * works. A command reads everything and writes only below the given directories and a cache of the sandbox's
- * own. Read-only there too are the files that programs outside obey: git's hooks and config, `.mcp.json`,
+ * works. A command reads everything and writes only below the given directories, in a cache of the sandbox's own,
+ * and in `/tmp`, though not to what was there before. Read-only there too are the files that programs outside obey: git's hooks and config, `.mcp.json`,
  * agents' settings (real-path.ts). Without `network` only this machine itself can be reached.
  */
 
 type Env = Record<string, string | undefined>;
-type Rules = { writable: string[]; readOnly: string[]; network: boolean };
+/** `/tmp`, where many programs write without asking for `TMPDIR`, and what was in it before: other programs' files. */
+type Shared = { dir: string; taken: string[] };
+type Rules = { writable: string[]; readOnly: string[]; network: boolean; shared: Shared | null };
 
 /** The shell every command runs in, without the person's profile; Git for Windows brings one along. */
 export function shellArgv(command: string): string[] {
@@ -27,13 +29,14 @@ const NONE: Sandbox = { kind: "none", wrap: shellArgv };
 export function findSandbox(env: Env = process.env): Sandbox {
   const person = env.HOME || homedir();
   const home = env.SPACE_HARNESS_HOME || join(person, ".ai-space", "harness");
+  const shared = sharedTemp();
   const make = (kind: "seatbelt" | "bubblewrap", argv: (rules: Rules, cwd: string) => string[]): Sandbox => {
     let cache: string | null | undefined;
     return {
       kind,
       wrap(command, { cwd, writable, network }) {
         cache = cache === undefined ? ownCache() : cache;
-        const rules = rulesFor([cwd, ...writable, ...(cache ? [cache] : [])], cwd, { person, home }, network);
+        const rules = rulesFor([cwd, ...writable, ...(cache ? [cache] : [])], cwd, { person, home }, network, shared);
         return [...(cache ? ["/usr/bin/env", ...caches(cache)] : []), ...argv(rules, cwd), ...shellArgv(command)];
       },
     };
@@ -41,10 +44,10 @@ export function findSandbox(env: Env = process.env): Sandbox {
   if (process.platform === "darwin") {
     const program = "/usr/bin/sandbox-exec";
     const argv = (rules: Rules) => [program, ...seatbelt(rules)];
-    if (existsSync(program) && works([...argv({ writable: ["/dev"], readOnly: [], network: false }), "/usr/bin/true"])) return make("seatbelt", argv);
+    if (existsSync(program) && works([...argv({ writable: ["/dev"], readOnly: [], network: false, shared }), "/usr/bin/true"])) return make("seatbelt", argv);
   } else if (process.platform === "linux") {
     const program = Bun.which("bwrap", { PATH: env.PATH ?? process.env.PATH });
-    if (program && works([program, ...bubblewrap({ writable: [], readOnly: [], network: false }, "/"), "/bin/sh", "-c", "exit 0"])) return make("bubblewrap", (rules, cwd) => [program, ...bubblewrap(rules, cwd)]);
+    if (program && works([program, ...bubblewrap({ writable: [], readOnly: [], network: false, shared }, "/"), "/bin/sh", "-c", "exit 0"])) return make("bubblewrap", (rules, cwd) => [program, ...bubblewrap(rules, cwd)]);
   }
   return NONE;
 }
@@ -54,6 +57,16 @@ function works(argv: string[]): boolean {
     return Bun.spawnSync(argv, { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5000 }).exitCode === 0;
   } catch {
     return false;
+  }
+}
+
+function sharedTemp(): Shared | null {
+  if (process.platform === "win32") return null;
+  try {
+    const dir = realpathSync("/tmp");
+    return { dir, taken: readdirSync(dir).map((name) => join(dir, name)) };
+  } catch {
+    return null;
   }
 }
 
@@ -76,13 +89,13 @@ function ownCache(): string | null {
 const caches = (dir: string) =>
   Object.entries({ BUN_INSTALL_CACHE_DIR: "bun", npm_config_cache: "npm", YARN_CACHE_FOLDER: "yarn", PIP_CACHE_DIR: "pip", UV_CACHE_DIR: "uv", GOCACHE: "go-build", GOMODCACHE: "go-mod", XDG_CACHE_HOME: "xdg", PYTHONPYCACHEPREFIX: "pycache", CLANG_MODULE_CACHE_PATH: "clang" }).map(([name, sub]) => `${name}=${join(dir, sub)}`);
 
-function rulesFor(dirs: string[], cwd: string, homes: { person: string; home: string }, network: boolean): Rules {
+function rulesFor(dirs: string[], cwd: string, homes: { person: string; home: string }, network: boolean, shared: Shared | null): Rules {
   const real = [...new Set(dirs.map(realTarget).filter(Boolean))].filter((dir) => dir !== "/");
   const git = gitDirs(realTarget(cwd));
   const people = { person: realTarget(homes.person), home: realTarget(homes.home) };
   const own = [...new Set([...real, ...(git ? [git.common] : [])])];
   const repos = [...new Set([...real.map((dir) => join(dir, ".git")).filter((dir) => existsSync(dir)), ...(git ? [git.common] : [])])];
-  return { writable: own, readOnly: [...new Set([...real.flatMap((dir) => guardedBelow(dir, people)), ...repos.flatMap((dir) => gitGuarded(dir, git?.own))])], network };
+  return { writable: own, readOnly: [...new Set([...real.flatMap((dir) => guardedBelow(dir, people)), ...repos.flatMap((dir) => gitGuarded(dir, git?.own))])], network, shared };
 }
 
 /** What in a git directory decides what git runs: whoever may write it runs commands outside the sandbox at the person's next `git status`. */
@@ -150,7 +163,7 @@ const SERVICES = [
 const quoted = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
 
 /** The arguments of `sandbox-exec`; paths go as parameters, so no name can end a string of the profile. */
-function seatbelt({ writable, readOnly, network }: Rules): string[] {
+function seatbelt({ writable, readOnly, network, shared }: Rules): string[] {
   const params: string[] = [];
   const param = (value: string) => {
     params.push("-D", `P${params.length / 2}=${value}`);
@@ -183,6 +196,8 @@ function seatbelt({ writable, readOnly, network }: Rules): string[] {
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${quoted(name)})`).join(" ")})`,
     // Wherever TMPDIR points, `mktemp` and xcrun (git, clang) write to the person's own temporary directory.
     '(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/xcrun_db") (regex #"^/private/var/folders/[^/]+/[^/]+/T/tmp\\.[A-Za-z0-9]+(/.*)?$"))',
+    ...(shared ? [`(allow file-write* (subpath ${param(shared.dir)}))`] : []),
+    ...(shared?.taken.length ? [`(deny file-write* ${shared.taken.map((path) => `(subpath ${param(path)})`).join(" ")})`] : []),
     ...roots.map((p) => `(allow file-write* file-ioctl (subpath ${p}))`),
     ...kept.map((p) => `(deny file-write* (subpath ${p}))`),
     ...[...roots, ...above].map((p) => `(deny file-write-unlink (literal ${p}))`),
@@ -201,7 +216,7 @@ function seatbelt({ writable, readOnly, network }: Rules): string[] {
  * Without the network each command has a loopback of its own: such a server is not reached from the next one. Mounts are over what exists; a file that does not exist yet cannot be kept from
  * being made, so a new `.mcp.json` in a work directory is possible here, unlike on macOS.
  */
-function bubblewrap({ writable, readOnly, network }: Rules, cwd: string): string[] {
+function bubblewrap({ writable, readOnly, network, shared }: Rules, cwd: string): string[] {
   const present = (paths: string[]) => paths.filter((path) => existsSync(path));
   // A mount point cannot be renamed, so `.git` as one keeps the files in it where their own mounts are.
   const pinned = present([...new Set(readOnly.map(dirname))]).filter((dir) => !writable.includes(dir) && writable.some((root) => within(root, dir)));
@@ -209,6 +224,7 @@ function bubblewrap({ writable, readOnly, network }: Rules, cwd: string): string
   return [
     ...["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-ipc"],
     ...(network ? [] : ["--unshare-net"]),
+    ...(shared ? [...bind("--bind")(shared.dir), ...present(shared.taken).flatMap(bind("--ro-bind"))] : []),
     ...present(writable).sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
     ...pinned.sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
     ...present(readOnly).flatMap(bind("--ro-bind")),
