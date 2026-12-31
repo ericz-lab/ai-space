@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeTemp, WINDOWS } from "../../testing.ts";
+import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
-import { bashOutputTool, bashTool, commandEnv, freshTemp, killShellTool, stopCommands } from "./bash.ts";
+import { bashOutputTool, bashTool, commandEnv, endCommands, freshTemp, killShellTool, stopCommands } from "./bash.ts";
 import { readTool } from "./read.ts";
 
 const made: { root: string; home: string }[] = [];
@@ -46,6 +46,16 @@ describe("Bash", () => {
     expect((await run("cat <<'EOF'\nit's\nEOF")).text).toBe("it's");
   });
 
+  test("a command runs as it was written, however long it is", async () => {
+    const ctx = fresh();
+    const run = async (command: string) => (await call(bashTool, { command }, ctx)).text;
+    expect(await run("printf '%s\\n' 'a\\\\b' \"c\\\\\\\\d\" 'e\"f' \"g'h\" '\\\\'")).toBe("a\\\\b\nc\\\\d\ne\"f\ng'h\n\\\\");
+    expect(await run(`# ${"x".repeat(10_000)}\necho DONE`)).toBe("DONE");
+    const row = `{"re": "\\\\d+\\\\.", 'it''s': "$HOME \\\\\\\\ \`x\`"} 你好\n`, body = row.repeat(1000);
+    expect(await run(`cat > f.txt <<'EOF'\n${body}EOF\necho written`)).toBe("written");
+    expect(readFileSync(join(ctx.root, "f.txt"), "utf8") === body).toBe(true);
+  });
+
   test("the working directory stays, inside the conversation's directories", async () => {
     const ctx = fresh();
     mkdirSync(join(ctx.root, "a dir"));
@@ -64,6 +74,16 @@ describe("Bash", () => {
     expect(bashTool.access({ command: "cat ../x" }, ctx)).toEqual({ kind: "command", command: "cat ../x", cwd: join(ctx.root, "a dir") });
     expect(["cd x", "ls", "rm x"].map((command) => bashTool.parallel!({ command }))).toEqual([false, true, false]);
     expect((await call(bashTool, { command: PWD }, { ...ctx, files: fresh().files })).text).toBe(shown(ctx.root));
+  });
+
+  test("a command that removes the directory the shell was in keeps its result", async () => {
+    const ctx = fresh();
+    mkdirSync(join(ctx.root, "build"));
+    await call(bashTool, { command: "cd build" }, ctx);
+    const got = await call(bashTool, { command: "cd .. && rm -rf build; echo out" }, ctx);
+    expect(got.isError).toBeUndefined();
+    expect(got.text).toEndWith(`out\n\nThe working directory is now ${ctx.root}.`);
+    expect((await call(bashTool, { command: PWD }, ctx)).text).toBe(shown(ctx.root));
   });
 
   test("the model's keys are not in the environment", async () => {
@@ -94,6 +114,14 @@ describe("Bash", () => {
     expect(alive(Number(got.text.split("\n")[1]))).toBe(false);
   });
 
+  // Not on Windows, whose runner now and then stalls for longer than the time there is.
+  test.skipIf(WINDOWS)("a command that ended in time is not timed out while its last output is read", async () => {
+    // What it leaves behind writes on, so its output is read for up to a second more, past the deadline.
+    const got = await call(bashTool, { command: "(while :; do echo tick; sleep 0.02; done) & sleep 0.3; echo boom; exit 7", timeout: 1100 }, fresh());
+    expect(got.text).toContain("\n\nExit code 7\nSomething the command started is still running.");
+    expect(got.detail).toMatchObject({ exitCode: 7 });
+  });
+
   test("a stop ends a command that does not listen, within a second", async () => {
     const stop = new AbortController(), ctx = fresh({ signal: stop.signal });
     const running = call(bashTool, { command: "trap '' TERM; echo on; while :; do sleep 0.05; done" }, ctx);
@@ -105,6 +133,23 @@ describe("Bash", () => {
     expect(got).toMatchObject({ isError: true, detail: { interrupted: true }, text: "on\n\nThe command was stopped before it ended." });
   });
 
+  // On Windows a job holds everything, whatever session it is in.
+  test.skipIf(WINDOWS)("a stop also ends what the command started in a session of its own", async () => {
+    const stop = new AbortController(), ctx = fresh({ signal: stop.signal }), said = join(ctx.root, "pid");
+    writeFileSync(join(ctx.root, "browser.ts"), `const p = Bun.spawn(["sleep", "30"], { detached: true }); require("node:fs").writeFileSync("pid", \`\${p.pid}\\n\`); await p.exited;`);
+    const running = call(bashTool, { command: `"${process.execPath}" browser.ts; true` }, ctx);
+    expect(await eventually(() => existsSync(said) && readFileSync(said, "utf8").endsWith("\n"))).toBe(true);
+    const pid = Number(readFileSync(said, "utf8"));
+    expect(alive(pid)).toBe(true);
+    stop.abort();
+    await running;
+    try {
+      expect(await eventually(() => !alive(pid), 2000)).toBe(true);
+    } finally {
+      if (alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  });
+
   test("long output is cut, and the whole of it can be read", async () => {
     const ctx = fresh();
     const got = await call(bashTool, { command: "for i in $(seq 1 20000); do echo \"row $i\"; done" }, ctx);
@@ -113,6 +158,24 @@ describe("Bash", () => {
     expect(got.text).toEndWith("row 20000");
     const path = /whole output is in (\S+):/.exec(got.text)![1]!;
     expect((await call(readTool, { file_path: path, offset: 12345, limit: 1 }, ctx)).text).toStartWith("12345\trow 12345");
+  });
+
+  test("where no output file can be written, a command still runs and its output is shown", async () => {
+    const report = Promise.withResolvers<string>();
+    const jobs = createJobs({ onReport: (_, r) => report.resolve(r) }), ctx = fresh({ jobs });
+    writeFileSync(join(ctx.home, "outputs"), "");
+    expect((await call(bashTool, { command: "true" }, ctx)).text).toBe("(no output)");
+    const got = await call(bashTool, { command: "echo hello" }, ctx);
+    expect(got.isError).toBeUndefined();
+    expect(got.text).toStartWith("hello\n\nThe output could not be kept in a file (");
+    // All of it is read, or the command would wait for good at a full pipe.
+    const long = await call(bashTool, { command: "head -c 3000000 /dev/zero | tr '\\0' a; echo; echo '3 tests FAILED'; exit 1", timeout: 20_000 }, ctx);
+    expect(long.detail).toMatchObject({ exitCode: 1 });
+    expect(long.text).toContain("\n3 tests FAILED\n\nExit code 1\nThe output could not be kept in a file (");
+    const started = await call(bashTool, { command: "echo bg", run_in_background: true }, ctx);
+    expect(started.text).not.toContain(join(ctx.home, "outputs"));
+    expect(await report.promise).toMatch(/Its output:\nbg\nThe output could not be kept/);
+    expect((await call(bashOutputTool, { bash_id: jobs.list()[0]!.id }, ctx)).text).toMatch(/\n\nbg\n\nThe output could not be kept/);
   });
 
   test("KillShell stops what a command left running", async () => {
@@ -138,6 +201,14 @@ describe("Bash", () => {
     stopCommands();
     await Bun.sleep(150);
     expect(alive(pid)).toBe(false);
+  });
+
+  test("what does not listen ends with the conversation too", async () => {
+    const got = await call(bashTool, { command: `(trap '' TERM; echo on; while :; do sleep 0.05; done) & ${pidOf("$!")}; sleep 0.2` }, fresh());
+    const pid = Number(/^\d+$/m.exec(got.text)![0]);
+    expect(alive(pid)).toBe(true);
+    await endCommands();
+    expect(await eventually(() => !alive(pid), 2000)).toBe(true);
   });
 });
 
@@ -186,6 +257,27 @@ describe.skipIf(WINDOWS)("the sandbox", () => {
     expect(await says("a test failed")).not.toContain("sandbox");
   });
 
+  test("a port of this machine where nothing listens is not blamed on the sandbox", async () => {
+    const { ctx } = boxed({ env: { PATH: process.env.PATH, SPACE_PORT: "8700" } });
+    ctx.setMode("acceptEdits");
+    const says = async (text: string, on: ToolContext = ctx) => (await call(bashTool, { command: `cat <<'E'\n${text}\nE\nexit 1` }, on)).text.slice(text.length);
+    for (const text of [
+      "Error: connect ECONNREFUSED 127.0.0.1:5432",
+      "Error: connect ECONNREFUSED ::1:5432",
+      "curl: (7) Failed to connect to localhost port 5432 after 0 ms: Couldn't connect to server",
+      'connection to server at "localhost" (127.0.0.1), port 5432 failed: Connection refused',
+      'TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n  path: "http://127.0.0.1:5432/",',
+    ]) {
+      const said = await says(text);
+      expect(said).toContain("Nothing listens on port 5432 of this machine");
+      expect(said).not.toContain("outside_sandbox");
+    }
+    for (const text of ["connect ECONNREFUSED 1.1.1.1:443", "connect ECONNREFUSED 127.0.0.1:8700"]) expect(await says(text)).toContain("outside_sandbox");
+    // In bubblewrap a command has a loopback of its own: what listens outside is not there.
+    const linux: ToolContext = { ...ctx, sandbox: { ...ctx.sandbox, kind: "bubblewrap" } };
+    expect(await says("connect ECONNREFUSED 127.0.0.1:5432", linux)).toContain("outside_sandbox");
+  });
+
   test("a refusal is explained, and only in the sandbox", async () => {
     const command = "echo 'touch: /etc/x: Operation not permitted'; exit 1";
     const { ctx } = boxed();
@@ -226,5 +318,19 @@ describe("background", () => {
     expect(alive(pid)).toBe(false);
     expect(reports).toEqual([]);
     expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: stopped");
+  });
+
+  test("what a background command left running is told of, and stopped by the job's id", async () => {
+    const report = Promise.withResolvers<string>();
+    const jobs = createJobs({ onReport: (_, r) => report.resolve(r) }), ctx = fresh({ jobs });
+    const got = await call(bashTool, { command: `sleep 30 >/dev/null & ${pidOf("$!")}`, run_in_background: true }, ctx);
+    const id = /as (bash_\w+)\./.exec(got.text)![1]!, said = await report.promise;
+    const pid = Number(/^\d+$/m.exec(said)![0]);
+    expect(said).toContain("ended with exit code 0");
+    expect(said).toMatch(/Something the command started is still running\..* KillShell with shell_id "\d+" stops it/);
+    expect(alive(pid)).toBe(true);
+    expect((await call(killShellTool, { shell_id: id }, ctx)).text).toStartWith(`Stopped what ${id}`);
+    expect(await eventually(() => !alive(pid))).toBe(true);
+    expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: completed");
   });
 });

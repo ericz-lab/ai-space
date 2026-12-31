@@ -1,12 +1,13 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostShell } from "../../host-tools.ts";
 import { callsSpace, commandNetwork, isReadOnlyCommand } from "../command.ts";
 import { allowedDir, setShellDir, shellDir } from "../files.ts";
 import { MAX_OUTPUT_BYTES, OutputFile, plainText } from "../output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "../process-group.ts";
 import { realTarget } from "../real-path.ts";
+import { shellCall } from "../sandbox.ts";
+import { spacePorts } from "../secrets.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
@@ -33,7 +34,34 @@ async function killGroup(pid: number): Promise<void> {
   signal(pid, "SIGKILL");
 }
 
-/** Ends everything commands left running and removes their temporary directories. For the end of the process; safe to call more than once. */
+/** The groups of what `pid` started in groups of their own, as a browser is by its driver. Found by their parents, so a daemon that has cut itself off is not among them. */
+async function groupsBelow(pid: number): Promise<number[]> {
+  if (WINDOWS) return [];
+  let list = "";
+  try {
+    list = await new Response(Bun.spawn(["ps", "-axo", "pid=,ppid=,pgid="], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 200 }).stdout).text();
+  } catch {
+    /* a machine without ps */
+  }
+  const rows = list.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const below = new Set([pid]), found = new Set<number>();
+  // A set goes on with what is added while it is walked.
+  for (const parent of below)
+    for (const [child, from, group] of rows)
+      if (child && from === parent) {
+        below.add(child);
+        if (group && group !== pid) found.add(group);
+      }
+  return [...found];
+}
+
+/** Ends everything commands left running, also what does not listen, before the conversation's process goes: afterwards nobody would. */
+export async function endCommands(): Promise<void> {
+  await Promise.all([...groups].map(killGroup));
+  stopCommands();
+}
+
+/** Asks everything commands left running to end and removes their temporary directories. For the exit of the process, where nothing can be waited for; safe to call more than once. */
 export function stopCommands(): void {
   for (const pid of [...groups]) signal(pid, "SIGTERM");
   for (const dir of temps.values()) rmSync(dir, { recursive: true, force: true });
@@ -93,9 +121,10 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   // With `eval`, a message of the shell about the command shows the command and none of this.
   const keep = opts.cwdFile ? `trap ${quoted(`pwd ${WINDOWS ? "-W" : "-P"} >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
   const script = `exec 2>&1; ${keep}eval ${quoted(what.command)}`;
-  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : [WINDOWS ? hostShell("bash") : (Bun.which("bash") ?? "sh"), "-c", script];
+  const shell = WINDOWS ? shellCall(script) : { argv: [Bun.which("bash") ?? "sh", "-c", script], env: {} };
+  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : shell.argv;
   // `detached`: a session of its own. The whole group can be ended, and there is no terminal to ask at: `sudo`, `ssh` and the like fail instead of waiting.
-  const proc = Bun.spawn(argv, { cwd, env: commandEnv(ctx.env, temp), stdin: "ignore", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+  const proc = Bun.spawn(argv, { cwd, env: { ...commandEnv(ctx.env, temp), ...shell.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
   beginGroup(proc.pid);
   groups.add(proc.pid);
   let why: Ended["why"] = "ended";
@@ -103,7 +132,7 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   const end = (reason: Ended["why"]) => {
     if (killing) return;
     why = reason;
-    killing = killGroup(proc.pid);
+    killing = groupsBelow(proc.pid).then(async (more) => void (await Promise.all([proc.pid, ...more].map(killGroup))));
   };
   let last = Date.now(), open = 2;
   // Read for as long as anyone writes, also after the shell ended: what it left running would else die of a closed pipe.
@@ -129,12 +158,12 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   else opts.signal.addEventListener("abort", stop, { once: true });
   try {
     await proc.exited;
+    clearTimeout(timer);
     await killing;
     // Its last words may still be in the pipe; something left behind may keep the pipe open for good.
     last = Date.now();
     for (const until = Date.now() + 1000; open > 0 && Date.now() < until && Date.now() - last < 60; ) await Bun.sleep(5);
   } finally {
-    clearTimeout(timer);
     opts.signal.removeEventListener("abort", stop);
   }
   // In bubblewrap everything ends with the command, a moment after it; so does the console Windows gave it.
@@ -149,6 +178,15 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
 const ANSWERS = /^(?:grep|egrep|fgrep|rg|diff|cmp|test|\[|\[\[|pgrep|which|git\s+(?:diff|grep))(?:\s|$)/;
 const isAnswer = (command: string) => ANSWERS.test((command.split(/&&|\|\||[|;\n]/).at(-1) ?? "").trim());
 
+const REFUSED = /couldn't connect|failed to connect|unable to connect|connection refused|ConnectionRefused|ECONNREFUSED/i;
+
+/** The ports of this machine in the words of refused connections: `127.0.0.1:5432`, `localhost port 5432`, also a line or two further on. */
+function refusedHere(output: string): number[] {
+  const lines = output.split("\n");
+  const near = lines.flatMap((line, i) => (REFUSED.test(line) ? lines.slice(i, i + 3) : [])).join("\n");
+  return [...near.matchAll(/(?:\b127\.0\.0\.1|\blocalhost|::1)[^\w\n]{0,6}(?:port )?(\d{1,5})(?![.\d])/gi)].map((m) => Number(m[1]));
+}
+
 /** Why the sandbox may be behind a failure, and what to do then. */
 function denial(output: string, what: Command, ctx: ToolContext): string {
   if (!sandboxed(what, ctx)) return "";
@@ -157,12 +195,18 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
     return `This was most likely the sandbox: commands can write only in ${[ctx.cwd, ...ctx.dirs].join(", ")} and $TMPDIR (not /tmp); .git/hooks, .git/config, .mcp.json and .claude/settings* are read-only there; files with keys or tokens (~/.ssh, ~/.aws, the Space's .env) cannot be read.${ask}`;
   if (/permission denied \(publickey|could not read username|gh auth login/i.test(output))
     return `This was most likely the sandbox: commands cannot read files with keys or tokens, so gh is not signed in there, and git over ssh works only through ssh-agent.${ask}`;
-  const unreachable = /couldn't connect|failed to connect|unable to connect|connection refused|ConnectionRefused|ECONNREFUSED/i.test(output);
+  const unreachable = REFUSED.test(output);
+  // Seatbelt leaves this machine's ports open but for the Space's; in bubblewrap a command has a loopback of its own.
+  const here = unreachable && ctx.sandbox.kind === "seatbelt" ? refusedHere(output) : [];
+  const closed = here.length ? spacePorts({ person: ctx.env.HOME || homedir(), home: ctx.home, env: ctx.env }) : [];
+  if (here.length && !here.some((port) => closed.includes(port))) return `Nothing listens on port ${[...new Set(here)].join(" or ")} of this machine. This is not the sandbox, which leaves its ports open: start what the command needs, or give it the right port.`;
   if (!commandNetwork(what.command, ctx.mode()) && (unreachable || /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|name resolution|nodename nor servname/i.test(output)))
     return `This was most likely the sandbox: this command has no network.${ask}`;
   if (unreachable) return "If this was the Space's own Server: the sandbox closes it to commands. Call `space ...` as a command of its own, not in a script or beside other programs; then it runs outside the sandbox.";
   return "";
 }
+
+const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. ${file.whole ? `What it writes from now on goes to ${file.whole}. ` : ""}KillShell with shell_id "${group}" stops it; else it ends with this conversation.`;
 
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
@@ -180,16 +224,18 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (ended.code !== 0) notes.push(`Exit code ${ended.code}`);
   // A pipe or a list ends well although a part of it was refused; in a long text the words are more likely the text's.
   if (!ok || output.length < 2000) notes.push(denial(output, what, ctx));
-  if (ended.left) notes.push(`Something the command started is still running. What it writes from now on goes to ${file.path}. KillShell with shell_id "${ended.left}" stops it; else it ends with this conversation.`);
+  notes.push(file.problem);
+  if (ended.left) notes.push(stillRuns(ended.left, file));
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
   else file.remove();
   const written = (await Bun.file(cwdFile).text().catch(() => "")).replace(/\n$/, "");
-  const now = written && WINDOWS ? realTarget(written) : written;
+  const now = written && realTarget(written);
   rmSync(cwdFile, { force: true });
-  if (now && now !== (WINDOWS ? realTarget(before) : realpathSync(before))) {
+  // `realTarget`, for the command may have removed the directory it began in.
+  if (now && now !== realTarget(before)) {
     if (allowedDir(ctx, now)) {
-      setShellDir(ctx, now === (WINDOWS ? realTarget(ctx.cwd) : realpathSync(ctx.cwd)) ? ctx.cwd : now);
+      setShellDir(ctx, now === realTarget(ctx.cwd) ? ctx.cwd : now);
       notes.push(`The working directory is now ${shellDir(ctx)}.`);
     } else notes.push(`The working directory is ${before} again: ${now} is outside the directories of this conversation.`);
   }
@@ -201,12 +247,13 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   };
 }
 
-/** A background command, for BashOutput; `read` is how far the model has seen it. */
-type Background = { file: OutputFile; read: number };
+/** A background command, for BashOutput and KillShell; `read` is how far the model has seen it, `left` the group of what it left running. */
+type Background = { file: OutputFile; read: number; left: number | null };
 const running = new WeakMap<Jobs, Map<string, Background>>();
 
 function background(what: Command, description: string, ctx: ToolContext): ToolOutcome {
   const file = new OutputFile(ctx, `${ctx.toolUseId}-background`);
+  const shell: Background = { file, read: 0, left: null };
   // The mode it was allowed in: a later change is not for this command.
   const mode = ctx.mode(), own: ToolContext = { ...ctx, mode: () => mode };
   let id = "";
@@ -218,19 +265,20 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
     async run(signal) {
       const started = Date.now();
       const ended = await runCommand(what, file, own, { signal });
+      shell.left = ended.left;
       if (!ended.left) file.close();
       const ok = ended.why === "ended" && ended.code === 0;
       const how = ended.why === "too much" ? "was stopped because it wrote too much" : ended.signal ? `was ended by ${ended.signal}` : `ended with exit code ${ended.code}`;
       const tail = file.text(2000).trim();
-      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", ok ? "" : denial(tail, what, own)].filter(Boolean).join("\n") };
+      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", file.problem, ok ? "" : denial(tail, what, own), ended.left ? stillRuns(ended.left, file) : ""].filter(Boolean).join("\n") };
     },
   });
   id = job.id;
   let all = running.get(ctx.jobs);
   if (!all) running.set(ctx.jobs, (all = new Map()));
-  all.set(id, { file, read: 0 });
+  all.set(id, shell);
   return {
-    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it. Its whole output goes to ${file.path}.`,
+    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it.${file.whole ? ` Its whole output goes to ${file.whole}.` : ""}`,
     detail: { status: "async_launched", backgroundTaskId: id },
   };
 }
@@ -302,13 +350,21 @@ export const bashOutputTool = defineTool({
     const state = job.status === "running" ? `still running (${seconds(Date.now() - job.startedAt)})` : job.status;
     let output: string;
     if (shell) {
-      output = shell.file.text(undefined, shell.read).trimEnd() || (shell.read ? `(nothing new; all of it is in ${shell.file.path})` : "(no output yet)");
+      output = shell.file.text(undefined, shell.read).trimEnd() || (shell.read ? `(nothing new${shell.file.whole ? `; all of it is in ${shell.file.whole}` : ""})` : "(no output yet)");
+      if (shell.file.problem) output += `\n\n${shell.file.problem}`;
       shell.read = shell.file.bytes;
     } else output = plainText(ctx.jobs.output(id) ?? "") || "(no output yet)";
     const how = job.status !== "running" && job.summary ? ` ${job.summary}` : "";
     return { content: `${id} (${job.description}): ${state}.${how}\n\n${output}`, detail: { status: job.status } };
   },
 });
+
+/** Ends what a command left running, by its group; false when nothing of it runs any more. */
+async function stopLeft(group: number): Promise<boolean> {
+  const there = groups.has(group) && signal(group, 0);
+  if (there) await killGroup(group);
+  return there;
+}
 
 export const killShellTool = defineTool({
   name: "KillShell",
@@ -321,10 +377,10 @@ export const killShellTool = defineTool({
       // Left running by `command &`: no job, but known by its group. Only what Bash started is in `groups`.
       const group = /^\d+$/.test(input.shell_id) ? Number(input.shell_id) : 0;
       if (!groups.has(group)) return unknownJob(input.shell_id, ctx);
-      const there = signal(group, 0);
-      await killGroup(group);
-      return { content: there ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
+      return { content: (await stopLeft(group)) ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
     }
+    const left = running.get(ctx.jobs)?.get(job.id)?.left;
+    if (left && (await stopLeft(left))) return { content: `Stopped what ${job.id} (${job.description}) had left running.` };
     if (!ctx.jobs.stop(job.id)) return { content: `${job.id} (${job.description}) had ended already: ${job.status}.` };
     return { content: `Stopped ${job.id} (${job.description}).`, detail: { status: "stopped" } };
   },

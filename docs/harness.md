@@ -62,7 +62,7 @@ What a vendor refuses is learnt for as long as the process lives. An MCP tool it
 - `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`).
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
-- `outputs/<session>/`: a result too long for the model, whole; it is told the path.
+- `outputs/<session>/`: a result too long for the model, whole; it is told the path. On a full disk commands still run: the last of their output is kept in memory, and the model is told what is lost.
 - `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it; new files that `.gitignore` leaves out are changes too, installed packages, caches and build output are not.
 - `AGENTS.md`, `skills/`, `agents/`, `settings.json`: the person's own, for every project.
 
@@ -101,7 +101,7 @@ MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth 
 
 macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works. `bypassPermissions` runs without. Where a machine has neither, commands ask.
 
-- Writes go to the work directories, a temporary directory (`$TMPDIR`), new files in `/tmp` (what was there when the session began is kept) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
+- Writes go to the work directories, a temporary directory (`$TMPDIR`), new files in `/tmp` (what was there when the session began is kept; where that is more than 500 things, 200 on Linux, `/tmp` is read-only and commands use `$TMPDIR`) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
 - `.git/hooks`, `.git/config`, `.mcp.json`, `.claude/settings*`, `.claude/hooks` and the files that hooks and MCP servers run stay read-only.
 - Everything can be read but the files with keys or tokens listed under [Permissions](#permissions), and on macOS the keychain. A command that only reads and names one is refused with the advice to use Read, which asks. git over ssh works through ssh-agent; with a key that is only a file, or a login kept in the keychain or by `gh`, it has to run outside. `SPACE_*TOKEN` variables are taken out of the environment.
 - The Space's own Server does whatever its operator asks, so on macOS its ports are closed: `SPACE_PORT`, the package gateway, the pages, and Caddy's when it is the router, from the Space's `.env` and environment. A call of `space` (alone, after `cd`, or into a filter such as `jq`) runs outside the sandbox, and asks unless a rule such as `Bash(space app:*)` allows it. Within a script, or beside other programs, it stays inside and does not reach the Server.
@@ -109,7 +109,7 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 - macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
 - macOS does not hide the environment that other programs of the person were started with, so a token passed that way can be read.
 - Linux: `bwrap` cannot close single ports. Without the network the commands of a conversation have one loopback to themselves: a dev server started by one is reached by the next, and nothing else of this machine is; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
-- Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out. Where `/tmp` holds more than 200 things it is read-only, and commands use `$TMPDIR`.
+- Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out.
 - Linux: Ubuntu 23.10 and later refuse `bwrap` its namespaces, and commands ask as if there were no sandbox. This allows them to `bwrap` alone, as the packages of Chrome, VS Code and others do for theirs: a file `/etc/apparmor.d/bwrap` with `abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }`, then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`.
 - Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made.
 

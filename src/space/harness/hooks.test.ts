@@ -29,6 +29,9 @@ describe("PreToolUse", () => {
     expect(await before("echo no pushing >&2; exit 2")).toEqual({ block: "no pushing" });
     expect(await before("echo fine")).toEqual({});
   });
+  test("a hook runs as it was written, however long it is", async () => {
+    expect(await before(`# ${"x".repeat(10_000)}\ncat >/dev/null; echo 'a\\\\b "c"' >&2; exit 2`)).toEqual({ block: 'a\\\\b "c"' });
+  });
   test("the decision in its JSON holds", async () => {
     const own = (o: object) => says({ hookSpecificOutput: { hookEventName: "PreToolUse", ...o } });
     expect(await before(own({ permissionDecision: "deny", permissionDecisionReason: "why" }))).toEqual({ block: "why" });

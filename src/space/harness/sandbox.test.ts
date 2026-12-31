@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { programFiles, realTarget } from "./real-path.ts";
-import { findSandbox } from "./sandbox.ts";
+import { findSandbox, shellCall } from "./sandbox.ts";
 
 /** Real commands in the machine's own sandbox. What must not be written is a directory of this test, never the person's files. */
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-sandbox-")));
@@ -36,6 +36,22 @@ test("a link is followed as the kernel does, also to what is not there", () => {
   expect(realTarget(join(temp, "loop", "a"))).toBe("");
 });
 
+test("the way a command takes on Windows changes nothing in it and leaves no trace", () => {
+  const start = "cat <<'E'\n", row = `a\\\\b \\ "$HOME" 'it''s' \`x\` %PATH% *\n`;
+  // The middle of an emoji is where the first variable is full.
+  const text = `${start}${row}${"x".repeat(29_999 - start.length - row.length)}😀你好\n${row.repeat(1000)}`;
+  expect(text.charCodeAt(29_999)).toBe("😀".charCodeAt(0));
+  const go = (command: string) => {
+    const { argv, env } = shellCall(command, true);
+    expect(argv.join(" ").length).toBeLessThan(1000);
+    const p = Bun.spawnSync(argv, { env: { PATH: process.env.PATH, ...env } });
+    return { code: p.exitCode, out: p.stdout.toString() };
+  };
+  expect(go(`${text}E\nexit 7`)).toEqual({ code: 7, out: text.slice(start.length) });
+  expect(go(`# ${"y".repeat(100_000)}\nenv | grep SPACE_SCRIPT; echo "[$?]"`)).toEqual({ code: 0, out: "[1]\n" });
+  expect(go("")).toEqual({ code: 0, out: "" });
+});
+
 // Where the machine has no sandbox there is nothing to try: commands ask there.
 describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
   test("a command writes in its directories and nowhere else", () => {
@@ -49,10 +65,29 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     const before = realpathSync.native(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
     try {
       const later = findSandbox({ ...process.env, HOME: person });
-      // With bubblewrap a very full /tmp takes nothing new: each thing in it would be a mount for every command.
-      const open = box.kind !== "bubblewrap" || readdirSync("/tmp").length <= 200;
+      // A very full /tmp takes nothing new: each thing in it would be a mount or a rule for every command.
+      const open = readdirSync("/tmp").length <= (box.kind === "seatbelt" ? 500 : 200);
       const go = (command: string) => Bun.spawnSync(later.wrap(command, { cwd, writable: [cwd], network: false }), { cwd }).exitCode;
       expect([go(`echo x > ${name}`), go(`cat ${name} && echo y >> ${name}`), go(`echo x > ${before}/x`), go(`rmdir ${before}`), go(`mv ${before} ${name}-moved`)].map((code) => code === 0)).toEqual([open, open, false, false, false]);
+    } finally {
+      for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
+    }
+  });
+
+  test("a very full /tmp costs neither the sandbox nor its speed", () => {
+    const dir = realpathSync.native("/tmp"), before = realpathSync.native(mkdtempSync("/tmp/harness-full-")), name = `/tmp/harness-more-${process.pid}`;
+    const go = (others: number) => {
+      const taken = [before, ...Array.from({ length: others }, (_, i) => join(dir, `harness-leftover-${i}`))];
+      const now = findSandbox({ ...process.env, HOME: person }, [], { dir, taken });
+      expect(now.kind).toBe(box.kind);
+      const argv = (command: string) => now.wrap(command, { cwd, writable: [cwd, temp], network: false });
+      expect(argv("true").join("\n").split("harness-leftover-").length).toBeLessThan(500);
+      return [`echo x > ${temp}/y`, `echo x > ${name}`, `echo x > ${before}/x`].map((command) => Bun.spawnSync(argv(command), { cwd }).exitCode === 0);
+    };
+    try {
+      expect(go(10)).toEqual([true, true, false]);
+      // What the test's names are not on the disk for, bubblewrap does not mount.
+      expect(go(3000)).toEqual([true, box.kind === "bubblewrap", false]);
     } finally {
       for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
     }
