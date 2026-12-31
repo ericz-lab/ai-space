@@ -73,10 +73,26 @@ class Reader {
     for (;;) {
       const c = this.src[this.i];
       if (c === " " || c === "\t") this.i++;
-      else if (c === "\\" && this.src[this.i + 1] === "\n") this.i += 2;
+      else if (c === "\\" && this.src[this.i + 1] === "\n") this.join();
       else if (c === "#") while (this.i < this.src.length && this.src[this.i] !== "\n") this.i++;
       else return;
     }
+  }
+
+  /** At a backslash before a line's end. bash joins the lines first, so `$`, `<` or `&` there may go on in the next one: only between two words it is plain. */
+  private join(): void {
+    if (!/(?:^|\s|&&|\|\|)$/.test(this.src.slice(Math.max(0, this.i - 2), this.i)) && !/^\s/.test(this.src.slice(this.i + 2, this.i + 3))) throw new Unknown("a line that goes on in the middle of a word");
+    this.i += 2;
+  }
+
+  /** What `$(` and `<(` run, from behind the bracket to its end. */
+  private substitution(item: Item): void {
+    const start = this.i, outer = this.heredocs;
+    this.heredocs = [];
+    item.inner.push(this.list(")"));
+    if (this.heredocs.length || (outer.length && this.src.slice(start, this.i).includes("\n"))) throw new Unknown("a here-document that goes on behind a bracket");
+    this.heredocs = outer;
+    for (const comments of [true, false]) if (![-1, this.i - 1].includes(countedEnd(this.src, start, ")", comments))) throw new Unknown("a substitution whose end is not clear");
   }
 
   private command(op: string): Item {
@@ -198,7 +214,7 @@ class Reader {
       }
     } else if (/^[<>]\(/.test(src.slice(this.i, this.i + 2))) {
       this.i += 2;
-      item.inner.push(this.list(")"));
+      this.substitution(item);
       out.dynamic = true;
     }
     for (;;) {
@@ -207,8 +223,11 @@ class Reader {
       if (c === "(") throw new Unknown("a bracket in a word");
       if (c === "\\") {
         if (this.i + 1 >= src.length) throw new Unknown("a backslash at the end");
-        if (src[this.i + 1] !== "\n") out.text += src[this.i + 1];
-        this.i += 2;
+        if (src[this.i + 1] === "\n") this.join();
+        else {
+          out.text += src[this.i + 1];
+          this.i += 2;
+        }
       } else if (c === "'") {
         const stop = src.indexOf("'", this.i + 1);
         if (stop < 0) throw new Unknown("an unclosed quote");
@@ -251,10 +270,11 @@ class Reader {
   private dollar(item: Item, quoted: boolean): Word | null {
     const rest = this.src.slice(this.i);
     const dynamic: Word = { text: "", dynamic: true, glob: -1, raw: "" };
+    if (/^\$(?:\\\n|\w+(?:\\\n)+\w)/.test(rest)) throw new Unknown("a line that goes on in the middle of a word");
     if (rest.startsWith("$((") || rest.startsWith("$[")) throw new Unknown("arithmetic");
     if (rest.startsWith("$(")) {
       this.i += 2;
-      item.inner.push(this.list(")"));
+      this.substitution(item);
       return dynamic;
     }
     if (!quoted && rest[1] === "'") {
@@ -291,6 +311,27 @@ class Reader {
     item.inner.push(new Reader(m[1]!.replace(quoted ? /\\([`\\$"])/g : /\\([`\\$])/g, "$1"), this.home).list(""));
     return { text: "", dynamic: true, glob: -1, raw: "" };
   }
+}
+
+/**
+ * Where bash 3, which macOS has, sees the end of a substitution: it counts brackets and quotes, also those in a
+ * here-document, and in a comment unless `comments`. -1 for nowhere: then it runs nothing of it.
+ */
+function countedEnd(text: string, from: number, close: string, comments: boolean): number {
+  let open = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === close) {
+      if (!open--) return i;
+    } else if (close === "'") continue;
+    else if (c === "\\") i++;
+    else if (c === "(" && close === ")") open++;
+    else if (c === "$" && text[i + 1] === "(" && close === '"') i = countedEnd(text, i + 2, ")", comments);
+    else if (c === '"' || c === "`" || (c === "'" && close === ")")) i = close === "`" ? i : countedEnd(text, i + 1, c, comments);
+    else if (c === "#" && comments && close === ")" && (i === from || /\s/.test(text[i - 1]!))) i = text.indexOf("\n", i);
+    if (i < 0) return -1;
+  }
+  return -1;
 }
 
 /** The parts of `command`. `home` is what `~` and `$HOME` stand for. */

@@ -50,6 +50,15 @@ const HIDDEN = [
   "cat <<EOF\nEO\\\nF\ntouch a\nEOF", "cat <<EOF\na\\\nEOF\necho '\nEOF\ntouch a #'", "cat <<-EOF\n\tEO\\\nF\ntouch a\nEOF", "cat <<$HOME\n$HOME\ntouch a\n/home/me", 'cat <<"$HOME"\n$HOME\ntouch a\n/home/me', "cat <<~\n~\ntouch a\n/home/me", "cat <<$X\n$X\ntouch a\n\n", "cat <<EO\\\nF\n$(touch a)\nEOF",
   "echo \"`echo \\\"'\\\" ; touch a; echo \\\"'\\\"`\"",
   'find {"a b",victim,-delete}', "cat {'x y',/etc/hosts}", 'sort {a\\ b,-ox,in}', `cat {"${"a".repeat(600)}",/etc/hosts}`, 'cat x{"1 "..3}', "[ {-v,'a[$(id)]'} ]",
+  // bash joins the lines before it looks at `$`, `<` or `$(`.
+  "echo \"$\\\n(touch a)\"", "echo $\\\n(touch a)", "cat <<EOF\n$\\\n(touch a)\nEOF", "cat <<-EOF\n\t$\\\n(touch a)\n\tEOF", "echo `cat <<EOF\n$\\\\\n(touch a)\nEOF\n`", "cat <\\\n<EOF\necho '\nEOF\ntouch a #'", "echo $(\\\n(echo '$(touch a)'))", "cat <\\\n(touch a)", "cat $HOME\\\nX/a", "cat \"$HO\\\n\\\nME/a\"",
+  // bash 3 counts brackets and quotes to the end of a substitution, whatever they stand in.
+  "echo $(cat <<EOF)\ntouch a\nEOF", "echo \"$(cat <<EOF)\"\ntouch a\nEOF", "cat <(cat <<EOF)\ntouch a\nEOF", "echo $(cat <<'EOF'\n) ; touch a #\nEOF\n)", "echo \"$(cat <<'EOF'\n)\" ; touch a #\nEOF\n)\"", "echo \"$(cat <<'EOF'\n'\nEOF\n)\"; echo ')\" ; touch a #'", "echo \"$(echo a # )\" ; touch a \"\n)\"", "cat <<EOF $(echo a\necho '\nEOF\ntouch a #')\nb\nEOF",
+];
+/** The same forms where they hide nothing. */
+const PLAIN = [
+  "ls \\\n  -la \\\n  src", "cat a &&\\\nls", "cat a |\\\n  head -5", "cat a\\\n  b", "echo \"a \\\nb\\\nc $HOME \\\n d\"", "cat <<EOF\n$HOME \\\n$USER a\\\nb\nEOF",
+  "echo \"$(cat <<'EOF'\nfix(a): it doesn't (yet) do `b`\nEOF\n)\"", "echo \"$(cat <<EOF\nfix(a): \"b\" (c)\nEOF\n)\"", "echo $(ls) # a (b", "echo $(ls # a (b)\n)", "echo \"$(basename \"$(pwd)\")\"",
 ];
 test("commands that only read", () => {
   for (const command of READ) expect({ command, judged: readsOnly(command, { cwd: dir }) }).toMatchObject({ command, judged: { readOnly: true } });
@@ -59,6 +68,8 @@ test("commands that may do more", () => {
 });
 test("a command that hides behind quotes, braces or a here-document is seen", () => {
   for (const command of HIDDEN) expect({ command, readOnly: readsOnly(command, { cwd: dir, home: "/home/me" }).readOnly }).toEqual({ command, readOnly: false });
+  for (const command of PLAIN) expect({ command, readOnly: readsOnly(command, { cwd: dir, home: "/home/me" }).readOnly }).toEqual({ command, readOnly: true });
+  for (const command of HIDDEN) expect({ command, space: callsSpace(`space app list; ${command}`) }).toEqual({ command, space: false });
 });
 
 describe("the files it reads", () => {
