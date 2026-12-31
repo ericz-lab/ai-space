@@ -31,6 +31,9 @@ export interface Invokes {
   "nav.go": (route: string) => void;
   /** The Space switcher's menu, drawn by the system under the point. */
   "space.menu": (x: number, y: number) => void;
+  /** The phone's sheet (docs/electron-desktop.md#on-a-linux-phone), opened or closed. */
+  "sheet.show": (open: boolean) => void;
+  "space.select": (id: string) => void;
   "space.reload": () => void;
   /** Asks the Space again how it is, without loading its page again. */
   "space.look": () => void;

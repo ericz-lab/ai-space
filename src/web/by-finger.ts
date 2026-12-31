@@ -1,5 +1,7 @@
 /**
- * Whether the page is used with a finger, so that writing brings a keyboard up on the screen.
+ * Whether the page is used with a finger, so that writing brings a keyboard up on the screen. The desktop
+ * client asks the same of the computer it runs on before it makes a window (desktop/electron/src/main/linux/phone.ts),
+ * so there is one rule for what a phone is. Pure but for `byFinger`.
  *
  * The main pointer says so on every phone and tablet but a Linux phone: the desktop client reports
  * `pointer: fine` there, as on a computer. Such a phone is told by a screen that can be touched and is no
@@ -13,7 +15,9 @@ const PHONE_WIDE = 480;
 type Device = { coarse: boolean; touch: boolean; screen: { width: number; height: number } };
 
 export const phoneScreen = ({ width, height }: Device["screen"]): boolean => Math.min(width, height) <= PHONE_WIDE;
-export const fingerDevice = ({ coarse, touch, screen }: Device): boolean => coarse || (touch && phoneScreen(screen));
+/** A phone, whatever else is connected to it: a mouse, a keyboard, someone else's hand over a remote desktop. */
+export const phoneDevice = ({ touch, screen }: Pick<Device, "touch" | "screen">): boolean => touch && phoneScreen(screen);
+export const fingerDevice = ({ coarse, ...device }: Device): boolean => coarse || phoneDevice(device);
 
 export const byFinger = (): boolean =>
   fingerDevice({

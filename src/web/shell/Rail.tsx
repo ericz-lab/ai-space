@@ -11,8 +11,9 @@ import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import { imeKey } from "../ime-keys.ts";
+import { SHEET_LINK } from "./client-window.ts";
 import { useShell } from "./context.ts";
-import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
+import { type Entry, EntryIcon, isCurrent, pageOfWork } from "./entries.tsx";
 import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
 import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
@@ -20,6 +21,7 @@ import { type Route, routeHash } from "./route.ts";
 import { type Mark, PIN_ROWS, RAIL_ROWS, type RailRow, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
 import { useKnown } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
+import { workGlance } from "../../space/work/list.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
@@ -42,6 +44,8 @@ export type RailProps = {
   onWidth?: (px: number) => void;
   onNew: () => void;
   onSearch: () => void;
+  /** The desktop client on a phone has a sheet as the phone clients do. */
+  sheet?: boolean;
   /** The window's top over the open rail, in the desktop client. */
   top?: React.ReactNode;
   onOpen: (e: Entry) => void;
@@ -69,7 +73,7 @@ export function StateMark({ mark }: { mark: Mark }) {
 
 export function Rail(p: RailProps) {
   const { t } = useLang();
-  const { route, go, conversations, machines, rail, setRail } = useShell();
+  const { route, go, conversations, machines, outside, rail, setRail } = useShell();
   const root = useRef<HTMLElement>(null);
   const layout = p.layout ?? DEFAULT_INTERFACE.layout;
   const hidden = new Set(layout.hide);
@@ -125,6 +129,8 @@ export function Rail(p: RailProps) {
   const order = drag ? moveRef(rail, drag.ref, drag.to) : rail;
   const pins = drag ? [...p.pins].sort((a, b) => order.indexOf(a.ref) - order.indexOf(b.ref)) : p.pins;
 
+  // The work on every machine (docs/work.md): a row once there is another machine, something waits, or a session runs outside ai-space.
+  const work = pageOfWork(t), waiting = workGlance({ conversations, machines, outside }, Date.now()).counts.waiting;
   const foot = (to: Route, icon: GlyphName, label: string, count = 0) => (
     <a className="sh-foot-item" href={routeHash(to)} title={p.narrow ? label : undefined} aria-current={route.at === to.at ? "page" : undefined} onClick={(e) => plainClick(e, () => go(to))}>
       <Glyph name={icon} size={16} weight={1.3} />
@@ -153,6 +159,17 @@ export function Rail(p: RailProps) {
       </div>
       <div className="sh-rail-body">
         {!p.narrow && <Parts place="rail-top" />}
+        {(machines.length > 0 || waiting > 0 || !!outside?.length) && (
+          <ul className="sh-rows">
+            <li className="sh-row">
+              <a className="sh-row-main" href={routeHash(work.route)} title={p.narrow ? work.title : undefined} aria-current={route.at === "work" ? "page" : undefined} onClick={(e) => plainClick(e, () => go(work.route))}>
+                <EntryIcon entry={work} />
+                <span className="sh-label">{work.title}</span>
+                {waiting > 0 && <b className="sh-count">{waiting}</b>}
+              </a>
+            </li>
+          </ul>
+        )}
         {pins.length > 0 && (
           <ul ref={list} className={`sh-rows${folded ? " folded" : ""}`} style={folded ? ({ "--rows": PIN_ROWS } as React.CSSProperties) : undefined} aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
             e.preventDefault();
@@ -233,9 +250,9 @@ export function Rail(p: RailProps) {
         {!hidden.has("all") && foot({ at: "all" }, "grid", t("shell.all"))}
         {!hidden.has("inbox") && foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}
         {foot({ at: "settings" }, "sliders", t("shell.settings"))}
-        {IN_PHONE_APP && (
+        {(IN_PHONE_APP || p.sheet) && (
           // The client's own sheet: its Spaces, and what it keeps on the phone.
-          <a className="sh-foot-item" href="aispace://spaces">
+          <a className="sh-foot-item" href={SHEET_LINK}>
             <Glyph name="screen" size={16} weight={1.3} />
             <span className="sh-label">{t("shell.spaces")}</span>
           </a>

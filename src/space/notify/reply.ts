@@ -47,6 +47,8 @@ export type PendingRequest = {
   questions?: PendingQuestion[];
   /** Who asks, when it is not the target's own agent (a delegate: "Engineer"). */
   who?: string;
+  /** Shown here, answered at the computer that asks (docs/work.md#work-started-outside-ai-space). */
+  atComputer?: true;
   /** How far an allow may reach besides once (`session`: "Allow for this session"), when the request offers it and the target takes it. */
   scopes?: ApprovalScope[];
 };

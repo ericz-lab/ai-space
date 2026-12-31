@@ -48,6 +48,16 @@ export const IconClose = ({ size = 12 }: { size?: number }) => (
     <path d="M4 4L12 12M12 4L4 12" />
   </Svg>
 );
+export const IconMore = () => (
+  <Svg>
+    <path d="M3.2 8H3.22M8 8H8.02M12.8 8H12.82" strokeWidth="2" />
+  </Svg>
+);
+export const IconCheck = () => (
+  <Svg>
+    <path d="M3 8.6L6.4 12L13 4.6" />
+  </Svg>
+);
 export const IconChevron = () => (
   <Svg size={12}>
     <path d="M4 6L8 10L12 6" />

@@ -67,8 +67,8 @@ const roomAbove = (top: number, seen: number) => heightAbove(whole!.full, top, s
 let whole: { wide: number; full: number } | undefined;
 /** What the keyboard takes of the view now; the view and the keyboard are remembered. */
 function look(): number {
-  // Opened with the keyboard there: the screen tells what the view was. Not on a Linux phone, where the client's own
-  // bar and the system's take a part of it that nobody tells the page: there the view is known once the keyboard goes.
+  // Opened with the keyboard there: the screen tells what the view was. Not on a Linux phone, where the system's
+  // bars take a part of it that nobody tells the page: there the view is known once the keyboard goes.
   whole ??= { wide: innerWidth, full: !linuxPhone() && keyboardOf(innerHeight, screen.height) ? screen.height : innerHeight };
   const keyboard = innerWidth === whole.wide ? keyboardOf(inView(), whole.full, least()) : 0;
   if (!keyboard) whole = { wide: innerWidth, full: innerHeight };

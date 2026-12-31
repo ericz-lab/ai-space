@@ -49,7 +49,7 @@ src/main/features/           the features, one file each, listed in features/ind
 src/main/drive/              what only test runs use: the driven flows (--drive=<flow>, flows.ts), the screenshot,
                              the recorders (flicker, bar tint, the ball's), --selftest, the desktop self-test's hooks
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe and the look at System Settings' window, Windows'
-                             elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
+                             elevated-window watch, Linux's XWayland relaunch, D-Bus, GlobalShortcuts portal and what a phone is
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
 src/preload/{overlay,quick-chat,voice-overlay}.ts  narrow preloads for the ornaments, Quick Chat and the voice overlay
 src/renderer/routes.tsx      the window's pages by route
@@ -136,6 +136,8 @@ The rest of a feature lives beside it under the same name:
   and one entry in `FEATURE_STRINGS` (`src/shared/i18n.ts`).
 - **Styles**: `src/renderer/shell/<name>.css` imported by its page; class names start with its
   name, and the panel's tokens and classes (`setcard`, `btn2`, `modal`, …) are there to use.
+- **A phone** (docs/electron-desktop.md#on-a-linux-phone): a feature made for a tray, shortcuts or a pointer over other
+  windows is also named in `COMPUTER_ONLY` (`src/main/features/index.ts`), and its section is not in `PHONE_SECTIONS`.
 - **Settings**: a section of the Desktop Client group is one entry in `SECTIONS`
   (`src/renderer/shell/ClientSettings.tsx`) and its id in `CLIENT_SECTIONS`
   (`src/shared/client-settings.ts`); the channels it calls go in `SETTINGS_TAB_CHANNELS` there, or

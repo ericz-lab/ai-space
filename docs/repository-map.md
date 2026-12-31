@@ -125,6 +125,7 @@ Apps:
 Clients and panel:
 
 - `panel.md` (web UI, chat, widgets)
+- `work.md` (Progress: the work on every connected machine on one page for a phone, the reading for a home screen, answering what an agent asks from afar)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
 - `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
@@ -148,6 +149,12 @@ Engineering notes on work done: what was measured, what was changed and why.
 - `web-chat-parity.md` (a review of chat behaviour across the native Mac client, since removed, and the web panel)
 - `mutation-testing.md` (how to run `bun run mutate` and read its output)
 - `open-relay.md` (opening the relay at relay.ai-space.me to everybody: what to decide, the steps, the checks, the way back).
+
+### plugins/
+
+Claude Code plugins that come with ai-space, as a marketplace (`.claude-plugin/marketplace.json`):
+
+- `space-link/` (lists sessions started outside ai-space on the Progress page and lets them be allowed or refused there: `hooks/hooks.json`, and `hook.sh`, which reports and waits; raise `version` in `.claude-plugin/plugin.json` with a change). Design notes and how to install it in `docs/work.md`; `claude plugin validate plugins/space-link` checks it, `src/space/work/outside-hook.test.ts` runs it.
 
 ### release/
 
@@ -1034,6 +1041,23 @@ How often apps, agents and the panel's windows are opened and for how long (docs
 - `api.ts` (`/api/panel/usage/open`, `/api/usage`, `/api/panel/usage/device`, `/api/panel/usage/device/open`, `/api/usage/devices`, `/_space/usage.js`, `/_space/usage/beat` with the router's `X-Space-App`)
 - `script.ts` (the page's heartbeat script).
 
+### src/space/work/
+
+What waits for the person, what runs and what ended lately on every machine, read out of the conversations, and the person's answers:
+
+- `index.ts` (what the rest of ai-space imports)
+- `types.ts` (the wire shapes, shared with the page)
+- `list.ts` (the conversation list read as work; pure) with `list.test.ts`
+- `plan.ts` (the to-do list of each running turn) with `plan.test.ts`
+- `asks.ts` (what this machine's conversations ask, the digest of what was shown, the answer)
+- `service.ts` (the list, one conversation's requests and the answer, here or on its peer; the widget) with `service.test.ts` (a phone and a computer joined over HTTP)
+- `outside.ts` (Claude Code sessions started outside ai-space, as the plugin's hooks tell of them; in memory) with `outside.test.ts`
+- `outside-api.ts` (`POST /api/work/outside`, its token and the file the hooks read) with `outside-hook.test.ts` (the plugin's script against the route)
+- `notices.ts` (other machines' conversations told of here, `work_told` in `space.db`) with `notices.test.ts`
+- `api.ts` (`/api/work*`, `/api/peer/conversations/:id/asks` and `/answer`).
+
+Design notes in `docs/work.md`.
+
 ### src/space/worktrees/
 
 The git worktree of a piece of work, made and recorded by the platform (docs/worktrees.md):
@@ -1179,7 +1203,7 @@ The web UI, bundled by Bun as the Server starts:
 - `Packages.tsx` (package installation, version changes and directional sharing)
 - `theme.ts` (panel appearance: presets and their backdrops, light/dark/system mode, per-mode overrides, the widget style, storage and migration, import/export)
 - `ThemeSettings.tsx` (the appearance rows of the settings)
-- `by-finger.ts` (whether the page is used with a finger: phones and tablets, a Linux phone in the desktop client too) with `by-finger.test.ts`
+- `by-finger.ts` (whether the page is used with a finger: phones and tablets, a Linux phone in the desktop client too; the client asks it of the computer it runs on) with `by-finger.test.ts`
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
@@ -1285,6 +1309,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `AppBar.tsx` (an app's own controls in the bar over it), `PageView.tsx` with `page-links.ts` (a published page beside a conversation: which link opens one, what a turn published), `AppFrame.tsx` (an installed package's frame: opening, renewal, what it says when it cannot), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them), `ShellPet.tsx` (the desk pet where the page has free floor)
 - `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `app-front.ts` (what an app beside a conversation shows, the words it brought, the page a card's link asked for, and its answers told back), `app-links.ts` (which app, and which page of it, a card's link leads to: pure), `TurnFailure.tsx` and `failure-words.ts` (how a turn that failed is told: the cause, the one thing that helps, the original folded), `EarlierChats.tsx` (what was asked in an app's own chat, to read, under the start beside the app), `WindowTop.tsx` (in the desktop client, the Space's name, Back and Forward level with the window's buttons) with `client-window.ts` (what the client says of its window) and `client-frames.ts` (the apps on another site whose frames it signs in), `ClientPlace.tsx` (the place of the desktop client's own settings in Settings) with `client-settings.ts` (their names, and where the client's view goes), `StartDevices.tsx` (a new Space's one offer to connect another device), `StartSetup.tsx` (the card on the start while nothing on its machine can answer) with `readiness.ts` (what the machine says of it, and the rows), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `StartPlace.tsx` with `start-rules.ts` (under its box: the project, a new one or another folder, and the machine), `ModelPill.tsx` (beside send: the model that answers by its name, and its effort), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus, a search and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
+- `Work.tsx` (Progress, docs/work.md: what waits, runs and ended on every machine), `WorkAsk.tsx` (what one task asks, and the answer), `WorkLine.tsx` (what is asked in a line), `WorkSay.tsx` (a box for a sentence, typed or spoken), `work-rules.ts` (when a shown request is out of date, why an answer was not taken; pure) with `work-rules.test.ts`, and `work.css`
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkSteps.tsx` (the list of steps a turn wrote), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
 - `talk-part.ts` (which part of a transcript the page has, and how older and newer ones join it: pure) with `talk-part.test.ts`, `TalkOlder.tsx` (the line above the oldest turn that brings the ones before it)
 - `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-seen.ts` (a turn seen only in part, on the page until the transcript tells it: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work), `talk-follow.ts` (where the reader is: follow the newest words, or stay on what is read)
@@ -1383,6 +1408,7 @@ The window is the Space's own page, the new shell, in a view of its session (doc
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words)
 - `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs and the new shell's view, `shell-page.ts` with `src/shared/shell-page.ts` what the client and that view tell each other, `app-frames.ts` with `src/shared/app-frames.ts` the sign-in of frames of apps on another site, `src/main/leave.ts` with `src/main/leave-dialog.ts` and `src/shared/leave.ts` the question before a page with unsaved changes is left, `out-of-sight.ts` where a test run's window stands, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `update/` the client's own update (download, each system's installer, the record of a hand-over, `begin.ts` the first thing a start does; the swap itself is `native/posix/swap.sh`), `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `shell.ts`, `builtins.ts`, `look.ts` (theme and language), `popups.ts`, `downloads.ts`, `settings.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `flicker-settings.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, Live Desk's overlay pictures `livedesk-shots.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
 - `src/preload/`, `src/renderer/` (the window's page, `routes.tsx`)
+- on a Linux phone (docs/electron-desktop.md#on-a-linux-phone): `src/main/linux/phone.ts` with `src/shared/linux-phone.ts` (what a phone is), `src/renderer/shell/Phone.tsx` with `phone.css` (its line and its sheet in place of the bar), `src/main/drive/phone.ts` (its driven flow)
 - `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-shell.ts` (the new shell's conversations, dashboards and rail) and `fake-reads.ts` (what its other pages read once each), `fake-files.ts` (its download shapes), `fake-elsewhere.ts` (an app of another machine behind an access layer) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) `ornament-shots.ts` (the desktop ornaments' states) and `livedesk-shots.ts` (Live Desk's overlay through a scripted session); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `update-drive.ts` (a throwaway packaged Mac client updated for real, and what must not be installed), `lifecycle.ts` (a `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
 
 Each package carries the Server for its system and CPU in `resources/space/` (`package.ts`, docs/electron-desktop.md#this-computers-space).

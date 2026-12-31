@@ -1,0 +1,64 @@
+/* The client on a Linux phone (Phone.tsx): a line over what has no head of its own, and the sheet. A finger's sizes:
+   nothing to press is lower than 44 px. The line is as high as the head of the shell's page, which takes its place. */
+.dk-phone-head {
+  position: relative; flex: none; display: flex; align-items: center; height: 52px; padding: 0 4px; box-sizing: border-box;
+  background: var(--bg); color: var(--text); font-size: 15px;
+}
+.dk-phone-head.under { position: absolute; z-index: 1; inset: 0 0 auto; }
+.dk-phone-head button { border: 0; background: none; color: inherit; font: inherit; }
+.dk-phone-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dk-phone-key { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; }
+.dk-phone-key svg { width: 20px; height: 20px; }
+.dk-phone-space { display: flex; align-items: center; gap: 8px; max-width: 100%; height: 44px; padding: 0 12px; font-weight: 600; }
+.dk-phone-space span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-phone-space svg { flex: none; color: var(--muted); }
+.dk-phone-head[data-tint] { background: var(--dk-tint); }
+.dk-phone-head[data-tint="light"] { color: #14161a; }
+.dk-phone-head[data-tint="dark"] { color: #f4f5f7; }
+:is(.dk-phone-head, .dk-sheet) button:active:not(:disabled) { background: color-mix(in srgb, currentColor 9%, transparent); }
+:is(.dk-phone-head, .dk-sheet) button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+.dk-sheet { position: absolute; z-index: 40; inset: 0; display: flex; align-items: flex-end; justify-content: center; background: transparent; visibility: hidden; }
+.dk-sheet.up { visibility: visible; background: var(--scrim); animation: dk-sheet-in 0.18s ease-out; }
+@keyframes dk-sheet-in { from { background: transparent; } }
+.dk-sheet-card {
+  display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 560px; max-height: calc(100% - 44px); padding: 8px 8px 12px; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 20px 20px 0 0; background: var(--solid); color: var(--text); font-size: 15px; outline: none;
+}
+.dk-sheet.up > .dk-sheet-card { animation: dk-sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes dk-sheet-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .dk-sheet.up, .dk-sheet.up > .dk-sheet-card { animation: none; } }
+.dk-sheet button { border: 0; background: none; color: inherit; font: inherit; }
+.dk-sheet h2 { margin: 12px 12px 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.dk-sheet section + section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.dk-sheet-row { display: flex; align-items: center; min-height: 48px; border-radius: 12px; }
+.dk-sheet-row[aria-current] { background: var(--fill-on); }
+.dk-sheet-main { flex: 1; display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 0 12px; border-radius: 12px; text-align: start; }
+.dk-sheet-main > span:not(.dk-sheet-icon) { flex: 1 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-sheet-main > small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.dk-sheet-main > svg { flex: none; }
+.dk-sheet-main > :is(img, .dk-tab-glyph) { flex: none; width: 20px; height: 20px; border-radius: 5px; }
+.dk-sheet-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
+.dk-sheet-icon svg { width: 18px; height: 18px; }
+.dk-sheet-keys { display: flex; gap: 4px; padding: 4px 0 8px; border-bottom: 1px solid var(--hairline); }
+.dk-sheet-keys button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 60px; padding: 0 2px; border-radius: 12px; font-size: 12px; }
+.dk-sheet-keys button:disabled { opacity: 0.35; }
+.dk-sheet-keys svg { width: 20px; height: 20px; }
+.dk-sheet-keys span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-sheet-head { display: flex; align-items: center; min-height: 48px; }
+.dk-sheet-head b { flex: 1; font-weight: 600; }
+.dk-sheet :is(.dk-dl-link, .btn2) { min-height: 44px; padding: 0 12px; font-size: 14px; }
+.dk-sheet .dk-dl-item { min-height: 56px; font-size: 14px; }
+.dk-sheet .dk-dl-text small { font-size: 12px; }
+.dk-sheet .dk-dl-x { width: 44px; height: 44px; }
+
+/* What the window's page says with no page to stand over is a page, not a card over nothing; its buttons are a finger's. */
+[data-phone] .dk-overlay:has(> .dk-card) { background: var(--bg); }
+[data-phone] .dk-overlay:has(> .dk-card)::before { display: none; }
+[data-phone] .dk-card { border: 0; background: none; box-shadow: none; }
+[data-phone] :is(.dk-card, .modal) .actions { flex-wrap: wrap; }
+[data-phone] :is(.dk-card, .modal) .btn2 { flex: 1 1 auto; justify-content: center; height: 44px; font-size: 15px; }
+[data-phone] .dk-signin-head { padding: 4px 4px 4px 16px; font-size: 14px; }
+[data-phone] .dk-signin-head span { min-width: 0; overflow-wrap: anywhere; }
+[data-phone] .dk-signin-head .btn2 { flex: none; height: 44px; padding: 0 16px; font-size: 14px; }
+[data-phone] :is(.dk-start, .dk-link) { min-height: 44px; }

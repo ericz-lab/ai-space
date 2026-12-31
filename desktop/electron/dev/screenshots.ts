@@ -1,5 +1,5 @@
 /**
- * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>]`: build, then
+ * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>] [--built]`: build, then
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
  * the Space's shell, in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so
  * the top is drawn as in it, without the traffic lights) and at a zoom of 125 %, an app inside it and in
@@ -40,8 +40,9 @@ const lang = arg("lang") ?? "en";
 const only = arg("only") ? new RegExp(arg("only")!) : null;
 // `--packaged=<the app's executable>` draws with a packaged build (package.ts --dir) instead of building.
 const packaged = arg("packaged");
+// `--built` draws with the build that is there, so several runs with an `--only` each can go side by side.
 // AI_SPACE_MINIFY=0 keeps the bundles readable (with AI_SPACE_CONSOLE=1, page errors name their line).
-if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
+if (!packaged && !argv.includes("--built")) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
 // The build empties dist/ first (the default out dir is inside it), so the folder is made after it.
 await mkdir(out, { recursive: true });
 
@@ -307,6 +308,21 @@ for (const state of ["add", "remove"]) await shot(`shell-client-${state}-zh`, { 
 for (const id of ["connections", "voice"]) await shot(`shell-client-${id}-narrow`, { lang: "zh", drive: `shell-client-${id}`, size: "820x620" });
 await shot("shell-narrow", { drive: "shell-home", size: "820x620" });
 for (const platform of ["win32", "linux"] as const) await shot(`shell-tabs-${platform}`, { platform, drive: "shell-tabs" });
+// On a Linux phone (`--phone`): the whole window is the page, and the sheet has what the bar has elsewhere.
+const PHONE: Shot = { size: "419x936", extra: ["--phone"] };
+for (const theme of ["light", "dark"] as const) {
+  for (const place of ["home", "talk", "drawer", "all", "settings", "client-settings", "client-connections", "client-downloads", "inbox", "notes", "tab-ledger", "sheet", "tab-sheet"]) await shot(`phone-${place}-${theme}`, { ...PHONE, theme, lang: "zh", two: true, drive: `shell-${place}` });
+  for (const b of ["store", "terminal", "orders", "shortcuts"]) await shot(`phone-${b}-${theme}`, { ...PHONE, theme, lang: "zh", open: `builtin:${b}`, wait: 3000 });
+  await shot(`phone-first-launch-${theme}`, { ...PHONE, theme, lang: "zh", mode: "none" });
+  await shot(`phone-unreachable-${theme}`, { ...PHONE, theme, lang: "zh", mode: "down" });
+  await shot(`phone-signin-access-${theme}`, { ...PHONE, theme, lang: "zh", mode: "access" });
+  await shot(`phone-signin-page-${theme}`, { ...PHONE, theme, lang: "zh", mode: "access", route: "/signin", wait: 2500 });
+  await shot(`phone-signin-builtin-${theme}`, { ...PHONE, theme, lang: "zh", mode: "builtin" });
+}
+for (const place of ["home", "talk", "drawer", "notes", "client-settings"]) await shot(`phone-${place}-landscape`, { ...PHONE, size: "936x419", lang: "zh", drive: `shell-${place}` });
+// The same by finger, and a Linux computer, which keeps its bar.
+await shot("drive-phone", { ...PHONE, two: true, drive: "phone" });
+await shot("drive-phone-not", { platform: "linux", drive: "phone-not" });
 // A Server from before the shell: the panel this client carries still opens (`/classic` on a Space with the shell is in drive-shell).
 await shot("drive-older", { older: true, drive: "older" });
 await shot("drive-terminal", { drive: "terminal" });

@@ -25,4 +25,9 @@ import { trayFeature } from "./tray.ts";
 import { updateFeature } from "./update.ts";
 import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, updateFeature];
+const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, pairingFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature, updateFeature];
+/** What is made for a keyboard's shortcuts, a tray, or a pointer over other windows. */
+const COMPUTER_ONLY: ReadonlySet<Feature> = new Set([quickChatFeature, quickOrderFeature, trayFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature]);
+
+/** The features of this computer; a phone has none of `COMPUTER_ONLY` (docs/electron-desktop.md#on-a-linux-phone). */
+export const featuresFor = (phone: boolean): Feature[] => (phone ? FEATURES.filter((f) => !COMPUTER_ONLY.has(f)) : FEATURES);

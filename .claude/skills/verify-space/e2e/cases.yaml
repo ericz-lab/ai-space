@@ -1041,6 +1041,29 @@ cases:
       - text: "echo: stay there too"
       - js: "new Promise((r) => setTimeout(() => r(!document.activeElement?.matches('textarea')), 500))"
 
+  - id: shell-linux-phone
+    title: The client on a Linux phone has this page alone, upright and on its side, and its sheet at the drawer's foot
+    tags: [shell, phone]
+    timeout: 15000
+    steps:
+      - device: linux-phone
+      - goto: /
+      - see: main textarea
+      # A client that says nothing of a phone keeps its own head: the page has no way to a sheet.
+      - click: .sh-bar button
+      - see: .sh-drawer .sh-rail-foot
+      - js: "!document.querySelector('.sh-rail-foot a[href=\"aispace://spaces\"]') && !document.documentElement.hasAttribute('data-window-head')"
+      - js: "document.documentElement.setAttribute('data-client-window', JSON.stringify({ name: 'Studio', state: 'ok', status: '', room: 0, back: false, forward: false, phone: true })) === undefined"
+      - see: .sh-drawer .sh-rail-foot a[href="aispace://spaces"]
+      - js: "document.documentElement.dataset.windowHead === '52' && !document.querySelector('.sh-top') && [...document.querySelectorAll('.sh-rail-foot a')].every((a) => { const r = a.getBoundingClientRect(); return r.height >= 44 && r.right <= innerWidth; })"
+      # On its side it is as wide as a small computer, and stays the page it was.
+      - viewport: 936x360
+      - js: "new Promise((r) => setTimeout(() => r(!!document.querySelector('.sh.phone .sh-drawer') && document.documentElement.scrollWidth <= innerWidth), 300))"
+      - viewport: 419x936
+      # A computer's window of the same client, wide and narrow, has none of it.
+      - js: "document.documentElement.setAttribute('data-client-window', JSON.stringify({ name: 'Studio', state: 'ok', status: '', room: 0, back: false, forward: false })) === undefined"
+      - js: "new Promise((r) => setTimeout(() => r(!document.querySelector('.sh-rail-foot a[href=\"aispace://spaces\"]') && !document.documentElement.hasAttribute('data-window-head')), 300))"
+
   - id: shell-sent-picture
     title: A picture the person sent stays with their message, once the answer is there and after a reload
     tags: [shell, chat]
@@ -1738,3 +1761,91 @@ cases:
       - click: '.sh-pane .sh-bar-items [title="Last control"]'
       - click: '.sh-pane-head > .sh-head-actions > button[aria-label="Close"]'
       - gone: .sh-pane
+
+  # --- Progress: the work on every machine (docs/work.md); `peer`: a second Server, `mac`, is connected ---
+  - id: work-allow-from-the-phone
+    title: A task given to another machine waits, is allowed on the phone's Progress page, and goes on
+    tags: [shell, phone, work, peers]
+    peer: true
+    timeout: 20000
+    steps:
+      - viewport: 419x936
+      - goto: /
+      - click: 'role=button[name="Machine: This machine"]'
+      - click: text="mac"
+      - see: 'role=button[name="Machine: mac"]'
+      - type: { into: main textarea, text: "approve:bun run deploy" }
+      - click: role=button[name="Send"]
+      - api: { path: /api/work, has: "Bash: bun run deploy" }
+      - goto: "/#/work"
+      - see: 'role=region[name="Waiting for you"]'
+      - js: "(window.__row = [...document.querySelectorAll('.wk-rows.waiting .wk-row')].find((r) => r.innerText.includes('bun run deploy'))) && window.__row.innerText.includes('mac') && window.__row.innerText.includes('Run a command')"
+      - js: document.documentElement.scrollWidth <= innerWidth
+      - shot: list
+      - js: (window.__row.click(), true)
+      - see: role=button[name="Allow"]
+      - text: Run a command
+      # Every button is a finger's size.
+      - js: "[...document.querySelectorAll('.wk button, .wk a')].filter((b) => b.checkVisibility()).every((b) => b.getBoundingClientRect().height >= 44)"
+      - shot: ask
+      - click: role=button[name="Allow"]
+      - text: Allowed
+      - api: { path: /api/work, has: '"outcome":"done"' }
+      - shot: allowed
+      # The machine is kept for the next task.
+      - goto: /
+      - see: 'role=button[name="Machine: mac"]'
+
+  - id: work-answered-elsewhere
+    title: A request that was answered on its own machine cannot be allowed any more, and the page says so
+    tags: [shell, phone, work, peers]
+    peer: true
+    timeout: 20000
+    steps:
+      - viewport: 419x936
+      - goto: /
+      - js: "fetch('/api/peers/mac/agents/space/assistant/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'approve:rm -rf build', interactive: true }) }).then((r) => { window.__run = r.headers.get('x-run-id'); window.__talk = r.headers.get('x-conversation-id'); void r.body.cancel(); return !!window.__run; })"
+      - api: { path: /api/work, has: "Bash: rm -rf build" }
+      - js: "(location.hash = '#/work/' + encodeURIComponent('mac/' + window.__talk.replace(/^mac\\//, '')), true)"
+      - see: role=button[name="Allow"]
+      - js: "fetch(`/api/peers/mac/agents/space/assistant/runs/${window.__run}/approvals/perm-1`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'deny' }) }).then((r) => r.ok)"
+      - text: answered elsewhere
+      - js: "[...document.querySelectorAll('.wk-card button')].every((b) => b.disabled)"
+      - shot: gone
+
+  - id: work-answer-in-words
+    title: A question is answered on the phone with one's own sentence
+    tags: [shell, phone, work]
+    timeout: 20000
+    steps:
+      - viewport: 419x936
+      - goto: /
+      - js: "fetch('/api/agents/space/director/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'ask:Which size do you want?', interactive: true }) }).then((r) => { window.__talk = r.headers.get('x-conversation-id'); void r.body.cancel(); return !!window.__talk; })"
+      - js: "(location.hash = '#/work/' + encodeURIComponent(window.__talk), true)"
+      - text: Which size do you want?
+      - type: { into: .wk-say textarea, text: "the largest one" }
+      - shot: typed
+      - click: .wk-say .btn2
+      - gone: .wk-card
+      - js: "fetch('/api/conversations').then((r) => r.json()).then((d) => d.conversations.some((c) => c.id === window.__talk && c.state === 'done'))"
+      - shot: answered
+
+  - id: work-answer-spoken
+    title: A task that asks is told in spoken words what to do instead
+    tags: [shell, phone, work, dictation]
+    speech: true
+    timeout: 20000
+    steps:
+      - viewport: 419x936
+      - goto: /
+      - js: "(localStorage.setItem('panel-voice-language', 'zh'), true)"
+      - js: "fetch('/api/agents/space/director/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'approve:git push', interactive: true }) }).then((r) => { window.__talk = r.headers.get('x-conversation-id'); void r.body.cancel(); return !!window.__talk; })"
+      - js: "(location.hash = '#/work/' + encodeURIComponent(window.__talk), true)"
+      - click: .wk-say .develop-mic
+      - js: 'document.querySelector(".wk-say textarea").value.endsWith("主页是修改、提交，然后")'
+      - click: .wk-say .develop-mic
+      - js: 'document.querySelector(".wk-say textarea").value.includes("推送到GitHub。")'
+      - shot: heard
+      - click: .wk-say .btn2
+      - gone: .wk-card
+      - shot: said

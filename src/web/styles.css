@@ -4,6 +4,7 @@
 @import "./shell/perms.css";
 @import "./shell/interface.css";
 @import "./shell/tools.css";
+@import "./shell/work.css";
 /* Launcher-style panel, glassmorphism: translucent glass (rgba + blur + saturate), hairline
    borders, soft shadows, low-saturation aurora blobs behind. Details show in a glass pop-over
    on hover; the settings, chat and tasks are floating panels over a dimmed page; edit mode jiggles

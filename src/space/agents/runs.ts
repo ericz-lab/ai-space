@@ -516,6 +516,12 @@ export class RunRegistry {
     return took;
   }
 
+  /** Whether a request has an answer already, and whether it was this one; undefined while nobody answered it. */
+  answeredBefore(id: string, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean | undefined {
+    const before = this.live.get(id)?.answered.get(requestId);
+    return before === undefined ? undefined : before === JSON.stringify([decision, answers ?? null, scope ?? null]);
+  }
+
   private take(r: Live, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     if (r.info.status !== "running" || r.ending) return false;
     const own = r.own.get(requestId);

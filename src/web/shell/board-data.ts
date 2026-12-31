@@ -141,6 +141,8 @@ export function useWidgetsFor(refs: string[]): boolean {
   return !missing || missing === asked;
 }
 export const missingWidgets = (refs: string[], there: { id: string }[]) => refs.filter((r) => r.startsWith("widget:") && !there.some((w) => r === `widget:${w.id}`));
+/** Read them again now: what one shows has changed. */
+export const reloadWidgets = () => void widgets.load();
 export const updateWidget = (w: WidgetInfo) => widgets.change((all) => all.map((x) => (x.id === w.id ? { ...x, ...w } : x)));
 export const useComponents = () => useSyncExternalStore(components.subscribe, components.get, components.get);
 

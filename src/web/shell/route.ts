@@ -16,6 +16,8 @@ export type Route =
   | { at: "dashboard"; id: string }
   | { at: "all" }
   | { at: "inbox" }
+  /** The work on every machine, or what one conversation asks (docs/work.md). */
+  | { at: "work"; id?: string }
   | { at: "settings"; section?: string }
   | { at: "tool"; name: Tool; ref?: string };
 
@@ -44,6 +46,8 @@ export function routeHash(r: Route): string {
     case "app":
     case "dashboard":
       return `#/${r.at}/${enc(r.id)}`;
+    case "work":
+      return r.id ? `#/work/${enc(r.id)}` : "#/work";
     case "settings":
       return r.section ? `#/settings/${enc(r.section)}` : "#/settings";
     case "tool":
@@ -75,6 +79,7 @@ export function parseRoute(hash: string): Route | null {
   }
   if ((head === "talk" || head === "app" || head === "dashboard") && id) return { at: head, id };
   if (head === "all" || head === "inbox") return { at: head };
+  if (head === "work") return { at: "work", ...(id ? { id } : {}) };
   if (head === "settings") return { at: "settings", ...(id ? { section: sectionNow(id) } : {}) };
   const tool = TOOLS.find((x) => x === id);
   if (head === "tool" && tool) return { at: "tool", name: tool, ...(b ? { ref: dec(b) } : {}) };
