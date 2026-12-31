@@ -60,7 +60,7 @@ A turn is begun by a message, or by a background job's report or another session
 - `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`).
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
-- `outputs/<session>/`: a result too long for the model, whole; it is told the path.
+- `outputs/<session>/`: a result too long for the model, whole; it is told the path. On a full disk commands still run: the last of their output is kept in memory, and the model is told what is lost.
 - `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it.
 - `AGENTS.md`, `skills/`, `agents/`, `settings.json`: the person's own, for every project.
 

@@ -1,5 +1,5 @@
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { cutText } from "../text.ts";
 import type { ToolContext } from "./types.ts";
 
@@ -18,11 +18,12 @@ export const MAX_OUTPUT_BYTES = 200 * 1024 * 1024;
 type Where = Pick<ToolContext, "home" | "sessionId" | "toolUseId">;
 
 const safe = (s: string) => s.replace(/[^\w.-]+/g, "_").slice(0, 80) || "output";
+const dirOf = (where: Pick<Where, "home" | "sessionId">) => join(where.home, "outputs", safe(where.sessionId));
 let swept = false;
 
 /** The directory of the session's output files. */
 export function outputDir(where: Pick<Where, "home" | "sessionId">): string {
-  const root = join(where.home, "outputs"), dir = join(root, safe(where.sessionId));
+  const dir = dirOf(where), root = dirname(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!swept) {
     swept = true;
@@ -79,43 +80,101 @@ export async function keepText(where: Where, text: string, ext = "txt"): Promise
   return path;
 }
 
-/** `text` as a result may carry it: cut in the middle when it is long, the whole of it kept in a file. */
+/** `text` as a result may carry it: cut in the middle when it is long, the whole of it kept in a file, where the disk takes one. */
 export async function fitResult(where: Where, text: string, max = RESULT_CHARS): Promise<string> {
-  return text.length <= max ? text : cutMiddle(text, max, await keepText(where, text));
+  return text.length <= max ? text : cutMiddle(text, max, await keepText(where, text).catch(() => undefined));
 }
 
-/** What a command writes, on its way into a file. */
+/** Bytes at the end of an output that are kept in memory where the disk takes no more: all that one result reads. */
+const TAIL = RESULT_CHARS * 8;
+
+/**
+ * What a command writes, on its way into a file. Where the file cannot be made or written (a full disk), it holds what
+ * went in before, and memory the last of what came after: a command that failed to free the disk must still be heard.
+ */
 export class OutputFile {
   readonly path: string;
   bytes = 0;
-  private fd: number | null;
+  private fd: number | null = null;
+  private closed = false;
+  /** How many of the bytes the file holds; all of them until a write fails. */
+  private kept = 0;
+  private failure = "";
+  /** The last `held` bytes, once a write has failed. */
+  private last = new Uint8Array(0);
+  private held = 0;
 
   constructor(where: Where, name = where.toolUseId) {
-    this.path = join(outputDir(where), `${safe(name)}.txt`);
-    this.fd = openSync(this.path, "w+", 0o600);
+    this.path = join(dirOf(where), `${safe(name)}.txt`);
+    try {
+      outputDir(where);
+      this.fd = openSync(this.path, "w+", 0o600);
+    } catch (e) {
+      this.failure = String(e instanceof Error ? e.message : e);
+    }
   }
 
   write(chunk: Uint8Array): void {
-    if (this.fd === null) return;
-    for (let at = 0; at < chunk.length; ) at += writeSync(this.fd, chunk, at);
+    if (this.closed) return;
+    let at = 0;
+    if (this.fd !== null && !this.failure) {
+      try {
+        while (at < chunk.length) at += writeSync(this.fd, chunk, at);
+      } catch (e) {
+        this.failure = String(e instanceof Error ? e.message : e);
+      }
+      this.kept += at;
+    }
     this.bytes += chunk.length;
+    if (at < chunk.length) this.hold(chunk.subarray(at));
   }
 
-  /** Bytes `from` to `to` as text; the halves of a character at either end are dropped. */
+  private hold(chunk: Uint8Array): void {
+    if (!this.last.length) this.last = new Uint8Array(TAIL * 2);
+    if (chunk.length >= TAIL) this.held = 0;
+    else if (this.held + chunk.length > this.last.length) {
+      this.last.copyWithin(0, this.held - TAIL, this.held);
+      this.held = TAIL;
+    }
+    const end = chunk.subarray(-TAIL);
+    this.last.set(end, this.held);
+    this.held += end.length;
+  }
+
+  /** The path, while the file has all of the output. */
+  get whole(): string | undefined {
+    return this.failure ? undefined : this.path;
+  }
+
+  /** What to say when some of the output is not in the file, else "". */
+  get problem(): string {
+    return this.held ? `The output could not be kept in a file (${this.failure}); what is not shown of it is lost.` : "";
+  }
+
+  /** Bytes `from` to `to` as text; the halves of a character at either end are dropped. Where some are lost, only what comes before them. */
   slice(from: number, to: number): string {
-    const length = Math.max(0, Math.min(to, this.bytes) - from);
-    if (!length) return "";
-    const buffer = Buffer.alloc(length);
+    const end = Math.min(to, this.bytes);
+    if (end <= from) return "";
+    const parts: Uint8Array[] = [];
+    if (from < this.kept) parts.push(this.read(from, Math.min(end, this.kept)));
+    const next = Math.max(from, this.kept), held = this.bytes - this.held;
+    if (end > next && next >= held) parts.push(this.last.subarray(next - held, end - held));
+    const buffer = Buffer.concat(parts);
+    let start = 0;
+    if (from > 0) while (start < 4 && start < buffer.length && (buffer[start]! & 0xc0) === 0x80) start++;
+    return new TextDecoder().decode(buffer.subarray(start)).replace(/\uFFFD{1,3}$/, "");
+  }
+
+  private read(from: number, to: number): Uint8Array {
+    const buffer = Buffer.alloc(to - from);
     const fd = this.fd ?? openSync(this.path, "r");
     let got = 0;
     try {
-      for (let n = -1; got < length && n !== 0; got += n) n = readSync(fd, buffer, got, length - got, from + got);
+      for (let n = -1; got < buffer.length && n !== 0; got += n) n = readSync(fd, buffer, got, buffer.length - got, from + got);
     } finally {
       if (this.fd === null) closeSync(fd);
     }
-    let start = 0;
-    if (from > 0) while (start < 4 && start < got && (buffer[start]! & 0xc0) === 0x80) start++;
-    return new TextDecoder().decode(buffer.subarray(start, got)).replace(/\uFFFD{1,3}$/, "");
+    return buffer.subarray(0, got);
   }
 
   /** What came from byte `from` on, in at most `max` characters. */
@@ -123,13 +182,14 @@ export class OutputFile {
     const size = this.bytes - from;
     // Colours and progress lines go before the length is judged, so more than `max` bytes are read.
     const wide = max * 4;
-    if (size <= wide * 2) return cutMiddle(plainText(this.slice(from, this.bytes)), max, this.path);
+    if (size <= wide * 2) return cutMiddle(plainText(this.slice(from, this.bytes)), max, this.whole);
     const start = startOf(plainText(this.slice(from, from + wide)), Math.floor(max / 3));
     const end = endOf(plainText(this.slice(this.bytes - wide, this.bytes)), max - Math.floor(max / 3));
-    return joined(start, end, `about ${count(Math.max(0, size - start.length - end.length), "byte")}`, this.path);
+    return joined(start, end, `about ${count(Math.max(0, size - start.length - end.length), "byte")}`, this.whole);
   }
 
   close(): void {
+    this.closed = true;
     if (this.fd !== null) closeSync(this.fd);
     this.fd = null;
   }
@@ -137,6 +197,10 @@ export class OutputFile {
   /** Takes the file away: everything in it was shown. */
   remove(): void {
     this.close();
-    rmSync(this.path, { force: true });
+    try {
+      rmSync(this.path, { force: true });
+    } catch {
+      /* no file was made, or it stays until it is swept: the output was shown all the same */
+    }
   }
 }

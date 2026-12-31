@@ -164,7 +164,7 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
   return "";
 }
 
-const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. What it writes from now on goes to ${file.path}. KillShell with shell_id "${group}" stops it; else it ends with this conversation.`;
+const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. ${file.whole ? `What it writes from now on goes to ${file.whole}. ` : ""}KillShell with shell_id "${group}" stops it; else it ends with this conversation.`;
 
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
@@ -182,6 +182,7 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (ended.code !== 0) notes.push(`Exit code ${ended.code}`);
   // A pipe or a list ends well although a part of it was refused; in a long text the words are more likely the text's.
   if (!ok || output.length < 2000) notes.push(denial(output, what, ctx));
+  notes.push(file.problem);
   if (ended.left) notes.push(stillRuns(ended.left, file));
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
@@ -227,7 +228,7 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
       const ok = ended.why === "ended" && ended.code === 0;
       const how = ended.why === "too much" ? "was stopped because it wrote too much" : ended.signal ? `was ended by ${ended.signal}` : `ended with exit code ${ended.code}`;
       const tail = file.text(2000).trim();
-      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", ok ? "" : denial(tail, what, own), ended.left ? stillRuns(ended.left, file) : ""].filter(Boolean).join("\n") };
+      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", file.problem, ok ? "" : denial(tail, what, own), ended.left ? stillRuns(ended.left, file) : ""].filter(Boolean).join("\n") };
     },
   });
   id = job.id;
@@ -235,7 +236,7 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
   if (!all) running.set(ctx.jobs, (all = new Map()));
   all.set(id, shell);
   return {
-    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it. Its whole output goes to ${file.path}.`,
+    content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it.${file.whole ? ` Its whole output goes to ${file.whole}.` : ""}`,
     detail: { status: "async_launched", backgroundTaskId: id },
   };
 }
@@ -307,7 +308,8 @@ export const bashOutputTool = defineTool({
     const state = job.status === "running" ? `still running (${seconds(Date.now() - job.startedAt)})` : job.status;
     let output: string;
     if (shell) {
-      output = shell.file.text(undefined, shell.read).trimEnd() || (shell.read ? `(nothing new; all of it is in ${shell.file.path})` : "(no output yet)");
+      output = shell.file.text(undefined, shell.read).trimEnd() || (shell.read ? `(nothing new${shell.file.whole ? `; all of it is in ${shell.file.whole}` : ""})` : "(no output yet)");
+      if (shell.file.problem) output += `\n\n${shell.file.problem}`;
       shell.read = shell.file.bytes;
     } else output = plainText(ctx.jobs.output(id) ?? "") || "(no output yet)";
     const how = job.status !== "running" && job.summary ? ` ${job.summary}` : "";

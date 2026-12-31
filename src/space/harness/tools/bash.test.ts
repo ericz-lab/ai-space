@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
@@ -123,6 +123,24 @@ describe("Bash", () => {
     expect(got.text).toEndWith("row 20000");
     const path = /whole output is in (\S+):/.exec(got.text)![1]!;
     expect((await call(readTool, { file_path: path, offset: 12345, limit: 1 }, ctx)).text).toStartWith("12345\trow 12345");
+  });
+
+  test("where no output file can be written, a command still runs and its output is shown", async () => {
+    const report = Promise.withResolvers<string>();
+    const jobs = createJobs({ onReport: (_, r) => report.resolve(r) }), ctx = fresh({ jobs });
+    writeFileSync(join(ctx.home, "outputs"), "");
+    expect((await call(bashTool, { command: "true" }, ctx)).text).toBe("(no output)");
+    const got = await call(bashTool, { command: "echo hello" }, ctx);
+    expect(got.isError).toBeUndefined();
+    expect(got.text).toStartWith("hello\n\nThe output could not be kept in a file (");
+    // All of it is read, or the command would wait for good at a full pipe.
+    const long = await call(bashTool, { command: "head -c 3000000 /dev/zero | tr '\\0' a; echo; echo '3 tests FAILED'; exit 1", timeout: 20_000 }, ctx);
+    expect(long.detail).toMatchObject({ exitCode: 1 });
+    expect(long.text).toContain("\n3 tests FAILED\n\nExit code 1\nThe output could not be kept in a file (");
+    const started = await call(bashTool, { command: "echo bg", run_in_background: true }, ctx);
+    expect(started.text).not.toContain(join(ctx.home, "outputs"));
+    expect(await report.promise).toMatch(/Its output:\nbg\nThe output could not be kept/);
+    expect((await call(bashOutputTool, { bash_id: jobs.list()[0]!.id }, ctx)).text).toMatch(/\n\nbg\n\nThe output could not be kept/);
   });
 
   test("KillShell stops what a command left running", async () => {
