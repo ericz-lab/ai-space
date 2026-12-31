@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { expandHome, writeFileAtomic } from "../host-fs.ts";
 import { realTarget, within } from "./real-path.ts";
+import { slashed } from "./shell-path.ts";
 import type { FileMemory, ToolContext } from "./types.ts";
 
 /**
@@ -114,7 +115,7 @@ export function pathIn(ctx: ToolContext, path: string): string {
 
 /** The path as results show it: short inside the session's directory. */
 export function shownPath(ctx: Pick<ToolContext, "cwd">, path: string): string {
-  return path !== ctx.cwd && within(ctx.cwd, path) ? relative(ctx.cwd, path) : path;
+  return path !== ctx.cwd && within(ctx.cwd, path) ? slashed(relative(ctx.cwd, path)) : path;
 }
 
 /** What to say of a file that is not there: where it was looked for, and names that are close. */

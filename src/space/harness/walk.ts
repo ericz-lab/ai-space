@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { slashed } from "./shell-path.ts";
 
 /**
  * The files of a directory as a person working in it means them: what `.gitignore` leaves out is left out, `.git` and
@@ -54,8 +55,6 @@ async function rulesOf(dir: string, file = ".gitignore"): Promise<Rules | null> 
   const rules = text.split("\n").map(ignoreRule).filter((r) => r !== null);
   return rules.length ? { dir, rules } : null;
 }
-
-const slashed = (path: string) => (sep === "/" ? path : path.replaceAll(sep, "/"));
 
 function ignored(chain: Rules[], path: string, isDir: boolean): boolean {
   // The nearest file's last matching line decides.

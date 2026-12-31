@@ -2,9 +2,10 @@
  * A git worktree for one agent or session (docs/harness.md#files, `worktrees/`): it works on a branch of its own
  * beside the person's checkout, and nothing it does there touches theirs. Removed again when it changed nothing.
  */
-import { mkdirSync, realpathSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CHECKOUT_TIMEOUT_MS, git, gitError } from "../worktrees/git.ts";
+import { realTarget } from "./real-path.ts";
 
 export type Worktree = {
   path: string;
@@ -32,11 +33,11 @@ export async function addWorktree(opts: { home: string; cwd: string; label: stri
   const label = opts.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const root = join(opts.home, "worktrees");
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const path = join(realpathSync(root), `${label}-${opts.id}`);
+  const path = join(realTarget(root), `${label}-${opts.id}`);
   const branch = `space/${label}-${opts.id}`;
   const added = await git(repo, [...NO_HOOKS, "worktree", "add", "-b", branch, path, head.out], CHECKOUT_TIMEOUT_MS);
   if (added.code !== 0) throw new Error(`The worktree could not be made: ${gitError(added)}`);
-  const inside = relative(repo, realpathSync(opts.cwd));
+  const inside = relative(realTarget(repo), realTarget(opts.cwd));
   const changed = await git(repo, ["status", "--porcelain"]);
   const cwd = inside && !inside.startsWith("..") && (await git(repo, ["cat-file", "-e", `${head.out}:${inside.replaceAll("\\", "/")}`])).code === 0 ? join(path, inside) : path;
   return { path, cwd, from: opts.cwd, branch, repo, base: head.out, missing: changed.out ? changed.out.split("\n").length : 0 };

@@ -65,7 +65,7 @@ describe("an agent", () => {
     const r = await t.use("Agent", { description: "d", prompt: "p" });
     expect(r.text.length).toBeLessThan(21_000);
     expect(r.text).toContain("begin");
-    const path = /(\/\S+\.txt)/.exec(r.text)?.[1];
+    const path = /((?:[A-Z]:)?[\\/]\S+\.txt)/.exec(r.text)?.[1];
     expect(readFileSync(path!, "utf8").length).toBeGreaterThan(50_000);
   });
 
