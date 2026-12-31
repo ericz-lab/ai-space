@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { drastic, type Item, parseCommand, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
+import { callsSpace, drastic, type Item, parseCommand, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
 import { guardedPath, realTarget, within } from "./real-path.ts";
+import { secretPaths } from "./secrets.ts";
 import type { Access, PermissionMode, Verdict } from "./types.ts";
 
 /**
@@ -64,6 +65,13 @@ export function createPermissions(o: PermissionOptions): Permissions {
   const person = realTarget(o.env?.HOME || homedir());
   const home = realTarget(o.home);
   const work = [o.cwd, ...(o.dirs ?? [])].map(realTarget);
+  const homes = { person, home, env: o.env ?? {} };
+  /** Files with credentials are the person's to show, whatever a rule or a work directory opens. */
+  const secretAt = (tool: string, real: string[]) => {
+    const secrets = secretPaths(homes, work).map((path) => path.toLowerCase());
+    // A search below a directory prints what it finds in them; names alone (Glob) give nothing away.
+    return real.map((path) => path.toLowerCase()).some((path) => secrets.some((secret) => within(secret, path) || (tool === "Grep" && within(path, secret))));
+  };
   const readable = [...work, ...["outputs", "memory"].map((sub) => join(home, sub)), ...(o.readable ?? []).map(realTarget), "/dev/null", "/dev/stdin"];
   const writable = (o.writable ?? []).map(realTarget);
   const read = (list: string[] | undefined) => (list ?? []).flatMap((text) => parseRule(text) ?? []);
@@ -90,6 +98,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (mode === "bypassPermissions") return ALLOW;
     if (kind === "read") {
       if (hit(asked)) return ask(`a rule asks before reading ${path}`);
+      if (secretAt(tool, real)) return ask(tool === "Grep" ? `files with keys or tokens are in ${path}` : `${path} is where keys or tokens are kept`);
       const all = real.every((p) => inside(readable, p) || inside(writable, p) || allowed.some((r) => fileRule(r, "read", tool, p, p) || (r.content !== undefined && fileRule(r, "write", tool, p, p))));
       return all ? ALLOW : ask(`${path} is outside the work directories`);
     }
@@ -152,11 +161,15 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (outside) return ask("it runs outside the sandbox");
     const questioned = asked.filter((r) => r.tool === "Bash").find((r) => mentions(r.content, text, parts, person));
     if (questioned) return ask(`the rule Bash(${questioned.content ?? "*"}) asks first`);
+    const secret = reading.readOnly && reading.paths.find((path) => secretAt(o.sandboxed() ? "Read" : "Grep", places(path)));
+    // The sandbox would refuse it after the person said yes.
+    if (secret && o.sandboxed()) return deny(`The command was not run: keys or tokens are kept in ${secret}, and commands cannot read them. If the work really needs one of these files, use Read on it: the person is asked.`);
+    if (secret) return ask(`it reads ${secret}, where keys or tokens are kept`);
     if (reading.readOnly) return strictest(reading.paths.map((path) => file("Read", "read", path)));
     if (allowed.some((r) => r.tool === "Bash" && (r.content === undefined || r.content === text.trim()))) return ALLOW;
     if (!parsed.why && parts.length && !open(text, cwd).length) return ALLOW;
     if (mode === "acceptEdits" && o.sandboxed()) {
-      const danger = drastic(text, person) ?? (wantsNetwork(text) ? "it uses the network" : null);
+      const danger = drastic(text, person) ?? (callsSpace(text) ? "it calls the Space, outside the sandbox" : null) ?? (wantsNetwork(text) ? "it uses the network" : null);
       // A deny rule cannot be checked in what is not understood, so then the person looks at it.
       return danger ? ask(danger) : programs(text, person) === null && denied.some((r) => r.tool === "Bash") ? ask("it cannot be checked against the rules that forbid commands") : ALLOW;
     }
@@ -191,6 +204,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (access.kind === "read" || access.kind === "write") {
       const real = access.paths.flatMap(places);
       if (access.kind === "write" && real.some((p) => guardedPath(p, { person, home }))) return [];
+      if (secretAt(tool, real)) return [];
       const name = access.kind === "read" ? "Read" : "Edit";
       return [...new Set(real.map((p) => work.find((dir) => within(dir, p)) ?? dirname(p)))].filter((dir) => dir !== "/" && dir !== person).slice(0, 3).map((dir) => `${name}(/${escaped(dir)}/**)`);
     }
