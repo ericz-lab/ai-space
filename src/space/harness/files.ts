@@ -50,7 +50,7 @@ export function unseen(files: FileMemory, path: string, mtimeMs: number, whole =
   const seen = files.seen(path);
   if (!seen) return `You have not read ${path} yet. Read it first, then make the change.`;
   if (seen.mtimeMs !== mtimeMs) return `${path} has changed since you last read it (the person, a command or another agent changed it). Read it again, then make the change.`;
-  if (whole && seen.partial) return `You have read only a part of ${path}, and Write would replace all of it. Use Edit to change a part, or read the rest first.`;
+  if (whole && seen.partial) return `You have read only a part of ${path}, and Write would replace all of it. Use Edit to change a part, or read the rest first. If all of it is meant to go, delete the file first, then Write it.`;
   return undefined;
 }
 

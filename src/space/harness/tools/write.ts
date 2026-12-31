@@ -20,10 +20,11 @@ async function write(path: string, content: string, ctx: ToolContext): Promise<T
   const refused = info.size > 0 ? unseen(ctx.files, path, info.mtimeMs, true) : undefined;
   if (refused) return failed(refused);
   const before = readText(await Bun.file(path).bytes());
+  if (!before) return failed(`${path} is not UTF-8 text, so you have not seen what is really in it, and Write does not replace it. To change text in another encoding, use Bash with \`iconv\`. If all of it is meant to go, delete the file first, then Write it.`);
   // A model writes \n; a file that has \r\n or a byte order mark keeps them, or its whole diff would be noise.
-  const ends = before?.crlf && !content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content;
-  const text = before?.bom && !ends.startsWith("\uFEFF") ? `\uFEFF${ends}` : ends;
-  const old = before?.text.split("\n") ?? [], next = content.replace(/\r\n/g, "\n").split("\n");
+  const ends = before.crlf && !content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content;
+  const text = before.bom && !ends.startsWith("\uFEFF") ? `\uFEFF${ends}` : ends;
+  const old = before.text.split("\n"), next = content.replace(/\r\n/g, "\n").split("\n");
   ctx.files.saw(path, await writeWhole(path, text));
   let top = 0, bottom = 0;
   while (top < old.length && top < next.length && old[top] === next[top]) top++;
@@ -33,7 +34,7 @@ async function write(path: string, content: string, ctx: ToolContext): Promise<T
   const above = old.slice(Math.max(0, top - 3), top), below = old.slice(old.length - bottom, old.length - bottom + 3);
   const start = top - above.length + 1;
   const hunk = { oldStart: start, oldLines: above.length + gone.length + below.length, newStart: start, newLines: above.length + come.length + below.length, lines: [...above.map((l) => ` ${l}`), ...gone.map((l) => `-${l}`), ...come.map((l) => `+${l}`), ...below.map((l) => ` ${l}`)] };
-  return { content: `Wrote ${path} (${size}), replacing what was there.`, detail: { type: "update", filePath: path, structuredPatch: before ? drawn([hunk]) : [] } };
+  return { content: `Wrote ${path} (${size}), replacing what was there.`, detail: { type: "update", filePath: path, structuredPatch: drawn([hunk]) } };
 }
 
 export const writeTool = defineTool({

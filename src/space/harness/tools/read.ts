@@ -101,10 +101,13 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
   }
   const got = await linesOf(path, encoding, offset, limit, info.size);
   if (!got.shown.length) return failed(`${path} has only ${got.total} lines; there is no line ${offset}. Read it with a smaller offset.`);
-  sawLines(ctx.files, path, info.mtimeMs, got.from, got.to, got.ended ? got.total : Number.MAX_SAFE_INTEGER);
+  // A line that was cut was not seen, whatever is read after it.
+  if (got.cutLines) ctx.files.saw(path, info.mtimeMs, true);
+  else sawLines(ctx.files, path, info.mtimeMs, got.from, got.to, got.ended ? got.total : Number.MAX_SAFE_INTEGER);
   const more = !got.ended || got.to < got.total;
   const notes = [
     more ? `Lines ${got.from} to ${got.to} of ${got.ended ? got.total : "many more"}. To go on, Read with offset ${got.to + 1}. To find something, use Grep.` : "",
+    got.cutLines ? "Long lines were cut; change this file with Edit, not Write." : "",
     encoding !== "utf-8" ? `The file is ${encoding.toUpperCase()}, which Edit cannot change.` : "",
     got.shown.some((l) => l.includes("\uFFFD")) ? "Some bytes are not UTF-8 and show as \uFFFD." : "",
   ].filter(Boolean);

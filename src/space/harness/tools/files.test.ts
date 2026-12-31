@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../../testing.ts";
 import { call, testContext } from "../testing-context.ts";
@@ -75,9 +75,9 @@ describe("Read", () => {
     const ctx = fresh(), path = join(ctx.root, "min.js");
     writeFileSync(path, `${"x".repeat(3_000_000)}\nend`);
     const got = await call(readTool, { file_path: path }, ctx);
-    expect(got.text.length).toBeLessThan(2200);
+    expect(got.text.length).toBeLessThan(2300);
     expect(got.text).toContain("[cut: the line has 3,000,000 characters]");
-    expect(got.text).toEndWith("2\tend");
+    expect(got.text).toContain("\n2\tend\n");
     writeFileSync(path, `${"y".repeat(1000)}\n`.repeat(500));
     const large = await call(readTool, { file_path: path }, ctx);
     expect(large.text.length).toBeLessThan(83_000);
@@ -237,6 +237,26 @@ describe("Write", () => {
     expect((await call(writeTool, { file_path: other, content: "x" }, ctx)).isError).toBeUndefined();
     mkdirSync(join(ctx.root, "dir"));
     expect((await call(writeTool, { file_path: "dir", content: "x" }, ctx)).text).toContain("is a directory");
+  });
+
+  test("replaces nothing that Read could not show", async () => {
+    const ctx = fresh(), path = join(ctx.root, "f.txt");
+    const write = () => call(writeTool, { file_path: path, content: "new\n" }, ctx);
+    for (const bytes of [new Uint8Array([0x2f, 0x2f, 0xc4, 0xe3, 0x0a]), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hi\n", "utf16le")]), PNG]) {
+      writeFileSync(path, bytes);
+      await call(readTool, { file_path: path }, ctx);
+      expect(await write()).toMatchObject({ isError: true, text: expect.stringContaining("not UTF-8 text") });
+      expect(await Bun.file(path).bytes()).toEqual(new Uint8Array(bytes));
+    }
+    // On purpose: the old file goes first.
+    rmSync(path);
+    expect((await write()).text).toContain("Created");
+
+    writeFileSync(path, `a = 1\n${"x".repeat(5000)}\n`);
+    expect((await call(readTool, { file_path: path }, ctx)).text).toContain("Long lines were cut");
+    expect(await write()).toMatchObject({ isError: true, text: expect.stringContaining("only a part") });
+    expect((await call(editTool, { file_path: path, old_string: "a = 1", new_string: "a = 2" }, ctx)).isError).toBeUndefined();
+    expect(await text(path)).toBe(`a = 2\n${"x".repeat(5000)}\n`);
   });
 
   test("what a client draws of a very large change is bounded", async () => {
