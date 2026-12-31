@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { browserPartition, chromeIdentity, isAccount, parseAct, typedAddress } from "./browser.ts";
+import { browserPartition, chromeIdentity, isAccount, messageParts, parseAct, typedAddress } from "./browser.ts";
 
 test("its pages say Chrome, of the version they run on, the same in both places", () => {
   const i = chromeIdentity({ chrome: "156.0.8078.100", platform: "darwin", systemVersion: "27.0.0", arch: "arm64" });
@@ -26,4 +26,14 @@ test("an account names a partition of its own and nothing else", () => {
 test("the bar sends only what it can do", () => {
   expect(parseAct({ do: "tab", id: 3, more: 1 })).toEqual({ do: "tab", id: 3 });
   for (const bad of [null, "x", { do: "tab" }, { do: "eval" }, { do: "go" }]) expect(parseAct(bad)).toBeNull();
+});
+
+test("a long message goes in parts that make it again, each under the socket's limit also in Chinese", () => {
+  expect(messageParts("short")).toEqual(["short"]);
+  const long = "图".repeat(700_001);
+  const parts = messageParts(long);
+  for (const p of parts) expect(Buffer.byteLength(p)).toBeLessThan(1024 * 1024);
+  const read = parts.map((p) => JSON.parse(p) as { part: string; last: boolean });
+  expect(read.map((p) => p.part).join("") === long).toBe(true);
+  expect(read.map((p) => p.last)).toEqual([false, false, true]);
 });

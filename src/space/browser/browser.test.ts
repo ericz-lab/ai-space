@@ -169,7 +169,10 @@ test("a task in the desktop client: only a person's client offers it, both sides
     const m = fieldsOrNull(JSON.parse(String(e.data))) ?? {};
     seen.push(m);
     const value = m.op === "where" ? { url: "https://shop.example/", title: "Shop" } : m.op === "goto" || m.op === "snapshot" ? { text: "@1 button \"Save\"" } : {};
-    client.send(JSON.stringify({ id: m.id, value }));
+    if (m.op !== "cdp") return client.send(JSON.stringify({ id: m.id, value }));
+    // A screenshot is longer than one message may be.
+    const whole = JSON.stringify({ id: m.id, value: { data: "p".repeat(1_500_000) } });
+    for (let i = 0; i < whole.length; i += 500_000) client.send(JSON.stringify({ part: whole.slice(i, i + 500_000), last: i + 500_000 >= whole.length }));
   };
   await new Promise((r) => { client.onopen = r; });
   expect((await call("", { name: "x", url: "https://example.com", in: "client", account: "../x" })).status).toBe(400);
@@ -185,6 +188,7 @@ test("a task in the desktop client: only a person's client offers it, both sides
   expect((await call(`/${task.id}/act`, { do: "snapshot" })).status).toBe(409);
   await press("give", "agent");
   expect((await call(`/${task.id}/act`, { do: "snapshot" })).body.text).toContain("Save");
+  expect(String((await call(`/${task.id}/act`, { do: "screenshot" })).body.png).length).toBe(1_500_000);
   expect(seen.filter((m) => m.op === "control").map((m) => m.who)).toEqual(["person", "agent"]);
   client.close();
   for (let i = 0; i < 100 && (await service.list()).length; i++) await Bun.sleep(10);

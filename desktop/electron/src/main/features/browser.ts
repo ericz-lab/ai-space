@@ -4,6 +4,7 @@
  * (src/space/browser/client.ts). Only the Space of this computer: another one's agents would work with
  * the sign-ins kept here.
  */
+import { messageParts } from "../../shared/browser.ts";
 import { isLocalSpace } from "../../shared/preview.ts";
 import { ClientBrowser } from "../browser/window.ts";
 import type { Fields } from "../browser/page.ts";
@@ -77,7 +78,8 @@ class EngineLink {
     if (!isFields(m)) return;
     const task = String(m.task);
     const say = (o: Fields) => {
-      if (this.socket === ws) ws.send(JSON.stringify(o));
+      if (this.socket !== ws) return;
+      for (const part of messageParts(JSON.stringify(o))) ws.send(part);
     };
     try {
       if (m.op === "open") await this.browser.open(task, { name: String(m.name ?? ""), account: m.account }, (event, more) => say({ ...more, event, task }));

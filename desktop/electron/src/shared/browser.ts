@@ -80,3 +80,11 @@ export function parseAct(raw: unknown): BrowserAct | null {
   if (m.do === "new" || m.do === "back" || m.do === "forward" || m.do === "reload" || m.do === "take" || m.do === "give") return { do: m.do };
   return null;
 }
+
+/** A message as the Space's socket takes it, at most 1 MiB each: whole, or in parts it puts together again (src/space/browser/client.ts). */
+export function messageParts(message: string, size = 250_000): string[] {
+  if (message.length <= size) return [message];
+  const parts: string[] = [];
+  for (let i = 0; i < message.length; i += size) parts.push(JSON.stringify({ part: message.slice(i, i + size), last: i + size >= message.length }));
+  return parts;
+}

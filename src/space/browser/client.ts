@@ -7,10 +7,12 @@ import type { Page, PageEvents } from "./page.ts";
 /**
  * The desktop client on this computer as the browser under the tasks (docs/browser.md#in-the-client).
  * It connects here by itself (GET /api/browser/engine, a person's client only) and one socket carries
- * every task: `{ id, op, task, … }` down, `{ id, value | error }` and `{ event, task, … }` up.
+ * every task: `{ id, op, task, … }` down, `{ id, value | error }` and `{ event, task, … }` up. A socket's
+ * message holds at most 1 MiB (terminal/api.ts), so a longer one, a screenshot, comes as `{ part, last }`s.
  */
 
 const CALL_MS = 45_000;
+const MAX_MESSAGE = 40_000_000;
 
 type Socket = ServerWebSocket<WsData>;
 type Pending = { task: string; resolve: (v: Fields) => void; reject: (e: Error) => void };
@@ -18,6 +20,7 @@ type Pending = { task: string; resolve: (v: Fields) => void; reject: (e: Error) 
 export class ClientDoor {
   private ws?: Socket;
   private next = 1;
+  private parts = "";
   private readonly pending = new Map<number, Pending>();
   private readonly pages = new Map<string, PageEvents>();
 
@@ -32,6 +35,7 @@ export class ClientDoor {
         const before = this.ws;
         if (before) this.lost("another client took over");
         this.ws = ws;
+        this.parts = "";
         before?.close(4000, "another client took over");
       },
       message: (ws, raw) => {
@@ -90,6 +94,14 @@ export class ClientDoor {
       m = decode(raw, fields, "the client's message");
     } catch {
       return;
+    }
+    if (typeof m.part === "string") {
+      if (this.parts.length + m.part.length > MAX_MESSAGE) return this.ws?.close(4009, "message too long");
+      this.parts += m.part;
+      if (m.last !== true) return;
+      const whole = this.parts;
+      this.parts = "";
+      return this.receive(whole);
     }
     if (typeof m.event === "string") {
       const task = String(m.task);
