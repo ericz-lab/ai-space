@@ -194,3 +194,8 @@ test("a task in the desktop client: only a person's client offers it, both sides
   for (let i = 0; i < 100 && (await service.list()).length; i++) await Bun.sleep(10);
   expect(await service.list()).toEqual([]);
 });
+
+test("SPACE_BROWSER_IN is where a task that names no browser opens, and another does not stand in for it", async () => {
+  const at = new BrowserService({ env: { ...process.env, SPACE_BROWSER_ENABLED: "1", SPACE_BROWSER_EGO: join(import.meta.dir, "testing-ego.ts"), SPACE_BROWSER_IN: "client" }, notify: async () => {} });
+  await expect(at.open({ name: "x", url: "https://example.com", account: "" })).rejects.toThrow("client");
+});

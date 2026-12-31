@@ -280,10 +280,13 @@ export class BrowserService {
 
   // The browser's side.
 
-  /** The browser asked for, else ego where it is installed, else the client. */
+  /** The browser asked for, else the machine's own choice (`SPACE_BROWSER_IN`), else ego where it is installed, else the client. */
   private where(asked: string): Where {
     if (asked === "ego" || asked === "client") return asked;
     if (asked) throw new BrowserError(400, "in is ego or client");
+    const set = this.opts.env.SPACE_BROWSER_IN?.trim();
+    // Not another browser in the chosen one's place: its sign-ins are not the ones the person means.
+    if (set === "ego" || set === "client") return set;
     return !findEgo(this.opts.env) && this.client.connected ? "client" : "ego";
   }
 

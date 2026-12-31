@@ -27,7 +27,7 @@ An account is one of ego's profiles (`space browser accounts`); without `--accou
 
 ## In the client
 
-The desktop client has a browser of its own (Space › Browser): a window with tabs, the person's and those of agents' tasks side by side. It is the Chromium the client already carries, so nothing is installed for it. `space browser open --in client` opens a task there; without `--in`, ego is used where it is installed, else the client.
+The desktop client has a browser of its own (Space › Browser): a window with tabs, the person's and those of agents' tasks side by side. It is the Chromium the client already carries, so nothing is installed for it. `space browser open --in client` opens a task there; without `--in`, what `SPACE_BROWSER_IN` names is used, else ego where it is installed, else the client.
 
 - **Spaces.** The person's tabs are one space, and each task is another with every page it opened. The bar lists them once there is a task, and shows the tabs of one at a time. A task that starts, opens a page or closes one changes nothing in the space the person is at, nor takes their keyboard; a page handed to them comes up by itself only while they are not in this window. Ending a task's space ends the task. Spaces keep pages apart, not sign-ins: those are the account's.
 - **Sign-ins** are kept in sessions of the browser's own (`persist:browser`, or `persist:browser-<account>` with `--account`), apart from every Space's. On disk their values are sealed with a key in the system's keychain (`enableCookieEncryption`, `package.ts`); a client run from source with the stock Electron keeps them as plain text, so sign in there with test accounts only. The person signs in once, by hand; the next task finds it.
@@ -96,6 +96,7 @@ Tried on 2026-12-29 from a Mac as the hub with ThinkBook as the peer, both tempo
 ```bash
 # SPACE_BROWSER_ENABLED=1
 # SPACE_BROWSER_EGO=/path/to/ego-browser   # unset = on the search path, then ~/.local/bin
+# SPACE_BROWSER_IN=client                  # ego or client, for a task that names neither; unset = ego where installed, else the client
 ```
 
 ## What is missing
