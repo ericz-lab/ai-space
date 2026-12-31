@@ -33,8 +33,10 @@ test("files written past the list are told soon, then less often", () => {
   const [said] = next(1);
   expect(said).toContain("You changed files 3 times");
   expect(said).toContain('"b" is in progress');
+  expect(next(3)).toHaveLength(1);
   expect(next(5)).toEqual([]);
   expect(next(1)).toHaveLength(1);
+  expect(next(11)).toEqual([]);
   const moved: Todo[] = [open[0]!, { ...open[1]!, status: "completed" }, { ...steps[2]!, status: "in_progress" }, steps[2]!];
   expect(next(9, moved)).toEqual([]);
   expect(next(3, moved)).toHaveLength(1);

@@ -52,8 +52,8 @@ export class Reminders {
   private list = "[]";
   private quiet = 0;
   private writes = 0;
-  /** Writes until the next word on the list: twice as many each time it is left as it is, for a step may take many edits. */
-  private patience = STALE_WRITES;
+  /** How often the model was told of the writes and left the list as it is: a step may take many edits, so it is told ever later. */
+  private ignored = 0;
   private near = false;
   private asked = false;
   private told = new Map<string, number>();
@@ -117,16 +117,16 @@ export class Reminders {
     if (list !== this.list || !open.length) {
       this.list = list;
       this.quiet = this.writes = 0;
-      this.patience = STALE_WRITES;
+      this.ignored = 0;
       return;
     }
     this.quiet++;
     this.writes += writes;
     // With one step left there is nothing to move on to; the end of the turn asks about it.
-    if (this.writes >= this.patience && open.length > 1) {
+    if (this.writes >= STALE_WRITES * Math.max(1, 2 ** (this.ignored - 1)) && open.length > 1) {
       const active = todos.find((t) => t.status === "in_progress");
-      out.push(`You changed files ${this.writes} times since the step list last changed, and it still says ${active ? `"${active.content}" is in progress` : "that no step is in progress"}. The person sees only that. If steps are done, call TodoWrite now, in the same answer as your next call: those steps completed, the next one in_progress. If this step is not done yet, go on.`);
-      this.patience *= 2;
+      out.push(`You changed files ${this.writes} times since the step list last changed, and it still says ${active ? `"${active.content}" is in progress` : "that no step is in progress"}. The person sees only that. Begin your next answer with TodoWrite: what is done completed, the step you are on in_progress; then go on in the same answer. Only if all those changes belong to this one step, leave the list.`);
+      this.ignored++;
     } else if (this.quiet >= STALE_AFTER) {
       out.push(`The step list has not changed for a while:\n${listed(todos)}\nIf a step is done or the plan is different now, call TodoWrite with the whole list as it stands. If it is right, go on.`);
     } else return;
