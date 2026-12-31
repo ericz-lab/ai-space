@@ -653,8 +653,8 @@ export type Finds = {
   /** The folder the pattern starts in, and the pattern's names below it. */
   dir: string;
   pattern: string[];
-  /** Goes through the folders: into which, and which files count. */
-  deep?: { enters(name: string): boolean; prints(name: string): boolean };
+  /** Goes through the folders: into which, and which files count, both by their path. */
+  deep?: { enters(path: string): boolean; prints(path: string): boolean };
 };
 /** They print names, not what is in the files. */
 const NAMES_ONLY = new Set("ls stat du find fd realpath readlink tree test [".split(" "));
@@ -686,11 +686,31 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const values = (flag: string) => texts.flatMap((t) => (t.startsWith(`--${flag}=`) ? [new Bun.Glob(t.slice(flag.length + 3))] : []));
   const [only, not] = [texts.some((t) => t.startsWith("--exclude=")) ? [] : values("include"), values("exclude-dir")];
   const all = texts.some((t) => short(t, /[u.]/) || /^--(hidden|no-ignore|unrestricted)/.test(t));
-  const enters = (entry: string) => !not.some((g) => g.match(entry)) && (!rg || all || !/^(\.|node_modules$)/.test(entry));
-  const deep = { enters, prints: (entry: string) => (!only.length || only.some((g) => g.match(entry))) && (!rg || all || !entry.startsWith(".")) };
+  const globs = rg ? rgGlobs(args) : [];
+  /** The last glob that names it decides, also over what rg would skip by itself. */
+  const said = (path: string) => globs.findLast((g) => g.names(path))?.keep;
+  const own = (path: string) => slashed(path).replace(/^.*\//, "");
+  const deep = {
+    enters: (path: string) => said(path) ?? (!not.some((g) => g.match(own(path))) && (!rg || all || !/^(\.|node_modules$)/.test(own(path)))),
+    prints: (path: string) => said(path) ?? (!globs.some((g) => g.keep) && (!only.length || only.some((g) => g.match(own(path)))) && (!rg || all || !own(path).startsWith("."))),
+  };
   // `ls | rg x` reads what it is given; the others go through the folder they are in.
   const here = roots.length || name === "diff" || (rg && op === "|") ? [] : [...cwds].map((dir): Finds => ({ dir, pattern: [], deep }));
   return [...found, ...roots.flatMap((word) => at(word, deep)), ...here];
+}
+
+/** The files that `-g` and `--iglob` of rg name, to search or, after a `!`, to leave out. */
+function rgGlobs(args: Word[]): { keep: boolean; names(path: string): boolean }[] {
+  return args.flatMap((arg, i) => {
+    const m = /^(?:--(i?)glob(?:=([\s\S]*))?|-[^-ABCEMTdefgjmrt]*g=?([\s\S]*))$/.exec(arg.text);
+    const value = m && (m[2] ?? (m[3] || args[i + 1]?.text));
+    if (!value || arg.dynamic) return [];
+    const keep = !value.startsWith("!"), text = value.replace(/^!?\/?/, "");
+    // From which folder it counts is not looked at: such a glob names too much, so it leaves nothing out.
+    if (!keep && text.includes("/")) return [];
+    const glob = new Bun.Glob((m[1] ? text.toLowerCase() : text).replace(/^!/, "\\!"));
+    return [{ keep, names: (path) => (m[1] ? slashed(path).toLowerCase() : slashed(path)).split("/").some((_, at, parts) => glob.match(parts.slice(at).join("/"))) }];
+  });
 }
 
 /** Also a link to nothing. */

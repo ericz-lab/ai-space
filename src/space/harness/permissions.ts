@@ -198,8 +198,8 @@ export function createPermissions(o: PermissionOptions): Permissions {
         for (const e of left < 0 ? [] : list(folder)) {
           const path = join(folder, e.name);
           if (e.isDirectory()) {
-            if (deep.enters(e.name) && fixed().some((at) => at === null || within(at, path) || within(path, at))) folders.push(path);
-          } else if (deep.prints(e.name) && (e.isSymbolicLink() ? hides(path) : unread.some((r) => pathMatches(r.content!, path, work[0]!, person)))) return path;
+            if (deep.enters(path) && fixed().some((at) => at === null || within(at, path) || within(path, at))) folders.push(path);
+          } else if (deep.prints(path) && (e.isSymbolicLink() ? hides(path) : unread.some((r) => pathMatches(r.content!, path, work[0]!, person)))) return path;
         }
       }
     }
