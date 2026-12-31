@@ -322,6 +322,8 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     const usage: TokenUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     let toolCalls = 0;
     let end: AgentEnd;
+    /** What it had reported when a message kept it at work, the latest first. */
+    const earlier: string[] = [];
     a.running = true;
     a.abort = new AbortController();
     const both = AbortSignal.any([signal, a.abort.signal]);
@@ -345,6 +347,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
         for (const k of Object.keys(usage) as (keyof TokenUsage)[]) usage[k] += end.usage[k];
         toolCalls += end.toolCalls;
         if (end.stop !== "done" || !a.inbox.length || both.aborted) break;
+        if (end.text.trim()) earlier.unshift(`Its report before a message came:\n${end.text.trim()}`);
         a.messages.push(user(a.inbox.splice(0).join("\n\n")));
       }
     } catch (e) {
@@ -353,7 +356,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       a.running = false;
     }
     const said = end.text.trim();
-    const result: AgentResult = { name: a.name, kind: a.kind.name, ok: end.stop === "done" && !!said, stop: end.stop, text: said, usage, toolCalls, ...(end.error ? { error: end.error } : {}) };
+    const result: AgentResult = { name: a.name, kind: a.kind.name, ok: end.stop === "done" && !!said, stop: end.stop, text: [said, ...earlier].filter(Boolean).join("\n\n"), usage, toolCalls, ...(end.error ? { error: end.error } : {}) };
     if (a.worktree && !a.worktree.gone) {
       const changes = await worktreeChanges(a.worktree);
       if (changes) result.worktree = { path: a.worktree.path, branch: a.worktree.branch, changes };
@@ -459,6 +462,6 @@ function reportOf(r: AgentResult): string {
   if (r.ok) return `${r.text}${tree}\n\n[agent "${r.name}" (${r.kind}), ${calls}. ${more}]`;
   if (r.stop === "aborted") return `The agent "${r.name}" was stopped before it finished, after ${calls}. It may have done part of its work.${last}${tree}`;
   if (r.stop === "max_turns") return `The agent "${r.name}" was cut off at its limit of steps, after ${calls}: its work is not finished.${last}${tree}\n\nTo let it go on, tell it so with SendMessage to "${r.name}".`;
-  if (r.stop === "done") return `The agent "${r.name}" ended without a report, after ${calls}. Ask it for one: SendMessage with to "${r.name}".${tree}`;
+  if (r.stop === "done") return `The agent "${r.name}" ended without a report, after ${calls}. Ask it for one: SendMessage with to "${r.name}".${last}${tree}`;
   return `The agent "${r.name}" failed after ${calls}: ${r.error || "no reason was given"}${last}${tree}\n\n${more}`;
 }

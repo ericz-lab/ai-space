@@ -5,7 +5,7 @@ import { loadAgentKinds, toolsFor } from "./agents.ts";
 import { createJobs } from "./jobs.ts";
 import { takeMail } from "./mail.ts";
 import { forAgent, testTeam } from "./testing-team.ts";
-import { lastWords } from "./testing-model.ts";
+import { lastWords, type ScriptedStep } from "./testing-model.ts";
 import { bashTool } from "./tools/bash.ts";
 import { defineTool } from "./tools/define.ts";
 import { writeTool } from "./tools/write.ts";
@@ -180,8 +180,22 @@ describe("messages to agents", () => {
     await t.model.asked(2);
     expect(JSON.stringify(t.model.requests[1]!.messages)).toContain("also this");
     await t.use("SendMessage", { to: "x", message: "and that" });
-    expect((await running).text).toStartWith("Second report.");
+    expect((await running).text).toStartWith("Second report.\n\nIts report before a message came:\nFirst report.\n\n[agent");
     expect(lastWords(t.model.requests[2]!.messages)).toContain("and that");
+  });
+
+  test("a report it gave before a message is not lost when it then fails or says nothing", async () => {
+    const after = async (...steps: ScriptedStep[]) => {
+      const t = team({ tools: [plain("Echo")], steps: [{ text: "First report.", delayMs: 40 }, ...steps] });
+      const running = t.use("Agent", { description: "d", prompt: "p", name: "x" });
+      await t.model.asked(1);
+      await t.use("SendMessage", { to: "x", message: "and that" });
+      return running;
+    };
+    const failed = await after({ error: new ModelError("quota", "used up") });
+    expect(failed).toMatchObject({ isError: true, text: expect.stringMatching(/failed after 0 tool calls: used up.*First report\./s) });
+    const silent = await after({ tools: [{ name: "Echo", input: {} }] }, { text: "", times: 2 });
+    expect(silent).toMatchObject({ isError: true, text: expect.stringMatching(/ended without a report.*First report\./s) });
   });
 
   test("an agent reaches the conversation, and cannot wake another agent that has ended", async () => {
