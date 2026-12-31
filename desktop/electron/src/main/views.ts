@@ -113,6 +113,9 @@ const GESTURE_INPUTS = new Set(["mouseDown", "mouseUp", "keyDown", "rawKeyDown",
 
 export type ViewsOptions = {
   platform: Platform;
+  phone: () => boolean;
+  /** The screen the pages are told of, for a phone that is not there (`--phone --size`). */
+  screenSize?: Pick<Rect, "width" | "height"> | undefined;
   devTools: boolean;
   /** A screenshot run: the window is hidden, the views must keep drawing. */
   quiet: boolean;
@@ -462,6 +465,11 @@ export class Views {
   get shown(): { connId: string; id: string } | null {
     const t = this.active ?? this.activePage;
     return t ? { connId: t.connId, id: t.id } : null;
+  }
+
+  /** What is in front is a picture of the window's page's, under a card or the phone's sheet. */
+  get pictured(): boolean {
+    return this.frozen;
   }
 
   /** A page tab in front: no view, so the one in front leaves (over the panel's frame, as for the Panel). */
@@ -891,6 +899,9 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
+    // `--phone --size`: the page asks its screen whether it is a phone's (src/web/by-finger.ts).
+    const { screenSize } = this.o;
+    if (screenSize && t.shell) view.webContents.on("did-navigate", () => void view.webContents.executeJavaScript(`Object.defineProperties(screen, { width: { value: ${screenSize.width} }, height: { value: ${screenSize.height} } }); 0`).catch(() => {}));
     const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), framed: [], space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], order: ++this.order };
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
@@ -1120,7 +1131,8 @@ export class Views {
     if (!tab || tab.problem || !this.alive(tab) || !this.attached || this.attached !== tab.view || this.leaving) return null;
     const shot = await this.picture(tab).catch(() => null);
     if (!shot || shot.isEmpty()) return null;
-    return shot.toDataURL();
+    // A phone's screen has as many dots as a large monitor and a slower processor: a PNG of it takes a second.
+    return this.o.phone() ? `data:image/jpeg;base64,${shot.toJPEG(80).toString("base64")}` : shot.toDataURL();
   }
 
   /** The window's page drew the picture `freeze` gave it: the view leaves the window. */

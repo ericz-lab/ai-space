@@ -70,6 +70,10 @@ export type ClientState = {
   brand: string;
   version: string;
   platform: Platform;
+  /** This computer is a phone (docs/electron-desktop.md#on-a-linux-phone): no bar, and a sheet with what it had. */
+  phone: boolean;
+  /** That sheet is open. */
+  sheet: boolean;
   lang: Lang;
   dark: boolean;
   settings: Settings;

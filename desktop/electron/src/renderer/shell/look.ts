@@ -16,6 +16,7 @@ export function useLook(s: ClientState | null, look: PanelLook | null): void {
     root.dataset.theme = scheme;
     root.style.colorScheme = scheme;
     root.dataset.platform = s.platform;
+    root.toggleAttribute("data-phone", s.phone);
     root.lang = s.lang === "zh" ? "zh-CN" : "en";
-  }, [s?.dark, s?.platform, s?.lang, JSON.stringify(look)]);
+  }, [s?.dark, s?.platform, s?.phone, s?.lang, JSON.stringify(look)]);
 }

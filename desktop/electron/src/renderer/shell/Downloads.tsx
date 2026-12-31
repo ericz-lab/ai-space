@@ -30,7 +30,7 @@ export const IconDownload = ({ size = 16 }: { size?: number }) => (
   </svg>
 );
 
-const useDownloads = (): DownloadsView => (useShell().s.features.downloads as DownloadsView | undefined) ?? EMPTY_DOWNLOADS;
+export const useDownloads = (): DownloadsView => (useShell().s.features.downloads as DownloadsView | undefined) ?? EMPTY_DOWNLOADS;
 
 /** The button in the bar, its notice and its list. */
 export function DownloadsButton() {
@@ -164,7 +164,6 @@ function DownloadsList({ anchor, items, folderName, onClose }: { anchor: React.R
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
-  const anyFinished = items.some((d) => d.state !== "running");
   return createPortal(
     <div ref={card} className="dk-dl-card" role="dialog" aria-label={w.t("downloadsTitle")} style={at ? { right: at.right, top: at.top } : { visibility: "hidden" }}>
       <div className="dk-dl-head">
@@ -173,21 +172,31 @@ function DownloadsList({ anchor, items, folderName, onClose }: { anchor: React.R
           {w.t("downloadsOpenFolder")}
         </button>
       </div>
+      <DownloadRows items={items} />
+    </div>,
+    document.body,
+  );
+}
+
+/** Every download of this run, and Clear once one is over; also in the phone's sheet (Phone.tsx). */
+export function DownloadRows({ items }: { items: DownloadView[] }) {
+  const { w } = useShell();
+  return (
+    <>
       <ul className="dk-dl-items">
         {!items.length && <li className="dk-dl-empty">{w.t("downloadsEmpty")}</li>}
         {items.map((d) => (
           <Row key={d.id} d={d} />
         ))}
       </ul>
-      {anyFinished && (
+      {items.some((d) => d.state !== "running") && (
         <div className="dk-dl-foot">
           <button className="btn2" onClick={() => void space.invoke("downloads.clear")}>
             {w.t("downloadsClear")}
           </button>
         </div>
       )}
-    </div>,
-    document.body,
+    </>
   );
 }
 
@@ -274,7 +283,7 @@ export function DownloadsPrefs() {
   const set = (patch: { ask?: boolean; openList?: boolean; folder?: null }) => void space.invoke("downloads.set", patch);
   return (
     <>
-      <p className="setnote dk-lead">{w.t("downloadsBody")}</p>
+      <p className="setnote dk-lead">{w.t(s.phone ? "downloadsBodyPhone" : "downloadsBody")}</p>
       <div className="setcard">
         <div className="setrow dk-dl-folder">
           <span className="dk-conn-text">
@@ -298,10 +307,12 @@ export function DownloadsPrefs() {
           <input type="checkbox" role="switch" checked={!!own.ask} onChange={() => set({ ask: !own.ask })} />
         </label>
         <p className="setnote">{w.t("downloadsAskBody")}</p>
-        <label className="setrow">
-          {w.t("downloadsOpenList")}
-          <input type="checkbox" role="switch" checked={!!own.openList} onChange={() => set({ openList: !own.openList })} />
-        </label>
+        {!s.phone && (
+          <label className="setrow">
+            {w.t("downloadsOpenList")}
+            <input type="checkbox" role="switch" checked={!!own.openList} onChange={() => set({ openList: !own.openList })} />
+          </label>
+        )}
       </div>
       <p className="setnote dk-dl-limit">{w.t("downloadsLimit")}</p>
     </>

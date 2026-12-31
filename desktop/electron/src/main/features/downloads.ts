@@ -97,12 +97,15 @@ export const downloadsFeature: Feature = {
       }
     };
 
-    /** A system notification when the client is not in front (a download from Quick Chat, the window hidden). */
+    let last: Notification | null = null;
+    /** A system notification when the client is not in front (a download from Quick Chat, the window hidden); on a phone always, for want of a bar to say it in. */
     const notify = (title: string, body: string, path?: string) => {
-      if (quiet || BrowserWindow.getFocusedWindow() || !Notification.isSupported()) return;
+      if (quiet || (!ctx.phone && BrowserWindow.getFocusedWindow()) || !Notification.isSupported()) return;
+      last?.close();
       const n = new Notification({ title, body, silent: true });
-      if (path) n.on("click", () => shell.showItemInFolder(path));
+      if (path) n.on("click", () => (ctx.phone ? void shell.openPath(path) : shell.showItemInFolder(path)));
       n.show();
+      if (ctx.phone) last = n;
     };
 
     const take = (ses: Session, item: DownloadItem, wc: WebContents | undefined) => {
@@ -122,6 +125,7 @@ export const downloadsFeature: Feature = {
         const name = path ? basename(path) : asked;
         apply({ type: "start", id, name, asked, from, total: item.getTotalBytes(), path, folder: path ? folderName(dirname(path)) : folderName(dir), at: Date.now() });
         ctx.log(downloadLogLine("started", { name, from, total: item.getTotalBytes() }) + (carried ? ` (its ${carried} closed)` : ""));
+        if (ctx.phone) notify(ctx.i18n.t("downloadsStarting", { name }), folderName(dir));
         if (settings().openList) {
           openSeq++;
           publish(true);

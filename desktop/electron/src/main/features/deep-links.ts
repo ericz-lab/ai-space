@@ -2,7 +2,7 @@
  * `aispace://` links (core's `parseDeepLink`): `show` (or none) brings the window,
  * `open?app=<id>` that app's tab in the Space on show (a built-in's name, `settings` or
  * `builtin:settings`, that built-in's tab), `inbox` the Inbox's tab, `settings` the client's own settings, `chat?agent=&text=`
- * Quick Chat on that agent with the text in its field, never sent (20,000 characters at most). The client registers itself for the scheme
+ * Quick Chat (on a phone a new conversation) on that agent with the text in its field, never sent (20,000 characters at most). The client registers itself for the scheme
  * (the packaged app also declares it, package.ts).
  */
 import { app } from "electron";
@@ -46,6 +46,8 @@ export const deepLinksFeature: Feature = {
         ctx.windows.show();
         return ctx.nav.go("/settings");
       }
+      // A phone has no Quick Chat: a new conversation of the Space's, the words in its box.
+      if (ctx.phone) return ctx.nav.panel({ hash: `chat=${encodeURIComponent(l.agent ?? "")}${l.text ? `&text=${encodeURIComponent(l.text)}` : ""}`, front: true });
       // Quick Chat takes it (src/main/features/quick-chat.ts): the text goes into its field, unsent.
       return ctx.commands.run("quickChat.open", { ...(l.agent ? { agent: l.agent } : {}), ...(l.text ? { text: l.text } : {}) });
     });

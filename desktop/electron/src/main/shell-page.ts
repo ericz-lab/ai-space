@@ -118,8 +118,9 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     doc++;
     css = null;
     take();
-    // Before the page first draws: an app it opens on would be a card for a moment.
+    // Before the page first draws: an app it opens on would be a card for a moment, and a phone's page a computer's.
     frames();
+    if (o.window()?.phone) top();
     if (here()) void carry();
   });
   wc.on("dom-ready", () => {

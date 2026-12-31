@@ -13,6 +13,7 @@ import { useLook } from "./look.ts";
 import { keepLook, lookOf, usePanelReport } from "./panel-reports.ts";
 import { Panels } from "./Panels.tsx";
 import "./frame-bridge.ts";
+import { PhoneHead, PhoneSheet } from "./Phone.tsx";
 import { TopBar } from "./TopBar.tsx";
 import "../../../../../src/web/styles.css";
 import "./shell.css";
@@ -62,10 +63,10 @@ function Shell() {
     return () => clearTimeout(id);
   }, [!!s, route, shellDrawn]);
 
-  const w = useMemo(() => (s ? words(s.lang, s.brand) : null), [s?.lang, s?.brand]);
+  const w = useMemo(() => (s ? words(s.lang, s.brand, s.phone) : null), [s?.lang, s?.brand, s?.phone]);
   // The new shell lists the client's sections in its Settings: their names and icons are drawn here, where they are at hand.
   useEffect(() => {
-    if (w) void space.invoke("clientSettings.items", clientItems(w));
+    if (w) void space.invoke("clientSettings.items", clientItems(w, s?.phone));
   }, [w]);
   if (!s || !w) return null;
   // Under a tab the panel shows until the tab's view covers it (a new tab is drawn off the window
@@ -74,11 +75,12 @@ function Shell() {
   return (
     <StateContext.Provider value={{ s, w }}>
       <div className="dk-window">
-        {!s.shellHead && <TopBar />}
+        {!s.shellHead && (s.phone ? <PhoneHead /> : <TopBar />)}
         <main className="dk-body">
           <Panels shown={panelShown} onDrawn={drawn} />
           {entry?.render(route, s)}
         </main>
+        {s.phone && <PhoneSheet />}
       </div>
     </StateContext.Provider>
   );

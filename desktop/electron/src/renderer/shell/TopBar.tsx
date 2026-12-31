@@ -23,19 +23,17 @@ import type { CSSProperties, MouseEvent } from "react";
 import { hostOf } from "../../core/url.ts";
 import type { TabView } from "../../shared/state.ts";
 import { barTint } from "../../shared/tint.ts";
-import { space, spaceImage, useShell } from "./bridge.ts";
+import { space, useShell } from "./bridge.ts";
 import { DownloadsButton } from "./Downloads.tsx";
+import { shownTab, STATUS_CLASS, STATUS_WORD, TabIcon } from "./Phone.tsx";
 import { IconBack, IconBrowser, IconChevron, IconClose, IconForward, IconHome, IconMaximize, IconMinimize, IconReload, IconRestore, IconScreens, IconSettings, IconWinClose } from "./icons.tsx";
-
-const STATUS_CLASS: Record<string, string> = { ready: "ok", connecting: "wait", signin: "warn", unpaired: "bad", unreachable: "bad", incompatible: "bad" };
 
 export function TopBar() {
   const { s, w } = useShell();
   const conn = s.connections.find((c) => c.id === s.selected);
   const status = conn ? s.status[conn.id] : undefined;
   const live = conn ? s.live[conn.id] : undefined;
-  const shownTab = s.route.startsWith("/app/") ? decodeURIComponent(s.route.slice(5)) : undefined;
-  const tab = s.tabs.find((x) => x.id === shownTab);
+  const tab = shownTab(s);
   const welcome = s.route === "/welcome";
   const mac = s.platform === "darwin";
   const fullScreen = !!s.window?.fullScreen;
@@ -50,7 +48,7 @@ export function TopBar() {
     const r = e.currentTarget.getBoundingClientRect();
     void space.invoke("space.menu", Math.round(r.left), Math.round(r.bottom + 4));
   };
-  const statusWord = status ? w.t(({ ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unpaired: "unpairedState", unreachable: "statusUnreachable", incompatible: "statusIncompatible" } as const)[status.kind]) : "";
+  const statusWord = status ? w.t(STATUS_WORD[status.kind]) : "";
 
   return (
     <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}${inShell ? " rail-ground" : ""}`} data-tint={tint?.tone} style={tint ? ({ "--dk-tint": tint.color, ...(tint.fade ? { "--dk-tint-fade": `${tint.fade.ms}ms`, "--dk-tint-ease": tint.fade.ease } : {}) } as CSSProperties) : undefined}>
@@ -76,7 +74,7 @@ export function TopBar() {
             </button>
           </div>
           {s.tabs.map((x) => (
-            <Tab key={x.id} tab={x} on={x.id === shownTab} connId={conn.id} spaceUrl={conn.url} />
+            <Tab key={x.id} tab={x} on={x === tab} />
           ))}
           {inShell && settings && (
             <div className="dk-tab on" data-tab="settings">
@@ -135,13 +133,12 @@ function History({ tab }: { tab: TabView }) {
   );
 }
 
-function Tab({ tab, on, connId, spaceUrl }: { tab: TabView; on: boolean; connId: string; spaceUrl: string }) {
+function Tab({ tab, on }: { tab: TabView; on: boolean }) {
   const { w } = useShell();
-  const icon = spaceImage(connId, spaceUrl, tab.icon);
   return (
     <div className={`dk-tab${on ? " on" : ""}${tab.loading ? " dk-tab-loading" : ""}`} title={`${tab.title}\n${hostOf(tab.url)}`}>
       <button className="dk-tab-main" onClick={() => void space.invoke("tabs.select", tab.id)}>
-        {icon ? <img src={icon} alt="" /> : <i className={`dk-tab-glyph${tab.icon && !/^(\/|\.|https?:)/i.test(tab.icon) ? " emoji" : ""}`}>{tab.icon && !/^(\/|\.|https?:)/i.test(tab.icon) ? tab.icon : tab.title.slice(0, 1).toUpperCase()}</i>}
+        <TabIcon tab={tab} />
         <span>{tab.title}</span>
       </button>
       <button className="dk-tab-close" onClick={() => void space.invoke("tabs.command", tab.id, "close")} title={w.t("closeTab")} aria-label={w.t("closeTab")}>

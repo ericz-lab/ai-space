@@ -40,7 +40,7 @@ export const sectionRoute = (key: string) => `/settings/${encodeURIComponent(key
  * The window around the page, given to it to draw its top (src/web/shell/client-window.ts, whose attributes these are):
  * the client's bar goes once the page says how high its own head is. Null takes it back.
  */
-export type ShellWindow = { name: string; state: "ok" | "wait" | "warn" | "bad"; status: string; room: number; back: boolean; forward: boolean };
+export type ShellWindow = { name: string; state: "ok" | "wait" | "warn" | "bad"; status: string; room: number; back: boolean; forward: boolean; phone?: true };
 const WINDOW_ATTR = "data-client-window";
 const HEAD_ATTR = "data-window-head";
 export const windowScript = (w: ShellWindow | null) => `(() => { const r = document.documentElement, v = ${JSON.stringify(w && JSON.stringify(w))};
