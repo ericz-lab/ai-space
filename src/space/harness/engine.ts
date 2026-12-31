@@ -45,6 +45,8 @@ export type Conversation = {
   files: Files;
   /** The system prompt for the tools and the model of now; the same words as long as those are the same. */
   system(): Promise<string[]>;
+  /** What the prompt does not say yet: MCP servers that came later. */
+  news(): string[];
 };
 
 export type EngineParts = {
@@ -65,7 +67,7 @@ export type EngineParts = {
   /** Settles when the tools of the MCP servers are there, or will not be. */
   ready(): Promise<void>;
   tools(): Tool[];
-  mcp(): { name: string; status: string }[];
+  mcp(): { name: string; status: string; /** Why it is not there. */ error?: string }[];
   skills(): Promise<Skill[]>;
   agentKinds(): string[];
   permissions: EnginePermissions;
@@ -514,6 +516,7 @@ export class Engine {
     remind(folderReminder(await conv.instructions.touch(this.touched.splice(0))));
     const changed = await changedOutside(conv.files, conv.files.all().map(([path]) => path));
     const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / contextWindow(p.state.model, p.env);
+    for (const text of conv.news()) remind(text);
     for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed, writes: this.writes })) remind(text);
     this.writes = 0;
     return out;
@@ -721,7 +724,7 @@ export class Engine {
       `**Sandbox**: ${f.sandbox}`,
       `**Background jobs**: ${f.jobs.length ? f.jobs.map((j) => `${j.description} (${j.id})`).join("; ") : "none"}`,
       `**Steps**: ${todos.length ? `${todos.filter((t) => t.status === "completed").length} of ${todos.length} done${now ? `, now: ${now.content}` : ""}` : "no list"}`,
-      ...(f.mcp_servers.length ? [`**MCP servers**: ${f.mcp_servers.map((s) => `${s.name} (${s.status})`).join(", ")}`] : []),
+      ...(f.mcp_servers.length ? [`**MCP servers**: ${f.mcp_servers.map((s) => `${s.name} (${s.status}${s.error ? `: ${s.error}` : ""})`).join(", ")}`] : []),
       `**Session**: ${f.session_id}`,
       `**Directory**: ${f.cwd}`,
     ]

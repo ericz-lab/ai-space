@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
 import { sendMail } from "./mail.ts";
+import { memoryDir } from "./memory.ts";
 import type { Line } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
@@ -76,6 +77,55 @@ test("/clear begins another session, and the old one is still there to resume", 
   const again = await start({ resume: old });
   await again.say("back");
   expect(sent()).toContain("the first words");
+});
+
+test("what was saved in one conversation is known after /clear, and does not change the prompt of the one that saved it", async () => {
+  const at = join(root, "cats");
+  mkdirSync(at);
+  script("Hello.", "Noted.", "Mochi.");
+  const { say } = await start({ cwd: at });
+  await say("hi");
+  await Bun.write(join(memoryDir(home, at), "cat.md"), "---\nname: The cat is Mochi\ndescription: d\n---\nMochi.\n");
+  await say("remember my cat");
+  expect(model.requests.at(-1)!.system).toEqual(model.requests.at(-2)!.system);
+  await say("/clear");
+  await say("my cat?");
+  expect(JSON.stringify(model.requests.at(-1)!.system)).toContain("[The cat is Mochi](cat.md)");
+});
+
+const mcp = (...args: string[]) => JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts"), ...args] } } });
+const system = () => JSON.stringify(model.requests.at(-1)!.system);
+
+test("why an MCP server is not there is told at once and in /status", async () => {
+  const { say, notes } = await start({ mcpConfigs: [mcp("die")] });
+  expect((await say("/status")).result).toMatch(/fake \(failed: its program ended with exit code 1\. Its last words: no licence found\)/);
+  expect(notes).toEqual([expect.stringMatching(/^The MCP server fake is not available: [\s\S]*no licence found/)]);
+  script("Hello.");
+  await say("hi");
+  expect(system()).toContain("Not available when this conversation started: fake.");
+});
+
+test("the model reads what an MCP server says of its tools; one that comes later is a reminder, and the prompt stays", async () => {
+  script("Hello.");
+  await (await start({ mcpConfigs: [mcp()] })).say("hi");
+  expect(system()).toContain("fake:\\n> Say please.");
+
+  const flag = join(root, "later");
+  const { say } = await start({ mcpConfigs: [mcp("later", flag)] });
+  script("Hello.");
+  await say("hi");
+  const before = system();
+  expect(before).not.toContain("Say please.");
+  await Bun.write(flag, "");
+  const has = () => model.requests.at(-1)!.tools.some((t) => t.name === "mcp__fake__echo");
+  for (let i = 0; i < 100 && !has(); i++) {
+    script("Not yet.");
+    await say("and now?");
+    await Bun.sleep(10);
+  }
+  expect(has()).toBe(true);
+  expect(sent().split("Say please.")).toHaveLength(2);
+  expect(system()).toBe(before);
 });
 
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {

@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { array, boolean, type Decoder, decode, DecodeError, type Fields, fields, fieldsOrNull, isFields, number, object, optional, record, string } from "../decode.ts";
+import { sniffImage } from "../model/images.ts";
+import { cutText } from "../text.ts";
 import { cutMiddle, keepText, RESULT_CHARS } from "./output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
 import { howToTrust, isFile, projectDirs, type Settings, trusted } from "./settings.ts";
@@ -9,7 +11,7 @@ import type { ImageBlock, JsonSchema, TextBlock, Tool, ToolContext, ToolOutcome 
 /**
  * MCP servers as tools `mcp__<server>__<tool>`: over stdio (a program the harness starts) and streamable HTTP. All
  * connect at once in the background; one that fails or dies is an error in its own calls, never the end of a turn,
- * and the next call starts it again.
+ * and the next call starts it again. One that never was there has no tools to call and is tried again by itself.
  */
 
 export type McpConfig =
@@ -20,6 +22,8 @@ export type McpServerView = { name: string; status: "pending" | "connected" | "f
 
 const PROTOCOL = "2025-06-18";
 const START_MS = 30_000;
+/** The pauses before a server that never was there is tried again. A program that ends at once would mostly end again (or ask for a login again), so it gets one more try. */
+const RETRY_MS = { http: [5_000, 15_000, 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000], stdio: [30_000] };
 const CALL_MS = 10 * 60_000;
 const MAX_DESCRIPTION = 2000;
 
@@ -94,7 +98,7 @@ function configOf(raw: unknown, where: string, env: Record<string, string | unde
 
 // ---------------------------------------------------------------- the servers
 
-export type McpOptions = { cwd: string; env: Record<string, string | undefined>; /** Milliseconds a server has to start, and one call has where its config says nothing. */ startMs?: number; callMs?: number; /** Tools or a server's state changed. */ onChange?(): void };
+export type McpOptions = { cwd: string; env: Record<string, string | undefined>; /** Milliseconds a server has to start, and one call has where its config says nothing. */ startMs?: number; callMs?: number; /** The pauses between the tries to reach a server that was not there. */ retryMs?: number[]; /** A server could not be reached when the session began. */ onFail?(server: string, why: string): void; /** Tools or a server's state changed. */ onChange?(): void };
 export type McpServers = {
   /** All servers have connected or failed. */
   ready: Promise<void>;
@@ -105,14 +109,24 @@ export type McpServers = {
 
 export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): McpServers {
   const servers = Object.entries(configs).map(([name, config]) => new Server(name, config, o));
-  const ready = Promise.all(servers.map((s) => s.connect().catch(() => {}))).then(() => {});
+  const ready = Promise.all(servers.map((s) => s.first())).then(() => {});
+  /** The tools of all servers; of those that would have one name, only the tool that is called so itself keeps it. */
+  const named = (): NamedTool[] => {
+    const all = servers.flatMap((s) => s.tools);
+    const same = Map.groupBy(all, (t) => t.name);
+    return all.map((t) => {
+      const rivals = same.get(t.name)!;
+      return rivals.length === 1 || (t.exact && rivals.filter((r) => r.exact).length === 1) ? t : { ...t, name: apart(t) };
+    });
+  };
   return {
     ready,
     get tools() {
-      return servers.flatMap((s) => s.tools);
+      return named();
     },
     get servers() {
-      return servers.map((s) => s.view());
+      const all = named();
+      return servers.map((s) => ({ ...s.view(), tools: all.flatMap((t) => (t.server === s.name ? [t.name] : [])) }));
     },
     close: async () => void (await Promise.all(servers.map((s) => s.close()))),
   };
@@ -120,13 +134,18 @@ export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): M
 
 type Rpc = { id: number; done(result: Fields): void; fail(error: Error): void };
 /** How messages reach a server. `send` settles when the message is on its way; answers come through `take`. */
-type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(): Promise<void> };
+type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(): Promise<void>; /** The protocol the server agreed to. */ version?: string };
 type Ends = { take(message: unknown): void; /** The connection is over, and why. */ ended(why: string): void };
 
 class McpError extends Error {}
+/** The server does not know our session, after a restart above all: it did nothing with the message. */
+class SessionOver extends McpError {}
+
+/** `exact`: its server and it are called so themselves, no letter was replaced. */
+type NamedTool = Tool & { server: string; tool: string; exact: boolean };
 
 class Server {
-  tools: Tool[] = [];
+  tools: NamedTool[] = [];
   private status: McpServerView["status"] = "pending";
   private error: string | undefined;
   private instructions: string | undefined;
@@ -135,15 +154,32 @@ class Server {
   private readonly waiting = new Map<number, Rpc>();
   private nextId = 1;
   private closed = false;
+  private again: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
-    private readonly name: string,
+    readonly name: string,
     private readonly config: McpConfig,
     private readonly o: McpOptions,
   ) {}
 
-  view(): McpServerView {
-    return { name: this.name, status: this.status, ...(this.error ? { error: this.error } : {}), tools: this.tools.map((t) => t.name), ...(this.instructions ? { instructions: this.instructions } : {}) };
+  view(): Omit<McpServerView, "tools"> {
+    return { name: this.name, status: this.status, ...(this.error ? { error: this.error } : {}), ...(this.instructions ? { instructions: this.instructions } : {}) };
+  }
+
+  /** The first attempt; the later ones go on in the background. */
+  async first(): Promise<void> {
+    try {
+      await this.connect();
+    } catch (e) {
+      if (this.closed) return;
+      this.o.onFail?.(this.name, e instanceof Error ? e.message : String(e));
+      this.retry(this.o.retryMs ?? RETRY_MS[this.config.type]);
+    }
+  }
+
+  private retry([ms, ...later]: number[]): void {
+    if (ms === undefined || this.closed) return;
+    this.again = setTimeout(() => void this.connect().catch(() => this.retry(later)), ms);
   }
 
   /** Connected, or the one attempt under way. Rejects with why it failed. */
@@ -170,7 +206,8 @@ class Server {
       this.line = mine;
       const ms = this.o.startMs ?? START_MS;
       const hello = await this.request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "space-harness", version: "1" } }, ms);
-      this.instructions = typeof hello.instructions === "string" ? hello.instructions.slice(0, MAX_DESCRIPTION) : undefined;
+      this.instructions = typeof hello.instructions === "string" ? cut(hello.instructions.trim()) || undefined : undefined;
+      if (typeof hello.protocolVersion === "string" && /^[\w.-]+$/.test(hello.protocolVersion)) mine.version = hello.protocolVersion;
       await mine.send({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (isFields(fieldsOrNull(hello.capabilities)?.tools)) await this.list(ms);
       this.status = "connected";
@@ -183,14 +220,14 @@ class Server {
   }
 
   private async list(ms: number): Promise<void> {
-    const found: Tool[] = [];
+    const found: NamedTool[] = [];
     let cursor: string | undefined;
     // A server that always names a next page would keep us here.
     for (let page = 0; page < 100; page++) {
       const answer = await this.request("tools/list", cursor === undefined ? {} : { cursor }, ms);
       for (const raw of Array.isArray(answer.tools) ? answer.tools : []) {
         const doc = fieldsOrNull(raw);
-        if (typeof doc?.name === "string" && !found.some((t) => t.name === toolName(this.name, String(doc.name)))) found.push(this.tool(doc.name, doc));
+        if (typeof doc?.name === "string" && !found.some((t) => t.tool === doc.name)) found.push(this.tool(doc.name, doc));
       }
       if (typeof answer.nextCursor !== "string" || !answer.nextCursor || answer.nextCursor === cursor) break;
       cursor = answer.nextCursor;
@@ -231,7 +268,15 @@ class Server {
       });
       if (signal?.aborted) return stop();
       signal?.addEventListener("abort", stop, { once: true });
-      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e))));
+      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => {
+        // Not `lost`: calls beside this one hear for themselves whether theirs was taken.
+        if (e instanceof SessionOver && this.line === line) {
+          this.line = null;
+          this.status = "failed";
+          this.error = e.message;
+        }
+        this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e)));
+      });
     });
   }
 
@@ -265,14 +310,17 @@ class Server {
     return line?.close().catch(() => {}) ?? Promise.resolve();
   }
 
-  private tool(name: string, doc: Fields): Tool {
-    const schema = schemaOf(doc.inputSchema);
+  private tool(name: string, doc: Fields): NamedTool {
+    const { schema, also } = schemaOf(doc.inputSchema);
     const hints = fieldsOrNull(doc.annotations);
     const readOnly = hints?.readOnlyHint === true;
     const about = typeof doc.description === "string" && doc.description.trim() ? doc.description.trim() : `The tool ${name} of the MCP server ${this.name}.`;
     return {
+      server: this.name,
+      tool: name,
+      exact: plain(this.name) === this.name && plain(name) === name,
       name: toolName(this.name, name),
-      description: about.length > MAX_DESCRIPTION ? `${about.slice(0, MAX_DESCRIPTION)}… (cut)` : about,
+      description: `${cut(about)}${Object.keys(also).length ? `\nThe input must also fit this JSON schema: ${cut(JSON.stringify(also))}` : ""}`,
       schema,
       parse: (input) => parseInput(input, schema),
       access: () => ({ kind: "mcp", server: this.name, readOnly }),
@@ -282,9 +330,13 @@ class Server {
   }
 
   private async call(tool: string, input: unknown, ctx: ToolContext): Promise<ToolOutcome> {
-    try {
+    const ask = async () => {
       await this.connect();
-      return await outcomeOf(await this.request("tools/call", { name: tool, arguments: input }, this.config.timeout ?? this.o.callMs ?? CALL_MS, ctx.signal), ctx);
+      return this.request("tools/call", { name: tool, arguments: input }, this.config.timeout ?? this.o.callMs ?? CALL_MS, ctx.signal);
+    };
+    try {
+      // Once more in a session of its own when the server forgot this one.
+      return await outcomeOf(await ask().catch((e) => (e instanceof SessionOver ? ask() : Promise.reject(e))), ctx);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const gone = this.status !== "connected";
@@ -294,20 +346,30 @@ class Server {
 
   async close(): Promise<void> {
     this.closed = true;
+    clearTimeout(this.again);
     await this.lost("the session is ending");
   }
 }
 
+const cut = (text: string) => (text.length > MAX_DESCRIPTION ? `${cutText(text, MAX_DESCRIPTION)}… (cut)` : text);
+
 /** Names go to the model's API, which takes letters, digits, `_` and `-`, 64 at most. */
 export function toolName(server: string, tool: string): string {
-  const name = `mcp__${server.replace(/[^\w-]/g, "_")}__${tool.replace(/[^\w-]/g, "_")}`;
-  return name.length <= 64 ? name : `${name.slice(0, 55)}_${Bun.hash(name).toString(16).padStart(16, "0").slice(0, 8)}`;
+  const name = `mcp__${plain(server)}__${plain(tool)}`;
+  return name.length <= 64 ? name : marked(name, name);
 }
+const plain = (name: string) => name.replace(/[^\w-]/g, "_");
+/** Cut, with a mark at its end that `of` alone has. */
+const marked = (name: string, of: string) => `${name.slice(0, 55)}_${Bun.hash(of).toString(16).padStart(16, "0").slice(0, 8)}`;
+/** Its name beside another tool of the same: from what the two are really called, so the same in every session. A rule for the server still holds. */
+const apart = (t: NamedTool) => marked(t.name, JSON.stringify([t.server, t.tool]));
 
-function schemaOf(raw: unknown): JsonSchema {
-  const { $schema: _, ...doc } = fieldsOrNull(raw) ?? {};
+/** `also`: what may not stand at the top of a schema, for vendors refuse the whole request for it; the model reads it in the description. */
+function schemaOf(raw: unknown): { schema: JsonSchema; also: Fields } {
+  const { $schema: _, anyOf, oneOf, allOf, not, enum: values, ...doc } = fieldsOrNull(raw) ?? {};
   const required = Array.isArray(doc.required) ? doc.required.filter((r): r is string => typeof r === "string") : [];
-  return { ...doc, type: "object", properties: fieldsOrNull(doc.properties) ?? {}, required } as JsonSchema;
+  const also = Object.fromEntries(Object.entries({ anyOf, oneOf, allOf, not, enum: values }).filter(([, v]) => v !== undefined));
+  return { schema: { ...doc, type: "object", properties: fieldsOrNull(doc.properties) ?? {}, required } as JsonSchema, also };
 }
 
 /** The server checks its input itself; here only what models get wrong on the way: a value, or all of it, as JSON text. */
@@ -317,13 +379,25 @@ function parseInput(raw: unknown, schema: JsonSchema): ReturnType<Tool["parse"]>
   if (!isFields(input)) return { ok: false, error: "the input must be a JSON object with the tool's parameters" };
   const out: Fields = {};
   for (const [key, value] of Object.entries(input)) {
-    const type = fieldsOrNull(schema.properties[key])?.type;
-    const parsed = typeof value === "string" && typeof type === "string" && type !== "string" ? json(value) : undefined;
-    const fits = (type === "array" && Array.isArray(parsed)) || (type === "object" && isFields(parsed)) || ((type === "number" || type === "integer") && typeof parsed === "number") || (type === "boolean" && typeof parsed === "boolean");
-    out[key] = fits ? parsed : value;
+    const types = typeof value === "string" ? typesOf(schema.properties[key], schema) : ["string"];
+    const parsed = types.includes("string") ? undefined : json(String(value));
+    const type = parsed === null ? "null" : Array.isArray(parsed) ? "array" : typeof parsed;
+    out[key] = types.includes(type) || (type === "number" && types.includes("integer")) ? parsed : value;
   }
   const missing = (schema.required ?? []).filter((key) => out[key] === undefined);
   return missing.length ? { ok: false, error: `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} missing` } : { ok: true, input: out };
+}
+
+/** The types a parameter takes, through its alternatives and a `$ref` of the same schema; with "string" among them when that is not plain. */
+function typesOf(raw: unknown, root: JsonSchema, depth = 0): string[] {
+  const doc = fieldsOrNull(raw);
+  if (!doc || depth > 3) return ["string"];
+  if (typeof doc.type === "string") return [doc.type];
+  if (Array.isArray(doc.type)) return doc.type.map(String);
+  const [, defs, name] = /^#\/(\$defs|definitions)\/([^/]+)$/.exec(String(doc.$ref)) ?? [];
+  if (defs && name) return typesOf(fieldsOrNull(fieldsOrNull(root)?.[defs])?.[name], root, depth + 1);
+  const either = [doc.anyOf, doc.oneOf, doc.allOf].find(Array.isArray);
+  return either?.length ? either.flatMap((one: unknown) => typesOf(one, root, depth + 1)) : ["string"];
 }
 
 function json(text: string): unknown {
@@ -334,7 +408,17 @@ function json(text: string): unknown {
   }
 }
 
-const IMAGES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/** The API refuses a larger one, as tools/read.ts knows. */
+const MAX_IMAGE_BYTES = 3_750_000;
+
+/** A picture by its bytes: servers name a wrong type, or send a whole data URL, and the vendor then refuses the request. Undefined for what is none. */
+function pictureOf(data: string): ImageBlock | TextBlock | undefined {
+  const bytes = Buffer.from(data.replace(/^data:[^,]{0,100},/, ""), "base64");
+  const type = sniffImage(bytes);
+  if (!type) return undefined;
+  if (bytes.length > MAX_IMAGE_BYTES) return { type: "text", text: `[image: ${(bytes.length / 1e6).toFixed(1)} MB, and at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown; ask for a smaller one]` };
+  return { type: "image", source: { type: "base64", media_type: type, data: bytes.toString("base64") } };
+}
 
 async function outcomeOf(result: Fields, ctx: ToolContext): Promise<ToolOutcome> {
   const blocks = (Array.isArray(result.content) ? result.content : []).flatMap((raw): (TextBlock | ImageBlock)[] => {
@@ -342,7 +426,8 @@ async function outcomeOf(result: Fields, ctx: ToolContext): Promise<ToolOutcome>
     if (!b) return [];
     const type = String(b.mimeType ?? "");
     if (b.type === "text" && typeof b.text === "string") return [{ type: "text", text: b.text }];
-    if (b.type === "image" && typeof b.data === "string" && IMAGES.includes(type)) return [{ type: "image", source: { type: "base64", media_type: type, data: b.data } }];
+    const picture = b.type === "image" && typeof b.data === "string" ? pictureOf(b.data) : undefined;
+    if (picture) return [picture];
     if (b.type === "resource_link") return [{ type: "text", text: `[${String(b.name ?? "resource")}: ${String(b.uri ?? "")}]` }];
     const inner = b.type === "resource" ? fieldsOrNull(b.resource) : null;
     if (typeof inner?.text === "string") return [{ type: "text", text: inner.text }];
@@ -378,12 +463,22 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
     const message = json(line);
     if (message !== undefined) ends.take(message);
   });
-  void proc.exited.then(async (code) => {
+  const kill = (signal: "SIGTERM" | "SIGKILL" | 0) => signalGroup(proc.pid, signal);
+  /** What the program started and left behind (a browser, or itself behind `npx`): asked to end, a second later made to. */
+  const endRest = async () => {
+    if (!kill("SIGTERM")) return;
+    for (let i = 0; i < 20; i++) {
+      await Bun.sleep(50);
+      if (!kill(0)) return;
+    }
+    kill("SIGKILL");
+  };
+  const allEnded = proc.exited.then(async (code) => {
+    const rest = endRest();
     await Promise.race([heard, Bun.sleep(200)]);
-    signalGroup(proc.pid, 0);
     ends.ended(`its program ended with ${proc.signalCode ?? `exit code ${code}`}${words.trim() ? `. Its last words:\n${words.trim()}` : ""}`);
+    await rest;
   });
-  const kill = (signal: "SIGTERM" | "SIGKILL") => void signalGroup(proc.pid, signal);
   return {
     async send(message) {
       if (proc.exitCode !== null || proc.killed) return;
@@ -394,10 +489,11 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
     async close() {
       const gone = (ms: number) => Promise.race([proc.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
       await Promise.resolve(proc.stdin.end()).catch(() => {});
-      if (await gone(500)) return;
+      if (await gone(500)) return allEnded;
       kill("SIGTERM");
-      if (await gone(1000)) return;
+      if (await gone(1000)) return allEnded;
       kill("SIGKILL");
+      await allEnded;
     },
   };
 }
@@ -418,20 +514,22 @@ async function lines(stream: ReadableStream<Uint8Array>, take: (line: string) =>
 
 function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
   let session: string | null = null;
-  let listening = false;
   const all = new AbortController();
-  const headers = (accept: string) => ({ ...config.headers, Accept: accept, ...(session ? { "Mcp-Session-Id": session } : {}), ...(listening ? { "MCP-Protocol-Version": PROTOCOL } : {}) });
+  /** Of the server's own stream. */
+  const own = new AbortController();
+  const headers = (accept: string) => ({ ...config.headers, Accept: accept, ...(session ? { "Mcp-Session-Id": session } : {}), ...(line.version ? { "MCP-Protocol-Version": line.version } : {}) });
 
   /** What the server says by itself, `list_changed` above all; one that has no such stream answers 405. */
   const listen = async () => {
-    const res = await fetch(config.url, { headers: headers("text/event-stream"), signal: all.signal });
+    const res = await fetch(config.url, { headers: headers("text/event-stream"), signal: own.signal });
     if (res.ok && res.body && /event-stream/.test(res.headers.get("content-type") ?? "")) await events(res.body, ends.take);
     else await res.body?.cancel();
   };
 
-  return {
+  const line: Line = {
     async send(message, signal) {
       let res: Response;
+      const known = session !== null;
       try {
         res = await fetch(config.url, { method: "POST", headers: { ...headers("application/json, text/event-stream"), "Content-Type": "application/json" }, body: JSON.stringify(message), signal: signal ? AbortSignal.any([signal, all.signal]) : all.signal });
       } catch (e) {
@@ -444,14 +542,15 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
       if (!res.ok) {
         const text = (await res.text().catch(() => "")).trim().slice(0, 500);
         const why = res.status === 401 || res.status === 403 ? `it refused the access (HTTP ${res.status}); its entry needs the right "headers"` : `it answered HTTP ${res.status}${text ? `: ${text}` : ""}`;
-        // Only the session is over (a server that was restarted): the next call opens another.
-        if (res.status === 404 && session) ends.ended(why);
+        // Some answer 400 where the protocol says 404.
+        if (known && (res.status === 404 || (res.status === 400 && /session/i.test(text)))) {
+          session = null;
+          own.abort();
+          throw new SessionOver(why);
+        }
         throw new McpError(why);
       }
-      if (message.method === "notifications/initialized") {
-        listening = true;
-        void listen().catch(() => {});
-      }
+      if (message.method === "notifications/initialized") void listen().catch(() => {});
       if (message.id === undefined || message.method === undefined) return void (await res.body?.cancel());
       try {
         if (/event-stream/.test(res.headers.get("content-type") ?? "")) {
@@ -466,10 +565,12 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
     async close() {
       const ending = session ? fetch(config.url, { method: "DELETE", headers: headers("application/json"), signal: AbortSignal.timeout(1000) }).then((r) => r.body?.cancel()) : undefined;
       session = null;
+      own.abort();
       all.abort();
       await ending?.catch(() => {});
     },
   };
+  return line;
 }
 
 /** The messages of a stream of server-sent events. */

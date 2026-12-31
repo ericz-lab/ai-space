@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectMcp, loadMcpConfigs, type McpConfig, type McpOptions, type McpServers, toolName } from "./mcp.ts";
 import { loadSettings } from "./settings.ts";
-import { fakeMcp } from "./testing-mcp.ts";
+import { type FakeOptions, fakeMcp, PNG, tool } from "./testing-mcp.ts";
 import type { ToolContext } from "./types.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-mcp-")));
@@ -31,13 +31,13 @@ const call = (servers: McpServers, name: string, input: unknown = {}, signal = n
 };
 
 /** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
-function web(kind: "json" | "sse") {
-  const fake = fakeMcp();
+function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** To a session it does not know. */ unknown?: () => Response; /** Answers in its place. */ before?: (method: string, req: Request) => Response | undefined } = {}) {
+  const fake = fakeMcp(o);
   const seen: { method: string; session: string | null; auth: string | null }[] = [];
   const state = { session: "s1", deleted: 0 };
   let push: ((m: object) => void) | undefined;
   const server = Bun.serve({
-    port: 0,
+    port: o.port ?? 0,
     idleTimeout: 0,
     async fetch(req) {
       const session = req.headers.get("mcp-session-id");
@@ -48,7 +48,9 @@ function web(kind: "json" | "sse") {
         return new Response(new ReadableStream({ start: (c) => void ((push = (m) => c.enqueue(`event: message\ndata: ${JSON.stringify(m)}\n\n`)), c.enqueue(": hello\n\n")) }), { headers: { "content-type": "text/event-stream" } });
       }
       const m = (await req.json()) as { id?: number; method: string };
-      if (m.method !== "initialize" && session !== state.session) return new Response("unknown session", { status: 404 });
+      const instead = o.before?.(m.method, req);
+      if (instead) return instead;
+      if (m.method !== "initialize" && session !== state.session) return o.unknown?.() ?? new Response("unknown session", { status: 404 });
       const said: object[] = [];
       fake.take(m, (x) => said.push(x));
       const own = said.filter((x) => "id" in x);
@@ -73,7 +75,7 @@ describe("over stdio", () => {
     expect(await call(s, "mcp__my_server__fail")).toEqual({ content: "it went wrong", isError: true });
     expect(s.tools.find((t) => t.name.endsWith("need"))!.parse({})).toEqual({ ok: false, error: "a is missing" });
     expect(JSON.parse(String((await call(s, "mcp__my_server__env")).content))).toEqual({ cwd: base, key: null, own: "yes", cancelled: [] });
-    expect((await call(s, "mcp__my_server__picture")).content).toEqual([{ type: "text", text: "[audio: audio/wav that cannot be shown here]\ninside" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "aGk=" } }]);
+    expect((await call(s, "mcp__my_server__picture")).content).toEqual([{ type: "text", text: "[audio: audio/wav that cannot be shown here]\ninside" }, { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } }]);
   });
 
   test("keeps a long answer in a file", async () => {
@@ -126,6 +128,23 @@ describe("over stdio", () => {
   });
 });
 
+test.skipIf(process.platform === "win32")("what a server started ends with it, whether it died or was closed", async () => {
+  const s = await connect({ dies: stdio("helpers"), closes: stdio("helpers") });
+  const helpers = await Promise.all(["dies", "closes"].map(async (n) => Number(await said(s, `mcp__${n}__helper`))));
+  const run = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  expect(helpers.map(run)).toEqual([true, true]);
+  expect(await said(s, "mcp__dies__die")).toContain("exit code 3");
+  await s.close();
+  for (let i = 0; i < 100 && helpers.some(run); i++) await Bun.sleep(10);
+  expect(helpers.map(run)).toEqual([false, false]);
+});
+
 describe("over HTTP", () => {
   for (const kind of ["json", "sse"] as const) {
     test(`answers as ${kind}, with the session and the headers of its entry`, async () => {
@@ -147,12 +166,68 @@ describe("over HTTP", () => {
     for (let i = 0; i < 100 && s.tools.length === 9; i++) await Bun.sleep(10);
     expect(s.tools.length).toBe(10);
   });
-  test("opens another session when the server forgot this one", async () => {
-    const { config, state } = web("json");
-    const s = await connect({ s: config });
-    state.session = "s2";
-    expect((await call(s, "mcp__s__echo")).content).toContain("404");
-    expect(await call(s, "mcp__s__echo")).toEqual({ content: "{}" });
+  test("speaks the version the server agreed to, and names none when it named none", async () => {
+    for (const version of ["2025-03-26", ""]) {
+      const sent: (string | null)[] = [];
+      const before = (method: string, req: Request) => {
+        const v = req.headers.get("mcp-protocol-version");
+        if (method !== "initialize") sent.push(v);
+        return v && v !== version ? new Response(`Unsupported protocol version: ${v}`, { status: 400 }) : undefined;
+      };
+      const s = await connect({ s: web("json", { version, before }).config });
+      expect(s.servers[0]).toMatchObject({ status: "connected" });
+      expect(new Set(sent)).toEqual(new Set([version || null]));
+    }
+  });
+  test("opens another session when the server forgot this one, and the call goes on in it", async () => {
+    // As the specification has it, and as the TypeScript SDK's own example answers.
+    for (const unknown of [() => new Response("unknown session", { status: 404 }), () => Response.json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null }, { status: 400 })]) {
+      const { config, state, seen } = web("json", { unknown });
+      const s = await connect({ s: config });
+      state.session = "s2";
+      // Side by side: each hears of it for itself, and none is lost.
+      expect(await Promise.all([1, 2, 3].map((n) => said(s, "mcp__s__echo", { n })))).toEqual(['{"n":1}', '{"n":2}', '{"n":3}']);
+      expect(s.servers[0]!.status).toBe("connected");
+      expect(seen.filter((x) => x.method === "POST" && x.session === null)).toHaveLength(2);
+    }
+  });
+  test("a server that never knows its session is asked twice, not for ever", async () => {
+    let calls = 0;
+    const before = (method: string) => (method === "tools/call" ? (calls++, new Response("Session not found", { status: 404 })) : undefined);
+    const s = await connect({ s: web("json", { before }).config });
+    expect(await said(s, "mcp__s__echo")).toContain("Session not found");
+    expect(calls).toBe(2);
+  });
+  test("another refusal stays the answer of its call", async () => {
+    let calls = 0;
+    const before = (method: string) => (method === "tools/call" ? (calls++, new Response("n is too large", { status: 400 })) : undefined);
+    const s = await connect({ s: web("json", { before }).config });
+    expect(await said(s, "mcp__s__echo")).toBe("echo of the MCP server s failed: it answered HTTP 400: n is too large");
+    expect(calls).toBe(1);
+  });
+  test("a server that comes up later is found without a call, one that never does is left at last", async () => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port!;
+    await probe.stop(true);
+    const failed: string[] = [];
+    const s = await connect({ late: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} } }, { retryMs: Array(200).fill(10), onFail: (name, why) => failed.push(`${name}: ${why}`) });
+    expect(s.tools).toEqual([]);
+    web("json", { port });
+    for (let i = 0; i < 200 && !s.tools.length; i++) await Bun.sleep(10);
+    expect(s.servers[0]).toMatchObject({ status: "connected" });
+    expect(s.tools).toHaveLength(9);
+    expect(failed).toEqual([expect.stringContaining("late: ")]);
+
+    let asked = 0;
+    const never = web("json", { before: () => (asked++, new Response("no", { status: 500 })) });
+    const n = await connect({ never: never.config }, { retryMs: [1, 1] });
+    for (let i = 0; i < 100 && asked < 3; i++) await Bun.sleep(5);
+    await Bun.sleep(30);
+    expect([asked, n.servers[0]!.status]).toEqual([3, "failed"]);
+    const closed = await connect({ never: never.config }, { retryMs: [20] });
+    await closed.close();
+    await Bun.sleep(40);
+    expect(asked).toBe(4);
   });
   test("a refused access and a dead address are errors", async () => {
     const no = Bun.serve({ port: 0, fetch: () => new Response("who?", { status: 401 }) });
@@ -162,6 +237,89 @@ describe("over HTTP", () => {
     expect(s.servers[0]!.error).toContain("HTTP 401");
     expect(s.servers[1]!.error).toContain("cannot be reached");
   });
+});
+
+const names = (s: McpServers) => s.tools.map((t) => t.name);
+const said = async (s: McpServers, name: string, input?: unknown) => (await call(s, name, input)).content;
+
+describe("two tools of one name", () => {
+  const saying = (word: string, ...tools: string[]) => web("json", { tools: tools.map((t) => tool(t)), call: (name) => ({ content: [{ type: "text", text: `${word} ${name}` }] }) }).config;
+
+  test("of two servers: each has its own, whichever connects first, and calls reach the right one", async () => {
+    const a = saying("weather", "search", "rain"), b = saying("calendar", "search", "day");
+    const one = await connect({ 天气: a, 日历: b });
+    expect(new Set(names(one)).size).toBe(4);
+    const [weather, rain, calendar, day] = names(one);
+    expect([rain, day]).toEqual(["mcp______rain", "mcp______day"]);
+    expect([await said(one, weather!), await said(one, calendar!)]).toEqual(["weather search", "calendar search"]);
+    expect(one.servers.flatMap((v) => v.tools)).toEqual(names(one));
+    expect(names(await connect({ 日历: b, 天气: a })).sort()).toEqual(names(one).sort());
+    for (const name of names(one)) expect(name).toMatch(/^[\w-]{1,64}$/);
+  });
+
+  test("the one whose own name it is keeps it", async () => {
+    const s = await connect({ "my.db": saying("other", "search"), my_db: saying("own", "search") });
+    expect(await said(s, "mcp__my_db__search")).toBe("own search");
+    expect(names(s)[0]).toMatch(/^mcp__my_db__search_[0-9a-f]{8}$/);
+    // Both read "a", "b", "c": nobody's, then.
+    const both = await connect({ a: saying("a", "b__c"), a__b: saying("a__b", "c") });
+    expect(names(both).map((n) => n.slice(0, -8))).toEqual(["mcp__a__b__c_", "mcp__a__b__c_"]);
+  });
+
+  test("of one server: all are listed", async () => {
+    const s = await connect({ s: saying("s", "查询天气", "查询日历", "get.user", "get_user", "get_user") });
+    expect(new Set(names(s)).size).toBe(4);
+    expect(await said(s, "mcp__s__get_user")).toBe("s get_user");
+    expect(await Promise.all(names(s).map((n) => said(s, n)))).toEqual(["s 查询天气", "s 查询日历", "s get.user", "s get_user"]);
+    const long = "很长的工具名称".repeat(10);
+    expect(new Set(names(await connect({ s: saying("s", `${long}甲`, `${long}乙`) }))).size).toBe(2);
+  });
+});
+
+test("what vendors refuse at the top of a schema is said in the description", async () => {
+  const either = [{ required: ["id"] }, { required: ["name"] }];
+  const inputSchema = { type: "object", properties: { id: { type: "string" }, name: { anyOf: [{ type: "string" }, { type: "null" }] } }, $defs: { A: { type: "string" } }, anyOf: either, not: { required: ["x"] } };
+  const s = await connect({ s: web("json", { tools: [tool("get", {}, { inputSchema }), tool("plain")], call: () => ({ content: [] }) }).config });
+  const [get, plain] = s.tools;
+  const { anyOf: _, not: __, ...kept } = inputSchema;
+  expect(get!.schema as object).toEqual({ ...kept, required: [] });
+  expect(get!.description).toBe(`Does get\nThe input must also fit this JSON schema: ${JSON.stringify({ anyOf: either, not: { required: ["x"] } })}`);
+  expect(plain!.description).toBe("Does plain");
+});
+
+test("a value sent as text becomes what the parameter takes, unless it takes text", async () => {
+  const R = { type: "object" };
+  const properties = {
+    limit: { anyOf: [{ type: "integer" }, { type: "null" }] },
+    ids: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+    n: { type: ["number", "null"] },
+    on: { type: "boolean" },
+    r: { $ref: "#/$defs/R" },
+    maybe: { oneOf: [{ $ref: "#/$defs/R" }, { type: "null" }] },
+    one: { allOf: [{ $ref: "#/$defs/R" }] },
+    none: { type: ["number", "null"] },
+    text: { type: ["string", "integer"] },
+    word: { anyOf: [{ type: "integer" }, { enum: ["all"] }] },
+    any: {},
+    lost: { $ref: "#/$defs/Gone" },
+    bad: { type: "integer" },
+  };
+  const s = await connect({ s: web("json", { tools: [tool("q", {}, { inputSchema: { type: "object", properties, $defs: { R } } })], call: (_, input) => ({ content: [{ type: "text", text: JSON.stringify(input) }] }) }).config });
+  const input = { limit: "5", ids: '["a"]', n: "5", on: "true", r: '{"a":1}', maybe: '{"a":1}', one: '{"a":1}', none: "null", text: "5", word: "5", any: "5", lost: "5", bad: "five" };
+  expect(JSON.parse(String(await said(s, "mcp__s__q", input)))).toEqual({ ...input, limit: 5, ids: ["a"], n: 5, on: true, r: { a: 1 }, maybe: { a: 1 }, one: { a: 1 }, none: null });
+});
+
+test("a picture has the type of its bytes, and what is none or too large is said", async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20)]).toString("base64");
+  const large = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3_800_000)]).toString("base64");
+  const image = (data: string, mimeType?: string) => ({ type: "image", data, mimeType });
+  const content = [image(jpeg, "image/png"), image(jpeg, "image/jpg"), image(jpeg), image(`data:image/png;base64,${jpeg}`), image(`${jpeg.slice(0, 8)}\n${jpeg.slice(8)}`), image(large, "image/jpeg"), image("aGk=", "image/png"), image("<svg/>", "image/svg+xml")];
+  const s = await connect({ s: web("json", { tools: [tool("shot")], call: () => ({ content }) }).config });
+  const good = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } };
+  expect(await said(s, "mcp__s__shot")).toEqual([
+    { type: "text", text: "[image: 3.8 MB, and at most 3.75 MB can be shown; ask for a smaller one]\n[image: image/png that cannot be shown here]\n[image: image/svg+xml that cannot be shown here]" },
+    ...Array(5).fill(good),
+  ] as never);
 });
 
 test("names fit the model's API", () => {

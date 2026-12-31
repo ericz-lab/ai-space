@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { clip } from "../text.ts";
 import { createSpawner } from "./agents.ts";
 import { Bill } from "./cost.ts";
 import { type Conversation, Engine, type EngineState, modelNamed } from "./engine.ts";
@@ -9,7 +10,7 @@ import { joinSessions } from "./mail.ts";
 import { mountMemory } from "./memory.ts";
 import { contextWindow, createModelClient, maxOutput } from "./model.ts";
 import { createPermissions, type PermissionOptions } from "./permissions.ts";
-import { buildSystem, readEnvironment } from "./prompt.ts";
+import { buildSystem, readEnvironment, ServersText } from "./prompt.ts";
 import type { Line } from "./protocol.ts";
 import { programFiles } from "./real-path.ts";
 import { Reminders } from "./reminders.ts";
@@ -98,7 +99,8 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const skillDirs = dirs.flatMap((dir) => [".agents/skills", ".claude/skills"].map((sub) => join(dir, sub)));
   const skills = () => loadSkills({ cwd, home, dirs: skillDirs });
   // The Server's agents bring a memory of their own (src/space/agents/memory.ts); two would compete.
-  const memory = o.append?.includes("--- Memory ---") || o.keep === false ? undefined : await mountMemory({ home, cwd });
+  const mount = async () => (o.append?.includes("--- Memory ---") || o.keep === false ? undefined : mountMemory({ home, cwd }));
+  const memory = await mount();
 
   const rules: PermissionOptions = {
     mode: () => state.mode,
@@ -136,9 +138,10 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
 
   const environment = await readEnvironment({ cwd, dirs, env: o.env });
   const instructions = () => Instructions.load({ cwd, home });
-  const open = async (s: Session): Promise<Conversation> => {
+  const open = async (s: Session, remembered: typeof memory): Promise<Conversation> => {
     const known = await skills();
-    let last: { key: string; of: Instructions; text: string[] } | undefined;
+    let last: { key: string; of: Instructions; servers: string; text: string[] } | undefined;
+    const said = new ServersText(() => servers?.servers ?? []);
     const conv: Conversation = {
       session: s,
       presence: joinSessions({ home, session: s.head.id, cwd, model: state.model, ...(s.head.name ? { name: s.head.name } : {}), env: o.env }),
@@ -150,18 +153,22 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
         const names = tools().map((t) => t.name);
         const key = `${state.model}\n${names.join()}`;
         if (last?.key === key && last.of === conv.instructions) return last.text;
+        // Made again only after a summary, which took the reminders away.
+        const about = last?.of === conv.instructions ? last.servers : said.section();
         const text = buildSystem({
           tools: names,
           environment: { ...environment, model: state.model },
           instructions: conv.instructions.files,
           skills: known,
-          ...(memory ? { memory: memory.text } : {}),
+          servers: about,
+          ...(remembered ? { memory: remembered.text } : {}),
           ...(o.append ? { append: o.append } : {}),
           ...(o.replace ? { replace: o.replace } : {}),
         });
-        last = { key, of: conv.instructions, text };
+        last = { key, of: conv.instructions, servers: about, text };
         return text;
       },
+      news: () => said.news(),
     };
     return conv;
   };
@@ -183,12 +190,12 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     dirs,
     env,
     version,
-    conversation: await open(session),
-    fresh: () => open(fresh(o, store)),
+    conversation: await open(session, memory),
+    fresh: async () => open(fresh(o, store), await mount()),
     instructions,
     ready: () => waited ?? Promise.resolve(),
     tools,
-    mcp: () => (servers?.servers ?? []).map(({ name, status }) => ({ name, status })),
+    mcp: () => (servers?.servers ?? []).map(({ name, status, error }) => ({ name, status, ...(error ? { error: clip(error.replace(/\s+/g, " "), 300) } : {}) })),
     skills,
     agentKinds: () => spawner.kinds().map((k) => k.name),
     permissions: { ...permissions, decide: async (...call) => permissions.decide(...call) },
@@ -262,5 +269,5 @@ async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof l
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
   programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [c.command, ...c.args] : [])), o.cwd));
-  return connectMcp(configs, { cwd: o.cwd, env });
+  return connectMcp(configs, { cwd: o.cwd, env, onFail: (name, why) => o.note(`The MCP server ${name} is not available: ${why}`) });
 }

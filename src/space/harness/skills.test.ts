@@ -39,7 +39,7 @@ test("front matter people really write", async () => {
   await skill(join(repo, ".claude/skills/colon"), "description: Use when: the build fails, or \"it\" hangs");
   await skill(join(repo, ".claude/skills/block"), "name: Not A Valid Name!\ndescription: >\n  folded\n  text\nargument-hint: \"[file]\"");
   await Bun.write(join(repo, ".claude/skills/none/SKILL.md"), "# Title\n\nWhat it does.\n");
-  await skill(join(repo, ".claude/skills/mine"), "description: x\ndisable-model-invocation: true");
+  await skill(join(repo, ".claude/skills/mine"), "description: x\ndisable-model-invocation: true # only by hand");
   await skill(join(repo, ".claude/skills/theirs"), "description: y\nuser-invocable: false");
   const got = Object.fromEntries((await load()).map((s) => [s.name, s]));
   expect(got.colon!.description).toContain("Use when: the build fails");
@@ -95,6 +95,16 @@ test("a wrong name, the person's own skill and no skills are told in words", asy
   expect(await call([], { skill: "x" })).toMatchObject({ isError: true });
   expect(await call(all, {})).toMatchObject({ isError: true, content: expect.stringContaining("skill is missing") });
   expect((await call(all, { skill: "list" })).content).toBe("- other: y");
+});
+
+test("a folder with a space in its name is a skill that can be called", async () => {
+  await skill(join(repo, ".claude/skills/PDF Tools"), "description: d", "Merge them.");
+  await skill(join(repo, ".claude/skills/PDF"), "description: e", "Another.");
+  const all = await load();
+  expect(all.map((s) => s.name)).toEqual(["PDF", "PDF-Tools"]);
+  for (const name of ["PDF-Tools", "PDF Tools", "/pdf tools"]) expect((await call(all, { skill: name })).content).toContain("Merge them.");
+  expect((await call(all, { skill: "PDF-Tools a.pdf" })).content).toContain("Arguments: a.pdf");
+  expect((await expandSkill(all, "/PDF-Tools a.pdf"))!.text).toContain("Merge them.");
 });
 
 test("/name typed by the person", async () => {

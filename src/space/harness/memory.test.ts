@@ -48,6 +48,21 @@ test("what a model wrote straight into the index is kept as a fact", async () =>
   expect((await Bun.file(join(dir, "notes.md")).text()).match(/port 9|likes tabs/g)).toEqual(["likes tabs", "port 9"]);
 });
 
+test("a fact under a name the index cannot take gets one it can", async () => {
+  const cwd = join(base, "names");
+  await mkdir(cwd);
+  const { dir, text } = await mountMemory({ home, cwd });
+  expect(text).toContain("a-z, 0-9 and -");
+  const names = ["my dog.md", "my-dog.md", "用户的猫.md", "用户的鸟.md", "Café..log.md", "fine_1.md", "记忆 memory.md"];
+  await Promise.all(names.map((n) => Bun.write(join(dir, n), `---\nname: About ${n}\ndescription: d\n---\nbody of ${n}\n`)));
+  const { text: index } = await mountMemory({ home, cwd });
+  const files = Object.fromEntries([...index.matchAll(/^- \[About (.+)\]\((\S+)\)/gm)].map((m) => [m[1]!, m[2]!]));
+  expect(files).toMatchObject({ "my dog.md": "my-dog-2.md", "my-dog.md": "my-dog.md", "Café..log.md": "Cafe.log.md", "fine_1.md": "fine_1.md" });
+  expect([files["用户的猫.md"], files["用户的鸟.md"], files["记忆 memory.md"]].sort()).toEqual(["fact-2.md", "fact-3.md", "fact.md"]);
+  for (const n of names) expect(await Bun.file(join(dir, files[n]!)).text()).toContain(`body of ${n}`);
+  expect((await mountMemory({ home, cwd })).text).toBe(index);
+});
+
 test("a long index is cut and says so", async () => {
   const cwd = join(base, "long");
   await mkdir(cwd);
