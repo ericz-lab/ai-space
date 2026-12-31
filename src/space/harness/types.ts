@@ -97,6 +97,8 @@ export type Tool = {
   name: string;
   /** What the model reads: when to use it, when not, and what it answers. */
   description: string;
+  /** The description for an agent that may not have all the tools it speaks of. */
+  describe?(has: (tool: string) => boolean): string;
   schema: JsonSchema;
   /** The input checked and repaired (a number given as text, a list given as JSON text), or why it cannot be used, in words the model can act on. */
   parse(input: unknown): { ok: true; input: unknown; /** Said to the model beside the result: what of its input did not count. */ note?: string } | { ok: false; error: string };

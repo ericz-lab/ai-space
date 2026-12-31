@@ -9,7 +9,7 @@ import { realTarget } from "../real-path.ts";
 import { shellCall } from "../sandbox.ts";
 import { spacePorts } from "../secrets.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
-import { defineTool, failed } from "./define.ts";
+import { defineTool, failed, lines } from "./define.ts";
 import { stopSession } from "./sessions.ts";
 
 const WINDOWS = process.platform === "win32";
@@ -392,18 +392,27 @@ const short = (command: string) => {
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 };
 
+/** Which tools to use in place of a command, of those the agent has. */
+function insteadOf(has: (tool: string) => boolean): string | false {
+  const search = ["Grep", "Glob"].filter(has);
+  const all = [has("Read") && "Read (not cat)", has("Edit") && "Edit (not sed)", has("Write") && "Write (not echo or a heredoc)", search.length > 0 && `${search.join(" and ")} (not ${search.length > 1 ? "grep, find or ls" : search[0] === "Grep" ? "grep" : "find or ls"})`].filter(Boolean);
+  return all.length > 0 && `- Use the other tools for files: ${all.join(", ")}.`;
+}
+
 export const bashTool = defineTool({
   name: "Bash",
-  description: `Runs a command in bash and gives back what it printed and its exit code.
-- Each call is a new shell. Only the working directory stays (after cd); variables and functions do not.
-- Use the other tools for files: Read (not cat), Edit (not sed), Write (not echo or a heredoc), Grep and Glob (not grep, find or ls).
-- Put quotes around paths with spaces. Join commands that depend on each other with &&.
-- There is no terminal: a command that asks something gets no answer. Use flags such as --yes, and never start an editor or a pager.
-- Default timeout ${DEFAULT_MS} ms, at most ${MAX_MS} ms.
-- For a server, a watcher or anything long, set run_in_background to true, without & at the end. You are told when it ends.
-- Commands may run in a sandbox that lets them write only in the working directories and $TMPDIR. Put temporary files in $TMPDIR, not in /tmp.
-- Long output is cut in the middle; the result says which file has all of it.
-- Do not commit, push, or delete what you did not make, unless the person asked for it.`,
+  description: (has) => lines(
+    "Runs a command in bash and gives back what it printed and its exit code.",
+    "- Each call is a new shell. Only the working directory stays (after cd); variables and functions do not.",
+    insteadOf(has),
+    "- Put quotes around paths with spaces. Join commands that depend on each other with &&.",
+    "- There is no terminal: a command that asks something gets no answer. Use flags such as --yes, and never start an editor or a pager.",
+    `- Default timeout ${DEFAULT_MS} ms, at most ${MAX_MS} ms.`,
+    "- For a server, a watcher or anything long, set run_in_background to true, without & at the end. You are told when it ends.",
+    "- Commands may run in a sandbox that lets them write only in the working directories and $TMPDIR. Put temporary files in $TMPDIR, not in /tmp.",
+    "- Long output is cut in the middle; the result says which file has all of it.",
+    "- Do not commit, push, or delete what you did not make, unless the person asked for it.",
+  ),
   params: {
     command: { type: "string", required: true, about: "The command.", also: ["cmd", "script"] },
     description: { type: "string", about: 'What it does, in 5 to 10 words, for the person and in their language: "Run the unit tests".' },

@@ -134,7 +134,10 @@ export function addUsage(to: TokenUsage, more: TokenUsage): void {
 }
 
 export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
-export const specsOf = (tools: Tool[]): ToolSpec[] => tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
+export function specsOf(tools: Tool[]): ToolSpec[] {
+  const names = new Set(tools.map((t) => t.name));
+  return tools.map((t) => ({ name: t.name, description: t.describe?.((name) => names.has(name)) ?? t.description, input_schema: t.schema }));
+}
 const rawText = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n");
 
 export async function runLoop(o: LoopOptions): Promise<LoopResult> {

@@ -26,7 +26,8 @@ export type InputOf<P extends Params> = { [K in keyof P as P[K]["required"] exte
 
 type Definition<P extends Params> = {
   name: string;
-  description: string;
+  /** As a function: for an agent that has the tools it says yes to. */
+  description: string | ((has: (tool: string) => boolean) => string);
   params: P;
   /** What one parameter cannot tell alone: undefined when the input is fine, else what is wrong with it. */
   check?(input: InputOf<P>): string | undefined;
@@ -107,9 +108,10 @@ function unknownIn(params: Params, input: unknown): string {
 }
 
 export function defineTool<const P extends Params>(def: Definition<P>): Tool {
+  const { description } = def;
   return {
     name: def.name,
-    description: def.description,
+    ...(typeof description === "string" ? { description } : { description: description(() => true), describe: description }),
     schema: schemaOf(def.params),
     parse(input) {
       const parsed = parseInput(def.name, def.params, input), unknown = unknownIn(def.params, input);
@@ -123,5 +125,8 @@ export function defineTool<const P extends Params>(def: Definition<P>): Tool {
     run: (input, ctx) => def.run(input as InputOf<P>, ctx),
   };
 }
+
+/** The lines of a description, without those that are false. */
+export const lines = (...all: (string | false)[]): string => all.filter((l) => l !== false).join("\n");
 
 export const failed = (content: string, detail?: unknown): ToolOutcome => ({ content, isError: true, ...(detail === undefined ? {} : { detail }) });
