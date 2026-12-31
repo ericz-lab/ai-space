@@ -1,0 +1,115 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { createJobs } from "../jobs.ts";
+import { forAgent, testTeam } from "../testing-team.ts";
+import { ModelError } from "../types.ts";
+
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
+const team = (opts: Parameters<typeof testTeam>[0] = {}) => {
+  const t = testTeam(opts);
+  made.push(t.ctx.cwd, t.ctx.home);
+  return t;
+};
+const board = (input: Record<string, unknown>) => ({ name: "Board", input });
+const members = [{ name: "api", role: "the server", prompt: "Write the server." }, { name: "ui", role: "the page", prompt: "Write the page." }];
+type Detail = { members: { name: string; ok: boolean; error?: string; usage?: { input_tokens: number } }[]; tasks: { id: number; state: string; owner: string | null }[]; posts: { author: string; text: string }[] };
+
+describe("Swarm", () => {
+  test("members share tasks and findings, and the caller gets it all", async () => {
+    const t = team({
+      steps: [
+        forAgent("api", { tools: [board({ action: "claim" }), board({ action: "post", text: "the port is 4000" })] }, /Your part/),
+        forAgent("api", { tools: [board({ action: "done", id: 1, text: "server.ts" })] }),
+        forAgent("api", { text: "The server is there." }),
+        forAgent("ui", { tools: [board({ action: "wait", seconds: 5 })], delayMs: 60 }, /Your part/),
+        forAgent("ui", { tools: [board({ action: "claim", id: 2 })] }, /the port is 4000/),
+        forAgent("ui", { tools: [board({ action: "done", text: "page.html" })] }),
+        forAgent("ui", { text: "The page is there." }),
+      ],
+    });
+    const r = await t.use("Swarm", { goal: "A small site", members, tasks: ["the server", "the page"] });
+    expect(r.isError).toBeUndefined();
+    expect(r.text).toStartWith("The swarm has ended. 2 of 2 members finished. Check the result");
+    expect(r.text).toContain("## api\nThe server is there.");
+    expect(r.text).toContain("## ui\nThe page is there.");
+    expect(r.text).toContain('- #1 the server: done by "api": server.ts\n- #2 the page: done by "ui": page.html');
+    expect(r.text).toContain("- api: the port is 4000");
+    const first = t.model.requests.find((q) => q.system.join().includes('the agent "ui"'))!;
+    const prompt = JSON.stringify(first.messages);
+    for (const words of ["A small site", "the server", "(you): the page", "Write the page."]) expect(prompt).toContain(words);
+    expect(prompt).not.toContain("Write the server.");
+    expect(first.tools.map((x) => x.name)).toEqual(["Agent", "SendMessage", "Board"]);
+    expect((r.detail as Detail).members[0]!.usage!.input_tokens).toBe(300);
+    // The one who started it can still look.
+    expect((await t.use("Board", { action: "list" })).text).toContain('"api" (has ended)');
+    expect((await t.use("Board", { action: "claim" })).text).toContain("Only a member");
+  });
+
+  test("a member that fails is named, and its task goes to another", async () => {
+    const t = team({
+      steps: [
+        forAgent("api", { tools: [board({ action: "claim", id: 1 })] }, /Your part/),
+        forAgent("api", { error: new ModelError("other", "broken") }),
+        forAgent("ui", { tools: [board({ action: "claim", id: 1 })], delayMs: 80 }, /Your part/),
+        forAgent("ui", { text: "I took over." }, /#1 is yours/),
+      ],
+    });
+    const r = await t.use("Swarm", { goal: "g", members, tasks: ["the one"] });
+    expect(r.text).toStartWith("The swarm has ended. 1 of 2 members finished; 1 of 1 tasks are NOT done.");
+    expect(r.text).toContain("## api\nDID NOT FINISH: broken");
+    expect(r.text).toContain('#1 the one: OPEN ("ui" had it');
+  });
+
+  test("members that all wait for each other are let go", async () => {
+    const wait = { tools: [board({ action: "list" })] };
+    const t = team({
+      steps: ["api", "ui"].flatMap((n) => [forAgent(n, wait, /Your part/), forAgent(n, { tools: [board({ action: "wait", seconds: 3 })] }, /^Tasks/), forAgent(n, { tools: [board({ action: "wait", seconds: 3 })], times: 5 }, /^Tasks/), forAgent(n, { text: `${n} decided` })]),
+    });
+    const started = Date.now();
+    const r = await t.use("Swarm", { goal: "g", members });
+    expect((r.detail as Detail).members.every((m) => m.ok)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(JSON.stringify(t.model.requests.map((q) => q.messages))).toMatch(/Every other member waits too|No other member is at work/);
+  });
+
+  test("a stop ends all of them", async () => {
+    const t = team({ steps: [forAgent("api", { text: "…", hang: true }), forAgent("ui", { text: "…", hang: true })] });
+    const stop = new AbortController();
+    const running = t.use("Swarm", { goal: "g", members }, { signal: stop.signal });
+    await t.model.asked(2);
+    stop.abort();
+    const r = await running;
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("DID NOT FINISH: it was stopped");
+  });
+
+  test("in the background it is one job", async () => {
+    const reports: string[] = [];
+    const jobs = createJobs({ onReport: (_, report) => reports.push(report) });
+    const t = team({ over: { jobs }, steps: [{ text: "ok", times: 2, when: () => true }] });
+    const r = await t.use("Swarm", { goal: "g", members, run_in_background: true });
+    expect(r.text).toContain("started in the background");
+    await jobs.wait(jobs.list()[0]!.id, 2000);
+    expect(reports[0]).toStartWith("The swarm has ended. 2 of 2");
+  });
+
+  test("input: lists as text are read, what is wrong is said", () => {
+    const tool = team().tools.find((x) => x.name === "Swarm")!;
+    expect(tool.parse({ goal: "g", members: JSON.stringify(members), tasks: '["a", {"title": "b"}, 3]' })).toMatchObject({ ok: true, input: { members, tasks: ["a", "b"] } });
+    const wrong = (input: unknown) => (tool.parse(input) as { error: string }).error;
+    expect(wrong({ goal: "g" })).toContain("members must be a list");
+    expect(wrong({ goal: "g", members: [members[0]] })).toContain("at least 2 members");
+    expect(wrong({ goal: "g", members: Array(9).fill(members[0]) })).toContain("at most 8 members, not 9");
+    expect(wrong({ goal: "g", members: [members[0], members[0]] })).toContain('Two members are named "api"');
+    expect(wrong({ goal: "g", members: [members[0], { name: "x" }] })).toContain("Member 2: ");
+    expect(wrong({ members })).toContain("goal is missing");
+  });
+});
+
+test("Board without a swarm says so", async () => {
+  expect((await team().use("Board", { action: "list" })).text).toContain("There is no board");
+  expect((await team().use("Board", { action: "post" })).text).toContain('"post" needs text');
+});
