@@ -13,3 +13,10 @@ test("click takes a snapshot's number or a point on the screenshot", async () =>
     expect(r.calls).toEqual([]);
   }
 });
+
+test("hold says how long, and with what", async () => {
+  expect((await run("hold", "3f2a", "@3")).calls[0]?.body).toEqual({ do: "hold", ref: "@3" });
+  expect((await run("hold", "3f2a", "420,260", "--for", "1.5s", "--touch")).calls[0]?.body).toEqual({ do: "hold", x: 420, y: 260, ms: 1500, touch: true });
+  expect((await run("hold", "3f2a", "@3", "--for", "long")).code).toBe(2);
+  expect((await run("hold", "3f2a")).code).toBe(2);
+});

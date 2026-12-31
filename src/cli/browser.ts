@@ -67,6 +67,14 @@ const target = (raw: string | undefined): Record<string, unknown> => {
   return { ref: raw };
 };
 
+const hold = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { for: { kind: "value" }, touch: { kind: "bool" } });
+  const id = need(positional, 0, "ID");
+  const to = target(need(positional, 1, "REF or X,Y"));
+  noMore(positional, 2);
+  return look(ctx, id, { do: "hold", ...to, ...(flags.for ? { ms: parseDuration(flags.for, "--for") } : {}), ...(flags.touch ? { touch: true } : {}) });
+};
+
 const screenshot = async (ctx: Ctx, argv: string[]) => {
   const { positional } = parseArgs(argv, {});
   const id = need(positional, 0, "ID");
@@ -114,9 +122,10 @@ export const browserNoun: Noun = {
     snapshot: { usage: "ID", summary: "the page as text, what can be acted on numbered", run: act(0, () => ({ do: "snapshot" })) },
     goto: { usage: "ID URL", summary: "open another address", run: act(1, ([url]) => ({ do: "goto", url })) },
     click: { usage: "ID REF|X,Y", summary: "click a numbered thing, or a point on the screenshot", run: act(1, ([to]) => ({ do: "click", ...target(to) })) },
+    hold: { usage: "ID REF|X,Y [--for 1s] [--touch]", summary: "press and hold a numbered thing or a point, for up to 10s; --touch with a finger, not the mouse", example: "space browser hold 3f2a 420,260 --for 2s", run: hold },
     fill: { usage: "ID REF TEXT", summary: "replace what a text box holds", run: act(2, ([r, text]) => ({ do: "fill", ref: ref(r), text })) },
     press: { usage: "ID KEY", summary: "press Enter, Tab, Escape, Backspace or an arrow key", run: act(1, ([key]) => ({ do: "press", key })) },
-    screenshot: { usage: "ID FILE", summary: "save what is in sight as a PNG; its pixels are the points `click` takes", run: screenshot },
+    screenshot: { usage: "ID FILE", summary: "save what is in sight as a PNG; its pixels are the points `click` and `hold` take", run: screenshot },
     ask: { usage: "ID REASON [--timeout 30m]", summary: "give the page to the person and wait until they give it back", example: 'space browser ask 3f2a "Sign in with the SMS code"', run: ask },
     done: { usage: "ID", summary: "close the task's page", run: done },
   },

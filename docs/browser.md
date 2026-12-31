@@ -33,7 +33,7 @@ Every raw DevTools call makes ego forget its numbers, and a page somebody watche
 
 ### What has no number
 
-A canvas has no number in the snapshot, nor has a picture that is not a link, and a number says nothing about where inside a thing to press. `click` therefore also takes a point in place of the number:
+A canvas has no number in the snapshot, nor has a picture that is not a link, and a number says nothing about where inside a thing to press. `click` and `hold` therefore also take a point in place of the number:
 
 ```bash
 space browser screenshot 3f2a page.png
@@ -41,6 +41,20 @@ space browser click 3f2a 420,260
 ```
 
 The point is in the pixels of `screenshot`, from its top left corner. The screenshot shows what is in sight, one pixel for each CSS pixel, also on a screen with twice as many, so a place read from the picture is the place to name. A point outside it is refused. A snapshot covers the whole page and a screenshot does not: for what is further down, scroll there first (`press ID ArrowDown`).
+
+### Press and hold
+
+```bash
+space browser hold 3f2a @3                      # one second
+space browser hold 3f2a 420,260 --for 2s        # 100 ms to 10 s
+space browser hold 3f2a 420,260 --touch         # with a finger
+```
+
+A hold is real input: down, the wait, up. With the mouse the page gets pointer and mouse events and, at the end, a click; it gets no touch events, as from any mouse. `--touch` is for a page that listens to those only: pointer and touch events while it lasts, the mouse events only after it.
+
+Nothing stays pressed when a hold is cut short. It ends at once, with the button up, when the person takes the page or is asked for it, when the task is closed and when the Server dies; the page sees a shorter press, click included. One case is late: while the person has the space in ego's own window, ego refuses the release too, and it is made up for when ego lets the task go on.
+
+A thing in a frame of the page can be clicked by its number but not held; name its point.
 
 ## The picture
 

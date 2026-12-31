@@ -28,6 +28,8 @@ const IN_FLIGHT = 3;
 const MAX_PICTURE = 1_000_000;
 const MAX_FLYING = 1_400_000;
 const MAX_TASKS = 8;
+/** How long a hold lasts: what is not said, the shortest and the longest. The longest leaves a call (ego.ts) time for the page to settle. */
+const HOLD_MS = { usual: 1000, min: 100, max: 10_000 };
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, Backspace: { code: "Backspace", vk: 8 },
   ArrowUp: { code: "ArrowUp", vk: 38 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
@@ -148,6 +150,11 @@ export class BrowserService {
         return ask("snapshot");
       case "click":
         return ask("click", target());
+      case "hold": {
+        const ms = input.ms ?? HOLD_MS.usual;
+        if (typeof ms !== "number" || !(ms >= HOLD_MS.min && ms <= HOLD_MS.max)) throw new BrowserError(400, `a hold lasts from ${HOLD_MS.min} ms to ${HOLD_MS.max / 1000} s`);
+        return ask("hold", { ...target(), ms, touch: input.touch === true });
+      }
       case "fill":
         return ask("fill", { ref: ref(), text: str(input.text) });
       case "press":
@@ -156,7 +163,7 @@ export class BrowserService {
       case "screenshot":
         return ask("screenshot");
       default:
-        throw new BrowserError(400, "do is goto, snapshot, click, fill, press or screenshot");
+        throw new BrowserError(400, "do is goto, snapshot, click, hold, fill, press or screenshot");
     }
   }
 
@@ -166,6 +173,7 @@ export class BrowserService {
     if (!reason.trim()) throw new BrowserError(400, "say what the person should do");
     t.control = "person";
     t.reason = reason.trim().slice(0, 300);
+    await this.release(t);
     // A view left open from the last time shows the page at the agent's size until told otherwise.
     await t.viewer?.restart().catch((e) => console.error(`[browser] viewer: ${(e as Error).message}`));
     this.tell(t);
@@ -230,6 +238,7 @@ export class BrowserService {
   async input(t: Task, m: Fields): Promise<string | undefined> {
     if (m.t === "take") {
       t.control = "person";
+      await this.release(t);
       this.tell(t);
       return undefined;
     }
@@ -324,6 +333,11 @@ export class BrowserService {
       if (e.event === "page") void t.viewer?.restart().catch(() => undefined);
       this.tell(t);
     }
+  }
+
+  /** The person gets a page on which the agent holds nothing down. */
+  private async release(t: Task): Promise<void> {
+    await t.ego.call("release").catch((e) => console.error(`[browser] release: ${(e as Error).message}`));
   }
 
   private send(t: Task, method: string, params: Fields): Promise<Fields> {
