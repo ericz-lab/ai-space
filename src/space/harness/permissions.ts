@@ -184,13 +184,19 @@ export function createPermissions(o: PermissionOptions): Permissions {
         return [];
       }
     };
-    for (const { dir, pattern, deep } of finds) {
+    for (const { dir, pattern, deep, tracked } of finds) {
+      if (tracked) {
+        const files = gitFiles(dir, tracked);
+        const hit = files?.find((path) => unread.some((r) => pathMatches(r.content!, path, work[0]!, person)));
+        if (hit || !files) return hit ?? null;
+        continue;
+      }
       let paths = [dir];
       for (const part of pattern) {
         const glob = new Bun.Glob(part);
-        paths = paths.flatMap((at) => (left < 0 ? [] : /[*?[]/.test(part) ? list(at).filter((e) => glob.match(e.name) && (!e.name.startsWith(".") || part.startsWith("."))).map((e) => `${at}/${e.name}`) : [`${at}/${part}`]));
+        paths = paths.flatMap((at) => (left < 0 ? [] : /[*?[]/.test(part) ? ["..", ...list(at).map((e) => e.name)].filter((name) => glob.match(name) && (!name.startsWith(".") || part.startsWith("."))).map((name) => `${at}/${name}`) : [`${at}/${part}`]));
       }
-      const hit = pattern.length ? paths.find((path) => left >= 0 && hides(path) && existsSync(path)) : undefined;
+      const hit = pattern.length || deep ? paths.find((path) => left >= 0 && hides(path) && existsSync(path)) : undefined;
       if (hit) return hit;
       if (!deep) continue;
       const folders = paths.map(realTarget);
@@ -198,8 +204,8 @@ export function createPermissions(o: PermissionOptions): Permissions {
         for (const e of left < 0 ? [] : list(folder)) {
           const path = join(folder, e.name);
           if (e.isDirectory()) {
-            if (deep.enters(e.name) && fixed().some((at) => at === null || within(at, path) || within(path, at))) folders.push(path);
-          } else if (deep.prints(e.name) && (e.isSymbolicLink() ? hides(path) : unread.some((r) => pathMatches(r.content!, path, work[0]!, person)))) return path;
+            if (deep.enters(path) && fixed().some((at) => at === null || within(at, path) || within(path, at))) folders.push(path);
+          } else if (deep.prints(path) && (e.isSymbolicLink() ? hides(path) : unread.some((r) => pathMatches(r.content!, path, work[0]!, person)))) return path;
         }
       }
     }
@@ -307,6 +313,19 @@ function mentions(rule: string | undefined, text: string, parts: Item[], home: s
     : // Not understood: every place where a program may begin.
       text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean).flatMap((s) => (WINDOWS ? [s, s.replace(/^\S*/, programName)] : [s]));
   return lines.some((line) => commandMatches(rule, line));
+}
+
+/** The files git knows in `dir`, all or those that `paths` name; none where it fails, for then `git grep` does too, and null where it takes too long. */
+function gitFiles(dir: string, paths: string[]): string[] | null {
+  try {
+    // The repository's own settings may name a program to ask for changes.
+    const { stdout, signalCode } = Bun.spawnSync(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", ...paths], { cwd: dir, stdin: "ignore", stderr: "ignore", timeout: 5_000 });
+    if (signalCode) return null;
+    const at = realTarget(dir);
+    return stdout.toString().split("\0").filter(Boolean).map((path) => join(at, path));
+  } catch {
+    return [];
+  }
 }
 
 /** The folder that every path of a pattern lies in; null where that is not plain. */

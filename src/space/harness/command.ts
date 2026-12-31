@@ -24,10 +24,14 @@ class Unknown extends Error {}
 const STEER = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"]);
 const CLOSE = new Set(["fi", "done", "}"]);
 const REFUSE = new Set(["case", "esac", "function", "coproc", "[[", "select"]);
+/** Variables that bash itself goes by; so does every program by those of its environment. */
+const STEERS = /^(BASH\w*|CDPATH|ENV|GLOBIGNORE|HOME|IFS|OLDPWD|PATH|PS4|PWD)$/;
 const SECRET = /key|token|secret|passw|auth|cred/i;
 
 class Reader {
   private i = 0;
+  /** In `$(…)`: there bash 3 joins lines in comments and in every here-document, too. */
+  private nested = false;
   private heredocs: { end: string; quoted: boolean; tabs: boolean; item: Item }[] = [];
   constructor(
     private readonly src: string,
@@ -73,10 +77,30 @@ class Reader {
     for (;;) {
       const c = this.src[this.i];
       if (c === " " || c === "\t") this.i++;
-      else if (c === "\\" && this.src[this.i + 1] === "\n") this.i += 2;
-      else if (c === "#") while (this.i < this.src.length && this.src[this.i] !== "\n") this.i++;
-      else return;
+      else if (c === "\\" && this.src[this.i + 1] === "\n") this.join();
+      else if (c === "#") {
+        while (this.i < this.src.length && this.src[this.i] !== "\n") this.i++;
+        if (this.nested && this.src[this.i - 1] === "\\") throw new Unknown("a comment that may go on in the next line");
+      } else return;
     }
+  }
+
+  /** At a backslash before a line's end. bash joins the lines first, so `$`, `<` or `&` there may go on in the next one: only between two words it is plain. */
+  private join(): void {
+    if (!/(?:^|\s|&&|\|\|)$/.test(this.src.slice(Math.max(0, this.i - 2), this.i)) && !/^\s/.test(this.src.slice(this.i + 2, this.i + 3))) throw new Unknown("a line that goes on in the middle of a word");
+    this.i += 2;
+  }
+
+  /** What `$(` and `<(` run, from behind the bracket to its end. */
+  private substitution(item: Item): void {
+    const start = this.i, outer = this.heredocs, { nested } = this;
+    this.heredocs = [];
+    this.nested = true;
+    item.inner.push(this.list(")"));
+    if (this.heredocs.length || (outer.length && this.src.slice(start, this.i).includes("\n"))) throw new Unknown("a here-document that goes on behind a bracket");
+    this.heredocs = outer;
+    this.nested = nested;
+    for (const comments of [true, false]) if (![-1, this.i - 1].includes(countedEnd(this.src, start, ")", comments))) throw new Unknown("a substitution whose end is not clear");
   }
 
   private command(op: string): Item {
@@ -117,10 +141,12 @@ class Reader {
     }
   }
 
-  /** `for name in words`: the words run nothing, except the substitutions in them. */
+  /** `for name in words`: the words run nothing, except the substitutions in them. The name is set as `name=…` would. */
   private loop(item: Item): void {
     this.blanks();
-    if (!/^[A-Za-z_]\w*$/.test(this.word(item).raw)) throw new Unknown("for");
+    const name = this.word(item).raw;
+    if (!/^[A-Za-z_]\w*$/.test(name)) throw new Unknown("for");
+    if (STEERS.test(name) || (name !== "_" && name in process.env)) throw new Unknown(`a loop that sets ${name}`);
     for (;;) {
       this.blanks();
       const c = this.src[this.i];
@@ -163,7 +189,7 @@ class Reader {
         if (before !== null && (ends || own(before + line) === doc.end)) throw new Unknown("a here-document whose end is not clear");
         if (ends) break;
         body.push(line);
-        before = !doc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
+        before = (!doc.quoted || this.nested) && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
       }
       if (doc.quoted) continue;
       const inside = new Reader(body.join("\n"), this.home);
@@ -198,7 +224,7 @@ class Reader {
       }
     } else if (/^[<>]\(/.test(src.slice(this.i, this.i + 2))) {
       this.i += 2;
-      item.inner.push(this.list(")"));
+      this.substitution(item);
       out.dynamic = true;
     }
     for (;;) {
@@ -207,8 +233,11 @@ class Reader {
       if (c === "(") throw new Unknown("a bracket in a word");
       if (c === "\\") {
         if (this.i + 1 >= src.length) throw new Unknown("a backslash at the end");
-        if (src[this.i + 1] !== "\n") out.text += src[this.i + 1];
-        this.i += 2;
+        if (src[this.i + 1] === "\n") this.join();
+        else {
+          out.text += src[this.i + 1];
+          this.i += 2;
+        }
       } else if (c === "'") {
         const stop = src.indexOf("'", this.i + 1);
         if (stop < 0) throw new Unknown("an unclosed quote");
@@ -251,10 +280,11 @@ class Reader {
   private dollar(item: Item, quoted: boolean): Word | null {
     const rest = this.src.slice(this.i);
     const dynamic: Word = { text: "", dynamic: true, glob: -1, raw: "" };
+    if (/^\$(?:\\\n|\w+(?:\\\n)+\w)/.test(rest)) throw new Unknown("a line that goes on in the middle of a word");
     if (rest.startsWith("$((") || rest.startsWith("$[")) throw new Unknown("arithmetic");
     if (rest.startsWith("$(")) {
       this.i += 2;
-      item.inner.push(this.list(")"));
+      this.substitution(item);
       return dynamic;
     }
     if (!quoted && rest[1] === "'") {
@@ -265,7 +295,8 @@ class Reader {
     }
     if (!quoted && rest[1] === '"') throw new Unknown("a translated text");
     if (rest[1] === "{") {
-      const m = /^\$\{(#?)(\w+|[@*#?])((?:\[[@*\d]+\])?(?:[:#%/,^+\-=?][^`$(){}'"\\\n]*)?)\}/.exec(rest);
+      // `${x:y}` works out what is in `y`, which may run something.
+      const m = /^\$\{(#?)(\w+|[@*#?])((?:\[[@*\d]+\])?(?:: ?-?\d+(?::-?\d+)?|(?::?[+\-=?]|[#%/,^])[^`$(){}'"\\\n]*)?)\}/.exec(rest);
       if (!m) throw new Unknown("an expansion");
       this.i += m[0].length;
       if (m[2] === "HOME" && !m[1] && !m[3] && this.home) return { ...dynamic, dynamic: false, text: this.home };
@@ -287,10 +318,37 @@ class Reader {
   private backtick(item: Item, quoted = false): Word {
     const m = /^`((?:[^`\\]|\\[\s\S])*)`/.exec(this.src.slice(this.i));
     if (!m) throw new Unknown("an unclosed backtick");
+    // bash 3 joins lines in it whatever they are in, a comment or a text in quotes.
+    if (/(?<!\\)(?:\\\\)*\\\n/.test(m[1]!)) throw new Unknown("a line that goes on in backticks");
     this.i += m[0].length;
     item.inner.push(new Reader(m[1]!.replace(quoted ? /\\([`\\$"])/g : /\\([`\\$])/g, "$1"), this.home).list(""));
     return { text: "", dynamic: true, glob: -1, raw: "" };
   }
+}
+
+/**
+ * Where bash 3, which macOS has, sees the end of a substitution: it counts brackets and quotes, also those in a
+ * here-document, and in a comment unless `comments`. -1 for nowhere: then it runs nothing of it.
+ */
+function countedEnd(text: string, from: number, close: string, comments: boolean): number {
+  let open = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === close) {
+      if (!open--) return i;
+    } else if (close === "'") continue;
+    else if (c === "\\") i++;
+    else if (c === "(" && close === ")") open++;
+    else if (c === "$" && text[i + 1] === "(" && close === '"') i = countedEnd(text, i + 2, ")", comments);
+    else if (c === '"' || c === "`" || (c === "'" && close === ")")) i = close === "`" ? i : countedEnd(text, i + 1, c, comments);
+    else if (c === "#" && comments && close === ")" && (i === from || /\s/.test(text[i - 1]!))) {
+      // It joins lines in comments, too.
+      do i = text.indexOf("\n", i + 1);
+      while (i > 0 && text[i - 1] === "\\");
+    }
+    if (i < 0) return -1;
+  }
+  return -1;
 }
 
 /** The parts of `command`. `home` is what `~` and `$HOME` stand for. */
@@ -333,7 +391,12 @@ type Reads = {
 };
 /** Whether these words after `grep` send it through folders. */
 const recursive = (texts: string[]) => texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
-const GREP: Reads = { pattern: { short: /[ef]/, long: ["regexp", "file"] } };
+/** Whether the letters of a flag hold `-e` or `-f`; behind a letter that takes a word comes that word. */
+const GREP_GIVES = /^[^ABCDdefm]*[ef]/, RG_GIVES = /^[^ABCEMTdefgjmrt]*[ef]/;
+/** The flags whose word comes after them. */
+const GREP_TAKES = /^(-[^-ABCDdefm]*[ABCDdefm]|--(include|exclude|exclude-dir|include-dir|regexp|file|(after-|before-)?context|max-(count|depth)|binary-files|directories|devices|label|threads))$/;
+const RG_TAKES = /^(-[^-ABCEMTdefgjmrt]*[ABCEMTdefgjmrt]|--(i?glob|type|type-not|type-add|type-clear|regexp|file|replace|(after-|before-)?context|max-(count|depth|columns|filesize)|threads|encoding|engine|sortr?|colors?|ignore-file|(path|(field-)?(context|match))-separator|(dfa|regex)-size-limit|hyperlink-format))$/;
+const GREP: Reads = { pattern: { short: GREP_GIVES, long: ["regexp", "file"] } };
 /** Programs that read files and print them, whatever their other flags. */
 const READERS: Record<string, Reads> = {
   ...Object.fromEntries("cat head tail wc ls stat du df nl tac rev cut comm paste fold fmt column expand unexpand od hexdump strings md5 md5sum sha1sum sha256sum sha512sum shasum cksum realpath readlink cmp diff test [".split(" ").map((name) => [name, {}])),
@@ -346,7 +409,7 @@ const READERS: Record<string, Reads> = {
   grep: GREP,
   egrep: GREP,
   fgrep: GREP,
-  rg: { long: ["pre", "pre-glob", "hostname-bin"], pattern: { short: /[ef]/, long: ["regexp", "file", "files", "type-list"] } },
+  rg: { long: ["pre", "pre-glob", "hostname-bin"], pattern: { short: RG_GIVES, long: ["regexp", "file", "files", "type-list"] } },
   fd: { short: /[xX]/, long: ["exec", "exec-batch"], pattern: { long: [] } },
 };
 /** Programs that touch no file at all. */
@@ -356,6 +419,8 @@ const FIND_ACTS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|fi
 
 const GIT_READS = new Set("status log diff show rev-parse ls-files ls-tree cat-file describe blame shortlog grep rev-list merge-base name-rev for-each-ref show-ref count-objects whatchanged diff-tree diff-index diff-files check-ignore".split(" "));
 const GIT_ACTS = ["output", "ext-diff", "textconv", "filters", "no-index", "open-files-in-pager", "contents"];
+/** Git's own flags that take the next word. */
+const GIT_VALUED = /^(-[Cc]|--git-dir|--work-tree|--namespace)$/;
 const GIT_LISTS: Record<string, RegExp> = {
   branch: /^(-a|-r|-v|-vv|-av|-avv|-l|--list|--all|--remotes|--verbose|--show-current|--no-color|--sort=.*|--format=.*)$/,
   tag: /^(-l|--list|-n\d*|--sort=.*|--format=.*)$/,
@@ -469,7 +534,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   const unknown = `the words after ${name} are not known before it runs`;
   if (args.length === 1 && VERSIONED.has(name) && !args[0]!.dynamic && /^(--version|-v|-V|version)$/.test(texts[0]!)) return null;
   // `-v 'a[$(id)]'` runs what is in the brackets.
-  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
+  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (name === "printf" && a.text.startsWith("-v")) || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
   if (SILENT.has(name)) return args.some((a) => a.secret) ? "it prints a secret" : null;
   if (args.some((a) => a.dynamic)) return unknown;
   // A file may be called `-delete`: a pattern at the start of a word could become a flag.
@@ -481,12 +546,14 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   };
   const files = (list: Word[]) => list.every((a) => (/^-./.test(a.text) ? inFlag(a) : add(a)));
 
+  // bash 3 takes `.*` for `..`, too, and these go into a folder they are given.
+  const goesIn = READERS[name] === GREP ? recursive(texts) : name === "ls" ? !texts.some((t) => short(t, /d/) || abbreviates(t, ["directory"])) : /^(rg|fd|find|tree|du|diff)$/.test(name);
+  if (goesIn && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
   const reader = Object.hasOwn(READERS, name) ? READERS[name] : undefined;
   if (reader) {
     const bad = texts.find((t) => (reader.short && short(t, reader.short)) || (reader.long && abbreviates(t, reader.long)));
     if (bad) return `${name} ${bad} does more than read`;
     if ((loose && (reader.short || reader.long)) || (reader.output && args.some((a) => a.glob >= 0))) return unknown;
-    if (reader === GREP && recursive(texts) && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
     const { pattern } = reader;
     const given = !pattern || texts.some((t) => (pattern.short && short(t, pattern.short)) || abbreviates(t, pattern.long));
     const first = given ? -1 : texts.findIndex((t) => !/^-./.test(t));
@@ -555,6 +622,13 @@ function awk(args: Word[], files: (list: Word[]) => boolean): boolean {
   return !!script && !/system|getline|ARGV|ENVIRON|PROCINFO|[>|@]/.test(script.text) && files(rest);
 }
 
+/** Where git's own command `name` is in its words, or -1: `git log -S grep` is no grep. */
+function gitSubcommand(texts: string[], name: string): number {
+  let at = 0;
+  while (texts[at]?.startsWith("-")) at += GIT_VALUED.test(texts[at]!) ? 2 : 1;
+  return texts[at] === name ? at : -1;
+}
+
 function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): string | null {
   const rest = [...args];
   let places = [...cwds];
@@ -595,8 +669,10 @@ export type Finds = {
   /** The folder the pattern starts in, and the pattern's names below it. */
   dir: string;
   pattern: string[];
-  /** Goes through the folders: into which, and which files count. */
-  deep?: { enters(name: string): boolean; prints(name: string): boolean };
+  /** Goes through the folders: into which, and which files count, both by their path. */
+  deep?: { enters(path: string): boolean; prints(path: string): boolean };
+  /** `git grep` goes through the files git knows and no others: those that these paths name, or all below the folder. */
+  tracked?: string[];
 };
 /** They print names, not what is in the files. */
 const NAMES_ONLY = new Set("ls stat du find fd realpath readlink tree test [".split(" "));
@@ -607,7 +683,7 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const args = words.slice(1);
   const texts = args.map((a) => a.text);
   // `git -C dir grep x`: the folder comes before.
-  const start = name === "git" ? texts.indexOf("grep") + 1 : 0;
+  const start = name === "git" ? gitSubcommand(texts, "grep") + 1 : 0;
   const known = (word: Word) => !word.dynamic && word.text !== "";
   const silent = NAMES_ONLY.has(name) || SILENT.has(name) || (name === "rg" && texts.includes("--files"));
   const patterns = [...(silent ? [] : args), ...redirects.filter((r) => r.op === "<").map((r) => r.target)].filter((w) => known(w) && w.glob >= 0);
@@ -621,18 +697,69 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const grep = /^[ef]?grep$/.test(name), rg = name === "rg" && !silent, gitGrep = start > 0;
   if (!(grep && recursive(texts)) && !rg && !gitGrep && name !== "diff") return found;
   // A word that a flag takes, and the first one left, which is what is looked for, are no folders.
-  const takes = rg ? /^-\w*[ABCEMTdefgjmrt]$/ : /^-\w*[ABCDdefm]$/;
-  const given = name === "diff" || texts.some((t) => short(t, /[ef]/) || abbreviates(t, ["regexp", "file"]));
+  const takes = rg ? RG_TAKES : GREP_TAKES;
+  const given = name === "diff" || texts.some((t) => short(t, rg ? RG_GIVES : GREP_GIVES) || abbreviates(t, ["regexp", "file"]));
   const plain = args.filter((a, i) => i >= start && known(a) && !/^-./.test(a.text) && !(i > start && takes.test(texts[i - 1]!)));
-  const roots = [...args.slice(0, Math.max(0, start - 1)), ...plain.slice(given ? 0 : 1)].filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
-  const values = (flag: string) => texts.flatMap((t) => (t.startsWith(`--${flag}=`) ? [new Bun.Glob(t.slice(flag.length + 3))] : []));
-  const [only, not] = [texts.some((t) => t.startsWith("--exclude=")) ? [] : values("include"), values("exclude-dir")];
-  const all = texts.some((t) => short(t, /[u.]/) || /^--(hidden|no-ignore|unrestricted)/.test(t));
-  const enters = (entry: string) => !not.some((g) => g.match(entry)) && (!rg || all || !/^(\.|node_modules$)/.test(entry));
-  const deep = { enters, prints: (entry: string) => (!only.length || only.some((g) => g.match(entry))) && (!rg || all || !entry.startsWith(".")) };
+  if (gitGrep) {
+    const dirs = args.slice(0, start - 1).reduce((at, a, i) => (texts[i - 1] === "-C" ? at.flatMap((dir) => shellPath(a.text, dir) ?? []) : at), [...cwds]);
+    const from = texts.indexOf("--", start), odd = (a: Word) => /[*?[\\]|^:/.test(a.text);
+    // A name that is no file is a commit, whose files are not looked at.
+    const named = from < 0 ? plain.slice(given ? 0 : 1).filter((a) => odd(a) || dirs.some((dir) => existsSync(shellPath(a.text, dir) ?? ""))) : args.slice(from + 1);
+    const unsure = args.slice(start).some((a) => a.dynamic);
+    if (!texts.some((t) => abbreviates(t, ["no-index", "untracked", "recurse-submodules", "git-dir", "work-tree"]))) {
+      // `git ls-files` leaves out more than `git grep` where a pattern says what to leave out.
+      const tracked = unsure ? [] : named.map((a) => a.text).filter((t) => !/^:(\/?[!^]|\([^)]*exclude).*[*?[\\]/.test(t));
+      return [...found, ...dirs.map((dir): Finds => ({ dir: unsure ? repository(dir) : dir, pattern: [], tracked }))];
+    }
+    // With files git does not know: all of the repository, unless each name is a plain one.
+    const each = named.length && !unsure && !named.some(odd) ? named.flatMap((a) => dirs.flatMap((dir) => shellPath(a.text, dir) ?? [])) : dirs.map(repository);
+    return [...found, ...each.map((dir): Finds => ({ dir, pattern: [], deep: { enters: () => true, prints: () => true } }))];
+  }
+  const roots = plain.slice(given ? 0 : 1).filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
+  const names = grep ? grepGlobs(args) : [], files = names.filter((g) => g.flag !== "exclude-dir");
+  const kept = (entry: string) => (files.findLast((g) => g.glob.match(entry)) ?? { flag: files[0]?.flag === "include" ? "exclude" : "include" }).flag === "include";
+  // These types have names that begin with a dot, and such a file is searched like one that `-g` names.
+  const all = texts.some((t, i) => short(t, /^[^ABCEMTdefgjmrt]*[u.]/) || /^--(hidden|no-ignore|unrestricted|type-add)/.test(t) || (rg && /^(-[^-ABCEMTdefgjmrt]*t|--type)=?(all|sh|zsh|ruby|vim|vimscript)$/.test(/^(-[^-ABCEMTdefgjmrt]*t|--type)$/.test(t) ? t + texts[i + 1] : t)));
+  const globs = rg ? rgGlobs(args) : [];
+  /** The last glob that names it decides, also over what rg would skip by itself. */
+  const said = (path: string) => globs.findLast((g) => g.names(path))?.keep;
+  const own = (path: string) => slashed(path).replace(/^.*\//, "");
+  const deep = {
+    enters: (path: string) => said(path) ?? (!names.some((g) => g.flag === "exclude-dir" && g.glob.match(own(path))) && (!rg || all || !/^(\.|node_modules$)/.test(own(path)))),
+    prints: (path: string) => said(path) ?? (!globs.some((g) => g.keep) && kept(own(path)) && (!rg || all || !own(path).startsWith("."))),
+  };
   // `ls | rg x` reads what it is given; the others go through the folder they are in.
   const here = roots.length || name === "diff" || (rg && op === "|") ? [] : [...cwds].map((dir): Finds => ({ dir, pattern: [], deep }));
   return [...found, ...roots.flatMap((word) => at(word, deep)), ...here];
+}
+
+/** Which files a recursive grep takes: the last flag that names one decides, and where none does the first says what is left. */
+function grepGlobs(args: Word[]): { flag: string; glob: Bun.Glob }[] {
+  return args.flatMap((arg, i) => {
+    const m = /^--(include|exclude|exclude-dir)(?:=([\s\S]*))?$/.exec(arg.text);
+    const word = m?.[2] === undefined ? args[i + 1] : arg, text = m?.[2] ?? word?.text;
+    if (!m || !word || !text || (word.dynamic && /[$`]/.test(word.raw))) return [];
+    // How much of a path it is held against differs, and the shell may make more words of one alone.
+    if (m[1] !== "include" && (text.includes("/") || (word !== arg && (word.glob >= 0 || word.dynamic)))) return [];
+    // macOS holds a pattern against the whole path, where `*` goes over a `/`: only `name` and `*end` surely leave a file out.
+    const loose = m[1] === "include" && !/^\*?[^*?[/]+$/.test(text);
+    // `{a,b}` is the shell's; what is left of it in quotes is only text.
+    return [{ flag: m[1]!, glob: new Bun.Glob(loose ? "*" : (word.dynamic ? text : text.replace(/[{}]/g, "\\$&")).replace(/^!/, "\\!")) }];
+  });
+}
+
+/** The files that `-g` and `--iglob` of rg name, to search or, after a `!`, to leave out. */
+function rgGlobs(args: Word[]): { keep: boolean; names(path: string): boolean }[] {
+  return args.flatMap((arg, i) => {
+    const m = /^(?:--(i?)glob(?:=([\s\S]*))?|-[^-ABCEMTdefgjmrt]*g=?([\s\S]*))$/.exec(arg.text);
+    const word = m?.[2] || m?.[3] ? arg : args[i + 1], value = m?.[2] ?? (m?.[3] || word?.text);
+    if (!m || !word || !value) return [];
+    const keep = !value.startsWith("!"), text = value.replace(/^!?\/?/, "");
+    // From which folder it counts is not looked at: such a glob names too much, so it leaves nothing out.
+    if (word.dynamic ? !keep || /[$`]/.test(word.raw) : !keep && text.includes("/")) return [];
+    const glob = new Bun.Glob((m[1] ? text.toLowerCase() : text).replace(/^!/, "\\!"));
+    return [{ keep, names: (path) => (m[1] ? slashed(path).toLowerCase() : slashed(path)).split("/").some((_, at, parts) => glob.match(parts.slice(at).join("/"))) }];
+  });
 }
 
 /** Also a link to nothing. */
@@ -643,6 +770,14 @@ const isThere = (path: string) => {
     return false;
   }
 };
+
+/** The top of the repository `dir` is in, or `dir`. */
+function repository(dir: string): string {
+  for (let at = join(dir, "."); ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return dir;
+  }
+}
 
 /** Whether git run in `dir` would find a bare repository before a real one. */
 function bareAbove(dir: string): boolean {
@@ -719,7 +854,7 @@ export function wantsNetwork(command: string): boolean {
     if (NETWORK.has(name) || (name === "yarn" && words.length === 1)) return true;
     if (!Object.hasOwn(NETWORK_SUB, name)) return false;
     // `git -C dir push`: these flags have a value of their own.
-    const sub = words.slice(1).find((w, i) => !w.startsWith("-") && !(name === "git" && /^(-[Cc]|--git-dir|--work-tree|--namespace)$/.test(words[i]!)));
+    const sub = words.slice(1).find((w, i) => !w.startsWith("-") && !(name === "git" && GIT_VALUED.test(words[i]!)));
     return !!sub && NETWORK_SUB[name]!.test(sub);
   };
   const known = programs(command);
