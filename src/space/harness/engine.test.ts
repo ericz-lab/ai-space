@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
@@ -234,4 +234,32 @@ test("a full context is compacted before the next call, and the turn goes on", a
   expect((await say("read the big file")).result).toBe("Going on.");
   expect(lines.filter((l) => l.type === "system").map((l) => l.subtype)).toEqual(["init", "status", "status", "compact_boundary"]);
   expect(sent()).toContain("SUMMARY: read big.txt.");
+});
+
+/** The conversation's file, wherever its folder is. */
+const fileOf = (id: string) => join(home, "sessions", readdirSync(join(home, "sessions"), { recursive: true }).map(String).find((f) => f.endsWith(`${id}.jsonl`))!);
+const message = (text: string) => ({ raw: text, content: text ? [{ type: "text" as const, text }] : [] });
+const repliedTo = (lines: Ev[]) => lines.filter((l) => l.isReplay).map((l) => l.message.content);
+
+test("each message is said back once, also an empty one and those that cannot be saved", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] }, "Read.");
+  const { engine, lines, say } = await start();
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  for (const text of ["", "and this"]) engine.say(message(text));
+  expect((await turn).result).toBe("Read.");
+  expect(repliedTo(lines)).toEqual(["work", "", "and this"]);
+
+  // A folder in the file's place: nothing can be written there any more.
+  lines.length = 0;
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] });
+  const asked = say("again");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  const file = fileOf(engine.sessionId);
+  rmSync(file);
+  mkdirSync(file);
+  for (const text of ["one", "two"]) engine.say(message(text));
+  expect(await asked).toMatchObject({ is_error: true, result: expect.stringContaining("could not be saved") });
+  expect(repliedTo(lines)).toEqual(["again", "one", "two"]);
+  rmSync(file, { recursive: true });
 });

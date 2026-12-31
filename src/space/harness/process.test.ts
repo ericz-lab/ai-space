@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRY } from "../paths.ts";
@@ -156,6 +156,19 @@ test("pictures of more bytes than live chat reads in one line are answered", asy
   expect(await run.done).toBeNull();
   expect(result(run).result).toBe("I see them.");
   expect(model.requests.at(-1)!.messages[0]!.content.map((b) => (b.type === "image" ? b.source.data.length : b.type))).toEqual(["text", data.length, data.length]);
+});
+
+test("a turn whose words cannot be saved ends with that, also when a message was added to it", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] });
+  const { run } = live({ message: "work", permissionMode: "bypassPermissions" });
+  await run.until((e) => e.type === "assistant");
+  // A folder in the place of the conversation's file.
+  const file = join(home, "sessions", readdirSync(join(home, "sessions"), { recursive: true }).map(String).find((f) => f.endsWith(`${run.session}.jsonl`))!);
+  renameSync(file, `${file}.old`);
+  mkdirSync(file);
+  await run.handle.steer!({ message: "and this" });
+  expect(await run.done).toContain("could not be saved");
+  rmSync(file, { recursive: true });
 });
 
 test("a message added while the last answer is written begins another turn of the same run", async () => {

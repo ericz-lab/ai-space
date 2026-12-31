@@ -95,8 +95,9 @@ function readLines(text: string): { head: SessionHead | undefined; entries: Sess
 /** Whole lines in one write, on a line of their own even when a crash left half of one. */
 function appendLines(file: string, lines: unknown[]): void {
   // "a+": the last byte is read, and every write goes to the end wherever another process has moved it to.
-  const fd = openSync(file, "a+", 0o600);
+  let fd: number | undefined;
   try {
+    fd = openSync(file, "a+", 0o600);
     const { size } = fstatSync(fd);
     const last = Buffer.alloc(1);
     const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
@@ -105,7 +106,7 @@ function appendLines(file: string, lines: unknown[]): void {
   } catch (e) {
     throw new Error(`the conversation could not be saved in ${file}: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
-    closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
   }
 }
 

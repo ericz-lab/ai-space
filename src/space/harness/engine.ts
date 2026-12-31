@@ -115,6 +115,8 @@ export class Engine {
   private readonly lines: Lines;
   private readonly client: ModelClient;
   private readonly queue: Said[] = [];
+  /** Taken from the queue and not said back yet. A client counts on one line for each message (claude-live.ts `steers`). */
+  private readonly taken = new Set<Said>();
   private readonly reports: { job: JobView; text: string }[] = [];
   private mail = false;
   private running: { stop: AbortController; done: Promise<void> } | null = null;
@@ -265,7 +267,7 @@ export class Engine {
 
   private pump(): void {
     if (this.running || this.closed) return;
-    const said = this.queue.shift();
+    const said = this.take();
     if (!said && !this.reports.length && !this.mail) return this.settled();
     const stop = new AbortController();
     this.startedAt = performance.now();
@@ -287,13 +289,23 @@ export class Engine {
     this.running = { stop, done };
   }
 
+  private take(): Said | undefined {
+    const said = this.queue.shift();
+    if (said) this.taken.add(said);
+    return said;
+  }
+
+  /** `uuid`: the session's entry; none for a message that is not kept. */
+  private sayBack(said: Said, uuid?: string): void {
+    if (this.taken.delete(said) && this.p.replays) this.p.out(this.lines.replay(said.raw, uuid));
+  }
+
   private async personTurn(said: Said, signal: AbortSignal): Promise<void> {
-    const { p } = this;
     const command = commandOf(said);
     if (command?.name === "clear") await this.clear();
     await this.begin(signal);
     if (command) {
-      if (p.replays) p.out(this.lines.replay(said.raw));
+      this.sayBack(said);
       return this.commandTurn(command, signal);
     }
     if (!said.content.length) return this.end({ reason: "error", error: "The message is empty." });
@@ -301,10 +313,10 @@ export class Engine {
     const hook = await this.conv.hooks.prompt?.(text, signal);
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
-    if (p.replays) p.out(this.lines.replay(said.raw, entry.uuid));
+    this.sayBack(said, entry.uuid);
     if (hook?.block) {
       const words = `A hook of this project did not let the message through: ${hook.block}`;
-      p.out(this.lines.own(words));
+      this.p.out(this.lines.own(words));
       return this.end({ reason: "done", text: words });
     }
     if (skill) this.meta(reminder(skill));
@@ -372,6 +384,8 @@ export class Engine {
     const ok = r.reason === "done";
     const text = r.reason === "aborted" ? "" : (r.error ?? r.text ?? "");
     this.last = { ok, text };
+    // Ended over a message before it was in the conversation (a full disk).
+    for (const said of this.taken) this.sayBack(said);
     this.p.out(
       this.lines.result({
         subtype: ok ? "success" : r.reason === "max_turns" ? "error_max_turns" : "error_during_execution",
@@ -470,7 +484,7 @@ export class Engine {
         if (e.type === "compacted") return this.compacted(e);
         if (e.type !== "incoming") return this.tell(e);
         const said = read.get(e.incoming);
-        if (said && p.replays) p.out(this.lines.replay(said.raw, e.uuid));
+        if (said) this.sayBack(said, e.uuid);
         if (e.incoming.kind === "job" || e.incoming.kind === "mail") p.out(this.lines.notice(wordsOf(e.incoming.content), e.uuid));
       },
     };
@@ -501,8 +515,11 @@ export class Engine {
     const remind = (text: string | undefined) => void (text && out.push({ kind: "reminder", content: [reminder(text)] }));
     // A command waits for the turn's end, and what was said after it waits behind it.
     while (this.queue.length && !commandOf(this.queue[0]!)) {
-      const said = this.queue.shift()!;
-      if (!said.content.length) continue;
+      const said = this.take()!;
+      if (!said.content.length) {
+        this.sayBack(said);
+        continue;
+      }
       const incoming: Incoming = { kind: "person", content: said.content };
       read.set(incoming, said);
       out.push(incoming);
