@@ -220,7 +220,7 @@ describe("errors and stops", () => {
 
   test("an answer the model refuses as too long is compacted and asked again, once", async () => {
     let compacted = 0;
-    const compaction = { due: () => false, run: async () => ({ preTokens: ++compacted * 100 }) };
+    const compaction = { messages: () => [], due: () => false, run: async () => ({ preTokens: ++compacted * 100 }) };
     const over = () => ({ error: new ModelError("overflow", "too long") });
     const r = run([over(), "ok"], { compaction });
     expect((await r.done).reason).toBe("done");
@@ -231,7 +231,7 @@ describe("errors and stops", () => {
 
   test("a compaction that fails before the limit does not end the turn, and is not tried at every step", async () => {
     let tried = 0;
-    const compaction = { due: () => true, run: () => (tried++, Promise.reject(new Error("no summary"))) };
+    const compaction = { messages: () => [], due: () => true, run: () => (tried++, Promise.reject(new Error("no summary"))) };
     const r = run([{ tools: [{ name: "Echo", input: {} }] }, "ok"], { compaction });
     expect((await r.done).reason).toBe("done");
     expect(tried).toBe(1);

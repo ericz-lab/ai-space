@@ -1,5 +1,5 @@
 import { unparsedMessage } from "./model.ts";
-import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolUseBlock, type Verdict } from "./types.ts";
+import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolSpec, type ToolUseBlock, type Verdict } from "./types.ts";
 
 /**
  * The loop of the harness (docs/harness.md): ask the model, run the tools it calls, go on until it answers
@@ -68,18 +68,19 @@ export type LoopOptions = {
   incoming?(): Incoming[] | Promise<Incoming[]>;
   /** Said once when the agent wants to end with these words and work is open (its step list): why it should go on. */
   unfinished?(reply: string): string | undefined;
+  /** Keeps the context within the model's window (compact.ts); without it `session.context()` is sent as it is. */
   compaction?: {
+    /** What is sent: the session's context, old results cut short. */
+    messages(system: string[], tools: ToolSpec[]): Message[];
     /** Whether the context should be compacted before this request. */
-    due(messages: Message[], system: string[], tools: Tool[]): boolean;
+    due(system: string[], tools: ToolSpec[]): boolean;
     /** Compacts `session`; answers how many tokens it held. Throws when it could not. */
-    run(signal: AbortSignal): Promise<{ preTokens: number }>;
+    run(system: string[], tools: ToolSpec[], signal: AbortSignal): Promise<{ preTokens: number }>;
   };
   /** A call was run, whatever came out: what it read or wrote. */
   ran?(tool: string, access: Access): void;
   /** Model calls the run may make. */
   maxTurns?: number;
-  /** Every answer's figures, for the bill. */
-  onUsage?(model: string, usage: TokenUsage): void;
   emit?(event: LoopEvent): void;
 };
 
@@ -123,6 +124,7 @@ export function addUsage(to: TokenUsage, more: TokenUsage): void {
 }
 
 export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
+export const specsOf = (tools: Tool[]): ToolSpec[] => tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
 const textOf = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n").trim();
 
 export async function runLoop(o: LoopOptions): Promise<LoopResult> {
@@ -150,10 +152,10 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     say({ type: "text", text: INTERRUPTED });
     return end("aborted");
   };
-  const compact = async (): Promise<string | null> => {
+  const compact = async (system: string[], tools: ToolSpec[]): Promise<string | null> => {
     o.emit?.({ type: "compacting" });
     try {
-      const { preTokens } = await o.compaction!.run(signal);
+      const { preTokens } = await o.compaction!.run(system, tools, signal);
       o.emit?.({ type: "compacted", trigger: "auto", preTokens });
       return null;
     } catch (e) {
@@ -172,9 +174,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     if (o.maxTurns !== undefined && turns >= o.maxTurns) return end("max_turns", `Stopped after ${o.maxTurns} model calls (--max-turns).`);
 
     const system = await o.system();
-    const tools = o.tools();
-    if (o.compaction && !compactionBroken && o.compaction.due(session.context(), system, tools)) {
-      compactionBroken = (await compact()) !== null;
+    const tools = specsOf(o.tools());
+    if (o.compaction && !compactionBroken && o.compaction.due(system, tools)) {
+      compactionBroken = (await compact(system, tools)) !== null;
       if (signal.aborted) return aborted();
     }
 
@@ -186,8 +188,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         {
           model: o.model(),
           system,
-          messages: session.context(),
-          tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })),
+          messages: o.compaction?.messages(system, tools) ?? session.context(),
+          tools,
           maxTokens: o.maxTokens(),
           ...(effort ? { effort } : {}),
           signal,
@@ -219,7 +221,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
       if (kind === "overflow" && o.compaction && !overflowed) {
         overflowed = true;
-        const why = await compact();
+        const why = await compact(system, tools);
         if (signal.aborted) return aborted();
         if (why === null) continue;
         return end("error", `The conversation is longer than the model's context and could not be compacted: ${why}`, kind);
@@ -232,7 +234,6 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     overflowed = false;
     stopReason = answer.stopReason;
     addUsage(usage, answer.usage);
-    o.onUsage?.(answer.model, answer.usage);
 
     const uses = answer.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
     const said = textOf(answer.content);
