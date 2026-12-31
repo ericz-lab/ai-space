@@ -207,6 +207,8 @@ type Agent = {
   inbox: string[];
   running: boolean;
   abort: AbortController;
+  /** The run it is in. Once `signal` is aborted it reads nothing any more, though what it called may take a moment to end. */
+  run?: { signal: AbortSignal; over: Promise<void> };
   board?: string;
 };
 
@@ -327,6 +329,8 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     a.running = true;
     a.abort = new AbortController();
     const both = AbortSignal.any([signal, a.abort.signal]);
+    const over = Promise.withResolvers<void>();
+    a.run = { signal: both, over: over.promise };
     try {
       // Taken away because it had changed nothing: the same place and branch again, which is what the agent remembers.
       if (a.worktree?.gone) a.worktree = await addWorktree({ home: opts.home, cwd: a.worktree.from, label: a.name, id: a.id });
@@ -352,9 +356,20 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       }
     } catch (e) {
       end = { text: "", stop: both.aborted ? "aborted" : "error", error: (e as Error).message, usage, toolCalls: 0 };
+    }
+    // What is said to it from here on is for its next run, which begins when this one is over.
+    a.abort.abort();
+    try {
+      return await handedOver(a, end, earlier, usage, toolCalls);
     } finally {
       a.running = false;
+      a.run = undefined;
+      over.resolve();
     }
+  }
+
+  /** The result of a run, and what becomes of its worktree. */
+  async function handedOver(a: Agent, end: AgentEnd, earlier: string[], usage: TokenUsage, toolCalls: number): Promise<AgentResult> {
     const said = end.text.trim();
     const result: AgentResult = { name: a.name, kind: a.kind.name, ok: end.stop === "done" && !!said, stop: end.stop, text: [said, ...earlier].filter(Boolean).join("\n\n"), usage, toolCalls, ...(end.error ? { error: end.error } : {}) };
     if (a.worktree && !a.worktree.gone) {
@@ -391,6 +406,29 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     });
   }
 
+  async function deliver(a: Agent, words: string, ctx: ToolContext): Promise<ToolOutcome> {
+    // Two agents that wake each other would never end; only the one it reports to asks it more.
+    const mayWake = (ctx.agent?.id ?? null) === a.parent;
+    while (mayWake && a.run?.signal.aborted) {
+      await a.run.over;
+      if (ctx.signal.aborted) return failed("Stopped before the message was sent.");
+    }
+    if (a.running && !a.run?.signal.aborted) {
+      a.inbox.push(words);
+      return { content: `Sent. "${a.name}" is working and reads it before its next step.`, detail: { agentId: a.id, status: "queued" } };
+    }
+    if (!mayWake) return failed(`"${a.name}" has ended and does not read messages any more. Go on without its answer.`);
+    if (running().length >= MAX_RUNNING) return failed(`${MAX_RUNNING} agents are running, which is the limit. Send the message again when one has reported.`);
+    a.running = true;
+    a.toolUseId = ctx.toolUseId;
+    a.messages.push(user(words));
+    if (a.background) {
+      const job = behind(a, `Ask ${a.name}`, ctx);
+      return { content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } };
+    }
+    return outcome(a, await work(a, ctx.signal), ctx);
+  }
+
   return {
     async spawn(agent, ctx) {
       let a: Agent;
@@ -419,21 +457,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       if (!a) return null;
       if (ctx.agent?.id === a.id) return Promise.resolve(failed("That is your own name. Your report is your last message."));
       const words = ctx.agent ? agentMessage(ctx.agent.name, ctx.agent.name, text) : `<agent-message from="main">\n${quoted(text)}\n</agent-message>\nThis is from the agent you work for. Follow it as part of your task.`;
-      if (a.running) {
-        a.inbox.push(words);
-        return Promise.resolve({ content: `Sent. "${a.name}" is working and reads it before its next step.`, detail: { agentId: a.id, status: "queued" } });
-      }
-      // Two agents that wake each other would never end; only the one it reports to asks it more.
-      if ((ctx.agent?.id ?? null) !== a.parent) return Promise.resolve(failed(`"${a.name}" has ended and does not read messages any more. Go on without its answer.`));
-      if (running().length >= MAX_RUNNING) return Promise.resolve(failed(`${MAX_RUNNING} agents are running, which is the limit. Send the message again when one has reported.`));
-      a.running = true;
-      a.toolUseId = ctx.toolUseId;
-      a.messages.push(user(words));
-      if (a.background) {
-        const job = behind(a, `Ask ${a.name}`, ctx);
-        return Promise.resolve({ content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } });
-      }
-      return work(a, ctx.signal).then((r) => outcome(a, r, ctx));
+      return deliver(a, words, ctx);
     },
 
     kinds: () => loadAgentKinds(opts.home, opts.cwd),

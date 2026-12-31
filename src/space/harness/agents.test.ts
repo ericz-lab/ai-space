@@ -243,6 +243,29 @@ describe("in the background", () => {
     expect(t.spawner.list()[0]!.running).toBe(false);
   });
 
+  test("one that was stopped and is asked something else at once does that, and nobody else wakes it", async () => {
+    const reports: string[] = [];
+    const jobs = createJobs({ onReport: (_, report) => reports.push(report) });
+    // A command that takes a moment to end.
+    const slow = plain("Slow", (_, ctx) => new Promise((done) => ctx.signal.addEventListener("abort", () => setTimeout(() => done({ content: "ended" }), 60))));
+    const t = team({ over: { jobs }, tools: [slow], steps: [{ tools: [{ name: "Slow", input: {} }] }, { text: "Did Y." }] });
+    await t.use("Agent", { description: "d", prompt: "p", name: "x", run_in_background: true });
+    await t.model.asked(1);
+    await Bun.sleep(20);
+    jobs.stop(jobs.list()[0]!.id);
+    const other = t.use("SendMessage", { to: "x", message: "Do Z." }, { agent: { id: "other", name: "other", depth: 1 } });
+    const both = [t.use("SendMessage", { to: "x", message: "Do Y instead." }), t.use("SendMessage", { to: "x", message: "And be quick." })];
+    expect((await other).text).toContain("does not read messages any more");
+    expect((await both[0]!).text).toContain("works again on your message");
+    expect((await both[1]!).text).toContain("reads it before its next step");
+    await jobs.wait(jobs.list()[1]!.id, 2000);
+    expect(reports).toEqual([expect.stringMatching(/^Did Y\./)]);
+    const read = JSON.stringify(t.model.requests[1]!.messages);
+    expect(read).toContain("Do Y instead.");
+    expect(read).toContain("And be quick.");
+    expect(read).not.toContain("Do Z.");
+  });
+
   test("closing the conversation stops every agent", async () => {
     const t = team({ steps: [{ text: "…", hang: true }] });
     const running = t.use("Agent", { description: "d", prompt: "p" });
