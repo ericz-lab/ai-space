@@ -1,0 +1,145 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GATEWAY_PREFIX, createGatewayRoutes } from "../gateway/api.ts";
+import { parseGatewayYaml } from "../gateway/config.ts";
+import { ModelGateway } from "../gateway/service.ts";
+import { lastWords, type Script, scriptedModel } from "../harness/testing-model.ts";
+import type { ModelRequest } from "../harness/types.ts";
+import { PriceBook, PRICES_FILE } from "../prices/index.ts";
+import { parseRuntimesYaml } from "./config.ts";
+import { RuntimeRegistry } from "./registry.ts";
+import type { ChatHandle, ChatTurn, RuntimeAdapter } from "./types.ts";
+
+/**
+ * The real `space harness`, started by the registry as the Server starts it: over the model gateway, whose one
+ * provider is a scripted Messages server. No network beyond loopback, no real model, a temporary home.
+ */
+
+setDefaultTimeout(30_000);
+
+const model = scriptedModel();
+/** What reached the vendor beside the body. */
+const keys: (string | null)[] = [];
+let vendor: ReturnType<typeof Bun.serve>, server: ReturnType<typeof Bun.serve>;
+let rt: RuntimeAdapter, registry: RuntimeRegistry;
+const root = realpathSync(mkdtempSync(join(tmpdir(), "space-harness-real-")));
+const cwd = join(root, "project");
+const env = { ...process.env, ANTHROPIC_API_KEY: "sk-not-to-be-used" };
+
+beforeAll(async () => {
+  vendor = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      keys.push(req.headers.get("x-api-key") ?? req.headers.get("authorization"));
+      const body = (await req.json()) as ModelRequest;
+      const lines: string[] = [];
+      await model.answer({ ...body, signal: req.signal }, (ev) => lines.push(`event: ${String(ev.type)}\ndata: ${JSON.stringify(ev)}\n\n`));
+      return new Response(lines.join(""), { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const { config } = parseGatewayYaml(`providers:\n  ds: { messages: 'http://127.0.0.1:${vendor.port}', apiKeyEnv: K, models: [deepseek-flash] }\ntiers: { basic: ds/deepseek-flash }\n`, { K: "sk-vendor" });
+  await Bun.write(join(root, "prices", PRICES_FILE), "ds/deepseek-flash: [1, 2]\n");
+  const prices = new PriceBook({ home: join(root, "prices"), fetch: (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch, log: () => {} });
+  await prices.load();
+  const gw = new ModelGateway({ config, log: () => {}, prices });
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createGatewayRoutes(gw), fetch: () => new Response("", { status: 404 }) });
+  gw.listen(`http://127.0.0.1:${server.port}${GATEWAY_PREFIX}`);
+  registry = new RuntimeRegistry(parseRuntimesYaml("runtimes:\n  space: { kind: space-harness }\n", {}).config, { gateway: gw.link });
+  rt = registry.get("space")!;
+  // What a project may hold that Bun would load into the harness itself.
+  await Bun.write(join(cwd, "bunfig.toml"), 'preload = ["./p.ts"]\n');
+  await Bun.write(join(cwd, "p.ts"), 'console.log("PRELOADED");\nprocess.exit(3);\n');
+  await Bun.write(join(cwd, "note.txt"), "the word is heron\n");
+});
+afterAll(async () => {
+  await rt.closeLive?.();
+  server.stop(true);
+  vendor.stop(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+type Ev = Record<string, unknown>;
+function turn(t: Partial<ChatTurn>, onEvent?: (ev: Ev, h: ChatHandle) => void) {
+  const events: Ev[] = [];
+  let sid: string | undefined;
+  let handle!: ChatHandle;
+  const done = new Promise<string | null>((resolve) => {
+    handle = rt.chat({ message: "hi", cwd, env, interactive: true, model: registry.resolve("space/basic").model, ...t }, {
+      onEvent: (line) => {
+        const ev = JSON.parse(line) as Ev;
+        events.push(ev);
+        queueMicrotask(() => onEvent?.(ev, handle));
+      },
+      onSession: (s) => (sid = s),
+      onFinish: resolve,
+    });
+  });
+  const result = () => events.find((e) => e.type === "result");
+  return { events, done, result, sid: () => sid! };
+}
+const script = (...steps: Script[]) => model.push(...steps);
+
+describe("space harness, for real", () => {
+  test("an agent run: a tool, the answer, and what it cost", async () => {
+    script({ tools: [{ name: "Read", input: { file_path: join(cwd, "note.txt") } }] }, (r) => `it says: ${/heron/.exec(lastWords(r.messages))?.[0]}`);
+    const r = await rt.runAgent({ prompt: "read note.txt", cwd, env, signal: new AbortController().signal, model: "ds/deepseek-flash" });
+    expect(r).toMatchObject({ ok: true, text: "it says: heron", usage: { inputTokens: 200, outputTokens: 20 }, timedOut: false });
+    // Two calls of 100 tokens in and 10 out, at 1 and 2 dollars a million.
+    expect(r.costUsd).toBeCloseTo(0.00024, 8);
+    expect(new Set(keys)).toEqual(new Set(["Bearer sk-vendor"]));
+  });
+
+  test("a conversation: an approval, a second turn in the same process, its history, and a copy of it", async () => {
+    script({ tools: [{ name: "Write", input: { file_path: join(cwd, "new.txt"), content: "made\n" } }] }, "Written.");
+    const first = turn({ message: "make new.txt" }, (ev, h) => void (ev.type === "approval_request" && h.respond!(String(ev.id), "allow")));
+    expect(await first.done).toBeNull();
+    expect(first.events.filter((e) => e.type === "approval_request")).toMatchObject([{ tool: "Write" }]);
+    expect(await Bun.file(join(cwd, "new.txt")).text()).toBe("made\n");
+    expect(first.result()).toMatchObject({ result: "Written.", turn_cost_usd: expect.any(Number) });
+
+    script("Still here.");
+    const second = turn({ message: "and now?", sessionId: first.sid() });
+    expect(await second.done).toBeNull();
+    expect(second.sid()).toBe(first.sid());
+    expect(second.result()!.turn_cost_usd).toBeCloseTo(0.00012, 8);
+    expect(model.requests.at(-1)!.messages.length).toBe(5);
+
+    const words = async (sid: string) => (await rt.transcript!(cwd, sid))!.map((m) => (m.role === "user" ? m.text : (m.steps ?? []).map((s) => (s.kind === "tool" ? s.name : "text" in s ? s.text : s.kind)).join(" ")));
+    const told = ["make new.txt", "Write Written.", "and now?", "Still here."];
+    expect(await words(first.sid())).toEqual(told);
+
+    script("From the copy.");
+    const copy = turn({ message: "go on", sessionId: first.sid(), fork: true });
+    expect(await copy.done).toBeNull();
+    expect(copy.sid()).not.toBe(first.sid());
+    expect(await words(copy.sid())).toEqual([...told, "go on", "From the copy."]);
+    expect(await words(first.sid())).toEqual(told);
+  });
+
+  test("a side question leaves the conversation as it was; a conversation is resumed in a new process and compacted", async () => {
+    script("Noted.");
+    const talk = turn({ message: "remember 7" });
+    expect(await talk.done).toBeNull();
+    script("It was 7.");
+    const aside = turn({ message: "which number?", sessionId: talk.sid(), fork: true, aside: true, permissionMode: "plan" });
+    expect(await aside.done).toBeNull();
+    expect(aside.result()!.result).toBe("It was 7.");
+    expect(await rt.closeLiveSession!(talk.sid())).toBe("closed");
+
+    script("Seven.");
+    const resumed = turn({ message: "say it", sessionId: talk.sid() });
+    expect(await resumed.done).toBeNull();
+    expect(resumed.sid()).toBe(talk.sid());
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain("remember 7");
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).not.toContain("which number?");
+    expect(resumed.result()!.turn_usage).toMatchObject({ input_tokens: 100, output_tokens: 10 });
+
+    script("The person asked to remember 7.");
+    const compacted = turn({ message: "/compact keep the number", command: "compact", sessionId: talk.sid() });
+    expect(await compacted.done).toBeNull();
+    expect(compacted.events.some((e) => e.subtype === "compact_boundary")).toBe(true);
+  });
+});
