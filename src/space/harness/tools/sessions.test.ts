@@ -128,7 +128,8 @@ console.log(r.content); process.exit(0);`,
     const mode = (m: PermissionMode) => ({ mode: () => m });
     const ran = async (n: number) => {
       await t.report();
-      await until(() => t.named("x")?.state === "ended");
+      // "ended" alone may still be the run before.
+      await until(() => t.started().length > n && t.named("x")?.state === "ended");
       const { args } = t.started()[n]!;
       return args[args.indexOf("--permission-mode") + 1];
     };
