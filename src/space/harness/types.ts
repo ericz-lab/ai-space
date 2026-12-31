@@ -159,6 +159,8 @@ export type ToolContext = {
   env: Record<string, string | undefined>;
   mode(): PermissionMode;
   setMode(mode: PermissionMode): void;
+  /** The mode plan mode was entered from, for after the plan's yes; absent or `plan`: `default`. */
+  modeBeforePlan?(): PermissionMode;
   signal: AbortSignal;
   toolUseId: string;
   files: FileMemory;
@@ -175,7 +177,7 @@ export type ToolContext = {
 
 /** One line of a session's file; `parent` makes the lines a tree, so a fork or a rewind keeps what was before. */
 export type SessionEntry =
-  | { type: "message"; uuid: string; parent: string | null; at: string; message: Message; usage?: TokenUsage; model?: string; /** Said by the harness, not the person: a job's report, a reminder. */ meta?: boolean }
+  | { type: "message"; uuid: string; parent: string | null; at: string; message: Message; usage?: TokenUsage; model?: string; /** Said by the harness, not the person: a job's report, a reminder. */ meta?: boolean; /** The person added it to a turn that ran. */ steer?: boolean }
   /** The context before it is replaced by `summary`; `kept` are the uuids of messages still whole. */
   | { type: "compact"; uuid: string; parent: string | null; at: string; summary: string; trigger: "manual" | "auto"; preTokens: number; kept: string[] }
   | { type: "todos"; uuid: string; parent: string | null; at: string; todos: Todo[] };
