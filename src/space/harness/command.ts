@@ -391,7 +391,12 @@ type Reads = {
 };
 /** Whether these words after `grep` send it through folders. */
 const recursive = (texts: string[]) => texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
-const GREP: Reads = { pattern: { short: /[ef]/, long: ["regexp", "file"] } };
+/** Whether the letters of a flag hold `-e` or `-f`; behind a letter that takes a word comes that word. */
+const GREP_GIVES = /^[^ABCDdefm]*[ef]/, RG_GIVES = /^[^ABCEMTdefgjmrt]*[ef]/;
+/** The flags whose word comes after them. */
+const GREP_TAKES = /^(-[^-ABCDdefm]*[ABCDdefm]|--(include|exclude|exclude-dir|include-dir|regexp|file|(after-|before-)?context|max-(count|depth)|binary-files|directories|devices|label|threads))$/;
+const RG_TAKES = /^(-[^-ABCEMTdefgjmrt]*[ABCEMTdefgjmrt]|--(i?glob|type|type-not|type-add|type-clear|regexp|file|replace|(after-|before-)?context|max-(count|depth|columns|filesize)|threads|encoding|engine|sortr?|colors?|ignore-file|(path|(field-)?(context|match))-separator|(dfa|regex)-size-limit|hyperlink-format))$/;
+const GREP: Reads = { pattern: { short: GREP_GIVES, long: ["regexp", "file"] } };
 /** Programs that read files and print them, whatever their other flags. */
 const READERS: Record<string, Reads> = {
   ...Object.fromEntries("cat head tail wc ls stat du df nl tac rev cut comm paste fold fmt column expand unexpand od hexdump strings md5 md5sum sha1sum sha256sum sha512sum shasum cksum realpath readlink cmp diff test [".split(" ").map((name) => [name, {}])),
@@ -404,7 +409,7 @@ const READERS: Record<string, Reads> = {
   grep: GREP,
   egrep: GREP,
   fgrep: GREP,
-  rg: { long: ["pre", "pre-glob", "hostname-bin"], pattern: { short: /[ef]/, long: ["regexp", "file", "files", "type-list"] } },
+  rg: { long: ["pre", "pre-glob", "hostname-bin"], pattern: { short: RG_GIVES, long: ["regexp", "file", "files", "type-list"] } },
   fd: { short: /[xX]/, long: ["exec", "exec-batch"], pattern: { long: [] } },
 };
 /** Programs that touch no file at all. */
@@ -679,35 +684,51 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const grep = /^[ef]?grep$/.test(name), rg = name === "rg" && !silent, gitGrep = start > 0;
   if (!(grep && recursive(texts)) && !rg && !gitGrep && name !== "diff") return found;
   // A word that a flag takes, and the first one left, which is what is looked for, are no folders.
-  const takes = rg ? /^-\w*[ABCEMTdefgjmrt]$/ : /^-\w*[ABCDdefm]$/;
-  const given = name === "diff" || texts.some((t) => short(t, /[ef]/) || abbreviates(t, ["regexp", "file"]));
+  const takes = rg ? RG_TAKES : GREP_TAKES;
+  const given = name === "diff" || texts.some((t) => short(t, rg ? RG_GIVES : GREP_GIVES) || abbreviates(t, ["regexp", "file"]));
   const plain = args.filter((a, i) => i >= start && known(a) && !/^-./.test(a.text) && !(i > start && takes.test(texts[i - 1]!)));
   const roots = [...args.slice(0, Math.max(0, start - 1)), ...plain.slice(given ? 0 : 1)].filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
-  const values = (flag: string) => texts.flatMap((t) => (t.startsWith(`--${flag}=`) ? [new Bun.Glob(t.slice(flag.length + 3))] : []));
-  const [only, not] = [texts.some((t) => t.startsWith("--exclude=")) ? [] : values("include"), values("exclude-dir")];
-  const all = texts.some((t) => short(t, /[u.]/) || /^--(hidden|no-ignore|unrestricted)/.test(t));
+  const names = grep ? grepGlobs(args) : [], files = names.filter((g) => g.flag !== "exclude-dir");
+  const kept = (entry: string) => (files.findLast((g) => g.glob.match(entry)) ?? { flag: files[0]?.flag === "include" ? "exclude" : "include" }).flag === "include";
+  // These types have names that begin with a dot, and such a file is searched like one that `-g` names.
+  const all = texts.some((t, i) => short(t, /^[^ABCEMTdefgjmrt]*[u.]/) || /^--(hidden|no-ignore|unrestricted|type-add)/.test(t) || (rg && /^(-[^-ABCEMTdefgjmrt]*t|--type)=?(all|sh|zsh|ruby|vim|vimscript)$/.test(/^(-[^-ABCEMTdefgjmrt]*t|--type)$/.test(t) ? t + texts[i + 1] : t)));
   const globs = rg ? rgGlobs(args) : [];
   /** The last glob that names it decides, also over what rg would skip by itself. */
   const said = (path: string) => globs.findLast((g) => g.names(path))?.keep;
   const own = (path: string) => slashed(path).replace(/^.*\//, "");
   const deep = {
-    enters: (path: string) => said(path) ?? (!not.some((g) => g.match(own(path))) && (!rg || all || !/^(\.|node_modules$)/.test(own(path)))),
-    prints: (path: string) => said(path) ?? (!globs.some((g) => g.keep) && (!only.length || only.some((g) => g.match(own(path)))) && (!rg || all || !own(path).startsWith("."))),
+    enters: (path: string) => said(path) ?? (!names.some((g) => g.flag === "exclude-dir" && g.glob.match(own(path))) && (!rg || all || !/^(\.|node_modules$)/.test(own(path)))),
+    prints: (path: string) => said(path) ?? (!globs.some((g) => g.keep) && kept(own(path)) && (!rg || all || !own(path).startsWith("."))),
   };
   // `ls | rg x` reads what it is given; the others go through the folder they are in.
   const here = roots.length || name === "diff" || (rg && op === "|") ? [] : [...cwds].map((dir): Finds => ({ dir, pattern: [], deep }));
   return [...found, ...roots.flatMap((word) => at(word, deep)), ...here];
 }
 
+/** Which files a recursive grep takes: the last flag that names one decides, and where none does the first says what is left. */
+function grepGlobs(args: Word[]): { flag: string; glob: Bun.Glob }[] {
+  return args.flatMap((arg, i) => {
+    const m = /^--(include|exclude|exclude-dir)(?:=([\s\S]*))?$/.exec(arg.text);
+    const word = m?.[2] === undefined ? args[i + 1] : arg, text = m?.[2] ?? word?.text;
+    if (!m || !word || !text || (word.dynamic && /[$`]/.test(word.raw))) return [];
+    // How much of a path it is held against differs, and the shell may make more words of one alone.
+    if (m[1] !== "include" && (text.includes("/") || (word !== arg && (word.glob >= 0 || word.dynamic)))) return [];
+    // macOS holds a pattern against the whole path, where `*` goes over a `/`: only `name` and `*end` surely leave a file out.
+    const loose = m[1] === "include" && !/^\*?[^*?[/]+$/.test(text);
+    // `{a,b}` is the shell's; what is left of it in quotes is only text.
+    return [{ flag: m[1]!, glob: new Bun.Glob(loose ? "*" : (word.dynamic ? text : text.replace(/[{}]/g, "\\$&")).replace(/^!/, "\\!")) }];
+  });
+}
+
 /** The files that `-g` and `--iglob` of rg name, to search or, after a `!`, to leave out. */
 function rgGlobs(args: Word[]): { keep: boolean; names(path: string): boolean }[] {
   return args.flatMap((arg, i) => {
     const m = /^(?:--(i?)glob(?:=([\s\S]*))?|-[^-ABCEMTdefgjmrt]*g=?([\s\S]*))$/.exec(arg.text);
-    const value = m && (m[2] ?? (m[3] || args[i + 1]?.text));
-    if (!value || arg.dynamic) return [];
+    const word = m?.[2] || m?.[3] ? arg : args[i + 1], value = m?.[2] ?? (m?.[3] || word?.text);
+    if (!m || !word || !value) return [];
     const keep = !value.startsWith("!"), text = value.replace(/^!?\/?/, "");
     // From which folder it counts is not looked at: such a glob names too much, so it leaves nothing out.
-    if (!keep && text.includes("/")) return [];
+    if (word.dynamic ? !keep || /[$`]/.test(word.raw) : !keep && text.includes("/")) return [];
     const glob = new Bun.Glob((m[1] ? text.toLowerCase() : text).replace(/^!/, "\\!"));
     return [{ keep, names: (path) => (m[1] ? slashed(path).toLowerCase() : slashed(path)).split("/").some((_, at, parts) => glob.match(parts.slice(at).join("/"))) }];
   });
