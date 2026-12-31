@@ -899,6 +899,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
   - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)
+  - `talk?id=<conversation>` (that conversation, in the Space on show, to go on with what another
+    program began in it; an id that is not one, and a client older than the link, only show the window)
   - `inbox` (the Inbox's tab)
   - `settings` (the client's own [Settings](#settings))
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without

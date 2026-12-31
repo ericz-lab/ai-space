@@ -175,6 +175,9 @@ describe("desktop rules", () => {
     expect(parseDeepLink("aispace://chat?agent=space/assistant&text=hi")).toEqual({ kind: "chat", agent: "space/assistant", text: "hi" });
     expect(parseDeepLink("aispace://open?app=todo")).toEqual({ kind: "open", app: "todo" });
     expect(parseDeepLink("aispace://open")).toBeUndefined();
+    expect(parseDeepLink("aispace://talk?id=0f3a-9c")).toEqual({ kind: "talk", id: "0f3a-9c" });
+    expect(parseDeepLink("aispace://talk")).toBeUndefined();
+    expect(parseDeepLink("aispace://talk?id=../settings")).toBeUndefined();
     expect(parseDeepLink("aispace://settings")).toEqual({ kind: "settings" });
     expect(parseDeepLink("aispace://")).toEqual({ kind: "show" });
     expect(parseDeepLink("aispace:inbox")).toEqual({ kind: "inbox" });
