@@ -8,6 +8,7 @@ import { memoryDir } from "./memory.ts";
 import type { Line } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
+import { ModelError } from "./types.ts";
 
 /** The parts of one process put together, in this one: what process.test.ts does not go through. */
 setDefaultTimeout(15_000);
@@ -258,6 +259,32 @@ test("steps left open are asked about once at the end, then the turn ends", asyn
   expect(engine.status()).toContain("**Steps**: 1 of 2 done, now: Fix");
 });
 
+test("after a stop the steps of the stopped work are not asked about", async () => {
+  const todos = [{ content: "Drop the backups", activeForm: "Dropping", status: "in_progress" }];
+  script({ tools: [{ name: "TodoWrite", input: { todos } }] }, { when: (r) => lastWords(r.messages).includes("Step list saved"), hang: true }, "It keeps every row of the left table.");
+  const { say, engine, lines } = await start();
+  const turn = say("clean the database");
+  await until(() => lastWords(model.requests.at(-1)?.messages ?? []).includes("Step list saved"), "the step under way");
+  engine.interrupt();
+  await turn;
+  const from = model.requests.length;
+  expect((await say("What is a LEFT JOIN?")).result).toBe("It keeps every row of the left table.");
+  expect(model.requests.length - from).toBe(1);
+  expect(lines.filter((l) => l.type === "result").length).toBe(2);
+});
+
+test("a turn that ends while its agent works in the background is not asked about open steps", async () => {
+  const todos = [{ content: "Research", activeForm: "Researching", status: "in_progress" }, { content: "Write it up", activeForm: "Writing", status: "pending" }];
+  script(
+    { tools: [{ name: "TodoWrite", input: { todos } }, { name: "Agent", input: { description: "research", prompt: "Research slowly.", run_in_background: true } }] },
+    { when: (r) => of(r, "Research slowly."), hang: true },
+    "It runs in the background.",
+  );
+  const { say } = await start();
+  expect((await say("research and write it up")).result).toBe("It runs in the background.");
+  await until(() => model.requests.some((r) => of(r, "Research slowly.")), "the agent's request");
+});
+
 test("tools of an MCP server are there from the first turn, and leave when it is not started", async () => {
   const config = join(root, "mcp.json");
   await Bun.write(config, JSON.stringify({ mcpServers: { mine: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts")] } } }));
@@ -305,4 +332,43 @@ test("a file larger than a small window is read in parts, not again and again", 
   expect(await say("read large.txt to its end")).toMatchObject({ is_error: false, result: "All read." });
   expect(reads).toBeLessThan(10);
   expect(lines.filter((l) => l.subtype === "compact_boundary").length).toBeLessThanOrEqual(2);
+});
+
+test("a summary the model service refuses is a failure the person is told, and the conversation stays whole", async () => {
+  const { say, lines, engine } = await start();
+  script("The port is 48731.", "Two.", { when: (r) => r.model === "typo", times: 3, error: new ModelError("bad_request", "model: typo") }, "Still here.");
+  await say("one");
+  await say("two");
+  await engine.control({ type: "control_request", id: "1", subtype: "set_model", request: { model: "typo" } });
+  expect(await say("/compact")).toMatchObject({ is_error: true, result: expect.stringContaining("model: typo") });
+  expect(lines.findLast((l) => l.compact_result)).toMatchObject({ compact_result: "failed" });
+  await engine.control({ type: "control_request", id: "2", subtype: "set_model", request: { model: "fake/one" } });
+  await say("go on");
+  expect(sent()).toContain("The port is 48731.");
+});
+
+test("after a summary the conversation's own file may be searched without asking, and no other's", async () => {
+  script("One.", "Two.", "SUMMARY.", (r) => ({ tools: [{ name: "Grep", input: { pattern: "KESTREL", path: /word for word is in (\S+\.jsonl)/.exec(r.messages.flatMap((m) => m.content.map((b) => (b.type === "text" ? b.text : ""))).join("\n"))![1], output_mode: "content" } }] }), "Found.");
+  const { say, engine } = await start({ mode: "default" });
+  await say("the host is KESTREL-7");
+  await say("and?");
+  await say("/compact");
+  await say("which host?");
+  const answer = lastWords(model.requests.at(-1)!.messages);
+  expect(answer).toContain("the host is KESTREL-7");
+  const old = [...new Bun.Glob(`sessions/*/${engine.sessionId}.jsonl`).scanSync({ cwd: home, absolute: true })][0]!;
+  await say("/clear");
+  script({ tools: [{ name: "Read", input: { file_path: old } }] }, "No.");
+  await say("look there");
+  expect(sent()).toContain("needs the person's permission");
+});
+
+test("in a window of 128,000 tokens too it is said once that a summary is near", async () => {
+  const look = (tokens: number) => ({ tools: [{ name: "Glob", input: { pattern: `${tokens}*` } }], usage: { input_tokens: tokens } });
+  script(look(80_000), look(95_000), look(96_000), "Done.");
+  const { say, lines } = await start();
+  await say("look around");
+  expect(sent().split("replaced by a summary").length).toBe(2);
+  expect(JSON.stringify(model.requests.at(-3)!.messages)).not.toContain("replaced by a summary");
+  expect(lines.some((l) => l.subtype === "compact_boundary")).toBe(false);
 });

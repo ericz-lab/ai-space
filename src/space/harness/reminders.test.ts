@@ -66,15 +66,23 @@ test("changed files, the limit and the date are each told once", () => {
   expect(r.next({ ...quiet, changed })[0]).toContain("- /x/a.ts");
   expect(r.next({ ...quiet, changed })).toEqual([]);
   expect(r.next({ ...quiet, changed: [{ path: "/x/a.ts", mtimeMs: 2 }] })).toHaveLength(1);
-  expect(r.next({ ...quiet, used: 0.83 })[0]).toStartWith("83% of the context window");
+  expect(r.next({ ...quiet, used: 0.84 })).toEqual([]);
+  expect(r.next({ ...quiet, used: 0.86 })[0]).toContain("86%");
   expect(r.next({ ...quiet, used: 0.9 })).toEqual([]);
+  // Too late to say it: the summary comes before the next answer.
+  expect(new Reminders().next({ ...quiet, used: 1.1 })).toEqual([]);
   expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual(["The date has changed: it is 2026-12-31 (Thursday) now."]);
   expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual([]);
 });
 
 test("an end with open steps is questioned once a turn, not when the person was asked something", () => {
   const r = new Reminders();
-  r.turn();
+  const wrote = (todos: Todo[]) => {
+    r.turn();
+    r.next(quiet);
+    r.next({ mode: "default", todos });
+  };
+  wrote(open);
   expect(r.unfinished([open[0]!], "Done.", "default")).toBeUndefined();
   expect(r.unfinished(open, "Which one do you want?", "default")).toBeUndefined();
   expect(r.unfinished(open, "要继续吗？", "default")).toBeUndefined();
@@ -82,8 +90,19 @@ test("an end with open steps is questioned once a turn, not when the person was 
   expect(r.unfinished(open, "Done.", "plan")).toBeUndefined();
   expect(r.unfinished(open, "Done.", "default")).toContain("- [in_progress] b");
   expect(r.unfinished(open, "Done.", "default")).toBeUndefined();
+  wrote([open[1]!]);
+  expect(r.unfinished([open[1]!], "Done.", "default")).toBeDefined();
+});
+
+test("steps of an earlier turn are not this turn's to finish", () => {
+  // The first list it sees is one that was there: of the turn before, stopped or not, or of a conversation resumed.
+  const r = new Reminders();
   r.turn();
-  expect(r.unfinished(open, "Done.", "default")).toBeDefined();
+  r.next({ mode: "default", todos: open });
+  r.next({ mode: "default", todos: open, writes: 1 });
+  expect(r.unfinished(open, "It is a kind of JOIN.", "default")).toBeUndefined();
+  r.next({ mode: "default", todos: [open[1]!] });
+  expect(r.unfinished([open[1]!], "Done.", "default")).toContain("open steps");
 });
 
 test("which seen files are not as they were", async () => {

@@ -1,7 +1,7 @@
 import { fieldsOrNull } from "../decode.ts";
 import type { AgentEnd, AgentRun } from "./agents.ts";
 import { AgentSession } from "./agent-session.ts";
-import { contextTokens } from "./compact.ts";
+import { compactAt, contextTokens } from "./compact.ts";
 import type { Bill } from "./cost.ts";
 import type { createFileMemory } from "./files.ts";
 import { Fit } from "./fit.ts";
@@ -462,7 +462,8 @@ export class Engine {
       ...(this.asks ? { ask: (r, stop) => this.card(r, stop) } : {}),
       hooks: conv.hooks,
       incoming: () => this.incoming(read),
-      unfinished: (reply) => conv.reminders.unfinished(this.todos(), reply, p.state.mode),
+      // An agent in the background may be at one of the steps; its report begins the next turn.
+      unfinished: (reply) => (this.agentsRun() ? undefined : conv.reminders.unfinished(this.todos(), reply, p.state.mode)),
       compaction: this.fit,
       ran: (_tool, access) => {
         if (access.kind === "read" || access.kind === "write") this.touched.push(...access.paths);
@@ -515,7 +516,7 @@ export class Engine {
     for (const text of this.takeMail()) out.push({ kind: "mail", content: [{ type: "text", text }] });
     remind(folderReminder(await conv.instructions.touch(this.touched.splice(0))));
     const changed = await changedOutside(conv.files, conv.files.all().map(([path]) => path));
-    const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / contextWindow(p.state.model, p.env);
+    const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / compactAt(p.state.model, p.env);
     for (const text of conv.news()) remind(text);
     for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed, writes: this.writes })) remind(text);
     this.writes = 0;

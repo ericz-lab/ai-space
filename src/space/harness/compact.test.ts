@@ -3,8 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactAt, compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
+import { Fit } from "./fit.ts";
+import { reminder } from "./loop.ts";
 import { estimateTokens } from "./model.ts";
+import { cutMiddle } from "./output.ts";
 import { createSessionStore } from "./session.ts";
+import { expandSkill, loadSkills, skillTool } from "./skills.ts";
+import { testContext } from "./testing-context.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { type Block, type Message, ModelError, type Session, type TokenUsage } from "./types.ts";
 
@@ -119,6 +124,20 @@ test("one message bigger than what may be kept goes into the summary", async () 
   expect(s.context().length).toBe(1);
 });
 
+test("a long message the model has not answered yet stays whole, one that would fill the window is cut", async () => {
+  for (const [length, whole] of [[50_000, true], [400_000, false]] as const) {
+    const s = session(user("hello"), assistant(call("a")), user(result("a", "r".repeat(150_000))), assistant("w ".repeat(50_000)));
+    const wish = `first item ${"x ".repeat(length / 2)}last item`;
+    say(s, user(wish));
+    say(s, user("<system-reminder>steps</system-reminder>"), { meta: true });
+    await compact(s, [{ text: "S", when: () => true, times: Number.POSITIVE_INFINITY }], { env: env(128_000) }).done;
+    expect(text(s.context()[0]).includes(wish)).toBe(whole);
+    expect(text(s.context()[0])).toContain("first item");
+    expect(needsCompact(s, { model: "m", env: env(128_000) })).toBe(false);
+    valid(s.context());
+  }
+});
+
 test("when the request itself is too long, it is written out and asked in smaller parts until they fit", async () => {
   const s = session(user("The code word is BLUEFIN."), assistant(call("a")), user(result("a", `start${"r".repeat(200_000)}end`)), assistant("seen"), user("go on"));
   const limit = 20_000;
@@ -196,6 +215,48 @@ test("a failure or a stop leaves the conversation as it was", async () => {
   await expect(compact(session(user("only this")), []).done).rejects.toThrow("nothing to compact");
 });
 
+test("a summary the model refuses, for another reason than its length, is a failure and takes nothing away", async () => {
+  const always = { when: () => true, times: Number.POSITIVE_INFINITY };
+  const cases: [Script, string][] = [
+    [{ ...always, error: new ModelError("bad_request", "model: typo (HTTP 404)") }, "model: typo (HTTP 404)"],
+    [{ ...always, text: "" }, "no summary"],
+    [{ ...always, text: "I can't help with that.", stopReason: "refusal" }, "declined"],
+  ];
+  for (const [step, why] of cases) {
+    const s = session(user("go"), assistant("a"), user("b"));
+    const before = s.entries();
+    const { client, done } = compact(s, [step]);
+    await expect(done).rejects.toThrow(why);
+    expect(s.entries()).toEqual(before);
+    // As it is, written out, and once more in a smaller part.
+    expect(client.requests.length).toBe(3);
+  }
+  // Too long, said in words nobody knows: a smaller part is read.
+  const s = session(user("go"), assistant("a".repeat(100_000)), user("b"));
+  const { done } = compact(s, [{ when: (r) => estimateTokens(r.messages) > 20_000, times: Number.POSITIVE_INFINITY, error: new ModelError("bad_request", "E1234") }, { ...always, text: "S" }], { env: env(60_000) });
+  expect((await done).summary).toStartWith("S");
+});
+
+test("a summary cut at the output limit is asked for again, shorter; one that is cut every time says so", async () => {
+  const half = { text: "## Goal\nBuild it.\n## Decisions\nUse the st", stopReason: "max_tokens" as const };
+  const s = session(user("go"), assistant("a"), user("b"));
+  const { client, done } = compact(s, [half, "WHOLE"], { effort: "high" });
+  expect((await done).summary).toStartWith("WHOLE");
+  expect(client.requests.map((r) => r.effort)).toEqual(["high", "low"]);
+  expect(lastWords(client.requests[1]!.messages)).toContain("cut off");
+  const again = compact(session(user("go"), assistant("a"), user("b")), [half, half, half]);
+  expect((await again.done).summary).toStartWith(`${half.text}\n\n(This handover was cut off here`);
+  // Nothing but thinking, every time.
+  await expect(compact(session(user("go"), assistant("a"), user("b")), Array.from({ length: 3 }, () => ({ thinking: "hm", stopReason: "max_tokens" as const }))).done).rejects.toThrow("output limit");
+});
+
+test("thinking and tags around a summary go, the same words within it stay", async () => {
+  const of = async (said: string) => (await compact(session(user("go"), assistant("a"), user("b")), [said]).done).summary.split("\n\n## What the person")[0];
+  expect(await of("<think>which port?</think>\n<summary>\n## Goal\nPort 1.\n</summary>")).toBe("## Goal\nPort 1.");
+  const words = "## Goal\nStrip `<think>` from answers.\n## Facts\nPort 48731, and a `</summary>` tag.\n## Checked\nA text with `</think>` passes.";
+  expect(await of(words)).toBe(words);
+});
+
 test("what is said while the summary is written is kept", async () => {
   const s = session(user("go"), assistant("a"), user("b"), assistant("c"));
   await compact(s, [
@@ -224,7 +285,7 @@ test("a second compaction builds on the first and still has the person's first w
 
 test("old long results give way to a note at three quarters of the way, and stay away", () => {
   const long = "r".repeat(6600);
-  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}`), result("short"), result("skill", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
+  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}${long}`), result("short"), result("skill", long)), assistant(call("swarm", "Swarm"), call("sent", "SendMessage")), user(result("swarm", long.repeat(2)), result("sent", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
   const trimmed = new Set<string>();
   const at = { trimmed, model: "m", env: env(40_000) };
   expect(trimOldResults(messages, { ...at, tokens: 10_000 })).toBe(messages);
@@ -232,8 +293,82 @@ test("old long results give way to a note at three quarters of the way, and stay
   expect([...trimmed]).toEqual(["old"]);
   valid(less);
   const note = less[2]!.content[0]!;
-  expect(note.type === "tool_result" && note.content).toStartWith("[This old Read result (6,605 characters) was removed to save room. Call Read again if you need it. It began with: head rrr");
+  expect(note.type === "tool_result" && note.content).toStartWith("[This old Read result (13,205 characters) was removed to save room. Call Read again if you need it. It began with: head rrr");
   expect(less[2]!.content.slice(1)).toEqual(messages[2]!.content.slice(1));
   // The same again although there is room now: the cache goes on matching.
   expect(trimOldResults(messages, { ...at, tokens: 5_000 })).toEqual(less);
+});
+
+test("what was trimmed is trimmed for a side question and after a resume too", () => {
+  const s = session(user("go"), ...Array.from({ length: 6 }, (_, i) => [assistant(call(`c${i}`)), user(result(`c${i}`, `${i} `.repeat(9900)))]).flat());
+  const fit = (of: Session) => new Fit(of, { client: scriptedModel(), env: env(40_000), model: () => "m", effort: () => undefined, todos: () => [] });
+  const sent = fit(s).messages([], []);
+  expect(sent).not.toEqual(s.context());
+  // The vendor counted the trimmed conversation, so nothing says how long the whole one is.
+  say(s, assistant("done"), { usage: { input_tokens: estimateTokens(sent), cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 5 } });
+  for (const copy of [store.open(root, s.head.id)!, store.fork(s, { keep: false }), store.fork(s)]) {
+    say(copy, user("and?"));
+    const again = fit(copy);
+    expect(again.due([], [])).toBe(false);
+    expect(again.messages([], []).slice(0, sent.length)).toEqual(sent);
+  }
+});
+
+test("old results are trimmed when it pays, not one at every step", () => {
+  const s = session(user("go"));
+  const fit = new Fit(s, { client: scriptedModel(), env: env(200_000), model: () => "m", effort: () => undefined, todos: () => [] });
+  let before = "";
+  let changes = 0;
+  let steps = 0;
+  for (; !fit.due([], []); steps++) {
+    const messages = fit.messages([], []);
+    const now = JSON.stringify(messages);
+    if (!now.startsWith(before.slice(0, -1))) changes++;
+    before = now;
+    // What it writes itself cannot be trimmed, so the size stays high.
+    say(s, assistant(call(`w${steps}`, "Write", { file_path: `/f${steps}`, content: "code ".repeat(1500) }), call(`r${steps}`)), { usage: { input_tokens: estimateTokens(messages), output_tokens: 2300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+    say(s, user(result(`w${steps}`), result(`r${steps}`, "line ".repeat(2000))));
+  }
+  expect(steps).toBeGreaterThan(40);
+  expect(changes).toBeWithin(1, 5);
+});
+
+test("the note for a trimmed result keeps the way to its text, and sends nobody to do a thing twice", () => {
+  const saved = cutMiddle("row\n".repeat(9000), 20_000, "/h/outputs/s/a b.txt");
+  const names: [string, string][] = [["Bash", saved], ["mcp__git__create_issue", "y".repeat(20_000)], ["Grep", "z".repeat(20_000)]];
+  const messages = [user("go"), ...names.flatMap(([name, content], i) => [assistant(call(`c${i}`, name)), user(result(`c${i}`, content))]), assistant("x".repeat(80_000)), user("next")];
+  const sent = trimOldResults(messages, { tokens: 90_000, trimmed: new Set(), model: "m", env: env(128_000) });
+  const [bash, issue, grep] = [2, 4, 6].map((i) => lastWords(sent.slice(0, i + 1)));
+  expect(bash).toContain("The whole output is in /h/outputs/s/a b.txt: Grep it, or Read it");
+  for (const note of [bash, issue]) {
+    expect(note).toContain("only if it changes nothing");
+    expect(note).not.toContain("again if you need it");
+  }
+  expect(grep).toContain("Call Grep again if you need it.");
+});
+
+test("a skill whose text went with the earlier part is named, to be loaded again", async () => {
+  const dir = join(root, "skills", "release");
+  await Bun.write(join(dir, "SKILL.md"), "---\nname: release\ndescription: Publishes.\n---\nNEVER publish without the dry run.\n");
+  const skills = await loadSkills({ cwd: root, home: root });
+  const loaded = async (name: string) => String((await skillTool(() => skills.map((s) => ({ ...s, name }))).run({ skill: name }, testContext())).content);
+  const s = session(user("/release 3"));
+  say(s, user(reminder((await expandSkill(skills, "/release 3"))!.text)), { meta: true });
+  for (const [id, content] of [["notes", await loaded("notes")], ["none", "There is no skill"]] as const) {
+    say(s, assistant(call(id, "Skill", { skill: id })));
+    say(s, user(result(id, content, id === "none")));
+  }
+  // Quoted by something else, it is no skill in use.
+  say(s, assistant(call("r")));
+  say(s, user(result("r", await loaded("quoted"))));
+  say(s, assistant("x".repeat(30_000)));
+  say(s, assistant(call("late", "Skill", { skill: "late" })));
+  say(s, user(result("late", await loaded("late"))));
+  const { summary } = await compact(s, ["Half done."]).done;
+  const named = summary.split("## Skills")[1]!;
+  expect(named).toContain(`- release (${dir})\n- notes (${dir})`);
+  expect(named).toContain("load it again with Skill");
+  expect(JSON.stringify(s.context())).toContain("late");
+  for (const name of ["late", "quoted", "none"]) expect(named).not.toContain(name);
+  expect((await compact(session(user("go"), assistant("a"), user("b")), ["S"]).done).summary).not.toContain("## Skills");
 });

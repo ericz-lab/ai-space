@@ -118,6 +118,12 @@ async function skillBody(skill: Skill, args: string): Promise<string> {
   ].join("\n");
 }
 
+/** The skill whose text this is, as `skillTool` answers it and `expandSkill` says it; undefined for other words. */
+export function loadedSkill(text: string): { name: string; dir: string } | undefined {
+  const [, name, dir] = /^(?:<system-reminder>\n)?(?:The|I start the) skill "([^"]+)" .*\n\nBase directory of this skill: (.+) \(a relative path/.exec(text) ?? [];
+  return name && dir ? { name, dir } : undefined;
+}
+
 const find = (skills: Skill[], name: string) => {
   const want = name.toLowerCase();
   return skills.find((s) => s.name === name) ?? skills.find((s) => s.name.toLowerCase() === want) ?? skills.find((s) => basename(s.dir).toLowerCase() === want);
@@ -138,7 +144,7 @@ export function skillTool(skills: () => Skill[] | Promise<Skill[]>): Tool {
     description: [
       "Load a skill: written instructions for one kind of work, listed under Skills in the system prompt.",
       "Call it before you start work that fits a skill's description, and when the person names a skill. The answer is the skill's whole text and its base directory; follow it in your next steps.",
-      "Do not load the same skill twice in a conversation, and do not call names that are not on the list.",
+      "Do not load a skill again while its text is still in the conversation, and do not call names that are not on the list.",
     ].join("\n"),
     params: {
       skill: { type: "string", about: "The skill's name, exactly as listed, without a slash", required: true, also: ["name", "command", "skill_name"] },

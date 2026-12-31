@@ -40,6 +40,8 @@ export type PermissionOptions = {
   sandboxed(): boolean;
   /** More that is read without asking (skills' files). */
   readable?: string[];
+  /** The conversation's own file: a summary sends the agent there for what it left out. */
+  session?(): string | undefined;
   /** Written without asking, except in plan mode: the session's memory. */
   writable?: string[];
   env?: Record<string, string | undefined>;
@@ -116,7 +118,9 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (kind === "read") {
       if (hit(asked)) return ask(`a rule asks before reading ${path}`);
       if (secretAt(tool, real)) return ask(tool === "Grep" ? `files with keys or tokens are in ${path}` : `${path} is where keys or tokens are kept`);
-      const all = real.every((p) => inside(readable, p) || inside(writable, p) || allowed.some((r) => fileRule(r, "read", tool, p, p) || (r.content !== undefined && fileRule(r, "write", tool, p, p))));
+      const session = o.session?.();
+      const own = session && realTarget(session);
+      const all = real.every((p) => inside(readable, p) || inside(writable, p) || p === own || allowed.some((r) => fileRule(r, "read", tool, p, p) || (r.content !== undefined && fileRule(r, "write", tool, p, p))));
       return all ? ALLOW : ask(`${path} is outside the work directories`);
     }
     if (mode === "plan") return deny(`${path} was not written. ${PLAN}`);

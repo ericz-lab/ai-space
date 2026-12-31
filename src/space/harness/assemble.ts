@@ -102,6 +102,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const mount = async () => (o.append?.includes("--- Memory ---") || o.keep === false ? undefined : mountMemory({ home, cwd }));
   const memory = await mount();
 
+  let current = session;
   const rules: PermissionOptions = {
     mode: () => state.mode,
     allow: [...settings.allow, ...(o.allowedTools ?? [])],
@@ -113,6 +114,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     programs,
     sandboxed: () => sandbox.kind !== "none",
     readable: (await skills()).map((s) => s.dir),
+    session: () => current.file ?? undefined,
     writable: memory ? [memory.dir] : [],
     env: o.env,
   };
@@ -139,6 +141,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const environment = await readEnvironment({ cwd, dirs, env: o.env });
   const instructions = () => Instructions.load({ cwd, home });
   const open = async (s: Session, remembered: typeof memory): Promise<Conversation> => {
+    current = s;
     const known = await skills();
     let last: { key: string; of: Instructions; servers: string; text: string[] } | undefined;
     const said = new ServersText(() => servers?.servers ?? []);

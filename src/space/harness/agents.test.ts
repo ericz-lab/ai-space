@@ -198,7 +198,7 @@ describe("messages to agents", () => {
     const failed = await after({ error: new ModelError("quota", "used up") });
     expect(failed).toMatchObject({ isError: true, text: expect.stringMatching(/failed after 0 tool calls: used up.*First report\./s) });
     const silent = await after({ tools: [{ name: "Echo", input: {} }] }, { text: "", times: 2 });
-    expect(silent).toMatchObject({ isError: true, text: expect.stringMatching(/ended without a report.*First report\./s) });
+    expect(silent).toMatchObject({ isError: true, text: expect.stringMatching(/there is no final answer.*First report\./s) });
   });
 
   test("an agent reaches the conversation, and cannot wake another agent that has ended", async () => {

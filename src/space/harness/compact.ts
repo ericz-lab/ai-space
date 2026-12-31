@@ -4,10 +4,12 @@
  * (`compactSession`) and the latest messages stay whole.
  *
  * What must not depend on how well a model sums up is put beside its summary word for word: what the person said, the
- * files that were changed, the step list.
+ * files that were changed, the skills in use, the step list.
  */
 import { isFields } from "../decode.ts";
 import { contextWindow, estimateTokens, maxOutput } from "./model.ts";
+import { saidWhereWhole } from "./output.ts";
+import { loadedSkill } from "./skills.ts";
 import { type Block, type Effort, type Message, type ModelClient, ModelError, type ModelRequest, type Session, type SessionEntry, type Todo, type ToolSpec } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -45,21 +47,33 @@ export function needsCompact(session: Session, { model, env, system, tools }: Si
 // ---------------------------------------------------------------- old results
 
 /** Answers that hold for the rest of the conversation, not a look at something that can be looked at again. */
-const LASTING = new Set(["Skill", "AskUserQuestion", "ExitPlanMode", "Agent"]);
+const LASTING = new Set(["Skill", "AskUserQuestion", "ExitPlanMode", "Agent", "Swarm", "SendMessage"]);
 
 /**
  * The same messages with the long results of old tool calls replaced by a note. `tokens` is the size of the next request;
- * from three quarters of the way to a compaction on, every long result but the latest goes at once. `trimmed` remembers
+ * from three quarters of the way to a compaction on, every long result but the latest goes at once, when that frees a
+ * tenth of the window: each time costs the vendor's cache of all that comes after the first of them. `trimmed` remembers
  * which: hand in the same set each time, so that what was sent stays the same and a vendor's cache goes on matching.
  */
 export function trimOldResults(messages: Message[], { tokens, trimmed, model, env }: { tokens: number; trimmed: Set<string>; model: string; env?: Env }): Message[] {
   const names = new Map(messages.flatMap((m) => m.content.flatMap((b): [string, string][] => (b.type === "tool_use" ? [[b.id, b.name]] : []))));
   if (tokens >= compactAt(model, env) * 0.75) {
-    let recent = contextWindow(model, env) * 0.15;
+    const window = contextWindow(model, env);
+    const long: string[] = [];
+    let freed = 0;
+    let recent = window * 0.15;
     for (const m of messages.toReversed()) {
-      if (recent <= 0) for (const b of m.content) if (b.type === "tool_result" && !LASTING.has(names.get(b.tool_use_id) ?? "") && estimateTokens([{ role: "user", content: [b] }]) > 500) trimmed.add(b.tool_use_id);
+      if (recent <= 0)
+        for (const b of m.content) {
+          if (b.type !== "tool_result" || trimmed.has(b.tool_use_id) || LASTING.has(names.get(b.tool_use_id) ?? "")) continue;
+          const size = estimateTokens([{ role: "user", content: [b] }]);
+          if (size <= 500) continue;
+          long.push(b.tool_use_id);
+          freed += size;
+        }
       recent -= estimateTokens([m]);
     }
+    if (freed >= window * 0.1) for (const id of long) trimmed.add(id);
   }
   if (!trimmed.size) return messages;
   return messages.map((m) => {
@@ -68,9 +82,14 @@ export function trimOldResults(messages: Message[], { tokens, trimmed, model, en
   });
 }
 
+/** They only look, so they may be called again to see the same. */
+const LOOKING = new Set(["Read", "Grep", "Glob", "WebFetch"]);
+
 function removed(result: Extract<Block, { type: "tool_result" }>, name: string): string {
   const text = plain(result.content);
-  return `[This old ${name} result (${text.length.toLocaleString("en-US")} characters) was removed to save room. Call ${name} again if you need it. It began with: ${text.slice(0, 200).replace(/\s+/g, " ")}]`;
+  const where = saidWhereWhole(text);
+  const again = LOOKING.has(name) ? `Call ${name} again if you need it.` : "The call was made: make it again only if it changes nothing.";
+  return `[This old ${name} result (${text.length.toLocaleString("en-US")} characters) was removed to save room.${where ? ` ${where}` : ""} ${again} It began with: ${text.slice(0, 200).replace(/\s+/g, " ")}]`;
 }
 
 const plain = (content: string | Block[]): string => (typeof content === "string" ? content : content.map((b) => (b.type === "text" ? b.text : "[picture]")).join("\n"));
@@ -102,8 +121,10 @@ export async function compactSession(session: Session, options: CompactOptions):
   const preTokens = contextTokens(session, system, tools);
   const window = contextWindow(model, env);
   const size = estimateTokens(before.messages.map((e) => e.message));
+  // What the model has not read yet it must get word for word, not as somebody retells it.
+  const unread = unanswered(before.messages, window / 3);
   // A short conversation that the person compacts by hand must get shorter too.
-  let kept = latest(before.messages, Math.min(20_000, window * 0.1, size * 0.3));
+  let kept = [...latest(before.messages.slice(0, before.messages.length - unread.length), Math.min(20_000, window * 0.1, size * 0.3)), ...unread];
 
   const said = (await summarize(before, { ...options, messages: options.messages ?? session.context() }, preTokens)) ?? "(No summary could be made: the conversation was too long for the model to read. What is known for certain follows.)";
   if (signal.aborted) throw new ModelError("aborted", "stopped");
@@ -113,7 +134,7 @@ export async function compactSession(session: Session, options: CompactOptions):
   const meanwhile = present(session).messages.filter((e) => !known.has(e.uuid));
   const write = () => [said, ...certain(session, options.todos, new Set([...kept, ...meanwhile].map((e) => e.uuid)), window)].join("\n\n");
   const after = () => estimateTokens([{ role: "user", content: [{ type: "text", text: write() }] }, ...[...kept, ...meanwhile].map((e) => e.message)], system, tools);
-  if (after() > compactAt(model, env) * 0.7) kept = [];
+  for (const less of [unread, []]) if (after() > compactAt(model, env) * 0.7) kept = less;
 
   const summary = write();
   const postTokens = after();
@@ -142,6 +163,14 @@ function latest(messages: MessageEntry[], budget: number): MessageEntry[] {
   }
   // All of it would leave nothing to sum up.
   return start === 0 ? [] : messages.slice(start);
+}
+
+/** What was said after the agent's last answer and its results; nothing when that is more than `room` tokens, or all there is. */
+function unanswered(messages: MessageEntry[], room: number): MessageEntry[] {
+  const starts = units(messages);
+  const from = starts[starts.findLastIndex((i) => messages[i]!.message.role === "assistant") + 1] ?? messages.length;
+  const tail = messages.slice(from);
+  return from > 0 && estimateTokens(tail.map((e) => e.message)) <= room ? tail : [];
 }
 
 /** Where the conversation may be cut: the index of each message that does not belong to the calls before it. */
@@ -188,23 +217,35 @@ const task = (focus?: string): string => (focus?.trim() ? `${TASK}\n\nThe person
 /** How many requests a conversation that does not fit into one may take. Beyond that long results are cut. */
 const MOST_PARTS = 5;
 
-/** The model's words; undefined when it cannot read the conversation however short it is made. */
+/** The model's words; undefined when it cannot read the conversation however short it is made. Throws when it refuses for another reason. */
 async function summarize(before: ReturnType<typeof present>, options: CompactOptions & { messages: Message[] }, preTokens: number): Promise<string | undefined> {
   const { client, model, env, signal, system = [], tools = [], effort } = options;
   const maxTokens = Math.min(16_000, maxOutput(model, env));
   /** The size the model refused as too long. */
   let refused = Number.POSITIVE_INFINITY;
+  /** Why the last request brought no summary, when that was not its length. */
+  let why: ModelError | undefined;
+  /** What there is of the last summary, when the output limit cut it off. */
+  let cut: string | undefined;
   /** Empty when the model did something else than write, or cannot take this much. */
   const ask = async (request: Pick<ModelRequest, "system" | "messages" | "tools" | "effort">): Promise<string> => {
+    why = cut = undefined;
     try {
       const answer = await client.answer({ model, maxTokens, signal, ...request });
+      if (answer.stopReason === "refusal") throw new ModelError("bad_request", "the model declined to write the summary");
       const text = answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
       // Some words before a tool call are no handover.
-      if (answer.content.some((b) => b.type === "tool_use") && text.length < 400) return "";
-      return text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
+      const handover = answer.content.some((b) => b.type === "tool_use") && text.length < 400 ? "" : bare(text);
+      if (answer.stopReason === "max_tokens") {
+        cut = handover;
+        throw new ModelError("bad_request", "the summary was cut off at the model's output limit");
+      }
+      if (!handover) throw new ModelError("bad_request", "the model wrote no summary");
+      return handover;
     } catch (e) {
       if (!(e instanceof ModelError) || (e.kind !== "overflow" && e.kind !== "bad_request")) throw e;
       if (e.kind === "overflow") refused = Math.max(6_000, estimateTokens(request.messages, request.system, request.tools));
+      else why = e;
       return "";
     }
   };
@@ -221,7 +262,7 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
   let rest = written(before.messages);
   let soFar = before.summary;
   let read = false;
-  for (let failures = 0; rest.length; ) {
+  for (let failures = 0, others = 0; rest.length; ) {
     const earlier = soFar === undefined ? "" : shorten(soFar, Math.max(500, Math.floor(room / 3)));
     const free = room - tokensOf(earlier);
     rest = fitted(rest, free * MOST_PARTS);
@@ -231,21 +272,29 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
       `<conversation>\n${part.map(({ label, text }) => `[${label}]\n${text}`).join("\n\n")}\n</conversation>`,
       task(options.focus),
       earlier && "The conversation above goes on from the handover so far. Write one new handover for both: copy every fact, decision and file of the handover so far that may still be needed, and add what is new.",
+      cut !== undefined && "Your last handover was cut off at the output limit. Think briefly and write a much shorter one.",
       left.length > 0 && "The conversation goes on after this part; you get the rest later. Copy every exact detail of this part that a later step may need: it cannot be read again.",
     ];
-    const text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: more.filter(Boolean).join("\n\n") }] }] });
+    let text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: more.filter(Boolean).join("\n\n") }] }] });
+    if (cut && others) text = `${cut}\n\n(This handover was cut off here, at the output limit.)`;
     if (text) {
       soFar = text;
       read = true;
       rest = left;
+      others = 0;
       continue;
     }
+    // One smaller part is tried: "too long" may be said in words nobody knows.
+    if (why && ++others > 1) throw why;
     // The estimate can be off by half, and the window a guess.
-    room /= 2;
+    if (cut === undefined) room /= 2;
     if (++failures > 5 || room < 200) return read ? `${soFar}\n\n(The part of the conversation after this could not be summed up.)` : undefined;
   }
   return read ? soFar : undefined;
 }
+
+/** A summary without the thinking some models write before it and the tags they put around it; in its own words they may speak of such tags. */
+const bare = (text: string): string => text.replace(/^\s*<think(ing)?>[\s\S]*?<\/think(ing)?>/i, "").replace(/^\s*<(summary|handover)>|<\/(summary|handover)>\s*$/gi, "").trim();
 
 function asked(messages: Message[], text: string): Message[] {
   const question: Block = { type: "text", text };
@@ -340,6 +389,8 @@ function certain(session: Session, todos: Todo[], kept: Set<string>, window: num
 
   const files = changedFiles(messages);
   if (files.length) out.push(`## Files written or edited in this conversation\n${files.slice(-60).map((f) => `- ${f}`).join("\n")}`);
+  const skills = lostSkills(messages, kept);
+  if (skills.length) out.push(`## Skills that were in use\nTheir text is no longer here. Before you go on with work that one of them is for, load it again with Skill; if Skill refuses it, Read SKILL.md in its directory.\n${skills.slice(-5).map((s) => `- ${s}`).join("\n")}`);
   if (todos.length) out.push(`## The step list as it is now\n${todos.map((t) => `- [${t.status}] ${t.content}`).join("\n")}`);
   return out;
 }
@@ -357,4 +408,18 @@ function changedFiles(messages: MessageEntry[]): string[] {
       files.add(path);
     }
   return [...files];
+}
+
+/** The skills that were loaded, by the agent or the person, and are in none of the kept messages; the latest last. */
+function lostSkills(messages: MessageEntry[], kept: Set<string>): string[] {
+  const calls = new Set(messages.flatMap((e) => e.message.content.flatMap((b) => (b.type === "tool_use" && b.name === "Skill" ? [b.id] : []))));
+  const skills = new Map<string, { name: string; dir: string }>();
+  for (const e of messages)
+    for (const b of e.message.content) {
+      const skill = b.type === "tool_result" && calls.has(b.tool_use_id) ? loadedSkill(plain(b.content)) : b.type === "text" && e.meta ? loadedSkill(b.text) : undefined;
+      if (!skill) continue;
+      skills.delete(skill.name);
+      if (!kept.has(e.uuid)) skills.set(skill.name, skill);
+    }
+  return [...skills.values()].map(({ name, dir }) => `${name} (${dir})`);
 }

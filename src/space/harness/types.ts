@@ -189,12 +189,16 @@ export type SessionEntry =
   | { type: "message"; uuid: string; parent: string | null; at: string; message: Message; usage?: TokenUsage; model?: string; /** Said by the harness, not the person: a job's report, a reminder. */ meta?: boolean; /** The person added it to a turn that ran. */ steer?: boolean }
   /** The context before it is replaced by `summary`; `kept` are the uuids of messages still whole. */
   | { type: "compact"; uuid: string; parent: string | null; at: string; summary: string; trigger: "manual" | "auto"; preTokens: number; kept: string[] }
-  | { type: "todos"; uuid: string; parent: string | null; at: string; todos: Todo[] };
+  | { type: "todos"; uuid: string; parent: string | null; at: string; todos: Todo[] }
+  /** Tool calls whose results are sent as a note from here on (compact.ts `trimOldResults`): a copy or a later process must send the same. */
+  | { type: "trimmed"; uuid: string; parent: string | null; at: string; ids: string[] };
 
 export type SessionHead = { type: "session"; version: 1; id: string; cwd: string; at: string; /** The session this one was forked from or started by. */ from?: string; name?: string };
 
 export interface Session {
   readonly head: SessionHead;
+  /** Where it is kept; null or absent when it is only in memory. */
+  readonly file?: string | null;
   /** The branch's entries, oldest first. */
   entries(): SessionEntry[];
   /** What the model is sent: the messages after the last compaction, its summary in front, every tool call answered. */

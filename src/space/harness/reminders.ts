@@ -13,8 +13,8 @@ import type { FileMemory, PermissionMode, Todo } from "./types.ts";
 const STALE_AFTER = 8;
 /** File writes without one: a model that sends several files in an answer is steps ahead of the list long before that. */
 const STALE_WRITES = 3;
-/** The part of the context window from which the model is told that a summary is near. */
-const NEAR_LIMIT = 0.8;
+/** The part of the way to a compaction from which the model is told that a summary is near. */
+const NEAR_LIMIT = 0.85;
 
 const planMode = (person: boolean) => [
   "Plan mode is on. The person wants to approve a plan before anything changes.",
@@ -33,7 +33,7 @@ const planMode = (person: boolean) => [
 export type Facts = {
   mode: PermissionMode;
   todos: Todo[];
-  /** The part of the context window in use, 0 to 1. */
+  /** The conversation's size as a part of the one at which it is compacted (`compactAt`); from 1 on that happens before the next answer. */
   used?: number;
   /** Files the agent has seen that changed since (`changedOutside`). */
   changed?: { path: string; mtimeMs: number }[];
@@ -56,6 +56,8 @@ export class Reminders {
   private ignored = 0;
   private near = false;
   private asked = false;
+  /** The step list was written in this turn, so its open steps are this turn's work. */
+  private written = false;
   private told = new Map<string, number>();
 
   private day: string | undefined;
@@ -70,7 +72,7 @@ export class Reminders {
   /** The person said something: a new turn starts. */
   turn(): void {
     this.newTurn = true;
-    this.asked = false;
+    this.asked = this.written = false;
   }
 
   /** The messages before were replaced by a summary: what they had been told is gone with them. */
@@ -88,6 +90,8 @@ export class Reminders {
       else if (this.newTurn) out.push(`Plan mode is still on: change nothing, and ${this.person ? "call ExitPlanMode" : "answer with the plan"} when it is ready.`);
     } else if (this.mode === "plan") out.push("Plan mode is off. You may change files now.");
     this.mode = facts.mode;
+    // What the list is when the turn begins, an earlier one left: perhaps one the person stopped.
+    if (!this.newTurn && JSON.stringify(facts.todos) !== this.list) this.written = true;
     this.newTurn = false;
 
     const changed = (facts.changed ?? []).filter((c) => this.told.get(c.path) !== c.mtimeMs);
@@ -100,10 +104,11 @@ export class Reminders {
 
     this.standing(facts, out);
 
-    if ((facts.used ?? 0) >= NEAR_LIMIT && !this.near) {
+    const used = facts.used ?? 0;
+    if (used >= NEAR_LIMIT && used < 1 && !this.near) {
       this.near = true;
-      out.push(`${Math.round(facts.used! * 100)}% of the context window is used. Soon the conversation so far is replaced by a summary, and you go on from there. Keep the step list true, and read only the parts of files you need.`);
-    } else if ((facts.used ?? 0) < NEAR_LIMIT) this.near = false;
+      out.push(`The conversation has reached ${Math.round(used * 100)}% of the length at which its earlier part is replaced by a summary, and you go on from there. Keep the step list true, and read only the parts of files you need.`);
+    } else if (used < NEAR_LIMIT) this.near = false;
 
     if (facts.day && this.day && facts.day !== this.day) out.push(`The date has changed: it is ${facts.day} now.`);
     this.day = facts.day ?? this.day;
@@ -128,18 +133,19 @@ export class Reminders {
       out.push(`You changed files ${this.writes} times since the step list last changed, and it still says ${active ? `"${active.content}" is in progress` : "that no step is in progress"}. The person sees only that. Begin your next answer with TodoWrite: what is done completed, the step you are on in_progress; then go on in the same answer. Only if all those changes belong to this one step, leave the list.`);
       this.ignored++;
     } else if (this.quiet >= STALE_AFTER) {
-      out.push(`The step list has not changed for a while:\n${listed(todos)}\nIf a step is done or the plan is different now, call TodoWrite with the whole list as it stands. If it is right, go on.`);
+      out.push(`The step list has not changed for a while:\n${listed(todos)}\nIf a step is done, or the plan is different or no longer wanted, call TodoWrite with the whole list as it stands. If it is right, go on.`);
     } else return;
     this.quiet = this.writes = 0;
   }
 
   /**
    * The model wants to end its turn with this reply: what to answer it when steps are still open, once per turn;
-   * undefined to let it end (`LoopOptions.unfinished`). A reply that asks the person something may leave steps open.
+   * undefined to let it end (`LoopOptions.unfinished`). A reply that asks the person something may leave steps open,
+   * and steps of an earlier turn are the person's to take up again.
    */
   unfinished(todos: Todo[], reply: string, mode: PermissionMode): string | undefined {
     const open = openSteps(todos);
-    if (!open.length || this.asked || mode === "plan") return undefined;
+    if (!open.length || !this.written || this.asked || mode === "plan") return undefined;
     const said = splitChoices(reply);
     if (said.choices.length || /[?？]["'”’)）*_]*\s*$/.test(said.text)) return undefined;
     this.asked = true;
