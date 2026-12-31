@@ -1,0 +1,2 @@
+# Empty on purpose: the Space harness runs in a conversation's directory, and Bun would otherwise read that
+# project's bunfig.toml and run its `preload` inside ai-space's own process (space-harness.ts).

@@ -17,6 +17,7 @@ test("each kind's traits", () => {
     "agy-cli": "agy models | - | interactive | - | never | - | false | false | any | true | false | - | false | false",
     "anthropic-api": "- | - | never | - | never | - | false | false | none | true | false | - | false | false",
     acp: "- | - | interactive | - | never | - | false | false | none | false | false | - | false | false",
+    "space-harness": "- | - | always | - | always | claude-lines | false | false | none | false | true | TodoWrite | false | false",
   });
 });
 

@@ -46,6 +46,9 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *       modes: { ask: default, edit: autoEdit, plan: plan, full: yolo }   # the agent's mode for each
  *                                 # permission level; ask: own when its own settings make it ask
  *       models: { intermediate: provider/model }   # optional: the agent's own model ids
+ *     space:
+ *       kind: space-harness       # ai-space's own harness, on the built-in model gateway's models (docs/harness.md)
+ *       models: { intermediate: ds/deepseek-chat }   # optional: the gateway's ids, in place of its tiers
  *   machines:                     # optional: ssh logins that answer as `<machine>:<runtime>/<model>`
  *     bare:
  *       ssh: bare-alias           # an alias from the operator's ~/.ssh/config
@@ -105,7 +108,7 @@ export function parseRuntimesYaml(text: string, env: Record<string, string | und
           if (!(MODEL_TIERS as readonly string[]).includes(tier)) throw new Error(`${RUNTIMES_FILE}: unknown model tier ${tier}`);
           // An API runtime's model never meets a shell, nor does one through a gateway (it never runs over ssh):
           // a gateway's `provider/model` id is taken as is.
-          const gateway = kind === "anthropic-api" || (spec.kind === "claude-code" && Boolean(spec.gatewayUrl || spec.gatewayProblem || spec.gateway));
+          const gateway = kind === "anthropic-api" || kind === "space-harness" || (spec.kind === "claude-code" && Boolean(spec.gatewayUrl || spec.gatewayProblem || spec.gateway));
           // An ACP agent's ids are its own (`provider/model`, JSON even) and only go to it in a message.
           const id = kind === "acp" ? /^[\x21-\x7e]{1,200}$/ : gateway ? /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
           if (typeof model !== "string" || !id.test(model) || (MODEL_TIERS as readonly string[]).includes(model)) throw new Error(`${RUNTIMES_FILE}: ${tier} must name a concrete model`);
@@ -149,7 +152,7 @@ function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineS
     if (!machine || machines.some((x) => x.name === machine)) {
       if (!spec && skipped.has(runtime!)) return undefined;
       if (!spec) throw new Error(`${where}: runtime ${runtime} is not configured`);
-      if (spec.kind === "agy-cli" || spec.kind === "acp") throw new Error(`${where}: runtime ${runtime} (${spec.kind}) does not support completions`);
+      if (spec.kind === "agy-cli" || spec.kind === "acp" || spec.kind === "space-harness") throw new Error(`${where}: runtime ${runtime} (${spec.kind}) does not support completions`);
       if (machine && spec.kind === "anthropic-api") throw new Error(`${where}: runtime ${runtime} (anthropic-api) cannot run on another machine`);
       if (machine && spec.kind === "claude-code" && (spec.gatewayUrl || spec.gatewayProblem || spec.gateway)) throw new Error(`${where}: runtime ${runtime} answers through a model gateway on this machine and cannot run on another`);
     }
@@ -205,6 +208,7 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
     "codex-cli": ["kind", "ssh", "bin", "streamCompletions"],
     "agy-cli": ["kind", "bin"],
     acp: ["kind", "preset", "bin", "args", "title", "env", "modes"],
+    "space-harness": ["kind"],
   };
   for (const key of Object.keys(raw)) if (key !== "models" && !allowed[kind].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   switch (kind) {
@@ -263,6 +267,8 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
       return { name, kind, bin: command(raw.bin, `${ctx}: bin`) };
     case "acp":
       return parseAcp(name, raw, ctx);
+    case "space-harness":
+      return { name, kind, gateway: "space" };
   }
 }
 

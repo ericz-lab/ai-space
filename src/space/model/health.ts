@@ -231,7 +231,7 @@ export class RuntimeHealth {
           r = { installed: false, detail: (e as Error).message.slice(0, 200) };
         }
         // Through a gateway, or with a key of the runtime's own, there is no sign-in the probe could be wrong about.
-        if (t.spec.kind === "anthropic-api" || (t.spec.kind === "claude-code" && (t.spec.gateway || t.spec.gatewayUrl))) delete c.answered;
+        if (t.spec.kind === "anthropic-api" || t.spec.kind === "space-harness" || (t.spec.kind === "claude-code" && (t.spec.gateway || t.spec.gatewayUrl))) delete c.answered;
         apply(c, r, this.now());
       }),
     );
@@ -335,6 +335,8 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
   };
   return async ({ spec, ssh, discover }) => {
     if (spec.kind === "anthropic-api") return spec.gateway === "space" ? { installed: true, ...viaGateway() } : { installed: true, signedIn: Boolean(spec.apiKey) };
+    // ai-space's own command: there with it.
+    if (spec.kind === "space-harness") return { installed: true, ...viaGateway() };
     if (spec.kind === "acp") {
       const local = onPath(spec.bin[0]!, env);
       if (!local) return { installed: false, detail: `${spec.bin[0]} is not on the service's PATH` };
@@ -478,6 +480,7 @@ const OWN_ACCESS_MARK = "@@space-own-access";
 async function probeRemote(spawn: Spawn, host: string, spec: RuntimeSpec, bin: string[]): Promise<ProbeResult> {
   if (spec.kind === "anthropic-api") return { installed: true, signedIn: true };
   if (spec.kind === "acp") return { installed: false, detail: "an ACP agent runs on this machine only" };
+  if (spec.kind === "space-harness") return { installed: false, detail: "the Space harness runs on this machine only" };
   const cmd = bin.map(quote).join(" ");
   // One round trip: is it there, its version, then whether it is signed in.
   const check = `command -v ${quote(bin[0]!)} >/dev/null 2>&1 || exit 127; printf '%s%s\\n' ${quote(VERSION_MARK)} "$(${cmd} --version 2>/dev/null | head -n 1)"; `;

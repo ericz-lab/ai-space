@@ -150,7 +150,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
   // Runtimes through the built-in model gateway: Settings → Models names them and links to Settings → Model gateway.
   const gatewayRuntimes = () => opts.runtimes.list().filter((r) => {
     const spec = opts.runtimes.spec(r.name);
-    return spec && (spec.kind === "claude-code" || spec.kind === "anthropic-api") && spec.gateway === "space";
+    return spec && "gateway" in spec && spec.gateway === "space";
   }).map((r) => r.name);
   const list = async () => {
     const file = await fileConfig();
