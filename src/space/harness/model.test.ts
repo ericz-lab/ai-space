@@ -298,6 +298,46 @@ describe("failures", () => {
     // The start that led nowhere was not shown.
     expect(events.filter((e) => e.type === "message_start").length).toBe(1);
   });
+  test("an error said inside a stream or a 200 is tried again too, unless it is one that stays", async () => {
+    const passing: Json[] = [
+      { type: "overloaded_error", message: "Overloaded" },
+      { type: "server_error", message: "An error occurred while processing your request. You can retry your request, or contact us" },
+      { code: 502, message: "Provider returned error" },
+      { code: "429", message: "Provider returned error" },
+      { type: "server_busy", message: "Our servers are currently busy, please try again later" },
+      { message: "The operation was aborted" },
+      { message: "Unable to forward upstream stream" },
+      { type: "upstream_error", message: "upstream request failed" },
+    ];
+    for (const error of passing) {
+      for (const reply of [sse([start(), { error }]), Response.json({ error })]) {
+        const { model } = client([reply, ok("then")]);
+        expect([error, (await model.answer(request(), () => {})).content]).toEqual([error, [{ type: "text", text: "then" }]]);
+      }
+    }
+    const staying: [Json, string][] = [
+      [{ type: "invalid_request_error", message: "messages: must not be empty" }, "bad_request"],
+      [{ code: 400, message: "Provider returned error" }, "bad_request"],
+      [{ message: "invalid api key" }, "auth"],
+      [{ code: 401, message: "No cookie auth credentials found" }, "auth"],
+      [{ message: "insufficient balance" }, "quota"],
+    ];
+    for (const [error, kind] of staying) {
+      const { model, sent } = client([sse([start(), { error }])]);
+      expect([(await failure(model.answer(request()))).kind, sent.length]).toEqual([kind, 1]);
+    }
+  });
+  test("an error nobody knows gets two more tries, not all of them", async () => {
+    const odd = () => sse([start(), { error: { message: "the moon is full" } }]);
+    const { model, sent, retries } = client([new Error("ECONNRESET"), odd(), odd(), odd(), ok()]);
+    const e = await failure(model.answer(request()));
+    expect([e.kind, e.message, sent.length]).toEqual(["other", "the moon is full", 4]);
+    expect(retries.map((r) => [r.attempt, r.maxRetries])).toEqual([[1, 8], [2, 3], [3, 3]]);
+  });
+  test("a web page is never the message", async () => {
+    const { model } = client([sse([{ error: { code: 502, message: "<!DOCTYPE html>\n<html><title>Sorry</title>something went wrong</html>" } }])], { retries: 0 });
+    expect((await failure(model.answer(request()))).message).toBe("the model service answered with a web page");
+  });
   test("end after the last try, and at once when the wait is too long to sit through", async () => {
     const busy = client(Array.from({ length: 5 }, () => refuse(503, "busy")), { retries: 2 });
     expect((await failure(busy.model.answer(request()))).message).toBe("busy (HTTP 503)");

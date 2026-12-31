@@ -36,6 +36,8 @@ const MAX_WAIT_MS = 30_000;
 /** A vendor that asks for a longer wait than this gets no retry: the person should hear it instead. */
 const LONGEST_RETRY_AFTER_MS = 120_000;
 const MAX_ADAPTATIONS = 4;
+/** Tries more for an error whose words nobody knows: most pass, and the person should soon hear one that does not. */
+const UNKNOWN_RETRIES = 2;
 
 /**
  * A client for one address and key. The answer's events go to `onEvent` from the first word of content on, so an attempt
@@ -112,6 +114,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       learnt.set(request.model, known);
       let delivered = false;
       let adapted = 0;
+      let unknown = 0;
       for (let attempt = 1; ; ) {
         if (request.signal.aborted) throw new ModelError("aborted", "stopped");
         try {
@@ -126,10 +129,11 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
             adapted++;
             continue;
           }
-          const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network";
+          const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network" || failure.kind === "other";
+          const maxRetries = failure.kind === "other" ? Math.min(retries, attempt - 1 + UNKNOWN_RETRIES - unknown++) : retries;
           const wait = Math.max(failure.retryAfterMs ?? 0, backoff(attempt, backoffMs));
-          if (delivered || !again || attempt > retries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
-          options.onRetry?.({ attempt, maxRetries: retries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });
+          if (delivered || !again || attempt > maxRetries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
+          options.onRetry?.({ attempt, maxRetries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });
           await sleep(wait, request.signal);
           attempt++;
         }
@@ -648,15 +652,17 @@ function refusal(status: number | undefined, body: string, headers: Headers, tok
   const json = parsed(body);
   const error = fieldsOrNull(json?.error) ?? json;
   const words = [error?.message, json?.message, json?.error, json?.detail].find((v): v is string => typeof v === "string" && v.trim() !== "");
-  const page = !json && /^\s*</.test(body);
-  const said = withoutSecrets((words ?? (json || page ? "" : body)).replace(/\s+/g, " ").trim(), token).slice(0, 600);
+  const page = words ? /^\s*<(?:!doctype|html|head|body)\b/i.test(words) : !json && /^\s*</.test(body);
+  const said = withoutSecrets((page ? "" : (words ?? (json ? "" : body))).replace(/\s+/g, " ").trim(), token).slice(0, 600);
   const code = [error?.type, error?.code].filter((v) => typeof v === "string" || typeof v === "number").join(" ");
-  const kind = kindOf(status, `${said} ${code}`);
-  const message = said || (code ? `the model service answered ${code}` : page ? "the model service answered with a web page" : "the model service gave no reason");
+  // Inside a stream that began with a 200, a gateway passes the vendor's own status on as the code.
+  const meant = status ?? (/^[45]\d\d$/.test(String(error?.code)) ? Number(error?.code) : undefined);
+  const kind = kindOf(meant, `${said} ${code}`);
+  const message = said || (page ? "the model service answered with a web page" : code ? `the model service answered ${code}` : "the model service gave no reason");
   const reset = resetsAt(said);
   const after = retryAfter(headers) ?? (reset === undefined ? undefined : reset - Date.now());
   // "Quota exceeded, retry in 20 s" is a limit per minute, whatever it is called.
-  return new Refusal(kind === "quota" && status === 429 && after !== undefined && after <= 60_000 ? "rate" : kind, status === undefined ? message : `${message} (HTTP ${status})`, status, after);
+  return new Refusal(kind === "quota" && meant === 429 && after !== undefined && after <= 60_000 ? "rate" : kind, status === undefined ? message : `${message} (HTTP ${status})`, status, after);
 }
 
 function kindOf(status: number | undefined, words: string): ModelErrorKind {
@@ -671,10 +677,10 @@ function kindOf(status: number | undefined, words: string): ModelErrorKind {
   if (status === 408 || status === 409 || status === 425 || (status !== undefined && status > 500)) return "network";
   if (status !== undefined && status >= 400) return "bad_request";
   // An error inside a stream that began with a 200: only its words are left.
-  if (/overloaded|server is busy|繁忙|负载/i.test(words)) return "overloaded";
+  if (/overloaded|server_busy|servers? (?:is|are) (?:\w+ )?busy|繁忙|负载/i.test(words)) return "overloaded";
   if (failure === "rate" || failure === "auth") return failure;
   if (/invalid_request/i.test(words)) return "bad_request";
-  if (failure === "transport" || /api_error|internal|timeout|timed out/i.test(words)) return "overloaded";
+  if (failure === "transport" || /api_error|server_error|internal|timeout|timed out/i.test(words)) return "overloaded";
   return "other";
 }
 
