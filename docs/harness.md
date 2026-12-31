@@ -53,6 +53,8 @@ A turn is begun by a message, or by a background job's report or another session
 
 `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown.
 
+What a vendor refuses is learnt for as long as the process lives. An MCP tool it does not take is left out, and the person is told. A picture it does not take, or the oldest where it takes only so many, is replaced by a line that says so; all pictures are left out only when the model takes none. A busy service or a lost line is tried again for about a minute and a half, an error nobody knows twice.
+
 ## Files
 
 `SPACE_HARNESS_HOME`, default `~/.ai-space/harness`:
