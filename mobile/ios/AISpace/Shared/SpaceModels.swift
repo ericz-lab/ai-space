@@ -130,14 +130,6 @@ struct AppInfo: Decodable, Identifiable, Hashable {
     }
 }
 
-struct AppsResponse: Decodable {
-    var apps: [AppInfo]
-}
-
-struct AgentsResponse: Decodable {
-    var agents: [AgentInfo]
-}
-
 struct InboxItem: Decodable, Identifiable, Hashable {
     var thread: String
     var app: String
@@ -158,10 +150,6 @@ struct InboxSummary: Decodable, Hashable {
     var open: Int
 }
 
-struct InboxResponse: Decodable {
-    var items: [InboxItem]
-    var summary: InboxSummary
-}
 
 struct ChatRun: Decodable, Identifiable, Hashable {
     var id: String

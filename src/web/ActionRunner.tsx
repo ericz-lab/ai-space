@@ -21,17 +21,19 @@ export function useRun(initial?: RunView) {
   const [run, setRun] = useState<RunView | null>(initial ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [missed, setMissed] = useState(0);
   const rid = useRef(requestId());
   // Follow a running run until it ends; the server keeps it if the window closes.
   useEffect(() => {
     if (run?.status !== "running") return;
     const timer = setTimeout(() => {
       getJson<{ run: RunView }>(`/api/shortcuts/runs/${run.id}`)
-        .then((d) => setRun(d.run))
-        .catch((e) => setError(String((e as Error).message || e)));
+        .then((d) => { setRun(d.run); setError(""); })
+        // One read that fails is not the end of the run: it is asked for again.
+        .catch((e) => { setError(String((e as Error).message || e)); setMissed((n) => n + 1); });
     }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [run]);
+  }, [run, missed]);
   const submit = async (action: Action, args: Record<string, unknown>) => {
     if (busy) return;
     setBusy(true);

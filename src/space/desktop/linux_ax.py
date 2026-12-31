@@ -198,7 +198,7 @@ def walk(adapter, root, snap_id, interactive=True, max_nodes=MAX_NODES, deadline
         try:
             kids = adapter.children(node)
         except Exception:
-            return []
+            return [], False
         cut = len(kids) > CHILD_LIMIT
         if cut:
             st["complete"] = False

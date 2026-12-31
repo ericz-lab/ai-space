@@ -48,6 +48,22 @@ describe("saving a board as it is changed", () => {
     saver.stop();
   });
 
+  test("two flushes that waited for the same save send the next one once", async () => {
+    const { saver, sent } = setup();
+    saver.touch();
+    const first = saver.flush();
+    saver.touch();
+    const both = [saver.flush(), saver.flush()];
+    sent[0]!.answer(done("r1"));
+    await first;
+    await Bun.sleep(1);
+    expect(sent.map((s) => s.base)).toEqual(["r0", "r1"]);
+    sent[1]!.answer(done("r2"));
+    await Promise.all(both);
+    expect([sent.length, saver.state]).toEqual([2, "saved"]);
+    saver.stop();
+  });
+
   test("a failed save keeps the change and can be sent again", async () => {
     const { saver, sent } = setup();
     saver.touch();

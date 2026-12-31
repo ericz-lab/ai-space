@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { DINGTALK_MARKDOWN, DISCORD_MARKDOWN, HTML, PLAIN, SLACK_MRKDWN, escapeHtml, renderFields, renderText, splitParts, splitText } from "./render.ts";
+import { DINGTALK_MARKDOWN, DISCORD_MARKDOWN, HTML, PLAIN, SLACK_MRKDWN, escapeHtml, renderFields, renderText, renderTextParts, splitParts, splitText } from "./render.ts";
 import { clip } from "../text.ts";
 import type { Channel, Level, Notification } from "./types.ts";
 
@@ -99,7 +99,7 @@ export function htmlCaption(plain: string, max: number): string {
 async function sendTelegram(out: Outgoing, fetch: Fetch): Promise<SendResult> {
   const t = out.channel.telegram!;
   const text = renderText(out.notification, out.appTitle, HTML);
-  const parts = splitText(text, out.channel.limits);
+  const parts = renderTextParts(out.notification, out.appTitle, HTML, out.channel.limits);
   const api = (method: string) => `https://api.telegram.org/bot${t.token}/${method}`;
   const p = out.progress ?? newProgress();
 
@@ -155,7 +155,7 @@ async function telegramCall(fetch: Fetch, url: string, body: FormData | string, 
 
 async function sendDiscord(out: Outgoing, fetch: Fetch): Promise<SendResult> {
   const url = `${out.channel.discord!.webhook}?wait=true`;
-  const parts = splitText(renderText(out.notification, out.appTitle, DISCORD_MARKDOWN), out.channel.limits);
+  const parts = renderTextParts(out.notification, out.appTitle, DISCORD_MARKDOWN, out.channel.limits);
   const p = out.progress ?? newProgress();
   for (const [i, part] of parts.entries()) await once(p, `part:${i}`, async () => {
     let res: Response;

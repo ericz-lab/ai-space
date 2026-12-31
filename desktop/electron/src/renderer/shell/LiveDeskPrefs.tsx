@@ -35,7 +35,7 @@ export function LiveDeskPrefs() {
         </select>
       </label>
       {st?.taken && <p className="setnote" style={{ color: "var(--tone-warning, var(--danger))" }} role="status">{w.t("liveDeskTaken", { shortcut: liveDeskShortcutText(saved.shortcut, s.platform) })}</p>}
-      {st?.wayland && <p className="setnote">{w.t("liveDeskUnsupported", { command: "ai-space" })}</p>}
+      {st?.wayland && <p className="setnote">{w.t("liveDeskUnsupported", { command: st.command })}</p>}
       <p className="setnote">{w.t("liveDeskShortcutBody")}</p>
       <label className="setrow">
         {w.t("liveDeskRecordable")}

@@ -127,6 +127,9 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
         noteChange()
     }
 
+    /** An owner-only route's 403, in its own words. */
+    private fun isRefusal(e: Exception) = e is SpaceApiError.Http && e.code == 403
+
     /** The team and the agents' runtimes, once per opening of the page. */
     suspend fun loadTeam() {
         try {
@@ -134,12 +137,9 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
             teamRefused = false
         } catch (e: CancellationException) {
             throw e
-        } catch (e: SpaceApiError.AuthenticationRequired) {
-            // The list was read with the same session: a 403 here is the owner-only route refusing.
-            team = null
-            teamRefused = true
         } catch (e: Exception) {
             team = null
+            if (isRefusal(e)) teamRefused = true
         }
         try {
             val o = Json.requireObj(api.text("/api/agents"))
@@ -242,8 +242,8 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
         notify?.let { body.put("notify", it) }
         try {
             api.send("PUT", "/api/orders/settings", body)
-        } catch (e: SpaceApiError.AuthenticationRequired) {
-            settingsRefused = true
+        } catch (e: SpaceApiError.Http) {
+            if (isRefusal(e)) settingsRefused = true
             throw e
         }
         refreshLater()
@@ -253,8 +253,8 @@ class OrdersStore(api: SpaceApi, scope: CoroutineScope, private val seenStorage:
     suspend fun saveTeam(body: JSONObject) {
         try {
             team = Json.decode(api.send("PUT", "/api/team", body), TeamView)
-        } catch (e: SpaceApiError.AuthenticationRequired) {
-            teamRefused = true
+        } catch (e: SpaceApiError.Http) {
+            if (isRefusal(e)) teamRefused = true
             throw e
         }
     }

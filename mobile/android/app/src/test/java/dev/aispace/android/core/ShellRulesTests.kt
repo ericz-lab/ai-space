@@ -64,6 +64,8 @@ class ShellRulesTests {
         assertEquals("#order=12", of("https://space.example.com/#order=12"))
         assertEquals("#page=orders&order=12", of("https://space.example.com/?page=orders&order=12"))
         assertEquals("#/", of("https://space.example.com"))
+        // The Space's sign-in and an app are pages of their own.
+        assertNull(of("https://space.example.com/?next=%2Fnext"))
         assertNull(of("https://space.example.com/_space/apps/todo"))
         assertNull(of("https://todo.example.com/#order=12"))
     }

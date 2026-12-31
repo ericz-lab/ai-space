@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type LimitView, type NotifySetting, type SearchHit, type SessionView, loadSettings, saveSettings, searchSessions } from "./develop-api.ts";
 import { type Announcement, type SideFilter, announcements, limitLevel, shownLimits, untilText, windowKey } from "./develop-status.ts";
+import { dateTime } from "../format.ts";
 import { useLang } from "../i18n.ts";
 import { imeKey } from "../ime-keys.ts";
 
@@ -98,7 +99,7 @@ export function NeedsYouFilter({ count, filter, onFilter }: { count: number; fil
 
 /** The runtimes' limit windows, where they reported one; nothing when nothing is known. */
 export function LimitMeter({ limits, inline = false }: { limits: LimitView[]; /** In the status bar: one row, a short bar per window. */ inline?: boolean }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const shown = shownLimits(limits);
   if (!shown.length) return null;
   return (
@@ -110,7 +111,7 @@ export function LimitMeter({ limits, inline = false }: { limits: LimitView[]; /*
         const what = `${l.runtime} · ${key ? t(key) : l.window}`;
         const figure = percent !== null ? `${percent}%` : tone === "hit" ? t("develop.limit.hit") : t("develop.limit.near");
         return (
-          <li key={`${l.runtime}:${l.window}`} className={`develop-limit ${tone}`} title={l.resetsAt ? t("develop.limit.resetsAt", { time: new Date(l.resetsAt).toLocaleString() }) : undefined}>
+          <li key={`${l.runtime}:${l.window}`} className={`develop-limit ${tone}`} title={l.resetsAt ? t("develop.limit.resetsAt", { time: dateTime(l.resetsAt, lang) }) : undefined}>
             <span className="develop-limit-what">{what}</span>
             <span className="develop-limit-figure">{figure}{until && <> · {t("develop.limit.resetsIn", { time: until })}</>}</span>
             {percent !== null && <span className="develop-limit-bar" aria-hidden><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}

@@ -213,6 +213,21 @@ describe("runSetup", () => {
     expect(d.ran.some((c) => c[0] === "claude")).toBe(false);
   });
 
+  test("none turns the GitHub owner off and clears the S3 endpoint; an empty line keeps them", async () => {
+    const env = { SPACE_API_TOKEN: "t", SPACE_GITHUB_OWNER: "acme", SPACE_S3_ENDPOINT: "https://x.r2.cloudflarestorage.com", SPACE_S3_REGION: "auto", SPACE_S3_ACCESS_KEY_ID: "k", SPACE_S3_SECRET_ACCESS_KEY: "s", SPACE_S3_BUCKET: "b" };
+    const end: [string, string | boolean][] = [["Write them?", true], ["Restart the ai-space unit", false]];
+    expect((await runSetup(await deps(scripted([]), env), { only: "github" })).written).toEqual(["SPACE_GITHUB_VISIBILITY"]);
+    const github = await deps(scripted([["none turns it off", "none"], ...end]), env);
+    expect((await runSetup(github, { only: "github" })).written).toEqual(["SPACE_GITHUB_OWNER"]);
+    expect(await Bun.file(github.ws.envFile).text()).toContain('SPACE_GITHUB_OWNER=""');
+
+    const probed: unknown[] = [];
+    const probe = { probeS3: async (t: unknown) => void probed.push(t) };
+    await runSetup(await deps(scripted([["Back up to", "s3"], ...end]), env, probe), { only: "backup" });
+    await runSetup(await deps(scripted([["Back up to", "s3"], ["none for AWS S3", "None"], ...end]), env, probe), { only: "backup" });
+    expect(probed).toMatchObject([{ endpoint: "https://x.r2.cloudflarestorage.com", region: "auto" }, { endpoint: "", region: "us-east-1" }]);
+  });
+
   test("backup to a directory needs no account; tar and zstd are checked only then", async () => {
     const io = scripted([["Back up to", "dir"], ["Absolute directory", "/mnt/backup"], ["Write them?", true], ["Restart the ai-space unit", false]]);
     const d = await deps(io, { SPACE_API_TOKEN: "t" }, { which: async (cmd) => (cmd === "tar" ? "/usr/bin/tar" : undefined) });

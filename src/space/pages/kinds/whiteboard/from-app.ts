@@ -39,6 +39,7 @@ const SIZE: Record<string, { line: number; marker: number; text: number; label: 
   xl: { line: 10, marker: 49.28, text: 44, label: 32, arrow: 28 },
 };
 
+type ArrowEnd = ReturnType<typeof END> | undefined;
 type Out = Record<string, unknown> & { items?: Out[] };
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -46,7 +47,6 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 export function fromApp(json: string, title: string, image: (asset: string) => string | null): { board: Out; left: string[] } {
   const doc = decode(json, DOCUMENT, "whiteboard document");
   if (doc.format !== 1) throw new Error(`document format ${doc.format}; this import reads 1`);
-  const known = new Set(doc.shapes.map((s) => s.id));
   const frames = new Map<string, { out: Out; x: number; y: number }>();
   const left: string[] = [];
   // A frame's place is needed before what it holds, whichever comes first in the list.
@@ -55,6 +55,8 @@ export function fromApp(json: string, title: string, image: (asset: string) => s
     frames.set(s.id, { out: { id: s.id, type: "frame", title: s.name ?? "", heading: "above", clip: true, items: [] }, x: Math.round(s.rect.min.x), y: Math.round(s.rect.min.y) });
   }
   const top: Out[] = [];
+  const written = new Set<string>();
+  const arrows: { out: Out; start: ArrowEnd; end: ArrowEnd }[] = [];
   for (const s of doc.shapes) {
     const st = s.style ?? {};
     const size = SIZE[st.size ?? "m"] ?? SIZE.m!;
@@ -107,8 +109,9 @@ export function fromApp(json: string, title: string, image: (asset: string) => s
         break;
       }
       case "arrow": {
-        const end = (e: typeof s.start) => (e?.bind && known.has(e.bind) ? e.bind : [r1(e?.point.x ?? 0), r1(e?.point.y ?? 0)]);
-        out = { id: s.id, type: "connector", from: end(s.start), to: end(s.end), label: s.label ?? "", color, line: size.line, dash, px: size.arrow, ...look };
+        // Its ends are written after the loop.
+        out = { id: s.id, type: "connector", from: [0, 0], to: [0, 0], label: s.label ?? "", color, line: size.line, dash, px: size.arrow, ...look };
+        arrows.push({ out, start: s.start, end: s.end });
         break;
       }
       case "frame": {
@@ -123,7 +126,13 @@ export function fromApp(json: string, title: string, image: (asset: string) => s
       }
     }
     if (!out) left.push(`${s.type} ${s.id}`);
-    else (home ? home.out.items! : top).push(out);
+    else {
+      written.add(s.id);
+      (home ? home.out.items! : top).push(out);
+    }
   }
+  // An end on an item that was left out (a picture whose file is gone) stays at its point: a name no item has fails the whole board.
+  const end = (e: ArrowEnd) => (e?.bind && written.has(e.bind) ? e.bind : [r1(e?.point.x ?? 0), r1(e?.point.y ?? 0)]);
+  for (const a of arrows) Object.assign(a.out, { from: end(a.start), to: end(a.end) });
   return { board: { title, canvas: true, items: top }, left };
 }

@@ -90,7 +90,8 @@ export const issuesCmd = async (ctx: Ctx, argv: string[]) => {
   if (action === "rm") {
     const id = idAt();
     if (!(await confirm(ctx, flags.yes, `Stop watching #${id}? The topics it opened stay.`))) return 1;
-    await c.delete(`/api/orders/issues/${id}`);
+    const r = await c.delete(`/api/orders/issues/${id}`);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
     ctx.print.line(`Watch #${id} removed`);
     return 0;
   }

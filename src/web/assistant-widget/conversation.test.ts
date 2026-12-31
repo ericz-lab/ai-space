@@ -206,3 +206,63 @@ test("a message nobody can tell the fate of: the reply says it may have arrived,
   expect(ids[0]).toBe(ids[1]);
   expect(c.state.msgs[1]).toMatchObject({ live: false });
 });
+
+/** A session with a turn running, whose stream the test feeds; `sessions`: what a session's transcript answers. */
+function fedSession(sessions: (url: string) => Response) {
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  const sent: string[] = [];
+  const send = (...events: Record<string, unknown>[]) => { for (const e of events) feed.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)); };
+  const stream = (id: string) => new Response(new ReadableStream<Uint8Array>({ start(c) { feed = c; } }), { headers: { "x-run-id": id } });
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.includes("/sessions/")) return sessions(url);
+    if (url.includes("/runs?recent")) return Response.json({ ok: true, runs: [{ id: "r1", sessionId: "s1", status: "running", message: "wait" }] });
+    if (url.includes("/steer")) return Response.json({ ok: !sent.includes("hold") }, { status: sent.includes("hold") ? 409 : 200 });
+    if (url.includes("/stop")) return Response.json({ ok: true });
+    if (url.includes("/chat")) sent.push(JSON.parse(String(init?.body)).message);
+    return stream("r1");
+  }) as typeof fetch;
+  return { send, end: () => { send({ type: "done" }); feed.close(); }, sent, ready: () => !!feed };
+}
+
+test("a followed turn shows its cards and its error, and what waited in it is over with it", async () => {
+  const space = fedSession(() => Response.json({ ok: true, messages: [{ role: "user", text: "wait" }] }));
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.restore("s1");
+  await until(() => c.state.busy && space.ready());
+  await c.send({ message: "more" });
+  expect(c.state.msgs[1]).toMatchObject({ pending: ["more"] });
+  space.send({ type: "cards", cards: [{ kind: "x" }] }, { type: "error", error: "out of credit" });
+  space.end();
+  await until(() => !c.state.busy);
+  expect(c.state.msgs[1]).toMatchObject({ cards: [{ index: 0 }], failed: true, note: "⚠️ out of credit", pending: [], live: false });
+});
+
+test("a conversation that cannot be loaded leaves the open one and its running turn as they are", async () => {
+  const space = fedSession(() => Response.json({ error: "bad gateway" }, { status: 502 }));
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  const turn = c.send({ message: "wait" });
+  await until(() => space.ready());
+  await expect(c.restore("s2")).rejects.toThrow("bad gateway");
+  space.send({ type: "assistant", message: { content: [{ type: "text", text: "still here" }] } });
+  space.end();
+  await turn;
+  expect(c.state).toMatchObject({ busy: false, msgs: [{ role: "user" }, { live: false, steps: [{ text: "still here" }] }] });
+});
+
+test("a stop that drops an earlier queued message still ends the running answer", async () => {
+  const space = fedSession(() => Response.json({}));
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  const turn = c.send({ message: "hold" });
+  await until(() => space.ready());
+  await c.send({ message: "next" });
+  await c.send({ message: "last" });
+  space.end();
+  // The second turn runs now, its answer below the third message, which waits.
+  await until(() => space.sent.length === 2);
+  await Bun.sleep(5);
+  await c.stop();
+  space.end();
+  await turn;
+  expect(c.state.busy).toBe(false);
+  expect(c.state.msgs.filter((m) => m.role === "ai" && m.live)).toEqual([]);
+});

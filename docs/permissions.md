@@ -33,7 +33,7 @@ Three things are decided apart from the level, each Allow, Ask or Off:
 | `apps` | Ask | make an app, build a changed one, install or upgrade one |
 | `machines` | Ask | work on another machine |
 
-They hold for a turn that comes with its run token (`SPACE_RUN_TOKEN`, [orders.md](orders.md#who-may-call)). For `apps` these are `POST /api/studio/apps`, `POST /api/studio/apps/:app/build`, `POST /api/app-catalog/:app/install` and `…/upgrade`, and `POST /api/packages`; `space app create`, `build`, `install` and `upgrade` send the token when they run in a turn. `openToRuns` in `run-gate.ts` opens an owner's route to a turn under a switch: Off refuses with the reason, Ask puts the question to the person, and then the request goes on as the owner's. With `--url` naming another Space those commands first ask this one (`POST /api/permissions/elsewhere`, under `machines`), then go there as usual. A token whose turn ended is a 401.
+They hold for a turn that comes with its run token (`SPACE_RUN_TOKEN`, [orders.md](orders.md#who-may-call)). For `apps` these are `POST /api/studio/apps`, `POST /api/studio/apps/:app/build`, `POST /api/app-catalog/:app/install` and `…/upgrade`, and `POST /api/packages`; `space app create`, `build`, `install` and `upgrade` send the token when they run in a turn. `openToRuns` in `run-gate.ts` opens an owner's route to a turn under a switch: Off refuses with the reason, Ask puts the question to the person, and then the request goes on as the owner's. With `--url` naming another Space those commands first ask this one (`POST /api/permissions/elsewhere`, under `machines`), then go there as usual; so do `space dashboard`, `component`, `interface`, `delegate` and `worktree`: a turn's token never leaves for another Space. A token whose turn ended is a 401.
 
 Claude Code would ask about the command and ai-space about the action, so a turn with a run token may run those four commands without the first question.
 
@@ -68,6 +68,8 @@ A microphone can still be kept by the browser or the system. Every refusal in th
 `permission_policies` in `space.db`: one row per scope (`kind`, `ref`), `level` and the switches (null: as the scope above), when and how the person set it.
 
 A **team member's level is its team row's** (`team_members.permission`, [orders.md](orders.md#permission)), which delegations and orders read. The page writes it there, and a change made in the team shows on the page. Two things a team row cannot say are kept beside it, with the value written there (`member_level`), and count only while the team still has that value: *plan*, kept as Ask in the team, and *as the Space*, for which the team row is rewritten when the Space's level changes.
+
+Removing an app takes its row and its agents' with it, and a team member that was one of its agents keeps no more than the Space's level: an app installed later under the same name starts as any other. Another version of an installed package keeps them all, as it keeps the app's answers about the microphone and [conversations](talks.md#the-question). Model overrides and budgets are settings, not rights, and stay.
 
 A new table starts with two rows: the Director goes with the Space (unless its level had been changed), and the Fix Engineer may change apps without asking, since pressing "Fix this" already asked for it.
 

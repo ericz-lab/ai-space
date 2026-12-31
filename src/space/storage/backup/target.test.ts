@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { S3Target, isTransientS3Error } from "./target.ts";
+import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTemp } from "../../testing.ts";
+import { FileTarget, S3Target, isTransientS3Error } from "./target.ts";
 
 /**
  * S3Target against a fake endpoint on localhost: a TCP server that drops the first connections the
@@ -98,5 +102,23 @@ describe("S3Target retries", () => {
       expect(isTransientS3Error({ name: "S3Error", code })).toBe(false);
     }
     expect(isTransientS3Error(new Error("no code"))).toBe(false);
+  });
+});
+
+describe("a directory as the target", () => {
+  test("a put that fails leaves nothing behind, one that succeeds its file alone", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "backup-target-"));
+    try {
+      const target = new FileTarget(join(dir, "to"));
+      await writeFile(join(dir, "a.tar"), "archive");
+      await target.put("app/a.tar", join(dir, "a.tar"));
+      expect(await readdir(join(dir, "to", "app"))).toEqual(["a.tar"]);
+      // A directory in the way: the copy is made and cannot take its name.
+      await mkdir(join(dir, "to", "app", "b.tar", "x"), { recursive: true });
+      await expect(target.put("app/b.tar", join(dir, "a.tar"))).rejects.toThrow();
+      expect((await readdir(join(dir, "to", "app"))).sort()).toEqual(["a.tar", "b.tar"]);
+    } finally {
+      await removeTemp(dir);
+    }
   });
 });

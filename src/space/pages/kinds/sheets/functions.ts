@@ -132,23 +132,51 @@ function position(x: Scalar, values: Scalar[], mode: number): number {
   return found;
 }
 
-/** Cells of a criteria pair matching, as (i, j) inside the first range's shape. */
-function matching(pairs: [Area, Scalar][], book: Book): [number, number][] | Err {
-  const [first] = pairs;
-  if (!first) return [];
-  const d = areaDims(first[0], book);
-  for (const [a] of pairs) {
-    const e = areaDims(a, book);
-    if (e.rows !== d.rows || e.cols !== d.cols) return err("#VALUE!");
+/**
+ * Whether two ranges have the same shape: as written, so two open columns are equally long whatever
+ * their sheets hold, or with their open ends cut at the data (`A:A` beside `B1:B9` on nine rows).
+ */
+function sameShape(a: Area, b: Area, book: Book): boolean {
+  if (a.r2 - a.r1 === b.r2 - b.r1 && a.c2 - a.c1 === b.c2 - b.c1) return true;
+  const d = areaDims(a, book);
+  const e = areaDims(b, book);
+  return d.rows === e.rows && d.cols === e.cols;
+}
+
+/**
+ * Walk ranges side by side, down to the last row any of their sheets has; a shorter one reads as
+ * blank there. Each row goes only as far right as the ranges that reach it, so the walk stays within
+ * the sheets' own cells. `along` is read at the same places without having to match in shape. #VALUE!
+ * when the shapes differ; stops at an error `fn` returns.
+ */
+function walk(areas: Area[], along: Area | null, book: Book, fn: (i: number, j: number) => Err | void): Err | undefined {
+  const [first] = areas;
+  if (!first) return undefined;
+  if (areas.some((a) => !sameShape(first, a, book))) return err("#VALUE!");
+  const reach = [...areas, ...(along ? [along] : [])].map((a) => {
+    const d = areaDims(a, book);
+    return { rows: Math.min(d.rows, book.size(a.sheet).rows - a.r1, first.r2 - first.r1 + 1), cols: Math.min(d.cols, first.c2 - first.c1 + 1) };
+  });
+  const rows = Math.max(...reach.map((x) => x.rows));
+  for (let i = 0; i < rows; i++) {
+    let cols = 0;
+    for (const x of reach) if (x.rows > i && x.cols > cols) cols = x.cols;
+    for (let j = 0; j < cols; j++) {
+      const e = fn(i, j);
+      if (e) return e;
+    }
   }
-  const size = book.size(first[0].sheet);
-  const rows = Math.min(d.rows, Math.max(0, size.rows - first[0].r1));
+  return undefined;
+}
+
+/** Cells of a criteria pair matching, as (i, j) inside the first range's shape. */
+function matching(pairs: [Area, Scalar][], book: Book, target: Area | null = null): [number, number][] | Err {
   const tests = pairs.map(([a, c]) => [a, criterion(c, num)] as const);
   const out: [number, number][] = [];
-  for (let i = 0; i < rows; i++) {
-    for (let j = 0; j < d.cols; j++) if (tests.every(([a, t]) => t(areaAt(a, book, i, j)))) out.push([i, j]);
-  }
-  return out;
+  const bad = walk(pairs.map(([a]) => a), target, book, (i, j) => {
+    if (tests.every(([a, t]) => t(areaAt(a, book, i, j)))) out.push([i, j]);
+  });
+  return bad ?? out;
 }
 
 function pairsOf(args: V[], from: number, book: Book): [Area, Scalar][] | Err {
@@ -278,28 +306,19 @@ export const FUNCTIONS: Record<string, Fn> = {
     return d.rows * d.cols - filled;
   },
   SUMPRODUCT: (args, book) => {
-    const areas = args.map(area);
-    if (areas.some((a) => !a)) return err("#VALUE!");
-    const d = areaDims(areas[0]!, book);
-    if (areas.some((a) => {
-      const e = areaDims(a!, book);
-      return e.rows !== d.rows || e.cols !== d.cols;
-    })) return err("#VALUE!");
-    const size = book.size(areas[0]!.sheet);
-    const rows = Math.min(d.rows, Math.max(0, size.rows - areas[0]!.r1));
+    const areas = args.map(area).filter((a) => a !== null);
+    if (areas.length < args.length) return err("#VALUE!");
     let sum = 0;
-    for (let i = 0; i < rows; i++) {
-      for (let j = 0; j < d.cols; j++) {
-        let p = 1;
-        for (const a of areas) {
-          const v = areaAt(a!, book, i, j);
-          if (isErr(v)) return v;
-          p *= typeof v === "number" ? v : 0;
-        }
-        sum += p;
+    const bad = walk(areas, null, book, (i, j) => {
+      let p = 1;
+      for (const a of areas) {
+        const v = areaAt(a, book, i, j);
+        if (isErr(v)) return v;
+        p *= typeof v === "number" ? v : 0;
       }
-    }
-    return sum;
+      sum += p;
+    });
+    return bad ?? sum;
   },
   ROUND: (args, book) => rounding(args, book, Math.round),
   ROUNDUP: (args, book) => rounding(args, book, Math.ceil),
@@ -326,20 +345,20 @@ export const FUNCTIONS: Record<string, Fn> = {
   SUMIF: (args, book) => {
     const range = area(args[0]);
     if (!range) return err("#VALUE!");
-    const cells = matching([[range, one(args, 1, book)]], book);
-    if (isErr(cells)) return cells;
     const target = args.length > 2 ? area(args[2]) : range;
     if (!target) return err("#VALUE!");
+    const cells = matching([[range, one(args, 1, book)]], book, target);
+    if (isErr(cells)) return cells;
     const s = sumAt(target, cells, book);
     return isErr(s) ? s : s.sum;
   },
   AVERAGEIF: (args, book) => {
     const range = area(args[0]);
     if (!range) return err("#VALUE!");
-    const cells = matching([[range, one(args, 1, book)]], book);
-    if (isErr(cells)) return cells;
     const target = args.length > 2 ? area(args[2]) : range;
     if (!target) return err("#VALUE!");
+    const cells = matching([[range, one(args, 1, book)]], book, target);
+    if (isErr(cells)) return cells;
     const s = sumAt(target, cells, book);
     return isErr(s) ? s : s.n ? s.sum / s.n : err("#DIV/0!");
   },
@@ -353,7 +372,7 @@ export const FUNCTIONS: Record<string, Fn> = {
     const target = area(args[0]);
     const pairs = pairsOf(args, 1, book);
     if (!target || isErr(pairs) || args.length % 2 === 0) return err("#VALUE!");
-    const cells = matching(pairs, book);
+    const cells = matching(pairs, book, target);
     if (isErr(cells)) return cells;
     const s = sumAt(target, cells, book);
     return isErr(s) ? s : s.sum;
@@ -362,7 +381,7 @@ export const FUNCTIONS: Record<string, Fn> = {
     const target = area(args[0]);
     const pairs = pairsOf(args, 1, book);
     if (!target || isErr(pairs) || args.length % 2 === 0) return err("#VALUE!");
-    const cells = matching(pairs, book);
+    const cells = matching(pairs, book, target);
     if (isErr(cells)) return cells;
     const s = sumAt(target, cells, book);
     return isErr(s) ? s : s.n ? s.sum / s.n : err("#DIV/0!");

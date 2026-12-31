@@ -183,7 +183,9 @@ export class RemoteAccess {
     // Known before the relay says it: a relay with a list is given this name first.
     this.label = spaceLabel(publicDer);
     this.live = new Set(this.o.auth.devices().map((d) => d.id));
-    this.at = { state: "connecting" }; this.problem = undefined; this.slowUntil = undefined; this.failures = 0; this.near();
+    this.at = { state: "connecting" }; this.slowUntil = undefined; this.near();
+    // The authority is not asked again before its time because of a switch turned off and on; until then the page says why.
+    if (Date.now() >= this.notBefore) { this.problem = undefined; this.failures = 0; }
     this.link = new RelayLink({
       relay: this.relay, key, publicDer, entry: () => this.entry?.path,
       onState: (s) => this.moved(s), onSlow: (until) => { this.slowUntil = until; },
@@ -246,7 +248,8 @@ export class RemoteAccess {
       if (left > 1 / 3) return;
     }
     // A relay that comes and goes does not make the authority be asked more often.
-    if (this.getting?.host === host || Date.now() < this.notBefore) return;
+    if (this.getting?.host === host) return;
+    if (Date.now() < this.notBefore) return this.askAgain();
     clearTimeout(this.retry);
     const stop = new AbortController();
     this.getting = { host, stop };
@@ -266,9 +269,15 @@ export class RemoteAccess {
       this.o.log?.(`[remote] no certificate for ${host}: ${this.problem}`);
       const wait = CERTIFICATE_RETRY_MS[Math.min(this.failures++, CERTIFICATE_RETRY_MS.length - 1)]!;
       this.notBefore = Date.now() + wait;
-      this.retry = setTimeout(() => void this.stand(), wait + 50);
-      this.retry.unref?.();
+      this.askAgain();
     } finally { if (this.getting?.stop === stop) this.getting = undefined; }
+  }
+
+  /** Looks again when the authority may be asked again. */
+  private askAgain(): void {
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => void this.stand(), this.notBefore - Date.now() + 50);
+    this.retry.unref?.();
   }
 
   private async openEntry(c: Certificate, host: string, port: number): Promise<void> {

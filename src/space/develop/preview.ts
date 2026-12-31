@@ -155,7 +155,9 @@ export class PreviewService {
       void res.body?.cancel().catch(() => {});
       const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (next) {
-        at = new URL(next, c.url).toString();
+        const to = URL.parse(next, c.url);
+        if (!to) return { frame: "unknown", url: c.url, error: "redirects to an address that cannot be read" };
+        at = to.toString();
         continue;
       }
       return { ...framingVerdict({ xfo: res.headers.get("x-frame-options"), csp: res.headers.get("content-security-policy") }, c.url, origin), url: c.url, status: res.status };

@@ -1,7 +1,7 @@
 import { Cancelled, type Tool, type ToolCall } from "./types.ts";
 
 /**
- * The action queue beside the session's event loop (docs/livedesk.md#decision-one-realtime-model-on-a-standing-connection,
+ * The action queue beside the session's event loop (docs/livedesk.md#decision-a-voice-model-on-a-standing-connection-an-operator-that-acts,
  * condition 3): the loop only enqueues, the queue runs.
  *
  * - The serial lane runs one tool at a time, in call order: everything that touches the screen.

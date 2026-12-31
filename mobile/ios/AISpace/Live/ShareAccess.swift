@@ -4,16 +4,10 @@ import Security
 /// Only cookies matching the capture endpoint are shared, isolated by saved Space and origin.
 /// Credentials stay in a device-only shared Keychain group; App Group files hold no cookies.
 enum ShareAccess {
-    static var appGroup: String {
-        #if os(macOS)
-        return Bundle.main.object(forInfoDictionaryKey: "ShareAppGroup") as? String ?? ""
-        #else
-        return "group.dev.ai-space.ios"
-        #endif
-    }
+    static let appGroup = "group.dev.ai-space.ios"
 
     static func store() throws -> SharedCaptureStore {
-        guard !appGroup.isEmpty, !appGroup.contains("$("), let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
             throw ShareAccessError.unavailable
         }
         return SharedCaptureStore(directory: url.appendingPathComponent("Capture", isDirectory: true))
@@ -22,14 +16,10 @@ enum ShareAccess {
     private static func query(_ connection: Connection) throws -> [String: Any] {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "ShareKeychainGroup") as? String,
               !group.contains("$("), !group.isEmpty else { throw ShareAccessError.unavailable }
-        var result: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        return [kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: "ai-space.capture-session",
                 kSecAttrAccount as String: "\(connection.id.uuidString)|\(connection.url.absoluteString)",
                 kSecAttrAccessGroup as String: group]
-        #if os(macOS)
-        result[kSecUseDataProtectionKeychain as String] = true
-        #endif
-        return result
     }
 
     static func publish(_ cookies: [HTTPCookie], for connection: Connection) throws {

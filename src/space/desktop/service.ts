@@ -702,7 +702,9 @@ export class DesktopService {
       case "keys": {
         s.lastInputAt = this.now();
         if (this.opts.config.viewOnly) return;
-        if (msg.type === "key") this.key(s, strokeOf(msg), msg.repeats === true);
+        // A lock's state is no key held: nothing to watch, repeat or let go.
+        if (msg.type === "key" && msg.code === "CapsLock" && typeof msg.caps === "boolean") s.helper?.send({ type: "key", ...strokeOf(msg), caps: msg.caps });
+        else if (msg.type === "key") this.key(s, strokeOf(msg), msg.repeats === true);
         else if (Array.isArray(msg.keys)) for (const k of msg.keys.slice(0, MAX_KEYS)) this.key(s, strokeOf(fieldsOrNull(k) ?? {}), false);
         return;
       }

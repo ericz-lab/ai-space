@@ -125,6 +125,46 @@ export function publishVerb(name: string): string | undefined {
   return undefined;
 }
 
+/** What an irreversible verb does. "confirm" and "submit" (确认, 提交) say nothing of it, so they have no kind. */
+export type ActKind = "out" | "delete" | "pay" | "leave";
+const KINDS: Record<ActKind, string[]> = {
+  out: ["post", "repost", "publish", "send", "tweet", "reply", "share", "发布", "发送", "发帖", "发表", "推文", "回复", "分享"],
+  delete: ["delete", "remove", "discard", "erase", "删除", "移除", "丢弃"],
+  pay: ["pay", "purchase", "buy", "checkout", "order", "transfer", "支付", "付款", "购买", "下单", "转账"],
+  leave: ["unsubscribe", "deactivate"],
+};
+/** Verbs that are also names of things ("Delete this post?", "这条推文要删除吗？"): in a question they count only when no other verb does. */
+const ALSO_NOUNS = new Set(["post", "tweet", "reply", "order", "share", "transfer", "推文", "回复"]);
+export const kindOf = (verb: string): ActKind | undefined => (Object.keys(KINDS) as ActKind[]).find((k) => KINDS[k].includes(verb));
+
+const IRREVERSIBLE_ALL_RE = new RegExp(IRREVERSIBLE_RE.source, "gi");
+const QUOTED_RE = /["“”「『]([^"“”」』]+)["“”」』]/g;
+
+/** What a question's words ask about, or undefined when no verb of them says it. */
+function askedKind(text: string): ActKind | undefined {
+  const verbs = [...text.matchAll(IRREVERSIBLE_ALL_RE)].map((m) => (m[1] ?? m[0]).toLowerCase()).filter((v) => kindOf(v));
+  const verb = verbs.find((v) => !ALSO_NOUNS.has(v)) ?? verbs[0];
+  return verb ? kindOf(verb) : undefined;
+}
+
+/**
+ * Whether a yes to `question` covers a click on `name` (docs/livedesk.md#irreversible-steps): the question
+ * quotes that name, or asks about the same kind of act. What cannot be told apart (an act with no name or no
+ * kind, a question in other words) is covered; the yes is good for one act either way.
+ */
+export function yesCovers(question: string, name: string | undefined): boolean {
+  const verb = name ? publishVerb(name) : undefined;
+  const kind = verb ? kindOf(verb) : undefined;
+  if (!name || !kind) return true;
+  const q = question.normalize("NFKC");
+  const same = (t: string) => t.trim().toLowerCase() === name.normalize("NFKC").trim().toLowerCase();
+  const quoted = [...q.matchAll(QUOTED_RE)].map((m) => m[1] ?? "");
+  if (quoted.some(same)) return true;
+  // The words around the quotes first: a quoted text may hold any verb.
+  const asked = askedKind(q.replace(QUOTED_RE, " ")) ?? askedKind(quoted.filter((t) => publishVerb(t)).join(" "));
+  return !asked || asked === kind;
+}
+
 /** The roles a publish, send or delete click lands on: anything else (a text field, static text, a group) is not the act. */
 export const GATE_ROLES: ReadonlySet<string> = new Set(["button", "link", "menuitem", "menubutton", "popupbutton", "checkbox", "radiobutton", "cell"]);
 

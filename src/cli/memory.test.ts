@@ -35,5 +35,7 @@ test("memory show prints a file; write sends stdin whole; rm asks unless --yes",
   const rm = await runCli(["memory", "rm", "a.md", "--yes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, name: "a.md" } }));
   expect(rm.calls[0]).toMatchObject({ method: "DELETE", url: expect.stringMatching(/\/api\/memory\/shared\/a\.md$/) });
   expect(rm.out).toEqual(["deleted a.md"]);
+  const json = await runCli(["memory", "rm", "a.md", "--yes", "--json"], (t) => t.scripted.reply({ status: 200, body: { ok: true, name: "a.md" } }));
+  expect(JSON.parse(json.out.join("\n"))).toEqual({ ok: true, name: "a.md" });
   expect((await runCli(["memory", "show"])).code).toBe(2);
 });

@@ -161,10 +161,10 @@ export function withTab(p: PaneState, tab: PaneTab): PaneState {
   return at >= 0 ? { ...p, at } : { tabs: [...p.tabs, tab], at: p.tabs.length };
 }
 
-/** Without tab `i`; its neighbour comes to the front when it was. */
 /** The new conversation `tab` became the one of this id. */
 export const withBegun = (p: PaneState, tab: PaneTab, id: string): PaneState => ({ ...p, tabs: p.tabs.map((t) => (tabKey(t) === tabKey(tab) ? { kind: "talk", id } : t)) });
 
+/** Without tab `i`; its neighbour comes to the front when it was. */
 export function withoutTab(p: PaneState, i: number): PaneState {
   const tabs = p.tabs.filter((_, n) => n !== i);
   return { tabs, at: Math.max(0, Math.min(tabs.length - 1, p.at > i ? p.at - 1 : p.at)) };

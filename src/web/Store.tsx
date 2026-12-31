@@ -124,7 +124,7 @@ export default function Store({ open, onClose, onChange, openUrl, selecting: sta
           </div>
         )}
         <div className="task-body store-body">
-          {!v && (cat.err ? <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void cat.load(true) }}>{t("common.loadFailed", { error: cat.err })}</Notice> : <Loading label={t("catalog.loading")} />)}
+          {!v && (cat.err ? <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => { cat.setErr(""); void cat.load(true); } }}>{t("common.loadFailed", { error: cat.err })}</Notice> : <Loading label={t("catalog.loading")} />)}
           {v && !v.sources.length && <EmptyState title={t("catalog.none")} />}
           {broken.map((s) => (
             <Notice key={s.url} tone="warning">

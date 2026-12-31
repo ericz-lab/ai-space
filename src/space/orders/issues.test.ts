@@ -8,7 +8,7 @@ import type { ChatCallbacks, ChatTurn, RuntimeAdapter } from "../runtimes/types.
 import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { createOrdersRoutes } from "./api.ts";
-import { IssueService, MAX_NEW_PER_POLL, RATE_LIMIT_WAIT_MS } from "./issue-watch.ts";
+import { LIST_ALL, LIST_LIMIT, IssueService, MAX_NEW_PER_POLL, RATE_LIMIT_WAIT_MS } from "./issue-watch.ts";
 import { type Issue, IssueError, MAX_ISSUE_BLOCK, ghRunner, ghState, issueClientId, issueOrderText, parseIssueRef, quoteText } from "./issues.ts";
 import { createIssueRoutes } from "./issues-api.ts";
 import { ISSUE_PR_SENTENCE, ISSUE_TRUST_SENTENCE, directorSystemPrompt, engineerSystemPrompt, turnMessage } from "./prompt.ts";
@@ -29,7 +29,7 @@ const tempDir = (prefix = "orders-issues-") => {
 };
 afterAll(() => Promise.all(dirs.map(removeTemp)));
 
-/** A stand-in `gh`: `issue view N` prints view-N.json, `issue list` list.json, `auth status` ok; a `fail` file makes every call fail with its words and the `code` file's exit code. */
+/** A stand-in `gh`: `issue view N` prints view-N.json, `issue list` as many as its limit takes, `auth status` ok; a `fail` file makes every call fail with its words and the `code` file's exit code. */
 function standInGh() {
   const dir = tempDir("gh-");
   const bin = join(dir, "gh");
@@ -41,7 +41,7 @@ echo "$*" >> "$d/calls.log"
 if [ -f "$d/fail" ]; then cat "$d/fail" >&2; exit "$(cat "$d/code" 2>/dev/null || echo 1)"; fi
 case "$1 $2" in
   "issue view") f="$d/view-$3.json"; if [ -f "$f" ]; then cat "$f"; else echo "GraphQL: Could not resolve to an issue or pull request with the number of $3. (repository.issue)" >&2; exit 1; fi ;;
-  "issue list") cat "$d/list.json" ;;
+  "issue list") shift 9; cat "$d/list-$1.json" ;;
   "auth status") echo "github.com: Logged in" ;;
   *) echo "unknown command $*" >&2; exit 1 ;;
 esac
@@ -59,7 +59,7 @@ esac
     bin,
     calls,
     view: (n: number, over: Partial<Record<string, unknown>> = {}) => writeFileSync(join(dir, `view-${n}.json`), JSON.stringify(issueJson(n, over))),
-    list: (ns: number[]) => writeFileSync(join(dir, "list.json"), JSON.stringify(ns.map((n) => ({ number: n, title: `Issue ${n}`, url: `https://github.com/acme/widgets/issues/${n}`, updatedAt: "2026-12-08T00:00:00Z" })))),
+    list: (ns: number[]) => [LIST_LIMIT, LIST_ALL].forEach((limit) => writeFileSync(join(dir, `list-${limit}.json`), JSON.stringify(ns.slice(0, limit).map((n) => ({ number: n, title: `Issue ${n}`, url: `https://github.com/acme/widgets/issues/${n}`, updatedAt: "2026-12-08T00:00:00Z" }))))),
     fail: (words: string, code = 1) => {
       writeFileSync(join(dir, "fail"), words);
       writeFileSync(join(dir, "code"), String(code));
@@ -254,9 +254,10 @@ describe.skipIf(WINDOWS)("a topic from an issue", () => {
     gh.view(12);
     const h = harness(gh);
     const first = await h.call("POST", "/api/orders/from-issue", { issue: "acme/widgets#12" });
+    h.orders.goals.set(h.store.topic(first.body.topic.id)!, { text: "Fix it", doneWhen: "", maxRounds: 3 });
     const again = await h.call("POST", "/api/orders/from-issue", { issue: "https://github.com/ACME/Widgets/issues/12" });
     expect(again.status).toBe(200);
-    expect(again.body).toMatchObject({ created: false, order: null, topic: { id: first.body.topic.id } });
+    expect(again.body).toMatchObject({ created: false, order: null, topic: { id: first.body.topic.id, goal: { text: "Fix it" } } });
     expect(gh.calls()).toHaveLength(1);
     // Twice at once: one topic.
     const gh2 = standInGh();
@@ -347,6 +348,23 @@ describe.skipIf(WINDOWS)("the watcher", () => {
     expect(h.store.topics()).toHaveLength(5);
     const ls = await h.call("GET", "/api/orders/issues");
     expect(ls.body).toMatchObject({ gh: { state: "ok" }, watches: [{ repo: "acme/widgets", state: "ok", opened: 4, seen: 5, lastAt: "2026-12-09T00:20:00.000Z", nextAt: "2026-12-09T00:30:00.000Z" }] });
+  });
+
+  test("issues older than the newest fifty are taken up once those are, and no longer list is read before", async () => {
+    const gh = standInGh();
+    const newest = Array.from({ length: LIST_LIMIT }, (_, i) => 100 - i);
+    gh.list([...newest, 4, 3, 2, 1]);
+    for (const n of [1, 2, 3, 4, 98, 99, 100]) gh.view(n);
+    const h = harness(gh);
+    await h.call("POST", "/api/orders/issues", { repo: "acme/widgets" });
+    for (const n of newest.slice(3)) h.issues.watches.markSeen("acme/widgets", n, null, "", 0);
+    const poll = async () => (await h.issues.pollNow())[0]!;
+    expect((await poll()).opened.map((o) => o.number)).toEqual([100, 99, 98]);
+    expect(gh.calls().some((c) => c.includes(`--limit ${LIST_ALL}`))).toBe(false);
+    const second = await poll();
+    expect([second.opened.map((o) => o.number), second.waiting]).toEqual([[4, 3, 2], 1]);
+    expect((await poll()).opened.map((o) => o.number)).toEqual([1]);
+    expect(await poll()).toMatchObject({ opened: [], waiting: 0 });
   });
 
   test("a closed issue is set aside and remembered; no plan mode and a member when the watch says so", async () => {

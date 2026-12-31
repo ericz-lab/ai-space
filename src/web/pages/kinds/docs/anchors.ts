@@ -15,6 +15,8 @@ export const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const TEXT = 400;
 const QUOTE = 300;
+/** A quote as it stands in the text: one that `chipOf` cut ends with an ellipsis of its own. */
+export const wholeWords = (quote: string) => (quote.length === QUOTE && quote.endsWith("…") ? quote.slice(0, -1) : quote);
 
 const NOUN: Record<MdBlock["type"], string> = { heading: "heading", paragraph: "paragraph", item: "list item", cell: "table cell", code: "code block", footnote: "footnote" };
 
@@ -95,7 +97,7 @@ export function locate(tabs: TabModel[], a: Chip): Found | null {
   const addr = typeof d.addr === "string" ? d.addr : key.slice(key.indexOf(":") + 1);
   const type = typeof d.type === "string" ? d.type : "";
   const text = norm(typeof d.text === "string" ? d.text : "");
-  const quote = norm(a.quote ?? (typeof d.quote === "string" ? d.quote : ""));
+  const quote = wholeWords(norm(a.quote ?? (typeof d.quote === "string" ? d.quote : "")));
   const sig = (b: MdBlock) => norm(b.text).slice(0, TEXT);
   const fits = (b: MdBlock) => (quote ? norm(b.text).includes(quote) : b.type === type && sig(b) === text);
 

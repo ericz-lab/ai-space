@@ -163,7 +163,6 @@ Over HTTPS present only when `SPACE_HUB_TOKEN` is set; every route requires `Aut
 | `GET /api/peer/events?since&limit` | the scheduler's events | The events published on this machine after an id, oldest first, with `latestId` and `next` (the last id the page covered, hidden apps' events included, so the hub's cursor moves past a page they fill); the hub mirrors them after every snapshot ([events.md](events.md#across-machines-peers)). Mirrored events are not exported again. |
 | `POST /api/peer/call/:app/:capability` | `POST /api/call/:app/:capability` | A call from the hub, run on this machine's bus as the caller named in `x-space-caller` (`<hub name>/<app>`). Over a package connection this machine sets it itself, to `<its label for the hub>/<app>` (the alias, else the name the hub gave itself), whatever the hub sent. The snapshot carries `capabilities` so the hub knows what to forward. |
 | `GET /api/peer/apps/:app/icon` | `/api/apps/:app/icon` | Icon files from the app directory. |
-| `GET /api/peer/apps/:app/appcolor` | `/api/panel/appcolor?app=` | |
 | `GET /api/peer/agents/:app/:agent/avatar` | `/api/agents/:app/:agent/avatar` | |
 | `GET /api/peer/widgets/:app/:name/embed` | `/api/widgets/:app/:name/embed` | The proxied embed page, `?theme=` passed through. |
 | `POST /api/peer/agents/:app/:agent/chat` | `/api/agents/:app/:agent/chat` | The same body, the same SSE stream, the run id in `x-run-id` and the conversation in `x-conversation-id`. Sessions and runs are recorded on the peer. |
@@ -267,8 +266,11 @@ The running hub does it in one step, without a restart: it checks the new name (
 | `bus_calls` | calls forwarded to the peer's apps and the ones it made here (`old/<app>`) |
 | `shortcut_patterns`, `shortcut_runs` | rows keyed by the peer |
 | `feedback` | the to-do's peer, the run and fix machines, and the fix machine in the settings |
-| `assistant_choices` | the machine picked for an app's assistant |
+| `dashboards`, `dashboard_rail` | the peer's entries among a dashboard's cards and in the rail (`app:old/<id>`) |
+| `ops_marks`, `ops_relayed` | what is ignored of the peer and its checks, that it may sleep, and the problems of it already passed on |
+| `assistant_choices`, `assistant_models` | the machine picked for an app's assistant, and the model picked on each machine |
 | `team_members` | a team member that is the peer's agent (`old/<app>/<agent>`) |
+| `permission_policies` | what the peer's agent may do (`old/<app>/<agent>`) |
 | `delegations` | the machine a delegate runs on; one that is running is followed there under the new name |
 | `speech_calls` | the machine a speech call ran on |
 | `usage_*` | opens and time of the peer's entries (`old/<id>`) |

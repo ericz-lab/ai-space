@@ -120,7 +120,8 @@ needs no data provider and no change in `src/web`. On the way:
 - `Set-Cookie` never reaches the page. The session keeps the cookies.
 - A page of the Space shown inside the panel (a backdrop, an embedded widget) gets a sandbox CSP.
 - The catalogue routes (`/api/apps`, `/api/agents`, `/api/widgets`, `/api/panel/layout`,
-  `/api/peers`, `/api/router`, `/api/space`, `/api/app-catalog`) and pictures are kept on disk.
+  `/api/peers`, `/api/router`, `/api/space`, `/api/app-catalog`) and pictures are kept on disk,
+  up to 100 MB a Space (`CACHE_MAX_BYTES`); past that the ones written longest ago are dropped first.
   When the Space cannot be reached they are answered from there. The panel then draws what it last
   had, under a line saying since when.
 
@@ -1297,7 +1298,7 @@ Settings › Voice says which one is in use and why ("How the key is seen"):
 | Windows | the hook. Right Ctrl and Right Alt as separate keys. | Right Ctrl (or Right Alt) | Right Alt (or Right Ctrl) |
 | Linux (X11) | the hook (XRecord). Right Ctrl, Right Alt, Right Super, Menu, Pause, Scroll Lock. | any of these, Right Ctrl by default | any other, Right Alt by default |
 | Linux (Wayland) | xdg-desktop-portal's **GlobalShortcuts** (KDE Plasma 6, GNOME 48+, Hyprland): the person picks the key in the system's dialog | suggested Ctrl+Alt+D | suggested Ctrl+Alt+Space |
-| Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space-desktop --dictate` | `ai-space-desktop --note` |
+| Linux (Wayland, no portal shortcuts) | a command bound to a key in the desktop's own settings, run once to start and again to send | `ai-space --dictate` | `ai-space --note` |
 
 - **macOS.** Settings says fn cannot be used. A held key's release is also watched outside the
   hook: while a hold runs, a small `osascript -l JavaScript` loop reads
@@ -1345,7 +1346,7 @@ The second key sends the words to an app of the Space instead of pasting them.
   per Space. With none picked a note goes to **Orders** (`space/order`) when the Space has it, else
   to the first target. A note goes to `POST /api/capture/text?to=`, or with a screenshot to
   `POST /api/capture/image?to=`.
-- **`--note`** (`ai-space-desktop --note`, also to the running client) starts a note's recording,
+- **`--note`** (`ai-space --note`, also to the running client) starts a note's recording,
   and run again sends it. It is the Wayland fallback, and works for a desktop shortcut on any
   system.
 - **The screenshot.** It is of the display under the pointer (desktopCapturer). It is a JPEG
@@ -1597,15 +1598,15 @@ What runs where, how, and how far it was checked (see [Testing](#testing) for th
 | Feature | Session | How | Checked |
 | --- | --- | --- | --- |
 | ball: above everything, never focused, its place | macOS | panel window, floating level, all Spaces and full screen | machine-tested: CGWindow layer 3, frontmost app unchanged, focus and work area (screen locked) |
-| | Windows | tool window, topmost, not activating | CI only (`electron-desktop windows`), not run yet |
+| | Windows | tool window, topmost, not activating | CI (`Electron desktop windows`), on the runner's own desktop: the window's styles, place, no focus taken |
 | | Linux X11 | `focusable: false`, `skipTaskbar`, always on top; Chromium makes a window that cannot be activated override-redirect, so no window manager manages it (no `_NET_WM_STATE`, in no task list, never focused) and it stacks over the managed windows | machine-tested on a bare X server (rootful XWayland): place, focus; under a window manager (openbox): override-redirect, not in `_NET_CLIENT_LIST`, and a real click on it not reaching an ordinary window raised after it: CI only |
 | | Linux Wayland | itself moved to XWayland | machine-tested under headless weston: the relaunch, place, focus; weston's XWayland keeps no window above (no `_NET_WM_STATE_ABOVE`) |
 | dial on hover, clicks through outside the ball | macOS | the page's hit test on forwarded moves | machine-tested by the page's events; a real pointer is not posted on macOS |
-| | Windows | the same | CI only (`SetCursorPos`, `SendInput`) |
+| | Windows | the same | CI, with a real pointer (`SetCursorPos`, `SendInput`) |
 | | Linux (X11 and XWayland) | `setShape` | machine-tested with a real (XTEST) pointer and clicks: the dial opens and closes, the corner's click passes, the ball's reaches it |
 | a section's click → Quick Chat, a picture dropped | all | the page's `ball.release`, `ball.drop` | the driven ornament runs on macOS; a real drag from another app: a person |
 | hold a key → note to Orders | macOS | the hook (right ⌥), the flags probe for a missed release | machine-tested with the key fed in (posting keys needs Accessibility); the hook and the probe on a real key: a person |
-| | Windows | the hook, AltGr filter, elevated-window watch | unit-tested; a real `SendInput` Right Alt (and AltGr) in CI, not run yet |
+| | Windows | the hook, AltGr filter, elevated-window watch | unit-tested; CI: a real `SendInput` Right Alt held, also as AltGr → the note in the fake Space's Orders |
 | | Linux X11 | the hook | machine-tested: a real XTEST Right Alt held → uiohook → the note in the fake Space's Orders |
 | | Linux Wayland | the portal's GlobalShortcuts | machine-tested against the real xdg-desktop-portal 1.18.4 with a stand-in backend (`dev/fake-portal.ts`): bind, Activated/Deactivated, the hold → the note in Orders. A real desktop's dialog (KDE, GNOME 48+): a person |
 | | Wayland, no portal shortcuts | `--note` | unit-tested |
@@ -1692,10 +1693,10 @@ it has them and its tests compare its table with `Pet.tsx`'s.
   on macOS showed both windows at the floating level (CGWindow layer 3) with the ball at its saved
   place, but the screen was locked, so focus, hovering, click-through, drags and drops were not
   tried by hand.
-- Windows has not been run: its checks are in CI's `electron-desktop windows` job, which has not
-  run yet. Linux ran on a machine without a window manager of its own (see
-  [Per-system support](#per-system-support)), so "kept above another window" there waits for CI
-  (openbox) or a person.
+- On Windows it runs in CI only, in the `Electron desktop windows` job of `check.yml` (every change
+  to the client), which passes; nobody has tried it by hand there. Linux ran on a machine without a
+  window manager of its own (see [Per-system support](#per-system-support)), so "kept above another
+  window" there is checked in CI only (`Electron desktop linux-x11`, under openbox).
 - A screen already locked when the client starts is not known to be locked (Electron reports only
   the change), so the pet walks until the next lock and unlock.
 
@@ -1782,11 +1783,9 @@ Space from before the shell.
   is neither read nor written.
 - **WebSockets** reach the Space through the main process (above). The socket is Node's, not
   Chromium's: a system proxy is not used for it.
-- **The panel's opt-in "open apps of this computer directly"** has no effect in the client. The
-  panel probes a direct site only from an https page (`probeAllowed` in `src/web/direct.ts`), and its
-  page here is on the `aispace-ui` scheme. The apps of a hub's panel therefore open on their public
-  address, as in a browser that did not opt in. A Space on this computer is not affected: it gives
-  loopback addresses itself.
+- **The panel's opt-in "open apps of this computer directly"** plays no part in the client: the client
+  itself checks whether a Space's direct name is this computer, and the apps then open there
+  ([Apps of this computer](#apps-of-this-computer)).
 - **Open at login on macOS** registers the app without `--hidden` (macOS 13+ login items take no
   arguments), so the window shows when it starts at login.
 

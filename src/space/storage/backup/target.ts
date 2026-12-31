@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { S3Client } from "bun";
@@ -69,7 +69,15 @@ export class FileTarget implements BackupTarget {
   async put(key: string, localPath: string): Promise<void> {
     const dest = this.path(key);
     await mkdir(dirname(dest), { recursive: true });
-    await Bun.write(dest, Bun.file(localPath));
+    // Under its own name only once it is whole: a part of an archive (a full disk) is in no catalog, so nothing would remove it.
+    const part = `${dest}.part`;
+    try {
+      await Bun.write(part, Bun.file(localPath));
+      await rename(part, dest);
+    } catch (e) {
+      await rm(part, { force: true }).catch(() => {});
+      throw e;
+    }
   }
   async putText(key: string, text: string): Promise<void> {
     const dest = this.path(key);

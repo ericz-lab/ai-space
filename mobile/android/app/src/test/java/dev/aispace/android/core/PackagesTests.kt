@@ -58,6 +58,7 @@ class PackagesTests {
     @Test fun bodiesKeepTheServersOrderAndSendTheDeclaredModeAsDefault() {
         assertEquals(listOf("panel", "tasks", "manage"), Packages.scopes(listOf("manage", "panel"), "tasks", true))
         assertEquals(listOf("manage"), Packages.scopes(listOf("manage", "panel"), "panel", false))
+        assertEquals(listOf("panel", "tasks", "memory"), Packages.scopes(listOf("panel", "memory"), "tasks", true))
         assertEquals(listOf("a", "b"), Packages.apps(listOf("a"), "b", true))
         assertEquals(listOf("a"), Packages.apps(listOf("a", "b"), "b", false))
         assertEquals("default", Packages.modeBody("on-demand", "on-demand").getString("mode"))

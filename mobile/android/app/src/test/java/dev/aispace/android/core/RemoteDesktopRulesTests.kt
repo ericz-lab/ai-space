@@ -65,7 +65,6 @@ class RemoteDesktopRulesTests {
         assertFalse(DeskRules.reconnects("screen locked", false))
         assertFalse(DeskRules.reconnects("passphrase wrong", false))
         assertFalse(DeskRules.reconnects("helper exited (1)", false))
-        assertEquals(listOf(1000L, 2000L, 4000L, 8000L), DeskRules.RECONNECT_DELAYS_MS)
     }
 
     @Test fun mergesTheRecentSessionsOfEveryMachine() {
@@ -129,6 +128,15 @@ class RemoteDesktopRulesTests {
         assertEquals("2.5 Mbit/s", DeskRules.rate(2500.0))
         assertEquals("x264", DeskRules.encoderName("x264enc"))
         assertEquals("", DeskRules.encoderName(null))
+    }
+
+    @Test fun aPathTooThinForVideoSwitchesToPicturesOnce() {
+        fun DeskRules.SlowPath.runs(held: List<Double>, kbps: Double = 300.0, remote: Boolean = true) = held.map { feed("video", remote, it, kbps, true) }
+        assertEquals(listOf(false, false, false, false, true, false), DeskRules.SlowPath().runs(List(6) { 0.9 }))
+        assertFalse(true in DeskRules.SlowPath().runs(List(8) { 0.9 }, remote = false))
+        // A path that is only far keeps its video.
+        assertFalse(true in DeskRules.SlowPath().runs(List(8) { 0.3 }, kbps = 1500.0))
+        assertFalse(true in DeskRules.SlowPath().runs(listOf(0.9, 0.9, 0.9, 0.9, 0.1, 0.9)))
     }
 
     @Test fun remembersChoicesPerMachine() {

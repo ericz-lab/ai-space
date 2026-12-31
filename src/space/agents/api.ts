@@ -158,7 +158,7 @@ export type AgentsApiOptions = {
   agentCallers?: readonly string[];
   /**
    * True for a request from a viewer at this machine (hosts.ts `localViewer`): the card links a request answers
-   * follow a local app's loopback url (docs/router.md#a-viewer-on-this-machine). The cards a run streams stay public.
+   * follow a local app's loopback url (docs/router.md#a-viewer-at-this-machine). The cards a run streams stay public.
    */
   localViewer?: (req: Request, server: unknown) => boolean;
   /** Chat turns as background runs; default: a registry over an in-memory database. */
@@ -636,10 +636,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   const listAgents = async (q: { icons: boolean; develop: boolean; implicit: boolean }): Promise<AgentView[]> => {
     const lay = layout.read();
     const hidden = new Set(lay.hidden);
-    // As a turn without a model resolves it: the assistant by the Space's default, the others by their app's layers.
+    // As a turn without a model resolves it: the assistant by the Space's default, a team member by its team model, the others by their app's layers.
     // One of the Space's own whose model nobody chose may be started on another while the default is signed out.
     const standIn = opts.standIn?.();
-    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault()).map((a) => ({ ...a, ...(standIn && !opts.teamModel?.(a.id) ? { standIn } : {}), defaultModel: a.id === ASSISTANT_AGENT ? baseValue() : agentDefault(SPACE_APP, { runtime: a.runtime }) }));
+    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault()).map((a) => {
+      const chosen = opts.teamModel?.(a.id);
+      const defaultModel = a.id === ASSISTANT_AGENT ? baseValue() : agentDefault(SPACE_APP, chosen ? { model: chosen } : { runtime: a.runtime });
+      return { ...a, ...(standIn && !chosen ? { standIn } : {}), runtime: defaultModel.slice(0, defaultModel.indexOf("/")), defaultModel };
+    });
     for (const { manifest } of registry.list()) {
       if (hidden.has(manifest.app) || manifest.status === "archived") continue;
       for (const a of manifest.agents) {

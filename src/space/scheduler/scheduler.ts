@@ -512,10 +512,14 @@ export class Scheduler {
     }
   }
 
-  /** Force a run now. Returns false when the task is already running, or the scheduler is shutting down. */
+  /**
+   * Force a run now. Returns false when the task is already running, or the scheduler is shutting
+   * down; an orphaned task is refused, as nothing says any more where or as whom it would run.
+   */
   runNow(id: string): boolean {
     const task = this.store.getTask(id);
     if (!task) throw new Error(`unknown task: ${id}`);
+    if (task.orphaned) throw new Error(`${task.app}/${task.name} is orphaned: ${task.source === "api" ? "its app was uninstalled" : "it is no longer in its app's space.yaml, or the app was uninstalled"}. It is kept for its history and does not run`);
     if (this.draining) return false;
     if (task.state.runningAt !== undefined || this.inflight.has(id)) return false;
     this.launch(task, "manual");

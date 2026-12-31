@@ -155,5 +155,3 @@ export function gptPricing(): GptCatalog {
 export function modelCostSql(): string {
   return current().sql;
 }
-
-/** Tests: a models.dev catalogue for the active book, as if it had been fetched. */

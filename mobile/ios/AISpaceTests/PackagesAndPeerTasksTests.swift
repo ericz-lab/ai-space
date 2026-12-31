@@ -78,6 +78,7 @@ struct PackagesAndPeerTasksTests {
 
     @Test func scopesAppsAndConnections() {
         #expect(PackageRules.scopes(["tasks", "panel"], toggling: "agents", on: true) == ["panel", "agents", "tasks"])
+        #expect(PackageRules.scopes(["panel", "memory"], toggling: "agents", on: true) == ["panel", "agents", "memory"])
         #expect(PackageRules.scopes(["panel", "agents"], toggling: "panel", on: false) == ["agents"])
         #expect(PackageRules.apps(["a", "b"], toggling: "a", on: false) == ["b"])
         #expect(PackageRules.apps(["b"], toggling: "a", on: true) == ["b", "a"])

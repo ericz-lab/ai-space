@@ -255,7 +255,10 @@ export class RaceService {
     const race = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, topicId, toAgent: where.agent, toRole: member.role, toTitle: member.title, models, brief });
     const failures: string[] = [];
     let started = 0;
+    // Stopped while its racers start: no other one starts, and the one that was starting is stopped too.
+    const stopped = () => this.store.get(race.id)!.state !== "starting";
     for (const [i, model] of models.entries()) {
+      if (stopped()) break;
       const lane = i + 1;
       try {
         await this.opts.delegations.begin(caller, { to: member.agent, brief, model, race: { id: race.id, lane, of: models.length, words: laneWords(race.id, lane, models.length, models), places } });
@@ -268,6 +271,13 @@ export class RaceService {
     }
     this.opts.delegations.giveBack(places);
     const racers = this.opts.delegationStore.ofRace(race.id);
+    if (stopped()) {
+      const by = this.store.get(race.id)!.stoppedBy === "person" ? null : caller;
+      for (const d of racers) if (running(d.state)) await this.opts.delegations.halt(by, d.id).catch((e: Error) => this.log(`${raceLabel(race.id)}: racer ${d.id} not stopped: ${e.message}`));
+      this.changed(race.id);
+      this.check(race.id);
+      return this.view(race.id);
+    }
     if (!started) {
       // Nothing races: the caller hears why now, and no message follows.
       this.store.patch(race.id, { state: "ended", endedAt: this.now(), delivered: "skipped" });

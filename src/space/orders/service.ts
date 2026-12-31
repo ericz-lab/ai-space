@@ -1,5 +1,5 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
-import type { ChatImage } from "../agents/images.ts";
+import { type ChatImage, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES } from "../agents/images.ts";
 import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
@@ -19,6 +19,7 @@ import { splitChoices } from "../agents/choices.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
 import {
+  ANOTHER_WAITS_MS,
   MAX_CANDIDATES,
   MAX_IMAGE_BYTES,
   MAX_ORDER_TEXT,
@@ -171,8 +172,6 @@ const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 type Given = { text: string; orders: number[]; read: boolean };
 /** The chat route's longest message (agents/api.ts MAX_MESSAGE). */
 const MAX_TURN_MESSAGE = 20_000;
-/** Time to answer the other requests of a topic one after another before the next one is announced. */
-const ANOTHER_WAITS_MS = 15_000;
 
 export class OrdersService {
   private readonly store: OrdersStore;
@@ -183,6 +182,8 @@ export class OrdersService {
   private readonly locks = new Map<number, Promise<void>>();
   /** Runs whose events are followed, by run id: the topic and the approvals it waits on. */
   private readonly followed = new Map<string, Followed>();
+  /** Topics whose turn is being started here, with their orders: that run is no turn of the person's in the chat. */
+  private readonly starting = new Set<number>();
   private unwatch: (() => void) | null = null;
   private readonly offs: (() => void)[] = [];
   /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
@@ -265,6 +266,7 @@ export class OrdersService {
       if (!topic || this.lead(topic).agent !== news.run.agent) return;
       this.store.patchTopic(topic.id, { runId: news.run.id });
       this.store.touch(topic.id);
+      if (!this.starting.has(topic.id)) this.personTurn(topic.id, news.run);
       this.follow(news.run.id, topic.id);
       this.refresh(topic.id);
     });
@@ -303,6 +305,18 @@ export class OrdersService {
     for (const timer of this.reminders.values()) clearTimeout(timer);
     this.reminders.clear();
     this.scheduled.stop();
+  }
+
+  /** A turn on a topic's session that this service did not start: the person's own brings an archived topic back and takes its goal up, as an order of theirs does. */
+  private personTurn(topicId: number, run: RunInfo): void {
+    if (run.trigger !== "user" || this.runs.unattended(run.id)) return;
+    this.bringBack(topicId);
+    this.goals.personOrder(topicId);
+  }
+
+  /** The person goes on in an archived topic: it is among the others again, as an archived chat is when they write in it. */
+  private bringBack(topicId: number): void {
+    if (this.store.topic(topicId)?.archived) this.store.patchTopic(topicId, { archived: false });
   }
 
   // ---------------------------------------------------------------- the lead
@@ -524,10 +538,14 @@ export class OrdersService {
     if (order.given === "unread") this.store.taken([order.id], null);
     else if (order.runId !== null) throw new OrdersError(409, `${orderLabelOf(order.id)} is not waiting: a turn took it`);
     else this.store.unqueue(order.id);
+    this.bringBack(order.topicId);
     void this.dispatch(order.topicId);
   }
 
-  /** The person moves an order to another topic, or to a new one; nothing is started. */
+  /**
+   * The person moves an order to another topic, or to a new one. One a turn took is only put there. One that
+   * still waits starts there, or goes into the turn that runs there; a queued one waits for that turn's end.
+   */
   move(orderId: number, to: { topicId?: number; title?: string }): Order {
     const order = this.store.get(orderId);
     if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
@@ -539,10 +557,22 @@ export class OrdersService {
       const title = to.title?.trim() ?? "";
       if (!title) throw new OrdersError(400, "name the topic, or give the new topic's title");
       topic = this.store.addTopic(clip(title, MAX_TITLE));
-      this.setState(topic.id, "done");
+      if (order.runId !== null) this.setState(topic.id, "done");
     }
-    this.file(order, topic, to.topicId === undefined, "person");
+    const opened = to.topicId === undefined;
+    this.file(order, topic, opened, "person");
+    if (order.runId === null) {
+      if (opened) this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state: "working", order: order.id });
+      void this.startMoved(order, topic.id, opened);
+    }
     return this.store.get(orderId)!;
+  }
+
+  /** Hand over a moved order that waited, once the topic it left is not just giving it to a turn there: that one has it then. */
+  private async startMoved(order: Order, topicId: number, opened: boolean): Promise<void> {
+    if (order.topicId !== null) await this.locks.get(order.topicId);
+    if (this.store.get(order.id)?.runId === null) return this.dispatch(topicId);
+    if (opened) this.setState(topicId, "done");
   }
 
   /** Send an order to its topic's Director again (after a failed turn): it waits for the next turn. */
@@ -552,6 +582,7 @@ export class OrdersService {
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
     if (order.given === "sent") throw new OrdersError(409, `${orderLabelOf(order.id)} is in the running turn, which reads it at its next step`);
     this.store.taken([order.id], null);
+    this.bringBack(order.topicId);
     void this.dispatch(order.topicId);
   }
 
@@ -708,7 +739,7 @@ export class OrdersService {
   private async sortAll(): Promise<void> {
     for (const order of this.store.unsorted()) {
       const { into, by } = await this.decide(order);
-      // Moved or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
+      // Moved (and started there) or deleted by the person while the model was deciding: theirs stands, and no topic is opened for it.
       if (this.store.get(order.id)?.topicId !== null) continue;
       const created = typeof into === "string";
       const topic = created ? this.store.addTopic(into) : this.store.topic(into)!;
@@ -722,6 +753,8 @@ export class OrdersService {
   private file(order: Order, topic: Topic, created: boolean, by: RoutedBy): void {
     this.store.sort(order.id, topic.id, by);
     this.store.touch(topic.id);
+    // One a turn took already is only put there.
+    if (order.runId === null && order.via !== "goal") this.bringBack(topic.id);
     // The model chosen with the order becomes its topic's; a topic whose conversation runs on another
     // runtime keeps its own (the sorting put the order there, and the session cannot switch runtime).
     if (order.model && order.model !== topic.model) {
@@ -818,7 +851,8 @@ export class OrdersService {
       const run = this.running(topic);
       if (run) {
         // A queued order is not steered: it starts the next turn when this one ends.
-        const now = waiting.filter((o) => !o.queued);
+        const all = waiting.filter((o) => !o.queued);
+        const now = withPictures(all);
         if (!now.length) {
           this.follow(run.id, topicId);
           return;
@@ -837,6 +871,8 @@ export class OrdersService {
           // It ended while the words were on their way: its end had nothing to settle yet.
           if (after !== "running") return this.settleGiven(run.id, after);
           this.setState(topicId, this.followed.get(run.id)?.asking.size ? "needs-you" : "working");
+          // Those whose pictures did not fit go in a message of their own.
+          if (now.length < all.length) void this.dispatch(topicId);
           return;
         } catch (e) {
           if (followed) followed.given = followed.given.filter((g) => g !== given);
@@ -852,7 +888,7 @@ export class OrdersService {
       }
       // As many of them, oldest first, as one message takes; the rest wait for this turn's end.
       const batch = waiting.slice(0, 1);
-      for (const o of waiting.slice(1)) {
+      for (const o of withPictures(waiting).slice(1)) {
         if (messageOf([...batch, o]).length > MAX_TURN_MESSAGE) break;
         batch.push(o);
       }
@@ -876,9 +912,14 @@ export class OrdersService {
         ...(effort ? { effort } : {}),
         interactive: true,
       };
-      const turn = await startTurn(this.opts.chat, lead.agent, body);
+      this.starting.add(topicId);
+      const turn = await startTurn(this.opts.chat, lead.agent, body).finally(() => this.starting.delete(topicId));
       // Another turn on the session is running (one the person started in the chat): add to it next round.
-      if (!turn.started && turn.busy) continue;
+      if (!turn.started && turn.busy) {
+        const other = this.running(topic);
+        if (other) this.personTurn(topicId, other);
+        continue;
+      }
       if (!turn.started) {
         const reason = clip(turn.reason || `HTTP ${turn.status}`, MAX_SUMMARY);
         const who = lead.director ? "The Director" : this.leadView(topic).title;
@@ -949,7 +990,7 @@ export class OrdersService {
   private async images(orders: Order[]): Promise<ChatImage[]> {
     const out: ChatImage[] = [];
     for (const o of orders) {
-      if (!o.imagePath || !o.imageMime || out.length >= 4) continue;
+      if (!o.imagePath || !o.imageMime) continue;
       try {
         const bytes = new Uint8Array(await Bun.file(o.imagePath).arrayBuffer());
         out.push({ name: `order-${o.id}.${o.imageMime.split("/")[1]}`, mediaType: o.imageMime, data: Buffer.from(bytes).toString("base64") });
@@ -1165,6 +1206,14 @@ export class OrdersService {
 
 /** A followed run of a topic: what it waits on, and the words given to it while it ran. */
 type Followed = { topicId: number; asking: Map<string, string>; given: Given[] };
+
+/** As many of the orders, oldest first, as one message takes the pictures of. */
+function withPictures(orders: Order[]): Order[] {
+  let count = 0;
+  let bytes = 0;
+  const over = orders.findIndex((o) => o.imagePath !== null && (++count > MAX_CHAT_IMAGES || (bytes += o.imageBytes ?? 0) > MAX_CHAT_IMAGES_BYTES));
+  return over < 0 ? orders : orders.slice(0, over);
+}
 
 const orderLabelOf = (id: number) => `Order #${id}`;
 

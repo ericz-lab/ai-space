@@ -100,16 +100,6 @@ enum ChatActivity: Equatable {
     case running(tool: String)
 }
 
-/// Where a turn's reply belongs in a thread. A turn that waited in the queue is answered right
-/// after the message that asked for it, not at the end: with two messages waiting, appending would
-/// separate each message from its reply.
-enum ChatThread {
-    /// The index after `message` in a thread of message ids; nil when the message is gone.
-    static func replyIndex(after message: UUID, in ids: [UUID]) -> Int? {
-        ids.firstIndex(of: message).map { $0 + 1 }
-    }
-}
-
 /// A question the agent asks while its turn runs: an `approval_request` with `questions`
 /// (src/space/runtimes/types.ts `AgentQuestion`). The person picks options or types an answer.
 struct ChatQuestion: Decodable, Equatable, Identifiable {
@@ -283,47 +273,6 @@ enum ChatStepGroup: Identifiable, Equatable {
             }
         }
         return groups
-    }
-}
-
-/// One message of a stored conversation (`GET …/sessions/:sid`): the person's text, or the agent's
-/// with the tools it called and, where the runtime's records have them, its text and tool calls in
-/// order (`TranscriptMessage` in src/space/runtimes/types.ts).
-struct ChatHistoryMessage: Decodable, Equatable {
-    struct Tool: Decodable, Equatable {
-        var name: String
-        var hint: String?
-    }
-
-    struct Step: Decodable, Equatable {
-        var kind: String
-        var text: String?
-        var name: String?
-        var input: String?
-        var output: String?
-        var failed: Bool?
-    }
-
-    var role: String
-    var text: String?
-    var tools: [Tool]?
-    var steps: [Step]?
-
-    var isUser: Bool { role == "user" }
-
-    /// The steps drawn like a finished live turn (src/space/agents/steps.ts `historySteps`).
-    var chatSteps: [ChatStep] {
-        (steps ?? []).enumerated().compactMap { i, step in
-            switch step.kind {
-            case "text":
-                return ChatStep(id: "history:\(i)", kind: .text, text: step.text ?? "", state: .succeeded)
-            case "tool":
-                return ChatStep(id: "history:\(i)", kind: .tool, title: step.name ?? "tool", text: step.input ?? "",
-                                output: step.output ?? "", state: step.failed == true ? .failed : .succeeded)
-            default:
-                return nil
-            }
-        }
     }
 }
 
@@ -581,70 +530,6 @@ struct ChatReply: Equatable {
         default:
             break
         }
-    }
-}
-
-/// A failed chat turn told in words a person can act on. The Space hands on what the runtime
-/// said, which may be a status line from the model service ("429 Too Many Requests") or, when the
-/// runtime said nothing, only its exit code ("runtime exited with 1"); the raw text stays as the
-/// detail.
-struct ChatFailure: Equatable {
-    enum Kind: Equatable {
-        /// The model service turned the request down for now: rate or usage limit, overload.
-        case busy
-        /// The runtime on the Space is not signed in to its model service.
-        case signedOut
-        case timedOut
-        /// The runtime stopped with this exit code and said nothing more.
-        case exited(Int32)
-        /// The runtime could not be started at all.
-        case unavailable
-        /// The stream from the Space broke before the run said how it ended.
-        case connection
-        case other
-    }
-
-    var kind: Kind
-    var detail: String
-
-    init(kind: Kind, detail: String) {
-        self.kind = kind
-        self.detail = detail
-    }
-
-    init(_ raw: String) {
-        let detail = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.detail = detail
-        let text = detail.lowercased()
-        func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
-        if has("429", "too many requests", "rate limit", "rate_limit", "usage limit", "quota", "overloaded", "529", "capacity") {
-            kind = .busy
-        } else if has("not logged in", "log in", "login", "please run /login", "unauthorized", "401", "invalid api key", "authentication") {
-            kind = .signedOut
-        } else if has("timed out", "timeout") {
-            kind = .timedOut
-        } else if let code = Self.exitCode(text) {
-            kind = .exited(code)
-        } else if has("could not run", "not found", "enoent", "no such file") {
-            kind = .unavailable
-        } else {
-            kind = .other
-        }
-    }
-
-    /// Whether sending the same message again may well work: the cause passes by itself.
-    var retryable: Bool {
-        switch kind {
-        case .busy, .timedOut, .exited, .connection, .other: return true
-        case .signedOut, .unavailable: return false
-        }
-    }
-
-    /// The code of a bare `runtime exited with N`, the Space's words when the runtime said nothing.
-    private static func exitCode(_ text: String) -> Int32? {
-        guard let range = text.range(of: "exited with ") else { return nil }
-        let digits = text[range.upperBound...].prefix { $0.isNumber || $0 == "-" }
-        return Int32(digits)
     }
 }
 

@@ -88,8 +88,6 @@ object WidgetLayout {
     const val MAX_H = 900.0
     /** The smallest fraction the server keeps (src/space/panel/layout.ts). */
     const val MIN_FRAC = 0.1
-    /** Below this width the area is one column of cards sized by their content (the web's 700px breakpoint). */
-    const val ONE_COLUMN_BELOW = 700.0
     /** The old grid's column and the height a card without a frame gets per row. */
     const val OLD_COLUMN = 320.0
     const val ROW_H = 300.0

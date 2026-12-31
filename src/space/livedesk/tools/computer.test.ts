@@ -600,6 +600,23 @@ describe("computer in the background", () => {
       };
       await computerTool([], FAST).run({ commands: 'type "hi"' }, ctx2);
       expect(ctx2.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "hi" }]);
+      // A Tab that leaves the readable fields: the rest still goes, and nothing claims to have been read back whole.
+      const ctx3 = bg();
+      ladder(ctx3);
+      const reads = ctx3.host.typeText!;
+      ctx3.host.typeText = async (pid, a) => {
+        if (a.text !== "a") throw new AxError("NOT_FOUND", "no field of that app has the focus");
+        return reads(pid, a);
+      };
+      const r3 = await computerTool([], FAST).run({ commands: 'type "a\\tb"' }, ctx3);
+      expect(ctx3.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "b" }]);
+      expect(r3).not.toHaveProperty("typed");
+      // A leading newline is one Enter, not two.
+      const ctx4 = bg();
+      ctx4.host.typeText = ctx2.host.typeText;
+      await computerTool([], FAST).run({ commands: 'type "\\nfoo"' }, ctx4);
+      expect(ctx4.host.sent.filter((i) => i.type === "key" && i.down).map((i) => (i as { code: string }).code)).toEqual(["Enter"]);
+      expect(ctx4.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "foo" }]);
     });
   });
 

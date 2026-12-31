@@ -132,7 +132,6 @@ export type ViewsOptions = {
   openExternal: (url: string) => void;
   /** The client's settings, laid over a shell in front that has a place for them. */
   settings: SettingsView;
-  /** A page tab's ✕ or Reload in the bar: the panel's document closes that page, or mounts it afresh (src/main/index.ts). */
   /** A page of the shell asked for in a tab of its own (a link opened that way), and the client's settings by their link. */
   shellTab: (connId: string, url: string) => void;
   clientLink: (url: string) => void;
@@ -150,6 +149,7 @@ export type ViewsOptions = {
   shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
   /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
   ofSpace: (connId: string, url: string) => boolean;
+  /** A page tab's ✕ or Reload in the bar: the panel's document closes that page, or mounts it afresh (src/main/index.ts). */
   onPageCommand?: (connId: string, id: string, c: "close" | "reload") => void;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */

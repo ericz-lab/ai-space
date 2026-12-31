@@ -10,7 +10,6 @@
 "Open Tabs" = "Open Tabs";
 
 /* Universal search */
-"Recent Actions" = "Recent Actions";
 "Choose an action" = "Choose an action";
 "Searching…" = "Searching…";
 "Ask Space Assistant" = "Ask Space Assistant";
@@ -27,7 +26,6 @@
 "Running…" = "Running…";
 "Outcome unknown; check the app before trying again." = "Outcome unknown; check the app before trying again.";
 "Failed" = "Failed";
-"Cached result" = "Cached result";
 "Stop Recording" = "Stop Recording";
 "Voice Input" = "Voice Input";
 "Allow microphone access in Settings to use voice input." = "Allow microphone access in Settings to use voice input.";

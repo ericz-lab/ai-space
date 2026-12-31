@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentGroup, conversationTabs, groupAgents, groupKeyOf, groupOf, preferredMachine, rememberMachine } from "./agent-groups.ts";
 import { type AgentInfo, type AppInfo, type ChatSession, getJson, isImgIcon, peerApi, sendJson, type ChatRun, type MachineInventory, type SessionHit } from "./api.ts";
 import { relTime } from "./format.ts";
+import { Latest } from "./latest.ts";
 import { ChatSearch } from "./ChatSearch.tsx";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { chatPermOfTeam, queuedChatTurn, teamMemberOf, teamPermOfChat, type QueuedChatTurn, type TeamPermissionMember } from "./chat-request.ts";
@@ -86,6 +87,8 @@ const fromHistory = (m: HistoryMessage): Msg => {
   // A restored card has no token: it shows its items' state, read-only (docs/chat-cards.md).
   return { ...rest, denied: [], historic: true, ...(steps?.length ? { steps: historySteps(steps) } : {}), ...(cards?.length ? { cards: cards.map((card, index) => ({ card, index })) } : {}) };
 };
+/** A message of an old conversation the search index kept only the place of (src/space/agents/search.ts `stored`): there is nothing to show. */
+const wordless = (m: Msg) => m.role === "ai" && !!m.historic && !m.live && !m.text?.trim() && !m.steps?.length && !m.cards?.length && !m.note && !m.background;
 const EMPTY_CONV: Conv = { agent: null, msgs: [], sid: null, busy: false, queued: 0 };
 /** What a new turn names of its conversation: the session it resumes, or the one it forks. */
 const turnSession = (c: Conv | undefined): { sessionId?: string; fork?: true } => (c?.forkOf ? { sessionId: c.forkOf, fork: true } : { sessionId: c?.sid || undefined });
@@ -678,9 +681,15 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     return watchWhileVisible(`${agentPath(`${agent.app}/${agent.name}`, agent.peer)}/watch`, { news: (n) => newsRef.current(shownPeer, n as WatchNews), resync: (s) => resyncRef.current(shownPeer, s) });
   }, [shownPeer, open, key]);
 
+  // A past session still loading gives way to what the person did after picking it: another pick, a new
+  // conversation, a question from the box, a message.
+  const acts = useRef(new Latest());
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
+    acts.current.take(key);
     patch(key, (v) => ({ ...v, agent: agent || v.agent, msgs: [...v.msgs, { role: "user", text, images }] }));
     runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(agent), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
+    const queued = runner(key).queue.length;
+    patch(key, (v) => ({ ...v, queued }));
     void drain(key, base);
   };
   // A question from the box starts a new conversation, unless the current one is still working:
@@ -690,7 +699,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     if (!ask || ask.id === askedRef.current) return;
     askedRef.current = ask.id;
     if (!runner(key).running) {
-      patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined }));
+      patch(key, (v) => ({ ...v, msgs: [], sid: null, forkOf: undefined, jobs: undefined }));
       setHist(null);
     }
     setStick(true);
@@ -721,6 +730,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   // `steer` event). A turn that cannot take it (runtime without live chat or steering, the turn just ended)
   // gets it as the next message instead.
   const steer = async (k: string, a: Active, text: string, images: ChatImage[]) => {
+    acts.current.take(k);
     const label = text || `🖼 ×${images.length}`;
     const mark = (fn: (pending: string[]) => string[]) =>
       patch(k, (v) => {
@@ -788,6 +798,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
 
   const reset = () => {
+    acts.current.take(key);
     leave(key);
     patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined, forkOf: undefined }));
     setHist(null);
@@ -831,6 +842,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
   // Pick a past session: restore its transcript and resume it; without a transcript the session still resumes.
   const pickSession = async (s: ChatSession) => {
+    const newest = acts.current.take(key);
     setHist(null);
     // The conversation shown, with its turn followed: nothing to leave or load.
     if (s.sid === convsRef.current[key]?.sid && runner(key).running) return;
@@ -847,6 +859,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     } catch (e) {
       msgs = [{ role: "ai", text: t("chat.transcriptUnavailable", { error: (e as Error).message }), tools: [], denied: [] }];
     }
+    if (!newest()) return;
     // Restored after a page load meanwhile (`restoreRuns`): it is followed already.
     if (s.sid === convsRef.current[key]?.sid && runner(key).running) return;
     // A turn running on the session (an order's, one in another window): the transcript up to it,
@@ -854,6 +867,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     const run = await getJson<{ runs: ChatRun[] }>(`${base}/runs?recent=0`)
       .then((j) => j.runs.find((r) => r.status === "running" && (r.sessionId === s.sid || r.sid === s.sid) && !attachedRef.current.has(r.id)))
       .catch(() => undefined);
+    if (!newest()) return;
     if (run && !runner(key).running) {
       attachedRef.current.add(run.id);
       const background = run.trigger === "background";
@@ -869,8 +883,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   useEffect(() => {
     if (!session || resumed.current) return;
     resumed.current = true;
+    const newest = acts.current.take(key);
     getJson<{ sessions: ChatSession[] }>(`${base}/sessions`)
-      .then((j) => { const s = j.sessions.find((x) => x.sid === session); if (s) void pickSession(s); })
+      .then((j) => { const s = j.sessions.find((x) => x.sid === session); if (s && newest()) void pickSession(s); })
       .catch(() => {});
   }, [session]);
 
@@ -888,7 +903,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       return;
     }
     setHist(null);
+    const newest = acts.current.take(key);
     const listed = await getJson<{ sessions: ChatSession[] }>(`${base}/sessions`).then((j) => j.sessions.find((x) => x.sid === hit.sid)).catch(() => undefined);
+    if (!newest()) return;
     focusRef.current = { sid: hit.sid, seq: hit.seq };
     await pickSession(listed ?? { sid: hit.sid, title: hit.title, ts: hit.ts, runtime: hit.runtime });
   };
@@ -1073,7 +1090,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           {conv.msgs.map((m, i) => m.role === "user" && parseResultHeader(m.text) ? (
             // A delegation's result delivered into this conversation (docs/orders.md#the-result-comes-back): not a message of the person's.
             <div key={i} data-msg={i} className="msg ai"><DelegationResult text={m.text} /></div>
-          ) : (
+          ) : wordless(m) ? null : (
             <div key={i} data-msg={i} className={`msg ${m.role}`} dir={m.role === "user" ? "auto" : undefined} onClick={m.role === "ai" ? (e) => void savesFile(e, t) : undefined}>
               {m.role === "ai" ? <>
                 {m.background && <div className="chat-bg-label"><Glyph name="notice" size={12} weight={1.3} />{t("chat.backgroundRun")}</div>}

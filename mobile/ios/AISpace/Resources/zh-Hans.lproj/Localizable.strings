@@ -18,9 +18,7 @@
 "A Space on another machine must use https://." = "其他机器上的 Space 必须使用 https://。";
 
 /* Home */
-"Search apps, agents and widgets" = "搜索应用、智能体和小组件";
 "Screen %lld" = "屏幕 %lld";
-"Screens" = "屏幕";
 "New Screen" = "新建屏幕";
 "Edit This Screen" = "编辑这个屏幕";
 "Delete Screen" = "删除屏幕";
@@ -47,7 +45,6 @@
 "Screens on this iPhone are its own. Changes here are not sent to the panel." = "这台 iPhone 上的屏幕布局只属于这台设备，在这里的修改不会同步到面板。";
 "No data" = "无数据";
 "No history yet" = "还没有历史数据";
-"Updated %@" = "更新于 %@";
 "Apps" = "应用";
 "Agents" = "智能体";
 "Widgets" = "小组件";
@@ -55,7 +52,6 @@
 "This Space has no apps with a page. Add one on the panel." = "这个 Space 还没有带页面的应用，可以在面板里添加。";
 "Open in Safari" = "在 Safari 中打开";
 "Copy Link" = "拷贝链接";
-"Switch Space" = "切换 Space";
 "Add a Space" = "添加空间";
 
 /* Status */
@@ -67,11 +63,9 @@
 "This address is not an ai-space panel" = "这个地址不是 ai-space 面板";
 "not an ai-space response" = "不是 ai-space 的响应";
 "Retry" = "重试";
+"Try Again" = "重试";
 "Below is what this Space had %@. It may have changed." = "下面是这个 Space 在%@的内容，现在可能已经变化。";
 "offline" = "离线";
-"offline, last seen %@" = "离线，最后在线：%@";
-"%@, offline" = "%@，离线";
-"%@, online" = "%@，在线";
 "%@ offline" = "%@ 离线";
 "not answering" = "未响应";
 "paused" = "已暂停";
@@ -104,14 +98,11 @@
 "Selected" = "已选中";
 "Remove" = "移除";
 "Manage Spaces" = "管理 Space";
-"Removing a Space here forgets its address, sign-in and screens on this iPhone. Nothing changes on the server." = "在这里移除 Space，只会让这台 iPhone 忘记它的地址、登录状态和屏幕布局，服务器上不会有任何变化。";
-"Session" = "会话";
 "Status" = "状态";
 "Sign Out" = "退出登录";
 "Sign out of %@?" = "要退出 %@ 吗？";
 "This clears the Space's cookies and saved pages from this iPhone." = "这会清除这台 iPhone 上该 Space 的 Cookie 和已保存的页面数据。";
 "The sign-in belongs to whatever stands in front of your Space (for example Cloudflare Access). The app stores no password or token; the session lives in this Space's own web data, apart from Safari." = "登录由 Space 前面的访问层（例如 Cloudflare Access）负责。本应用不保存密码或令牌，会话只存在于这个 Space 自己的网页数据中，与 Safari 相互独立。";
-"About" = "关于";
 "Version" = "版本";
 "Connected" = "已连接";
 "Signed out" = "未登录";
@@ -141,7 +132,6 @@
 "Display" = "显示";
 "Appearance" = "外观";
 "Theme" = "主题";
-"System" = "跟随系统";
 "Light" = "浅色";
 "Dark" = "深色";
 "Language" = "语言";
@@ -161,7 +151,6 @@
 "App models" = "应用模型";
 "Events and calls" = "事件与调用";
 "Space" = "Space";
-"Read from the Space each time a page opens." = "每次打开页面时从 Space 读取。";
 "Inbox" = "收件箱";
 "Chat" = "对话";
 "Terminal" = "终端";
@@ -257,22 +246,11 @@
 "runs task %@" = "运行任务 %@";
 "over a stream" = "通过事件流";
 "No package is installed on this Space." = "这个 Space 还没有安装应用包。";
-"Installed here" = "本机已安装";
 "Nothing is shared over this connection." = "这个连接没有共享任何应用。";
 "Shared by %@" = "来自 %@ 的共享";
 "That Space is not answering." = "对方 Space 没有响应。";
 "connected" = "已连接";
-"not connected" = "未连接";
-"Direction" = "方向";
-"this Space connects out" = "本 Space 主动连接";
-"that Space connects in" = "对方连接进来";
 "Address" = "地址";
-"Connection on" = "启用连接";
-"Share %@" = "共享 %@";
-"Connection to %@" = "与 %@ 的连接";
-"Select which local apps this connection may access. Nothing is shared by default. Turning sharing off closes active remote requests." = "选择此连接可访问的本机应用。默认不共享；关闭共享会断开现有远程请求。";
-"Install, remove or connect in the web panel" = "在网页面板中安装、移除或建立连接";
-"Installing a package file, rolling one back, removing one and making a new connection are done in the Space's web panel, under Settings." = "安装应用包文件、回滚、移除，以及建立新连接，都在 Space 网页面板的“设置”中进行。";
 "Filter" = "筛选";
 "Unread" = "未读";
 "To handle" = "待处理";
@@ -378,7 +356,6 @@
 "Hide keyboard" = "收起键盘";
 
 /* Universal search */
-"Recent Actions" = "最近操作";
 "Choose an action" = "请选择一个操作";
 "Searching…" = "搜索中…";
 "Ask Space Assistant" = "询问空间助手";
@@ -396,7 +373,6 @@
 "Running…" = "运行中…";
 "Outcome unknown; check the app before trying again." = "结果未知，请先在应用中检查，再决定是否重试。";
 "Failed" = "失败";
-"Cached result" = "缓存结果";
 "Stop Recording" = "停止录音";
 "Voice Input" = "语音输入";
 "Allow microphone access in Settings to use voice input." = "请在设置中允许麦克风访问，以使用语音输入。";
@@ -599,6 +575,7 @@
 "Runtime: %@" = "运行时：%@";
 "Not a runtime there" = "那台机器未配置";
 "Add to runtimes.yaml" = "加到 runtimes.yaml";
+"Added. Restart ai-space to offer it." = "已添加，重启 ai-space 后可用。";
 "Added as runtime %@. Restart ai-space to offer it." = "已添加为运行时 %@，重启 ai-space 后生效。";
 "Unreachable" = "无法连接";
 "Offline · last known" = "离线 · 上次的结果";
@@ -649,7 +626,6 @@
 "Dropped in ai-todo" = "已在待办里放弃";
 "Fix now" = "马上修";
 "Fix again" = "再修一次";
-"%lld waiting" = "%lld 条等待中";
 "Fix %lld waiting now" = "现在修这 %lld 条";
 "Refresh" = "刷新";
 "Sent %lld to the Fix Engineer." = "已交给修复工程师：%lld 条。";

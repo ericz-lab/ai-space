@@ -315,19 +315,31 @@ export async function codexRemoteCommand(bin: string[], input: CompleteInput): P
   return { command, dir, archive: ustar(entries) };
 }
 
-/** Never mistake an exit-zero error, partial stream or log line for a successful answer. */
+/**
+ * Never mistake an exit-zero error, partial stream or log line for a successful answer. An `error`
+ * event may be a notice about a connection Codex then made again: an answer after it, in a turn that
+ * completes, takes it back. `turn.failed` stays a failure whatever else was said.
+ */
 export function parseCodexOutput(raw: string): { text?: string; error?: string; usage?: Usage } {
   let text: string | undefined;
   let error: string | undefined;
+  let failed: string | undefined;
+  let answeredSince = false;
   let completed = false;
   let usage: Usage | undefined;
   for (const line of raw.split(/\r?\n/).filter((s) => s.trim())) {
     let ev: { type?: string; message?: string; error?: { message?: string }; item?: { type?: string; text?: string }; usage?: { input_tokens?: number; cached_input_tokens?: number; cache_write_input_tokens?: number; output_tokens?: number } };
     try { ev = JSON.parse(line); } catch { return { error: "invalid Codex JSON stream", usage }; }
     if (!ev || typeof ev !== "object") return { error: "invalid Codex event", usage };
-    if (ev.type === "turn.failed") error = ev.error?.message || "Codex turn failed";
-    if (ev.type === "error") error = ev.message || "Codex reported an error";
-    if (ev.type === "item.completed" && ev.item?.type === "agent_message" && typeof ev.item.text === "string") text = ev.item.text;
+    if (ev.type === "turn.failed") failed = ev.error?.message || "Codex turn failed";
+    if (ev.type === "error") {
+      error = ev.message || "Codex reported an error";
+      answeredSince = false;
+    }
+    if (ev.type === "item.completed" && ev.item?.type === "agent_message" && typeof ev.item.text === "string") {
+      text = ev.item.text;
+      if (text.trim()) answeredSince = true;
+    }
     if (ev.type === "turn.completed") {
       completed = true;
       const u = ev.usage;
@@ -340,6 +352,8 @@ export function parseCodexOutput(raw: string): { text?: string; error?: string; 
       }
     }
   }
+  if (completed && answeredSince) error = undefined;
+  error = failed ?? error;
   return { text, usage, ...(error ? { error } : !completed ? { error: "Codex stream ended without turn.completed" } : !text?.trim() ? { error: "empty Codex answer" } : {}) };
 }
 

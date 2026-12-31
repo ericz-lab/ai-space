@@ -63,7 +63,8 @@ export function renderMd(src: string): string {
 
   for (const line of String(src ?? "").split("\n")) {
     const t = line.trim();
-    if (t.startsWith("```")) {
+    // A backtick after the opening ones on their line: code within the line, not a fence.
+    if (fence === null ? /^`{3,}[^`]*$/.test(t) : t.startsWith("```")) {
       if (fence === null) { closePara(); closeList(); closeTable(); fence = []; }
       else { out += `<pre><code>${esc(fence.join("\n"))}</code></pre>`; fence = null; }
       continue;

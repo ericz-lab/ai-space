@@ -519,6 +519,17 @@ describe("the routes", () => {
     expect(r.body.events.filter((e) => e.snapshot).map((e) => [e.uuid, e.snapshot])).toEqual([[s.uuids[0], 1], [s.uuids[1], 2], [s.uuids[2], 3]]);
   });
 
+  test("a conversation rewind never resumes at a branch left behind in the CLI", async () => {
+    const s = await seeded();
+    const file = claudeTranscriptPath(project, s.sid, home);
+    const lines = (await Bun.file(file).text()).split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    // Turn 3 was written after going back to turn 1's answer: turn 2 is left behind.
+    const parents = [null, `u1-${s.id}`, `a1-${s.id}`, `u2-${s.id}`, `a1-${s.id}`, `u3-${s.id}`];
+    await writeFile(file, lines.map((l, i) => JSON.stringify({ ...l, parentUuid: parents[i] })).join("\n"));
+    expect((await call("POST", `/api/develop/sessions/${s.id}/rewind`, { turn: s.uuids[2], what: "conversation" })).status).toBe(200);
+    expect(rewind.forkAt(s.id)).toBe(`a1-${s.id}`);
+  });
+
   test("preview, rewind both, the strip's undo; refused while a turn runs and for another app", async () => {
     const s = await seeded();
     const before2 = await files(project);

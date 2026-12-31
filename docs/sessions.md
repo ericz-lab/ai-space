@@ -77,7 +77,7 @@ The new topic is titled `<title> (fork)`, has the same lead, model, mode and eff
 and remembers the topic it came from (`forked_from`) and the session to copy (`fork_session`). Its
 first order's turn is a fork of that session; from then on it has its own `session_id` and goes on
 like any topic. Until that first turn, `fork_session` is among the topic's pinned sessions, so the
-retention keeps the session it will copy. A topic with no conversation yet (409), a group (404) and a
+session it will copy stays listed. A topic with no conversation yet (409), a group (404) and a
 runtime that cannot fork (501) are refused. The topic view carries `forkedFrom` (and `forkPending`
 before the first turn), and the topic's rail in the Orders window shows "Forked from #N" and a Fork
 button that opens the new topic.
@@ -109,7 +109,8 @@ button that opens the new topic.
 - **When the runtime deleted a transcript** the index keeps the text it has, never replacing it by
   nothing. `GET /api/agents/:app/:agent/sessions/:sid` then answers those messages with
   `"archivedText": true`: words only (what the person wrote; what the agent wrote and its tools' inputs),
-  to be read, not gone on with. So does a session whose agent is gone because its app was uninstalled,
+  to be read, not gone on with. A message that had no words (a picture alone) is there empty, so a hit's
+  `seq` still names its message. So does a session whose agent is gone because its app was uninstalled,
   though not to a hub: the app may have been a package its channel did not share.
 - **When Codex archived a conversation** its record is read as ever, and the same route answers it with
   `"archived": true`: Codex refuses to resume or fork it, so the page shows the command that takes it out of the

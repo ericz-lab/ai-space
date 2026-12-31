@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { captureProcessor } from "../../../../../src/web/voice.ts";
+import { microphone } from "../mic.ts";
 import { speakerProcessor } from "../../shared/livedesk-audio.ts";
 import { actionText, animating, captionShown, closedText, confirmShown, type DeskInput, type DeskPush, type DeskView, type DeskWords, emptyDesk, noteShown, noticeShown, reduceDesk } from "../../shared/livedesk-view.ts";
 import "../../../../../src/web/styles.css";
@@ -37,52 +37,8 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 // ---------------------------------------------------------------- the microphone
 
-let rec: { stream: MediaStream; ctx: AudioContext; node: AudioWorkletNode } | null = null;
-let wanted = false;
-
-async function startMic(): Promise<void> {
-  wanted = true;
-  if (rec) return;
-  let stream: MediaStream;
-  try {
-    // All three on: the model's voice plays on this machine, and without echo cancellation it hears itself and stops.
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) {
-    const name = (e as DOMException).name;
-    api.mic({ kind: name === "NotAllowedError" || name === "SecurityError" ? "denied" : name === "NotFoundError" || name === "OverconstrainedError" ? "missing" : "failed", detail: (e as Error).message || name });
-    return;
-  }
-  if (!wanted) return stream.getTracks().forEach((t) => t.stop());
-  try {
-    const ctx = new AudioContext({ sampleRate: 16000 });
-    const url = URL.createObjectURL(new Blob([captureProcessor], { type: "text/javascript" }));
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    const node = new AudioWorkletNode(ctx, "space-voice", { channelCount: 1, channelCountMode: "explicit" });
-    node.port.onmessage = (ev) => {
-      if (ev.data instanceof ArrayBuffer) api.audio(ev.data);
-    };
-    ctx.createMediaStreamSource(stream).connect(node);
-    rec = { stream, ctx, node };
-    if (!wanted) return stopMic();
-    api.mic({ kind: "open" });
-  } catch (e) {
-    stream.getTracks().forEach((t) => t.stop());
-    api.mic({ kind: "failed", detail: (e as Error).message });
-  }
-}
-
-function stopMic(): void {
-  wanted = false;
-  const r = rec;
-  rec = null;
-  if (!r) return;
-  r.node.port.onmessage = null;
-  r.stream.getTracks().forEach((t) => t.stop());
-  void r.ctx.close().catch(() => {});
-}
-
-api.onMic((cmd) => void (cmd === "start" ? startMic() : stopMic()));
+const mic = microphone(api, false);
+api.onMic((cmd) => void (cmd === "start" ? mic.start() : mic.stop()));
 
 // ---------------------------------------------------------------- the speaker
 

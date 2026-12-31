@@ -34,7 +34,7 @@ const STREAM_ID = /^[ab]-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  * a writer refuses credit beyond it.
  * `perKind` caps the streams of one consumer (one app, or one peer scope such as `agents`) in each
  * direction, so a runaway app or a dozen forgotten chat tabs cannot take the channel: at a quarter of
- * the budget, four consumers at their cap still leave room for everyone else.
+ * the budget, two consumers at their cap still leave half of it to everyone else.
  * `creditIdleMs` releases a reply nobody reads: a chunk ready on the answering side whose reader gives
  * no credit for that long. A quiet stream (an SSE between events, an idle terminal) is waiting for data,
  * not for credit, and never meets it; a reader that stops for two minutes with data waiting is gone.

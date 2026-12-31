@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { closeEdit, editItem } from "../develop/develop-composer-rules.ts";
 import type { KV } from "../storage.ts";
-import { adopt, askAside, begun, childLevel, closeAside, conversationId, deliver, drain, handQueue, holdQueue, knownOf, reachOf, readChoice, requeue, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { ONE_PICTURE, adopt, askAside, begun, childLevel, closeAside, conversationId, deliver, drain, handQueue, holdQueue, knownOf, reachOf, readChoice, requeue, runOf, sawEnd, setQueue, settingsOf, setSaying, sidIn, startOn, started, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -91,6 +91,16 @@ describe("a message goes", () => {
     const r = await startOn(reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 }), { ...settings, permission: "plan" }, say("tidy up"));
     expect(r.run).toBeNull();
     expect(calls[0]).toMatchObject({ path: "/api/orders", body: { text: "tidy up", topic: 7, mode: "plan" } });
+  });
+
+  test("a topic's first order with more pictures than it can take is refused before it leaves", async () => {
+    answer = () => Response.json({ ok: true });
+    const topic = reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 });
+    const image = (name: string) => ({ name, mediaType: "image/png", data: "iVBORw0KGgo=" });
+    await expect(startOn(topic, settings, { message: "look", images: [image("a"), image("b")] })).rejects.toThrow(ONE_PICTURE);
+    expect(calls).toHaveLength(0);
+    await startOn(topic, settings, { message: "look", images: [image("a")] });
+    expect(calls[0]!.body).toMatchObject({ text: "look", image: { mediaType: "image/png" } });
   });
 });
 

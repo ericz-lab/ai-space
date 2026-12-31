@@ -73,6 +73,17 @@ describe("checkScope", () => {
     expect((await checkScope(dir, ws)).problems).toEqual([expect.stringContaining("looks like a credential")]);
   });
 
+  test("a committed data file is caught by its real name, outside ASCII too", async () => {
+    const dir = await app("named-app");
+    await mkdir(join(dir, "data"));
+    await writeFile(join(dir, "data", "记录.json"), "{}\n");
+    await sh(dir, "git", "add", ".");
+    await sh(dir, "git", "commit", "-q", "-m", "add records");
+    const { problems, files } = await checkScope(dir, ws);
+    expect(files).toEqual(["data/记录.json"]);
+    expect(problems).toHaveLength(1);
+  });
+
   test("accepts a worktree of an app checkout next to it under app-src (the Engineer's, docs/orders.md)", async () => {
     const dir = await app("tree-app");
     const tree = join(ws, "app-src", "tree-app-fix");

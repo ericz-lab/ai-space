@@ -188,6 +188,10 @@ describe("settling and the repeat guard", () => {
     expect(settleKindOf({ name: "computer", args: { commands: 'type "x"\nkey enter' } })).toBe("enter");
     expect(settleKindOf({ name: "computer", args: { commands: "key cmd+return" } })).toBe("enter");
     expect(settleKindOf({ name: "computer", args: { commands: "key cmd+s" } })).toBe("key");
+    expect(settleKindOf({ name: "computer", args: { commands: "key tab enter" } })).toBe("enter");
+    expect(settleKindOf({ name: "computer", args: { commands: 'type "hello\\n"' } })).toBe("enter");
+    expect(settleKindOf({ name: "computer", args: { commands: 'type "C:\\\\new"' } })).toBe("type");
+    expect(settleKindOf({ name: "computer", args: { commands: 'replace "x"' } })).toBe("type");
     expect(settleKindOf({ name: "computer", args: { commands: 'type "hello"' } })).toBe("type");
     expect(settleKindOf({ name: "ui_act", args: { ref: "@s1:e1", action: "setValue" } })).toBe("setValue");
     expect(settleKindOf({ name: "ui_act", args: { ref: "@s1:e1", action: "confirm" } })).toBe("enter");

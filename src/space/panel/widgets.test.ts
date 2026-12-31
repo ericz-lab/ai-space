@@ -42,6 +42,35 @@ test("a failed source is retried after 30s, a payload is kept for its refresh", 
   expect(calls).toBe(2);
 });
 
+test("a source that hangs answers with its last payload, and a read under way is shared", async () => {
+  const m = parseManifest("name: n\nservice: { command: x, port: 9 }\nwidgets:\n  - { name: w, source: /api/widget, refresh: 1m }\n", "n");
+  let n = 0;
+  let hang: Promise<void> | undefined;
+  const fetch = (async () => {
+    const text = `read ${++n}`;
+    await hang;
+    return Response.json({ ok: true, items: [{ text }] });
+  }) as unknown as typeof globalThis.fetch;
+  const feed = new WidgetFeed({ list: () => [{ manifest: m }], get: () => ({ manifest: m }) } as never, { fetch, refreshWaitMs: 20 });
+  const read = async () => { const w = await feed.one(m, m.widgets[0]!); return w.ok ? w.items[0]?.text : w.error; };
+  const t0 = new Date("2026-10-08T01:00:00Z").getTime();
+  setSystemTime(t0);
+  // The first load waits for its source, and two readers cost it one request.
+  expect(await Promise.all([read(), read()])).toEqual(["read 1", "read 1"]);
+  setSystemTime(t0 + 61_000);
+  let release = () => {};
+  hang = new Promise<void>((r) => { release = r; });
+  expect(await read()).toBe("read 1");
+  expect(await read()).toBe("read 1");
+  expect(n).toBe(2);
+  // Read again on demand: what the hung read saw does not replace the fresh card.
+  hang = undefined;
+  expect(await feed.refresh("n", "w")).toMatchObject({ ok: true, widget: { items: [{ text: "read 3" }] } });
+  release();
+  await Bun.sleep(5);
+  expect(await read()).toBe("read 3");
+});
+
 describe("actions and refresh", () => {
   const yaml = "name: todo\nservice: { command: x, port: 9 }\nwidgets:\n  - { name: list, source: /api/widget, refresh: 5m }\n  - { name: page, kind: embed, source: /board }\n";
   const payload = (n: number) => ({

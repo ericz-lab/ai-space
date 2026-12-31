@@ -1,5 +1,5 @@
 /**
- * Settings sections a host adds (docs/panel.md#settings-of-the-host): a page that shows the panel
+ * Settings sections a host adds (docs/panel.md#a-hosts-own-settings-sections): a page that shows the panel
  * inside something of its own (the desktop client) can list more groups in the Settings page's
  * navigation, under the Space's own sections, and draw their content itself. The panel knows
  * nothing of what they are; it reads the groups, draws their names and icons in its navigation,

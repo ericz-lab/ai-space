@@ -141,7 +141,7 @@ export function fromLoopback(req: Request, server: PeerAddress): boolean {
 }
 
 /**
- * A panel request from a viewer at this machine (docs/router.md#a-viewer-on-this-machine), who is
+ * A panel request from a viewer at this machine (docs/router.md#a-viewer-at-this-machine), who is
  * given an app's loopback address: `fromLoopback`, not a peer's `/api/peer/*` call, whose answer
  * is shown on another machine, and `client`, a person's client by its credential (auth.ts
  * `personsClient`): an app's own call hands the url on to its users, wherever they are.

@@ -74,7 +74,7 @@ The page holds no token and names nothing that decides what runs. The Space take
 - The chat's `model` is checked against the options; `machine` against the machines with the agent.
 - `context` (on the first turn of a conversation) and `attach` pass through as on the panel ([panel.md](panel.md#page-context)): text the agent reads as data, which changes neither the agent, its tools nor its tier; a conversation that goes on keeps the context it began with.
 - `cards/state` is asked for this agent's app whatever the body says; `cards/action` refuses a token of another app's turn (on this machine; a peer checks its own tokens).
-- The calls reach the agent routes as fresh requests with none of the page's headers but `accept` and `last-event-id`: no cookie, no access-layer header, no `Authorization`. They run as the owner, so the run is a background run in the ledger and the conversation shows in the panel's history for that agent.
+- The calls reach the agent routes as fresh requests with none of the page's headers but `accept`, `last-event-id`, `range` and `if-range`: no cookie, no access-layer header, no `Authorization`. They run as the owner, so the run is a background run in the ledger and the conversation shows in the panel's history for that agent.
 
 ## Trust
 
@@ -194,7 +194,7 @@ Words follow the page's `<html lang>` (en, zh), as do the agent's title and the 
 
 The widget is never added in a frame or twice. With `config` `enabled: false` (also `reason: "sign-in"`) nothing is added and every call does nothing.
 
-**The page context.** On the first turn of a new conversation the widget calls `context({ scope, signal })` once (it may be async). It sends the answer, `{ summary, items?, view?, more? }` ([panel.md](panel.md#page-context)), as the chat's `context`; with no `context()` it sends `{ summary: document.title }`. It never calls it again for that conversation's turns. If `context()` throws, nothing is sent, the text stays in the box and the reason shows. Before the first message, "Start without page context" sends none. Afterwards the bar reads "This conversation: <summary>", from the session's stored context on a restored one, and opens to the items and view.
+**The page context.** On the first turn of a new conversation the widget calls `context({ scope, signal })` once (it may be async). It sends the answer, `{ summary, items?, view?, more? }` ([panel.md](panel.md#page-context)), as the chat's `context`; with no `context()` it sends `{ summary: document.title }`. It never calls it again for that conversation's turns. If `context()` throws, or has not answered after 10 s (`signal` is aborted then, and the widget waits no longer for a page that ignores it), nothing is sent, the text stays in the box and the reason shows. What is typed or pasted meanwhile stays in the box. Before the first message, "Start without page context" sends none. Afterwards the bar reads "This conversation: <summary>", from the session's stored context on a restored one, and opens to the items and view.
 
 After `setScope` or `refreshContext`, when the page differs from the conversation's, a "Current page: <summary>" line offers to attach it to the next message (`attach.items`) or to start a new conversation from it. A `selection` in the answer, or `offerSelection(text)`, shows as a chip that attaches only when clicked (`attach.selection`). Every message that carried something has a small mark (the transcript's `attached`).
 

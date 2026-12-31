@@ -12,7 +12,7 @@ Frequent operations run straight from the home screen's command box ([panel.md](
 | `100 USD to CNY`, `100美元换人民币`, `$100 in eur` | The conversion with the rate, its source and quote time (a cached quote says so); Enter opens the full card. |
 | `新闻`, `新闻 美联储`, `news fed` | Enter shows today's important financial news with source, link and publication time; text after the keyword is the topic. |
 | `日历 本周`, `calendar next week` | The calendar of that period; financial and personal entries can be filtered apart. |
-| `待办 明天下午3点 写周报` | A todo form with title, date (shown resolved, e.g. 2026-10-17), time, time zone and destination; Create (or Enter again) adds it. |
+| `待办 明天下午3点 写周报` | A todo form with title, date (shown resolved, e.g. 2026-10-17), time, time zone and destination; Create (or Enter again) adds it. 晚上12点 is the midnight that ends the day named (00:00 of the day after), 凌晨12点 the one that starts it. |
 | A task's name, e.g. `daily-report` | "Run task" with that task; Run starts it and the card follows its status, output and run number. |
 | Anything else | The library's entries and "Ask Space Assistant", as before. |
 

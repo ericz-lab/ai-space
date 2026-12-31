@@ -14,6 +14,11 @@ export type RouteRequest = Request & { params: Record<string, string> };
 /** One route's handler. `server` is the Bun server, passed by `Bun.serve` to the handlers that need it. */
 export type Handler = (req: RouteRequest, server?: unknown) => Response | Promise<Response>;
 
+/** Lifts the server's limit on a silent connection for this request: making or removing a worktree may take minutes (worktrees/git.ts `CHECKOUT_TIMEOUT_MS`). */
+export function mayTakeLong(req: Request, server: unknown): void {
+  if (server && typeof server === "object" && "timeout" in server && typeof server.timeout === "function") server.timeout(req, 0);
+}
+
 export type JsonInit = {
   /** Default 200. */
   status?: number;

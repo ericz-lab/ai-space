@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -98,6 +99,9 @@ class ScreenshotCapture(
     private var available: Boolean? = null
     private var dismissJob: Job? = null
 
+    /** The read an accepted offer started; closing the card ends it. */
+    private var readJob: Job? = null
+
     val isOffer: Boolean get() = phase is Phase.Offered
     val isFailed: Boolean get() = phase is Phase.Failed
 
@@ -168,6 +172,7 @@ class ScreenshotCapture(
 
     fun dismiss() {
         dismissJob?.cancel()
+        readJob?.cancel()
         phase = Phase.Idle
         picture = null
         text = ""
@@ -181,6 +186,7 @@ class ScreenshotCapture(
         phase = Phase.Loading
         return scope.launch {
             val read = source?.newest(noticed) ?: ScreenshotSource.Read.Refused
+            ensureActive()
             phase = when (read) {
                 is ScreenshotSource.Read.Found -> {
                     val p = withContext(work) { prepare(read.data) }
@@ -195,7 +201,7 @@ class ScreenshotCapture(
                 ScreenshotSource.Read.Limited -> Phase.NeedsPick(HubText.get(R.string.capture_access_limited))
                 ScreenshotSource.Read.NotYet -> Phase.NeedsPick(HubText.get(R.string.capture_not_yet))
             }
-        }
+        }.also { readJob = it }
     }
 
     /** A picture the operator picked instead (null: none, or it could not be read). */

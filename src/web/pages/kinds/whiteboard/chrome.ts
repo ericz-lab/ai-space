@@ -111,6 +111,8 @@ export class Chrome {
     this.buildTools();
     this.pop.hidden = this.shapes.hidden = this.clash.hidden = true;
     this.pop.setAttribute("role", "menu");
+    // A long menu scrolls instead of panning the board.
+    this.pop.addEventListener("wheel", (e) => e.stopPropagation());
     this.clash.setAttribute("role", "alert");
     const take = node("button", "wb-btn", t("clash.theirs"));
     const keep = node("button", "wb-btn wb-strong", t("clash.mine"));

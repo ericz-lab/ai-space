@@ -1,13 +1,13 @@
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
 import { type TurnStart, startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { askedWords } from "../notify/turn.ts";
+import { askedWords, nextUntold } from "../notify/turn.ts";
 import { clip } from "../text.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type GroupMember, type GroupMessage, PERSON, SPACE_SPEAKER } from "./group-store.ts";
 import { endsWithQuestion, lastWords, stripStatus } from "./status.ts";
 import type { OrdersStore } from "./store.ts";
-import { MAX_ORDER_TEXT, MAX_SUMMARY, MAX_TITLE, OrdersError, type Topic, type TopicState } from "./types.ts";
+import { ANOTHER_WAITS_MS, MAX_ORDER_TEXT, MAX_SUMMARY, MAX_TITLE, OrdersError, type Topic, type TopicState } from "./types.ts";
 import type { Handler as ChatHandler } from "../http.ts";
 
 /**
@@ -159,6 +159,8 @@ export type GroupServiceOptions = {
   /** The `needs-you` notice with this key was answered, or the group went on. */
   settled?: (key: string) => void;
   panelBase?: string;
+  /** How long after an answer another request that still waits is announced; default ANOTHER_WAITS_MS. */
+  anotherWaitsMs?: number;
   log?: (line: string) => void;
 };
 
@@ -194,6 +196,9 @@ export class GroupService {
   private readonly locks = new Map<number, Promise<void>>();
   /** Turns whose runs are followed, by run id: the group, the turn, the approvals and questions it waits on. */
   private readonly followed = new Map<string, { topicId: number; turnId: number; asking: Map<string, string> }>();
+  /** The requests the person was told of since the group began to wait, and the groups' pending looks at what else waits. */
+  private readonly told = new Map<number, Set<string>>();
+  private readonly reminders = new Set<number>();
 
   constructor(private readonly opts: GroupServiceOptions) {
     this.store = opts.store;
@@ -581,11 +586,33 @@ export class GroupService {
       state = "needs-you";
       asked = `${this.nameOf(last.speaker)}: ${lastWords(last.text)}`;
     } else state = "done";
-    if (t.state === state) return;
+    if (t.state === state) return this.anotherWaits(id);
     this.store.patchTopic(id, { state });
+    if (state === "needs-you") this.told.set(id, new Set(this.requests(id).map((r) => r.id)));
+    else this.told.delete(id);
     this.publish("order.state", { topic: { id, title: t.title }, kind: "group", state, ...(t.summary && state !== "working" ? { summary: clip(t.summary, MAX_SUMMARY) } : {}) });
     if (state === "needs-you") void this.notifyWaiting(t, asked ?? t.summary);
     else if (state !== "failed") this.opts.settled?.(`orders:group:${id}`);
+  }
+
+  /** What a group's turn waits on now, each request with an id. */
+  private requests(id: number): { id: string; words: string }[] {
+    return [...this.followed].filter(([, f]) => f.topicId === id).flatMap(([run, f]) => [...f.asking].map(([request, words]) => ({ id: `${run}/${request}`, words })));
+  }
+
+  /** A request that came while another waited was not announced: once that one is answered they are told of it, after a moment, as in a topic (service.ts). */
+  private anotherWaits(id: number): void {
+    const untold = () => nextUntold(this.told.get(id), this.requests(id), (r) => r.id);
+    if (this.reminders.has(id) || !untold()) return;
+    this.reminders.add(id);
+    setTimeout(() => {
+      this.reminders.delete(id);
+      const next = untold();
+      const t = this.store.topic(id);
+      if (!next || !t) return;
+      this.told.get(id)!.add(next.id);
+      void this.notifyWaiting(t, next.words);
+    }, this.opts.anotherWaitsMs ?? ANOTHER_WAITS_MS).unref();
   }
 
   private async notifyWaiting(t: Topic, asked: string): Promise<void> {

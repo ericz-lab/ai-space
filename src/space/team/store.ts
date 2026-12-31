@@ -10,7 +10,7 @@ import { DEVELOPER_AGENT, DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT } from "..
  * leads the topics of Fix this requests (docs/feedback.md#through-orders), takes the person's own
  * orders, and is not a delegate of the Director. The person adds members from this Space's app
  * agents (a Designer, say). A built-in row can be edited and (all but the Director) disabled, never
- * removed. Only the Director delegates, so the team is flat.
+ * removed. Who may delegate: agents/children.ts.
  */
 
 /** What a member may do without asking, and the runtime permission mode each setting sends. */

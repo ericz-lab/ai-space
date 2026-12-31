@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderMarkdown } from "../../../../space/pages/kinds/docs/markdown.ts";
-import { chipOf, findWords, locate, nthAt, similarity, type TabModel } from "./anchors.ts";
+import { chipOf, findWords, locate, nthAt, similarity, type TabModel, wholeWords } from "./anchors.ts";
 
 const tab = (id: string, md: string, file = `${id}.md`): TabModel => ({ id, title: id.toUpperCase(), file, blocks: renderMarkdown(md, { tab: id }).blocks });
 const V1 = ["## Goals", "", "Cut the weekly rota time to thirty minutes.", "", "Stop conflicts before publishing.", "", "## Risks", "", "| Risk | Owner |", "|---|---|", "| Missing data | Lin |"].join("\n");
@@ -33,6 +33,14 @@ describe("doc anchors", () => {
     const removed = [tab("plan", V1.replace("Stop conflicts before publishing.\n\n", ""))];
     expect(locate(removed, pick("goals/p2"))).toBeNull();
     expect(locate(removed, pick("goals/p2", { quote: "conflicts" }))).toBeNull();
+  });
+
+  test("words longer than a quote may be are found again, and where they stand", () => {
+    const text = "one two three four five ".repeat(30).trim();
+    const tabs = [{ ...v1[0]!, blocks: [{ ...v1[0]!.blocks.find((b) => b.type === "paragraph")!, text }] }];
+    const chip = chipOf(tabs[0]!, tabs[0]!.blocks[0]!, { quote: text.slice(0, 350) });
+    expect(locate(tabs, chip)?.quote).toBe(true);
+    expect(findWords(text, wholeWords(chip.quote!))).toEqual([0, 299]);
   });
 
   test("an edited block keeps its comments; a quote falls back to its block", () => {

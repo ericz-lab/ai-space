@@ -397,4 +397,9 @@ test("a certificate that was refused is told with the authority's words and the 
   const { state, problem, retryAt } = s.remote.view();
   expect([state, problem]).toEqual(["certificate", "the certificate authority answered 429"]);
   expect(Date.parse(retryAt!)).toBeGreaterThan(Date.now() + 60_000);
+  // Off and on again asks no sooner, and still says why and when.
+  await s.remote.set({ enabled: false });
+  await s.remote.set({ enabled: true });
+  await until(() => s.remote.view().state === "certificate");
+  expect(s.remote.view()).toMatchObject({ problem, retryAt });
 });

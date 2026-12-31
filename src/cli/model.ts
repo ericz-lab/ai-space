@@ -128,7 +128,7 @@ const budget = async (ctx: Ctx, argv: string[]) => {
   const scopeOf = () => {
     const app = positional[1];
     noMore(positional, 2);
-    if (flags.space === Boolean(app)) throw new UsageError("name an APP or --space (the budget over every app)");
+    if (Boolean(flags.space) === Boolean(app)) throw new UsageError("name an APP or --space (the budget over every app)");
     return { app, path: app ? `/api/model/budgets/apps/${encodeURIComponent(app)}` : "/api/model/budgets/space", name: app ?? "the Space" };
   };
   if (action === "ls") {

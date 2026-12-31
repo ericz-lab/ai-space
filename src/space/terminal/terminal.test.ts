@@ -259,7 +259,6 @@ describe("through a hub", () => {
     "/api/agents": { GET: () => Response.json({ ok: true, agents: [] }) },
     "/api/apps/:app": { DELETE: gone },
     "/api/apps/:app/icon": { GET: gone },
-    "/api/panel/appcolor": { GET: gone },
     "/api/agents/:app/:agent/avatar": { GET: gone },
     "/api/widgets/:app/:name/embed": { GET: gone },
     "/api/agents/:app/:agent/chat": { POST: gone },

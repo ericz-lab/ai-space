@@ -26,7 +26,7 @@ export function QuickChatPrefs() {
           </select>
         </label>
         {st?.taken && <p className="setnote" style={{ color: "var(--tone-warning, var(--danger))" }} role="status">{w.t("quickChatTaken", { shortcut: shortcutText(saved.shortcut, s.platform) })}</p>}
-        {st?.wayland && <p className="setnote">{w.t("quickChatUnsupported", { command: "ai-space" })}</p>}
+        {st?.wayland && <p className="setnote">{w.t("quickChatUnsupported", { command: st.command })}</p>}
         <p className="setnote">{w.t("quickChatShortcutBody")}</p>
         <button className="setrow setlink" onClick={() => void space.invoke("quickChat.open")}>
           {w.t("quickChat")}

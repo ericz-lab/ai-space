@@ -2,7 +2,7 @@ import { bearer } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
 import type { Worktree } from "./store.ts";
 import { type WorktreeBinding, WorktreeError, type WorktreeService } from "./service.ts";
-import { error, json, type Handler } from "../http.ts";
+import { error, json, type Handler, mayTakeLong } from "../http.ts";
 
 /**
  * The worktree routes (docs/worktrees.md#routes). The owner (the panel, the operator's token) reads
@@ -30,11 +30,6 @@ export type WorktreeApiOptions = {
   /** Undefined when the request is the owner's; else the refusal. */
   owner: (req: Request) => Promise<Response | undefined>;
 };
-
-/** Making or removing a worktree may take minutes (git.ts `CHECKOUT_TIMEOUT_MS`), longer than the server lets a silent connection stay open. */
-function mayTakeLong(req: Request, server: unknown): void {
-  if (server && typeof server === "object" && "timeout" in server && typeof server.timeout === "function") server.timeout(req, 0);
-}
 
 export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, Partial<Record<"GET" | "POST" | "DELETE", Handler>>> {
   /** The caller: a run's binding, the owner (null), or a refusal. */

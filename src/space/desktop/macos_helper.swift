@@ -1273,8 +1273,10 @@ final class Input {
       return
     }
     if code == "CapsLock" {
-      if down {
-        capsLock.toggle()
+      // `caps`: the state to set; a viewer that does not send it means each press as a toggle.
+      let on = m["caps"] as? Bool ?? (down ? !capsLock : capsLock)
+      if on != capsLock {
+        capsLock = on
         let e = CGEvent(keyboardEventSource: source, virtualKey: 0x39, keyDown: true)
         e?.type = .flagsChanged
         e?.flags = flags
@@ -1980,7 +1982,7 @@ struct AxFail: Error {
 
 /// Every call to one app waits at most this long (AXUIElementSetMessagingTimeout, set per element).
 let axMessagingTimeout: Float = 1.5
-/// A whole snapshot takes at most about this long, then answers TIMEOUT.
+/// A whole snapshot takes at most about this long: then it answers what it has read, or TIMEOUT when that is nothing.
 let axDeadline = 4.0
 let axMaxDepth = 60
 let axTextMax = 200

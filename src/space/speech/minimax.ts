@@ -149,7 +149,7 @@ export class MinimaxAdapter implements SpeechAdapter {
     const audioSeconds = told && seconds > 0 ? round(seconds) : undefined;
     const priced = this.priced(at.root, "transcribe", this.spec.asrModel, audioSeconds !== undefined ? { audioSeconds } : {});
     return {
-      text: texts.join(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(texts[0] ?? "") ? "" : " ").trim(),
+      text: texts.join(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][\p{P}\s]*$/u.test(texts[0] ?? "") ? "" : " ").trim(),
       // MiniMax does not say which language it heard: the hint, when there was one.
       language: input.language,
       segments,

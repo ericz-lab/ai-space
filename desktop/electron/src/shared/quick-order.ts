@@ -345,7 +345,7 @@ export const QO = {
 } as const;
 
 /** What Settings and the tray read of Quick Order (`state.features["quick-order"]`). */
-export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
+export type QuickOrderState = { shortcut: OrderShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean; /** What starts this client from a system shortcut. */ command: string };
 
 declare module "./ipc.ts" {
   interface Invokes {

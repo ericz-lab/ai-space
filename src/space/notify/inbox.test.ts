@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +51,35 @@ describe("Inbox", () => {
     expect(thesis).toMatchObject({ title: "task distill still failing (2 in a row)", firstAt: 1000, lastAt: 2000, action: true, unread: true, done: false, notificationId: "n_0002" });
     expect(items.find((i) => i.thread === plain)).toMatchObject({ url: "https://news.example/d/1", action: false });
     expect(inbox.summary()).toEqual({ unread: 4, open: 2 });
+  });
+
+  test("of two at the same moment the later stored one is shown; a keyed notification's own id is no thread", () => {
+    add("a", 1000, { key: "k:1", text: "first", level: "alert" });
+    const second = add("a", 1000, { key: "k:1", text: "second" });
+    const plain = add("a", 1000, { text: "alone" });
+    expect(inbox.item("k:a:k:1")).toMatchObject({ notificationId: second, text: "second", level: "info", count: 2, key: "k:1" });
+    expect(inbox.item(plain)).toMatchObject({ thread: plain, count: 1 });
+    expect(inbox.item(second)).toBeUndefined();
+    expect(inbox.mark(["k:a:k:1", plain, second, "k:a", "k:a:other"], { read: true }, 2000)).toBe(2);
+    expect(inbox.summary()).toEqual({ unread: 0, open: 0 });
+  });
+
+  test("marking a thread looks it up in an index, however long the history is", () => {
+    add("a", 1000, { key: "x" });
+    const plans: string[] = [];
+    const db = store.db;
+    const query = db.query.bind(db);
+    const seen = spyOn(db, "query").mockImplementation(((sql: string) => {
+      if (/FROM notifications/.test(sql)) plans.push(...query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail));
+      return query(sql);
+    }) as typeof db.query);
+    try {
+      inbox.mark(["k:a:x"], { read: true }, 2000);
+    } finally {
+      seen.mockRestore();
+    }
+    expect(plans).toHaveLength(2);
+    for (const p of plans) expect(p).toStartWith("SEARCH");
   });
 
   test("alerts counts recent unread alert and warn threads that are not done", () => {

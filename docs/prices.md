@@ -40,7 +40,7 @@ A price is USD per million tokens (`input`, `output`, `cacheRead`, `cacheWrite`)
 
 ```yaml
 openai/gpt-6-sol: [2, 10, 0.1, 2.5]              # input, output[, cache read, cache write], USD per million tokens
-anthropic/claude-opus-5-5: [4, 20, 0.2, 5]       # the list price anthropic-api pays, until the catalogue has it
+anthropic/claude-opus-5-6: [4, 20, 0.2, 5]       # the list price anthropic-api pays, until the catalogue has it
 relay/*: [0.5, 2]                                # every model of gateway provider "relay"
 ark/doubao-seedream-5: { perImage: 0.03 }        # a mapping for what is not priced by the token
 openai/whisper-1: { perMinute: 0.006 }
@@ -53,7 +53,7 @@ A mapping takes `input`, `output` (together), `cacheRead`, `cacheWrite`, `perIma
 ai-space's price catalogue is one JSON document: `{ schema: 1, asOf, vendors: { <vendor>: { name, asOf, source, hosts, note, models } }, modelWatch }`. It is built from the checked-in data files:
 
 - `src/space/prices/tables/openai.json`: GPT standard rates with their long-context tiers and Fast multipliers, OpenAI's speech prices;
-- `src/space/prices/tables/anthropic.json`: the Claude models the `anthropic-api` runtime names;
+- `src/space/prices/tables/anthropic.json`: the Claude models the `anthropic-api` runtime's aliases name, and the ones they named before (Haiku 5.5 with its price above 100,000 tokens);
 - `src/space/prices/tables/deepseek.json`: DeepSeek at peak. Off-peak is half, but a call's billing window is not recorded, so the peak figure is used and overstates off-peak calls;
 - `src/space/prices/tables/minimax.json`: MiniMax's speech prices on its international site;
 - `src/space/prices/tables/model-watch.json`: [Model Watch](#model-watch)'s rows.

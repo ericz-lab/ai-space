@@ -57,3 +57,14 @@ export function giveBack(taken: string, now: string): string {
   if (!taken) return now;
   return now.trim() ? `${taken}\n${now}` : taken;
 }
+
+/** `make` for everyone who needs what it makes: whoever asks for the same `key` while it is being made waits for that one. */
+export function shared<K, T>(make: () => Promise<T>): (key: K) => Promise<T> {
+  let making: { key: K; made: Promise<T> } | null = null;
+  return (key) => {
+    if (making?.key === key) return making.made;
+    const mine = { key, made: make().finally(() => { if (making === mine) making = null; }) };
+    making = mine;
+    return mine.made;
+  };
+}

@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import type { WorktreeView } from "../space/worktrees/service.ts";
 import { expandHome } from "../space/host-fs.ts";
 import { need, noMore, parseArgs } from "./args.ts";
-import { Client } from "./client.ts";
+import { turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 import { pr, prLine } from "./worktree-pr.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
@@ -14,13 +14,6 @@ import { diffVerb } from "./worktree-diff.ts";
  * turn's `SPACE_RUN_TOKEN` (and `SPACE_API_URL`) come from its environment and bind what it adds to
  * its topic and delegation; without one the operator's token is used.
  */
-
-/** The client with the turn's run token when there is one, else the operator's. */
-async function client(ctx: Ctx): Promise<Client> {
-  const base = await ctx.client();
-  const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
-}
 
 /** Making or removing a worktree waits for a big checkout, the repository's hook and what is before it in the queue; the Server has git's own limits. */
 const LONG_MS = 30 * 60_000;
@@ -61,7 +54,7 @@ const add = async (ctx: Ctx, argv: string[]) => {
   const topic = flags.topic === undefined ? undefined : Number(flags.topic.replace(/^#/, ""));
   if (topic !== undefined && (!Number.isInteger(topic) || topic <= 0)) throw new UsageError(`--topic takes a topic's number, not ${flags.topic}`);
   if (topic !== undefined && ctx.io.env.SPACE_RUN_TOKEN?.trim()) throw new UsageError("--topic is the person's: a turn's worktree belongs to its own topic");
-  const c = await client(ctx);
+  const c = await turnClient(ctx);
   const r = await c.post<{ worktree: WorktreeView; fetched: boolean | null; warning?: string }>("/api/worktrees", { repo, ...(flags.name ? { name: flags.name } : {}), ...(flags.base ? { base: flags.base } : {}), ...(topic !== undefined ? { topic } : {}) }, { timeoutMs: LONG_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const w = r.worktree;
@@ -78,7 +71,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
   const q = new URLSearchParams();
   if (flags.topic) q.set("topic", flags.topic.replace(/^#/, ""));
   if (flags.all) q.set("all", "1");
-  const c = await client(ctx);
+  const c = await turnClient(ctx);
   const r = await c.get<{ worktrees: WorktreeView[] }>(`/api/worktrees${q.size ? `?${q}` : ""}`);
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const now = Date.now();
@@ -98,7 +91,7 @@ const show = async (ctx: Ctx, argv: string[]) => {
   const { positional } = parseArgs(argv, {});
   const id = idOf(need(positional, 0, "ID"));
   noMore(positional, 1);
-  const c = await client(ctx);
+  const c = await turnClient(ctx);
   const r = await c.get<{ worktree: WorktreeView }>(`/api/worktrees/${id}`);
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const w = r.worktree;
@@ -118,7 +111,7 @@ const rm = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { force: { kind: "bool" } });
   const id = idOf(need(positional, 0, "ID"));
   noMore(positional, 1);
-  const c = await client(ctx);
+  const c = await turnClient(ctx);
   const r = await c.delete<{ worktree: WorktreeView }>(`/api/worktrees/${id}${flags.force ? "?force=1" : ""}`, { timeoutMs: LONG_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   ctx.print.line(`Worktree #${id} removed: ${r.worktree.path}. Its branch ${r.worktree.branch} stays.`);

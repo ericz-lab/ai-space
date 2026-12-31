@@ -30,7 +30,7 @@ export function QuickOrderPrefs() {
         </select>
       </label>
       {st?.taken && <p className="setnote" style={{ color: "var(--tone-warning, var(--danger))" }} role="status">{w.t("quickOrderTaken", { shortcut: orderShortcutText(saved.shortcut, s.platform) })}</p>}
-      {st?.wayland && <p className="setnote">{w.t("quickOrderUnsupported", { command: "ai-space" })}</p>}
+      {st?.wayland && <p className="setnote">{w.t("quickOrderUnsupported", { command: st.command })}</p>}
       <p className="setnote">{w.t("quickOrderShortcutBody")}</p>
       <button className="setrow setlink" onClick={() => void space.invoke("quickOrder.open")}>
         {w.t("quickOrderMenu")}

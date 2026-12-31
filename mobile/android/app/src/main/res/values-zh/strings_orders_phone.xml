@@ -6,6 +6,4 @@
     <string name="orders_phone_bad_date">请填一个真实的日期，格式 YYYY-MM-DD。</string>
     <string name="orders_phone_date">日期</string>
     <string name="orders_phone_more">更多</string>
-    <string name="orders_phone_no_turn">没有正在进行的一轮。</string>
-    <string name="orders_phone_by">由 %1$s</string>
 </resources>

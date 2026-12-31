@@ -81,7 +81,6 @@ struct GatewayProvider: Decodable, Hashable, Identifiable {
     struct UsedBy: Decodable, Hashable {
         var groups: [String] = []
         var tiers: [String] = []
-        var emptied: [String]?
     }
 
     var name: String

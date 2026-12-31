@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { type ComponentView, showLine } from "../space/components/types.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { confirm } from "./common.ts";
-import { turnClient } from "./dashboard.ts";
+import { turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 

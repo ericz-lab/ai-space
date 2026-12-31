@@ -244,6 +244,9 @@ export class NotifyService {
     if (!deliveries.some((d) => d.status === "queued")) await this.cleanupImage(notification.id);
 
     for (const name of capped) {
+      const key = `_rate-limit:${name}`;
+      // One notice a window: storing every repeat as deduped would push the app's real messages out of its history.
+      if (this.store.lastWithKey(app, key, now - CAP_WINDOW_MS)) continue;
       const until = new Date(now + CAP_WINDOW_MS).toISOString().slice(11, 16);
       void this.send(
         app,
@@ -252,7 +255,7 @@ export class NotifyService {
           title: "Notifications suppressed",
           text: `${this.appTitle(app)} sent ${CAP} notifications to "${name}" in ${CAP_WINDOW_MS / 60_000} minutes. Further ones are skipped until ${until} UTC.`,
           channels: [name],
-          key: `_rate-limit:${name}`,
+          key,
           windowMs: CAP_WINDOW_MS,
         },
         { internal: true },

@@ -140,7 +140,6 @@ class GatewayTests {
         assertEquals("https://open.bigmodel.cn/api/paas/v4", Gateway.offerBase(zhipu, GatewaySite.Intl, ""))
         assertTrue(Gateway.offerElsewhere(zhipu, GatewaySite.Intl))
         assertFalse(Gateway.offerElsewhere(zhipu, null))
-        assertTrue("zhipu" in Gateway.OFFER_NOTES)
         assertJson("""{"openai":"https://api.minimaxi.com/v1"}""", Gateway.openaiBody("https://api.minimaxi.com/v1"))
     }
 

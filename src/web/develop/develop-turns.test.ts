@@ -203,6 +203,10 @@ describe("diffs built from an edit", () => {
   test("a unified diff with file headers, a new file's content, and Codex's apply_patch", () => {
     const git = "diff --git a/x.ts b/x.ts\nindex 1..2\n--- a/x.ts\n+++ b/x.ts\n@@ -2,2 +2,2 @@\n-old\n+new\n same\ndiff --git a/y.ts b/y.ts\n--- /dev/null\n+++ b/y.ts\n@@ -0,0 +1 @@\n+fresh";
     expect(parseUnifiedDiff(git).map((f) => [f.path, f.added, f.removed])).toEqual([["x.ts", 1, 1], ["y.ts", 1, 0]]);
+    // Lines of the text that look like a file's header: a removed SQL comment, an added `++ x`.
+    const sql = parseUnifiedDiff("--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,3 @@\n select 1;\n--- old note\n+++ new note\n select 2;\n");
+    expect(sql.map((f) => [f.path, f.added, f.removed])).toEqual([["q.sql", 1, 1]]);
+    expect(sql[0]!.lines.map((l) => l.t + l.text)).toEqual([" select 1;", "--- old note", "+++ new note", " select 2;"]);
     expect(parseUnifiedDiff("line one\nline two", "new.md")).toEqual([{ path: "new.md", added: 2, removed: 0, hunks: 1, lines: [{ t: "+", text: "line one", new: 1 }, { t: "+", text: "line two", new: 2 }] }]);
     expect(parseApplyPatch("*** Begin Patch\n*** Update File: a.ts\n@@\n-x\n+y\n*** Add File: b.ts\n+z\n*** End Patch").map((f) => [f.path, f.added, f.removed])).toEqual([["a.ts", 1, 1], ["b.ts", 1, 0]]);
   });

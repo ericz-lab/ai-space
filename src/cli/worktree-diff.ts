@@ -1,6 +1,6 @@
 import type { DiffFile, WorktreeDiff } from "../space/worktrees/diff.ts";
 import { need, noMore, parseArgs } from "./args.ts";
-import { Client } from "./client.ts";
+import { turnClient } from "./common.ts";
 import { type Ctx, UsageError } from "./types.ts";
 
 /**
@@ -59,9 +59,7 @@ export const diffVerb = {
     if (!Number.isInteger(id) || id <= 0) throw new UsageError(`${raw} is not a worktree's number`);
     const q = new URLSearchParams();
     for (const p of flags.path ?? []) q.append("path", p);
-    const base = await ctx.client();
-    const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-    const c = token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
+    const c = await turnClient(ctx);
     const r = await c.get<{ diff: WorktreeDiff }>(`/api/worktrees/${id}/diff${q.size ? `?${q}` : ""}`);
     if (ctx.flags.json) return ctx.print.data(r), 0;
     for (const line of diffText(r.diff, flags.stat === true)) ctx.print.line(line);

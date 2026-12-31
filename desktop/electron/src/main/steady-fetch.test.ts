@@ -1,11 +1,12 @@
 /** What a paired Space's requests and pages do on a network that loses connections without a word (docs/remote.md#a-phones-network). */
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import type { NetworkInterfaceInfo } from "node:os";
 import { Again, networksOf, watchNetworks } from "./network-watch.ts";
 import { PageLoad } from "./page-load.ts";
 import type { ProxyFetch } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
-import { SteadyFetch } from "./steady-fetch.ts";
+import { answerBody, SteadyFetch, WriteLanes } from "./steady-fetch.ts";
 
 const hang = (signal?: AbortSignal | null) => new Promise<Response>((_, no) => signal?.addEventListener("abort", () => no(signal.reason), { once: true }));
 
@@ -19,6 +20,50 @@ function bench(dead: number, o: { on?: boolean; endsMs?: number[] } = {}) {
   const s = new SteadyFetch({ fetch, write: async (u, init) => (log.push("own"), fetch(u, init)), on: () => o.on ?? true, renew: async () => void log.push("new"), onLost: () => lost++, endsMs: o.endsMs ?? [10, 10] });
   return { s, log, lost: () => lost };
 }
+
+describe("the pools of the writes", () => {
+  /** Sends a write whose answer has the body `res` streams; the pool it went out on. */
+  function lanes() {
+    const l = new WriteLanes((n) => n);
+    const send = async (res?: EventEmitter) => {
+      let pool = -1;
+      const r = await l.send(async (p, ended) => ((pool = p), new Response(res ? answerBody(res, () => {}, ended) : null)));
+      return { pool, r };
+    };
+    return { l, send };
+  }
+
+  test("an answer still arriving keeps its pool to itself; one with no body, or that failed, frees it at once", async () => {
+    const { l, send } = lanes();
+    const chat = new EventEmitter();
+    const { pool, r } = await send(chat);
+    expect(pool).toBe(0);
+    expect((await send()).pool).toBe(1);
+    await expect(l.send(async () => Promise.reject(new Error("gone")))).rejects.toThrow("gone");
+    expect((await send()).pool).toBe(1);
+    chat.emit("data", Buffer.from("hello"));
+    chat.emit("end");
+    expect(await r.text()).toBe("hello");
+    expect((await send()).pool).toBe(0);
+  });
+
+  test("a body that fails, is let go, or ends with nobody reading it frees the pool, once", async () => {
+    const { send } = lanes();
+    for (const end of [(b: EventEmitter) => b.emit("end"), (b: EventEmitter) => b.emit("aborted"), (b: EventEmitter) => b.emit("error", new Error("lost")), (_: EventEmitter, r: Response) => r.body?.cancel()]) {
+      const body = new EventEmitter();
+      const first = await send(body);
+      expect(first.pool).toBe(0);
+      end(body, first.r);
+      const next = await send(new EventEmitter());
+      expect(next.pool).toBe(0);
+      // A late second end of the first is not the next one's.
+      body.emit("aborted");
+      const other = await send();
+      expect(other.pool).toBe(1);
+      await next.r.body?.cancel();
+    }
+  });
+});
 
 describe("a request to a paired Space", () => {
   test("a GET without an answer is asked again over a new connection", async () => {

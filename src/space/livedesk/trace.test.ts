@@ -7,6 +7,8 @@ import { redact, redactTyped, SessionTrace, TRACE_FILES_KEPT, TRACE_MEMORY, TRAC
 test("typed text is replaced by its length; other lines stay", () => {
   expect(redactTyped('click 10 20\ntype "hello \\"you\\""\nkey enter')).toBe("click 10 20\ntype <13 chars>\nkey enter");
   expect(redactTyped('  type "a"')).toBe("  type <1 chars>");
+  expect(redactTyped('replace "pa55"')).toBe("replace <4 chars>");
+  expect(redact({ ok: true, typed: { wanted: "pa55", got: "pa5", match: false } })).toEqual({ ok: true, typed: { wanted: "<4 chars>", got: "<3 chars>", match: false } });
   expect(redactTyped("typed nothing")).toBe("typed nothing");
   expect(redact({ ref: "@s1:e2", action: "setValue", value: "pa55" })).toEqual({ ref: "@s1:e2", action: "setValue", value: "<4 chars>" });
   expect(redact({ action: "press", value: "kept" })).toEqual({ action: "press", value: "kept" });

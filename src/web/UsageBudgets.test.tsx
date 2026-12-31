@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "./messages.ts";
-import { Budgets, limitLines } from "./UsageBudgets.tsx";
+import { Budgets, freeScopes, limitLines } from "./UsageBudgets.tsx";
 
 const t = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("en", key, vars);
 const zh = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("zh", key, vars);
@@ -25,4 +25,12 @@ test("the budgets section renders its heading and the add button before its data
   const html = renderToStaticMarkup(<Budgets apps={[{ id: "notes", title: "Notes" }]} />);
   expect(html).toContain("Daily budgets");
   expect(html).toContain("Add budget");
+});
+
+test("a new budget is offered only where there is none, and not before that is known", () => {
+  const apps = [{ id: "notes", title: "Notes" }, { id: "todo", title: "Todo" }];
+  expect(freeScopes([], apps)).toEqual(["", "notes", "todo"]);
+  expect(freeScopes([{}, { app: "notes" }], apps)).toEqual(["todo"]);
+  expect(freeScopes([{}, { app: "notes" }, { app: "todo" }], apps)).toEqual([]);
+  expect(renderToStaticMarkup(<Budgets apps={null} />)).toMatch(/budgets-add"[^>]*disabled/);
 });

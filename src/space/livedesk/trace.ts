@@ -100,12 +100,12 @@ export class SessionTrace {
   }
 }
 
-/** `type "secret"` lines (computer's commands) become `type <6 chars>`. */
+/** `type "secret"` and `replace "secret"` lines (computer's commands) become `type <6 chars>`. */
 export function redactTyped(s: string): string {
-  return s.replace(/(^|\n)([ \t]*type[ \t]+)"((?:[^"\\\n]|\\.)*)"?/g, (_m, start: string, cmd: string, body: string) => `${start}${cmd}<${body.length} chars>`);
+  return s.replace(/(^|\n)([ \t]*(?:type|replace)[ \t]+)"((?:[^"\\\n]|\\.)*)"?/g, (_m, start: string, cmd: string, body: string) => `${start}${cmd}<${body.length} chars>`);
 }
 
-/** Any value with typed text in it: strings are redacted, objects and arrays walked; `value` of a setValue replaced by its length. */
+/** Any value with typed text in it: strings are redacted, objects and arrays walked; `value` of a setValue and what a typing result read back (`wanted`, `got`) replaced by their length. */
 export function redact(v: unknown, depth = 0): unknown {
   if (typeof v === "string") return redactTyped(v);
   if (depth > 6) return v;
@@ -113,7 +113,8 @@ export function redact(v: unknown, depth = 0): unknown {
   if (!isFields(v)) return v;
   const o = v;
   const out: Fields = {};
-  for (const [k, x] of Object.entries(o)) out[k] = k === "value" && o.action === "setValue" && typeof x === "string" ? `<${x.length} chars>` : redact(x, depth + 1);
+  const text = (k: string) => (k === "value" && o.action === "setValue") || ((k === "wanted" || k === "got") && typeof o.match === "boolean");
+  for (const [k, x] of Object.entries(o)) out[k] = typeof x === "string" && text(k) ? `<${x.length} chars>` : redact(x, depth + 1);
   return out;
 }
 

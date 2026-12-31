@@ -229,8 +229,6 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .sc-catalogue { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .sc-card { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: var(--glass); color: inherit; font: inherit; cursor: pointer; transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease; }
 .sc-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
-.sc-card.off { opacity: 0.6; }
-.sc-why { font-size: 11px; }
 .sc-selected { border: 1px solid var(--glass-border); border-radius: 16px; padding: 12px 14px; }
 .sc-selected h4, .sc-h { margin: 0 0 4px; font-size: 14px; }
 .sc-runline { display: flex; align-items: baseline; gap: 10px; width: 100%; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 0; }
@@ -2777,10 +2775,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    ========================================================================================== */
 :root[data-widget-style="mono"] {
   --m-board: #e7e7e7; --m-card: #fafaf8; --m-coal: #1e1e1e; --m-black: #050505;
-  --m-ink: #050505; --m-ink-inv: #fafaf8; --m-muted: #585858; --m-faint: #b5b5b5;
+  --m-ink: #050505; --m-ink-inv: #fafaf8; --m-muted: #585858;
   --m-hairline: #ececec; --m-dark-rule: #2c2c2c; --m-ring: transparent; --m-raised: #dbdbdb; --m-segment-empty: #e7e7e7;
   --m-white: #fafaf8; --m-near-black: #050505; --m-tab-ink: #b5b5b5;
-  --m-lime: #ddf31c; --m-green: #34c759; --m-blue: #3c9af1;
+  --m-lime: #ddf31c; --m-green: #34c759;
   /* The theme's accent, read here before a card redefines --accent (theme.ts paints it inline on
      <html>, so a change at runtime flows through). Each card deepens it by --c-mix (below). */
   --m-accent-src: var(--accent);
@@ -2791,7 +2789,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 }
 :root[data-widget-style="mono"][data-theme="dark"] {
   --m-board: #0c0c0d; --m-card: #1c1c1e; --m-coal: #000000; --m-black: #000000;
-  --m-ink: #f2f2f2; --m-ink-inv: #f2f2f2; --m-muted: #8e8e93; --m-faint: #4a4a4d;
+  --m-ink: #f2f2f2; --m-ink-inv: #f2f2f2; --m-muted: #8e8e93;
   --m-hairline: #2a2a2c; --m-dark-rule: #2a2a2c; --m-ring: #2a2a2c; --m-raised: #37373a; --m-segment-empty: #2c2c2e;
   --m-coal-ink: #f2f2f2; --m-coal-muted: #8e8e93; --m-coal-rule: #2a2a2c; --m-coal-raised: #37373a; --m-coal-segment: #2c2c2e;
 }

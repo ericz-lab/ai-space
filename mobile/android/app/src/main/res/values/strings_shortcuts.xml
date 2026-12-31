@@ -40,7 +40,6 @@
     <string name="sc_period_next_week">Next week</string>
     <string name="sc_period_this_month">This month</string>
     <string name="sc_period_last_7_days">Last 7 days</string>
-    <string name="sc_attempts">%1$d attempts</string>
     <string name="omni_guessing">Reading the sentence with a model…</string>
     <string name="omni_guess_action">Model suggestion · fills the form</string>
     <string name="omni_guess_agent">Model suggestion · ask agent</string>

@@ -129,7 +129,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
     const { uploads, fields, hint } = await readUpload(req, limits);
     let warnings: Warning[] = [];
     // What someone changed by hand is not in the publisher's folder: say so, and where it still is.
-    const target = name ?? fields.get("name");
+    const target = (name ?? fields.get("name"))?.trim().toLowerCase(); // as `checkName` reads it
     const before = target && store.get(target) ? store.versions(target).find((v) => v.current) : undefined;
     const site = await store.publish({
       warnings: (w) => (warnings = w),
@@ -395,6 +395,8 @@ export async function servePreview(store: Store, req: Request, path: PreviewPath
   return serveFile({
     store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
     headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
+    // The frame's page has the overlay and the tab's has not, at one address: a tag that said the same let a browser show the tab's copy in the frame.
+    variant: tab ? "tab" : "frame",
     rewrite: (text, kind) => {
       const fixed = rootLinks(text, base);
       return kind === "html" && !tab ? injectOverlay(fixed, OVERLAY_PATH) : fixed;

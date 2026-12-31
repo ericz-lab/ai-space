@@ -48,6 +48,9 @@ class DeskView(
         return fx.coerceIn(0.0, 1.0) to fy.coerceIn(0.0, 1.0)
     }
 
+    /** Whether the picture reaches past the stage, so there is somewhere to pan it. */
+    val overflows: Boolean get() = width > stageW + 1 || height > stageH + 1
+
     /** Whether a point of the stage is on the picture. */
     fun contains(x: Float, y: Float): Boolean = x >= left && x <= left + width && y >= top && y <= top + height
 
@@ -92,6 +95,31 @@ class DeskView(
 }
 
 /**
+ * A second tap close to the first, soon after it, lands on the first's spot, so the host counts a double
+ * click (its own tolerance is 4 pixels, finer than a finger). The iPhone client's `DesktopTapSnap`.
+ */
+class DeskTapSnap(private val within: Float) {
+    private class Tap(val at: Pair<Double, Double>, val x: Float, val y: Float, val t: Long)
+
+    private var last: Tap? = null
+
+    /** Where a tap at the stage's [x] and [y], the picture's fractions [at], clicks. */
+    fun place(at: Pair<Double, Double>, x: Float, y: Float, t: Long): Pair<Double, Double> {
+        val l = last
+        val spot = if (l != null && t - l.t <= INTERVAL_MS && hypot(x - l.x, y - l.y) <= within) l.at else at
+        last = Tap(spot, x, y, t)
+        return spot
+    }
+
+    companion object {
+        const val INTERVAL_MS = 500L
+
+        /** In dp. */
+        const val WITHIN_DP = 24
+    }
+}
+
+/**
  * Touch on the remote picture, in the two ways phone viewers such as RustDesk offer (docs/desktop.md,
  * "touch as a trackpad on a phone"):
  *
@@ -102,7 +130,8 @@ class DeskView(
  *   together scroll (the wheel).
  *
  * In both, a two-finger tap is a right click (at the cursor, or between the fingers), and two fingers
- * pinch to zoom the phone's view and (in touch mode) move to pan it. Pure: the page feeds it the
+ * pinch to zoom the phone's view. In touch mode two fingers moving together scroll the machine too, or pan
+ * the picture while it reaches past the stage. Pure: the page feeds it the
  * fingers with their times and calls [longPress] when a finger has rested long enough; what it means
  * comes out through [Out], positions already as fractions of the picture.
  */
@@ -110,6 +139,8 @@ class DeskTouch(
     val view: DeskView,
     /** How far a finger moves before it is a drag rather than a tap, in stage pixels. */
     private val slop: Float,
+    /** How far a second tap may be from the first and still land on its spot ([DeskTapSnap]), in stage pixels. */
+    snapWithin: Float,
     private val out: Out,
 ) {
     interface Out {
@@ -150,6 +181,7 @@ class DeskTouch(
     private class Finger(val id: Long, var x: Float, var y: Float)
 
     private val fingers = LinkedHashMap<Long, Finger>()
+    private val snap = DeskTapSnap(snapWithin)
     private var phase = Phase.idle
     private var downAt = 0L
     private var startX = 0f
@@ -164,6 +196,7 @@ class DeskTouch(
     private var lastCx = 0f
     private var lastCy = 0f
     private var twoZoom = false
+    private var twoScrolls = false
     private var startSpan = 0f
     private var wheelX = 0.0
     private var wheelY = 0.0
@@ -188,6 +221,7 @@ class DeskTouch(
                 twoAt = t
                 twoMoved = false
                 twoZoom = false
+                twoScrolls = input && (mode == DeskPointer.trackpad || !view.overflows)
                 wheelX = 0.0
                 wheelY = 0.0
                 val (cx, cy, span) = centre()
@@ -255,7 +289,7 @@ class DeskTouch(
             Phase.pending -> {
                 if (fingers.isEmpty() && input) {
                     // A tap: a click where the finger was, or at the trackpad's cursor.
-                    val (fx, fy) = if (mode == DeskPointer.touch) view.fraction(startX, startY) else cursorX to cursorY
+                    val (fx, fy) = if (mode == DeskPointer.touch) snap.place(view.fraction(startX, startY), startX, startY, t) else cursorX to cursorY
                     click(fx, fy, 1)
                 }
             }
@@ -294,8 +328,12 @@ class DeskTouch(
         phase = Phase.idle
     }
 
-    /** Whether a long press is still possible: the page arms a timer while this is true. */
-    val waitingForLongPress: Boolean get() = phase == Phase.pending && fingers.size == 1
+    /**
+     * How long after [now] the finger will have rested for a long press, counted from when it went down: the
+     * page arms its timer with it after every event. Null while no long press is possible.
+     */
+    fun untilLongPress(now: Long): Long? =
+        if (input && phase == Phase.pending && fingers.size == 1) (downAt + LONG_PRESS_MS - now).coerceAtLeast(0) else null
 
     /** Puts the trackpad's cursor at a fraction of the picture (a new session starts it in the middle). */
     fun placeCursor(x: Double, y: Double) {
@@ -347,16 +385,21 @@ class DeskTouch(
         val dy = cy - lastCy
         if (!twoMoved && (abs(span - lastSpan) > slop || hypot(dx, dy) > slop)) twoMoved = true
         if (!twoMoved) return
-        if (mode == DeskPointer.touch || !input) {
+        if (!twoScrolls) {
             // Pinch zooms the view, the two fingers together pan it.
             if (lastSpan > 0f && span > 0f) view.zoomBy(span / lastSpan, cx, cy)
             view.panBy(dx, dy)
             out.changed()
         } else {
-            // Trackpad: a pinch zooms the view; two fingers moving together scroll.
-            if (!twoZoom && abs(span - startSpan) > slop * 2) twoZoom = true
+            // A pinch zooms the view; two fingers moving together scroll.
+            if (!twoZoom && abs(span - startSpan) > slop * 2) {
+                twoZoom = true
+                wheelX = 0.0
+                wheelY = 0.0
+            }
             if (twoZoom && lastSpan > 0f && span > 0f) {
                 view.zoomBy(span / lastSpan, cx, cy)
+                if (mode == DeskPointer.touch) view.panBy(dx, dy)
                 out.changed()
             } else if (!twoZoom) {
                 // Content follows the fingers: moving them up scrolls down.

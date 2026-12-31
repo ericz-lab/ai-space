@@ -460,6 +460,8 @@ test("app agents pick a chat runtime through the app's model layers and the spac
     away = "claude/intermediate";
     const listed = ((await (await fetch(`${url}/api/agents`)).json()) as { agents: { id: string; defaultModel?: string; standIn?: string }[] }).agents;
     expect(listed.find((a) => a.id === "space/assistant")).toMatchObject({ defaultModel: "codex/basic", standIn: "claude/intermediate" });
+    // A team member's own model is what answers, so it is what the list names.
+    expect(listed.find((a) => a.id === "space/engineer")).toMatchObject({ runtime: "claude", defaultModel: "claude/basic" });
     expect(listed.filter((a) => a.id === "space/engineer" || !a.id.startsWith("space/")).filter((a) => a.standIn)).toEqual([]);
     expect((await chat("planner")).session).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
     const own = await fetch(`${url}/api/agents/space/assistant/chat`, { method: "POST", body: JSON.stringify({ message: "hello" }) });

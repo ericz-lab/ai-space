@@ -23,6 +23,8 @@
  * drive's pictures of it (`--livedesk-shots=<dir>`, src/main/drive/livedesk-shots.ts).
  */
 import { app, globalShortcut } from "electron";
+import { keySession } from "../../shared/key-modes.ts";
+import { ownCommand } from "../own-command.ts";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
 import { parseVoiceSettings } from "../../shared/dictation.ts";
@@ -124,7 +126,7 @@ export const liveDeskFeature: Feature = {
         stopped: t("liveDeskOperatorStopped"),
         front: t("liveDeskOperatorFront"),
       },
-      reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked") },
+      reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked"), "server stopping": t("liveDeskReasonStopping") },
       errors: {
         unavailable: t("liveDeskErrorUnavailable"),
         busy: t("liveDeskErrorBusy"),
@@ -199,7 +201,7 @@ export const liveDeskFeature: Feature = {
     function publish(): void {
       const { shortcut } = settings();
       const accelerator = liveDeskAccelerator(shortcut, platform);
-      const state: LiveDeskState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !quiet, wayland: platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland", running: desk.running, recordable: recordable(), recordableForced: forced };
+      const state: LiveDeskState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !quiet, wayland: keySession(platform, process.env) === "wayland", command: ownCommand(), running: desk.running, recordable: recordable(), recordableForced: forced };
       ctx.state.feature(NAME, state);
     }
 

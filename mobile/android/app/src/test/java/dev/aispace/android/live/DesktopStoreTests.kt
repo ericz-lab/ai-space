@@ -196,6 +196,79 @@ class DesktopStoreTests {
         assertTrue(!s.live)
     }
 
+    @Test fun aDroppedSessionIsTriedOnAndItsPlaceGivenBack() = runBlocking {
+        answers["GET /api/desktop"] = json(status)
+        val host = CopyOnWriteArrayList<WebSocket>()
+        val pinged = java.util.concurrent.atomic.AtomicInteger(0)
+        var ids = 0
+        // What the ticket's route says before it gives one again.
+        val refusals = java.util.concurrent.ConcurrentLinkedQueue<MockResponse>()
+        answers["POST /api/desktop/sessions"] = {
+            refusals.poll() ?: MockResponse().setBody("""{"ok":true,"id":"s${++ids}","ticket":"t"}""")
+        }
+        answers["GET /api/desktop/ws"] = {
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    host.add(webSocket)
+                    webSocket.send("""{"type":"ready","mode":"pictures","modes":["pictures"],"width":640,"height":400,"input":true,"quality":"auto","path":"local","display":1}""")
+                    webSocket.send(DeskFrame.encode(DeskFrame.PICTURE, true, 1, 0.0, byteArrayOf(-1, -40, -1)).toByteString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.contains("\"ping\"")) pinged.incrementAndGet()
+                }
+            })
+        }
+        val asked = CopyOnWriteArrayList<Long>()
+        val gate = kotlinx.coroutines.channels.Channel<Unit>()
+        val store = DesktopStore(SpaceApi(server.url("/").toUri(), CookieSource.none), scope, sleep = {
+            asked.add(it / 1000)
+            gate.receive()
+        })
+        store.sink = object : DeskSink {
+            override fun frame(frame: DeskFrame, host: DeskSinkHost) {
+                host.ack(frame.num, frame.data.size)
+                host.drawn(640, 400)
+            }
+            override fun restart() {}
+        }
+        withContext(scope.coroutineContext) { store.refresh() }
+        on { store.connect("here") }
+        val s = store.session!!
+        until("the first picture") { s.info?.drawn == true }
+        repeat(3) { refusals.add(MockResponse().setResponseCode(502)) }
+        refusals.add(MockResponse().setResponseCode(429).setBody("""{"ok":false,"error":"2 desktop sessions already open; close one first"}"""))
+        repeat(2) { refusals.add(MockResponse().setResponseCode(502)) }
+        host[0].close(1001, null)
+        for (n in 1..7) {
+            until("wait $n") { asked.size == n }
+            assertTrue(s.reconnecting && s.info?.state == DeskInfo.State.connecting)
+            gate.send(Unit)
+        }
+        // It goes on past the relock grace; the full house gave the dropped session's place back.
+        until("the second session") { host.size == 2 && s.info?.drawn == true && !s.reconnecting }
+        assertEquals(listOf(1L, 2L, 4L, 8L, 15L, 15L, 15L), asked.toList())
+        until("the first one's end") { requests.any { it.method == "DELETE" } }
+        assertEquals(listOf("/api/desktop/sessions/s1"), requests.filter { it.method == "DELETE" }.map { it.path })
+        // Open while the network changes: the host is asked whether it is there.
+        on { store.wake() }
+        until("the ping") { pinged.get() == 1 }
+        // Dropped again, and the network came back: no waiting.
+        host[1].close(1001, null)
+        until("the wait") { asked.size == 8 }
+        on { store.wake() }
+        until("the third session") { host.size == 3 && s.info?.drawn == true && !s.reconnecting }
+        until("the second one's end") { requests.any { it.method == "DELETE" && it.path == "/api/desktop/sessions/s2" } }
+        // A refusal is an answer: it is said, not asked again.
+        refusals.add(MockResponse().setResponseCode(404).setBody("""{"ok":false,"error":"desktop is not enabled"}"""))
+        host[2].close(1001, null)
+        until("the wait") { asked.size == 9 }
+        gate.send(Unit)
+        until("the closed card") { s.info?.state == DeskInfo.State.closed }
+        assertEquals("desktop is not enabled", s.info?.note)
+        assertTrue(!s.reconnecting && asked.size == 9)
+    }
+
     @Test fun aComposedWordPasteAndLockGoToTheHost() = runBlocking {
         answers["GET /api/desktop"] = json(status)
         answers["POST /api/desktop/sessions"] = json("""{"ok":true,"id":"s2","ticket":"t2","expiresIn":30,"modes":["pictures"],"quality":"auto"}""")

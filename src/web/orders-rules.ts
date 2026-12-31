@@ -71,7 +71,6 @@ export const DIRECTOR_LEAD: LeadView = { agent: DIRECTOR_AGENT, role: "director"
 export const leadOf = (topic: Pick<TopicView, "lead">): LeadView => topic.lead ?? DIRECTOR_LEAD;
 /** A member's or a lead's name in the panel's language. */
 export const nameIn = (lang: Lang, x: { title: string; i18n?: { zh?: { title?: string } } }) => (lang === "zh" && x.i18n?.zh?.title) || x.title;
-/** Whether a member runs on another machine (`<peer>/<app>/<agent>`), and which. */
 /**
  * A member's name in the language, looked up by role in the current team (so a delegation or a
  * topic stored with the English title is drawn as 工程师 in Chinese), else the stored name.
@@ -85,6 +84,7 @@ export function memberName(lang: Lang, members: readonly { role: string; title: 
 export const delegateLabel = (lang: Lang, members: Parameters<typeof memberName>[1], d: Pick<DelegationView, "to">) =>
   memberName(lang, members, d.to.role, d.to.title || d.to.role || d.to.agent);
 
+/** Whether a member runs on another machine (`<peer>/<app>/<agent>`), and which. */
 export const machineOf = (agent: string) => (agent.split("/").length === 3 ? agent.split("/")[0]! : "");
 
 /** The left column's groups, in this order. */

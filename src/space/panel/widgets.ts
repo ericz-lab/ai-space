@@ -48,14 +48,18 @@ export type WidgetView = {
 
 const MAX_ITEMS = 20;
 const ERROR_RETRY_MS = 30_000;
+/** How long a read waits for a source it has an earlier answer of. The panel asks again only minutes later, so a source that answers at once is waited for. */
+const REFRESH_WAIT_MS = 1_000;
 
 export class WidgetFeed {
   /** The payloads as the sources sent them, links unresolved: each read resolves them for its viewer. */
   private readonly cache = new Map<string, { at: number; data: WidgetResult }>();
+  /** The reads of a source under way, by widget: whoever asks meanwhile shares them. */
+  private readonly loading = new Map<string, Promise<WidgetResult>>();
 
   constructor(
     private readonly registry: AppRegistry,
-    private readonly opts: { fetch?: typeof fetch; timeoutMs?: number; appFetch?: (app: string, path: string, init: RequestInit) => Promise<Response> } = {},
+    private readonly opts: { fetch?: typeof fetch; timeoutMs?: number; refreshWaitMs?: number; appFetch?: (app: string, path: string, init: RequestInit) => Promise<Response> } = {},
   ) {}
 
   /**
@@ -93,14 +97,33 @@ export class WidgetFeed {
     // should not leave the card on its error for a whole `refresh`.
     const ttl = hit?.data.ok === false ? Math.min(w.refreshMs, ERROR_RETRY_MS) : w.refreshMs;
     if (hit && Date.now() - hit.at < ttl) return { ...base, ...withLinks(at, hit.data) };
-    const data = await this.fetchItems(m, w);
-    this.cache.set(id, { at: Date.now(), data });
+    const load = this.load(id, m, w);
+    // One slow source must not hold back every card: past a moment its last answer stands, and the
+    // next read has the new one. Only a widget never read before waits for its source.
+    const data = hit ? await within(load, this.opts.refreshWaitMs ?? REFRESH_WAIT_MS, hit.data) : await load;
     return { ...base, ...withLinks(at, data) };
+  }
+
+  /** Reads the source into the cache, once for everyone who asks while it is under way. */
+  private load(id: string, m: Manifest, w: ManifestWidget): Promise<WidgetResult> {
+    const running = this.loading.get(id);
+    if (running) return running;
+    const load: Promise<WidgetResult> = this.fetchItems(m, w).then((data) => {
+      // Invalidated meanwhile: what this read saw is from before an action.
+      if (this.loading.get(id) === load) {
+        this.loading.delete(id);
+        this.cache.set(id, { at: Date.now(), data });
+      }
+      return data;
+    });
+    this.loading.set(id, load);
+    return load;
   }
 
   /** Forgets a widget's cached payload: the next read fetches the source. */
   invalidate(id: string): void {
     this.cache.delete(id);
+    this.loading.delete(id);
   }
 
   /** The `items` widget of an active app, with the manifest its viewer's links resolve against, or undefined. */
@@ -194,6 +217,17 @@ export class WidgetFeed {
     } catch (e) {
       return { ok: false, error: String((e as Error).message ?? e).slice(0, 200) };
     }
+  }
+}
+
+/** The promise's value, or `fallback` when it takes longer than `ms`. */
+async function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

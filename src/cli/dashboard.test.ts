@@ -63,3 +63,14 @@ test("the help of both nouns fits a screen, with an example for every verb", asy
     expect(out.slice(out.indexOf("Examples:") + 1)).toHaveLength(verbs);
   }
 });
+
+test("in an agent's turn another Space is asked for by the turn's own Space, and never gets the turn's token", async () => {
+  const r = await runCli(["dashboard", "list", "--url", "http://other:8700"], (t) => {
+    t.scripted.reply({ status: 200, body: { ok: true } });
+    t.scripted.reply({ status: 200, body: { dashboards: [] } });
+  }, { env: { ...TURN.env, SPACE_API_URL: "http://127.0.0.1:8711" } });
+  expect(r.calls.map((c) => [c.url, c.headers.authorization])).toEqual([
+    ["http://127.0.0.1:8711/api/permissions/elsewhere", "Bearer srt_turn"],
+    ["http://other:8700/api/dashboards", "Bearer op-token"],
+  ]);
+});

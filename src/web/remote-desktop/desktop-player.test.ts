@@ -8,15 +8,16 @@ raf.cancelAnimationFrame ??= () => {};
 (globalThis as unknown as { requestAnimationFrame?: (fn: () => void) => number }).requestAnimationFrame ??= () => 1;
 
 /** A socket that records what the player sends, and a canvas that is only an event target. */
-function rig(opts: { metaAsCtrl?: boolean }) {
+function rig(opts: { metaAsCtrl?: boolean; macViewer?: boolean }) {
   const sent: Record<string, unknown>[] = [];
   const ws = { readyState: 1, binaryType: "", send: (s: string) => sent.push(JSON.parse(s)), close: () => {} } as unknown as WebSocket & { onmessage: (e: { data: string }) => void };
   const canvas = Object.assign(new EventTarget(), { getContext: () => null, focus: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) }) as unknown as HTMLCanvasElement;
+  const lock = { on: false };
   const player = new DesktopPlayer(ws, canvas, () => {}, opts);
   ws.onmessage({ data: JSON.stringify({ type: "ready", mode: "video", modes: ["video"], width: 100, height: 100, encoder: "x264enc", input: true, idleMs: 0 }) });
-  const key = (type: "keydown" | "keyup", code: string, key: string) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, key }));
+  const key = (type: "keydown" | "keyup", code: string, key: string) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code, key, getModifierState: () => lock.on }));
   const pointer = (type: string, x: number, y: number, buttons: number) => canvas.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, clientX: x, clientY: y, buttons }));
-  return { player, sent, key, pointer, pointers: () => sent.filter((m) => m.type === "pointer").map(({ x, y, buttons }) => [x, y, buttons]), keys: () => sent.filter((m) => m.type === "key").map((m) => `${m.down ? "down" : "up"} ${m.code}`) };
+  return { player, sent, lock, key, pointer, pointers: () => sent.filter((m) => m.type === "pointer").map(({ x, y, buttons }) => [x, y, buttons]), keys: () => sent.filter((m) => m.type === "key").map((m) => `${m.down ? "down" : "up"} ${m.code}`) };
 }
 
 test("⌘ as Ctrl sends the Command keys as Control and lets every key go when ⌘ is released", () => {
@@ -26,6 +27,19 @@ test("⌘ as Ctrl sends the Command keys as Control and lets every key go when �
   // A Mac browser sends no keyup for C released while ⌘ is down.
   r.key("keyup", "MetaLeft", "Meta");
   expect(r.keys()).toEqual(["down ControlLeft", "down KeyC", "up ControlLeft", "up KeyC"]);
+});
+
+test("Caps Lock from a Mac goes with the lock's state; from another system as the key it is", () => {
+  const mac = rig({ macViewer: true });
+  mac.lock.on = true;
+  mac.key("keydown", "CapsLock", "CapsLock");
+  mac.key("keydown", "KeyA", "A");
+  mac.lock.on = false;
+  mac.key("keyup", "CapsLock", "CapsLock");
+  expect(mac.sent.filter((m) => m.type === "key").map((m) => [m.code, m.down, m.caps])).toEqual([["CapsLock", true, true], ["KeyA", true, undefined], ["CapsLock", false, false]]);
+  const other = rig({});
+  other.key("keydown", "CapsLock", "CapsLock");
+  expect(other.sent.at(-1)).toEqual({ type: "key", code: "CapsLock", key: "", down: true, repeats: true });
 });
 
 test("without the mapping ⌘ stays the Meta key", () => {

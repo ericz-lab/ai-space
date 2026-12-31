@@ -68,7 +68,7 @@ export async function checkScope(target: string, workspace: string): Promise<{ p
   }
   const upstream = await git(dir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}");
   const base = upstream.code === 0 ? upstream.out.trim() : (await git(dir, "rev-parse", "--verify", "-q", "origin/main")).code === 0 ? "origin/main" : "";
-  if (base) for (const f of (await git(dir, "diff", "--name-only", `${base}...HEAD`)).out.split("\n").filter(Boolean)) files.add(f);
+  if (base) for (const f of (await git(dir, "diff", "--name-only", "-z", `${base}...HEAD`)).out.split("\0").filter(Boolean)) files.add(f);
 
   for (const f of files) {
     if (forbiddenPath(f)) problems.push(`${f}: secret, data or dependency files are never part of a fix`);

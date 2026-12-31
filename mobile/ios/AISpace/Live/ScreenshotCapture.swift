@@ -46,6 +46,8 @@ final class ScreenshotCapture: ObservableObject {
     private var api: SpaceAPI?
     private var available: Bool?
     private var dismissTask: Task<Void, Never>?
+    /// The read an accepted offer started; closing the card ends it.
+    private var readTask: Task<Void, Never>?
     /// Opens a Spark idea's page in the app.
     var openPage: ((URL) -> Void)?
 
@@ -95,6 +97,7 @@ final class ScreenshotCapture: ObservableObject {
 
     func dismiss() {
         dismissTask?.cancel()
+        readTask?.cancel()
         withAnimation { phase = .idle }
         picture = nil
         text = ""
@@ -106,13 +109,16 @@ final class ScreenshotCapture: ObservableObject {
         if let target { choose(target) }
         dismissTask?.cancel()
         phase = .loading
-        Task {
+        readTask = Task {
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard !Task.isCancelled else { return }
             guard status == .authorized || status == .limited else {
                 phase = .needsPick(String(localized: "Photos access is off, so pick the screenshot."))
                 return
             }
-            if let data = await Self.newestScreenshot(after: noticed), let picture = Self.picture(from: data) {
+            let data = await Self.newestScreenshot(after: noticed)
+            guard !Task.isCancelled else { return }
+            if let data, let picture = Self.picture(from: data) {
                 self.picture = picture
                 phase = .composing
             } else {

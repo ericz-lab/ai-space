@@ -302,7 +302,6 @@ describe("peer side", () => {
     expect(plain.headers.get("content-encoding")).toBeNull();
     expect(((await plain.json()) as Body).name).toBe("peer-box");
     expect((await fetch(`${peerBase}/api/peer/apps/media/icon`)).status).toBe(401);
-    expect((await get(peerBase, "/api/peer/apps/media/appcolor", { headers: { authorization: "Bearer s3cret" } })).body).toEqual({ ok: true, color: "#abcdef" });
   });
 });
 
@@ -381,7 +380,6 @@ describe("hub", () => {
     const embed = await fetch(`${hub}/api/peers/david/widgets/media/board/embed?theme=dark`);
     expect(await embed.text()).toBe("<html>board dark</html>");
     expect(embed.headers.get("content-security-policy")).toBe("sandbox allow-scripts");
-    expect((await get(hub, "/api/peers/david/apps/media/appcolor")).body).toEqual({ ok: true, color: "#abcdef" });
 
     const chat = await fetch(`${hub}/api/peers/david/agents/media/helper/chat`, jsonInit("POST", { message: "hello" }));
     expect(chat.headers.get("content-type")).toContain("text/event-stream");

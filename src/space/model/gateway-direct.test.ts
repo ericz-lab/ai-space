@@ -11,7 +11,7 @@ import { createModelRoutes } from "./api.ts";
 import { gatewayModelOptions } from "./app-models.ts";
 import { ModelService } from "./service.ts";
 import { ModelStore } from "./store.ts";
-import { parseImageInput } from "./spec.ts";
+import { parseImageInput, parseRunInput } from "./spec.ts";
 
 /**
  * An app's call that names a gateway model (docs/model.md#models): it goes to the built-in model
@@ -45,7 +45,7 @@ function vendor() {
 
 function gatewayOver(vendorUrl: string) {
   const yaml =
-    `providers:\n  ds: { messages: '${vendorUrl}', apiKeyEnv: K, models: [deepseek-chat, down] }\n  oa: { openai: '${vendorUrl}/v1', apiKeyEnv: K, models: [gpt-image-1, tts-1], kinds: { gpt-image-1: image, tts-1: tts } }\n  gm: { preset: gemini, apiKeyEnv: K, models: [live-1], kinds: { live-1: realtime } }\n` +
+    `providers:\n  ds: { messages: '${vendorUrl}', apiKeyEnv: K, models: [deepseek-chat, down] }\n  or: { messages: '${vendorUrl}', apiKeyEnv: K, models: [author/chat-4.5] }\n  oa: { openai: '${vendorUrl}/v1', apiKeyEnv: K, models: [gpt-image-1, tts-1], kinds: { gpt-image-1: image, tts-1: tts } }\n  gm: { preset: gemini, apiKeyEnv: K, models: [live-1], kinds: { live-1: realtime } }\n` +
     `groups:\n  fast: [ds/down, ds/deepseek-chat]\n  draw: [oa/gpt-image-1]\n`;
   const { config } = parseGatewayYaml(yaml, { K: "sk-vendor" });
   const gateway = new ModelGateway({ config, log: () => {} });
@@ -83,6 +83,15 @@ describe("a gateway model, called directly", () => {
     // What answered is in the trace, under no runtime.
     expect(call.trace?.tries).toEqual([expect.objectContaining({ model: "ds/deepseek-chat", ok: true, served: "ds/deepseek-chat" })]);
     expect(call.trace!.tries[0]!.runtime).toBeUndefined();
+  });
+
+  test("a model whose own name has a slash (OpenRouter's author/model): the request takes it, and the vendor gets it whole", async () => {
+    const v = vendor();
+    const service = new ModelService({ store, runtimes: claudeOnly(fakeModelBin()), log: () => {}, gateway: { link: gatewayOver(v.url).link } });
+    const { outcome } = await service.run("notes", parseRunInput({ prompt: "hi", model: "or/author/chat-4.5" }));
+    expect(outcome).toMatchObject({ ok: true, served: "or/author/chat-4.5" });
+    expect(v.seen[0]!.body.model).toBe("author/chat-4.5");
+    expect(parseImageInput({ prompt: "hi" }, { model: "or/vendor/painter-1" }).model).toBe("or/vendor/painter-1");
   });
 
   test("a group: the gateway's own failover answers, and the row keeps the group asked for and what served it", async () => {
@@ -170,6 +179,7 @@ describe("a gateway model, called directly", () => {
       { value: "fast", gateway: "text", model: "fast" },
       { value: "ds/deepseek-chat", gateway: "text", model: "ds/deepseek-chat" },
       { value: "ds/down", gateway: "text", model: "ds/down" },
+      { value: "or/author/chat-4.5", gateway: "text", model: "or/author/chat-4.5" },
       { value: "draw", gateway: "image", model: "draw" },
       { value: "oa/gpt-image-1", gateway: "image", model: "oa/gpt-image-1" },
     ]);

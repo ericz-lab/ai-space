@@ -444,13 +444,7 @@ class SpaceApi(
         throw IOException("no answer")
     }
 
-    /** A 403 with a word of the Space's own is a route that is not open to a device; no sign-in changes that. */
-    private fun check(r: Fetched) {
-        if (isRemote && r.status == 403) {
-            Json.obj(String(r.body, StandardCharsets.UTF_8))?.str("error")?.let { throw SpaceApiError.Http(403, it) }
-        }
-        check(r.status, r.finalUrl, r.body, base)
-    }
+    private fun check(r: Fetched) = check(r.status, r.finalUrl, r.body, base)
 
     private fun hear(status: Int, body: ByteArray) {
         if (isRemote && status == 401 && SpaceCheck.isUnpaired(status, String(body, StandardCharsets.UTF_8))) onUnpaired()
@@ -522,11 +516,13 @@ class SpaceApi(
         val sharedClient: OkHttpClient by lazy { OkHttpClient() }
 
         /**
-         * Maps an answer to an error: a redirect, 401 or 403 means sign in, and so does an answer
-         * that ended on another origin; any other non-2xx carries the server's `error` text.
+         * Maps an answer to an error: a redirect, a 401 and an access layer's 403 mean sign in, and so does
+         * an answer that ended on another origin; any other non-2xx, a 403 in the Space's own words among
+         * them, carries the server's `error` text.
          */
         fun check(status: Int, finalUrl: URI?, body: ByteArray, expected: URI) {
             if (finalUrl != null && !ConnectionRules.sameOrigin(finalUrl, expected)) throw SpaceApiError.AuthenticationRequired
+            SpaceCheck.refusal(status, String(body, StandardCharsets.UTF_8))?.let { throw SpaceApiError.Http(status, it) }
             when {
                 status in 200..299 -> return
                 status in 300..399 || status == 401 || status == 403 -> throw SpaceApiError.AuthenticationRequired

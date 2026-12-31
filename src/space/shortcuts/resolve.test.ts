@@ -41,6 +41,10 @@ describe("parseConversion", () => {
     }
   });
 
+  test("three letters that are no currency are words", () => {
+    for (const text of ["2026 budget", "100 people", "30 min run", "5 the end"]) expect([text, parseConversion(text)]).toEqual([text, null]);
+  });
+
   test("every connector, any case, a question mark, spaces or none", () => {
     for (const c of CONNECTORS) {
       for (const text of [`100 usd ${c} cny`, `100USD${c}CNY`, `  100 Usd ${c.toUpperCase()} cNy ？`, `100 usd ${c} cny?`]) {
@@ -66,7 +70,7 @@ const TIME: ActionInput = { name: "t", type: "time", label: "Time" };
 const PERIOD: ActionInput = { name: "p", type: "period", label: "Period" };
 const pad = (n: number) => String(n).padStart(2, "0");
 
-type Phrase = { text: string; h: number; m: number; pm: boolean; am: boolean };
+type Phrase = { text: string; h: number; m: number; pm: boolean; am: boolean; night?: boolean };
 
 /** Every way the box reads a time of day, for one hour and minute. */
 function phrases(h: number, m: number): Phrase[] {
@@ -76,7 +80,7 @@ function phrases(h: number, m: number): Phrase[] {
     out.push({ text: body, h, m: min, pm: false, am: false });
     out.push({ text: `上午${body}`, h, m: min, pm: false, am: false });
     out.push({ text: `下午${body}`, h, m: min, pm: true, am: false });
-    out.push({ text: `晚上 ${body}`, h, m: min, pm: true, am: false });
+    out.push({ text: `晚上 ${body}`, h, m: min, pm: true, am: false, night: true });
     out.push({ text: `${body}pm`, h, m: min, pm: true, am: false });
     out.push({ text: `${body} am`, h, m: min, pm: false, am: true });
   }
@@ -84,10 +88,14 @@ function phrases(h: number, m: number): Phrase[] {
   return out;
 }
 
-/** The reference: pm adds twelve below noon, 12 am is midnight, anything past 23:59 is not a time. */
+/** Twelve (or zero) at night: the midnight that ends the day. */
+const midnight = (p: Phrase) => Boolean(p.night) && p.h % 12 === 0 && p.h <= 12;
+
+/** The reference: pm adds twelve below noon, 12 am is midnight, twelve at night is 00:00, anything past 23:59 is not a time. */
 function expected(p: Phrase): string | undefined {
   let h = p.h;
-  if (p.pm && h < 12) h += 12;
+  if (midnight(p)) h = 0;
+  else if (p.pm && h < 12) h += 12;
   if (p.am && h === 12) h = 0;
   return h <= 23 && p.m <= 59 ? `${pad(h)}:${pad(p.m)}` : undefined;
 }
@@ -102,10 +110,10 @@ describe("extractWhen", () => {
         for (const p of phrases(h, m)) {
           const want = expected(p);
           const alone = extractWhen(`写报告 ${p.text}`, [DATE, TIME], TZ, NOW);
-          expect([p.text, alone]).toEqual([p.text, want ? { text: "写报告", args: { d: "today", t: want } } : { text: `写报告 ${p.text}`, args: {} }]);
+          expect([p.text, alone]).toEqual([p.text, want ? { text: "写报告", args: { d: midnight(p) ? "tomorrow" : "today", t: want } } : { text: `写报告 ${p.text}`, args: {} }]);
           if (!want) continue;
           // A date in the text stays; the time does not replace it with today.
-          expect([p.text, extractWhen(`明天 ${p.text} 写报告`, [DATE, TIME], TZ, NOW)]).toEqual([p.text, { text: "写报告", args: { d: "tomorrow", t: want } }]);
+          expect([p.text, extractWhen(`明天 ${p.text} 写报告`, [DATE, TIME], TZ, NOW)]).toEqual([p.text, { text: "写报告", args: { d: midnight(p) ? addDays(TODAY, 2) : "tomorrow", t: want } }]);
           // A time input on its own reads the same value (captureInput's time path).
           expect([p.text, captureInput(action([TIME]), "t", p.text, TZ, NOW)]).toEqual([p.text, want]);
           // A time is read only when the action also has a date.
@@ -115,13 +123,33 @@ describe("extractWhen", () => {
     }
   });
 
+  test("twelve at night ends the day named; twelve before dawn starts it, and noon stays noon", () => {
+    const cases: [string, string, string][] = [
+      ["明天晚上12点 开会", addDays(TODAY, 2), "00:00"], ["明晚12点 开会", addDays(TODAY, 2), "00:00"], ["今晚12点 开会", "tomorrow", "00:00"], ["今天晚上12点半 开会", "tomorrow", "00:30"],
+      ["2026-12-31 晚上12点 开会", "2027-01-01", "00:00"], ["今晚8点 开会", "today", "20:00"], ["明天晚上11点 开会", "tomorrow", "23:00"],
+      ["明天凌晨12点 开会", "tomorrow", "00:00"], ["明天凌晨3点 开会", "tomorrow", "03:00"], ["tomorrow 12am 开会", "tomorrow", "00:00"], ["tomorrow 12pm 开会", "tomorrow", "12:00"], ["明天12点 开会", "tomorrow", "12:00"],
+    ];
+    for (const [text, d, t] of cases) expect([text, extractWhen(text, [DATE, TIME], TZ, NOW)]).toEqual([text, { text: "开会", args: { d, t } }]);
+    expect(extractWhen("明天中午12点 开会", [DATE, TIME], TZ, NOW).args).toEqual({ d: "tomorrow", t: "12:00" });
+    // Without an hour the word is part of the text.
+    expect(extractWhen("今晚看电影", [DATE, TIME], TZ, NOW)).toEqual({ text: "今晚看电影", args: {} });
+    // A time slot of its own cannot move the date beside it, so it does not take the phrase.
+    expect(captureInput(action([DATE, TIME]), "t", "晚上12点", TZ, NOW)).toBeUndefined();
+    expect(captureInput(action([DATE, TIME]), "t", "晚上11点", TZ, NOW)).toBe("23:00");
+  });
+
+  test("a number that only ends in an hour is no time of day", () => {
+    expect(extractWhen("兑换100点积分", [DATE, TIME], TZ, NOW)).toEqual({ text: "兑换100点积分", args: {} });
+    expect(extractWhen("buy 100pm things", [DATE, TIME], TZ, NOW)).toEqual({ text: "buy 100pm things", args: {} });
+  });
+
   test("a word that only starts with am or pm is no time of day", () => {
     expect(extractWhen("buy 5 amazing things", [DATE, TIME], TZ, NOW)).toEqual({ text: "buy 5 amazing things", args: {} });
     expect(extractWhen("10:30 amend the doc", [DATE, TIME], TZ, NOW)).toEqual({ text: "amend the doc", args: { d: "today", t: "10:30" } });
   });
 
   test("day words and ISO dates, anywhere in the text; the first day word wins", () => {
-    const days: [string, string][] = [["today", "today"], ["今天", "today"], ["Tomorrow", "tomorrow"], ["明天", "tomorrow"], ["后天", addDays(TODAY, 2)], ["2026-11-02", "2026-11-02"]];
+    const days: [string, string][] = [["today", "today"], ["今天", "today"], ["Tomorrow", "tomorrow"], ["明天", "tomorrow"], ["后天", addDays(TODAY, 2)], ["大后天", addDays(TODAY, 3)], ["2026-11-02", "2026-11-02"]];
     for (const [word, value] of days) {
       for (const [text, rest] of [[`${word} ship it`, "ship it"], [`ship ${word} it`, "ship it"], [`ship it ${word}`, "ship it"]] as const) {
         expect([text, extractWhen(text, [DATE], TZ, NOW)]).toEqual([text, { text: rest, args: { d: value } }]);

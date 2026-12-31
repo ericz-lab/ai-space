@@ -237,6 +237,34 @@ describe("providers from the page", () => {
     expect(env.SPACE_GATEWAY_ALONE_KEY).toBeUndefined();
   });
 
+  test("a key kept from an earlier provider of the name survives an add that fails", async () => {
+    const v = vendor();
+    const { call, env } = await setup();
+    const add = { name: "ds", messages: v.url, models: ["chat-a"], kinds: { "chat-a": "no-such-kind" } };
+    env.SPACE_GATEWAY_DS_KEY = KEY2;
+    await writeFile(join(home, ".env"), `SPACE_GATEWAY_DS_KEY=${KEY2}\n`);
+    expect((await call("POST", "/api/model/gateway/providers", { ...add, key: KEY })).status).toBe(400);
+    expect(env.SPACE_GATEWAY_DS_KEY).toBe(KEY2);
+    expect(await Bun.file(join(home, ".env")).text()).toContain(KEY2);
+  });
+
+  test("an edit keeps a hand-written realtime socket and the entry's own comment lines", async () => {
+    const v = vendor();
+    const { call, env } = await setup();
+    const head = "providers:\n  # my server\n  mine:\n";
+    const live = "    # the socket Live Desk opens\n    realtime: wss://live.example.com/ws   # Gemini Live\n";
+    await writeFile(join(home, "gateway.yaml"), `${head}    messages: ${v.url}\n${live}    # one per line\n    models:\n      - chat-a\n      # - chat-old\n      - chat-b\n    # another socket\ngroups:\n  # cheap first\n  fast: [mine/chat-a]\n  # going away\n  slow: [mine/chat-b]\n`);
+    expect((await call("PUT", "/api/model/gateway/providers/mine", { models: ["chat-a", "chat-c", "chat-b"] })).status).toBe(200);
+    expect((await call("PUT", "/api/model/gateway/groups", { groups: { fast: ["mine/chat-c"] } })).status).toBe(200);
+    const yaml = await Bun.file(join(home, "gateway.yaml")).text();
+    expect(yaml).toBe(`${head}    messages: ${v.url}\n${live}    # one per line\n    # - chat-old\n    models: [chat-a, chat-c, chat-b]\n    # another socket\ngroups:\n  # cheap first\n  fast: [mine/chat-c]\n`);
+    expect(parseGatewayYaml(yaml, env).config.providers[0]!.realtime).toBe("wss://live.example.com/ws");
+    // A preset's own socket is not written into the file.
+    await writeFile(join(home, "gateway.yaml"), "providers:\n  gem:\n    preset: gemini\n    models: [gemini-4-live]\n");
+    expect((await call("PUT", "/api/model/gateway/providers/gem", { disabled: true })).status).toBe(200);
+    expect(await Bun.file(join(home, "gateway.yaml")).text()).not.toContain("realtime");
+  });
+
   test("edit, turn off, groups, tiers and remove: the hand-written comments stay; removing clears what named it and deletes only the page's key", async () => {
     const v = vendor();
     const { call, env, gateway } = await setup({ env: { MINE_KEY: KEY2 } });

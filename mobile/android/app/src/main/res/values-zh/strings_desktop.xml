@@ -47,12 +47,9 @@
     <string name="desk_view_only_host">这台机器只允许查看</string>
     <string name="desk_empty1">还没有机器开放远程桌面。</string>
     <string name="desk_empty2">在要被控的机器工作区 .env 里加入 SPACE_DESKTOP_ENABLED=1，然后重启那里的 ai-space。</string>
-    <string name="desk_load_failed">读取远程桌面状态失败：%1$s</string>
-    <string name="desk_retry">重试</string>
     <string name="desk_passphrase_title">桌面口令</string>
     <string name="desk_passphrase_hint">%1$s 要求输入桌面口令（SPACE_DESKTOP_PASSPHRASE）。口令只保存在内存里，应用关闭即失效。</string>
     <string name="desk_passphrase">口令</string>
-    <string name="desk_screen_of">%1$s 的屏幕</string>
     <string name="desk_connecting">连接中…</string>
     <string name="desk_waiting">等待画面…</string>
     <string name="desk_first_time">第一次连接时，需要有人在 %1$s 上允许屏幕共享。</string>
@@ -109,7 +106,6 @@
     <string name="desk_collapse">收起工具栏</string>
     <string name="desk_expand">展开工具栏</string>
     <string name="desk_disconnect">断开</string>
-    <string name="desk_more">更多</string>
     <string name="desk_auto_pictures">线路较慢，已切换为图片</string>
     <string name="desk_too_large_pictures">视频画面对这条线路太大，已切换为图片</string>
     <string name="desk_unlocked">那台机器锁屏了，已自动解锁。</string>

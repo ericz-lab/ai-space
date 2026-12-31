@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  anchorFor, attachOf, baseFor, carriedParts, chatBody, checkImages, chipModel, defaultAnchor, draftKey, localizeConfig,
-  pageMoved, parseConfig, parseOptions, readContext, spliceDictation, startsOver,
+  anchorFor, askWithin, attachOf, baseFor, carriedParts, chatBody, checkImages, chipModel, defaultAnchor, draftKey, localizeConfig,
+  pageMoved, parseConfig, parseOptions, readContext, spliceDictation, startsOver, withoutSent,
 } from "./rules.ts";
 
 const options = parseOptions({
@@ -167,4 +167,19 @@ describe("dictation into the box", () => {
     expect(spliceDictation(before, "hello there", after).text).toBe("Note: hello there end");
     expect(spliceDictation(before, "", after)).toEqual({ text: "Note:  end", caret: 6 });
   });
+});
+
+test("a page that ignores the signal does not hold the box for good", async () => {
+  let told = false;
+  const deaf = askWithin((signal) => new Promise<never>(() => signal.addEventListener("abort", () => (told = true))), 5, "too slow");
+  await expect(deaf).rejects.toThrow("too slow");
+  expect(told).toBe(true);
+  expect(await askWithin(() => "here", 1000, "too slow")).toBe("here");
+  await expect(askWithin(() => { throw new Error("no page"); }, 1000, "too slow")).rejects.toThrow("no page");
+});
+
+test("only what was sent leaves the box", () => {
+  expect(withoutSent("fix it", "fix it")).toBe("");
+  expect(withoutSent("fix it and the footer", "fix it")).toBe("and the footer");
+  expect(withoutSent("another thought", "fix it")).toBe("another thought");
 });

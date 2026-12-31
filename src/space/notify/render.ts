@@ -33,7 +33,8 @@ export function splitParts(n: Notification, appTitle: string): Parts {
   let body: string;
   if (n.title?.trim()) {
     headline = n.title.trim();
-    body = text;
+    // A title alone fills the text with itself (parseNotificationInput): said once.
+    body = text === headline ? "" : text;
   } else {
     const nl = text.indexOf("\n");
     headline = nl < 0 ? text : text.slice(0, nl);
@@ -47,11 +48,21 @@ export function splitParts(n: Notification, appTitle: string): Parts {
 
 /** Full message text for a channel, escaped and with the headline in bold. */
 export function renderText(n: Notification, appTitle: string, style: Style): string {
+  return linesOf(n, appTitle, style).map((l) => l.draw(l.text)).join("\n");
+}
+
+/** The same text in parts within the channel's limit, each with whole markup: cut before it is escaped and made bold. */
+export function renderTextParts(n: Notification, appTitle: string, style: Style, limits: Pick<ChannelLimits, "splitAt" | "bytes">): string[] {
+  return pack(linesOf(n, appTitle, style), limits);
+}
+
+/** A line as the app wrote it, and how the channel's markup draws it or any piece of it. */
+type Line = { text: string; draw: (s: string) => string };
+
+function linesOf(n: Notification, appTitle: string, style: Style): Line[] {
   const p = splitParts(n, appTitle);
-  const lines = [style.bold(style.escape(p.headline))];
-  if (p.body) lines.push(style.escape(p.body));
-  if (p.url) lines.push(style.escape(p.url));
-  return lines.join("\n");
+  const plain = (s: string): Line[] => s.split("\n").map((text) => ({ text, draw: style.escape }));
+  return [{ text: p.headline, draw: (s) => style.bold(style.escape(s)) }, ...(p.body ? plain(p.body) : []), ...(p.url ? plain(p.url) : [])];
 }
 
 /** Title and body as separate fields, for push-style channels (Bark, ntfy). */
@@ -66,7 +77,12 @@ export function renderFields(n: Notification, appTitle: string): { title: string
  * prefixed with `(i/n) ` so a reader can tell the pieces apart.
  */
 export function splitText(text: string, limits: Pick<ChannelLimits, "splitAt" | "bytes">): string[] {
+  return pack(text.split("\n").map((l) => ({ text: l, draw: (s) => s })), limits);
+}
+
+function pack(lines: Line[], limits: Pick<ChannelLimits, "splitAt" | "bytes">): string[] {
   const measure = limits.bytes ? (s: string) => Buffer.byteLength(s, "utf8") : (s: string) => s.length;
+  const text = lines.map((l) => l.draw(l.text)).join("\n");
   if (measure(text) <= limits.splitAt) return [text];
   const limit = Math.max(16, limits.splitAt - 12); // room for the "(nn/nn) " prefix
   const parts: string[] = [];
@@ -83,12 +99,12 @@ export function splitText(text: string, limits: Pick<ChannelLimits, "splitAt" | 
       current = line;
     }
   };
-  for (const line of text.split("\n")) {
-    if (measure(line) <= limit) {
-      push(line);
+  for (const { text: line, draw } of lines) {
+    if (measure(draw(line)) <= limit) {
+      push(draw(line));
       continue;
     }
-    for (const chunk of hardCut(line, limit, measure)) push(chunk);
+    for (const chunk of hardCut(line, limit, (s) => measure(draw(s)))) push(draw(chunk));
   }
   if (current) parts.push(current);
   return parts.map((p, i) => `(${i + 1}/${parts.length}) ${p}`);

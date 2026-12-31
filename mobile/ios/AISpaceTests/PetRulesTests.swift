@@ -141,28 +141,4 @@ struct PetRulesTests {
         #expect(PetBubble.untilChange(elapsed: 2) == 4)
         #expect(PetBubble.untilChange(elapsed: 10) == 10)
     }
-
-    @Test func theDesktopPetsWindowFollowsItAndStaysOnTheScreen() {
-        // A screen's visible area above the Dock.
-        let visible = CGRect(x: 0, y: 70, width: 1440, height: 805)
-        let pet = CGSize(width: 80, height: 80)
-        let w = 80 + 2 * DeskPetRules.bubbleWidth
-        let middle = DeskPetRules.window(x: 600, pet: pet, visible: visible)
-        #expect(middle == CGRect(x: 640 - w / 2, y: 70, width: w, height: 80 + DeskPetRules.bubbleRoom))
-        #expect(DeskPetRules.sprite(x: 600, pet: pet, window: middle, visible: visible) == CGRect(x: 600 - (640 - w / 2), y: 0, width: 80, height: 80))
-        // At the left edge the window stops at the screen; the pet moves inside it.
-        let left = DeskPetRules.window(x: 0, pet: pet, visible: visible)
-        #expect(left.minX == 0)
-        #expect(DeskPetRules.sprite(x: 0, pet: pet, window: left, visible: visible).minX == 0)
-        let right = DeskPetRules.window(x: 1360, pet: pet, visible: visible)
-        #expect(right.maxX == 1440)
-        #expect(DeskPetRules.sprite(x: 1360, pet: pet, window: right, visible: visible).maxX == right.width)
-    }
-
-    @Test func aRememberedSpotIsAFractionOfTheScreen() {
-        #expect(DeskPetRules.fraction(x: 680, stage: 1440, width: 80) == 0.5)
-        #expect(DeskPetRules.x(fraction: 0.5, stage: 1000, width: 80) == 460)
-        #expect(DeskPetRules.fraction(x: 9999, stage: 1440, width: 80) == 1)
-        #expect(DeskPetRules.fraction(x: 10, stage: 50, width: 80) == 0)
-    }
 }

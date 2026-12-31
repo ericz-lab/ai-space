@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -275,6 +276,17 @@ object SVGRasterizer {
                 }
             }
 
+            /** Android ends a renderer under memory pressure: the icon under way has no picture, the next gets a new view. */
+            override fun onRenderProcessGone(gone: WebView, detail: RenderProcessGoneDetail): Boolean {
+                WebHost.detachOffscreen(gone)
+                gone.destroy()
+                if (view === gone) {
+                    view = null
+                    finish(null)
+                }
+                return true
+            }
+
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                 if (request.isForMainFrame) finish(null)
             }
@@ -283,7 +295,7 @@ object SVGRasterizer {
     }
 
     private fun snapshot(web: WebView, side: Int) {
-        if (current == null) return
+        if (current == null || web !== view) return
         val bitmap = try {
             Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { web.draw(Canvas(it)) }
         } catch (e: RuntimeException) {

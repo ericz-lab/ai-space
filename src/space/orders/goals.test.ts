@@ -305,6 +305,32 @@ describe("the loop", () => {
     expect(h.service.goals.view(topic)).toMatchObject({ status: "active", rounds: 1 });
   });
 
+  test("a message the person writes in the topic's conversation takes a stopped goal up as an order does; no other turn does", async () => {
+    const h = harness({ evaluate: () => notMet() });
+    const topic = await withGoal(h, { ...GOAL, maxRounds: 1 });
+    h.turns[0]!.end("Tried.", "sid-eng");
+    await h.settle();
+    h.turns[1]!.end("Tried again.", "sid-eng");
+    await h.settle();
+    expect(h.service.goals.view(topic)).toMatchObject({ status: "stalled", rounds: 1 });
+    // A delegation's result, a job of its own, an app's: the goal stays where it stopped.
+    const inChat = async (words: string, spec: { trigger?: "delegation" | "background"; unattended?: boolean } = {}) => {
+      h.runs.start({ agent: "space/engineer", runtime: scripted(h.turns), turn: { message: words, sessionId: "sid-eng", cwd: "/" }, ...spec });
+      const status = h.service.goals.view(topic)!.status;
+      h.turns.at(-1)!.end("Done.", "sid-eng");
+      await h.settle();
+      return status;
+    };
+    expect(await inChat("Delegation #1: done", { trigger: "delegation" })).toBe("stalled");
+    expect(await inChat("", { trigger: "background" })).toBe("stalled");
+    expect(await inChat("from a script", { unattended: true })).toBe("stalled");
+    const before = h.prompts.length;
+    expect(await inChat("try the other linter")).toBe("active");
+    // Its end is checked, and gives a round.
+    expect(h.prompts).toHaveLength(before + 1);
+    expect(String(h.bodies.at(-1)!.message)).toStartWith(roundHeader(1, 1));
+  });
+
   test("a round still waiting gives way to the person's order", async () => {
     const h = harness();
     const topic = await withGoal(h);

@@ -100,6 +100,20 @@ describe("Codex completions", () => {
     expect(parseCodexOutput("null").error).toBe("invalid Codex event");
     expect(parseCodexOutput('{"type":"turn.completed"}').error).toBe("empty Codex answer");
   });
+  test("an error notice followed by an answer and a completed turn is no failure", () => {
+    const notice = '{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}\n';
+    const answer = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n';
+    const blank = '{"type":"item.completed","item":{"type":"agent_message","text":" "}}\n';
+    const done = '{"type":"turn.completed"}';
+    const failed = '{"type":"turn.failed","error":{"message":"stream lost"}}\n';
+    const ok = parseCodexOutput(notice + answer + done);
+    expect([ok.text, ok.error]).toEqual(["ok", undefined]);
+    // Nothing follows the notice, only blanks do, the turn never completes, or it failed.
+    expect(parseCodexOutput(answer + notice + done).error).toContain("Reconnecting");
+    expect(parseCodexOutput(notice + blank + done).error).toContain("Reconnecting");
+    expect(parseCodexOutput(notice + answer).error).toContain("Reconnecting");
+    expect(parseCodexOutput(notice + failed + answer + done).error).toBe("stream lost");
+  });
   test("splits cache-written input out of input_tokens, like the app-server stream", () => {
     const answer = '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n';
     const usage = (u: object) => parseCodexOutput(answer + JSON.stringify({ type: "turn.completed", usage: u })).usage;

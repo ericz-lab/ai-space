@@ -350,8 +350,8 @@ export class MemorySync {
     };
     const states: PeerSyncState[] = [];
     for (const peer of peers) states.push(await this.syncPeer(peer, s, holdOk));
-    // A peer that is not synced this round (down) keeps its last line.
-    s.peers = [...states, ...s.peers.filter((p) => !states.some((x) => x.name === p.name))].sort((a, b) => a.name.localeCompare(b.name));
+    // A peer that is not synced this round (down) keeps its last line; one that is no peer any more loses it.
+    s.peers = [...states, ...s.peers.filter((p) => all.some((x) => x.name === p.name) && !states.some((x) => x.name === p.name))].sort((a, b) => a.name.localeCompare(b.name));
     // A conflict is done when the person removed (or renamed) its copy.
     const here = await syncFiles(dir);
     s.conflicts = s.conflicts.filter((c) => here.has(c.copy));

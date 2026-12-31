@@ -309,7 +309,6 @@ struct ScheduleView: Decodable, Hashable, Identifiable {
     var model: String?
     var schedule: OrderSchedule
     var into: String
-    var topicId: Int?
     var enabled: Bool
     var createdAt: String
     var lastAt: String?

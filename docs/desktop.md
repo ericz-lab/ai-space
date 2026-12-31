@@ -140,6 +140,8 @@ When the viewer's page is hidden (`document.visibilityState`: a tab in the backg
 
 The Linux helper drops buffers by time in a pad probe before each encoder, the same one that already held video to the session's frame rate and pictures to five a second; `fps` changes its gap while the pipeline plays. That was chosen over a `videorate` element or a caps change, which renegotiate a running pipeline (and `videorate` asserts on PipeWire's buffers, which carry no duration), and over pulsing the hold valve from ai-space, which would add timer jitter and a round trip of stdin per frame: a dropped buffer was never encoded, so the encoder and the reference chain do not notice. A helper that does not know `fps` ignores it (both helpers ignore every unknown stdin type) and keeps its rate, and a host older than this ignores `visible`.
 
+The Linux capture sends a frame only when the screen changes, so the last frame before the screen rests may be one that was dropped. The helper keeps the newest frame and sends it again when the encoder in use lacks it (`Pace` in `linux_rules.py`): once the gap has passed and the screen has rested 50 ms more, on `go`, when the rate rises again, when the mode changes, and for a keyframe asked for, which on a screen at rest would otherwise wait for the next change.
+
 ### Sources
 
 By default a session shows the host's main display. Where the host's helper can switch what it captures (macOS today; the status says `sources` only there), the viewer may pick another display or one window, among what the host offers: `SPACE_DESKTOP_SOURCES` is `displays,windows` by default; `displays` leaves windows out, `windows` leaves the other displays out (the main display stays, the way back), and an empty value means the main display only. Linux has no sources yet: its portal session is tied to the screen the person chose in its dialog.
@@ -197,7 +199,7 @@ Opening a session is the terminal's two steps ([terminal.md](terminal.md#opening
 | host → viewer, on the UDP path | binary, on the data channel | chunks of the frame below: 4 bytes frame number, 2 bytes chunk index, 2 bytes chunk count, then that part of the frame ([The UDP path](#the-udp-path)); the viewer's acknowledgements come back on the channel as text |
 | host → viewer | binary | 1 byte kind (`1` H.264 access unit, `2` JPEG), 1 byte flags (bit 0 keyframe), 4 bytes frame number, 8 bytes capture time in host milliseconds (float64), then the payload; big-endian |
 | host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen, `udp`: the host offers the UDP path, with the STUN servers to use, `sourceWidth` and `sourceHeight`: the screen's own size, when the helper says; `display` or `window`: what is captured, where the host offers sources; `cursor`: the host can leave the pointer out of the picture), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change; `reason` when the host changed it by itself), `pong`, `sources` (the host's displays and windows, on request), `rtc` (the answer to the viewer's offer for the UDP path), `via` (`ws` or `udp`: what carries the frames from now on; `reason` when the UDP path is not used), `source` (what is captured now and the new size, `reason` when the host switched by itself), `cursor` (the pointer's shape: `id`, `width`, `height`, `hotX`, `hotY` in picture pixels; `image`, a base64 PNG of `imageWidth` by `imageHeight` pixels, the first time an id is sent), `cursorAt` (`x`, `y`: the pointer's position as fractions of the picture), `closed` (reason), `error` |
-| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down, `repeats`), `keys` (key events applied at once), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `visible` (`visible`: false while the page is hidden, [A hidden page](#a-hidden-page)), `bye` (the viewer leaves on purpose; sent before it closes the socket), `sources` (ask for the list), `source` (`display` or `window`: an id from the list), `cursor` (`local`: the viewer draws the pointer; only to a host whose `ready` says `cursor`), `rtc` (`sdp`: an offer for the UDP path, once per session), `ping` |
+| viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down, `repeats`; `caps` with CapsLock from a Mac viewer, [Caps Lock](#caps-lock)), `keys` (key events applied at once), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `visible` (`visible`: false while the page is hidden, [A hidden page](#a-hidden-page)), `bye` (the viewer leaves on purpose; sent before it closes the socket), `sources` (ask for the list), `source` (`display` or `window`: an id from the list), `cursor` (`local`: the viewer draws the pointer; only to a host whose `ready` says `cursor`), `rtc` (`sdp`: an offer for the UDP path, once per session), `ping` |
 
 A host ignores a message type it does not know, so an older host ignores `visible`, `bye`, `sources`, `source`, `cursor` and `rtc`: it encodes at the full rate for a hidden page, locks at once on every leave and shows its main display, as before.
 
@@ -250,6 +252,10 @@ A key's press and its release are two messages. On a path that loses packets the
 
 - **What belongs together travels together.** `keys` (to a host whose `ready` says `keys`) carries a list of key events, at most 256, applied at once: a tap on a phone's keyboard, a combination from the Keyboard menu.
 - **A real keyboard's key is watched.** A browser sends a held key again and again, and says so with `repeats` on each press. Across a channel the host lets go of such a key once it has not heard of it for 400 ms, before the 500 ms after which a desktop starts repeating; each repeat after that is one more press. Modifiers are left alone.
+
+### Caps Lock
+
+A browser on a Mac reports Caps Lock once per press: "down" when the lock goes on, "up" when it goes off. A host that toggles its lock on each "down" would never turn it off again. So a Mac viewer sends the lock's state with the event (`caps`), and the host sets its own lock to it; the event is no key held, so it is not watched. The macOS helper keeps the lock in the events it posts. On Linux the key only toggles, so the helper presses it when the machine's lock differs: Mutter says how it stands (`CapsLockState`, the virtual desktop), elsewhere a keyboard's light does (`/sys/class/leds`), and with neither the helper follows what it set itself, from off. An event without `caps` (another system's viewer, an older one, the phones) is the key it always was, and an older host ignores `caps` and toggles.
 
 ## Permissions
 
@@ -369,7 +375,7 @@ Through a hub nothing changes for the hub: the offer, the answer and `via` are t
 
 ### Not built
 
-A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the mobile clients.
+A TURN relay (a new service at the hub: the operator's decision), a second try after a fallback, a media track with the browser's own jitter buffer and congestion control, the hub sharing its STUN address by itself (`SPACE_DESKTOP_STUN` is set by hand), and the Android app.
 
 ## Configuration
 
@@ -398,6 +404,8 @@ SPACE_DESKTOP_ENABLED=1            # off by default
 # SPACE_DESKTOP_VIRTUAL=0          # 1 = Linux with nobody logged in: share a headless GNOME Shell's virtual screen, started on
 #                                  #     demand as this user, instead of the machine's own; SPACE_DESKTOP_UNLOCK is ignored (#a-virtual-desktop)
 # SPACE_DESKTOP_VIRTUAL_SIZE=1920x1080   # that virtual screen's size, from 640x480 to 7680x4320
+# SPACE_DESKTOP_X11_WIDTH=         # Linux on X11: the screen's own size in pixels, to put right what the X server says;
+# SPACE_DESKTOP_X11_HEIGHT=        #     unset = the server's, and 1920x1080 when it does not answer
 ```
 
 A bad value is reported at boot and replaced by the default. Five wrong passphrases in a minute lock the check for a minute. At boot the host looks for its helper's requirements (on Linux: `/usr/bin/python3` with PyGObject, GStreamer, `pipewiresrc` or `ximagesrc`, and the first of `vah264enc`, `x264enc`, `openh264enc`; with `SPACE_DESKTOP_VIRTUAL` also `/usr/bin/gnome-shell` and `systemd-run`, and not the portal) and reports what is missing in the status; with no H.264 encoder it offers pictures only. On macOS it builds and signs the helper's bundle (the Swift compiler, `codesign`), then reads the Screen Recording and Accessibility answers and whose grants count.
@@ -414,7 +422,7 @@ What the desktop adds:
 - **A window source shows what the screen may not.** A window covered by another, or on another Space, can be captured; titles of every window are listed to the viewer that asks. Both go only to a viewer the host already lets see its screen, and never into a log or the audit row; `SPACE_DESKTOP_SOURCES` narrows them ([Sources](#sources)).
 - **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop. A paste is typed as keys into whatever has focus, as hands would type it; the host's clipboard is never read or written.
 - **Unlocking is the operator's choice, per machine.** Off by default. With `SPACE_DESKTOP_UNLOCK=1` a session unlocks a locked screen without its password and locks it again when the last session ends, after the relock grace when that session dropped ([A locked screen](#a-locked-screen)); the passphrase is then the gate the lock screen was. A machine that leaves it off is never unlocked by ai-space. Any viewer allowed input can lock the screen.
-- **The UDP path is set up only through the session's socket** and carries only frames and acknowledgements; its trust rules are in [The UDP path](#trust).
+- **The UDP path is set up only through the session's socket** and carries only frames, acknowledgements and the viewer's input; its trust rules are in [The UDP path](#trust).
 - **A virtual desktop is a desktop running as the Server's user.** Whoever may open a session (the same gates as any: the panel's sign-in or a hub's `desktop` scope, same origin, ticket, passphrase) gets a graphical session as that user, with that user's files and programs: the same power the [terminal](terminal.md) gives, through a screen. It has no lock screen to stand in the way, so `SPACE_DESKTOP_PASSPHRASE` is the gate there too. Nobody at the machine sees it: it is not on any physical screen, and GNOME's sharing indicator is drawn only on the virtual one. Its apps keep running between sessions until the unit is stopped.
 - **The `desktop` scope is its own.** [peers.md](peers.md#trust-boundary) says the hub holds a shell on every peer; with this it also holds every screen whose machine enables one.
 
@@ -481,7 +489,7 @@ src/web/remote-desktop/desktop-preview*.ts(x)   the viewer's local review page o
 
 - **Machines without ai-space.** The host side is part of ai-space; a machine that does not run it is reached with an ordinary remote-desktop client, outside the panel.
 - **A TURN relay and a WebRTC media track** for the UDP path ([Not built](#not-built)).
-- **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors at once** (one source at a time is built, [Sources](#sources)), **sources on Linux**, **the phone layout** and **native viewers**: each a later addition on the same socket.
+- **A resolution ladder** (the width is fixed per session), **sound**, **the clipboard both ways** (a paste is typed; nothing is copied back), **several monitors at once** (one source at a time is built, [Sources](#sources)), **sources on Linux** and **the phone layout**: each a later addition on the same socket.
 
 ### A virtual display on a Mac (not built)
 

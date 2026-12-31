@@ -19,10 +19,12 @@ export type ImageRunOutcome = ImageOutcome;
 export const APP_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 /**
  * A model alias or id as a runtime names it, optionally prefixed `runtime/` or `machine:runtime/`
- * (docs/model-machines.md); also safe inside a shell command. A colon after the `/` is the
- * runtime's own (DeepSeek's `provider:model`).
+ * (docs/model-machines.md). A colon after the `/` is the runtime's own (DeepSeek's
+ * `provider:model`). What follows the first `/` may be a gateway model's name, so it takes what
+ * `GATEWAY_MODEL_PATTERN` (gateway/types.ts) does: `or/anthropic/claude-sonnet-4.5`. No character
+ * here means anything to a shell; an ssh runtime checks its own words again.
  */
-export const MODEL_PATTERN = /^(?:(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z][a-z0-9-]{0,31}\/)?[a-z0-9][a-z0-9._:-]{0,63}$/i;
+export const MODEL_PATTERN = /^(?:(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9._:/@+-]{0,199}|[a-z0-9][a-z0-9._:-]{0,63})$/i;
 /** A tag names the purpose of a call inside an app (translate, story, digest). */
 export const TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 /** Tool names as `--allowedTools` takes them: bare (WebSearch) or with a matcher (Bash(git:*)). */

@@ -31,7 +31,10 @@ class Fake:
     def number(self, n): return n.get("range", [None])[0]
     def number_range(self, n): return tuple(n["range"])
     def extents(self, n): return n.get("extents")
-    def children(self, n): return n.get("children", [])
+    def children(self, n):
+        if n.get("vanished"):
+            raise RuntimeError("gone")
+        return n.get("children", [])
     def alive(self, n, role): return not n.get("dead") and n.get("role", "filler") == role
     def perform(self, n, kind, arg):
         self.calls.append([n.get("name"), kind, arg])
@@ -70,6 +73,10 @@ out = {}
 fake = Fake()
 store = ax.RefStore()
 out["interactive"] = ax.snapshot(fake, store, {"op": "snapshot"}, None, SCREEN)
+GONE = {"role": "frame", "name": "w", "states": ["visible", "active"], "children": [SAVE, {"role": "panel", "vanished": True}]}
+kept, WINDOW = WINDOW, GONE
+out["vanished"] = ax.snapshot(fake, ax.RefStore(), {"op": "snapshot"}, None, SCREEN)
+WINDOW = kept
 out["noBox"] = ax.snapshot(fake, store, {"op": "snapshot"}, None, None)["tree"]["children"][0]
 out["all"] = ax.snapshot(fake, store, {"op": "snapshot", "interactive": False}, None, None)
 
@@ -190,6 +197,7 @@ type Out = Record<string, unknown> & {
   interactive: { id: string; app: string; window?: string; complete: boolean; refCount: number; tree: Node };
   all: { tree: Node; refCount: number };
   noBox: Node;
+  vanished: { tree: Node };
 };
 type Node = { role: string; name?: string; value?: string; ref?: string; actions?: string[]; box?: number[]; focused?: boolean; enabled?: boolean; children?: Node[] };
 
@@ -206,6 +214,10 @@ function run(): Out {
 const names = (n: Node): string[] => (n.children ?? []).map((c) => c.name ?? c.role);
 
 describe.skipIf(!HAVE_PYTHON)("Linux accessibility tree (linux_ax.py with fakes)", () => {
+  test("an element that vanishes while its children are read does not fail the snapshot", () => {
+    expect(names(run().vanished.tree)).toContain("Save");
+  });
+
   test("both Python files compile on the system Python", () => {
     for (const f of ["linux_ax.py", "linux_helper.py"]) {
       const path = join(DIR, f);

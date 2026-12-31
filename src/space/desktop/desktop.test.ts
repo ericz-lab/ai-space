@@ -966,6 +966,29 @@ describe("a dropped viewer, a hidden page, native pixels", () => {
     }
   });
 
+  test("Caps Lock with its state goes to the helper as it is, held by nobody; without one it is a key", async () => {
+    const h = host(logFile, dir);
+    const before = logLines(logFile).length;
+    const keys = () => logLines(logFile).slice(before).filter((l) => l.type === "key").map((l) => [l.code, l.down, l.caps]);
+    try {
+      const { v } = await h.open({}, { channel: true });
+      await v.until(() => v.controls.find((c) => c.type === "ready"), "ready");
+      v.send({ type: "key", code: "CapsLock", key: "", down: true, repeats: true, caps: true });
+      v.send({ type: "key", code: "KeyA", key: "A", down: true, caps: true });
+      v.send({ type: "key", code: "KeyA", key: "A", down: false });
+      // Longer than a held key is waited for: no release of the lock comes between.
+      await Bun.sleep(700);
+      v.send({ type: "key", code: "CapsLock", key: "", down: false, caps: false });
+      v.send({ type: "key", code: "CapsLock", key: "", down: true, caps: "x" });
+      await v.until(() => keys().length >= 5 || undefined, "five keys");
+      expect(keys()).toEqual([["CapsLock", true, true], ["KeyA", true, undefined], ["KeyA", false, undefined], ["CapsLock", false, false], ["CapsLock", true, undefined]]);
+      v.ws.close();
+      await v.closed;
+    } finally {
+      h.stop();
+    }
+  });
+
   test("across a channel a key whose release is late is let go before the desktop repeats it, and a held key repeats by the viewer's own", async () => {
     const h = host(logFile, dir);
     const before = logLines(logFile).length;
@@ -1389,7 +1412,6 @@ describe("through a hub", () => {
     "/api/agents": { GET: () => Response.json({ ok: true, agents: [] }) },
     "/api/apps/:app": { DELETE: gone },
     "/api/apps/:app/icon": { GET: gone },
-    "/api/panel/appcolor": { GET: gone },
     "/api/agents/:app/:agent/avatar": { GET: gone },
     "/api/widgets/:app/:name/embed": { GET: gone },
     "/api/agents/:app/:agent/chat": { POST: gone },

@@ -119,6 +119,17 @@ describe("session index", () => {
     expect(index.stored("a/b", "s-0000001")).toBeNull();
   });
 
+  test("a hit names its message's place in the text kept of a session, also after messages without words", () => {
+    const { store, index } = setup();
+    store.record("a/b", "s-0000001", undefined, "t", "claude");
+    index.put("a/b", "s-0000001", [user("  "), ai(""), user("the needle"), ai("found it")]);
+    index.put("a/b", "s-0000001", null);
+    const [hit] = index.search("needle");
+    const kept = index.stored("a/b", "s-0000001")!;
+    expect(kept[hit!.seq]).toEqual({ role: "user", text: "the needle" });
+    expect(kept.map((m) => m.text)).toEqual(["", "", "the needle", "found it"]);
+  });
+
   test("a session indexed again replaces what it held; a renamed one's old id leaves the index", () => {
     const { store, index } = setup();
     store.record("a/b", "s-0000001", undefined, "t", "claude");

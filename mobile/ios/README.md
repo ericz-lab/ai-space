@@ -172,7 +172,7 @@ xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/A
 xcrun simctl launch booted dev.ai-space.ios
 ```
 
-`bun run ios:test:sim` is the only command that runs the tests behind `#if canImport(UIKit)` (web sessions and the cookie store, the icon cache, app tabs, the share editor and its shared Keychain): `ios:test` builds on the Mac without UIKit and skips them. It takes the first available iPhone simulator (`IOS_SIMULATOR=<name or UDID>` picks another), fetches SwiftTerm like `ios:xcode`, and passes extra arguments to `xcodebuild`, such as `-only-testing:AISpaceTests/WebCookieSessionTests`. It needs Xcode and is not part of `bun run check` or CI.
+`bun run ios:test:sim` is the only command that runs the tests behind `#if canImport(UIKit)` (web sessions and the cookie store, the icon cache, app tabs, the share editor's shared Keychain): `ios:test` builds on the Mac without UIKit and skips them. It takes the first available iPhone simulator (`IOS_SIMULATOR=<name or UDID>` picks another), fetches SwiftTerm like `ios:xcode`, and passes extra arguments to `xcodebuild`, such as `-only-testing:AISpaceTests/WebCookieSessionTests`. It needs Xcode and is not part of `bun run check` or CI.
 
 The Simulator build and launch were checked with Xcode 27 and the iOS 27 runtime. On a Mac whose default developer directory is the Command Line Tools, prefix Xcode commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. A Space on the same Mac is reachable from the Simulator at `http://127.0.0.1:8700`.
 
@@ -340,7 +340,7 @@ No server change was made or needed for this version; the app reads `GET /api/ap
 
 1. **This version**: connect, sign in through the web view, native launcher with search, screens of its own and honest states, app pages, the Space's pages (inbox, chat, tasks, usage, app models, events, packages, the terminal), the web panel, `aispace://` links and quick actions.
 2. **On a device**: the Xcode build, the checks listed above, then TestFlight for the owner's own phone.
-3. **Notifications** once the platform has a client session and a push transport; in chat, the model and permission pickers, attachments and restoring a run that was left running.
+3. **Notifications** once the platform has a client session and a push transport.
 4. **System image sharing**: implemented through the Share Extension and app-declared capture targets (see below). Other shared content types and quick add remain future work.
 5. **Widgets and App Intents** on the home screen and in Shortcuts, from the Space's own widgets.
 

@@ -327,11 +327,6 @@ describe("panel api", () => {
     expect(widgetPosts.length).toBe(posts + 2);
   });
 
-  test("appcolor reads the theme-color meta and caches it", async () => {
-    expect((await call("/api/panel/appcolor?app=notes")).body).toEqual({ ok: true, color: "#123456" });
-    expect((await call("/api/panel/appcolor?app=old")).status).toBe(404);
-  });
-
   test("creates a manifest-only app from a link or fields, deletes only those", async () => {
     const fromLink = await call("/api/apps", jsonInit("POST", { link: "https://example.com/tool" }));
     expect(fromLink.status).toBe(201);

@@ -1,14 +1,11 @@
-import { type CardAction, type WidgetBlock, type WidgetViewDef, dedupeActionIds, sanitizeActions, sanitizeBlocks, sanitizeViews } from "../../../../src/space/panel/blocks.ts";
-import type { Align, Frame } from "../../../../src/web/widgets/widget-layout.ts";
-import type { Screen } from "../../../../src/space/panel/layout.ts";
-import { type AgentGroup, groupAgents, primaryIds } from "./agents.ts";
+import { groupAgents, primaryIds, type Variant } from "./agents.ts";
 import { resolveUrl } from "./url.ts";
 
 /**
- * The Space's catalogue as the client's main process reads it: `GET /api/apps`, `/api/agents`,
- * `/api/widgets`, `/api/peers`, `/api/panel/layout` and `/api/router`, decoded as the iPhone client
- * does (mobile/ios/AISpace/Core/Catalogue.swift). Every field the client can live
- * without is optional and a malformed row is skipped, so an older or newer server still decodes.
+ * The Space's catalogue as the client's main process reads it: `GET /api/apps`, `/api/agents` and
+ * `/api/router`, decoded as the iPhone client does (mobile/ios/AISpace/Core/Catalogue.swift). Every
+ * field the client can live without is optional and a malformed row is skipped, so an older or newer
+ * server still decodes. The rest of the catalogue is the panel's to read.
  */
 
 export type I18n = Record<string, { title?: string; description?: string }>;
@@ -22,44 +19,12 @@ export function pickText(base: string, i18n: I18n | undefined, key: "title" | "d
   return base;
 }
 
-export type EntryKind = "app" | "agent" | "widget";
+export type EntryKind = "app" | "agent";
 
 /** Whether an entry can be expected to answer (the iPhone's `Reach`). */
 export type Reach = "up" | "down" | "unknown" | "link" | "peer-offline" | "paused";
 
-/** `appIcon`: the icon of the agent's app (the icon pack's over the manifest's), heading its chat cards. */
-export type Agent = { id: string; app: string; name: string; title: string; description?: string; i18n?: I18n; avatar?: string; appIcon?: string; peer?: string; runtime?: string; stale?: boolean };
-
-export type Widget = {
-  id: string;
-  app: string;
-  name: string;
-  title: string;
-  i18n?: I18n;
-  icon?: string;
-  link?: string;
-  peer?: string;
-  stale?: boolean;
-  size?: string;
-  /** `items` (the default: a list, maybe blocks) or `embed` (the app's own page). */
-  kind?: "items" | "embed";
-  ok?: boolean;
-  items?: { text: string; url?: string; time?: string }[];
-  blocks?: WidgetBlock[];
-  /** Read-only switches inside the card (docs/app-spec.md#views-copy-and-actions), 2 to 4. */
-  views?: WidgetViewDef[];
-  /** The card's own controls (an input, buttons); drawn for a local widget only. */
-  actions?: CardAction[];
-  /** Its place in the stepless layout (docs/panel.md#resize-a-widget); absent: drawn from `size`. */
-  frame?: Frame;
-  asOf?: string;
-  staleAfterMs?: number;
-  error?: string;
-};
-
-export type Peer = { name: string; health?: string; asOf?: string; error?: string; stale?: boolean };
-
-/** One app, agent or widget, keyed as the panel keys it (`app:<id>`, `agent:<id>`, `widget:<id>`). */
+/** One app or agent, keyed as the panel keys it (`app:<id>`, `agent:<id>`). */
 export type Entry = {
   kind: EntryKind;
   ref: string;
@@ -71,7 +36,7 @@ export type Entry = {
   peer?: string;
   /** An agent on several machines: every machine's name ("" for this one), the entry standing for them all. */
   machines?: string[];
-  /** The page to open: the app's `url` or the widget's `link`, `{lang}` and `{accent}` not filled in yet. */
+  /** The page to open: the app's `url`, `{lang}` and `{accent}` not filled in yet. */
   link?: string;
   reach: Reach;
   /** A website added by its link, not an app of the Space's. */
@@ -82,24 +47,13 @@ export const entryKey = (e: Pick<Entry, "kind" | "ref">) => `${e.kind}:${e.ref}`
 
 export type Catalogue = {
   apps: Entry[];
+  /** One entry per agent, however many machines have it. */
   agents: Entry[];
-  widgets: Widget[];
-  /** Every machine's variant of every agent; `agents` holds one entry per group. */
-  agentInfo: Agent[];
-  agentGroups: AgentGroup<Agent>[];
-  peers: Peer[];
-  /** The panel's screens, home first; absent while the Space has stored none. */
-  screens?: Screen[];
+  /** The id of every machine's variant of every agent, in the Space's order, each with the id of its entry in `agents`. */
+  agentIds: Map<string, string>;
   domain?: string;
   /** Icons of the panel's own tiles (inbox, terminal, settings, ...). */
   builtinIcons: Record<string, string>;
-  /**
-   * The Space keeps widget frames (its layout has `frames`): Home lays the cards out stepless and
-   * offers Edit Layout. An older Space has no such field, and Home draws its cards as before.
-   */
-  stepless: boolean;
-  /** Where a short row's free space goes (`widgetAlign`); start when the Space says nothing. */
-  widgetAlign: Align;
 };
 
 export class NotASpaceError extends Error {
@@ -118,15 +72,7 @@ function rows(body: unknown, key: string, route: string): Obj[] {
   return (body[key] as unknown[]).filter(isObj);
 }
 
-const isOffline = (p: Peer) => p.stale === true || (p.health !== undefined && p.health !== "ok");
-
-export function decodeCatalogue(raw: { apps: unknown; agents: unknown; widgets: unknown; peers?: unknown; layout?: unknown; router?: unknown }): Catalogue {
-  const peers: Peer[] = [];
-  if (isObj(raw.peers) && Array.isArray(raw.peers.peers)) {
-    for (const p of raw.peers.peers) if (isObj(p) && typeof p.name === "string") peers.push({ name: p.name, health: str(p.health), asOf: str(p.asOf), error: str(p.error), stale: p.stale === true });
-  }
-  const offline = new Set(peers.filter(isOffline).map((p) => p.name));
-
+export function decodeCatalogue(raw: { apps: unknown; agents: unknown; router?: unknown }): Catalogue {
   const apps: Entry[] = [];
   for (const a of rows(raw.apps, "apps", "/api/apps")) {
     const id = str(a.id), title = str(a.title), url = str(a.url);
@@ -134,115 +80,48 @@ export function decodeCatalogue(raw: { apps: unknown; agents: unknown; widgets: 
     const peer = str(a.peer);
     const service = isObj(a.service) ? a.service : undefined;
     const reach: Reach =
-      a.stale === true || (peer && offline.has(peer)) ? "peer-offline"
+      a.stale === true ? "peer-offline"
       : a.status === "paused" ? "paused"
       : service ? (service.health === "ok" ? "up" : service.health === "down" ? "down" : "unknown")
       : "link";
     apps.push({ kind: "app", ref: id, title, detail: str(a.description), i18n: i18nOf(a.i18n), icon: str(a.icon), peer, link: url, reach, ...(a.manifestOnly === true ? { site: true } : {}) });
   }
 
-  const agentInfo: Agent[] = [];
+  const variants: (Variant & Pick<Entry, "title" | "detail" | "i18n" | "icon">)[] = [];
   for (const a of rows(raw.agents, "agents", "/api/agents")) {
     const id = str(a.id), app = str(a.app), name = str(a.name), title = str(a.title);
     if (!id || !app || !name || title === undefined) continue;
-    const peer = str(a.peer);
-    const stale = a.stale === true || Boolean(peer && offline.has(peer));
-    agentInfo.push({ id, app, name, title, description: str(a.description), i18n: i18nOf(a.i18n), avatar: str(a.avatar), ...(str(a.appIcon) ? { appIcon: str(a.appIcon) } : {}), peer, runtime: str(a.runtime), ...(stale ? { stale } : {}) });
+    variants.push({ id, app, name, title, detail: str(a.description), i18n: i18nOf(a.i18n), icon: str(a.avatar), peer: str(a.peer), stale: a.stale === true });
   }
-  // The same agent on several machines is one entry (agents.ts); the chat picks the machine.
-  const agentGroups = groupAgents(agentInfo);
-  const agents: Entry[] = agentGroups.map(({ primary: a, machines }) => ({
+  // The same agent on several machines is one entry (agents.ts).
+  const groups = groupAgents(variants);
+  const primaries = primaryIds(groups);
+  const agents: Entry[] = groups.map(({ primary: a, machines }) => ({
     kind: "agent",
     ref: a.id,
     title: a.title,
-    detail: a.description,
+    detail: a.detail,
     i18n: a.i18n,
-    icon: a.avatar,
+    icon: a.icon,
     peer: a.peer,
     ...(machines.length > 1 ? { machines: machines.map((m) => m.peer ?? "") } : {}),
     reach: a.stale ? "peer-offline" : "unknown",
   }));
 
-  const widgets: Widget[] = [];
-  for (const w of rows(raw.widgets, "widgets", "/api/widgets")) {
-    const widget = decodeWidget(w);
-    if (widget) widgets.push(widget);
-  }
-
-  let screens: Screen[] | undefined;
-  if (isObj(raw.layout) && isObj(raw.layout.layout) && Array.isArray(raw.layout.layout.screens)) {
-    screens = raw.layout.layout.screens.filter((s): s is Screen => isObj(s) && typeof s.id === "string" && typeof s.name === "string" && Array.isArray(s.items)).map((s) => ({ id: s.id, name: s.name, items: s.items.filter((k): k is string => typeof k === "string") }));
-  }
   const domain = isObj(raw.router) && typeof raw.router.domain === "string" && raw.router.domain ? raw.router.domain.toLowerCase() : undefined;
   const builtinIcons: Record<string, string> = {};
   if (isObj(raw.apps) && isObj(raw.apps.builtins)) for (const [k, v] of Object.entries(raw.apps.builtins)) if (typeof v === "string") builtinIcons[k] = v;
 
-  const lay = isObj(raw.layout) && isObj(raw.layout.layout) ? raw.layout.layout : undefined;
-  const stepless = !!lay && isObj(lay.frames);
-  const widgetAlign: Align = lay?.widgetAlign === "center" ? "center" : "start";
-
-  return { apps, agents, widgets, agentInfo, agentGroups, peers, ...(screens ? { screens } : {}), ...(domain ? { domain } : {}), builtinIcons, stepless, widgetAlign };
-}
-
-/** A frame as the Space stores it: finite `w` and `h`; anything else is no frame. */
-function frameOf(v: unknown): Frame | undefined {
-  if (!isObj(v) || typeof v.w !== "number" || typeof v.h !== "number" || !Number.isFinite(v.w) || !Number.isFinite(v.h) || v.w <= 0 || v.h <= 0) return undefined;
-  return { w: v.w, h: v.h };
+  return { apps, agents, agentIds: new Map(variants.map((a) => [a.id, primaries.get(a.id) ?? a.id])), ...(domain ? { domain } : {}), builtinIcons };
 }
 
 /**
- * One widget of `GET /api/widgets` (or of an action's answer). Its blocks, views and actions go
- * through the server's own sanitizers (src/space/panel/blocks.ts), so an unknown block type, an
- * unknown action kind or a malformed field is dropped here whatever the Space sent.
- */
-export function decodeWidget(w: unknown): Widget | undefined {
-  if (!isObj(w)) return undefined;
-  const id = str(w.id), app = str(w.app), name = str(w.name), title = str(w.title);
-  if (!id || !app || !name || title === undefined) return undefined;
-  const items = Array.isArray(w.items) ? w.items.filter(isObj).filter((i) => typeof i.text === "string").map((i) => ({ text: i.text as string, url: str(i.url), time: str(i.time) })) : undefined;
-  const blocks = sanitizeBlocks(w.blocks);
-  const views = sanitizeViews(w.views);
-  const actions = sanitizeActions(w.actions);
-  const payload = { blocks, views, actions };
-  dedupeActionIds(payload);
-  const frame = frameOf(w.frame);
-  return {
-    id,
-    app,
-    name,
-    title,
-    i18n: i18nOf(w.i18n),
-    icon: str(w.icon),
-    link: str(w.link),
-    peer: str(w.peer),
-    stale: w.stale === true,
-    size: str(w.size),
-    ...(w.kind === "embed" || w.kind === "items" ? { kind: w.kind } : {}),
-    ...(typeof w.staleAfterMs === "number" ? { staleAfterMs: w.staleAfterMs } : {}),
-    ok: typeof w.ok === "boolean" ? w.ok : undefined,
-    items,
-    blocks: payload.blocks,
-    ...(payload.views ? { views: payload.views } : {}),
-    ...(payload.actions ? { actions: payload.actions } : {}),
-    ...(frame ? { frame } : {}),
-    asOf: str(w.asOf),
-    error: str(w.error),
-  };
-}
-
-export function widgetEntry(w: Widget): Entry {
-  return { kind: "widget", ref: w.id, title: w.title, i18n: w.i18n, icon: w.icon, peer: w.peer, link: w.link, reach: w.stale ? "peer-offline" : w.ok === false ? "down" : "unknown" };
-}
-
-export const allEntries = (c: Catalogue): Entry[] => [...c.apps, ...c.agents, ...c.widgets.map(widgetEntry)];
-
-/**
- * Every entry by its key, an agent also under each of its machines' keys, so a screen pinned
- * with one machine's variant shows the agent's single entry.
+ * Every entry by its key, an agent also under each of its machines' keys, so a section set
+ * to one machine's variant shows the agent's single entry.
  */
 export function entriesByKey(c: Catalogue): Map<string, Entry> {
-  const byKey = new Map(allEntries(c).map((e) => [entryKey(e), e]));
-  for (const [variant, primary] of primaryIds(c.agentGroups)) {
+  const byKey = new Map([...c.apps, ...c.agents].map((e) => [entryKey(e), e]));
+  for (const [variant, primary] of c.agentIds) {
     const e = byKey.get(`agent:${primary}`);
     if (e && variant !== primary) byKey.set(`agent:${variant}`, e);
   }
@@ -250,7 +129,7 @@ export function entriesByKey(c: Catalogue): Map<string, Entry> {
 }
 
 /**
- * The page of an app or widget with `{lang}` filled in, resolved against the Space; http(s) only.
+ * The page of an app with `{lang}` filled in, resolved against the Space; http(s) only.
  * `{accent}` (docs/ui-kit.md#accent) is filled with nothing: this client follows the desktop's own
  * theme, not one of the panel's, so the page keeps the accent it saved or the kit's default.
  */

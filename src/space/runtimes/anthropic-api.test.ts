@@ -25,10 +25,25 @@ describe("anthropic-api runtime", () => {
   test("maps aliases to model ids, sends the key, reads usage and prices it", async () => {
     reply.body = { content: [{ type: "text", text: "hi there" }], usage: { input_tokens: 1_000_000, output_tokens: 0 } };
     const r = await runtime.complete(input());
-    expect(r).toEqual({ ok: true, text: "hi there", usage: { inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 }, costUsd: 1, backend: "api" });
+    expect(r).toEqual({ ok: true, text: "hi there", usage: { inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 }, costUsd: 0.5, backend: "api" });
     expect(calls[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     expect(calls[0]!.body).toMatchObject({ model: API_MODELS.haiku, max_tokens: 100, system: "Be brief.", messages: [{ role: "user", content: "hello" }] });
     expect(calls[0]!.headers["x-api-key"]).toBe("sk-test");
+  });
+
+  test("the aliases name the current models, each with a list price of its own", () => {
+    expect(API_MODELS).toEqual({ haiku: "claude-haiku-5-5", sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5" });
+    for (const id of Object.values(API_MODELS)) expect(apiCost(id, { inputTokens: 1000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 })).toBeGreaterThan(0);
+  });
+
+  test("the haiku alias answers without thinking; nothing is added for another alias or a model id", async () => {
+    reply.body = { content: [{ type: "text", text: "x" }] };
+    await runtime.complete(input());
+    expect(calls.at(-1)!.body.thinking).toEqual({ type: "disabled" });
+    for (const model of ["sonnet", "opus", "claude-haiku-5-5"]) {
+      await runtime.complete(input({ model }));
+      expect(calls.at(-1)!.body).not.toHaveProperty("thinking");
+    }
   });
 
   test("an unknown model is passed through with no cost; errors carry the status", async () => {
@@ -64,7 +79,10 @@ describe("anthropic-api runtime", () => {
   });
 
   test("apiCost uses the list prices", () => {
-    expect(apiCost("claude-sonnet-5", { inputTokens: 1e6, cacheWriteTokens: 1e6, cacheReadTokens: 1e6, outputTokens: 1e6 })).toBeCloseTo(2 + 2.5 + 0.2 + 10);
+    expect(apiCost("claude-sonnet-5-5", { inputTokens: 1e6, cacheWriteTokens: 1e6, cacheReadTokens: 1e6, outputTokens: 1e6 })).toBeCloseTo(2 + 2.5 + 0.1 + 10);
+    // Haiku 5.5 has a price for prompts up to 100,000 tokens and one above.
+    expect(apiCost("claude-haiku-5-5", { inputTokens: 100_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1000 })).toBeCloseTo(0.01 + 0.0005);
+    expect(apiCost("claude-haiku-5-5", { inputTokens: 100_001, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1000 })).toBeCloseTo(0.0500005 + 0.0025);
     expect(apiCost("nope", { inputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 })).toBeUndefined();
   });
 });
@@ -76,18 +94,18 @@ describe("a gateway that speaks the Messages API (docs/model-gateway.md#other-ga
 
   test("its provider/model id is sent as is, and the model its answer names comes back as served", async () => {
     let sent: Record<string, unknown> = {};
-    let answered = "anthropic/claude-haiku-4-5";
+    let answered = "anthropic/claude-haiku-5-5";
     const f = (async (_url: string, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response(JSON.stringify({ model: answered, content: [{ type: "text", text: "hi" }], usage: { input_tokens: 3, output_tokens: 1 } }));
     }) as unknown as typeof fetch;
     const r = await gateway(f).complete(input({ model: "cheap-group" }));
     expect(sent.model).toBe("cheap-group");
-    expect(r).toMatchObject({ ok: true, text: "hi", served: "anthropic/claude-haiku-4-5", costUsd: undefined });
+    expect(r).toMatchObject({ ok: true, text: "hi", served: "anthropic/claude-haiku-5-5", costUsd: undefined });
     // Nothing new when it names the model asked for, nor from the API itself (an alias answered with its dated id).
     answered = "cheap-group";
     expect(await gateway(f).complete(input({ model: "cheap-group" }))).not.toHaveProperty("served");
-    answered = "claude-haiku-4-5-20251001";
+    answered = "claude-haiku-5-5-dated";
     expect(await createAnthropicApi({ name: "api", kind: "anthropic-api", apiKey: "k", apiUrl: "" }, { fetch: f }).complete(input({ model: "haiku" }))).not.toHaveProperty("served");
   });
 

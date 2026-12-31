@@ -14,6 +14,9 @@ class Backoff(private vararg val waits: Long) {
     companion object {
         /** A shell whose connection broke; the iPhone client's. */
         fun live() = Backoff(300, 1_000, 2_000, 4_000, 8_000, 15_000)
+
+        /** A desktop, inside the 30 s its host waits before it locks a screen it unlocked; the iPhone client's. */
+        fun desktop() = Backoff(1_000, 2_000, 4_000, 8_000, 15_000)
     }
 }
 

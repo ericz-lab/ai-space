@@ -82,7 +82,7 @@ A turn runs on the first of:
 
 1. the person's pick for the app, when it still resolves (a pick whose runtime was removed from `runtimes.yaml` is skipped, and the picker says so, rather than failing every turn);
 2. the `model` of the turn, which is `context().model` or the mount option `model`;
-3. the space's app default: Settings → Default model, else `SPACE_MODEL_DEFAULT` (its built-in name gives way where the default runtime is not Claude: [runtimes.md](runtimes.md#when-nobody-chose)).
+3. the space's app default: the panel's choice for the app and for the `chat` tag, the manifest's `model:`, then Settings → Default model, else `SPACE_MODEL_DEFAULT` (its built-in name gives way where the default runtime is not Claude: [runtimes.md](runtimes.md#when-nobody-chose)).
 
 The server applies the order, so a page with an older cached widget gets the pick too. The ledger row, and the `model`/`backend` a message shows, are the model the turn really ran on.
 

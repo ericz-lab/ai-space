@@ -147,6 +147,20 @@ class ScreenshotCaptureTests {
         until { c.phase == ScreenshotCapture.Phase.Idle }
     }
 
+    @Test fun aCardClosedWhileThePictureIsReadStaysClosed() = runBlocking {
+        val c = capture(this)
+        val found = kotlinx.coroutines.CompletableDeferred<ScreenshotSource.Read>()
+        c.source = ScreenshotSource { found.await() }
+        c.screenshotTaken()!!.join()
+        val reading = c.accept()!!
+        delay(20)
+        assertEquals(ScreenshotCapture.Phase.Loading, c.phase)
+        c.dismiss()
+        found.complete(ScreenshotSource.Read.Found(png))
+        reading.join()
+        assertEquals(ScreenshotCapture.Phase.Idle, c.phase)
+    }
+
     @Test fun anOfferDoesNotInterruptAPictureBeingWritten() = runBlocking {
         val c = capture(this)
         c.screenshotTaken()!!.join()

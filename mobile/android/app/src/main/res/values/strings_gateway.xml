@@ -95,7 +95,6 @@
     <string name="gw_kind_asr">speech to text</string>
     <string name="gw_kind_tts">text to speech</string>
     <string name="gw_kind_image">pictures</string>
-    <string name="gw_kind_next">Click to make it %1$s</string>
     <string name="gw_kind_aria">%1$s is %2$s; click to make it %3$s</string>
     <string name="gw_kind_help">Each ticked model shows what it is for: the vendor\'s list or documentation says so where it can, the rest are text. Click a kind to change it.</string>
     <string name="gw_serves">Serves:</string>
@@ -176,7 +175,6 @@
     <string name="gw_group_empty">A group needs at least one model before it can be saved.</string>
     <string name="gw_tiers_title">Tiers</string>
     <string name="gw_tiers_help">What answers each tier for Claude Code through this gateway (a runtime\'s own models: pin in runtimes.yaml wins). Any vendor per tier, or a group. An app that names a gateway model needs no tier.</string>
-    <string name="gw_image_tier">Pictures</string>
     <string name="gw_type_id">Type an id…</string>
     <string name="gw_stale_warn">The gateway does not list this model now; calls on this tier may fail. Pick another one.</string>
     <string name="gw_saved">Saved the tiers; the next calls use them.</string>
@@ -204,6 +202,4 @@
     <string name="gw_tier_intermediate">Intermediate</string>
     <string name="gw_tier_advanced">Advanced</string>
     <string name="gw_play">Play</string>
-    <string name="gw_none_choice">None</string>
-    <string name="gw_open_providers">Providers</string>
 </resources>

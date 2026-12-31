@@ -262,12 +262,6 @@ enum WidgetLayout {
         return out.filter { $0 > 0 && $0 <= W + 0.5 }
     }
 
-    /// The other rows' edges in the area's own coordinates, for a centred row (both sides move).
-    static func absoluteEdges(_ placed: WidgetPlaced, _ i: Int) -> [Double] {
-        let me = placed.boxes[i]
-        return placed.boxes.enumerated().flatMap { j, b in b.row == me.row || j == i ? [] : [b.x + b.width, b.x - gap] }
-    }
-
     /// The heights of the rows other than card `i`'s, which its row's height may snap to.
     static func heightCandidates(_ placed: WidgetPlaced, _ i: Int) -> [Double] {
         let me = placed.boxes[i].row

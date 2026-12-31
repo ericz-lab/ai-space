@@ -43,6 +43,9 @@ describe("chat widget", () => {
 
   test("markdown escapes first and renders the usual blocks", () => {
     expect(renderMd("# T\n\n- a <b>\n\n`x`")).toBe("<h2>T</h2><ul><li>a &lt;b&gt;</li></ul><p><code>x</code></p>");
+    expect(renderMd("```npm install```\nthen")).toContain("<code>npm install</code>");
+    expect(renderMd("```npm install```\nthen")).not.toContain("<pre>");
+    expect(renderMd("```sh\nls\n```\nthen")).toBe("<pre><code>ls</code></pre><p>then</p>");
     // Numbers go on after what stood between two points; code keeps its stars, and a link in it is none.
     expect(renderMd("1. a\n\n```\ncode\n```\n\n2. b\n3. c")).toBe('<ol><li>a</li></ol><pre><code>code</code></pre><ol start="2"><li>b</li><li>c</li></ol>');
     expect(renderMd("`a **b** *c*` **d** `[x](https://x.com)`")).toBe("<p><code>a **b** *c*</code> <b>d</b> <code>[x](https://x.com)</code></p>");

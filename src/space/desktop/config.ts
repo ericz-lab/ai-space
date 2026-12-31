@@ -20,6 +20,8 @@ import { isOn, parseIdle } from "../terminal/config.ts";
  *                                       (macOS); empty = the main display only
  *   SPACE_DESKTOP_SIGN_IDENTITY=…       macOS: the certificate that signs the helper (helper.ts probeHost reads
  *                                       it); unset = ad hoc, and every rebuild needs the grants again
+ *   SPACE_DESKTOP_UDP=1                 offer the video a UDP path (docs/desktop.md#the-udp-path), the socket staying the fallback
+ *   SPACE_DESKTOP_STUN=stun:host:3478   that path's STUN servers, comma separated, at most four; unset = this machine's own addresses
  *   SPACE_DESKTOP_VIRTUAL=1             Linux: share a headless GNOME Shell's virtual screen, started on demand as
  *                                       this user (virtual.ts), not the machine's own screen; no lock to unlock
  *   SPACE_DESKTOP_VIRTUAL_SIZE=1920x1080  that virtual screen's size

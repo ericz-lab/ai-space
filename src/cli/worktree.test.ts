@@ -63,4 +63,14 @@ describe("space worktree", () => {
     expect(sweep.out.at(-1)).toStartWith("Nothing was removed");
     expect((await runCli(["worktree", "show", "x"], () => {}, { env })).code).toBe(EXIT.usage);
   });
+
+  test("in a turn, another Space is asked for by the turn's own Space and never gets the turn's token", async () => {
+    for (const [args, path] of [[["show", "4"], "/4"], [["diff", "4"], "/4/diff"], [["pr", "4"], "/4/pr/refresh"]] as const) {
+      const r = await runCli(["worktree", ...args, "--url", "http://other:8700"], (t) => t.scripted.reply({ status: 200, body: { ok: true } }), { env: { ...env, SPACE_API_TOKEN: "op" } });
+      expect(r.calls.map((c) => [c.url, c.headers.authorization])).toEqual([
+        ["http://127.0.0.1:8711/api/permissions/elsewhere", "Bearer srt_turn"],
+        [`http://other:8700/api/worktrees${path}`, "Bearer op"],
+      ]);
+    }
+  });
 });

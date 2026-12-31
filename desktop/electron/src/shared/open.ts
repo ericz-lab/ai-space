@@ -137,7 +137,6 @@ export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
   const own = panelUrl(raw, ctx.space);
   if (own) return own;
   const url = ctx.direct ? ctx.direct(raw) : raw;
-  if (entry.kind === "widget") return openLink(url, ctx);
   // A plain link to another site is the browser's; an app of the Space is a tab.
   if (entry.reach === "link" && !isSpaceUrl(raw, ctx)) return { kind: "external", url };
   return { kind: "tab", id: `app:${entry.ref}`, title: entry.title, ...(entry.icon ? { icon: entry.icon } : {}), url };

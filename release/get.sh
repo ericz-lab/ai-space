@@ -163,7 +163,7 @@ main() {
 
   say ""
   say "ai-space is running. Open the panel: $url"
-  if ! find_cli claude && ! find_cli codex && ! find_cli dsh; then
+  if ! find_cli claude && ! find_cli codex && ! find_cli dsh && ! find_cli agy; then
     say ""
     say "No agent CLI found yet. ai-space works through one you sign in to on this machine, for example:"
     say "  Claude Code:  curl -fsSL https://claude.ai/install.sh | bash   then run: claude"

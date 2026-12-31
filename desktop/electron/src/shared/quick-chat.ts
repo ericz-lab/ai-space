@@ -198,7 +198,7 @@ export const QC = {
 } as const;
 
 /** What Settings and the tray read of Quick Chat (`state.features["quick-chat"]`). */
-export type QuickChatState = { shortcut: ShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
+export type QuickChatState = { shortcut: ShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean; /** What starts this client from a system shortcut. */ command: string };
 
 declare module "./ipc.ts" {
   interface Invokes {

@@ -95,7 +95,6 @@
     <string name="gw_kind_asr">语音转文字</string>
     <string name="gw_kind_tts">文字转语音</string>
     <string name="gw_kind_image">图片</string>
-    <string name="gw_kind_next">点一下改成%1$s</string>
     <string name="gw_kind_aria">%1$s 是%2$s；点一下改成%3$s</string>
     <string name="gw_kind_help">勾选的模型旁标着它的用途：厂商的列表或文档写明的照它，其余算文字。点用途可以改。</string>
     <string name="gw_serves">能做：</string>
@@ -176,7 +175,6 @@
     <string name="gw_group_empty">组里至少要有一个模型才能保存。</string>
     <string name="gw_tiers_title">档位</string>
     <string name="gw_tiers_help">经这个网关运行的 Claude Code，每个档位用哪个模型（运行时在 runtimes.yaml 里自己的 models: 优先）。每个档位可以是任意一家的模型，也可以是路由组。应用直接写网关模型时不用档位。</string>
-    <string name="gw_image_tier">图片</string>
     <string name="gw_type_id">手动输入 id…</string>
     <string name="gw_stale_warn">网关现在的列表里没有这个模型，这个档位的调用可能失败。请换一个。</string>
     <string name="gw_saved">档位已保存；接下来的调用就用它们。</string>
@@ -204,6 +202,4 @@
     <string name="gw_tier_intermediate">中级</string>
     <string name="gw_tier_advanced">高级</string>
     <string name="gw_play">播放</string>
-    <string name="gw_none_choice">无</string>
-    <string name="gw_open_providers">供应商</string>
 </resources>

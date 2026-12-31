@@ -66,7 +66,6 @@
     <string name="packages_via_mesh_direct">经内网 · 直连</string>
     <string name="packages_via_mesh_relay">经内网 · 中继</string>
     <string name="packages_via_fallback">走备用地址 %1$s</string>
-    <string name="packages_direction">连接类型</string>
     <string name="packages_connect_hub">连接 Hub</string>
     <string name="packages_accept_peer">接受 peer 连接</string>
     <string name="packages_remote_id">远程空间 ID</string>

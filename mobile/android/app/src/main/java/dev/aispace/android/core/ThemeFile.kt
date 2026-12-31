@@ -53,8 +53,6 @@ object ThemeColors {
 
     fun withAlpha(s: String, a: Double): String = parse(s)?.let { format(it.copy(a = a.coerceIn(0.0, 1.0))) } ?: s
 
-    fun alphaOf(s: String): Double = parse(s)?.a ?: 1.0
-
     /** Relative luminance (WCAG) of the opaque colour. */
     fun luminance(s: String): Double {
         val c = parse(s) ?: return 0.0

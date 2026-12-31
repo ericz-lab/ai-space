@@ -155,7 +155,9 @@ final class SVGRasterizer: NSObject, WKNavigationDelegate {
     static let shared = SVGRasterizer()
     private static let side: CGFloat = 96
 
-    private lazy var webView: WKWebView = {
+    private(set) lazy var webView: WKWebView = makeView()
+
+    private func makeView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -169,7 +171,7 @@ final class SVGRasterizer: NSObject, WKNavigationDelegate {
         view.isUserInteractionEnabled = false
         view.navigationDelegate = self
         return view
-    }()
+    }
     private var queue: [(Data, CheckedContinuation<UIImage?, Never>)] = []
     private var current: CheckedContinuation<UIImage?, Never>?
 
@@ -213,11 +215,14 @@ final class SVGRasterizer: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // One turn of the run loop lets the image decode before the snapshot.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self else { return }
+            // The view may have been made again meanwhile, for another icon.
+            guard let self, webView === self.webView else { return }
             let config = WKSnapshotConfiguration()
             config.rect = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
-            self.webView.takeSnapshot(with: config) { image, _ in
-                MainActor.assumeIsolated { self.finish(image) }
+            webView.takeSnapshot(with: config) { image, _ in
+                MainActor.assumeIsolated {
+                    if webView === self.webView { self.finish(image) }
+                }
             }
         }
     }
@@ -227,6 +232,16 @@ final class SVGRasterizer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        finish(nil)
+    }
+
+    /// iOS ends a page's process under memory pressure: the icon under way has no picture, and the next ones
+    /// get a new view.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        webView.navigationDelegate = nil
+        webView.removeFromSuperview()
+        self.webView = makeView()
         finish(nil)
     }
 

@@ -24,6 +24,7 @@ import { DEFAULT_END_SILENCE_MS } from "./gemini.ts";
  *   SPACE_LIVEDESK_CASCADE_SPEAK=1   0 = the cascade answers in captions only, no speech synthesis
  *   SPACE_LIVEDESK_CASCADE_EFFORT=   the cascade model's reasoning_effort, as the Operator's
  *   SPACE_LIVEDESK_CASCADE_LIVE=1    0 = the cascade transcribes each utterance whole, never through a live session (captions while speaking)
+ *   SPACE_LIVEDESK_TRACE=0           1 = each session's trace to <data dir>/livedesk/trace/<session id>.jsonl, the newest 20 kept
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,

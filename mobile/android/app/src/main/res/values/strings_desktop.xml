@@ -48,12 +48,9 @@
     <string name="desk_view_only_host">This machine allows watching only</string>
     <string name="desk_empty1">No machine offers its screen yet.</string>
     <string name="desk_empty2">On the machine to control, add SPACE_DESKTOP_ENABLED=1 to its workspace .env and restart ai-space there.</string>
-    <string name="desk_load_failed">Could not read the remote desktop status: %1$s</string>
-    <string name="desk_retry">Try again</string>
     <string name="desk_passphrase_title">Desktop passphrase</string>
     <string name="desk_passphrase_hint">%1$s asks for the desktop passphrase (SPACE_DESKTOP_PASSPHRASE). It is kept in memory until the app closes.</string>
     <string name="desk_passphrase">Passphrase</string>
-    <string name="desk_screen_of">Screen of %1$s</string>
     <string name="desk_connecting">Connecting…</string>
     <string name="desk_waiting">Waiting for the screen…</string>
     <string name="desk_first_time">The first time, someone at %1$s has to allow screen sharing there.</string>
@@ -110,7 +107,6 @@
     <string name="desk_collapse">Hide toolbar</string>
     <string name="desk_expand">Show toolbar</string>
     <string name="desk_disconnect">Disconnect</string>
-    <string name="desk_more">More</string>
     <string name="desk_auto_pictures">Slow path: switched to pictures</string>
     <string name="desk_too_large_pictures">The video was too large for this path: switched to pictures</string>
     <string name="desk_unlocked">The screen was locked; ai-space unlocked it.</string>

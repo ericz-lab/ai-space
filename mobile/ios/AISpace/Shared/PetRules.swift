@@ -85,13 +85,6 @@ struct PetSprite {
         moodOnce: ["done": "jump"])
 }
 
-/// Where the pet walks: along the bottom of the main window, or along the bottom of the screen
-/// over every app (a desktop client's choice; the iPhone has the window only).
-enum PetPlace: String, CaseIterable, Identifiable {
-    case window, desktop
-    var id: String { rawValue }
-}
-
 /// How big the pet is drawn.
 enum PetSize: String, CaseIterable, Identifiable {
     case small, medium, large
@@ -333,6 +326,8 @@ struct PetMotion {
 /// The bubble over the pet comes and goes while its line stays: shown at once when the line
 /// changes, then 6 seconds shown and 14 hidden; pointing at the pet shows it too.
 enum PetBubble {
+    /// The room above the pet for it.
+    static let room: Double = 72
     static let shown: Double = 6
     static let hidden: Double = 14
 
@@ -346,39 +341,5 @@ enum PetBubble {
     static func untilChange(elapsed: Double) -> Double {
         let t = max(0, elapsed).truncatingRemainder(dividingBy: shown + hidden)
         return t < shown ? shown - t : shown + hidden - t
-    }
-}
-
-/// Where the desktop pet walks: the bottom of the screen's visible area (above the Dock), and
-/// where on it the pet was left, as a fraction of its width, so another screen size keeps it.
-enum DeskPetRules {
-    /// The window over the pet holds its bubble too: this much room above the sprite.
-    static let bubbleRoom: Double = 72
-    /// The widest bubble (PetBubbleView), which opens to one side of the pet.
-    static let bubbleWidth: Double = 220
-
-    /// The window's frame for a pet `size` wide and high at `x` on a stage along `visible`'s bottom
-    /// (y up, as AppKit counts): centred on the pet, room for the bubble on either side, kept on the screen.
-    static func window(x: Double, pet: CGSize, visible: CGRect) -> CGRect {
-        let w = Double(pet.width) + 2 * bubbleWidth
-        let h = Double(pet.height) + bubbleRoom
-        let left = Double(visible.minX) + x + Double(pet.width) / 2 - w / 2
-        let clamped = min(max(left, Double(visible.minX)), Double(visible.maxX) - w)
-        return CGRect(x: clamped, y: Double(visible.minY), width: w, height: h)
-    }
-
-    /// The pet's own rectangle inside that window (y up), where clicks land.
-    static func sprite(x: Double, pet: CGSize, window: CGRect, visible: CGRect) -> CGRect {
-        CGRect(x: Double(visible.minX) + x - Double(window.minX), y: 0, width: Double(pet.width), height: Double(pet.height))
-    }
-
-    /// A remembered place, as a fraction of the stage.
-    static func fraction(x: Double, stage: Double, width: Double) -> Double {
-        let room = stage - width
-        return room > 0 ? min(max(x / room, 0), 1) : 0
-    }
-
-    static func x(fraction: Double, stage: Double, width: Double) -> Double {
-        max(0, stage - width) * min(max(fraction, 0), 1)
     }
 }

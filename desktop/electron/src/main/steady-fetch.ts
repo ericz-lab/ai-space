@@ -92,3 +92,61 @@ export class SteadyFetch {
     }
   };
 }
+
+/**
+ * Pools for the writes, one write in each at a time, and no more pools than there ever were writes at once.
+ * A write has its pool until its answer is over: `go` calls `ended` when the body ends, fails or is let go;
+ * an answer with no body, or none at all, frees it at once.
+ */
+export class WriteLanes<S> {
+  private readonly lanes: { pool: S; busy: boolean }[] = [];
+
+  constructor(private readonly make: (n: number) => S) {}
+
+  async send(go: (pool: S, ended: () => void) => Promise<Response>): Promise<Response> {
+    let lane = this.lanes.find((l) => !l.busy);
+    if (!lane) this.lanes.push((lane = { pool: this.make(this.lanes.length), busy: false }));
+    const mine = lane;
+    mine.busy = true;
+    let over = false;
+    const ended = () => {
+      // Once: the pool may be another write's by the time a second end is told.
+      if (!over) mine.busy = false;
+      over = true;
+    };
+    try {
+      const r = await go(mine.pool, ended);
+      if (!r.body) ended();
+      return r;
+    } catch (e) {
+      ended();
+      throw e;
+    }
+  }
+}
+
+/** The events of Electron's `IncomingMessage` this reads. */
+type Incoming = {
+  on(event: "data", cb: (chunk: Buffer) => void): unknown;
+  on(event: "end" | "aborted", cb: () => void): unknown;
+  on(event: "error", cb: (e: Error) => void): unknown;
+};
+
+/**
+ * An answer's body as a stream, taken off the network as it comes, read or not: `ended` is told when the
+ * network is done with it, so a caller that never reads its answer holds nothing.
+ */
+export function answerBody(res: Incoming, abort: () => void, ended?: () => void): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      res.on("data", (chunk) => c.enqueue(new Uint8Array(chunk)));
+      res.on("end", () => (ended?.(), c.close()));
+      res.on("error", (e) => (ended?.(), c.error(e)));
+      res.on("aborted", () => (ended?.(), c.error(new Error("aborted"))));
+    },
+    cancel() {
+      ended?.();
+      abort();
+    },
+  });
+}

@@ -127,6 +127,7 @@ export class DesktopPlayer {
   private detach: (() => void)[] = [];
   private viewOnly = false;
   private metaAsCtrl = false;
+  private readonly macViewer: boolean;
   private drawn = 0;
   private drawnSince = 0;
   /** The source changed: the next keyframe sets the decoder up afresh, whatever its codec string. */
@@ -159,10 +160,11 @@ export class DesktopPlayer {
     private readonly ws: WebSocket,
     private readonly canvas: HTMLCanvasElement,
     private readonly onInfo: (info: PlayerInfo) => void,
-    opts: { viewOnly?: boolean; metaAsCtrl?: boolean; cursorEl?: HTMLImageElement | null } = {},
+    opts: { viewOnly?: boolean; metaAsCtrl?: boolean; macViewer?: boolean; cursorEl?: HTMLImageElement | null } = {},
   ) {
     this.viewOnly = opts.viewOnly === true;
     this.metaAsCtrl = opts.metaAsCtrl === true;
+    this.macViewer = opts.macViewer === true;
     this.cursorEl = opts.cursorEl ?? null;
     this.ctx = canvas.getContext("2d", { alpha: false });
     ws.binaryType = "arraybuffer";
@@ -670,9 +672,11 @@ export class DesktopPlayer {
       e.preventDefault();
       const down = e.type === "keydown";
       const code = mapKeyCode(e.code, this.metaAsCtrl);
+      // A Mac browser reports Caps Lock once per press, "down" for on and "up" for off: the lock's state is what counts.
+      const caps = code === "CapsLock" && this.macViewer ? { caps: e.getModifierState("CapsLock") } : {};
       if (down) this.keysDown.add(code);
       else this.keysDown.delete(code);
-      this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down, ...(down ? { repeats: true } : {}) });
+      this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down, ...(down ? { repeats: true } : {}), ...caps });
       // A Mac browser sends no keyup for a key released while ⌘ is down, whatever ⌘ is sent as: ⌘C would
       // leave C held on the machine. Letting go of ⌘ lets go of every key but the other modifiers, whose
       // keyup does come (⇧ kept down between two ⌘Z).

@@ -272,12 +272,18 @@ async function sectionServices({ d, set, current }: Section): Promise<void> {
   }
 }
 
+/** Asks for a value that can be taken away again: an empty line keeps the one shown, so clearing it takes a word. */
+async function askOrNone(io: SetupIO, question: string, current: string): Promise<string> {
+  const answer = (await io.ask(question, { default: current })).trim();
+  return answer.toLowerCase() === "none" ? "" : answer;
+}
+
 async function sectionGithub(sec: Section): Promise<void> {
   const { d, set, current } = sec;
   const { io } = d;
   io.say("  `space app new` then creates a repository for each new app under this owner and pushes to it.");
   io.say("  Without an owner, new apps stay local git repositories; cloning public apps needs only git.");
-  const owner = (await io.ask("GitHub owner (user or organisation; empty turns it off)", { default: current("SPACE_GITHUB_OWNER") })).trim();
+  const owner = await askOrNone(io, "GitHub owner (user or organisation; none turns it off)", current("SPACE_GITHUB_OWNER"));
   set("SPACE_GITHUB_OWNER", owner);
   if (owner) set("SPACE_GITHUB_VISIBILITY", await io.ask("Visibility of new repositories", { default: current("SPACE_GITHUB_VISIBILITY") || "private", choices: ["private", "public"] }));
   if (owner) sayChecks(io, await checkExtensionTools(d, "github", sec.merged()));
@@ -485,8 +491,10 @@ async function askS3(d: SetupDeps): Promise<Record<string, string> | undefined> 
   const { io } = d;
   io.say("  R2: bucket → Manage R2 API Tokens → Object Read & Write scoped to the bucket; endpoint https://<account-id>.r2.cloudflarestorage.com");
   const cur = (k: string) => d.env[k]?.trim() ?? "";
-  const endpoint = await io.ask("  Endpoint (empty for AWS S3)", { default: cur("SPACE_S3_ENDPOINT") });
-  const region = await io.ask("  Region", { default: cur("SPACE_S3_REGION") || (endpoint.includes("r2.cloudflarestorage.com") ? "auto" : "us-east-1") });
+  const endpoint = await askOrNone(io, "  Endpoint (none for AWS S3)", cur("SPACE_S3_ENDPOINT"));
+  // A region kept from the endpoint just cleared (R2's "auto") would not do for AWS.
+  const cleared = !endpoint && Boolean(cur("SPACE_S3_ENDPOINT"));
+  const region = await io.ask("  Region", { default: (cleared ? "" : cur("SPACE_S3_REGION")) || (endpoint.includes("r2.cloudflarestorage.com") ? "auto" : "us-east-1") });
   const accessKeyId = await io.ask("  Access key id", { default: cur("SPACE_S3_ACCESS_KEY_ID"), secret: true });
   const secretAccessKey = await io.ask("  Secret access key", { default: cur("SPACE_S3_SECRET_ACCESS_KEY"), secret: true });
   const bucket = await io.ask("  Default bucket", { default: cur("SPACE_S3_BUCKET") });

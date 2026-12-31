@@ -136,6 +136,24 @@ describe("formulas", () => {
     expect(calc("=SMALL(C2:C5,1)", t)).toBe(1.5);
     expect(calc("=AVERAGE(E2:E5)", t)).toEqual({ e: "#DIV/0!" });
   });
+  test("whole columns of two sheets are equally long; the shorter one is blank past its end", () => {
+    const cell = (f: string) => {
+      const q = (x: string) => `"${x.replace(/"/g, '""')}"`;
+      return at(book({ Out: q(f), Short: "Tea,1\nMilk,2", Long: "x,10\ny,20\nx,30\n,40" }), "A1");
+    };
+    expect(cell('=COUNTIFS(Short!A:A,"Tea",Long!A:A,"x")')).toBe(1);
+    expect(cell('=COUNTIFS(Long!A:A,"x",Short!A:A,"Tea")')).toBe(1);
+    // Rows only the longer sheet has: blank in the other, whichever comes first.
+    expect(cell('=COUNTIFS(Short!A:A,"",Long!A:A,"x")')).toBe(1);
+    expect(cell('=SUMIFS(Long!B:B,Short!A:A,"")')).toBe(70);
+    expect(cell('=SUMIFS(Short!B:B,Short!A:A,"Milk",Long!A:A,"y")')).toBe(2);
+    expect(cell("=SUMPRODUCT(Short!B:B,Long!B:B)")).toBe(50);
+    expect(cell("=SUMPRODUCT(Long!B2:B,Short!B2:B)")).toBe(40);
+    // An open column beside a closed one as long as its data still goes; different shapes do not.
+    expect(cell("=SUMPRODUCT(Short!B:B,Long!B1:B2)")).toBe(50);
+    expect(cell("=SUMPRODUCT(Short!B:B,Long!B2:B)")).toMatchObject({ e: "#VALUE!" });
+    expect(cell('=COUNTIFS(Short!A:B,"Tea",Long!A:A,"x")')).toMatchObject({ e: "#VALUE!" });
+  });
 
   test("logic and rounding", () => {
     expect(calc('=IF(1>2,"a","b")')).toBe("b");

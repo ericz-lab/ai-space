@@ -46,7 +46,7 @@ When the agent asks for something:
 | ai-space's own questions (work on another machine, make an app…) | the same | the same: only the owner, in ai-space |
 | One open question of the agent's | the next message is the answer | the same |
 
-"For this session" and "always" are not offered in the chat, since they widen what later turns may do; the owner has them in the panel. The code names one request, so a late "ok" cannot allow the next. The owner sees all of it in the inbox as for every waiting conversation ([notify.md](notify.md#the-inbox)).
+"For this session" and "always" are not offered in the chat, since they widen what later turns may do; the owner has them in the panel. The code names one request, so a late "ok" cannot allow the next. The owner sees all of it in the inbox as for every waiting conversation ([notify.md](notify.md#inbox)).
 
 One thing follows from using the same conversation: an "allow for this session" the owner gives in the panel holds for later turns of that conversation, the chat's too. `/new` starts without it.
 

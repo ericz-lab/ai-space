@@ -4,8 +4,8 @@ import WebKit
 
 /// One web view and its state: a Space's shell, its old panel, or one app's page. Its cookies live in the
 /// Space's own WebKit store, apart from Safari and from every other saved Space, and the native
-/// catalogue calls read the same store, so one sign-in serves both. Nothing here is exposed to
-/// page scripts: there is no message handler and no bridge.
+/// catalogue calls read the same store, so one sign-in serves both. Page scripts get no bridge to the
+/// app: the one message handler only hears, from the app's own script, what the page's policy refused.
 @MainActor
 final class WebSession: NSObject, ObservableObject {
     /// The Space this page belongs to.

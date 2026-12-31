@@ -106,7 +106,7 @@ Optional, in `~/.claude/settings.json`: a default model and any global permissio
 
 ## 3. GitHub CLI
 
-Optional (`space setup github`). Apps live in `~/.ai-space/apps/<name>` and are usually clones of their repositories; agents that work on an app commit and may push. Cloning a public repository needs only git, and committing locally needs only git; `gh` is for private repositories, for `space app new` creating a repository under your account (`SPACE_GITHUB_OWNER`), and for agents that push. Without it, new apps stay local git repositories. Use HTTPS with `gh` as the credential helper: one login, no deploy keys per repo.
+Optional (`space setup github`). Apps live in `~/.ai-space/apps/<name>` and are usually clones of their repositories; agents that work on an app commit and may push. Cloning a public repository needs only git, and committing locally needs only git; `gh` is for private repositories, for `space app new` creating a repository under your account (`SPACE_GITHUB_OWNER`), and for agents that push. Without it, new apps stay local git repositories; answering `none` to the owner's question turns it off again. Use HTTPS with `gh` as the credential helper: one login, no deploy keys per repo.
 
 ```bash
 # Debian/Ubuntu package repo, needs sudo once
@@ -182,7 +182,7 @@ What a push of `main` does there (`deploy/post-receive`):
 2. Writes `.deploy` into that checkout: the commit and a fresh deploy id. The Server reads it at start and answers both on `GET /healthz` (`{ ok, version, commit, deploy }`; a release answers its `RELEASE.json` commit).
 3. Runs `deploy/install.sh` (dependencies, the unit, the restart, its own wait for `/healthz`).
 4. Waits, at most `AI_SPACE_DEPLOY_TIMEOUT` seconds (90), for `/healthz` to answer on `<SPACE_PORT>` at the address `SPACE_HOST` names (loopback when that is every address) with this deploy's id, so the process before, still answering, is not taken for the new one.
-5. When the installer fails or the wait runs out: moves main in the bare repository back to the commit that ran before (the one the last deploy wrote into `.deploy`, else what main was before the push), checks it out, installs it and waits for it the same way. A first install has nothing to go back to and says so; a rollback that fails says so too, with what answers on the port now.
+5. When the installer fails or the wait runs out: moves main in the bare repository back to the last commit that came up healthy (written to `ai-space-healthy` in the bare repository after step 4; without one, the commit in `.deploy`, else what main was before the push), so a deploy cut off by a reboot is not what a later one goes back to, checks it out, installs it and waits for it the same way. A first install has nothing to go back to and says so; a rollback that fails says so too, with what answers on the port now.
 
 The pusher sees every step, and the last line is one of
 

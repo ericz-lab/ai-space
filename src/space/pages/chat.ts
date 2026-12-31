@@ -225,6 +225,8 @@ export class Conversations {
       this.emitMessage(failed);
       return failed;
     }
+    // Stopped before the run had an id to stop: end it now, or it works on with nothing showing it.
+    if (this.store.message(msg.id)?.status !== "running") await this.space?.stop(started.agent, started.run.runId).catch((e: Error) => console.error(`[pages] ${name}: ${e.message}`));
     this.read(msg.id, started.agent, started.run);
     return this.store.message(msg.id)!;
   }

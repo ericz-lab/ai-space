@@ -3,6 +3,7 @@ import type { PrView } from "../../space/worktrees/pr-service.ts";
 import type { WorktreeView } from "../../space/worktrees/service.ts";
 import { Glyph } from "../Glyph.tsx";
 import { sendJson } from "../api.ts";
+import { dateTime } from "../format.ts";
 import { type Key, useLang } from "../i18n.ts";
 
 /**
@@ -16,7 +17,7 @@ const GH_KEY: Partial<Record<PrView["lookup"], Key>> = { "gh-missing": "orders.p
 const STATE_KEY: Record<NonNullable<PrView["state"]>, Key> = { open: "orders.pr.open", draft: "orders.pr.draft", merged: "orders.pr.merged", closed: "orders.pr.closed" };
 
 export function WorktreePrChip({ w, onChanged }: { w: WorktreeView; onChanged: () => void }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const pr = w.pr;
@@ -38,7 +39,7 @@ export function WorktreePrChip({ w, onChanged }: { w: WorktreeView; onChanged: (
   const ghFlag = pr.lookup !== "found" && pr.lookup !== "none" ? GH_KEY[pr.lookup] : undefined;
   const c = pr.checks;
   const live = pr.state === "open" || pr.state === "draft";
-  const checked = t("orders.pr.checkedAt", { time: new Date(pr.checkedAt).toLocaleString() });
+  const checked = t("orders.pr.checkedAt", { time: dateTime(pr.checkedAt, lang) });
   return (
     <li className={`orders-wt orders-pr${pr.state ? ` ${pr.state}` : ""}`}>
       {pr.number !== null && pr.url && (

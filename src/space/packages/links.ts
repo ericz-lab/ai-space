@@ -319,6 +319,8 @@ export class PackageLinks {
    */
   private connect(c: OutgoingConnection): void {
     const failed = c.fallback ? () => this.onward(c) : undefined;
+    // Both reasons of the last round: `onward` would take them for the endpoint's own and nest them, round after round.
+    if (c.fallback) this.errors.delete(c.id);
     const host = new URL(c.url).hostname;
     if (!c.url.startsWith("http:") || loopbackHost(host)) { this.dial(c, "endpoint", failed); return; }
     this.pending.add(c.id);

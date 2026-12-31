@@ -121,6 +121,8 @@ class DesktopDecoder : DeskSink {
         handler.post {
             needKey = true
             reconfigure = true
+            // Pictures may be drawn in between: the next video frame takes the stage back.
+            shownLayer = Layer.none
             dropPending()
         }
     }

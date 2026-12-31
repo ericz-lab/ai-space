@@ -124,7 +124,6 @@ class PairedSpaceTests {
         val said = """{"ok":false,"auth":"unpaired","error":"connect this device first"}"""
         assertEquals(SpaceState.Unpaired, SpaceCheck.classify(401, "application/json", said))
         assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(401, "application/json", """{"ok":false}"""))
-        assertEquals(SpaceState.AuthenticationRequired, SpaceCheck.classify(403, "application/json", said))
         assertTrue(SpaceCheck.isPairingPage(u("https://$PAIRING_HOST:8443/pair"), paired.url))
         assertFalse(SpaceCheck.isPairingPage(u("https://$PAIRING_HOST:8443/pairs"), paired.url))
         assertFalse(SpaceCheck.isPairingPage(u("https://x.$PAIRING_HOST:8443/pair"), paired.url))

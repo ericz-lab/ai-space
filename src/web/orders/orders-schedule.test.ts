@@ -27,6 +27,7 @@ test("the presets become the schedules the server takes, and back", () => {
   // What the presets cannot say stays as it is.
   expect(scheduleToPreset({ kind: "cron", expr: "*/15 * * * *", tz: z }, z)).toBeUndefined();
   expect(scheduleToPreset({ kind: "every", everyMs: 900_000 }, z)).toBeUndefined();
+  expect(scheduleToPreset({ kind: "every", everyMs: 336 * 3_600_000 }, z)).toBeUndefined();
 });
 
 test("an edit keeps the schedule's own zone and sends only what the person changed", () => {

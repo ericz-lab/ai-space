@@ -56,7 +56,7 @@ export const badgeText = (n: number) => (n <= 0 ? "" : n > 99 ? "99+" : String(n
  * LIVE_EVERY_MS (src/main/proxy.ts `onWrite`). Marking read, starting or stopping a run, installing
  * or removing an app, signing in or out.
  */
-const LIVE_WRITES = ["/api/inbox", "/api/agents", "/api/chat", "/api/orders", "/api/delegations", "/api/apps", "/api/app-catalog", "/api/store", "/api/studio/apps", "/api/panel/packages", "/api/auth/"];
+const LIVE_WRITES = ["/api/inbox", "/api/agents", "/api/chat", "/api/orders", "/api/delegations", "/api/apps", "/api/app-catalog", "/api/studio/apps", "/api/panel/packages", "/api/auth/"];
 export function writeChangesLive(path: string): boolean {
   return LIVE_WRITES.some((p) => path === p || path.startsWith(p.endsWith("/") ? p : `${p}/`));
 }

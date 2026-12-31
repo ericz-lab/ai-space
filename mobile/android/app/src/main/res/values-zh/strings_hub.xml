@@ -111,7 +111,6 @@
     <string name="hub_runs_task">运行任务 %1$s</string>
     <string name="hub_over_stream">通过事件流</string>
     <string name="hub_no_packages">这个 Space 还没有安装应用包。</string>
-    <string name="hub_installed_here">本机已安装</string>
     <string name="hub_nothing_shared">这个连接没有共享任何应用。</string>
     <string name="hub_shared_by">来自 %1$s 的共享</string>
     <string name="hub_not_answering">对方 Space 没有响应。</string>

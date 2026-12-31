@@ -1,3 +1,4 @@
+import { dateTime } from "./format.ts";
 import { useCallback, useEffect, useState } from "react";
 import { getJson, sendJson } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
@@ -33,7 +34,7 @@ type Operation = { id: string; app: string; version: string; state: string };
 const spaceName = (c: Connection | undefined, id: string) => c?.alias || c?.remoteName || c?.peer?.name || id.slice(0, 8);
 
 export default function Packages({ onChange }: { onChange?: () => void }) {
-  const { t } = useLang();
+  const { lang, t } = useLang();
   const direct = useDirectHref();
   // Every "are you sure" is the panel's own dialog, never the browser's confirm().
   const { ask, dialog } = useConfirm();
@@ -104,7 +105,7 @@ export default function Packages({ onChange }: { onChange?: () => void }) {
       {local && <>
         <p className="setnote">{t(`packages.runtime.${a.state ?? "unavailable"}` as Parameters<typeof t>[0])}
           {a.runtime?.pid ? <> · {t("packages.runtime.pid")} {a.runtime.pid}</> : null}
-          {a.runtime?.startedAt ? <> · {t("packages.runtime.since")} {new Date(a.runtime.startedAt).toLocaleString()}</> : null}
+          {a.runtime?.startedAt ? <> · {t("packages.runtime.since")} {dateTime(a.runtime.startedAt, lang)}</> : null}
           {a.runtime?.unit ? <><br />{t("packages.runtime.unit")}: {a.runtime.unit}</> : null}
           {a.runtime?.error && a.state !== "running" ? <><br />{a.runtime.error}</> : null}</p>
         {a.runtime?.kind === "process" && <div className="package-line">

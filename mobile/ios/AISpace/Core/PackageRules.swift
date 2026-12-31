@@ -103,9 +103,9 @@ enum PackageRules {
         }
     }
 
-    /// The scopes after ticking or unticking one, kept in the server's order.
+    /// The scopes after ticking or unticking one, kept in the server's order; one this app does not know stays granted.
     static func scopes(_ now: [String], toggling scope: String, on: Bool) -> [String] {
-        on ? scopes.filter { $0 == scope || now.contains($0) } : now.filter { $0 != scope }
+        on ? scopes.filter { $0 == scope || now.contains($0) } + now.filter { !scopes.contains($0) } : now.filter { $0 != scope }
     }
 
     /// The apps a connection shares after ticking or unticking one.

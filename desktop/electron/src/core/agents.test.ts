@@ -38,22 +38,17 @@ describe("agents across machines", () => {
   test("the catalogue lists each agent once and keeps every machine's variant", () => {
     const c = decodeCatalogue({
       apps: { apps: [] },
-      widgets: { widgets: [] },
-      peers: { peers: [{ name: "david", health: "ok" }, { name: "eric", health: "ok", stale: true }] },
-      agents: { agents: [local, david, { ...eric, stale: undefined }, assistant, davidAssistant] },
+      agents: { agents: [local, david, { ...eric, stale: true }, assistant, davidAssistant] },
     });
     expect(c.agents.map((e) => e.ref)).toEqual(["space-ops/engineer", "space/assistant"]);
     expect(c.agents[0]!.machines).toEqual(["", "david", "eric"]);
-    expect(c.agentInfo).toHaveLength(5);
-    // A peer the hub marks stale makes its variants offline.
-    expect(c.agentInfo.find((a) => a.id === "eric/space-ops/engineer")?.stale).toBe(true);
-    expect(c.agentInfo.find((a) => a.id === "david/space-ops/engineer")?.stale).toBeUndefined();
+    expect([...c.agentIds.keys()]).toEqual(["space-ops/engineer", "david/space-ops/engineer", "eric/space-ops/engineer", "space/assistant", "david/space/assistant"]);
     const byKey = entriesByKey(c);
     expect(byKey.get("agent:eric/space-ops/engineer")?.ref).toBe("space-ops/engineer");
   });
 
   test("only peers' variants: the first answering one stands for the agent", () => {
-    const c = decodeCatalogue({ apps: { apps: [] }, widgets: { widgets: [] }, agents: { agents: [agent("a/x/y", "a", true), agent("b/x/y", "b")] } });
+    const c = decodeCatalogue({ apps: { apps: [] }, agents: { agents: [agent("a/x/y", "a", true), agent("b/x/y", "b")] } });
     expect(c.agents.map((e) => [e.ref, e.reach])).toEqual([["b/x/y", "unknown"]]);
   });
 });

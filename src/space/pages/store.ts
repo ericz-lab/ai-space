@@ -600,10 +600,6 @@ export class Store {
       .run(site, agent, session, this.now());
   }
 
-  unbind(site: string): void {
-    this.db.query("DELETE FROM pages_bindings WHERE site = ?").run(site);
-  }
-
   /** A new message, running; one at a time per page. */
   addMessage(site: string, input: { text: string; chips: Chip[]; base: number; thread?: number | null }): Message {
     if (this.db.query("SELECT 1 FROM pages_messages WHERE site = ? AND status = 'running'").get(site)) throw new PageError("busy", 409, site);

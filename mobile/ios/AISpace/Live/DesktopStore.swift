@@ -50,7 +50,6 @@ final class DesktopStore: HubStore {
     @Published var keyboardUp = false
     @Published var showingWindows = false
     @Published var toolbarCollapsed = false
-    @Published var optionsFor: String?
     @Published var howToOpen: Set<String> = []
     /// Sticky modifiers of the key row, for the next key.
     @Published var modifiers: [DesktopKeys.Modifier] = []

@@ -760,6 +760,8 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 /** A unified diff (Codex's patch, `git diff`) as one file diff per file it names (`fallback` when it names none). */
 export function parseUnifiedDiff(text: string, fallback = ""): FileDiff[] {
   type Acc = { path: string; lines: DiffLine[]; hunks: number; open: { oldStart: number; newStart: number; lines: DiffLine[] } | null };
+  /** The lines the open hunk still has, by its header: in it `--- x` is a removed `-- x`, not a file's header. */
+  const left = { old: 0, new: 0 };
   const files: Acc[] = [];
   const flush = (f: Acc | undefined) => {
     if (f?.open) f.lines.push(...numbered(f.open));
@@ -774,6 +776,19 @@ export function parseUnifiedDiff(text: string, fallback = ""): FileDiff[] {
   const lines = splitLines(text);
   const hasHunks = lines.some((l) => l.startsWith("@@"));
   for (const line of lines) {
+    const inside = left.old > 0 || left.new > 0 ? files.at(-1)?.open : undefined;
+    if (inside) {
+      const t = line === "" ? " " : line[0];
+      if (t === "+" || t === "-" || t === " ") {
+        inside.lines.push({ t, text: line.slice(1) });
+        if (t !== "+") left.old--;
+        if (t !== "-") left.new--;
+        continue;
+      }
+      if (t === "\\") continue;
+      // Cut short, or a header that counted wrong: read on as outside a hunk.
+      left.old = left.new = 0;
+    }
     const git = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
     if (git) {
       open(git[2]!);
@@ -788,11 +803,13 @@ export function parseUnifiedDiff(text: string, fallback = ""): FileDiff[] {
       } else open(named === "/dev/null" ? fallback : named);
       continue;
     }
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     const cur = files.at(-1) ?? open(fallback);
     if (h) {
       flush(cur);
-      cur.open = { oldStart: Number(h[1]), newStart: Number(h[2]), lines: [] };
+      cur.open = { oldStart: Number(h[1]), newStart: Number(h[3]), lines: [] };
+      left.old = Number(h[2] ?? 1);
+      left.new = Number(h[4] ?? 1);
       cur.hunks++;
       continue;
     }

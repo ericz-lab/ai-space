@@ -14,17 +14,11 @@
     <string name="omnibox_retry">Retry</string>
     <string name="omnibox_create">Create</string>
     <string name="omnibox_run">Run</string>
-    <string name="omnibox_show_result">Show Result</string>
     <string name="omnibox_done">Done</string>
     <string name="omnibox_choose">Choose…</string>
     <string name="omnibox_choose_date">Choose Date</string>
     <string name="omnibox_choose_time">Choose Time</string>
-    <string name="omnibox_period_hint">Use today, this-week, or YYYY-MM-DD..YYYY-MM-DD</string>
-    <string name="omnibox_completed">Completed</string>
     <string name="omnibox_running">Running…</string>
-    <string name="omnibox_unknown">Outcome unknown; check the app before trying again.</string>
-    <string name="omnibox_failed">Failed</string>
-    <string name="omnibox_cached">Cached result</string>
     <string name="omnibox_ok">OK</string>
     <string name="omnibox_voice_microphone">Allow microphone access in Settings to use voice input.</string>
     <string name="omnibox_voice_record_failed">Could not record audio.</string>

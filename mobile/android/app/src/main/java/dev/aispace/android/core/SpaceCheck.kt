@@ -1,7 +1,5 @@
 package dev.aispace.android.core
 
-import org.json.JSONArray
-import org.json.JSONException
 import java.net.URI
 
 /**
@@ -30,21 +28,16 @@ object SpaceCheck {
     const val path = "/api/panel/layout"
 
     /**
-     * The check as page script (the body of an async function; iOS runs it in an isolated content
-     * world). It resolves to `[status, contentType, body]`. Android's `evaluateJavascript` does not
-     * wait for a promise, so a caller there has to deliver the result some other way, or make the
-     * request natively and use [classify].
-     */
-    const val script = """
-    const r = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" }, redirect: "manual" });
-    return [r.status, r.headers.get("content-type") || "", r.type === "opaqueredirect" ? "" : await r.text()];
-    """
-
-    /**
      * No answer to what was asked, whoever wrote it: the Space, or the tunnel or hub before it, is away,
      * starts, or is too busy (Cloudflare's 52x and 530 among them). It says nothing about the address.
      */
     fun isAway(status: Int): Boolean = status >= 500 || status == 408 || status == 425 || status == 429
+
+    /**
+     * The Space's own words in a refusal (`{ "ok": false, "error": "…" }`): it knows who asks and says no. An
+     * access layer's 403 is a page or nothing, and means that nobody is signed in.
+     */
+    fun refusal(status: Int, body: String): String? = if (status == 403) Json.obj(body)?.str("error") else null
 
     /** The remote entry's word for a device that is not let in (src/space/remote/entry.ts `stranger`). */
     fun isUnpaired(status: Int, body: String): Boolean = status == 401 && Json.obj(body)?.str("auth") == "unpaired"
@@ -54,6 +47,8 @@ object SpaceCheck {
 
     /** [SpaceState.Unreachable] when nobody answered the question, which is no verdict on the page that asked it. */
     fun classify(status: Int, contentType: String, body: String): SpaceState {
+        // A refusal in the Space's own words is its answer.
+        if (refusal(status, body) != null) return SpaceState.Ready
         if (isUnpaired(status, body)) return SpaceState.Unpaired
         // A redirect away from the API, typically to an access layer's login page.
         if (status == 0 || status in 300..399 || status == 401 || status == 403) return SpaceState.AuthenticationRequired
@@ -63,30 +58,6 @@ object SpaceCheck {
         val o = Json.obj(body) ?: return SpaceState.Incompatible("not an ai-space response")
         if (o.bool("ok") != true || o.obj("layout") == null) return SpaceState.Incompatible("not an ai-space response")
         return SpaceState.Ready
-    }
-
-    /**
-     * The result of the in-page script: `[status, contentType, body]`, as a list, a JSONArray or
-     * the JSON text of one.
-     */
-    fun classifyScriptResult(result: Any?): SpaceState {
-        val parts: List<Any?> = when (result) {
-            is List<*> -> result
-            is JSONArray -> (0 until result.length()).map { result.opt(it) }
-            is String -> try {
-                val a = JSONArray(result)
-                (0 until a.length()).map { a.opt(it) }
-            } catch (e: JSONException) {
-                return SpaceState.Incompatible("unexpected check result")
-            }
-            else -> return SpaceState.Incompatible("unexpected check result")
-        }
-        if (parts.size != 3) return SpaceState.Incompatible("unexpected check result")
-        val status = (parts[0] as? Number)?.toInt()
-        val type = parts[1] as? String
-        val body = parts[2] as? String
-        if (status == null || type == null || body == null) return SpaceState.Incompatible("unexpected check result")
-        return classify(status, type, body)
     }
 
     /**

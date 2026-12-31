@@ -6,9 +6,7 @@ package dev.aispace.android.core
  * on the JVM; the decoder (live/DesktopDecoder.kt) configures MediaCodec from what is read here.
  */
 object AnnexB {
-    const val NAL_SLICE = 1
     const val NAL_IDR = 5
-    const val NAL_SEI = 6
     const val NAL_SPS = 7
     const val NAL_PPS = 8
 

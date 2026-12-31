@@ -172,12 +172,12 @@ export type DialEntry = {
 /**
  * Each section's entry and agent in a Space: what Settings set for it (an app or an agent, or
  * nothing), else the section's default app. An agent takes the work itself; an app hands it to
- * its own agent, or to Space Assistant when it has none. A widget never stands in a section.
+ * its own agent, or to Space Assistant when it has none.
  */
 export function resolveDial(catalogue: Catalogue | undefined, slots: string[] | undefined): Record<Section, DialEntry> {
   const out = {} as Record<Section, DialEntry>;
   const byKey = catalogue ? entriesByKey(catalogue) : new Map<string, Entry>();
-  const agentRefs = catalogue?.agentInfo.map((a) => a.id) ?? [];
+  const agentRefs = [...(catalogue?.agentIds.keys() ?? [])];
   for (const section of SECTIONS) {
     const s = slot(section, slots);
     const hidden = s === EMPTY_SLOT;
@@ -190,7 +190,7 @@ export function resolveDial(catalogue: Catalogue | undefined, slots: string[] | 
         entry = pool.find((e) => e.ref === ref);
       }
     }
-    if (!entry || entry.kind === "widget") {
+    if (!entry) {
       out[section] = { borrowed: false, hidden };
       continue;
     }

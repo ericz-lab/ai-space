@@ -855,10 +855,6 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { next() }
     }
 
-    func webPanelFromHub() {
-        afterHub { [weak self] in self?.openWebPanel() }
-    }
-
     /// A link on one of the Space's pages: the page closes and the address opens as any other.
     func openFromHub(_ url: URL, title: String, in connection: Connection) {
         afterHub { [weak self] in self?.open(url, title: title, in: connection) }
