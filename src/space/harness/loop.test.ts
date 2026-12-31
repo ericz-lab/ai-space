@@ -102,11 +102,31 @@ describe("the loop", () => {
 
   test("a text cut off at the output limit goes on; thinking alone is told to act", async () => {
     const r = run([{ text: "The first ha", stopReason: "max_tokens" }, "lf."]);
-    expect((await r.done).reason).toBe("done");
+    expect(await r.done).toMatchObject({ reason: "done", text: "The first half." });
     expect(lastSaid(r.model.requests[1]!.messages)).toContain("Go on exactly where it stopped");
     const t = run([{ thinking: "hm", stopReason: "max_tokens" }, "Answer."]);
     expect((await t.done).text).toBe("Answer.");
     expect(lastSaid(t.model.requests[1]!.messages)).toContain("all of it was thinking");
+  });
+
+  test("the pieces of a continued answer are one text, up to the next tool call", async () => {
+    const cut = (text: string) => ({ text, stopReason: "max_tokens" as const });
+    const r = run([cut("One, "), { thinking: "hm", stopReason: "max_tokens" }, cut("two,\n"), "three."]);
+    expect(await r.done).toMatchObject({ reason: "done", text: "One, two,\nthree." });
+    const t = run([cut("I look at "), { text: "a file.", tools: [{ name: "Echo", input: {} }] }, "Done."], { maxTurns: 2 });
+    expect(await t.done).toMatchObject({ reason: "max_turns", text: "I look at a file." });
+    const u = run([cut("I look at "), { text: "a file.", tools: [{ name: "Echo", input: {} }] }, "Done."]);
+    expect(await u.done).toMatchObject({ reason: "done", text: "Done." });
+    const stopped = run([cut("One, "), { text: "two", hang: true }]);
+    await stopped.model.asked(2);
+    await Bun.sleep(5);
+    stopped.stop.abort();
+    expect(await stopped.done).toMatchObject({ reason: "aborted", text: "One, two" });
+  });
+
+  test("an answer that is still cut after the last try says so", async () => {
+    const r = run([{ text: "a", stopReason: "max_tokens", times: 4 }]);
+    expect(await r.done).toMatchObject({ reason: "done", text: "aaaa\n\n[The answer is not whole: it was cut off at the model's output limit 4 times.]" });
   });
 
   test("an empty answer is asked for once more, then the run ends", async () => {

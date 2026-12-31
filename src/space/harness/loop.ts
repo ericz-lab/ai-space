@@ -88,7 +88,7 @@ export type LoopOptions = {
 export type LoopResult = {
   /** `done` the agent answered; `stuck` it kept repeating a call that fails. */
   reason: "done" | "aborted" | "max_turns" | "stuck" | "error";
-  /** The agent's last words. */
+  /** The agent's last words, whole also when they took several answers. */
   text: string;
   error?: string;
   errorKind?: ModelError["kind"];
@@ -133,7 +133,7 @@ export function addUsage(to: TokenUsage, more: TokenUsage): void {
 
 export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
 export const specsOf = (tools: Tool[]): ToolSpec[] => tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
-const textOf = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n").trim();
+const rawText = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n");
 
 export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const { session, signal } = o;
@@ -141,6 +141,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const calls = new Calls(o);
   let turns = 0;
   let text = "";
+  /** What was said so far of an answer that is being continued after a cut. */
+  let begun = "";
   let stopReason: LoopResult["stopReason"] = null;
   let cuts = 0;
   let empties = 0;
@@ -213,11 +215,11 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       if (signal.aborted) {
         // What the person already read stays in the history, so "go on" has something to go on from.
         const said = heard.text();
-        if (said) {
-          const content: Block[] = [{ type: "text", text: said }];
+        if (said.trim()) {
+          const content: Block[] = [{ type: "text", text: said.trim() }];
           const entry = session.append({ type: "message", message: { role: "assistant", content } });
           o.emit?.({ type: "assistant", uuid: entry.uuid, id: heard.id, model: heard.model || o.model(), content, stopReason: null, usage: zeroUsage(), partial: true });
-          text = said;
+          text = (begun + said).trim();
         }
         return aborted();
       }
@@ -247,7 +249,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     addUsage(usage, answer.usage);
 
     const uses = answer.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
-    const said = textOf(answer.content);
+    const raw = rawText(answer.content);
+    const said = raw.trim();
     const kept = answer.content.filter((b) => b.type !== "text" || b.text.trim() !== "");
     const cut = answer.stopReason === "max_tokens";
 
@@ -266,7 +269,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
     const entry = session.append({ type: "message", message: { role: "assistant", content: kept }, usage: answer.usage, model: answer.model });
     o.emit?.({ type: "assistant", uuid: entry.uuid, id: answer.id, model: answer.model, content: kept, stopReason: answer.stopReason, usage: answer.usage });
-    if (said) text = said;
+    if (said) text = (begun + raw).trim();
+    begun = cut && !uses.length ? begun + raw : "";
 
     if (uses.length) {
       // The last block of a cut answer is not whole, also when it happens to parse; the blocks before it are.
@@ -283,7 +287,10 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
     if (answer.stopReason === "refusal") return end("error", said);
     if (cut) {
-      if (++cuts > MAX_CUTS) return end("done");
+      if (++cuts > MAX_CUTS) {
+        text += `\n\n[The answer is not whole: it was cut off at the model's output limit ${cuts} times.]`;
+        return end("done");
+      }
       tell("Your answer was cut off at the output limit. Go on exactly where it stopped, without repeating any of it and without an introduction.");
       continue;
     }
@@ -331,7 +338,7 @@ class Heard {
   }
 
   text(): string {
-    return [...this.texts.values()].join("\n\n").trim();
+    return [...this.texts.values()].join("\n\n");
   }
 }
 
