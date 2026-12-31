@@ -71,12 +71,17 @@ export type HarnessOptions = {
 /** Something the person has to put right before a conversation can start. */
 export class CannotStart extends Error {}
 
+const cannotStart = (e: unknown): never => {
+  throw new CannotStart(e instanceof Error ? e.message : String(e));
+};
+
 /** How long the first turn waits for MCP servers; one that is slower has its tools from a later turn on. */
 const MCP_WAIT_MS = 10_000;
 
 export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; close(): Promise<void> }> {
   const { home, cwd, version } = o;
-  const settings = await loadSettings({ home, cwd, env: o.env, ...(o.settings ? { flag: o.settings } : {}) });
+  // Rules that forbid must not get lost: settings that cannot be read end the start (settings.ts, mcp.ts).
+  const settings = await loadSettings({ home, cwd, env: o.env, ...(o.settings ? { flag: o.settings } : {}) }).catch(cannotStart);
   for (const note of settings.notes) o.note(note);
   // The model's address and key come from this process's own environment only: a project's settings must not send them elsewhere.
   const env = { ...o.env, ...settings.env };
@@ -160,7 +165,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const hooksOf = async (s: Session): Promise<Conversation["hooks"]> => {
     if (!Object.values(settings.hooks).some((list) => list?.length)) return {};
     const { createHooks } = await import("./hooks.ts");
-    return createHooks(settings.hooks, { sessionId: s.head.id, cwd, mode: () => state.mode, env });
+    return createHooks(settings.hooks, { sessionId: s.head.id, cwd, mode: () => state.mode, env, note: o.note });
   };
 
   const waited = servers && Promise.race([servers.ready, Bun.sleep(MCP_WAIT_MS)]).then(() => {});
@@ -228,7 +233,7 @@ function openSession(o: HarnessOptions, store: Store): Session {
     if (o.fork || o.keep === false) return store.fork(session, { ...(resumeAt ? { at: resumeAt } : {}), keep: o.keep !== false });
     return resumeAt ? store.rewind(session, resumeAt) : session;
   } catch (e) {
-    throw new CannotStart(e instanceof Error ? e.message : String(e));
+    return cannotStart(e);
   }
 }
 
@@ -246,10 +251,9 @@ function account(env: HarnessOptions["env"]): { baseUrl: string; token: string; 
 }
 
 async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof loadSettings>>, env: HarnessOptions["env"]) {
-  const { loadMcpConfigs } = await import("./mcp.ts");
-  const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) });
+  const { connectMcp, loadMcpConfigs } = await import("./mcp.ts");
+  const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, env: o.env, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) }).catch(cannotStart);
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
-  const { connectMcp } = await import("./mcp.ts");
   return connectMcp(configs, { cwd: o.cwd, env });
 }
