@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRY } from "../paths.ts";
 import { ClaudeLive } from "../runtimes/claude-live.ts";
+import { MAX_EVENT_LINE } from "../runtimes/live.ts";
 import type { BackgroundJob, ChatHandle, ChatTurn } from "../runtimes/types.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
@@ -145,6 +146,16 @@ test("a message added while a tool runs is read before the next step", async () 
   expect(run.events.find((e) => e.type === "steer")).toMatchObject({ text: "and be quick" });
   expect(lastWords(model.requests.at(-1)!.messages)).toContain("and be quick");
   expect(result(run).result).toBe("Heard.");
+});
+
+test("pictures of more bytes than live chat reads in one line are answered", async () => {
+  script("I see them.");
+  const data = Buffer.alloc(3_300_000, 7).toString("base64");
+  expect(data.length * 2).toBeGreaterThan(MAX_EVENT_LINE);
+  const { run } = live({ message: "look", images: ["a", "b"].map((name) => ({ name, mediaType: "image/png", data })) });
+  expect(await run.done).toBeNull();
+  expect(result(run).result).toBe("I see them.");
+  expect(model.requests.at(-1)!.messages[0]!.content.map((b) => (b.type === "image" ? b.source.data.length : b.type))).toEqual(["text", data.length, data.length]);
 });
 
 test("a message added while the last answer is written begins another turn of the same run", async () => {
