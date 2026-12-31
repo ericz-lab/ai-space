@@ -221,7 +221,7 @@ type Learnt = {
   shared?: { window: number; scale: number };
   /** It takes no pictures at all. */
   noImages?: boolean;
-  /** So many pictures it takes in one request; the latest are sent. */
+  /** So many pictures it takes in one request; only the latest are sent. */
   images?: number;
   /** Pictures it refused, by their data, with the note that stands in their place. */
   badImages: Map<string, string>;
@@ -306,8 +306,16 @@ const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
  */
 function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
   const isClaude = claude(model);
-  /** Pictures at the beginning that are more than the model takes. */
-  let older = known.images === undefined ? 0 : messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
+  /**
+   * Pictures at the beginning that are left out because the model takes only so many: as many as half of what it takes at
+   * once, for each time the cache of all that comes after them is lost.
+   */
+  let older = 0;
+  if (known.images !== undefined) {
+    const many = messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
+    const half = Math.max(1, Math.floor(known.images / 2));
+    older = Math.ceil(many / half) * half;
+  }
   const image = (b: TextBlock | ImageBlock): Fields => {
     if (b.type === "text") return { type: "text", text: b.text.toWellFormed() };
     if (known.noImages) return { type: "text", text: "[a picture was here; this model cannot see pictures]" };

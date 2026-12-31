@@ -498,16 +498,39 @@ describe("what a refusal teaches", () => {
       const { model, sent } = client([refuse(400, "Too many images in request: 12 > 10"), ok(), ok(), ok()]);
       await model.answer(request({ messages: many(12) }));
       const older = "[an earlier picture was left out here: the model service takes 10 at most. Open it again if you need it.]";
-      expect(shown(sent[1]!.body)).toEqual([older, older, ...Array.from({ length: 10 }, (_, i) => `P${i + 2}`)]);
+      expect(shown(sent[1]!.body)).toEqual([...Array(5).fill(older), ...Array.from({ length: 7 }, (_, i) => `P${i + 5}`)]);
       // One of those left out, opened again, is the latest.
       await model.answer(request({ messages: [...many(12), assistant("a"), user(shot("P0"))] }));
-      expect(shown(sent[2]!.body).slice(2)).toEqual([older, ...Array.from({ length: 9 }, (_, i) => `P${i + 3}`), "P0"]);
+      expect(shown(sent[2]!.body).slice(4)).toEqual([older, ...Array.from({ length: 7 }, (_, i) => `P${i + 5}`), "P0"]);
       await model.answer(request({ messages: many(1) }));
       expect(shown(sent[3]!.body)).toEqual(["P0"]);
       // Without a figure: half of them, until they are taken.
       const strict = client([0, 1].map(() => refuse(400, "messages.0.content.3.image.source.base64.data: At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels")).concat(ok()()));
       await strict.model.answer(request({ messages: many(40) }));
       expect(strict.sent.map((s) => shown(s.body).filter((p) => p.startsWith("P")).length)).toEqual([40, 20, 10]);
+    });
+    test("the oldest are left out many at a time: what was sent before stays the same at most steps", async () => {
+      for (const [limit, most] of [[10, 5], [3, 23], [1, 24]] as const) {
+        const { model, sent } = client(Array.from({ length: 60 }, () => (body: Json) => {
+          const n = shown(body).filter((p) => p.startsWith("P")).length;
+          return n > limit ? refuse(400, `Too many images in request: ${n} > ${limit}`) : ok()();
+        }));
+        const messages = [user("go")];
+        let before = "";
+        let changes = 0;
+        for (let i = 0; i < 25; i++) {
+          messages.push(assistant(`step ${i}`), user(shot(`P${i}`)));
+          await model.answer(request({ messages }));
+          const seen = shown(sent.at(-1)!.body).filter((p) => p.startsWith("P"));
+          expect(seen.at(-1)).toBe(`P${i}`);
+          expect(seen.length).toBeWithin(Math.min(i + 1, Math.ceil(limit / 2)), limit + 1);
+          const now = JSON.stringify(sent.at(-1)!.body.messages).replaceAll(',"cache_control":{"type":"ephemeral"}', "");
+          if (!now.startsWith(before.slice(0, -1))) changes++;
+          before = now;
+        }
+        expect([limit, changes]).toEqual([limit, expect.any(Number)]);
+        expect(changes).toBeLessThanOrEqual(most);
+      }
     });
   });
   test("an MCP tool it does not take is left out and named, the harness's own never", async () => {
