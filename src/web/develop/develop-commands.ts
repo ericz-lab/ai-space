@@ -110,10 +110,10 @@ export function matchCommands(items: CommandItem[], typed: string, describe: (c:
 
 /**
  * What picking a runtime command or a skill puts in the box, as the message's first word: Claude
- * Code reads `/name` itself (its commands and the project's skills alike); another runtime has no
+ * Code and the Space harness read `/name` themselves (their commands and the project's skills alike); another runtime has no
  * slash commands, so a project skill becomes a sentence naming its file, which any agent can read.
  */
 export function insertFor(c: Exclude<CommandItem, { kind: "page" }>, runtimeKind: string | undefined): string {
   if (c.kind === "runtime") return `/${c.name} `;
-  return runtimeKind === "claude-code" ? `/${c.name} ` : `Follow the skill in ${c.file}: `;
+  return runtimeKind === "claude-code" || runtimeKind === "space-harness" ? `/${c.name} ` : `Follow the skill in ${c.file}: `;
 }

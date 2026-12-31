@@ -295,6 +295,7 @@ describe("the / list", () => {
   test("what a pick inserts: /name for Claude Code; a sentence naming the file elsewhere", () => {
     expect(insertFor({ kind: "runtime", name: "review", description: "", argumentHint: "" }, "claude-code")).toBe("/review ");
     expect(insertFor({ kind: "skill", ...skills[1]! }, "claude-code")).toBe("/deploy ");
+    expect(insertFor({ kind: "skill", ...skills[1]! }, "space-harness")).toBe("/deploy ");
     expect(insertFor({ kind: "skill", ...skills[1]! }, "codex-cli")).toBe("Follow the skill in .claude/skills/deploy/SKILL.md: ");
   });
 });
