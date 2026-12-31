@@ -47,7 +47,7 @@ Added by this harness:
 - `control_request` `status` (the figures of `/status`, and `text` as a person reads them) and `side_question` (`{question}`, answered `{answer}` while a turn runs).
 - `/btw` and `/status` said while a turn runs answer at once in lines of their own, `{"type":"aside","id","question","status":"started"|"answered"|"failed","text"|"error"}`, always before that turn's `result`. Between turns they are turns of their own, whose words come as an `assistant` line of the model `<synthetic>`. Neither is written to the conversation. `/compact` and `/clear` wait for the turn to end.
 
-A turn is begun by a message, or by a background job's report or another session's mail when none runs (`result.origin.kind` is then `task-notification`). What comes in while one runs is read before its next model call; what comes too late for that begins the next turn. When stdin closes, the process finishes what it has begun, waits for its background agents and gives background commands five more seconds. Exit codes: 0 answered, 1 the turn or the start failed, 2 a wrong flag, 128 and the signal's number when stopped by one.
+A turn is begun by a message, or by a background job's report or another session's mail when none runs (`result.origin.kind` is then `task-notification`). What comes in while one runs is read before its next model call; what comes too late for that begins the next turn. When stdin closes, the process finishes what it has begun, waits for its background agents and gives background commands five more seconds; with `--input-format stream-json` it stops at once when the program that started it is gone too (not on Windows). Exit codes: 0 answered, 1 the turn or the start failed, 2 a wrong flag, 128 and the signal's number when stopped by one.
 
 ## The model
 
@@ -57,7 +57,7 @@ A turn is begun by a message, or by a background job's report or another session
 
 `SPACE_HARNESS_HOME`, default `~/.ai-space/harness`:
 
-- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`).
+- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`). A process reads again before a turn what another one has added; where both went on at once, the branch the person spoke on last is the one opened later.
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
 - `outputs/<session>/`: a result too long for the model, whole; it is told the path.

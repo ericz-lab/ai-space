@@ -69,7 +69,11 @@ export function ruleList(values: string[] | undefined): string[] | undefined {
 /** What a background command may still take once nobody writes any more; an agent is waited for. */
 const COMMAND_GRACE_MS = 5_000;
 
+/** How often a harness whose input has ended looks whether its driver is still there. */
+const PARENT_LOOK_MS = 250;
+
 export async function runHarness(argv: string[]): Promise<number> {
+  const parent = process.ppid;
   const fail = (text: string, code: number = EXIT.usage) => {
     console.error(`space harness: ${text}`);
     return code;
@@ -192,6 +196,9 @@ export async function runHarness(argv: string[]): Promise<number> {
     else {
       await readInput(engine, readLine, (text) => fail(text));
       engine.closeInput();
+      // Its driver was killed, not only done with it: nobody reads what comes, and another process may go on with the
+      // conversation. As a terminal that closes. (Windows tells nothing of a parent that is gone.)
+      setInterval(() => process.ppid !== parent && stop(129), PARENT_LOOK_MS).unref();
     }
     await finish(engine);
   };

@@ -359,6 +359,7 @@ export class Engine {
     const { p } = this;
     // A stop must not wait for a slow server.
     await Promise.race([p.ready(), aborted(signal)]);
+    this.conv.session.reread?.();
     this.conv.reminders.turn();
     p.out(
       this.lines.init({

@@ -302,6 +302,44 @@ test("a model and a permission mode are switched between turns", async () => {
   expect(model.requests.at(-1)!.model).toBe("fake/two");
 });
 
+test("a waiting process hears what another one added to its conversation meanwhile", async () => {
+  script("A1", "B1", "42.");
+  const { run, say } = live({ message: "first" });
+  await run.done;
+  expect(await once(["-p", "the code is 42", "--resume", run.session, "--model", "fake/one"])).toMatchObject({ out: "B1\n", code: 0 });
+  expect(await say("what was the code?").done).toBeNull();
+  expect(model.requests.at(-1)!.messages.map((m) => lastWords([m]))).toEqual(["first", "A1", "the code is 42", "B1", "what was the code?"]);
+});
+
+test.skipIf(process.platform === "win32")("a harness whose driver was killed ends, and does not go on with its command", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30; echo ended > left-behind.txt", description: "wait" } }] });
+  const driver = join(root, "driver.ts");
+  await Bun.write(driver, `const p = Bun.spawn(JSON.parse(process.argv[2]), { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+console.log(p.pid);
+p.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: "work" } }) + "\\n");
+p.stdin.flush();
+for await (const part of p.stdout) if (new TextDecoder().decode(part).includes('"tool_use"')) console.log("tool");`);
+  const args = [...bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--model", "fake/one", "--permission-mode", "bypassPermissions"];
+  const proc = Bun.spawn([process.execPath, driver, JSON.stringify(args)], { cwd, env: env(), stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  let out = "";
+  const reader = proc.stdout.getReader();
+  for (let part = await reader.read(); !part.done && !(out += new TextDecoder().decode(part.value)).includes("tool"); ) part = await reader.read();
+  proc.kill("SIGKILL");
+  const pid = Number(out.split("\n")[0]);
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 500 && alive(); i++) await Bun.sleep(20);
+  const left = alive();
+  if (left) process.kill(pid, "SIGKILL");
+  expect(left).toBe(false);
+  expect(await Bun.file(join(cwd, "left-behind.txt")).exists()).toBe(false);
+});
+
 // ---------------------------------------------------------------- one message
 
 async function once(args: string[], stdin?: string) {

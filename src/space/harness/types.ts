@@ -194,6 +194,8 @@ export interface Session {
   /** What the model is sent: the messages after the last compaction, its summary in front, every tool call answered. */
   context(): Message[];
   append(entry: DistributiveOmit<SessionEntry, "uuid" | "parent" | "at">): SessionEntry;
+  /** Takes in what another process has added to its file since; where both have gone on, this one stays on its own branch. */
+  reread?(): void;
   /** Gives a conversation without an entry its file, so that it can be resumed by its id. */
   save?(): void;
 }
