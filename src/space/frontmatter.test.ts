@@ -25,6 +25,23 @@ test("one line reads as written, YAML or not", () => {
   expect(description("title: none")).toBe("");
 });
 
+test("a block value comes whole, also when another line is no YAML", () => {
+  for (const mark of [">", "|", ">-", "|+", "> # folded"]) {
+    const front = `description: ${mark}\n  Use it when\n\n  asked: to.\nargument-hint: [version] [channel]`;
+    expect(description(front)).toBe("Use it when asked: to.");
+    expect(description(front.replaceAll("\n", "\r\n"))).toBe("Use it when asked: to.");
+  }
+  expect(description("description: >\nargument-hint: [a] [b]")).toBe("");
+});
+
+test("yes or no comes without the comment behind it", () => {
+  for (const other of ["other: 2", "hint: [a] [b]"]) {
+    expect(description(`description: true # only by hand\n${other}`)).toBe("true");
+    expect(description(`description: False\t# why\n${other}`)).toBe("False");
+    expect(description(`description: true to its word # 1\n${other}`)).toBe("true to its word # 1");
+  }
+});
+
 test("a byte order mark hides nothing; no front matter, nothing", () => {
   expect(frontMatter("\uFEFF---\nname: x\n---\n")("name")).toBe("x");
   expect(frontMatter("# Heading\nname: x\n")("name")).toBe("");

@@ -39,7 +39,7 @@ test("front matter people really write", async () => {
   await skill(join(repo, ".claude/skills/colon"), "description: Use when: the build fails, or \"it\" hangs");
   await skill(join(repo, ".claude/skills/block"), "name: Not A Valid Name!\ndescription: >\n  folded\n  text\nargument-hint: \"[file]\"");
   await Bun.write(join(repo, ".claude/skills/none/SKILL.md"), "# Title\n\nWhat it does.\n");
-  await skill(join(repo, ".claude/skills/mine"), "description: x\ndisable-model-invocation: true");
+  await skill(join(repo, ".claude/skills/mine"), "description: x\ndisable-model-invocation: true # only by hand");
   await skill(join(repo, ".claude/skills/theirs"), "description: y\nuser-invocable: false");
   const got = Object.fromEntries((await load()).map((s) => [s.name, s]));
   expect(got.colon!.description).toContain("Use when: the build fails");
