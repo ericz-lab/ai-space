@@ -6,7 +6,7 @@ import { ENTRY } from "../paths.ts";
 import { ClaudeLive } from "../runtimes/claude-live.ts";
 import type { BackgroundJob, ChatHandle, ChatTurn } from "../runtimes/types.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
-import type { ModelRequest } from "./types.ts";
+import { serveModel } from "./testing-server.ts";
 
 /**
  * The real process, `bun src/index.ts harness …`, against a scripted Messages server: driven by `ClaudeLive`, the
@@ -17,36 +17,15 @@ setDefaultTimeout(20_000);
 const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-process-")));
 const home = join(root, "home"), cwd = join(root, "project");
 const model = scriptedModel();
-let server: ReturnType<typeof Bun.serve>;
+let server: ReturnType<typeof serveModel>;
 const { SPACE_HARNESS_CHILD: _, ...outer } = process.env;
-const env = (): Record<string, string | undefined> => ({ ...outer, HOME: join(root, "person"), SPACE_HARNESS_HOME: home, SPACE_HARNESS_CONTEXT: undefined, ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.port}`, ANTHROPIC_AUTH_TOKEN: "test-token", ANTHROPIC_API_KEY: undefined });
-const bin = [process.execPath, "--no-env-file", ...(process.env.HARNESS_TEST_ARGS?.split(" ") ?? []), ENTRY, "harness"];
+const env = (): Record<string, string | undefined> => ({ ...outer, HOME: join(root, "person"), SPACE_HARNESS_HOME: home, SPACE_HARNESS_CONTEXT: undefined, ANTHROPIC_BASE_URL: server.url, ANTHROPIC_AUTH_TOKEN: "test-token", ANTHROPIC_API_KEY: undefined });
+const bin = [process.execPath, "--no-env-file", ENTRY, "harness"];
 
 beforeAll(async () => {
   for (const dir of [cwd, join(root, "person")]) mkdirSync(dir, { recursive: true });
   await Bun.write(join(cwd, "note.txt"), "the word is heron\n");
-  server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    idleTimeout: 0,
-    async fetch(req) {
-      const body = (await req.json()) as ModelRequest;
-      const text = new TextEncoder();
-      return new Response(
-        new ReadableStream({
-          async start(out) {
-            const send = (ev: { type: string }) => out.enqueue(text.encode(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`));
-            await model.answer({ ...body, signal: req.signal }, (ev) => send(ev as { type: string })).then(() => out.close(), (e: unknown) => {
-              // A script that has run out would be asked again and again: said as a refusal instead.
-              if (!req.signal.aborted) send({ type: "error", error: { type: "invalid_request_error", message: String(e) } } as { type: string });
-              try { out.close(); } catch { /* the client went away */ }
-            });
-          },
-        }),
-        { headers: { "content-type": "text/event-stream" } },
-      );
-    },
-  });
+  server = serveModel(model);
 });
 const open: ClaudeLive[] = [];
 afterEach(async () => {
@@ -57,7 +36,7 @@ afterEach(async () => {
   expect(model.left()).toBe(0);
 });
 afterAll(() => {
-  server.stop(true);
+  server.stop();
   rmSync(root, { recursive: true, force: true });
 });
 

@@ -1,0 +1,179 @@
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { assemble, type HarnessOptions } from "./assemble.ts";
+import { sendMail } from "./mail.ts";
+import type { Line } from "./protocol.ts";
+import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
+import { serveModel } from "./testing-server.ts";
+
+/** The parts of one process put together, in this one: what process.test.ts does not go through. */
+setDefaultTimeout(15_000);
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-engine-")));
+const home = join(root, "home"), cwd = join(root, "project"), person = join(root, "person");
+const model = scriptedModel();
+let server: ReturnType<typeof serveModel>;
+const closing: (() => Promise<void>)[] = [];
+
+beforeAll(async () => {
+  for (const dir of [cwd, person]) mkdirSync(dir, { recursive: true });
+  await Bun.write(join(home, "skills/greet/SKILL.md"), "---\nname: greet\ndescription: Greets somebody.\nargument-hint: <name>\n---\nSay hello to $ARGUMENTS in Latin.\n");
+  server = serveModel(model);
+});
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+  expect(model.left()).toBe(0);
+});
+afterAll(() => {
+  server.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+type Ev = Record<string, any>;
+async function start(o: Partial<HarnessOptions> = {}) {
+  const lines: Ev[] = [];
+  const notes: string[] = [];
+  const env = { PATH: process.env.PATH, HOME: person, ANTHROPIC_BASE_URL: server.url, ANTHROPIC_AUTH_TOKEN: "test-token", ANTHROPIC_DEFAULT_HAIKU_MODEL: "fake/small" };
+  const h = await assemble({ home, cwd, env, version: "0.0.0", model: "fake/one", mode: "bypassPermissions", asks: false, partial: false, replays: true, out: (l: Line) => lines.push(l), note: (t) => notes.push(t), ...o });
+  closing.push(h.close);
+  const say = async (text: string) => {
+    h.engine.say({ raw: text, content: [{ type: "text", text }] });
+    await h.engine.idle();
+    return lines.findLast((l) => l.type === "result")!;
+  };
+  return { ...h, lines, notes, say };
+}
+const script = (...steps: Script[]) => model.push(...steps);
+const sent = () => JSON.stringify(model.requests.at(-1)!.messages);
+/** Whether a request is of the agent that was started with these words. */
+const of = (r: { messages: { content: unknown }[] }, first: string) => JSON.stringify(r.messages[0]!.content).includes(first);
+const until = async (ok: () => unknown, what: string) => {
+  for (let i = 0; i < 400; i++, await Bun.sleep(10)) if (ok()) return;
+  throw new Error(`never came: ${what}`);
+};
+
+test("/name starts a skill: the person's words stay, its text follows for the model", async () => {
+  script("Salve.");
+  const { say, lines, engine } = await start();
+  expect(await say("/greet Anna")).toMatchObject({ is_error: false, result: "Salve." });
+  expect(sent()).toContain("Say hello to Anna in Latin.");
+  expect(lines.find((l) => l.isReplay)!.message.content).toBe("/greet Anna");
+  await engine.control({ type: "control_request", id: "1", subtype: "initialize", request: {} });
+  expect(lines.at(-1)!.response.response.commands.at(-1)).toEqual({ name: "greet", description: "Greets somebody.", argumentHint: "<name>" });
+});
+
+test("/clear begins another session, and the old one is still there to resume", async () => {
+  script("One.", "Two.", "Three.");
+  const { say, engine } = await start();
+  await say("the first words");
+  const old = engine.sessionId;
+  await say("/clear");
+  expect(engine.sessionId).not.toBe(old);
+  await say("later");
+  expect(sent()).not.toContain("the first words");
+  const again = await start({ resume: old });
+  await again.say("back");
+  expect(sent()).toContain("the first words");
+});
+
+test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
+  await Bun.write(join(cwd, "a.txt"), "alpha\n");
+  script(
+    { tools: [{ name: "Agent", input: { description: "look", prompt: "Read a.txt and tell me." } }] },
+    { when: (r) => of(r, "Read a.txt and tell me."), tools: [{ name: "Read", input: { file_path: join(cwd, "a.txt") } }] },
+    { when: (r) => of(r, "Read a.txt and tell me."), text: "It says alpha." },
+    "The agent says alpha.",
+  );
+  const { say, lines } = await start();
+  expect(await say("have it read")).toMatchObject({ is_error: false, result: "The agent says alpha.", usage: { input_tokens: 200 }, modelUsage: { "fake/one": { inputTokens: 400 } } });
+  const call = lines.find((l) => l.type === "assistant")!.message.content.find((b: Ev) => b.type === "tool_use").id;
+  expect(lines.filter((l) => l.parent_tool_use_id === call).map((l) => l.type)).toEqual(["assistant", "user", "assistant"]);
+  expect(sent()).toContain("It says alpha.");
+});
+
+test("an agent in the background: the turn ends, its report wakes the conversation, no line comes between", async () => {
+  script(
+    { tools: [{ name: "Agent", input: { description: "count", prompt: "Count slowly.", run_in_background: true } }] },
+    { when: (r) => of(r, "Count slowly."), delayMs: 300, text: "I counted to three." },
+    { when: (r) => lastWords(r.messages).includes("I counted to three."), text: "It counted." },
+    "Started it.",
+  );
+  const { say, lines, engine } = await start();
+  expect((await say("count")).result).toBe("Started it.");
+  const from = lines.length;
+  await until(() => !engine.jobsRun(), "the agent's end");
+  await engine.idle();
+  const after = lines.slice(from);
+  expect(after.at(-1)).toMatchObject({ type: "result", result: "It counted.", origin: { kind: "task-notification" } });
+  expect(after.map((l) => l.subtype ?? l.type)).toEqual(["task_updated", "background_tasks_changed", "init", "task_notification", "assistant", "success"]);
+});
+
+test("a stop reaches the agent that is waited for", async () => {
+  script({ tools: [{ name: "Agent", input: { description: "wait", prompt: "Wait for ever." } }] }, { when: (r) => of(r, "Wait for ever."), hang: true });
+  const { engine, lines } = await start();
+  engine.say({ raw: "go", content: [{ type: "text", text: "go" }] });
+  await until(() => model.requests.some((r) => of(r, "Wait for ever.")), "the agent's request");
+  const from = performance.now();
+  engine.interrupt();
+  await engine.idle();
+  expect(performance.now() - from).toBeLessThan(1_000);
+  expect(lines.at(-1)).toMatchObject({ type: "result", subtype: "error_during_execution", result: "" });
+});
+
+test("another session's message is read before the next step of a running turn, and wakes a waiting conversation", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.4", description: "wait" } }] }, "Read it.", "Got it.");
+  const { engine, say, lines } = await start();
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  sendMail(home, { to: engine.sessionId, from: "other-session", text: "The tests are red." });
+  expect((await turn).result).toBe("Read it.");
+  expect(sent()).toContain("The tests are red.");
+  sendMail(home, { to: engine.sessionId, from: "other-session", text: "The tests are green." });
+  await until(() => lines.at(-1)!.result === "Got it.", "the turn it wakes");
+  expect(sent()).toContain("The tests are green.");
+  expect(lines.filter((l) => l.isReplay && l.origin).map((l) => l.message.content.includes("<task-notification>"))).toEqual([true, true]);
+});
+
+test("a session it starts works in a process of its own, and its report wakes the conversation", async () => {
+  script(
+    { tools: [{ name: "StartSession", input: { name: "helper", prompt: "Say what you are." } }] },
+    { when: (r) => of(r, "Say what you are."), text: "I am the helper." },
+    { when: (r) => lastWords(r.messages).includes("I am the helper."), text: "It answered." },
+    "Started.",
+  );
+  const { say, lines } = await start();
+  expect((await say("start one")).result).toBe("Started.");
+  await until(() => lines.at(-1)!.result === "It answered.", "the child's report");
+});
+
+test("a hook of the person's settings refuses a call; settings that cannot be read end the start", async () => {
+  const settings = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo 'no shells here' >&2; exit 2" }] }] } });
+  script({ tools: [{ name: "Bash", input: { command: "echo hi", description: "hi" } }] }, "It is refused.");
+  const { say } = await start({ settings });
+  await say("run it");
+  expect(sent()).toContain("no shells here");
+  expect(start({ settings: "{ broken" })).rejects.toThrow("--settings");
+});
+
+test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {
+  script("ok", "ok");
+  const names = async (o: Partial<HarnessOptions>) => {
+    await (await start(o)).say("hi");
+    return model.requests.at(-1)!.tools.map((t) => t.name);
+  };
+  expect(await names({ tools: ["Read", "Bash"] })).toEqual(["Read", "Bash"]);
+  const rest = await names({ disallowedTools: ["WebFetch", "Bash(rm:*)"] });
+  expect(rest).not.toContain("WebFetch");
+  expect(rest).toContain("Bash");
+});
+
+test("a full context is compacted before the next call, and the turn goes on", async () => {
+  await Bun.write(join(cwd, "big.txt"), `${"word ".repeat(8)}\n`.repeat(1_900));
+  script({ tools: [{ name: "Read", input: { file_path: join(cwd, "big.txt") } }], usage: { input_tokens: 120_000 } }, "SUMMARY: read big.txt.", "Going on.");
+  const { say, lines } = await start();
+  expect((await say("read the big file")).result).toBe("Going on.");
+  expect(lines.filter((l) => l.type === "system").map((l) => l.subtype)).toEqual(["init", "status", "status", "compact_boundary"]);
+  expect(sent()).toContain("SUMMARY: read big.txt.");
+});
