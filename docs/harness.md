@@ -14,7 +14,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | --- | --- | --- | --- |
 | P0 | Loop | tool calls until the answer; parallel reads; a failed tool goes back to the model; ends by itself | `loop-*` |
 | P0 | Files | Read, Write, Edit, Glob, Grep; a change of an unread, changed or read-only file is refused, and so is replacing one whose text could not be shown whole | `edit-*` |
-| P0 | Commands | Bash with timeout, cut output, background jobs, stop | `bash-*` |
+| P0 | Commands | Bash with timeout, which leaves a server started with `&` running, cut output, background jobs, stop | `bash-*` |
 | P0 | Plan | a list of steps (TodoWrite) whose status changes while the work goes on, one in progress at a time, all closed at the end | `plan-list` |
 | P0 | Plan mode | reads only, then a plan to approve (ExitPlanMode); works after the yes | `plan-mode` |
 | P0 | Choice cards | AskUserQuestion with options; a reply that ends in a choice has buttons (`[[choices: A \| B]]`) | `card-*` |
@@ -111,7 +111,7 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 - macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
 - macOS does not hide the environment that other programs of the person were started with, so a token passed that way can be read.
 - Linux: `bwrap` cannot close single ports. Without the network the commands of a conversation have one loopback to themselves: a dev server started by one is reached by the next, and nothing else of this machine is; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
-- Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out.
+- Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. A timeout therefore ends that too. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out.
 - Linux: Ubuntu 23.10 and later refuse `bwrap` its namespaces, and commands ask as if there were no sandbox. This allows them to `bwrap` alone, as the packages of Chrome, VS Code and others do for theirs: a file `/etc/apparmor.d/bwrap` with `abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }`, then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`.
 - Linux: a `.mcp.json`, a `.claude/settings.json` or a hook's script that does not exist yet can be made.
 
@@ -124,7 +124,7 @@ A command that cannot work inside asks to run outside (`outside_sandbox` of Bash
 - A path in a command is read as Git Bash has it: `/c/x` and `C:/x` are drives, `/tmp` the person's temporary folder, any other `/x` lies where Git is installed. `C:x`, `/proc`, `/dev` (but `/dev/null`) and an `/etc/fstab` that somebody changed are not known, so such a command asks.
 - Paths are judged by the file they lead to, through links and junctions; `.env::$DATA`, `.env.` and `.ENV` are `.env`. A path on another machine (`\\host\share`) is not looked at before the person said yes, for the look alone would send their sign-in.
 - A rule for a path outside the project is written `Edit(//c/work/**)` or `Edit(//C:/work/**)`; `Read(//**)` is every drive.
-- What a command leaves running with `&` lives on, is stopped with KillShell, and ends with the conversation. The system has no gentle stop: a stopped program ends at once.
+- What a command leaves running with `&` lives on, is stopped with KillShell, and ends with the conversation. The system has no gentle stop: a stopped program ends at once, and a timeout ends all of the command, also what it started with `&`.
 
 ## The eval
 

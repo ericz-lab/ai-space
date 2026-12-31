@@ -37,8 +37,10 @@ async function killGroup(pid: number): Promise<void> {
   signal(pid, "SIGKILL");
 }
 
-/** The groups of what `pid` started in groups of their own, as a browser is by its driver. Found by their parents, so a daemon that has cut itself off is not among them. */
-async function groupsBelow(pid: number): Promise<number[]> {
+type Row = { pid: number; parent: number; group: number };
+
+/** The machine's processes; none when it cannot say. */
+async function processes(): Promise<Row[]> {
   if (WINDOWS) return [];
   let list = "";
   try {
@@ -46,16 +48,98 @@ async function groupsBelow(pid: number): Promise<number[]> {
   } catch {
     /* a machine without ps */
   }
-  const rows = list.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
-  const below = new Set([pid]), found = new Set<number>();
+  return list.split("\n").flatMap((line) => {
+    const [pid, parent, group] = line.trim().split(/\s+/).map(Number);
+    return pid && group ? [{ pid, parent: parent ?? 0, group }] : [];
+  });
+}
+
+/** `roots` and all that they started, by their parents: a daemon that has cut itself off is not among them. */
+function treeOf(roots: Iterable<number>, rows: Row[]): Set<number> {
+  const tree = new Set(roots);
   // A set goes on with what is added while it is walked.
-  for (const parent of below)
-    for (const [child, from, group] of rows)
-      if (child && from === parent) {
-        below.add(child);
-        if (group && group !== pid) found.add(group);
+  for (const pid of tree) for (const row of rows) if (row.parent === pid) tree.add(row.pid);
+  return tree;
+}
+
+/** The groups of their own that some of `tree` are in, as a browser is by its driver. */
+const groupsOf = (tree: Set<number>, rows: Row[], shell: number) => new Set(rows.flatMap((row) => (tree.has(row.pid) && row.group !== shell ? [row.group] : [])));
+
+/** Ends a command with all that it started. */
+async function endAll(shell: number, rows?: Row[]): Promise<void> {
+  const all = rows ?? (await processes());
+  await Promise.all([shell, ...groupsOf(treeOf([shell], all), all, shell)].map(killGroup));
+}
+
+/**
+ * What the shell says as it ends (`runCommand`): the first word of the command it was at, then its `jobs -l`, where
+ * only what was started with & ends in one: `[1]+ 612 Running   bun x.ts &`, with a pipe's other programs in lines
+ * below and perhaps `(wd: ~/x)` behind. Their processes; none where the shell was waiting for them (`a & b & wait`),
+ * for then they are what took too long.
+ */
+export function startedBeside(said: string): number[] {
+  const [at = "", ...lines] = said.split("\n");
+  if (at === "wait") return [];
+  const jobs: string[][] = [];
+  for (const line of lines) {
+    if (/^\[\d+\]/.test(line)) jobs.push([line]);
+    else if (line.trim()) jobs.at(-1)?.push(line);
+  }
+  return jobs.filter((job) => /&(?:\s+\(wd: .*\))?$/.test(job.at(-1)!)).flatMap((job) => job.flatMap((line) => Number(/^(?:\[\d+\][-+]?)?\s+(\d+)\s/.exec(line)?.[1]) || []));
+}
+
+/** How long a shell that is told to end may take to say what it leaves behind. */
+const LAST_WORDS_MS = 300;
+
+/**
+ * Ends a command that took too long, but not the server it started with & before that: the next command may need it.
+ * Says whether something was left. Where that cannot be known (no `ps`, a shell that does not end or has a trap of the
+ * command's own), all of it ends.
+ */
+async function endForeground(shell: number, jobsFile: string, exited: Promise<unknown>): Promise<boolean> {
+  const rows = await processes();
+  const tree = treeOf([shell], rows);
+  // `(server &)`, or a script that started one and ended: no longer below the shell.
+  const loose = rows.filter((row) => row.group === shell && !tree.has(row.pid)).map((row) => row.pid);
+  const all = async () => (await endAll(shell, rows), false);
+  if (!rows.length) return all();
+  try {
+    process.kill(shell, "SIGTERM");
+  } catch {
+    return all();
+  }
+  await Promise.race([exited, Bun.sleep(LAST_WORDS_MS)]);
+  const said = await Bun.file(jobsFile).text().catch(() => "");
+  const beside = startedBeside(said);
+  // Without a whole line it said nothing.
+  if (!said.includes("\n") || /^wait\n/.test(said) || !(beside.length + loose.length)) return all();
+  let kept = treeOf([...beside, ...loose], rows);
+  const others = groupsOf(new Set([...tree].filter((pid) => !kept.has(pid))), rows, shell);
+  const end = async () => {
+    let what: NodeJS.Signals = "SIGTERM";
+    const asked = new Set<number>();
+    for (const until = Date.now() + GRACE_MS; ; await Bun.sleep(20)) {
+      const now = await processes();
+      kept = treeOf(kept, now);
+      const rest = now.filter((row) => row.group === shell && !kept.has(row.pid)).map((row) => row.pid);
+      if (now.length && !rest.length) return true;
+      const late = Date.now() >= until;
+      if (late && !now.length) return false;
+      if (late) what = "SIGKILL";
+      for (const pid of rest) {
+        if (asked.has(pid) && !late) continue;
+        asked.add(pid);
+        try {
+          process.kill(pid, what);
+        } catch {
+          /* it has ended */
+        }
       }
-  return [...found];
+      if (late) return true;
+    }
+  };
+  const [known] = await Promise.all([end(), ...[...others].map(killGroup)]);
+  return known || all();
 }
 
 /** Ends everything commands left running, also what does not listen, before the conversation's process goes: afterwards nobody would. */
@@ -119,10 +203,15 @@ const sandboxed = ({ command, outside }: Command, ctx: ToolContext) => !outside 
 const writable = (ctx: ToolContext) => [ctx.cwd, ...ctx.dirs, tempOf(ctx.sessionId)];
 
 /** Runs the command in a shell of its own, its output going to `file`, until it ends, `ms` have passed or `signal` says stop. */
-async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opts: { signal: AbortSignal; ms?: number; cwdFile?: string }): Promise<Ended> {
+async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opts: { signal: AbortSignal; ms?: number; cwdFile?: string; jobsFile?: string }): Promise<Ended> {
   const temp = tempOf(ctx.sessionId), cwd = shellDir(ctx);
   // With `eval`, a message of the shell about the command shows the command and none of this.
-  const keep = opts.cwdFile ? `trap ${quoted(`pwd ${WINDOWS ? "-W" : "-P"} >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
+  const atEnd = [
+    opts.cwdFile && `pwd ${WINDOWS ? "-W" : "-P"} >| ${quoted(opts.cwdFile)}`,
+    // Read by `startedBeside`.
+    opts.jobsFile && `{ echo "\${BASH_COMMAND%%[!a-z]*}"; jobs -l; } >| ${quoted(opts.jobsFile)}`,
+  ].filter(Boolean).join("; ");
+  const keep = atEnd ? `trap ${quoted(atEnd)} EXIT; ` : "";
   const script = `exec 2>&1; ${keep}eval ${quoted(what.command)}`;
   const shell = WINDOWS ? shellCall(script) : { argv: [Bun.which("bash") ?? "sh", "-c", script], env: {} };
   const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : shell.argv;
@@ -131,11 +220,12 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   beginGroup(proc.pid);
   groups.add(proc.pid);
   let why: Ended["why"] = "ended";
-  let killing: Promise<void> | undefined;
+  /** Settles when it is done, with whether it left something running. */
+  let killing: Promise<boolean> | undefined;
   const end = (reason: Ended["why"]) => {
     if (killing) return;
     why = reason;
-    killing = groupsBelow(proc.pid).then(async (more) => void (await Promise.all([proc.pid, ...more].map(killGroup))));
+    killing = reason === "timeout" && opts.jobsFile ? endForeground(proc.pid, opts.jobsFile, proc.exited) : endAll(proc.pid).then(() => false);
   };
   let last = Date.now(), open = 2;
   // Read for as long as anyone writes, also after the shell ended: what it left running would else die of a closed pipe.
@@ -159,10 +249,11 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   const timer = opts.ms === undefined ? undefined : setTimeout(() => end("timeout"), opts.ms);
   if (opts.signal.aborted) stop();
   else opts.signal.addEventListener("abort", stop, { once: true });
+  let spared = true;
   try {
     await proc.exited;
     clearTimeout(timer);
-    await killing;
+    spared = (await killing) ?? true;
     // Its last words may still be in the pipe; something left behind may keep the pipe open for good.
     last = Date.now();
     for (const until = Date.now() + 1000; open > 0 && Date.now() < until && Date.now() - last < 60; ) await Bun.sleep(5);
@@ -172,7 +263,7 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   // In bubblewrap everything ends with the command, a moment after it; so does the console Windows gave it.
   for (let i = 0; i < 40 && (WINDOWS || (ctx.sandbox.kind === "bubblewrap" && sandboxed(what, ctx))) && signal(proc.pid, 0); i++) await Bun.sleep(5);
   const left = signal(proc.pid, 0);
-  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" ? proc.pid : null };
+  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && spared ? proc.pid : null };
 }
 
 // ---------------------------------------------------------------- what the model is told
@@ -215,8 +306,10 @@ const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
 async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<ToolOutcome> {
   const file = new OutputFile(ctx), before = shellDir(ctx);
-  const cwdFile = join(tempOf(ctx.sessionId), `cwd-${Bun.hash(ctx.toolUseId).toString(36)}`);
-  const ended = await runCommand(what, file, ctx, { signal: ctx.signal, ms, cwdFile });
+  const cwdFile = join(tempOf(ctx.sessionId), `cwd-${Bun.hash(ctx.toolUseId).toString(36)}`), jobsFile = `${cwdFile}-jobs`;
+  // On Windows nothing ends gently, and in bubblewrap all ends with the shell: there it has no last words.
+  const speaks = !WINDOWS && !(ctx.sandbox.kind === "bubblewrap" && sandboxed(what, ctx));
+  const ended = await runCommand(what, file, ctx, { signal: ctx.signal, ms, cwdFile, ...(speaks ? { jobsFile } : {}) });
   const output = file.text().trimEnd();
   const notes: string[] = [];
   const ok = ended.why === "ended" && (ended.code === 0 || (ended.code === 1 && isAnswer(what.command)));
@@ -234,7 +327,7 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else file.remove();
   const written = (await Bun.file(cwdFile).text().catch(() => "")).replace(/\n$/, "");
   const now = written && realTarget(written);
-  rmSync(cwdFile, { force: true });
+  for (const path of [cwdFile, jobsFile]) rmSync(path, { force: true });
   // `realTarget`, for the command may have removed the directory it began in.
   if (now && now !== realTarget(before)) {
     if (allowedDir(ctx, now)) {
