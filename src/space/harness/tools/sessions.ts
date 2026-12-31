@@ -70,7 +70,7 @@ function launch(o: SessionToolsOptions, ctx: ToolContext, child: Child, prompt: 
     proc.unref();
     void proc.exited.then((code) => {
       try {
-        const how = childExited(ctx.home, child.id, `Its process ended (code ${code ?? proc.signalCode}) before it could report. The end of its output:\n${tail(log)}`);
+        const how = childExited(ctx.home, child.id, now, `Its process ended (code ${code ?? proc.signalCode}) before it could report. The end of its output:\n${tail(log)}`);
         // It ended while a message was on its way to it.
         if (how === "ended" && code === 0 && pendingMail(ctx.home, child.id)) launch(o, ctx, { ...child, resume: true }, WAKE);
       } catch {

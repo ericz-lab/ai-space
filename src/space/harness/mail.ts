@@ -282,12 +282,12 @@ function reportLost(home: string, s: SessionRecord, why: string): void {
   if (s.from) sendMail(home, { to: s.from, from: s.id, sender: sessionLabel(s.name, s.id), text: `Report of the session you started: FAILED. ${why}` });
 }
 
-/** For the process that started `child`: it is gone. Says whether it had ended by itself. */
-export function childExited(home: string, child: string, why: string): "ended" | "lost" {
+/** For the process that started `child` at `startedAt`: it is gone. Says whether it had ended by itself, or whether the session runs again already. */
+export function childExited(home: string, child: string, startedAt: string, why: string): "ended" | "lost" | "runs again" {
   const r = readRecord(home, child);
   if (!r || r.state === "ended") return "ended";
-  // Somebody else runs the session now.
-  if (r.state !== "starting" && runningOf([r]).size) return "ended";
+  // A session says that it has ended a moment before its process does: a message may have started it again in between.
+  if (r.state === "starting" ? r.startedAt !== startedAt : runningOf([r]).size) return "runs again";
   reportLost(home, r, why);
   return "lost";
 }

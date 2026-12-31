@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHILD_ENV, findRecord, joinSessions, listSessions, type Presence, takeMail } from "../mail.ts";
+import { CHILD_ENV, childExited, findRecord, joinSessions, listSessions, ownBirth, type Presence, takeMail, writeRecord } from "../mail.ts";
 import { testTeam } from "../testing-team.ts";
 import type { PermissionMode, ToolContext } from "../types.ts";
 
@@ -167,6 +167,19 @@ describe("SendMessage between sessions", () => {
     expect(await t.report()).toContain("one more thing");
     expect(t.started()[1]!.args).toContain("--resume");
     expect(t.started()[1]!.args).toContain(id);
+  });
+
+  test("the end of its last run says nothing of the next one", async () => {
+    const t = team();
+    const { sessionId: id } = (await t.use("StartSession", { name: "docs", prompt: "p" })).detail as { sessionId: string };
+    await t.report();
+    await until(() => t.named("docs")?.state === "ended");
+    const record = { ...listSessions(t.home).find((s) => s.id === id)!, state: "starting" as const, pid: process.pid, born: ownBirth(), startedAt: "2026-01-01T00:00:02.000Z" };
+    writeRecord(t.home, record);
+    expect(childExited(t.home, id, "2026-01-01T00:00:01.000Z", "gone")).toBe("runs again");
+    expect(takeMail(t.home, t.sessionId)).toEqual([]);
+    expect(childExited(t.home, id, record.startedAt, "gone")).toBe("lost");
+    expect(takeMail(t.home, t.sessionId)[0]!.text).toContain("FAILED. gone");
   });
 
   test("an idle one is woken, one that is not running gets it at its next start", async () => {
