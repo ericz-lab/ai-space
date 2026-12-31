@@ -1,0 +1,214 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compactAt, compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
+import { estimateTokens } from "./model.ts";
+import { createSessionStore } from "./session.ts";
+import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
+import { type Block, type Message, ModelError, type Session, type TokenUsage } from "./types.ts";
+
+const root = mkdtempSync(join(tmpdir(), "harness-compact-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const store = createSessionStore(root);
+
+const user = (...content: (string | Block)[]): Message => ({ role: "user", content: content.map((c) => (typeof c === "string" ? { type: "text", text: c } : c)) });
+const assistant = (...content: (string | Block)[]): Message => ({ ...user(...content), role: "assistant" });
+const call = (id: string, name = "Read", input: unknown = { file_path: `/${id}` }): Block => ({ type: "tool_use", id, name, input });
+const result = (id: string, content = `of ${id}`, is_error?: boolean): Block => ({ type: "tool_result", tool_use_id: id, content, ...(is_error ? { is_error } : {}) });
+const say = (s: Session, message: Message, more: { usage?: TokenUsage; meta?: boolean } = {}) => s.append({ type: "message", message, ...more });
+const session = (...messages: Message[]) => {
+  const s = store.create({ cwd: root });
+  for (const m of messages) say(s, m);
+  return s;
+};
+const env = (window: number) => ({ SPACE_HARNESS_CONTEXT: String(window) });
+const compact = (s: Session, steps: Script[], more: Partial<Parameters<typeof compactSession>[1]> = {}) => {
+  const client = scriptedModel(steps);
+  return { client, done: compactSession(s, { client, model: "m", trigger: "auto", todos: [], signal: new AbortController().signal, ...more }) };
+};
+/** Every call answered in the next message, roles by turns. */
+const valid = (messages: Message[]) => {
+  expect(messages[0]?.role).toBe("user");
+  messages.forEach((m, i) => {
+    if (i) expect(m.role).not.toBe(messages[i - 1]!.role);
+    const asked = i ? messages[i - 1]!.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : [])) : [];
+    expect(m.content.flatMap((b) => (b.type === "tool_result" ? [b.tool_use_id] : []))).toEqual(asked);
+  });
+};
+const text = (m: Message | undefined) => (m?.content ?? []).map((b) => (b.type === "text" ? b.text : `[${b.type}]`)).join("\n");
+
+test("the size is what the vendor counted, and an estimate of what came after", () => {
+  const s = session(user("x".repeat(3300)));
+  expect(contextTokens(s, ["y".repeat(3300)])).toBeGreaterThan(2000);
+  say(s, assistant("ok"), { usage: { input_tokens: 50, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0, output_tokens: 10 } });
+  expect(contextTokens(s, ["y".repeat(3300)])).toBe(5060);
+  say(s, user("z".repeat(3300)));
+  expect(contextTokens(s)).toBeGreaterThan(6050);
+  say(s, assistant("ok"), { usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 } });
+  expect(contextTokens(s)).toBeGreaterThan(6050);
+  s.append({ type: "compact", summary: "short", trigger: "auto", preTokens: 1, kept: [] });
+  expect(contextTokens(s)).toBeLessThan(500);
+});
+
+test("it is due near the limit, not when only the system prompt is big", () => {
+  expect(compactAt("deepseek-flash")).toBe(967_000);
+  expect(compactAt("m", env(20_000))).toBe(15_000);
+  const s = session(user("a".repeat(33_000)));
+  expect(needsCompact(s, { model: "m", env: env(20_000) })).toBe(false);
+  say(s, assistant("b".repeat(20_000)));
+  expect(needsCompact(s, { model: "m", env: env(20_000) })).toBe(true);
+  expect(needsCompact(s, { model: "m" })).toBe(false);
+  expect(needsCompact(session(user("hi")), { model: "m", env: env(20_000), system: ["s".repeat(80_000)] })).toBe(false);
+});
+
+test("the summary replaces the earlier part, the latest messages stay whole, and what the harness knows is added word for word", async () => {
+  const s = session(
+    user("Build the parser. The port is 48731."),
+    assistant(call("w", "Write", { file_path: "/p/parser.ts" }), call("e", "Edit", { file_path: "/p/broken.ts" })),
+    user(result("w"), result("e", "no such file", true)),
+    assistant("x".repeat(9000)),
+    user("Use tabs, please."),
+    assistant(call("r")),
+    user(result("r")),
+  );
+  say(s, user("<system-reminder>steps</system-reminder>"), { meta: true });
+  const whole = s.context();
+  const { client, done } = compact(s, ["The parser is half done."], { system: ["sys"], tools: [{ name: "Read", description: "", input_schema: { type: "object", properties: {} } }], focus: "the port", todos: [{ content: "Write tests", activeForm: "Writing tests", status: "in_progress" }] });
+  const { summary, kept, preTokens, postTokens } = await done;
+  expect(summary).toStartWith("The parser is half done.");
+  expect(summary).toContain("- Build the parser. The port is 48731.");
+  expect(summary).toContain("- /p/parser.ts");
+  expect(summary).not.toContain("broken.ts");
+  expect(summary).toContain("- [in_progress] Write tests");
+  expect(summary).not.toContain("system-reminder");
+  expect(postTokens).toBeLessThan(preTokens);
+  expect(kept).toBe(4);
+  // Kept whole, so it is not said twice.
+  expect(summary).not.toContain("Use tabs");
+  const context = store.open(root, s.head.id)!.context();
+  valid(context);
+  expect(text(context[0])).toContain("Use tabs, please.");
+  expect(context.slice(1).map((m) => m.content[0]!.type)).toEqual(["tool_use", "tool_result"]);
+  // The conversation itself with one more question: the vendor's cache matches.
+  const [asked] = client.requests;
+  expect(asked!.system).toEqual(["sys"]);
+  expect(asked!.tools.length).toBe(1);
+  expect(asked!.messages.slice(0, -1)).toEqual(whole.slice(0, -1));
+  expect(lastWords(asked!.messages)).toContain("keep this above all: the port");
+  valid(asked!.messages);
+});
+
+test("a call is never cut from its results, also when they came one by one with words between", async () => {
+  for (const size of [1, 200, 900, 1600, 2300, 3000, 5000]) {
+    const s = session(user("go ".repeat(300)));
+    for (let i = 0; i < 8; i++) {
+      say(s, assistant(call(`a${i}`), call(`b${i}`)));
+      say(s, user(result(`a${i}`, "r".repeat(size))));
+      say(s, user("also this"));
+      say(s, user(result(`b${i}`, "r".repeat(size))));
+    }
+    await compact(s, ["S"], { model: "m", env: env(30_000) }).done;
+    valid(s.context());
+  }
+});
+
+test("one message bigger than what may be kept goes into the summary", async () => {
+  const s = session(user("go"), assistant(call("a")), user(result("a", "r".repeat(200_000))));
+  expect((await compact(s, ["S"]).done).kept).toBe(0);
+  expect(s.context().length).toBe(1);
+});
+
+test("when the request itself is too long, it is written out shorter until it fits", async () => {
+  const s = session(user("The code word is BLUEFIN."), assistant(call("a")), user(result("a", `start${"r".repeat(300_000)}end`)), assistant("seen"), user("go on"));
+  const over = () => ({ error: new ModelError("overflow", "prompt is too long") });
+  const { client, done } = compact(s, [over(), over(), over(), "Short enough."]);
+  expect((await done).summary).toStartWith("Short enough.");
+  const sizes = client.requests.map((r) => estimateTokens(r.messages, r.system, r.tools));
+  expect(sizes[1]!).toBeLessThan(sizes[0]!);
+  expect(sizes[3]!).toBeLessThanOrEqual(sizes[1]!);
+  expect(lastWords(client.requests[3]!.messages)).toContain("BLUEFIN");
+  expect(client.requests[3]!.tools).toEqual([]);
+  valid(s.context());
+});
+
+test("a conversation known to be over the limit is not sent as it is", async () => {
+  const s = session(user("go"), ...Array.from({ length: 40 }, (_, i) => [assistant(call(`c${i}`)), user(result(`c${i}`, `line ${i} `.repeat(400)))]).flat(), assistant("done"), user("next?"));
+  const { client, done } = compact(s, ["S"], { env: env(30_000) });
+  await done;
+  expect(client.requests.length).toBe(1);
+  expect(estimateTokens(client.requests[0]!.messages, client.requests[0]!.system)).toBeLessThan(30_000 - client.requests[0]!.maxTokens);
+  expect(lastWords(client.requests[0]!.messages)).toContain("characters left out");
+  valid(s.context());
+});
+
+test("a model that can read none of it still leaves a conversation that goes on", async () => {
+  const s = session(user("Fix /a/b.ts"), assistant(call("w", "Write", { file_path: "/a/b.ts" })), user(result("w")), assistant("ok"), user("and now?"));
+  const { summary } = await compact(s, [{ times: Number.POSITIVE_INFINITY, when: () => true, error: new ModelError("overflow", "too long") }]).done;
+  expect(summary).toContain("No summary could be made");
+  expect(summary).toContain("- Fix /a/b.ts");
+  expect(summary).toContain("/a/b.ts");
+  valid(s.context());
+});
+
+test("a model that calls a tool instead of writing is asked again without tools", async () => {
+  const s = session(user("go"), assistant("a"), user("b"));
+  const { client, done } = compact(s, [{ text: "Let me look.", tools: [{ name: "Read", input: {} }] }, "S"]);
+  expect((await done).summary).toStartWith("S");
+  expect(client.requests[1]!.tools).toEqual([]);
+});
+
+test("a failure or a stop leaves the conversation as it was", async () => {
+  const s = session(user("go"), assistant("a"), user("b"));
+  const before = s.entries();
+  await expect(compact(s, [{ error: new ModelError("auth", "invalid key") }]).done).rejects.toThrow("invalid key");
+  const stop = new AbortController();
+  const { client, done } = compact(s, [{ hang: true }], { signal: stop.signal });
+  await client.asked(1);
+  stop.abort();
+  expect(await done.catch((e: ModelError) => e.kind)).toBe("aborted");
+  expect(s.entries()).toEqual(before);
+  await expect(compact(session(user("only this")), []).done).rejects.toThrow("nothing to compact");
+});
+
+test("what is said while the summary is written is kept", async () => {
+  const s = session(user("go"), assistant("a"), user("b"), assistant("c"));
+  await compact(s, [
+    () => {
+      say(s, user("and mind the gap"));
+      return "S";
+    },
+  ]).done;
+  expect(text(s.context().at(-1))).toEndWith("and mind the gap");
+  valid(s.context());
+});
+
+test("a second compaction builds on the first and still has the person's first words", async () => {
+  const s = session(user("Name it Kestrel."), assistant("x".repeat(3000)), user("b"), assistant("c"));
+  await compact(s, ["FIRST"]).done;
+  say(s, user("more"));
+  say(s, assistant("y".repeat(3000)));
+  const { client, done } = compact(s, [{ error: new ModelError("overflow", "too long") }, "SECOND"]);
+  const { summary } = await done;
+  expect(text(client.requests[0]!.messages[0])).toContain("FIRST");
+  expect(lastWords(client.requests[1]!.messages)).toContain("FIRST");
+  expect(summary).toStartWith("SECOND");
+  expect(summary).toContain("- Name it Kestrel.");
+  expect(text(s.context()[0])).not.toContain("FIRST");
+});
+
+test("old long results give way to a note at three quarters of the way, and stay away", () => {
+  const long = "r".repeat(6600);
+  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}`), result("short"), result("skill", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
+  const trimmed = new Set<string>();
+  const at = { trimmed, model: "m", env: env(40_000) };
+  expect(trimOldResults(messages, { ...at, tokens: 10_000 })).toBe(messages);
+  const less = trimOldResults(messages, { ...at, tokens: 25_000 });
+  expect([...trimmed]).toEqual(["old"]);
+  valid(less);
+  const note = less[2]!.content[0]!;
+  expect(note.type === "tool_result" && note.content).toStartWith("[This old Read result (6,605 characters) was removed to save room. Call Read again if you need it. It began with: head rrr");
+  expect(less[2]!.content.slice(1)).toEqual(messages[2]!.content.slice(1));
+  // The same again although there is room now: the cache goes on matching.
+  expect(trimOldResults(messages, { ...at, tokens: 5_000 })).toEqual(less);
+});
