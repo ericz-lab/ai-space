@@ -83,7 +83,7 @@ Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~
 
 ### Trusted projects
 
-`<home>/settings.json` is the person's; `.claude/settings.json` and `.claude/settings.local.json` of the repository and the directory are somebody else's words. Their deny and ask rules always count. Their hooks, allow rules, directories, environment and mode, and the servers of `.mcp.json`, count only when the person's own settings (or `--settings`) name the directory or one above it:
+`<home>/settings.json` is the person's; `.claude/settings.json` and `.claude/settings.local.json` of the repository and the directory are somebody else's words. Their deny and ask rules always count, also when another field of the file is one the harness does not know; the person is told of that field. Their hooks, allow rules, directories, environment and mode, and the servers of `.mcp.json`, count only when the person's own settings (or `--settings`) name the directory or one above it:
 
 ```json
 { "trustedDirectories": ["~/my-software"] }

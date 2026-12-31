@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { type Decoder, array, boolean, decode, DecodeError, type Fields, fields, lenient, number, object, oneOf, optional, record, string } from "../decode.ts";
+import { type Decoder, array, boolean, decode, DecodeError, decodeValue, type Fields, fields, isFields, lenient, number, object, oneOf, optional, record, string } from "../decode.ts";
 import { projectRoot } from "./instructions.ts";
 import { parseRule } from "./permissions.ts";
 import { realTarget, within } from "./real-path.ts";
@@ -41,14 +41,18 @@ const MODES = ["default", "acceptEdits", "plan", "bypassPermissions"] as const;
 const texts = optional(array(string));
 const command = object({ type: oneOf(["command"]), command: string, timeout: optional(number) }) as Decoder<HookCommand>;
 const group: Decoder<HookGroup> = object({ matcher: optional(string), hooks: array(command) });
-const file = object({
-  permissions: optional(object({ allow: texts, deny: texts, ask: texts, additionalDirectories: texts, defaultMode: optional(oneOf(MODES)) })),
-  env: optional(record(string)),
+const PERMISSIONS = { allow: texts, deny: texts, ask: texts, additionalDirectories: texts, defaultMode: optional(oneOf(MODES)) };
+/** `"PORT": 3000` is the text "3000" in an environment. */
+const envValue: Decoder<string> = (raw, path) => (typeof raw === "number" || typeof raw === "boolean" ? String(raw) : string(raw, path));
+const FILE = {
+  permissions: optional(object(PERMISSIONS)),
+  env: optional(record(envValue)),
   hooks: optional(fields),
   mcpServers: optional(fields),
   trustedDirectories: texts,
   disableAllHooks: optional(boolean),
-});
+};
+const file = object(FILE);
 type File = ReturnType<typeof file>;
 
 export type SettingsOptions = {
@@ -75,7 +79,7 @@ export async function loadSettings(o: SettingsOptions): Promise<Settings> {
     for (const name of ["settings.json", "settings.local.json"]) {
       const path = join(dir, ".claude", name);
       try {
-        const theirs = await read(path);
+        const theirs = await readTheirs(path, out.notes);
         if (theirs) merge(out, trusted(out, dir) ? { ...theirs, mcpServers: undefined } : forbidding(theirs, path, own, out.notes), path, dir, person);
       } catch (e) {
         if (!(e instanceof DecodeError)) throw e;
@@ -102,6 +106,31 @@ const expand = (path: string, person: string, base: string) => (path === "~" || 
 async function read(path: string): Promise<File | null> {
   const found = Bun.file(path);
   return (await found.exists()) ? decode((await found.text()).replace(/^\uFEFF/, "") || "{}", file, path) : null;
+}
+
+/** A project's file without the parts that do not fit, each told: one of them must not take the rules along that forbid. */
+async function readTheirs(path: string, notes: string[]): Promise<File | null> {
+  const found = Bun.file(path);
+  if (!(await found.exists())) return null;
+  const raw = decode((await found.text()).replace(/^\uFEFF/, "") || "{}", fields, path);
+  const fits = (value: unknown, decoder: Decoder<unknown>, at: string) => {
+    try {
+      decoder(value, at);
+      return true;
+    } catch (e) {
+      if (!(e instanceof DecodeError)) throw e;
+      notes.push(`${path}: ${e.message}. This part is not used.`);
+      return false;
+    }
+  };
+  const fitting = (from: Fields, shape: Record<string, Decoder<unknown>>, at: string) => Object.fromEntries(Object.entries(from).filter(([key, value]) => !Object.hasOwn(shape, key) || fits(value, shape[key]!, `${at}.${key}`)));
+  const { permissions, env } = raw;
+  if (isFields(permissions)) {
+    const each = Object.entries(permissions).map(([key, list]) => [key, Array.isArray(list) ? list.filter((text, i) => fits(text, string, `$.permissions.${key}[${i}]`)) : list]);
+    raw.permissions = fitting(Object.fromEntries(each), PERMISSIONS, "$.permissions");
+  }
+  if (isFields(env)) raw.env = Object.fromEntries(Object.entries(env).filter(([name, value]) => fits(value, envValue, `$.env.${name}`)));
+  return decodeValue(fitting(raw, FILE, "$"), file, path);
 }
 
 /** Of an untrusted project's settings only what forbids; the rest is told once. */

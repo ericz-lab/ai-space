@@ -49,3 +49,11 @@ test("the person's own broken file stops the start, a project's is told and left
   expect(s.notes).toHaveLength(3);
   expect(s.hooks).toEqual({});
 });
+
+test("one wrong field of a project's file does not take its rules along", async () => {
+  const s = await loadSettings(await place({}, { permissions: { deny: ["Read(./secret/**)", 5], ask: "Bash", defaultMode: "dontAsk" }, env: { PORT: 3000, A: null }, hooks: [] }));
+  expect(s.deny).toEqual(["Read(./secret/**)"]);
+  expect(s.notes.map((n) => /\$\S+/.exec(n)?.[0])).toEqual(["$.permissions.deny[1]", "$.permissions.ask", "$.permissions.defaultMode", "$.env.A", "$.hooks"]);
+  const own = await loadSettings(await place({ trustedDirectories: ["~/code"], env: { DEBUG: true } }, { env: { PORT: 3000 } }));
+  expect(own).toMatchObject({ env: { DEBUG: "true", PORT: "3000" }, notes: [] });
+});
