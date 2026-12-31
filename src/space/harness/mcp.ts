@@ -444,12 +444,22 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
     const message = json(line);
     if (message !== undefined) ends.take(message);
   });
-  void proc.exited.then(async (code) => {
+  const kill = (signal: "SIGTERM" | "SIGKILL" | 0) => signalGroup(proc.pid, signal);
+  /** What the program started and left behind (a browser, or itself behind `npx`): asked to end, a second later made to. */
+  const endRest = async () => {
+    if (!kill("SIGTERM")) return;
+    for (let i = 0; i < 20; i++) {
+      await Bun.sleep(50);
+      if (!kill(0)) return;
+    }
+    kill("SIGKILL");
+  };
+  const allEnded = proc.exited.then(async (code) => {
+    const rest = endRest();
     await Promise.race([heard, Bun.sleep(200)]);
-    signalGroup(proc.pid, 0);
     ends.ended(`its program ended with ${proc.signalCode ?? `exit code ${code}`}${words.trim() ? `. Its last words:\n${words.trim()}` : ""}`);
+    await rest;
   });
-  const kill = (signal: "SIGTERM" | "SIGKILL") => void signalGroup(proc.pid, signal);
   return {
     async send(message) {
       if (proc.exitCode !== null || proc.killed) return;
@@ -460,10 +470,11 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
     async close() {
       const gone = (ms: number) => Promise.race([proc.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
       await Promise.resolve(proc.stdin.end()).catch(() => {});
-      if (await gone(500)) return;
+      if (await gone(500)) return allEnded;
       kill("SIGTERM");
-      if (await gone(1000)) return;
+      if (await gone(1000)) return allEnded;
       kill("SIGKILL");
+      await allEnded;
     },
   };
 }

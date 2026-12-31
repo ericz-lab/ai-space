@@ -1,6 +1,7 @@
 /**
  * A small MCP server for the tests of mcp.ts: `bun testing-mcp.ts [mode]` over stdio, `fakeMcp()` for HTTP.
- * Modes: `die` ends at once with words on stderr, `mute` never answers.
+ * Modes: `die` ends at once with words on stderr, `mute` never answers, `helpers` has a tool that leaves a program
+ * running which does not end when asked.
  */
 type Message = { id?: number | string; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; cursor?: string } };
 type Say = (message: object) => void;
@@ -37,6 +38,11 @@ export function fakeMcp(o: FakeOptions = {}) {
         return reply(text("grown"));
       case "fail":
         return reply(text("it went wrong", { isError: true }));
+      case "helper": {
+        const helper = Bun.spawn(["sh", "-c", "trap '' TERM; echo on; sleep 60"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+        helper.unref();
+        return void helper.stdout.getReader().read().then(() => reply(text(String(helper.pid))));
+      }
       case "slow":
         return;
       case "die":
@@ -61,9 +67,10 @@ if (import.meta.main) {
     console.error("no licence found");
     process.exit(1);
   }
-  const server = fakeMcp();
+  const server = fakeMcp(mode === "helpers" ? { tools: [tool("helper"), tool("die")] } : {});
   console.log("Fake server 1.0 ready");
   for await (const line of console) {
     if (mode !== "mute") server.take(JSON.parse(line), (m) => console.log(JSON.stringify(m)));
   }
+  process.exit(0);
 }

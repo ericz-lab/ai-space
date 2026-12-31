@@ -128,6 +128,23 @@ describe("over stdio", () => {
   });
 });
 
+test.skipIf(process.platform === "win32")("what a server started ends with it, whether it died or was closed", async () => {
+  const s = await connect({ dies: stdio("helpers"), closes: stdio("helpers") });
+  const helpers = await Promise.all(["dies", "closes"].map(async (n) => Number(await said(s, `mcp__${n}__helper`))));
+  const run = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  expect(helpers.map(run)).toEqual([true, true]);
+  expect(await said(s, "mcp__dies__die")).toContain("exit code 3");
+  await s.close();
+  for (let i = 0; i < 100 && helpers.some(run); i++) await Bun.sleep(10);
+  expect(helpers.map(run)).toEqual([false, false]);
+});
+
 describe("over HTTP", () => {
   for (const kind of ["json", "sse"] as const) {
     test(`answers as ${kind}, with the session and the headers of its entry`, async () => {
