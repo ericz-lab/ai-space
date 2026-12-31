@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOutsideRoutes, hookFile, hookToken, writeHookFile } from "./outside-api.ts";
 import { OutsideSessions } from "./outside.ts";
+import { WINDOWS } from "../testing.ts";
 
-/** The plugin's own script against the route, over HTTP: what Claude Code would hear from it. */
+/** The plugin's own script against the route, over HTTP: what Claude Code would hear from it. The plugin takes macOS or Linux. */
 
+const onPosix = test.skipIf(WINDOWS);
 const HOOK = join(import.meta.dir, "../../../plugins/space-link/hook.sh");
 const SID = "cf620501-8806-44b8-96f0-84aec5863c62";
 const cleanups: (() => unknown)[] = [];
@@ -50,7 +52,7 @@ const NOTHING = { out: "", err: "", code: 0 };
 const request = { hook_event_name: "PermissionRequest", prompt_id: "p1", tool_name: "Bash", tool_input: { command: "bun test 'a b' \\n é" } };
 const nobody = { session_id: SID, hook_event_name: "Notification", notification_type: "permission_prompt" };
 
-test("a request waits, and Claude Code hears the person's yes or no", async () => {
+onPosix("a request waits, and Claude Code hears the person's yes or no", async () => {
   const m = await machine(), s = m.serve();
   await writeHookFile(m.home, s.server.url.origin, m.token);
   expect(await m.hook("tell", { hook_event_name: "UserPromptSubmit", prompt: "Fix it", prompt_id: "p1" }).said()).toEqual(NOTHING);
@@ -68,7 +70,7 @@ test("a request waits, and Claude Code hears the person's yes or no", async () =
   }
 });
 
-test("answered at the computer: the hook says nothing; a tool's end is told only while something waits", async () => {
+onPosix("answered at the computer: the hook says nothing; a tool's end is told only while something waits", async () => {
   const m = await machine(), s = m.serve();
   await writeHookFile(m.home, s.server.url.origin, m.token);
   const tool = { ...request, hook_event_name: "PostToolUse" };
@@ -80,7 +82,7 @@ test("answered at the computer: the hook says nothing; a tool's end is told only
   expect(await h.said()).toEqual(NOTHING);
 });
 
-test("a hook that Claude Code ends leaves nothing behind, here or on the Server", async () => {
+onPosix("a hook that Claude Code ends leaves nothing behind, here or on the Server", async () => {
   const m = await machine(), s = m.serve();
   await writeHookFile(m.home, s.server.url.origin, m.token);
   const h = m.hook("ask", request);
@@ -91,7 +93,7 @@ test("a hook that Claude Code ends leaves nothing behind, here or on the Server"
   expect(await m.asks()).toEqual([]);
 });
 
-test("a Server that restarts is asked again and can still answer", async () => {
+onPosix("a Server that restarts is asked again and can still answer", async () => {
   const m = await machine(), first = m.serve();
   await writeHookFile(m.home, first.server.url.origin, m.token);
   const h = m.hook("ask", request);
@@ -105,7 +107,7 @@ test("a Server that restarts is asked again and can still answer", async () => {
   expect((await h.said()).out).toContain('"allow"');
 }, 15_000);
 
-test("no Server, no ai-space, a wrong token, a script's session, ai-space's own turn: as if the hook were not there", async () => {
+onPosix("no Server, no ai-space, a wrong token, a script's session, ai-space's own turn: as if the hook were not there", async () => {
   const m = await machine();
   expect(await m.hook("ask", request).said()).toEqual(NOTHING);
   await writeHookFile(m.home, "http://127.0.0.1:9", m.token);
@@ -124,7 +126,7 @@ test("no Server, no ai-space, a wrong token, a script's session, ai-space's own 
 test("the token's file is the owner's alone, and the route takes nothing without it", async () => {
   const m = await machine(), s = m.serve();
   await writeHookFile(m.home, s.server.url.origin, m.token);
-  expect((await stat(hookFile(m.home))).mode & 0o777).toBe(0o600);
+  if (!WINDOWS) expect((await stat(hookFile(m.home))).mode & 0o777).toBe(0o600);
   const post = (token: string, body: string) => fetch(`${s.server.url.origin}/api/work/outside`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body }).then((r) => r.status);
   expect(await post("no", JSON.stringify(nobody))).toBe(401);
   expect(await post(m.token, JSON.stringify({ hook_event_name: "Stop" }))).toBe(400);
