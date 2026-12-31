@@ -1,0 +1,415 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { contextWindow, createModelClient, estimateTokens, maxOutput, type ModelClientOptions, type ModelRetry, unparsedInput, unparsedMessage } from "./model.ts";
+import { type Block, type Message, ModelError, type ModelRequest } from "./types.ts";
+
+const TOKEN = "sk-secret-0123456789abcdef";
+type Json = Record<string, unknown>;
+type Reply = Response | Error | ((body: Json, init: RequestInit) => Response | Promise<Response>);
+
+const line = (event: unknown) => `event: x\ndata: ${JSON.stringify(event)}\n\n`;
+const sse = (events: unknown[] | string, headers: Record<string, string> = {}) => new Response(typeof events === "string" ? events : events.map(line).join(""), { headers: { "content-type": "text/event-stream", ...headers } });
+const start = (usage: Json = { input_tokens: 7 }) => ({ type: "message_start", message: { id: "msg_1", model: "deepseek-flash-1214", role: "assistant", content: [], usage } });
+const end = (stop_reason = "end_turn", usage: Json = { output_tokens: 3 }) => [{ type: "message_delta", delta: { stop_reason }, usage }, { type: "message_stop" }];
+const textEvents = (text: string, index = 0) => [
+  { type: "content_block_start", index, content_block: { type: "text", text: "" } },
+  { type: "content_block_delta", index, delta: { type: "text_delta", text } },
+  { type: "content_block_stop", index },
+];
+const toolEvents = (json: string, index = 0, id = `call_${index}`, name = "Write") => [
+  { type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } },
+  ...(json.match(/[\s\S]{1,7}/g) ?? []).map((partial_json) => ({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json } })),
+  { type: "content_block_stop", index },
+];
+const ok = (text = "hi") => () => sse([start(), ...textEvents(text), ...end()]);
+const refuse = (status: number, message: string, more: Json = {}, headers: Record<string, string> = {}) => new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message, ...more } }), { status, headers });
+
+const servers: { stop(force: boolean): unknown }[] = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.stop(true);
+});
+
+function client(replies: Reply[], options: Partial<ModelClientOptions> = {}) {
+  const sent: { url: string; headers: Headers; body: Json }[] = [];
+  const retries: ModelRetry[] = [];
+  const model = createModelClient({
+    baseUrl: "http://m/",
+    token: TOKEN,
+    auth: "bearer",
+    backoffMs: 1,
+    onRetry: (r) => retries.push(r),
+    fetch: async (url, init) => {
+      const body = JSON.parse(String(init.body)) as Json;
+      sent.push({ url, headers: new Headers(init.headers), body });
+      const reply = replies.shift();
+      if (!reply) throw new Error("no more replies in this test");
+      if (reply instanceof Error) throw reply;
+      return typeof reply === "function" ? reply(body, init) : reply;
+    },
+    ...options,
+  });
+  return { model, sent, retries };
+}
+const user = (...content: (string | Block)[]): Message => ({ role: "user", content: content.map((c) => (typeof c === "string" ? { type: "text", text: c } : c)) });
+const assistant = (...content: (string | Block)[]): Message => ({ ...user(...content), role: "assistant" });
+const request = (more: Partial<ModelRequest> = {}): ModelRequest => ({ model: "deepseek-flash", system: ["fixed", "changing"], messages: [user("hello")], tools: [], maxTokens: 1000, signal: new AbortController().signal, ...more });
+const failure = async (p: Promise<unknown>): Promise<ModelError> => {
+  const e = await p.then(
+    () => new Error("it answered"),
+    (e: unknown) => e,
+  );
+  if (!(e instanceof ModelError)) throw e;
+  return e;
+};
+
+describe("the answer", () => {
+  test("is put together from the stream: thinking with its signature, text, several calls, usage", async () => {
+    const { model, sent } = client([
+      sse([
+        start({ input_tokens: 7, cache_read_input_tokens: 4096 }),
+        { type: "ping" },
+        { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hm" } },
+        { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "s1" } },
+        { type: "content_block_stop", index: 0 },
+        ...textEvents("I read 两个 files.", 1),
+        ...toolEvents('{"file_path":"/a","content":"x\\ny"}', 2),
+        ...toolEvents("", 3),
+        ...end("tool_use", { output_tokens: 30, input_tokens: 0 }),
+      ]),
+    ]);
+    const events: Json[] = [];
+    const answer = await model.answer(request(), (e) => events.push(e));
+    expect(answer).toEqual({
+      id: "msg_1",
+      model: "deepseek-flash-1214",
+      stopReason: "tool_use",
+      usage: { input_tokens: 7, output_tokens: 30, cache_read_input_tokens: 4096, cache_creation_input_tokens: 0 },
+      content: [
+        { type: "thinking", thinking: "Hm", signature: "s1" },
+        { type: "text", text: "I read 两个 files." },
+        { type: "tool_use", id: "call_2", name: "Write", input: { file_path: "/a", content: "x\ny" } },
+        { type: "tool_use", id: "call_3", name: "Write", input: {} },
+      ],
+    });
+    expect(events[0]!.type).toBe("message_start");
+    expect(events.at(-1)!.type).toBe("message_stop");
+    expect(sent[0]!.url).toBe("http://m/v1/messages");
+    expect(sent[0]!.headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  test("is read whatever the line ends, comments and cuts between chunks", async () => {
+    const bytes = new TextEncoder().encode(`: keep-alive\r\n\r\n${[start(), ...textEvents("你好 🌊"), ...end()].map((e) => line(e).replaceAll("\n", "\r\n")).join("")}`);
+    const body = new ReadableStream({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 3) c.enqueue(bytes.slice(i, i + 3));
+        c.close();
+      },
+    });
+    const { model } = client([new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } })]);
+    expect((await model.answer(request())).content).toEqual([{ type: "text", text: "你好 🌊" }]);
+  });
+
+  test("a vendor's odd streams: no index, no block start, no message_stop, [DONE], a call with end_turn, the same id twice", async () => {
+    const { model } = client([
+      sse(
+        `${[
+          start(),
+          { type: "content_block_delta", delta: { type: "text_delta", text: "a" } },
+          { type: "content_block_start", content_block: { type: "tool_use", id: "x", name: "Read", input: { file_path: "/whole" } } },
+          { type: "content_block_start", content_block: { type: "tool_use", id: "x", name: "Read" } },
+          { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 0 } },
+        ]
+          .map(line)
+          .join("")}data: [DONE]`,
+      ),
+    ]);
+    const answer = await model.answer(request());
+    expect(answer.stopReason).toBe("tool_use");
+    expect(answer.content[0]).toEqual({ type: "text", text: "a" });
+    expect(answer.content[1]).toEqual({ type: "tool_use", id: "x", name: "Read", input: { file_path: "/whole" } });
+    expect(answer.content[2]).toMatchObject({ type: "tool_use", input: {} });
+    expect(answer.content[2]).not.toMatchObject({ id: "x" });
+  });
+
+  test("a whole JSON message instead of a stream is taken too, and an error said with a 200 is an error", async () => {
+    const { model } = client([Response.json({ id: "m", type: "message", model: "z", content: [{ type: "text", text: "whole" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 2 } }), Response.json({ error: { message: "Insufficient Balance", code: "invalid_request_error" } })]);
+    expect(await model.answer(request())).toMatchObject({ content: [{ type: "text", text: "whole" }], usage: { output_tokens: 2 } });
+    expect((await failure(model.answer(request()))).kind).toBe("quota");
+  });
+});
+
+describe("a call's input", () => {
+  const input = async (json: string, stop = "tool_use") => {
+    const { model } = client([sse([start(), ...toolEvents(json), ...end(stop)])]);
+    const answer = await model.answer(request());
+    const block = answer.content[0]!;
+    return block.type === "tool_use" ? block.input : undefined;
+  };
+  test("is mended where models slip inside strings", async () => {
+    expect(await input('{"command":"line one\nline\ttwo","pattern":"\\d+\\s"}')).toEqual({ command: "line one\nline\ttwo", pattern: "\\d+\\s" });
+    expect(await input(JSON.stringify(JSON.stringify({ a: 1 })))).toEqual({ a: 1 });
+    expect(await input("null")).toEqual({});
+  });
+  test("that is cut off is never closed: the text is kept and the model is told", async () => {
+    const cut = await input('{"file_path":"/a","content":"half of the fi', "max_tokens");
+    expect(unparsedInput(cut)).toBe('{"file_path":"/a","content":"half of the fi');
+    expect(unparsedMessage("Write", cut, true)).toContain("cut off at the output limit after 43 characters");
+    expect(unparsedMessage("Write", await input("[1,2]"))).toContain("not valid JSON");
+    expect(unparsedMessage("Write", { content: "fine" })).toBeNull();
+    expect(unparsedInput(null)).toBeNull();
+  });
+  test("goes back to the model short, as an object", async () => {
+    const { model, sent } = client([ok()]);
+    const broken = await input(`{"content":"${"x".repeat(5000)}`);
+    await model.answer(request({ messages: [user("a"), assistant({ type: "tool_use", id: "1", name: "Write", input: broken }, { type: "tool_use", id: "2", name: "Write", input: "text" }), user({ type: "tool_result", tool_use_id: "1", content: "no", is_error: true }, { type: "tool_result", tool_use_id: "2", content: "" })] }));
+    const messages = sent[0]!.body.messages as { content: Json[] }[];
+    expect(JSON.stringify(messages[1]).length).toBeLessThan(600);
+    expect(messages[1]!.content[1]!.input).toEqual({ value: "text" });
+    expect(messages[2]!.content[1]!.content).toBe("(no output)");
+  });
+});
+
+describe("the request", () => {
+  const body = async (more: Partial<ModelRequest>) => {
+    const { model, sent } = client([ok()]);
+    await model.answer(request(more));
+    return sent[0]!.body as { model: string; system: Json[]; messages: { role: string; content: Json[] }[]; thinking?: Json; output_config?: Json; max_tokens: number };
+  };
+  test("marks what stays the same for the cache: the fixed system prompt, its end, the person's last two messages", async () => {
+    const sent = await body({ system: ["fixed", "", "changing"], messages: [user("1"), assistant("a"), user("2"), assistant("b"), user("3", "4")] });
+    const marks = (blocks: Json[]) => blocks.map((b) => !!b.cache_control);
+    expect(marks(sent.system)).toEqual([true, true]);
+    expect(sent.messages.map((m) => marks(m.content))).toEqual([[false], [false], [true], [false], [false, true]]);
+  });
+  test("thinks the way the model takes it", async () => {
+    const how = async (model: string, effort?: ModelRequest["effort"], maxTokens = 32_000) => {
+      const { thinking, output_config } = await body({ model, maxTokens, ...(effort ? { effort } : {}) });
+      return { thinking, output_config };
+    };
+    expect(await how("deepseek-flash", "high")).toEqual({ thinking: { type: "enabled" }, output_config: { effort: "high" } });
+    expect(await how("deepseek-flash")).toEqual({ thinking: undefined, output_config: undefined });
+    expect(await how("claude-opus-5-6", "xhigh")).toEqual({ thinking: { type: "adaptive", display: "summarized" }, output_config: { effort: "xhigh" } });
+    expect(await how("anthropic/claude-sonnet-4-6[1m]", "xhigh")).toEqual({ thinking: { type: "adaptive", display: "summarized" }, output_config: { effort: "high" } });
+    expect(await how("claude-haiku-4-5", "high")).toEqual({ thinking: { type: "enabled", budget_tokens: 20_000 }, output_config: undefined });
+    expect(await how("claude-haiku-4-5", "high", 8000)).toMatchObject({ thinking: { budget_tokens: 6976 } });
+    expect(await how("claude-haiku-4-5")).toEqual({ thinking: undefined, output_config: undefined });
+    expect((await body({ model: "claude-opus-5-6[1m]" })).model).toBe("claude-opus-5-6");
+  });
+  test("gives back thinking as the vendor needs it and says a failure in words where the flag is ignored", async () => {
+    const messages = [user("a"), assistant({ type: "thinking", thinking: "", signature: "s" }, { type: "thinking", thinking: "unsigned" }, { type: "text", text: " " }, { type: "tool_use", id: "1", name: "Read", input: {} }), user({ type: "tool_result", tool_use_id: "1", content: "no such file", is_error: true })];
+    const deepseek = (await body({ messages })).messages;
+    expect(deepseek[1]!.content.map((b) => b.type)).toEqual(["thinking", "thinking", "tool_use"]);
+    expect(deepseek[1]!.content[0]).toEqual({ type: "thinking", thinking: "", signature: "s" });
+    expect(deepseek[2]!.content[0]).toMatchObject({ content: "Error: no such file", is_error: true });
+    const claude = (await body({ messages, model: "claude-opus-5-6" })).messages;
+    expect(claude[1]!.content.map((b) => b.type)).toEqual(["thinking", "tool_use"]);
+    expect(claude[2]!.content[0]).toMatchObject({ content: "no such file" });
+  });
+  test("uses the header of its key, and an address with /v1", async () => {
+    const { model, sent } = client([ok()], { auth: "x-api-key", baseUrl: "http://m/anthropic/v1/" });
+    await model.answer(request());
+    expect(sent[0]!.url).toBe("http://m/anthropic/v1/messages");
+    expect(sent[0]!.headers.get("x-api-key")).toBe(TOKEN);
+    expect(sent[0]!.headers.get("authorization")).toBeNull();
+  });
+});
+
+describe("failures", () => {
+  test("are told apart by status and words, in the languages vendors use", async () => {
+    const cases: [number, string, string][] = [
+      [400, "prompt is too long: 213462 tokens > 200000 maximum", "overflow"],
+      [400, "This model's maximum context length is 131072 tokens. However, your messages resulted in 140000 tokens.", "overflow"],
+      [400, "Range of input length should be [1, 98304]", "overflow"],
+      [400, "Prompt 超长", "overflow"],
+      [400, "输入内容过长，请缩短", "overflow"],
+      [400, "Your request exceeded model token limit: 262144 (requested: 300000)", "overflow"],
+      [500, "the request exceeds the available context size, try increasing it", "overflow"],
+      [413, "", "overflow"],
+      [402, "Insufficient Balance", "quota"],
+      [400, "Your credit balance is too low to access the Anthropic API", "quota"],
+      [403, "用户额度不足, 剩余额度: ＄0.00", "quota"],
+      [401, "invalid x-api-key", "auth"],
+      [400, "tools.0.name: String should match pattern", "bad_request"],
+      [404, "model: nothing", "bad_request"],
+      [503, "当前分组 default 下对于模型 x 无可用渠道", "bad_request"],
+    ];
+    for (const [status, words, kind] of cases) {
+      const { model, sent } = client([refuse(status, words)]);
+      const e = await failure(model.answer(request()));
+      expect([words, e.kind, e.status]).toEqual([words, kind, status]);
+      expect(sent.length).toBe(1);
+    }
+  });
+  test("a limit, a busy vendor and a lost line are tried again, with the wait the vendor asks for", async () => {
+    const { model, sent, retries } = client([refuse(429, "Too many tokens per minute", {}, { "retry-after": "0.05" }), refuse(529, "Overloaded"), new Response("<html>bad gateway</html>", { status: 502 }), new Error("ECONNRESET"), sse([{ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }]), sse([start()]), ok("at last")]);
+    const events: Json[] = [];
+    const began = Date.now();
+    expect((await model.answer(request(), (e) => events.push(e))).content).toEqual([{ type: "text", text: "at last" }]);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(45);
+    expect(sent.length).toBe(7);
+    expect(retries.map((r) => [r.attempt, r.kind, r.status])).toEqual([[1, "rate", 429], [2, "overloaded", 529], [3, "network", 502], [4, "network", null], [5, "overloaded", null], [6, "network", null]]);
+    expect(retries[0]!.delayMs).toBe(50);
+    // The start that led nowhere was not shown.
+    expect(events.filter((e) => e.type === "message_start").length).toBe(1);
+  });
+  test("end after the last try, and at once when the wait is too long to sit through", async () => {
+    const busy = client(Array.from({ length: 5 }, () => refuse(503, "busy")), { retries: 2 });
+    expect((await failure(busy.model.answer(request()))).message).toBe("busy (HTTP 503)");
+    expect(busy.sent.length).toBe(3);
+    const later = client([refuse(429, "limit", {}, { "retry-after": "3600" })]);
+    expect((await failure(later.model.answer(request()))).kind).toBe("rate");
+    expect(later.sent.length).toBe(1);
+  });
+  test("an answer that breaks off after its first words is not begun again behind the reader's back", async () => {
+    const half = () => sse([start(), ...textEvents("half an ans").slice(0, 2)]);
+    const seen = client([half(), ok()]);
+    const e = await failure(seen.model.answer(request(), () => {}));
+    expect([e.kind, e.message]).toEqual(["network", "the answer broke off before its end"]);
+    expect(seen.sent.length).toBe(1);
+    // Nobody saw it: it may.
+    const unseen = client([half(), ok("whole")]);
+    expect((await unseen.model.answer(request())).content).toEqual([{ type: "text", text: "whole" }]);
+  });
+  test("never say the key", async () => {
+    for (const reply of [refuse(401, `Incorrect API key provided: ${TOKEN}`), refuse(400, "bad header Bearer abcdefghijklmnopqrstuv"), new Response(`plain ${TOKEN}`, { status: 400 }), new Error(`connect failed with ${TOKEN}`)]) {
+      const { message } = await failure(client([reply], { retries: 0 }).model.answer(request()));
+      expect(message).toContain("[key]");
+      expect(message).not.toContain("0123456789");
+      expect(message).not.toContain("klmnop");
+    }
+  });
+  test("a context filled to the brim with no answer is an overflow", async () => {
+    const { model } = client([sse([start({ input_tokens: 999_000 }), ...end("max_tokens", { output_tokens: 0 })])]);
+    expect((await failure(model.answer(request()))).kind).toBe("overflow");
+  });
+});
+
+describe("what a refusal teaches", () => {
+  const thought: Block = { type: "thinking", thinking: "t", signature: "foreign" };
+  const picture: Block = { type: "image", source: { type: "base64", media_type: "image/png", data: "AA" } };
+  test("a smaller output limit, kept for the next request", async () => {
+    for (const words of ["max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens", "Invalid max_tokens value, the valid range of max_tokens is [1, 32000]"]) {
+      const { model, sent } = client([refuse(400, words), ok(), ok()]);
+      await model.answer(request({ maxTokens: 64_000 }));
+      await model.answer(request({ maxTokens: 64_000 }));
+      expect(sent.map((s) => s.body.max_tokens)).toEqual([64_000, 32_000, 32_000]);
+    }
+  });
+  test("a shorter answer where the conversation leaves room for one, else it is an overflow", async () => {
+    const { model, sent } = client([refuse(400, "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000, decrease input length or `max_tokens` and try again"), ok()]);
+    await model.answer(request({ maxTokens: 32_000 }));
+    expect(sent[1]!.body.max_tokens).toBe(19_000);
+    const full = client([refuse(400, "input length and `max_tokens` exceed context limit: 199000 + 32000 > 200000")]);
+    expect((await failure(full.model.answer(request({ maxTokens: 32_000 })))).kind).toBe("overflow");
+  });
+  test("no pictures", async () => {
+    const { model, sent } = client([refuse(400, "messages[0]: unknown variant `image`, expected `text`"), ok()]);
+    await model.answer(request({ messages: [user("see", picture)] }));
+    expect(sent[1]!.body.messages).toEqual([{ role: "user", content: [{ type: "text", text: "see" }, { type: "text", text: "[a picture was here; this model cannot see pictures]", cache_control: { type: "ephemeral" } }] }]);
+  });
+  test("no thinking settings", async () => {
+    const { model, sent } = client([refuse(400, "output_config: Extra inputs are not permitted"), ok(), ok()]);
+    await model.answer(request({ effort: "high" }));
+    await model.answer(request({ effort: "high" }));
+    expect(sent.map((s) => !!s.body.output_config)).toEqual([true, false, false]);
+  });
+  test("thinking another model wrote is left out, what this one wrote later is not", async () => {
+    const { model, sent } = client([refuse(400, "messages.1.content.0: Invalid `signature` in `thinking` block"), ok(), ok()]);
+    const messages = [user("a"), assistant(thought, "x"), user("b")];
+    await model.answer(request({ model: "claude-opus-5-6", messages }));
+    await model.answer(request({ model: "claude-opus-5-6", messages: [...messages, assistant({ ...thought, signature: "own" }, "y"), user("c")] }));
+    const types = (i: number) => (sent[i]!.body.messages as { content: Json[] }[]).map((m) => m.content.map((b) => b.type));
+    expect(types(1)[1]).toEqual(["text"]);
+    expect(types(2)).toEqual([["text"], ["text"], ["text"], ["thinking", "text"], ["text"]]);
+  });
+  test("earlier answers without thinking: an empty one is put there, then thinking is off", async () => {
+    const refusal = () => refuse(400, "The `content[].thinking` in the thinking mode must be passed back to the API.");
+    const { model, sent } = client([refusal(), refusal(), ok()]);
+    await model.answer(request({ effort: "high", messages: [user("a"), assistant("x"), user("b")] }));
+    const content = (i: number) => (sent[i]!.body.messages as { content: Json[] }[])[1]!.content.map((b) => b.type);
+    expect([content(0), content(1), content(2)]).toEqual([["text"], ["thinking", "text"], ["text"]]);
+    expect(sent[2]!.body.thinking).toEqual({ type: "disabled" });
+  });
+  test("the same refusal twice is the end", async () => {
+    const { model, sent } = client(Array.from({ length: 9 }, () => refuse(400, "thinking is not good")));
+    expect((await failure(model.answer(request({ effort: "low" })))).kind).toBe("bad_request");
+    expect(sent.length).toBe(2);
+  });
+});
+
+describe("stopping and silence", () => {
+  /** A real server, so that Bun's own fetch is what is stopped. */
+  const serve = (handler: (r: Request) => Response | Promise<Response>) => {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
+    servers.push(server);
+    return createModelClient({ baseUrl: `http://127.0.0.1:${server.port}`, token: TOKEN, auth: "bearer", backoffMs: 1, retries: 1, idleMs: 60, stallMs: 150 });
+  };
+  const open = (first: string, everyMs?: number, more = ": ping\n\n") =>
+    new Response(
+      new ReadableStream({
+        async start(c) {
+          c.enqueue(new TextEncoder().encode(first));
+          while (everyMs) {
+            await Bun.sleep(everyMs);
+            try {
+              c.enqueue(new TextEncoder().encode(more));
+            } catch {
+              return;
+            }
+          }
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+
+  test("a stop ends a stream, a request without response and a wait at once", async () => {
+    const stopIn = async (model: ReturnType<typeof createModelClient>, ms: number) => {
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), ms);
+      const began = Date.now();
+      const e = await failure(model.answer(request({ signal: stop.signal }), () => {}));
+      expect(e.kind).toBe("aborted");
+      expect(Date.now() - began).toBeLessThan(ms + 100);
+    };
+    await stopIn(serve(() => open(line(start()) + textEvents("half").slice(0, 2).map(line).join(""))), 30);
+    await stopIn(serve(() => new Promise<Response>(() => {})), 30);
+    await stopIn(client([refuse(429, "wait", {}, { "retry-after": "60" })]).model, 30);
+    // A fetch that does not listen to its signal.
+    await stopIn(client([() => new Promise<Response>(() => {})]).model, 30);
+    const stopped = new AbortController();
+    stopped.abort();
+    const { model, sent } = client([ok()]);
+    expect((await failure(model.answer(request({ signal: stopped.signal })))).kind).toBe("aborted");
+    expect(sent.length).toBe(0);
+  });
+  test("a dead line is given up, keep-alives are not an answer for ever", async () => {
+    const e = await failure(serve(() => open(line(start()) + textEvents("half").slice(0, 2).map(line).join(""))).answer(request(), () => {}));
+    expect([e.kind, e.message]).toEqual(["network", "the connection to the model service was silent for 60 ms"]);
+    let asked = 0;
+    const pinged = serve(() => (asked++, open("", 20)));
+    expect((await failure(pinged.answer(request()))).message).toBe("the model service gave no answer for 150 ms");
+    expect(asked).toBe(2);
+  });
+});
+
+test("sizes: the person's own figure, the model's, or a careful guess", () => {
+  expect(contextWindow("deepseek-flash")).toBe(1_000_000);
+  expect(contextWindow("deepseek/deepseek-v4-pro")).toBe(1_000_000);
+  expect(contextWindow("claude-haiku-4-5-20251001")).toBe(200_000);
+  expect(contextWindow("claude-opus-5-6")).toBe(1_000_000);
+  expect(contextWindow("somebody-new")).toBe(128_000);
+  expect(contextWindow("somebody-new[1m]")).toBe(1_000_000);
+  expect(contextWindow("deepseek-flash", { SPACE_HARNESS_CONTEXT: "64k" })).toBe(64_000);
+  expect(contextWindow("deepseek-flash", { SPACE_HARNESS_CONTEXT: "a lot" })).toBe(1_000_000);
+  expect(maxOutput("deepseek-flash")).toBe(64_000);
+  expect(maxOutput("deepseek-flash", { SPACE_HARNESS_CONTEXT: "20000" })).toBe(5_000);
+  expect(maxOutput("deepseek-flash", { SPACE_HARNESS_MAX_OUTPUT: "9000" })).toBe(9_000);
+});
+
+test("the estimate counts Chinese by the character, English by the word's length, pictures at a flat rate", () => {
+  const size = (text: string) => estimateTokens([user(text)]);
+  expect(size("汉".repeat(1000))).toBeWithin(700, 1100);
+  expect(size("word ".repeat(1000))).toBeWithin(1000, 1700);
+  expect(estimateTokens([user({ type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(1_000_000) } })])).toBeLessThan(2000);
+  expect(estimateTokens([], ["x".repeat(330)], [{ name: "Read", description: "d", input_schema: { type: "object", properties: {} } }])).toBeGreaterThan(100);
+});
