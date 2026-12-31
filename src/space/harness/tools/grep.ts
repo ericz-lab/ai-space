@@ -129,7 +129,7 @@ async function ownSearch(s: Search): Promise<Searched> {
 
 /** Bytes of a line that ripgrep prints; of a longer one it only says that it is there, and the line is read here. */
 const RG_LINE = 10_000;
-const LEFT_OUT = /^\[Omitted long .*line.*\]$/;
+const LEFT_OUT = /^\[Omitted long .*line.*\]\r?$/;
 
 /** Puts in the lines that ripgrep left out. A file that is too large for that keeps the words in their place. */
 async function readLong({ path, rows }: Hits): Promise<void> {
@@ -141,6 +141,8 @@ async function readLong({ path, rows }: Hits): Promise<void> {
 
 async function rgSearch(rg: string, s: Search): Promise<Searched> {
   const args = [rg, "--no-config", "--hidden", "--no-require-git", "--no-messages", "--max-filesize", "20M", "--sort", "path"];
+  // `$` stands before the `\r\n` of Windows too; then ripgrep takes no `\r` in a pattern.
+  if (!/\\r|\r/.test(s.pattern)) args.push("--crlf");
   if (s.mode === "content") args.push("--line-number", "--with-filename", "--null", "--no-heading", "--color", "never", "--max-columns", String(RG_LINE), "-B", String(s.before), "-A", String(s.after));
   else args.push(s.multiline ? "--count-matches" : "--count", "--with-filename", "--null");
   // One file that was asked for is searched also behind a zero byte.
