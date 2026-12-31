@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
 import { sendMail } from "./mail.ts";
 import { memoryDir } from "./memory.ts";
-import type { Line } from "./protocol.ts";
+import { type Line, readLine } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
 import { ModelError } from "./types.ts";
@@ -243,6 +243,62 @@ test("an agent in the background: the turn ends, its report wakes the conversati
   const after = lines.slice(from);
   expect(after.at(-1)).toMatchObject({ type: "result", result: "It counted.", origin: { kind: "task-notification" } });
   expect(after.map((l) => l.subtype ?? l.type)).toEqual(["task_updated", "background_tasks_changed", "init", "task_notification", "assistant", "success"]);
+});
+
+/** A turn that starts an agent in the background and ends, however that is, while the agent asks for its Write. */
+async function cardAtTheEnd(file: string, last: Script) {
+  const path = join(cwd, file), job = `Write ${file}.`;
+  script(
+    { tools: [{ name: "Agent", input: { description: "write", prompt: job, run_in_background: true } }] },
+    { when: (r) => of(r, job), tools: [{ name: "Write", input: { file_path: path, content: "x" } }] },
+    last,
+  );
+  const h = await start({ mode: "default", asks: true });
+  const card = () => h.lines.find((l) => l.request?.subtype === "can_use_tool");
+  const answer = () => {
+    const line = readLine(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: card()!.request_id, response: { behavior: "allow" } } }));
+    if (line.type === "control_response") h.engine.answer(line);
+  };
+  return { ...h, job, path, card, answer, turn: h.say("go") };
+}
+
+for (const stopped of [false, true]) {
+  test(`an agent's card that is open when the turn ${stopped ? "is stopped" : "ends"} is taken back and refused, and its report comes`, async () => {
+    const asked = Promise.withResolvers<string>();
+    const { lines, engine, card, turn, job, path } = await cardAtTheEnd(`open-${stopped}.txt`, stopped ? { hang: true } : () => asked.promise);
+    await until(card, "the card");
+    script({ when: (r) => of(r, job) && lastWords(r.messages).includes("Nobody can be asked now"), text: "I could not write it." }, { when: (r) => lastWords(r.messages).includes("I could not write it."), text: "It is not written." });
+    if (stopped) engine.interrupt();
+    else asked.resolve("Started it.");
+    await turn;
+    await until(() => lines.at(-1)!.result === "It is not written.", "the turn its report begins");
+    const from = lines.findIndex((l) => l.type === "result");
+    // Nothing of the agent's own between the turns: it would open one that never ends.
+    expect(lines.slice(from + 1).map((l) => l.subtype ?? l.type)).toEqual(["control_cancel_request", "task_updated", "background_tasks_changed", "init", "task_notification", "assistant", "success"]);
+    expect(lines[from + 1]!.request_id).toBe(card()!.request_id);
+    expect(await Bun.file(path).exists()).toBe(false);
+  });
+}
+
+test("a card stays open when a message that waits begins the next turn at once", async () => {
+  const first = Promise.withResolvers<string>(), second = Promise.withResolvers<string>();
+  let last = false;
+  const { lines, engine, card, answer, turn, job, path } = await cardAtTheEnd("later.txt", () => {
+    last = true;
+    return first.promise;
+  });
+  await until(() => last && card(), "the card, and the turn's last request");
+  script(() => second.promise, { when: (r) => of(r, job), text: "Written." });
+  engine.say(message("and hurry"));
+  first.resolve("Started it.");
+  await until(() => sent().includes("and hurry"), "the next turn");
+  answer();
+  await until(() => !engine.agentsRun(), "the agent's end");
+  expect(await Bun.file(path).text()).toBe("x");
+  script("It is written.");
+  second.resolve("I hurry.");
+  await turn;
+  expect(lines.some((l) => l.type === "control_cancel_request")).toBe(false);
 });
 
 test("a stop reaches the agent that is waited for", async () => {

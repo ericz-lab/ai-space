@@ -111,6 +111,7 @@ const ASIDE_TOOLS = new Set(["Read", "Glob", "Grep", "Bash", "WebFetch", "Skill"
 const STARTS = "it starts another session, which works on by itself and may change files in its folder without asking you";
 const HANDED_OVER = "Background commands started before this conversation are still running";
 const CLOSED = "Nobody can answer any more: the person's side has closed. Go on without this call, and say in your answer what was left out.";
+const NOBODY = "Nobody can be asked now: the conversation waits for the person. Go on without this call, and say in your report what was left out.";
 
 export class Engine {
   private conv: Conversation;
@@ -289,6 +290,8 @@ export class Engine {
       .finally(() => {
         this.running = null;
         if (this.closed) return;
+        // With a message waiting the person's side goes on with the run, and the card stays with them.
+        if (stop.signal.aborted || !this.queue.length) this.takeBackCards();
         this.conv.presence.state("idle");
         this.pump();
       });
@@ -577,7 +580,7 @@ export class Engine {
 
   // ------------------------------------------------------------------ cards
 
-  /** Asks the person and waits; a stop, or a client that went away, takes the card back. */
+  /** Asks the person and waits; a stop, the end of the turn, or a client that went away takes the card back. */
   private card(r: { tool: string; input: unknown; access: Access; toolUseId: string; reason: string; routine?: true }, signal: AbortSignal, agent?: string): Promise<PersonAnswer> {
     if (!this.asks) return Promise.resolve({ behavior: "deny", message: CLOSED });
     const id = `perm-${++this.serial}`;
@@ -606,6 +609,14 @@ export class Engine {
     for (const settle of [...this.cards.values()]) settle({ behavior: "deny", message: CLOSED });
   }
 
+  /** Cards of agents in the background still open when the turn has ended: nobody answers them any more. */
+  private takeBackCards(): void {
+    for (const [id, settle] of [...this.cards]) {
+      this.p.out(this.lines.cancel(id));
+      settle({ behavior: "deny", message: NOBODY });
+    }
+  }
+
   // ------------------------------------------------------------------ subagents
 
   /** One run of a subagent (agents.ts), its lines under the call that started it. */
@@ -621,7 +632,6 @@ export class Engine {
     }
     const { session, fit, files } = own;
     const { stop: _, prompt: __, ...hooks } = this.conv.hooks;
-    const nobody = "Nobody can be asked now: the conversation waits for the person. Go on without this call, and say in your report what was left out.";
     const r = await runLoop({
       ...this.common(model),
       system: () => a.system,
@@ -631,7 +641,7 @@ export class Engine {
       signal: a.signal,
       permissions: a.cwd === p.cwd ? p.permissions : p.permissionsIn(a.cwd, a.dirs),
       // Between turns nobody follows the conversation, and a card would hang.
-      ...(this.asks ? { ask: (request, stop) => (this.running ? this.card(request, stop, a.agent.name) : Promise.resolve({ behavior: "deny", message: nobody })) } : {}),
+      ...(this.asks ? { ask: (request, stop) => (this.running ? this.card(request, stop, a.agent.name) : Promise.resolve({ behavior: "deny", message: NOBODY })) } : {}),
       hooks,
       incoming: () => a.inbox().map((text): Incoming => ({ kind: "mail", content: [{ type: "text", text }] })),
       compaction: fit,
