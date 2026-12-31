@@ -2,10 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, linkSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { removeTemp, WINDOWS } from "../../testing.ts";
+import { estimateTokens } from "../model.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
 import { parseInput } from "./define.ts";
 import { editTool, withoutNumbers } from "./edit.ts";
+import { grepTool } from "./grep.ts";
 import { baseTools } from "./index.ts";
 import { readTool } from "./read.ts";
 import { writeTool } from "./write.ts";
@@ -81,7 +83,22 @@ describe("Read", () => {
     writeFileSync(path, `${"y".repeat(1000)}\n`.repeat(500));
     const large = await call(readTool, { file_path: path }, ctx);
     expect(large.text.length).toBeLessThan(83_000);
-    expect(large.text).toMatch(/Lines 1 to 80 of 500\. To go on, Read with offset 81/);
+    expect(large.text).toMatch(/Lines 1 to 79 of 500\. To go on, Read with offset 80/);
+  });
+
+  test("an answer is measured in tokens, and by the model's window", async () => {
+    const ctx = fresh(), path = join(ctx.root, "zh.md");
+    writeFileSync(path, `${"\u4e00\u884c\u4e2d\u6587".repeat(25)}\n`.repeat(2000));
+    const cost = (got: { text: string }) => estimateTokens([], [got.text]);
+    const got = await call(readTool, { file_path: path }, ctx);
+    expect(cost(got)).toBeWithin(20_000, 26_000);
+    expect(got.text).toMatch(/Lines 1 to (\d+) of 2000\. To go on, Read with offset/);
+    writeFileSync(path, `${"word ".repeat(20)}\n`.repeat(2000));
+    expect(cost(await call(readTool, { file_path: path }, ctx))).toBeWithin(20_000, 26_000);
+    expect(cost(await call(readTool, { file_path: path }, { ...ctx, window: () => 32_000 }))).toBeWithin(3_500, 5_500);
+    const found = await call(grepTool, { pattern: "word", output_mode: "content", head_limit: 0 }, { ...ctx, window: () => 32_000 });
+    expect(cost(found)).toBeLessThan(5_500);
+    expect(found.text).toContain("there are more");
   });
 
   test("shows pictures, refuses binaries and directories, says what is close to a missing name", async () => {

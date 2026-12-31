@@ -3,14 +3,14 @@ import { readdir, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { sniffImage } from "../../model/images.ts";
 import { cutText } from "../../text.ts";
-import { missingFile, pathIn, sawLines } from "../files.ts";
+import { missingFile, pathIn, roomFor, sawLines, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
 const MAX_LINES = 2000;
 const MAX_LINE = 2000;
-/** Characters of one answer: some 20,000 tokens. */
-const MAX_CHARS = 80_000;
+/** Tokens of one answer: 80,000 characters of English, 30,000 of Chinese. */
+const MAX_TOKENS = 24_000;
 /** The API refuses a larger picture. */
 const MAX_IMAGE_BYTES = 3_750_000;
 /** And one with a longer side; a refusal would end the sight of every other picture too. */
@@ -18,23 +18,23 @@ const MAX_IMAGE_SIDE = 8000;
 /** Past this the lines after the ones asked for are not counted. */
 const COUNT_BYTES = 200 * 1024 * 1024;
 
-type Lines = { shown: string[]; from: number; to: number; total: number; ended: boolean; chars: number; cutLines: number };
+type Lines = { shown: string[]; from: number; to: number; total: number; ended: boolean; cutLines: number };
 
 /** Lines `offset` to `offset + limit - 1`, read as a stream: a log may be larger than the memory. */
-async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be", offset: number, limit: number, size: number): Promise<Lines> {
-  const out: Lines = { shown: [], from: offset, to: offset - 1, total: 0, ended: true, chars: 0, cutLines: 0 };
+async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be", offset: number, limit: number, room: number, size: number): Promise<Lines> {
+  const out: Lines = { shown: [], from: offset, to: offset - 1, total: 0, ended: true, cutLines: 0 };
   const decoder = new TextDecoder(encoding);
-  let rest = "", restLength = 0, full = false;
+  let rest = "", restLength = 0, full = false, tokens = 0;
   const line = (text: string, length: number) => {
     const n = ++out.total;
     if (n < offset || full) return;
-    if (out.shown.length >= limit || out.chars >= MAX_CHARS) return void (full = true);
+    if (out.shown.length >= limit || tokens >= room) return void (full = true);
     const whole = text.endsWith("\r") ? text.slice(0, -1) : text;
     const long = length > MAX_LINE;
     if (long) out.cutLines++;
     const row = `${n}\t${long ? `${cutText(whole, MAX_LINE)}… [cut: the line has ${length.toLocaleString("en-US")} characters]` : whole}`;
     out.shown.push(row);
-    out.chars += row.length + 1;
+    tokens += tokensOf(`${row}\n`);
     out.to = n;
   };
   const take = (text: string) => {
@@ -131,7 +131,7 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
     ctx.files.saw(path, info.mtimeMs);
     return { content: `${path} is there, but it is empty.`, detail: { type: "text", filePath: path, file: { numLines: 0, startLine: 1, totalLines: 0 } } };
   }
-  const got = await linesOf(path, encoding, offset, limit, info.size);
+  const got = await linesOf(path, encoding, offset, limit, roomFor(ctx, MAX_TOKENS), info.size);
   if (!got.shown.length) return failed(`${path} has only ${got.total} lines; there is no line ${offset}. Read it with a smaller offset.`);
   // A line that was cut was not seen, whatever is read after it.
   if (got.cutLines) ctx.files.saw(path, info.mtimeMs, true);

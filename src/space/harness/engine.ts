@@ -414,6 +414,7 @@ export class Engine {
       setMode: (mode) => this.setMode(mode),
       modeBeforePlan: () => p.state.before ?? "default",
       files: conv.files,
+      window: () => contextWindow(p.state.model, p.env),
       jobs: p.jobs,
       sandbox: p.sandbox,
       todos: { get: () => this.todos(), set: (todos) => void conv.session.append({ type: "todos", todos }) },
@@ -570,7 +571,7 @@ export class Engine {
       system: () => a.system,
       tools: () => a.tools,
       session,
-      context: this.spawning({ ...this.context(), agent: a.agent, cwd: a.cwd, dirs: a.dirs, setMode: () => {}, files, todos: { get: () => session.todos, set: (todos) => void session.append({ type: "todos", todos }) } }, a.signal),
+      context: this.spawning({ ...this.context(), agent: a.agent, cwd: a.cwd, dirs: a.dirs, setMode: () => {}, files, window: () => contextWindow(model(), p.env), todos: { get: () => session.todos, set: (todos) => void session.append({ type: "todos", todos }) } }, a.signal),
       signal: a.signal,
       permissions: a.cwd === p.cwd ? p.permissions : p.permissionsIn(a.cwd, a.dirs),
       // Between turns nobody follows the conversation, and a card would hang.

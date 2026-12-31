@@ -1,8 +1,7 @@
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { decode, integer, lenient, object, string } from "../../decode.ts";
-import { missingFile, pathIn, shellDir, shownPath } from "../files.ts";
-import { RESULT_CHARS } from "../output.ts";
+import { missingFile, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { pathMatcher, startsIgnored, walk } from "../walk.ts";
 import { defineTool, failed } from "./define.ts";
@@ -10,6 +9,8 @@ import { defineTool, failed } from "./define.ts";
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_LINE = 400;
 const MAX_MS = 20_000;
+/** Tokens of one answer: 30,000 characters of English. */
+const MAX_TOKENS = 9_000;
 const DEFAULT_LINES = 250;
 
 type Row = { n: number; text: string; hit: boolean };
@@ -249,11 +250,11 @@ async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOu
     return { content: [`No matches for "${s.pattern}" in ${where === ctx.cwd ? "the working directory" : where}${s.globs.length ? ` (files ${s.globs.join(", ")})` : ""}.`, ...notes, cut ? "Not every file could be searched in time; give a path further down." : ""].filter(Boolean).join(" "), detail };
   }
   const out: string[] = [];
-  let chars = 0, rows = 0, full = false;
+  const room = roomFor(ctx, MAX_TOKENS);
+  let tokens = 0, rows = 0, full = false;
   const put = (line: string) => {
-    if (full || rows >= limit || chars + line.length > RESULT_CHARS) return !(full = true);
+    if (full || rows >= limit || (tokens += tokensOf(`${line}\n`)) > room) return !(full = true);
     out.push(line);
-    chars += line.length + 1;
     return true;
   };
   if (s.mode === "content") {

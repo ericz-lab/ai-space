@@ -167,6 +167,8 @@ export type ToolContext = {
   signal: AbortSignal;
   toolUseId: string;
   files: FileMemory;
+  /** Tokens the model's context holds; absent when nobody knows. */
+  window?(): number;
   jobs: Jobs;
   sandbox: Sandbox;
   todos: { get(): Todo[]; set(todos: Todo[]): void };

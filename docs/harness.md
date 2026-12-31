@@ -51,7 +51,7 @@ A turn is begun by a message, or by a background job's report or another session
 
 ## The model
 
-`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown.
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown. One answer of Read or Grep takes at most 15% of it, and Read says at which line to go on.
 
 ## Files
 

@@ -3,6 +3,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { expandHome, writeFileAtomic } from "../host-fs.ts";
+import { estimateTokens } from "./model.ts";
 import { realTarget, within } from "./real-path.ts";
 import { slashed } from "./shell-path.ts";
 import type { FileMemory, ToolContext } from "./types.ts";
@@ -53,6 +54,11 @@ export function unseen(files: FileMemory, path: string, mtimeMs: number, whole =
   if (whole && seen.partial) return `You have read only a part of ${path}, and Write would replace all of it. Use Edit to change a part, or read the rest first. If all of it is meant to go, delete the file first, then Write it.`;
   return undefined;
 }
+
+/** What `text` takes of the model's context: a Chinese character costs about as much as three of English. */
+export const tokensOf = (text: string): number => estimateTokens([], [text]);
+/** Tokens one answer may take: `most`, and less where a small window would have to be emptied again before the model has read it. */
+export const roomFor = (ctx: Pick<ToolContext, "window">, most: number): number => Math.min(most, Math.floor((ctx.window?.() ?? Number.POSITIVE_INFINITY) * 0.15));
 
 const writers = new Map<string, Promise<unknown>>();
 
