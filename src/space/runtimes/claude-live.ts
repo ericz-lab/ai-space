@@ -175,11 +175,13 @@ export class ClaudeLive implements LiveProcess {
     fingerprint: (turn: ChatTurn) => string = liveFingerprint,
     /** Rewrites the process's `result` lines: what a turn through the model gateway cost (claude-code.ts). */
     private readonly priced?: (line: string) => string,
+    /** The process counts what it used from zero, also when it resumes a conversation (ai-space's own harness). */
+    ownTotals = false,
   ) {
     this.fingerprint = fingerprint(first);
     // A fork's session is the new one the CLI reports, never the one it copied.
     this.sid = first.fork ? null : first.sessionId ?? null;
-    this.shares = new TurnShares(!!first.sessionId);
+    this.shares = new TurnShares(!!first.sessionId && !ownTotals);
     this.model = first.model;
     this.mode = modeOf(first);
     this.effort = effortOf(first);

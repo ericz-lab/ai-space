@@ -11,10 +11,10 @@ import { gatewayFigures } from "../gateway/trace.ts";
 import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
 import { pastNpmShim } from "./npm-shim.ts";
-import { endProcess, folderThere, pumpLines, sendInput, spawnCollect } from "./process.ts";
+import { endProcess, folderThere, pumpLines, sendInput, spawnCollect, type SpawnResult } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
-import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES, SSH_HOST_PATTERN, type AgentRun, type Backend, type ChatCallbacks, type ChatTurn, type ClaudeCodeSpec, type CompleteFile, type CompleteInput, type CompleteOutcome, type OnDelta, type RuntimeAdapter, type TierModels, type Usage } from "./types.ts";
+import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES, SSH_HOST_PATTERN, type AgentOutcome, type AgentRun, type Backend, type ChatCallbacks, type ChatTurn, type ClaudeCodeSpec, type CompleteFile, type CompleteInput, type CompleteOutcome, type OnDelta, type RuntimeAdapter, type TierModels, type Usage } from "./types.ts";
 
 /**
  * Claude Code as a runtime. Three operations, one CLI:
@@ -66,10 +66,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
   const cli = spec.bin.length ? spec.bin : ["claude"];
   const backend: Backend = sshHost ? `ssh:${sshHost}` : "local";
   const space = spec.gateway === "space";
-  // Through the built-in model gateway the CLI's own token does not name the process: a new one is
-  // issued per process, so a conversation's live process is matched without it.
   // The pool and the process must name a conversation the same way, or no turn ever finds its process.
-  const fingerprint = space ? (t: ChatTurn) => liveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } }) : liveFingerprint;
+  const fingerprint = space ? gatewayFingerprint : liveFingerprint;
   const live = new LivePool({ fingerprint });
   const settingsFiles = deps.settings ?? new ClaudeSettingsFiles();
 
@@ -151,18 +149,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       if ("error" in r) return { ok: false, error: r.error, output: "", timedOut: false, backend: "local" };
       const cmd = r.open();
       const res = await spawnCollect([...cmd.bin, ...agentArgs(run)], { cwd: run.cwd, env: r.env(run.env), stdin: run.prompt, signal: run.signal }).finally(cmd.done);
-      const output = joinOutput(res.stdout, res.stderr);
-      if (res.timedOut || res.aborted) return { ok: false, error: "timed out", output, timedOut: true, backend: "local" };
-      if (res.code !== 0) return { ok: false, error: reportedError(res.stdout.trim()) ?? `exit code ${res.code}`, output, timedOut: false, backend: "local" };
-      const parsed = parseCliOutput(res.stdout);
-      if (!parsed) return { ok: true, output, timedOut: false, backend: "local" };
-      // Through the built-in gateway the CLI prices another vendor's model at Claude's list prices:
-      // the gateway's own figure, at each answering model's price, is kept instead.
-      const trace = r.run ? deps.gateway!.trace(r.run) : undefined;
-      const costUsd = r.run ? trace?.costUsd : spec.gatewayUrl ? namedModelCost(run.model, parsed.usage) : parsed.costUsd;
-      const basis = trace?.priceBasis ? { priceBasis: trace.priceBasis } : {};
-      if (parsed.error !== undefined) return { ok: false, error: parsed.error, output, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
-      return { ok: true, output, text: parsed.text, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
+      if (r.run) return agentOutcome(res, () => tracedCost(deps.gateway!, r.run!));
+      return agentOutcome(res, (parsed) => ({ costUsd: spec.gatewayUrl ? namedModelCost(run.model, parsed.usage) : parsed.costUsd }));
     },
 
     chat(original, cb) {
@@ -215,6 +203,12 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     closeLiveSession: (sid) => live.closeSession(sid),
   };
 }
+
+/**
+ * How a conversation's live process on the built-in model gateway is matched to its next turn: its
+ * token does not name it, since a new one is issued each time.
+ */
+export const gatewayFingerprint = (t: ChatTurn): string => liveFingerprint({ ...t, env: { ...t.env, ANTHROPIC_AUTH_TOKEN: undefined } });
 
 /**
  * Set for a Claude Code process answering through the built-in model gateway: Claude Code's own
@@ -474,11 +468,30 @@ async function runCompletion(cmd: string[], input: CompleteInput, stdin: string 
   return { ok: true, text: parsed.text!, usage: parsed.usage, costUsd: parsed.costUsd, backend };
 }
 
-function joinOutput(stdout: string, stderr: string): string {
-  return [stdout, stderr].filter(Boolean).join("\n--- stderr ---\n");
+// ---------------------------------------------------------------- agent
+
+type Figures = Pick<AgentOutcome, "costUsd" | "priceBasis">;
+
+/**
+ * Through the built-in gateway the CLI prices another vendor's model at Claude's list prices: the
+ * gateway's own figure, at each answering model's price, is kept instead.
+ */
+export function tracedCost(link: Pick<GatewayLink, "trace">, run: string): Figures {
+  const trace = link.trace(run);
+  return { costUsd: trace?.costUsd, ...(trace?.priceBasis ? { priceBasis: trace.priceBasis } : {}) };
 }
 
-// ---------------------------------------------------------------- agent
+/** What an agent task's process came to, by its exit and its result envelope; `figures` says what it cost. */
+export function agentOutcome(res: SpawnResult, figures: (parsed: { usage?: Usage; costUsd?: number }) => Figures): AgentOutcome {
+  const output = [res.stdout, res.stderr].filter(Boolean).join("\n--- stderr ---\n");
+  if (res.timedOut || res.aborted) return { ok: false, error: "timed out", output, timedOut: true, backend: "local" };
+  if (res.code !== 0) return { ok: false, error: reportedError(res.stdout.trim()) ?? `exit code ${res.code}`, output, timedOut: false, backend: "local" };
+  const parsed = parseCliOutput(res.stdout);
+  if (!parsed) return { ok: true, output, timedOut: false, backend: "local" };
+  const cost = figures(parsed);
+  if (parsed.error !== undefined) return { ok: false, error: parsed.error, output, usage: parsed.usage, ...cost, timedOut: false, backend: "local" };
+  return { ok: true, output, text: parsed.text, usage: parsed.usage, ...cost, timedOut: false, backend: "local" };
+}
 
 /** Arguments for an agent task; exported for tests. The prompt travels on stdin. */
 export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allowedTools">): string[] {
@@ -543,7 +556,8 @@ function withShare(shares: TurnShares, line: string): string {
   return ev?.type === "result" ? shares.result(line, ev) : line;
 }
 
-function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () => void } {
+/** One turn in a process of its own. `ownTotals`: the CLI counts from zero in every process, also one that resumes a conversation. */
+export function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks, ownTotals = false): { kill: () => void } {
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
     proc = Bun.spawn(pastNpmShim(cmd, t.env), { cwd: folderThere(t.cwd), env: t.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -554,7 +568,7 @@ function chatStream(cmd: string[], t: ChatTurn, cb: ChatCallbacks): { kill: () =
   }
 
   let sessionSeen = false;
-  const shares = new TurnShares(!!t.sessionId);
+  const shares = new TurnShares(!!t.sessionId && !ownTotals);
   let reported: string | undefined;
   const stderr = new Response(proc.stderr).text();
   const emit = (line: string) => {

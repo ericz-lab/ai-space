@@ -17,6 +17,7 @@ import { OUTPUT_MAX as STEP_MAX, clipOutput, isNoReply, monitorInput, personWord
  *   DeepSeek Harness  $DSH_HOME/sessions/<cwd encoded>/<sid>/session.v{4,3}.jsonl (plain JSONL; the
  *                     harness must be configured with `compression: none`, see docs/runtimes.md)
  *   Codex             $CODEX_HOME/sessions/<date>/rollout-<time>-<sid>.jsonl, compressed or archived too (codex-rollouts.ts)
+ *   the Space harness $SPACE_HARNESS_HOME/sessions/<cwd encoded>/<sid>.jsonl, turned into Claude Code's lines (harness-transcript.ts)
  */
 
 export const SESSION_ID_RE = /^[a-z0-9_-]{8,72}$/i;
@@ -95,13 +96,20 @@ function personsMessage(ev: Fields): boolean {
   return kinds.includes("text") && !kinds.includes("tool_result");
 }
 
+/** A line of a Claude Code transcript, as far as it is read here. */
+export type ClaudeLine = { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; compactMetadata?: unknown; message?: { model?: unknown; content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } };
+
 export function parseClaudeTranscript(jsonl: string): TranscriptMessage[] {
-  const msgs: TranscriptMessage[] = [];
-  const calls = new Map<string, ToolStep>();
-  const events: { type?: string; subtype?: string; isMeta?: boolean; isCompactSummary?: boolean; message?: { model?: unknown; content?: unknown }; attachment?: { type?: string; prompt?: unknown; commandMode?: unknown; isMeta?: boolean } }[] = [];
+  const events: ClaudeLine[] = [];
   for (const line of jsonl.split("\n")) {
     try { events.push(JSON.parse(line)); } catch { /* skip a torn line */ }
   }
+  return claudeMessages(events);
+}
+
+export function claudeMessages(events: readonly ClaudeLine[]): TranscriptMessage[] {
+  const msgs: TranscriptMessage[] = [];
+  const calls = new Map<string, ToolStep>();
   const abandoned = abandonedLines(events);
   for (const ev of events) {
     if (abandoned.has(ev)) continue;
