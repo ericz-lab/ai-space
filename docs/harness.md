@@ -113,6 +113,15 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 
 A command that cannot work inside asks to run outside (`outside_sandbox` of Bash).
 
+## Windows
+
+- There is no sandbox, so commands ask unless they only read what may be read, and `bypassPermissions` is the only mode in which they run by themselves.
+- Commands and hooks run in the bash of [Git for Windows](install.md); `SPACE_SHELL` names another. Without one they are refused with what to install. WSL's `bash.exe` is never taken.
+- A path in a command is read as Git Bash has it: `/c/x` and `C:/x` are drives, `/tmp` the person's temporary folder, any other `/x` lies where Git is installed. `C:x`, `/proc`, `/dev` (but `/dev/null`) and an `/etc/fstab` that somebody changed are not known, so such a command asks.
+- Paths are judged by the file they lead to, through links and junctions; `.env::$DATA`, `.env.` and `.ENV` are `.env`. A path on another machine (`\\host\share`) is not looked at before the person said yes, for the look alone would send their sign-in.
+- A rule for a path outside the project is written `Edit(//c/work/**)` or `Edit(//C:/work/**)`; `Read(//**)` is every drive.
+- What a command leaves running with `&` lives on, is stopped with KillShell, and ends with the conversation. The system has no gentle stop: a stopped program ends at once.
+
 ## The eval
 
 ```bash
