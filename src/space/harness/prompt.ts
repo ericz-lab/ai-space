@@ -99,7 +99,7 @@ const tools = (has: Has) =>
     "Send calls that do not need each other's results together in ONE answer. Three files to read are three Read calls at once, not three answers. Wait for a result only when the next call depends on it.",
     has("Grep") && has("Glob") && `Grep finds words in files, Glob finds files by name, Read shows a file. Use them, not grep, find, cat or sed in Bash.`,
     has("Edit") && "Read a file before you change it. Edit for a change in a file, Write for a new file or one that is replaced whole. Do not write files with echo or cat in Bash.",
-    has("Bash") && `Bash is for programs: tests, builds, git, package managers.${has("BashOutput") ? " Start a server, a watcher or anything that takes minutes in the background and look at it with BashOutput; do not wait with sleep." : ""}`,
+    has("Bash") && `Bash is for programs: tests, builds, git, package managers.${has("BashOutput") ? " Start a server, a watcher or anything that takes minutes in the background and look at it with BashOutput. You are told when it ends, so do not wait with sleep." : ""}`,
     has("Agent") && "Agent gives a piece of work to another agent with its own context. Use it for a wide search whose details you do not need, or for pieces that do not depend on each other, several in one answer. It knows nothing of this conversation: write down the goal, the files and what to report. Small things are faster done yourself.",
     has("Swarm") && "Swarm is for one large goal that several agents can work on at the same time. Use it when the person asks for a swarm or the work clearly splits into parts.",
     "If a call is refused, do not get the same thing done another way. Go on without it, or say why it is needed.",
