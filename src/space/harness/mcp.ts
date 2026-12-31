@@ -133,7 +133,7 @@ export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): M
 
 type Rpc = { id: number; done(result: Fields): void; fail(error: Error): void };
 /** How messages reach a server. `send` settles when the message is on its way; answers come through `take`. */
-type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(): Promise<void> };
+type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(): Promise<void>; /** The protocol the server agreed to. */ version?: string };
 type Ends = { take(message: unknown): void; /** The connection is over, and why. */ ended(why: string): void };
 
 class McpError extends Error {}
@@ -187,6 +187,7 @@ class Server {
       const ms = this.o.startMs ?? START_MS;
       const hello = await this.request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "space-harness", version: "1" } }, ms);
       this.instructions = typeof hello.instructions === "string" ? hello.instructions.slice(0, MAX_DESCRIPTION) : undefined;
+      if (typeof hello.protocolVersion === "string" && /^[\w.-]+$/.test(hello.protocolVersion)) mine.version = hello.protocolVersion;
       await mine.send({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (isFields(fieldsOrNull(hello.capabilities)?.tools)) await this.list(ms);
       this.status = "connected";
@@ -469,9 +470,8 @@ async function lines(stream: ReadableStream<Uint8Array>, take: (line: string) =>
 
 function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
   let session: string | null = null;
-  let listening = false;
   const all = new AbortController();
-  const headers = (accept: string) => ({ ...config.headers, Accept: accept, ...(session ? { "Mcp-Session-Id": session } : {}), ...(listening ? { "MCP-Protocol-Version": PROTOCOL } : {}) });
+  const headers = (accept: string) => ({ ...config.headers, Accept: accept, ...(session ? { "Mcp-Session-Id": session } : {}), ...(line.version ? { "MCP-Protocol-Version": line.version } : {}) });
 
   /** What the server says by itself, `list_changed` above all; one that has no such stream answers 405. */
   const listen = async () => {
@@ -480,7 +480,7 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
     else await res.body?.cancel();
   };
 
-  return {
+  const line: Line = {
     async send(message, signal) {
       let res: Response;
       try {
@@ -499,10 +499,7 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
         if (res.status === 404 && session) ends.ended(why);
         throw new McpError(why);
       }
-      if (message.method === "notifications/initialized") {
-        listening = true;
-        void listen().catch(() => {});
-      }
+      if (message.method === "notifications/initialized") void listen().catch(() => {});
       if (message.id === undefined || message.method === undefined) return void (await res.body?.cancel());
       try {
         if (/event-stream/.test(res.headers.get("content-type") ?? "")) {
@@ -521,6 +518,7 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
       await ending?.catch(() => {});
     },
   };
+  return line;
 }
 
 /** The messages of a stream of server-sent events. */

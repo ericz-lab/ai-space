@@ -31,7 +31,7 @@ const call = (servers: McpServers, name: string, input: unknown = {}, signal = n
 };
 
 /** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
-function web(kind: "json" | "sse", o: FakeOptions & { port?: number } = {}) {
+function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** Answers in its place. */ before?: (method: string, req: Request) => Response | undefined } = {}) {
   const fake = fakeMcp(o);
   const seen: { method: string; session: string | null; auth: string | null }[] = [];
   const state = { session: "s1", deleted: 0 };
@@ -48,6 +48,8 @@ function web(kind: "json" | "sse", o: FakeOptions & { port?: number } = {}) {
         return new Response(new ReadableStream({ start: (c) => void ((push = (m) => c.enqueue(`event: message\ndata: ${JSON.stringify(m)}\n\n`)), c.enqueue(": hello\n\n")) }), { headers: { "content-type": "text/event-stream" } });
       }
       const m = (await req.json()) as { id?: number; method: string };
+      const instead = o.before?.(m.method, req);
+      if (instead) return instead;
       if (m.method !== "initialize" && session !== state.session) return new Response("unknown session", { status: 404 });
       const said: object[] = [];
       fake.take(m, (x) => said.push(x));
@@ -146,6 +148,19 @@ describe("over HTTP", () => {
     await call(s, "mcp__s__grow");
     for (let i = 0; i < 100 && s.tools.length === 9; i++) await Bun.sleep(10);
     expect(s.tools.length).toBe(10);
+  });
+  test("speaks the version the server agreed to, and names none when it named none", async () => {
+    for (const version of ["2025-03-26", ""]) {
+      const sent: (string | null)[] = [];
+      const before = (method: string, req: Request) => {
+        const v = req.headers.get("mcp-protocol-version");
+        if (method !== "initialize") sent.push(v);
+        return v && v !== version ? new Response(`Unsupported protocol version: ${v}`, { status: 400 }) : undefined;
+      };
+      const s = await connect({ s: web("json", { version, before }).config });
+      expect(s.servers[0]).toMatchObject({ status: "connected" });
+      expect(new Set(sent)).toEqual(new Set([version || null]));
+    }
   });
   test("opens another session when the server forgot this one", async () => {
     const { config, state } = web("json");
