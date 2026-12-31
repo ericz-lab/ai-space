@@ -79,7 +79,8 @@ describe("mail", () => {
     expect(takeMail(home, "b")).toEqual([]);
   });
 
-  test("4 senders and 3 readers at the same time: every mail arrives exactly once", async () => {
+  // Two readers of one file are a matter of luck, and Windows let both have it: there several times.
+  test.each(WINDOWS ? [1, 2, 3, 4, 5, 6] : [1])("4 senders and 3 readers at the same time: every mail arrives exactly once (%i)", async () => {
     const home = newHome();
     const senders = [0, 1, 2, 3].map((s) => script(`for (let i = 0; i < 100; i++) mail.sendMail(args[0]!, { to: "b", from: "s" + args[1], text: args[1] + ":" + i });`, home, String(s)));
     const readers = [0, 1, 2].map(() =>

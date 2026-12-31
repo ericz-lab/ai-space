@@ -6,9 +6,10 @@
  * it out of the way first: of two processes that run the same session only one gets it. Nothing here waits.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../decode.ts";
+import { holdFile } from "../instance.ts";
 import { cutMiddle } from "./output.ts";
 import type { Mail } from "./types.ts";
 import { birthOf } from "./windows.ts";
@@ -133,18 +134,12 @@ export function sendMail(home: string, mail: { to: string; from: string; sender?
 const isMail = (name: string) => name.endsWith(".json") && !name.startsWith(".");
 export const pendingMail = (home: string, session: string): number => names(join(home, "mail", session)).filter(isMail).length;
 
-/**
- * Removes a mail that was read, and says whether it was still ours. On Windows a second reader that had the file
- * open can rename it once more: then it is that reader's. A file that somebody looks at just now cannot go there;
- * emptied, it is no mail for the next reader.
- */
-function drop(path: string): boolean {
+/** Removes a mail that was read. On Windows a file that somebody looks at just now cannot go; emptied, it is no mail for the next reader. */
+function drop(path: string): void {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      unlinkSync(path);
-      return true;
+      return rmSync(path, { force: true });
     } catch {
-      if (!existsSync(path)) return false;
       Bun.sleepSync(5);
     }
   }
@@ -153,12 +148,50 @@ function drop(path: string): boolean {
   } catch {
     /* it stays, and comes a second time when this process has ended: better than never */
   }
-  return true;
+}
+
+/**
+ * On Windows two processes can both rename one file, the second over the first, and both would read the mail. So
+ * one reader at a time there, by a lock that goes with its process. Null when another keeps it: that one has the mail.
+ */
+function alone(home: string, session: string): (() => void) | null {
+  if (process.platform !== "win32") return () => {};
+  const path = join(home, "mail", `.${session}.lock`);
+  for (const end = Date.now() + 500; ; Bun.sleepSync(2)) {
+    try {
+      const release = holdFile(path);
+      if (release) {
+        return () => {
+          release();
+          // Somebody who holds it by now keeps it from going.
+          try {
+            rmSync(path, { force: true });
+          } catch {
+            /* theirs */
+          }
+        };
+      }
+    } catch {
+      return null;
+    }
+    if (Date.now() > end) return null;
+  }
 }
 
 /** The mails of a session, oldest first, each to one caller only and once. */
 export function takeMail(home: string, session: string): SentMail[] {
   const dir = join(home, "mail", session);
+  if (!names(dir).length) return [];
+  const release = alone(home, session);
+  if (!release) return [];
+  try {
+    return takeAll(dir);
+  } finally {
+    release();
+  }
+}
+
+function takeAll(dir: string): SentMail[] {
   const out: SentMail[] = [];
   const all = names(dir);
   // Taken by a process that died before it had read it.
@@ -174,13 +207,12 @@ export function takeMail(home: string, session: string): SentMail[] {
     } catch {
       continue; // somebody else has it
     }
-    let read: SentMail | null = null;
     try {
-      read = d.decode(readFileSync(taken, "utf8"), mailBody, mail);
+      out.push(d.decode(readFileSync(taken, "utf8"), mailBody, mail));
     } catch {
       /* not a mail */
     }
-    if (drop(taken) && read) out.push(read);
+    drop(taken);
   }
   return out;
 }
