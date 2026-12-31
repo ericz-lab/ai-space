@@ -206,6 +206,8 @@ function watchdog(outer: AbortSignal, idleMs: number, stallMs: number) {
 /** What a model's refusals taught about it. */
 type Learnt = {
   maxTokens?: number;
+  /** Its vendor counts the answer's room into this window. `scale`: its count of an input for each token of our estimate. */
+  shared?: { window: number; scale: number };
   noImages?: boolean;
   /** It refuses `thinking` and `output_config`. */
   plain?: boolean;
@@ -220,7 +222,15 @@ const claude = (model: string): boolean => /^(claude|opus|sonnet|haiku|fable|myt
 /** Claude up to 4.5 thinks by a budget; the newer ones refuse one. */
 const claudeByBudget = (model: string): boolean => /^claude-(3|(opus|sonnet|haiku)-4(-[015])?(-\d{8})?$)/i.test(plainName(model));
 
+/** How long the answer may be. Next to a long conversation less is left; where that is too little, the vendor says that it is an overflow. */
+function outputLimit({ messages, system, tools, maxTokens }: ModelRequest, { maxTokens: most = Number.POSITIVE_INFINITY, shared }: Learnt): number {
+  const limit = Math.min(maxTokens, most);
+  const room = shared ? shared.window - Math.round(estimateTokens(messages, system, tools) * shared.scale) - 1000 : limit;
+  return room < 4096 ? limit : Math.min(limit, room);
+}
+
 function requestBody(request: ModelRequest, known: Learnt): Fields {
+  const maxTokens = outputLimit(request, known);
   const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text }));
   const messages = wireMessages(request, known);
   // Claude caches only up to these marks, at most four; vendors with a cache of their own ignore them. Tools come before
@@ -234,12 +244,12 @@ function requestBody(request: ModelRequest, known: Learnt): Fields {
   for (const message of messages.filter((m) => m.role === "user").slice(-2)) mark(message.content.at(-1));
   return {
     model: request.model.replace(/\[1m\]$/i, ""),
-    max_tokens: Math.min(request.maxTokens, known.maxTokens ?? Number.POSITIVE_INFINITY),
+    max_tokens: maxTokens,
     ...(system.length ? { system } : {}),
     messages,
     ...(request.tools.length ? { tools: request.tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
     stream: true,
-    ...(known.plain ? {} : thinking(request, known)),
+    ...(known.plain ? {} : thinking({ ...request, maxTokens }, known)),
   };
 }
 
@@ -305,7 +315,7 @@ function saidAsError(content: string | Fields[]): string | Fields[] {
 function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
-  const sentMax = Math.min(request.maxTokens, known.maxTokens ?? Number.POSITIVE_INFINITY);
+  const sentMax = outputLimit(request, known);
 
   // "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000"; "maximum context length is 131072
   // tokens. However, you requested 140000 tokens (100000 in the messages, 40000 in the completion)".
@@ -315,7 +325,7 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean 
   if (fit) {
     const room = fit.window - fit.input - 1000;
     if (room < 4096 || room >= sentMax) return false;
-    known.maxTokens = room;
+    known.shared = { window: fit.window, scale: fit.input / estimateTokens(request.messages, request.system, request.tools) };
     return true;
   }
   if (failure.kind === "overflow") return false;

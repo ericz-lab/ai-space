@@ -303,6 +303,21 @@ describe("what a refusal teaches", () => {
     const full = client([refuse(400, "input length and `max_tokens` exceed context limit: 199000 + 32000 > 200000")]);
     expect((await failure(full.model.answer(request({ maxTokens: 32_000 })))).kind).toBe("overflow");
   });
+  test("a shorter answer only while the conversation is that long", async () => {
+    const long = user("x".repeat(400_000));
+    const { model, sent } = client([refuse(400, "input length and `max_tokens` exceed context limit: 150000 + 64000 > 200000"), ok(), ok(), ok()]);
+    const ask = (...messages: Message[]) => model.answer(request({ model: "claude-haiku-4-5", effort: "max", maxTokens: 64_000, messages }));
+    await ask(long);
+    // Grown by what the refused one says are some 1,200 tokens: asked at once for what fits. Compacted: the whole room again.
+    await ask(long, assistant("y"), user("z".repeat(3_200)));
+    await ask(user("the summary"));
+    const limits = sent.map((s) => s.body.max_tokens as number);
+    expect(limits[1]).toBe(49_000);
+    expect(limits[2]).toBeWithin(47_000, 49_000);
+    expect(limits[3]).toBe(64_000);
+    // The vendor wants the thinking's share to be smaller than the whole answer.
+    expect(sent.map((s) => (s.body.thinking as { budget_tokens: number }).budget_tokens)).toEqual([48_000, 47_976, limits[2]! - 1024, 48_000]);
+  });
   test("a smaller window than the model is known for", async () => {
     const long = [user("x".repeat(200_000))];
     for (const [i, words, window] of [[1, "prompt is too long: 48211 tokens > 40000 maximum", 40_000], [2, "This model's maximum context length is 65,536 tokens. However, you requested more.", 65_536], [3, "Range of input length should be [1, 98304]", 98_304], [4, "prompt is too long: 3 tokens > 2 maximum", 128_000], [5, "prompt is too long", 128_000]] as const) {
