@@ -231,6 +231,13 @@ test("a summary cut at the output limit is asked for again, shorter; one that is
   await expect(compact(session(user("go"), assistant("a"), user("b")), Array.from({ length: 3 }, () => ({ thinking: "hm", stopReason: "max_tokens" as const }))).done).rejects.toThrow("output limit");
 });
 
+test("thinking and tags around a summary go, the same words within it stay", async () => {
+  const of = async (said: string) => (await compact(session(user("go"), assistant("a"), user("b")), [said]).done).summary.split("\n\n## What the person")[0];
+  expect(await of("<think>which port?</think>\n<summary>\n## Goal\nPort 1.\n</summary>")).toBe("## Goal\nPort 1.");
+  const words = "## Goal\nStrip `<think>` from answers.\n## Facts\nPort 48731, and a `</summary>` tag.\n## Checked\nA text with `</think>` passes.";
+  expect(await of(words)).toBe(words);
+});
+
 test("what is said while the summary is written is kept", async () => {
   const s = session(user("go"), assistant("a"), user("b"), assistant("c"));
   await compact(s, [

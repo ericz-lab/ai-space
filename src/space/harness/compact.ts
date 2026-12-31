@@ -206,7 +206,7 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
       if (answer.stopReason === "refusal") throw new ModelError("bad_request", "the model declined to write the summary");
       const text = answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
       // Some words before a tool call are no handover.
-      const handover = answer.content.some((b) => b.type === "tool_use") && text.length < 400 ? "" : text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
+      const handover = answer.content.some((b) => b.type === "tool_use") && text.length < 400 ? "" : bare(text);
       if (answer.stopReason === "max_tokens") {
         cut = handover;
         throw new ModelError("bad_request", "the summary was cut off at the model's output limit");
@@ -263,6 +263,9 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
   }
   return read ? soFar : undefined;
 }
+
+/** A summary without the thinking some models write before it and the tags they put around it; in its own words they may speak of such tags. */
+const bare = (text: string): string => text.replace(/^\s*<think(ing)?>[\s\S]*?<\/think(ing)?>/i, "").replace(/^\s*<(summary|handover)>|<\/(summary|handover)>\s*$/gi, "").trim();
 
 function asked(messages: Message[], text: string): Message[] {
   const question: Block = { type: "text", text };
