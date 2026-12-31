@@ -268,7 +268,7 @@ test("a second compaction builds on the first and still has the person's first w
 
 test("old long results give way to a note at three quarters of the way, and stay away", () => {
   const long = "r".repeat(6600);
-  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}${long}`), result("short"), result("skill", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
+  const messages = [user("go"), assistant(call("old"), call("short"), call("skill", "Skill")), user(result("old", `head ${long}${long}`), result("short"), result("skill", long)), assistant(call("swarm", "Swarm"), call("sent", "SendMessage")), user(result("swarm", long.repeat(2)), result("sent", long)), assistant(call("mid")), user(result("mid", long.repeat(3))), assistant(call("new")), user(result("new", long))];
   const trimmed = new Set<string>();
   const at = { trimmed, model: "m", env: env(40_000) };
   expect(trimOldResults(messages, { ...at, tokens: 10_000 })).toBe(messages);

@@ -46,7 +46,7 @@ export function needsCompact(session: Session, { model, env, system, tools }: Si
 // ---------------------------------------------------------------- old results
 
 /** Answers that hold for the rest of the conversation, not a look at something that can be looked at again. */
-const LASTING = new Set(["Skill", "AskUserQuestion", "ExitPlanMode", "Agent"]);
+const LASTING = new Set(["Skill", "AskUserQuestion", "ExitPlanMode", "Agent", "Swarm", "SendMessage"]);
 
 /**
  * The same messages with the long results of old tool calls replaced by a note. `tokens` is the size of the next request;
