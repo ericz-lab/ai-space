@@ -169,7 +169,7 @@ What the person wants, with every requirement, limit and preference they named.
 ## Decisions
 What was decided, and why. What was tried and did not work.
 ## Facts
-Every exact detail that may be needed again, copied letter by letter: names, numbers, ids, codes, paths, URLs, commands, error messages, function names. Also facts the person only mentioned in passing.
+Every exact detail that may be needed again, copied letter by letter: names, numbers, ids, codes, paths, URLs, commands, error messages, function names. Also what the person only mentioned in passing, and what was found in the middle of a long result or only noted in the agent's own thinking.
 ## Files
 Each file that was read for a reason or changed: its path, and what matters in it or what was changed.
 ## Checked
@@ -185,11 +185,15 @@ const SYSTEM = "You write handovers of conversations between a person and an AI 
 
 const task = (focus?: string): string => (focus?.trim() ? `${TASK}\n\nThe person asks you to keep this above all: ${focus.trim()}` : TASK);
 
+/** How many requests a conversation that does not fit into one may take. Beyond that long results are cut. */
+const MOST_PARTS = 5;
+
 /** The model's words; undefined when it cannot read the conversation however short it is made. */
 async function summarize(before: ReturnType<typeof present>, options: CompactOptions & { messages: Message[] }, preTokens: number): Promise<string | undefined> {
   const { client, model, env, signal, system = [], tools = [], effort } = options;
-  const window = contextWindow(model, env);
   const maxTokens = Math.min(16_000, maxOutput(model, env));
+  /** The size the model refused as too long. */
+  let refused = Number.POSITIVE_INFINITY;
   /** Empty when the model did something else than write, or cannot take this much. */
   const ask = async (request: Pick<ModelRequest, "system" | "messages" | "tools" | "effort">): Promise<string> => {
     try {
@@ -199,22 +203,48 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
       if (answer.content.some((b) => b.type === "tool_use") && text.length < 400) return "";
       return text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
     } catch (e) {
-      if (e instanceof ModelError && (e.kind === "overflow" || e.kind === "bad_request")) return "";
-      throw e;
+      if (!(e instanceof ModelError) || (e.kind !== "overflow" && e.kind !== "bad_request")) throw e;
+      if (e.kind === "overflow") refused = Math.max(6_000, estimateTokens(request.messages, request.system, request.tools));
+      return "";
     }
   };
 
   // The conversation itself with one more question: the vendor has nearly all of it in its cache.
-  if (preTokens + maxTokens < window) {
+  if (preTokens + maxTokens < contextWindow(model, env)) {
     const text = await ask({ system, tools, messages: asked(options.messages, task(options.focus)), ...(effort ? { effort } : {}) });
     if (text) return text;
   }
-  // Written out as text, and shorter each time it is still too long: an estimate can be off by half.
-  for (let room = window * 0.9 - maxTokens - 1500, tries = 0; tries < 5 && room > 200; room /= 2, tries++) {
-    const text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: `<conversation>\n${transcript(before, room)}\n</conversation>\n\n${task(options.focus)}` }] }] });
-    if (text) return text;
+
+  // Written out as text and read part by part, each with the handover of the parts before it: what is needed later may
+  // stand in the middle of any result. The window is read again here: a refusal may have said what it really is.
+  let room = Math.min(contextWindow(model, env) * 0.9 - maxTokens - 1500, refused * 0.7);
+  let rest = written(before.messages);
+  let soFar = before.summary;
+  let read = false;
+  for (let failures = 0; rest.length; ) {
+    const earlier = soFar === undefined ? "" : shorten(soFar, Math.max(500, Math.floor(room / 3)));
+    const free = room - tokensOf(earlier);
+    rest = fitted(rest, free * MOST_PARTS);
+    const { part, left } = firstPart(rest, free);
+    const more = [
+      earlier && `<handover_so_far>\n${earlier}\n</handover_so_far>`,
+      `<conversation>\n${part.map(({ label, text }) => `[${label}]\n${text}`).join("\n\n")}\n</conversation>`,
+      task(options.focus),
+      earlier && "The conversation above goes on from the handover so far. Write one new handover for both: copy every fact, decision and file of the handover so far that may still be needed, and add what is new.",
+      left.length > 0 && "The conversation goes on after this part; you get the rest later. Copy every exact detail of this part that a later step may need: it cannot be read again.",
+    ];
+    const text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: more.filter(Boolean).join("\n\n") }] }] });
+    if (text) {
+      soFar = text;
+      read = true;
+      rest = left;
+      continue;
+    }
+    // The estimate can be off by half, and the window a guess.
+    room /= 2;
+    if (++failures > 5 || room < 200) return read ? `${soFar}\n\n(The part of the conversation after this could not be summed up.)` : undefined;
   }
-  return undefined;
+  return read ? soFar : undefined;
 }
 
 function asked(messages: Message[], text: string): Message[] {
@@ -232,35 +262,61 @@ function shorten(text: string, max: number): string {
 
 const tokensOf = (text: string): number => estimateTokens([{ role: "user", content: [{ type: "text", text }] }]);
 
-/** The conversation as text of at most about `room` tokens: long results are cut first, then the oldest messages go. */
-function transcript({ summary, messages }: ReturnType<typeof present>, room: number): string {
-  // A third of the room at most, by characters: about one a token when they are Chinese.
-  const earlier = summary === undefined ? "" : `[summary of what came before]\n${shorten(summary, Math.max(500, Math.floor(room / 3)))}`;
-  const render = (e: MessageEntry, max: number): string =>
-    e.message.content
-      .flatMap((b) => {
-        if (b.type === "text") return [`[${e.message.role === "assistant" ? "agent" : e.meta ? "harness" : "person"}]\n${shorten(b.text, max * 4)}`];
-        if (b.type === "image") return ["[picture]"];
-        if (b.type === "tool_use") return [`[agent calls ${b.name}]\n${shorten(JSON.stringify(b.input) ?? "", max)}`];
-        if (b.type === "tool_result") return [`[${b.is_error ? "failed" : "result"}]\n${shorten(plain(b.content), max)}`];
-        return [];
-      })
-      .join("\n\n");
-  const left = room - tokensOf(earlier);
-  let parts: string[] = [];
-  for (const max of [8000, 2000, 500]) {
-    parts = messages.map((e) => render(e, max)).filter(Boolean);
-    if (tokensOf(parts.join("\n\n")) <= left) return [earlier, ...parts].filter(Boolean).join("\n\n");
+/** One thing that was said or done. `words`: said by somebody, cut later than what a tool gave. */
+type Piece = { label: string; text: string; words: boolean };
+
+/** The conversation as text. The agent's thinking is in it: what it found is often written down only there. */
+function written(messages: MessageEntry[]): Piece[] {
+  return messages.flatMap((e) =>
+    e.message.content.flatMap((b): Piece[] => {
+      if (b.type === "text") return [{ label: e.message.role === "assistant" ? "agent" : e.meta ? "harness" : "person", text: b.text, words: true }];
+      if (b.type === "thinking") return b.thinking.trim() ? [{ label: "agent's own notes", text: b.thinking, words: true }] : [];
+      if (b.type === "image") return [{ label: "picture", text: "(not shown)", words: true }];
+      if (b.type === "tool_use") return [{ label: `agent calls ${b.name}`, text: JSON.stringify(b.input) ?? "", words: false }];
+      if (b.type === "tool_result") return [{ label: b.is_error ? "failed" : "result", text: plain(b.content), words: false }];
+      return [];
+    }),
+  );
+}
+
+const sizeOf = (piece: Piece): number => tokensOf(piece.text) + 8;
+const sizeOfAll = (pieces: Piece[]): number => pieces.reduce((n, p) => n + sizeOf(p), 0);
+
+/** The same with the longest results cut in the middle, no more than it takes to come to `room` tokens; then long words; then the oldest pieces go. */
+function fitted(pieces: Piece[], room: number): Piece[] {
+  if (sizeOfAll(pieces) <= room) return pieces;
+  const cut = (max: number, words: number) => pieces.map((p) => ({ ...p, text: shorten(p.text, p.words ? words : max) }));
+  for (const words of [Number.POSITIVE_INFINITY, 4000]) {
+    if (sizeOfAll(cut(300, words)) > room) continue;
+    let low = 300;
+    let high = Math.max(...pieces.map((p) => p.text.length));
+    while (high - low > 100) {
+      const middle = (low + high) >> 1;
+      if (sizeOfAll(cut(middle, words)) <= room) low = middle;
+      else high = middle;
+    }
+    return cut(low, words);
   }
-  const last: string[] = [];
-  let free = left;
-  for (const part of parts.toReversed()) {
-    free -= tokensOf(part);
-    if (free < 0) break;
-    last.unshift(part);
-  }
-  if (!last.length) last.push(shorten(parts.at(-1) ?? "", Math.max(500, Math.floor(left))));
-  return [earlier, `[${parts.length - last.length} earlier messages are left out here]`, ...last].filter(Boolean).join("\n\n");
+  const short = cut(300, 1000);
+  let size = sizeOfAll(short);
+  let gone = 0;
+  while (size > room && gone < short.length - 1) size -= sizeOf(short[gone++]!);
+  return [{ label: "harness", text: `${gone} earlier pieces are left out here`, words: true }, ...short.slice(gone)];
+}
+
+/** As much from the start as `room` tokens hold, at least something; a piece that is bigger alone is divided. */
+function firstPart(pieces: Piece[], room: number): { part: Piece[]; left: Piece[] } {
+  let free = room;
+  let n = 0;
+  while (n < pieces.length && sizeOf(pieces[n]!) <= free) free -= sizeOf(pieces[n++]!);
+  const next = pieces[n];
+  if (!next) return { part: pieces, left: [] };
+  // A piece that fits into a part of its own stays whole there.
+  if (n && sizeOf(next) <= room) return { part: pieces.slice(0, n), left: pieces.slice(n) };
+  let at = Math.max(200, Math.floor((next.text.length * Math.max(0, free - 8)) / sizeOf(next)));
+  const lineEnd = next.text.lastIndexOf("\n", at);
+  if (lineEnd > at * 0.7) at = lineEnd + 1;
+  return { part: [...pieces.slice(0, n), { ...next, text: next.text.slice(0, at) }], left: [{ ...next, label: next.label.replace(/(, continued)?$/, ", continued"), text: next.text.slice(at) }, ...pieces.slice(n + 1)].filter((p) => p.text) };
 }
 
 /** What the harness knows without asking a model, from the whole conversation, also from before earlier compactions. */

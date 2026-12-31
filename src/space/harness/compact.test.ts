@@ -108,7 +108,7 @@ test("a call is never cut from its results, also when they came one by one with 
       say(s, user("also this"));
       say(s, user(result(`b${i}`, "r".repeat(size))));
     }
-    await compact(s, ["S"], { model: "m", env: env(30_000) }).done;
+    await compact(s, [{ text: "S", when: () => true, times: Number.POSITIVE_INFINITY }], { env: env(30_000) }).done;
     valid(s.context());
   }
 });
@@ -119,26 +119,51 @@ test("one message bigger than what may be kept goes into the summary", async () 
   expect(s.context().length).toBe(1);
 });
 
-test("when the request itself is too long, it is written out shorter until it fits", async () => {
-  const s = session(user("The code word is BLUEFIN."), assistant(call("a")), user(result("a", `start${"r".repeat(300_000)}end`)), assistant("seen"), user("go on"));
-  const over = () => ({ error: new ModelError("overflow", "prompt is too long") });
-  const { client, done } = compact(s, [over(), over(), over(), "Short enough."]);
-  expect((await done).summary).toStartWith("Short enough.");
-  const sizes = client.requests.map((r) => estimateTokens(r.messages, r.system, r.tools));
-  expect(sizes[1]!).toBeLessThan(sizes[0]!);
-  expect(sizes[3]!).toBeLessThanOrEqual(sizes[1]!);
-  expect(lastWords(client.requests[3]!.messages)).toContain("BLUEFIN");
-  expect(client.requests[3]!.tools).toEqual([]);
+test("when the request itself is too long, it is written out and asked in smaller parts until they fit", async () => {
+  const s = session(user("The code word is BLUEFIN."), assistant(call("a")), user(result("a", `start${"r".repeat(200_000)}end`)), assistant("seen"), user("go on"));
+  const limit = 20_000;
+  const { client, done } = compact(s, [
+    {
+      when: (r) => estimateTokens(r.messages, r.system, r.tools) > limit,
+      times: Number.POSITIVE_INFINITY,
+      error: new ModelError("overflow", "prompt is too long"),
+    },
+    ...Array.from({ length: 12 }, (_, i) => `H${i}`),
+  ]);
+  const { summary } = await done;
+  expect(summary).toMatch(/^H\d+\n/);
+  const read = client.requests.filter((r) => estimateTokens(r.messages, r.system, r.tools) <= limit).map((r) => lastWords(r.messages));
+  expect(read.length).toBe(Number(/\d+/.exec(summary)![0]) + 1);
+  expect(read[0]).toContain("BLUEFIN");
+  expect(read[1]).toContain("<handover_so_far>\nH0\n");
+  expect(read.at(-1)).toContain("go on");
+  expect(client.requests.at(-1)!.tools).toEqual([]);
   valid(s.context());
 });
 
-test("a conversation known to be over the limit is not sent as it is", async () => {
-  const s = session(user("go"), ...Array.from({ length: 40 }, (_, i) => [assistant(call(`c${i}`)), user(result(`c${i}`, `line ${i} `.repeat(400)))]).flat(), assistant("done"), user("next?"));
-  const { client, done } = compact(s, ["S"], { env: env(30_000) });
+test("a fact in the middle of any long result, or only in the agent's thinking, reaches the model", async () => {
+  // Measured with deepseek-flash (eval task compact-overflow): results cut in the middle sent the agent back to every file.
+  const file = (i: number) => `${"before ".repeat(1800)}\ncode-${i}-needle\n${"after ".repeat(1800)}`;
+  const s = session(user("Collect the codes."), ...[1, 2, 3, 4, 5, 6].flatMap((i) => [assistant({ type: "thinking", thinking: `Station ${i} noted.`, signature: "s" }, call(`c${i}`)), user(result(`c${i}`, file(i)))]), assistant("all read"), user("and?"));
+  const { client, done } = compact(s, ["ONE", "TWO", "THREE", "FOUR", "FIVE"], { env: env(40_000) });
   await done;
-  expect(client.requests.length).toBe(1);
-  expect(estimateTokens(client.requests[0]!.messages, client.requests[0]!.system)).toBeLessThan(30_000 - client.requests[0]!.maxTokens);
-  expect(lastWords(client.requests[0]!.messages)).toContain("characters left out");
+  const seen = client.requests.map((r) => lastWords(r.messages)).join("\n");
+  for (const i of [1, 2, 3, 4, 5, 6]) {
+    expect(seen).toContain(`code-${i}-needle`);
+    expect(seen).toContain(`Station ${i} noted.`);
+  }
+  for (const r of client.requests) expect(estimateTokens(r.messages, r.system) + r.maxTokens).toBeLessThan(40_000);
+});
+
+test("a conversation known to be over the limit is not sent as it is, and far over it long results are cut, never what was said", async () => {
+  const s = session(user("go"), ...Array.from({ length: 40 }, (_, i) => [assistant(`word ${i} said`, call(`c${i}`)), user(result(`c${i}`, `line ${i} `.repeat(1500)))]).flat(), assistant("done"), user("next?"));
+  const { client, done } = compact(s, Array.from({ length: 9 }, () => "S"), { env: env(30_000) });
+  await done;
+  expect(client.requests.length).toBeWithin(2, 8);
+  for (const r of client.requests) expect(estimateTokens(r.messages, r.system) + r.maxTokens).toBeLessThan(30_000);
+  const seen = client.requests.map((r) => lastWords(r.messages)).join("\n");
+  expect(seen).toContain("characters left out");
+  for (let i = 0; i < 40; i++) expect(seen).toContain(`word ${i} said`);
   valid(s.context());
 });
 
