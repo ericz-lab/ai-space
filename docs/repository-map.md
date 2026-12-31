@@ -1179,6 +1179,7 @@ The web UI, bundled by Bun as the Server starts:
 - `Packages.tsx` (package installation, version changes and directional sharing)
 - `theme.ts` (panel appearance: presets and their backdrops, light/dark/system mode, per-mode overrides, the widget style, storage and migration, import/export)
 - `ThemeSettings.tsx` (the appearance rows of the settings)
+- `by-finger.ts` (whether the page is used with a finger: phones and tablets, a Linux phone in the desktop client too) with `by-finger.test.ts`
 - `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)

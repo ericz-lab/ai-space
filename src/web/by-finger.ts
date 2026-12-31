@@ -1,0 +1,23 @@
+/**
+ * Whether the page is used with a finger, so that writing brings a keyboard up on the screen.
+ *
+ * The main pointer says so on every phone and tablet but a Linux phone: the desktop client reports
+ * `pointer: fine` there, as on a computer. Such a phone is told by a screen that can be touched and is no
+ * wider than a phone's. The screen and not the window: a touch laptop with a narrow window stays a computer.
+ */
+
+/** The widest phones are some 450 across; the short side of a small touch laptop's screen, scaled up, is over 500. */
+const PHONE_WIDE = 480;
+
+/** What a device says of itself: its main pointer is a finger, it can be touched at all, its screen. */
+type Device = { coarse: boolean; touch: boolean; screen: { width: number; height: number } };
+
+export const phoneScreen = ({ width, height }: Device["screen"]): boolean => Math.min(width, height) <= PHONE_WIDE;
+export const fingerDevice = ({ coarse, touch, screen }: Device): boolean => coarse || (touch && phoneScreen(screen));
+
+export const byFinger = (): boolean =>
+  fingerDevice({
+    coarse: matchMedia("(pointer: coarse)").matches,
+    touch: navigator.maxTouchPoints > 0 || matchMedia("(any-pointer: coarse)").matches,
+    screen,
+  });

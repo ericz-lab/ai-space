@@ -9,7 +9,7 @@ describe("cases.yaml", () => {
     const suite = parseSuite(Bun.YAML.parse(await Bun.file(join(import.meta.dir, "cases.yaml")).text()));
     expect(suite.cases.length).toBeGreaterThan(20);
     // Each case starts on a page of the Server: `api` and every check run from one.
-    for (const c of suite.cases) expect(Object.keys(c.steps[0]!)[0]).toMatch(/^(goto|viewport)$/);
+    for (const c of suite.cases) expect(Object.keys(c.steps[0]!)[0]).toMatch(/^(goto|viewport|device)$/);
   });
 });
 
@@ -27,6 +27,7 @@ describe("parseSuite", () => {
     expect(() => parseSuite(minimal([{ goto: "inbox" }, { text: "x" }]))).toThrow(/path/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { click: "role=button[name=Send]" }, { text: "x" }]))).toThrow(/role target/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { viewport: 99 }, { text: "x" }]))).toThrow(/viewport/);
+    expect(() => parseSuite(minimal([{ device: "toaster" }, { goto: "/" }, { text: "x" }]))).toThrow(/device/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { safeArea: 34 }, { text: "x" }]))).toThrow(/safeArea/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { api: { path: "api" } }]))).toThrow(/path starting with/);
     expect(() => parseSuite(minimal([{ goto: "/" }, { text: "x" }], { allow: ["("] }))).toThrow();

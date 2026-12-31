@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import type { ChatFeatures } from "../../space/runtimes/types.ts";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, addChatImages, imageURL, leftWords } from "../chat-images.ts";
+import { byFinger } from "../by-finger.ts";
 import { Glyph } from "../Glyph.tsx";
 import { tellBox } from "../narrow.ts";
 import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
@@ -331,11 +332,12 @@ export default function DevelopComposer({
 
   /**
    * The caret back in the box. Not on a touch screen that is not writing: a field focused by a script brings no keyboard
-   * there, yet iOS keeps the place of the keyboard's bar free, an empty band under the page.
+   * there, yet iOS keeps the place of the keyboard's bar free, an empty band under the page; a Linux phone's keyboard
+   * may come up for it, unasked.
    */
   const refocus = (): HTMLTextAreaElement | null => {
     const el = input.current;
-    if (!el || (el !== document.activeElement && matchMedia("(pointer: coarse)").matches)) return null;
+    if (!el || (el !== document.activeElement && byFinger())) return null;
     el.focus();
     return el;
   };
