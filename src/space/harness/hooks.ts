@@ -1,6 +1,6 @@
 import { type Fields, fieldsOrNull } from "../decode.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
-import { shellArgv } from "./sandbox.ts";
+import { shellCall } from "./sandbox.ts";
 import type { HookCommand, HookEvent, HookSettings } from "./settings.ts";
 import type { PermissionMode, ToolOutcome } from "./types.ts";
 
@@ -129,7 +129,8 @@ function answer(event: HookEvent, stdout: string): Said {
 type Ended = { /** Null: stopped before its end. */ code: number | null; stdout: string; stderr: string };
 
 async function execute(hook: HookCommand, input: string, o: { cwd: string; env: Record<string, string>; signal: AbortSignal }): Promise<Ended> {
-  const proc = Bun.spawn(shellArgv(hook.command), { cwd: o.cwd, env: o.env, stdin: "pipe", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+  const shell = shellCall(hook.command);
+  const proc = Bun.spawn(shell.argv, { cwd: o.cwd, env: { ...o.env, ...shell.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
   beginGroup(proc.pid);
   let stopped = false;
   const stop = () => {

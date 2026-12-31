@@ -46,6 +46,16 @@ describe("Bash", () => {
     expect((await run("cat <<'EOF'\nit's\nEOF")).text).toBe("it's");
   });
 
+  test("a command runs as it was written, however long it is", async () => {
+    const ctx = fresh();
+    const run = async (command: string) => (await call(bashTool, { command }, ctx)).text;
+    expect(await run("printf '%s\\n' 'a\\\\b' \"c\\\\\\\\d\" 'e\"f' \"g'h\" '\\\\'")).toBe("a\\\\b\nc\\\\d\ne\"f\ng'h\n\\\\");
+    expect(await run(`# ${"x".repeat(10_000)}\necho DONE`)).toBe("DONE");
+    const row = `{"re": "\\\\d+\\\\.", 'it''s': "$HOME \\\\\\\\ \`x\`"} 你好\n`, body = row.repeat(1000);
+    expect(await run(`cat > f.txt <<'EOF'\n${body}EOF\necho written`)).toBe("written");
+    expect(readFileSync(join(ctx.root, "f.txt"), "utf8") === body).toBe(true);
+  });
+
   test("the working directory stays, inside the conversation's directories", async () => {
     const ctx = fresh();
     mkdirSync(join(ctx.root, "a dir"));

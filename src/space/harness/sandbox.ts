@@ -29,9 +29,31 @@ const NO_RULES: Rules = { writable: [], readOnly: [], secret: [], ports: [], net
 const SPACE_TOKEN = /^SPACE_\w*TOKEN$/;
 
 /** The shell every command runs in, without the person's profile; Git for Windows brings one along. */
-export function shellArgv(command: string): string[] {
+function shellArgv(command: string): string[] {
   if (process.platform === "win32") return [hostShell("bash"), "-c", command];
   return [existsSync("/bin/bash") ? "/bin/bash" : (Bun.which("bash") ?? "/bin/sh"), "-c", command];
+}
+
+/** Windows takes 32,767 characters for one variable. */
+const VARIABLE_CHARS = 30_000;
+
+/**
+ * How to start a command outside a sandbox: the argv, and what its environment needs besides. Git Bash makes one
+ * backslash of two in an argument, also between single quotes, and cuts an argument at some 8,000 characters. So on
+ * Windows the command goes in variables, which the shell takes away before it runs the text.
+ */
+export function shellCall(command: string, windows = process.platform === "win32"): { argv: string[]; env: Record<string, string> } {
+  if (!windows || !command) return { argv: shellArgv(command), env: {} };
+  const env: Record<string, string> = {};
+  for (let at = 0, i = 0; at < command.length; i++) {
+    let end = at + VARIABLE_CHARS;
+    // Not between the halves of a character: alone they are lost.
+    if (/[\uD800-\uDBFF]/.test(command[end - 1] ?? "")) end--;
+    env[`SPACE_SCRIPT_${i}`] = command.slice(at, end);
+    at = end;
+  }
+  const names = Object.keys(env);
+  return { argv: shellArgv(`eval "unset ${names.join(" ")}; ${names.map((name) => `$${name}`).join("")}"`), env };
 }
 
 const NONE: Sandbox = { kind: "none", wrap: shellArgv };

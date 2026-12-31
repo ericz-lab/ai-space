@@ -1,12 +1,12 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { hostShell } from "../../host-tools.ts";
 import { callsSpace, commandNetwork, isReadOnlyCommand } from "../command.ts";
 import { allowedDir, setShellDir, shellDir } from "../files.ts";
 import { MAX_OUTPUT_BYTES, OutputFile, plainText } from "../output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "../process-group.ts";
 import { realTarget } from "../real-path.ts";
+import { shellCall } from "../sandbox.ts";
 import { spacePorts } from "../secrets.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
@@ -121,9 +121,10 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
   // With `eval`, a message of the shell about the command shows the command and none of this.
   const keep = opts.cwdFile ? `trap ${quoted(`pwd ${WINDOWS ? "-W" : "-P"} >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
   const script = `exec 2>&1; ${keep}eval ${quoted(what.command)}`;
-  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : [WINDOWS ? hostShell("bash") : (Bun.which("bash") ?? "sh"), "-c", script];
+  const shell = WINDOWS ? shellCall(script) : { argv: [Bun.which("bash") ?? "sh", "-c", script], env: {} };
+  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : shell.argv;
   // `detached`: a session of its own. The whole group can be ended, and there is no terminal to ask at: `sudo`, `ssh` and the like fail instead of waiting.
-  const proc = Bun.spawn(argv, { cwd, env: commandEnv(ctx.env, temp), stdin: "ignore", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+  const proc = Bun.spawn(argv, { cwd, env: { ...commandEnv(ctx.env, temp), ...shell.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
   beginGroup(proc.pid);
   groups.add(proc.pid);
   let why: Ended["why"] = "ended";

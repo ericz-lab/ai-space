@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { realTarget } from "./real-path.ts";
-import { findSandbox } from "./sandbox.ts";
+import { findSandbox, shellCall } from "./sandbox.ts";
 
 /** Real commands in the machine's own sandbox. What must not be written is a directory of this test, never the person's files. */
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-sandbox-")));
@@ -34,6 +34,22 @@ test("a link is followed as the kernel does, also to what is not there", () => {
   expect(realTarget(join(temp, "dangling"))).toBe(join(base, "nowhere", "x"));
   expect(realTarget(`${cwd}/up/../x`)).toBe(join(base, "x"));
   expect(realTarget(join(temp, "loop", "a"))).toBe("");
+});
+
+test("the way a command takes on Windows changes nothing in it and leaves no trace", () => {
+  const start = "cat <<'E'\n", row = `a\\\\b \\ "$HOME" 'it''s' \`x\` %PATH% *\n`;
+  // The middle of an emoji is where the first variable is full.
+  const text = `${start}${row}${"x".repeat(29_999 - start.length - row.length)}😀你好\n${row.repeat(1000)}`;
+  expect(text.charCodeAt(29_999)).toBe("😀".charCodeAt(0));
+  const go = (command: string) => {
+    const { argv, env } = shellCall(command, true);
+    expect(argv.join(" ").length).toBeLessThan(1000);
+    const p = Bun.spawnSync(argv, { env: { PATH: process.env.PATH, ...env } });
+    return { code: p.exitCode, out: p.stdout.toString() };
+  };
+  expect(go(`${text}E\nexit 7`)).toEqual({ code: 7, out: text.slice(start.length) });
+  expect(go(`# ${"y".repeat(100_000)}\nenv | grep SPACE_SCRIPT; echo "[$?]"`)).toEqual({ code: 0, out: "[1]\n" });
+  expect(go("")).toEqual({ code: 0, out: "" });
 });
 
 // Where the machine has no sandbox there is nothing to try: commands ask there.
