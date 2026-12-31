@@ -38,8 +38,8 @@ export type LoopPermissions = { decide(tool: string, input: unknown, access: Acc
 
 /** What the loop needs of hooks.ts; a hook that says nothing answers an empty object. */
 export type LoopHooks = {
-  /** `block`: why the call must not run. `input` replaces the call's. `ask`: the person decides although the rules allow it. */
-  before?(tool: string, input: unknown, signal: AbortSignal): Promise<{ block?: string; ask?: string; input?: unknown; context?: string }>;
+  /** `block`: why the call must not run. `input` replaces the call's. `ask`: the person decides although the rules allow it. `allow`: the hook answers for the person where the rules would ask. */
+  before?(tool: string, input: unknown, signal: AbortSignal): Promise<{ block?: string; ask?: string; allow?: true; input?: unknown; context?: string }>;
   /** `context` and `block` are put behind the result, for the model. */
   after?(tool: string, input: unknown, outcome: ToolOutcome, signal: AbortSignal): Promise<{ block?: string; context?: string }>;
   /** `block`: why the agent must go on; `active` when it already went on once for that. */
@@ -400,6 +400,8 @@ class Calls {
       if (verdict.decision === "deny") return failed(verdict.reason);
     }
     if (before?.ask && verdict.decision === "allow") verdict = { decision: "ask", reason: before.ask };
+    // Not a question that is the call itself, as AskUserQuestion is.
+    else if (before?.allow && verdict.decision === "ask" && access.kind !== "person") verdict = { decision: "allow" };
 
     if (verdict.decision === "ask") {
       if (!o.ask) return failed(`${tool.name} was not run: it needs the person's permission and nobody can be asked in this run (${verdict.reason}). Go on without it if you can, and say in your answer what was left out.`);
@@ -409,6 +411,9 @@ class Calls {
         const again = tool.parse(answer.updatedInput);
         if (!again.ok) return failed(`${tool.name} was not run, the input given back cannot be used: ${again.error}`);
         input = again.input;
+        access = tool.access(input, ctx);
+        const now = await o.permissions.decide(tool.name, input, access);
+        if (now.decision === "deny") return failed(now.reason);
       }
     }
 
