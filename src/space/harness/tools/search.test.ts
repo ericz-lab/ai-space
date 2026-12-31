@@ -111,6 +111,12 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       expect(await grep({ pattern: "nowhere\\|four" })).toMatch(/^src\/deep\/b\.tsx\n\n\[.*matches of "nowhere\|four"/);
       expect(await grep({ pattern: "needle(?= =)" })).toBe("src/a.ts");
     });
+    test("one long line with very many matches holds nothing up", async () => {
+      const long = tree({ "a.js": `${"ab c;".repeat(800_000)}\nend b\n`, "b.js": "b\n" }, { PATH: path, HOME: "/nonexistent" });
+      const got = [];
+      for (const more of [{}, { multiline: true }]) got.push((await call(grepTool, { pattern: "\\w", output_mode: "content", ...more }, long)).text);
+      for (const text of got) expect(text).toMatch(/^a\.js\n1:ab c;.{390,400}…\n2:end b\n\nb\.js\n1:b$/);
+    });
     test("nothing found, and too much found", async () => {
       expect(await grep({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory.');
       expect(await grep({ pattern: "zebra", path: "gone" })).toContain("does not exist");

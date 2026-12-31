@@ -1,6 +1,5 @@
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { decode, integer, lenient, object, string } from "../../decode.ts";
 import { missingFile, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { pathMatcher, startsIgnored, walk } from "../walk.ts";
@@ -69,10 +68,11 @@ async function searchText(text: string, re: RegExp, s: Search, clock: Clock): Pr
   let count = 0;
   if (s.multiline) {
     re.lastIndex = 0;
-    let line = 0, at = 0;
+    let line = 0, end = text.indexOf("\n");
     for (let m = re.exec(text); m; m = re.exec(text)) {
       if (!m[0]) re.lastIndex++;
-      for (let i = text.indexOf("\n", at); i >= 0 && i < m.index; i = text.indexOf("\n", at)) (line++), (at = i + 1);
+      if (count % 1024 === 0 && !(await breathe(clock, s.ctx.signal))) break;
+      for (; end >= 0 && end < m.index; end = text.indexOf("\n", end + 1)) line++;
       const last = line + (m[0].replace(/\n$/, "").match(/\n/g)?.length ?? 0);
       for (let i = line; i <= last; i++) hit.add(i);
       count++;
@@ -127,13 +127,24 @@ async function ownSearch(s: Search): Promise<Searched> {
 
 // ---------------------------------------------------------------- ripgrep
 
-const text = object({ text: lenient(string) });
-const rgLine = object({ type: string, data: object({ path: lenient(text), lines: lenient(text), line_number: lenient((v, p) => integer(v, p)) }) });
+/** Bytes of a line that ripgrep prints; of a longer one it only says that it is there, and the line is read here. */
+const RG_LINE = 10_000;
+const LEFT_OUT = /^\[Omitted long .*line.*\]$/;
+
+/** Puts in the lines that ripgrep left out. A file that is too large for that keeps the words in their place. */
+async function readLong({ path, rows }: Hits): Promise<void> {
+  const long = rows.filter((r) => LEFT_OUT.test(r.text)), file = Bun.file(path);
+  if (!long.length) return;
+  const lines = file.size > MAX_FILE_BYTES ? [] : await file.text().then((t) => t.split("\n"), () => []);
+  for (const r of long) r.text = lines[r.n - 1] ?? `[a line of more than ${RG_LINE} bytes]`;
+}
 
 async function rgSearch(rg: string, s: Search): Promise<Searched> {
   const args = [rg, "--no-config", "--hidden", "--no-require-git", "--no-messages", "--max-filesize", "20M", "--sort", "path"];
-  if (s.mode === "content") args.push("--json", "-B", String(s.before), "-A", String(s.after));
+  if (s.mode === "content") args.push("--line-number", "--with-filename", "--null", "--no-heading", "--color", "never", "--max-columns", String(RG_LINE), "-B", String(s.before), "-A", String(s.after));
   else args.push(s.multiline ? "--count-matches" : "--count", "--with-filename", "--null");
+  // One file that was asked for is searched also behind a zero byte.
+  if (s.isFile) args.push("--text");
   if (s.ignoreCase) args.push("-i");
   if (s.multiline) args.push("-U", "--multiline-dotall");
   // As file types, not with --glob: that one also brings back what .gitignore leaves out. A type knows names only.
@@ -155,18 +166,18 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
       if (!paths || paths.some((m) => m(path))) hits.push({ path, count: Number(n) || 1, rows: [] });
       return;
     }
-    const { type, data } = decode(raw, rgLine, "rg");
-    if ((type !== "match" && type !== "context") || data.path?.text === undefined || data.line_number === undefined) return;
-    const path = full(data.path.text);
+    // `path\0 12:the line` for a match, `path\0 12-the line` around one.
+    const [, name, n, kind, text] = /^([^\0]*)\0(\d+)([:-])(.*)$/s.exec(raw) ?? [];
+    if (name === undefined || text === undefined) return;
+    const path = full(name), hit = kind === ":";
     let file = hits.at(-1);
     if (file?.path !== path) {
       if (paths && !paths.some((m) => m(path))) return;
       hits.push((file = { path, count: 0, rows: [] }));
     }
-    const lines = (data.lines?.text ?? "(not UTF-8)").replace(/\r?\n$/, "").split("\n");
-    for (const [i, t] of lines.entries()) file.rows.push({ n: data.line_number + i, text: t, hit: type === "match" });
-    if (type === "match") file.count++;
-    found += lines.length;
+    file.rows.push({ n: Number(n), text, hit });
+    if (hit) file.count++;
+    found++;
   };
   const decoder = new TextDecoder();
   const reader = proc.stdout.getReader();
@@ -185,6 +196,7 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   s.ctx.signal.throwIfAborted();
   const said = await problem;
   if (code === 2 && !hits.length && /regex|parse|look-around|backreference/i.test(said)) throw new BadPattern(said.trim());
+  for (const file of hits) await readLong(file);
   return { hits, cut: cut || proc.signalCode !== null, notes: [] };
 }
 
