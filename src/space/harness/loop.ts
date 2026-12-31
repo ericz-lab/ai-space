@@ -1,3 +1,4 @@
+import { unparsedMessage } from "./model.ts";
 import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolUseBlock, type Verdict } from "./types.ts";
 
 /**
@@ -26,6 +27,8 @@ export type LoopEvent =
   /** One tool call has its result. */
   | { type: "result"; uuid: string; block: ToolResultBlock; name: string; detail?: unknown }
   | { type: "incoming"; uuid: string; incoming: Incoming }
+  /** The line broke in the middle of an answer; what was streamed of it is void and the model is asked again. */
+  | { type: "again"; attempt: number; delayMs: number; error: string }
   | { type: "compacting" }
   | { type: "compacted"; trigger: "auto" | "manual"; preTokens: number }
   | { type: "compact_failed"; error: string };
@@ -63,14 +66,16 @@ export type LoopOptions = {
   hooks?: LoopHooks;
   /** Taken off the queue before each model call: messages added to the turn, mail, jobs' reports, reminders. */
   incoming?(): Incoming[] | Promise<Incoming[]>;
-  /** Said once when the agent wants to end with work open (its step list): why it should go on. */
-  unfinished?(): string | undefined;
+  /** Said once when the agent wants to end with these words and work is open (its step list): why it should go on. */
+  unfinished?(reply: string): string | undefined;
   compaction?: {
     /** Whether the context should be compacted before this request. */
     due(messages: Message[], system: string[], tools: Tool[]): boolean;
     /** Compacts `session`; answers how many tokens it held. Throws when it could not. */
     run(signal: AbortSignal): Promise<{ preTokens: number }>;
   };
+  /** A call was run, whatever came out: what it read or wrote. */
+  ran?(tool: string, access: Access): void;
   /** Model calls the run may make. */
   maxTurns?: number;
   /** Every answer's figures, for the bill. */
@@ -100,6 +105,8 @@ const SAME_HINT = 4;
 const SAME_STOP = 12;
 /** Times in a row an answer cut at the output limit is continued. */
 const MAX_CUTS = 3;
+/** Times an answer whose line broke in the middle is asked for again; before its first word the client itself retries. */
+const MAX_BREAKS = 3;
 /** How long a stopped tool may take to end by itself; after that it is left behind. */
 const TOOL_GRACE_MS = 400;
 
@@ -127,6 +134,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   let stopReason: LoopResult["stopReason"] = null;
   let cuts = 0;
   let empties = 0;
+  let breaks = 0;
   let nudged = false;
   let hookObjected = false;
   /** The model refused the request as too long, and it was compacted for that: a second refusal is the end. */
@@ -136,9 +144,10 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
   const end = (reason: LoopResult["reason"], error?: string, errorKind?: ModelError["kind"]): LoopResult => ({ reason, text, ...(error ? { error } : {}), ...(errorKind ? { errorKind } : {}), turns, toolCalls: calls.count, stopReason, usage });
   /** The harness's own words to the model, in the history as such. */
-  const tell = (words: string) => void session.append({ type: "message", meta: true, message: { role: "user", content: [reminder(words)] } });
+  const say = (block: TextBlock) => void session.append({ type: "message", meta: true, message: { role: "user", content: [block] } });
+  const tell = (words: string) => say(reminder(words));
   const aborted = () => {
-    session.append({ type: "message", meta: true, message: { role: "user", content: [{ type: "text", text: INTERRUPTED }] } });
+    say({ type: "text", text: INTERRUPTED });
     return end("aborted");
   };
   const compact = async (): Promise<string | null> => {
@@ -157,7 +166,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   for (;;) {
     if (signal.aborted) return aborted();
     for (const incoming of (await o.incoming?.()) ?? []) {
-      const entry = session.append({ type: "message", ...(incoming.kind === "person" ? {} : { meta: true }), message: { role: "user", content: incoming.content } });
+      const entry = session.append({ type: "message", ...(incoming.kind === "person" ? { steer: true } : { meta: true }), message: { role: "user", content: incoming.content } });
       o.emit?.({ type: "incoming", uuid: entry.uuid, incoming });
     }
     if (o.maxTurns !== undefined && turns >= o.maxTurns) return end("max_turns", `Stopped after ${o.maxTurns} model calls (--max-turns).`);
@@ -202,6 +211,12 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
       const kind = e instanceof ModelError ? e.kind : "other";
       const message = e instanceof Error ? e.message : String(e);
+      if (kind === "network" && heard.any && breaks < MAX_BREAKS) {
+        const delayMs = 500 * 2 ** breaks++;
+        o.emit?.({ type: "again", attempt: breaks, delayMs, error: message });
+        await pause(delayMs, signal);
+        continue;
+      }
       if (kind === "overflow" && o.compaction && !overflowed) {
         overflowed = true;
         const why = await compact();
@@ -213,6 +228,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
 
     turns++;
+    breaks = 0;
     overflowed = false;
     stopReason = answer.stopReason;
     addUsage(usage, answer.usage);
@@ -241,7 +257,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     if (said) text = said;
 
     if (uses.length) {
-      // The last block of a cut answer is not whole; the blocks before it are.
+      // The last block of a cut answer is not whole, also when it happens to parse; the blocks before it are.
       const broken = cut && answer.content.at(-1)?.type === "tool_use" ? uses.at(-1) : undefined;
       const stuck = await calls.run(uses, broken);
       cuts = broken ? cuts + 1 : 0;
@@ -271,7 +287,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
     }
     if (!nudged) {
-      const open = o.unfinished?.();
+      const open = o.unfinished?.(said);
       if (open) {
         nudged = true;
         tell(open);
@@ -286,9 +302,11 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 class Heard {
   id = "";
   model = "";
+  any = false;
   private readonly texts = new Map<number, string>();
 
   take(event: Record<string, unknown>): void {
+    this.any = true;
     if (event.type === "message_start") {
       // Asked again after a broken stream: what the first try said is void.
       this.texts.clear();
@@ -361,6 +379,8 @@ class Calls {
   /** Permission, then the hooks, then the person when either wants them asked, then the call. */
   private async checked(tool: Tool, use: ToolUseBlock, ctx: ToolContext): Promise<ToolOutcome> {
     const { o } = this;
+    const unparsed = unparsedMessage(tool.name, use.input, false);
+    if (unparsed) return failed(unparsed);
     const parsed = tool.parse(use.input);
     if (!parsed.ok) return failed(`${tool.name} was not run, its input cannot be used: ${parsed.error}`);
     let input = parsed.input;
@@ -392,6 +412,7 @@ class Calls {
     }
 
     if (ctx.signal.aborted) return failed(NOT_STARTED);
+    o.ran?.(tool.name, access);
     const outcome = await tool.run(input, ctx);
     const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
     const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
@@ -420,11 +441,25 @@ class Calls {
 const failed = (content: string): ToolOutcome => ({ content, isError: true });
 
 const cutCall = (use: ToolUseBlock): ToolOutcome =>
-  failed(`${use.name} was not run: your answer hit the output limit in the middle of this call, so its input is not whole. Send it again in smaller pieces, for example write the first part of a long file with Write and add the rest with Edit.`);
+  failed(unparsedMessage(use.name, use.input, true) ?? `${use.name} was not run: your answer hit the output limit in the middle of this call, so its input is not whole. Send it again in smaller pieces, for example write the first part of a long file with Write and add the rest with Edit.`);
 
 function withNote(content: ToolOutcome["content"], note: string): ToolOutcome["content"] {
   const block = reminder(note);
   return typeof content === "string" ? `${content}${content ? "\n\n" : ""}${block.text}` : [...content, block];
+}
+
+/** Waits, or not any longer once the person stops the turn. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done) => {
+    const end = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", end);
+      done();
+    };
+    const timer = setTimeout(end, ms);
+    if (signal.aborted) end();
+    else signal.addEventListener("abort", end, { once: true });
+  });
 }
 
 /** The work, or an error soon after a stop: a tool that does not end by itself is left behind. */
