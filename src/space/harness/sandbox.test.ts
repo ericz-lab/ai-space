@@ -49,10 +49,29 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     const before = realpathSync.native(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
     try {
       const later = findSandbox({ ...process.env, HOME: person });
-      // With bubblewrap a very full /tmp takes nothing new: each thing in it would be a mount for every command.
-      const open = box.kind !== "bubblewrap" || readdirSync("/tmp").length <= 200;
+      // A very full /tmp takes nothing new: each thing in it would be a mount or a rule for every command.
+      const open = readdirSync("/tmp").length <= 200;
       const go = (command: string) => Bun.spawnSync(later.wrap(command, { cwd, writable: [cwd], network: false }), { cwd }).exitCode;
       expect([go(`echo x > ${name}`), go(`cat ${name} && echo y >> ${name}`), go(`echo x > ${before}/x`), go(`rmdir ${before}`), go(`mv ${before} ${name}-moved`)].map((code) => code === 0)).toEqual([open, open, false, false, false]);
+    } finally {
+      for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
+    }
+  });
+
+  test("a very full /tmp costs neither the sandbox nor its speed", () => {
+    const dir = realpathSync.native("/tmp"), before = realpathSync.native(mkdtempSync("/tmp/harness-full-")), name = `/tmp/harness-more-${process.pid}`;
+    const go = (others: number) => {
+      const taken = [before, ...Array.from({ length: others }, (_, i) => join(dir, `harness-leftover-${i}`))];
+      const now = findSandbox({ ...process.env, HOME: person }, { dir, taken });
+      expect(now.kind).toBe(box.kind);
+      const argv = (command: string) => now.wrap(command, { cwd, writable: [cwd, temp], network: false });
+      expect(argv("true").join("\n").split("harness-leftover-").length).toBeLessThan(500);
+      return [`echo x > ${temp}/y`, `echo x > ${name}`, `echo x > ${before}/x`].map((command) => Bun.spawnSync(argv(command), { cwd }).exitCode === 0);
+    };
+    try {
+      expect(go(10)).toEqual([true, true, false]);
+      // What the test's names are not on the disk for, bubblewrap does not mount.
+      expect(go(3000)).toEqual([true, box.kind === "bubblewrap", false]);
     } finally {
       for (const path of [before, name]) rmSync(path, { recursive: true, force: true });
     }

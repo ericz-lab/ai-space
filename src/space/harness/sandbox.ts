@@ -18,6 +18,12 @@ type Env = Record<string, string | undefined>;
 /** `/tmp`, where many programs write without asking for `TMPDIR`, and what was in it before: other programs' files. */
 type Shared = { dir: string; taken: string[] };
 type Rules = { writable: string[]; readOnly: string[]; secret: string[]; ports: number[]; /** The socket of ssh-agent: it signs with keys and never gives them away. */ agent?: string; network: boolean; shared: Shared | null };
+/**
+ * What in `/tmp` is kept one by one; where it holds more, nothing new is written there. More take longer than most
+ * commands: 1155 mounts took 0.6 s each time, 1000 rules of Seatbelt over a second, and at some thousands its profile
+ * is refused and there is no sandbox at all.
+ */
+const MAX_TAKEN = 200;
 const NO_RULES: Rules = { writable: [], readOnly: [], secret: [], ports: [], network: false, shared: null };
 /** What the Space gives its agents to call it with. */
 const SPACE_TOKEN = /^SPACE_\w*TOKEN$/;
@@ -31,10 +37,9 @@ export function shellArgv(command: string): string[] {
 const NONE: Sandbox = { kind: "none", wrap: shellArgv };
 
 /** The sandbox that works on this machine. Tried, not only looked for: inside another sandbox or a container it may be refused. */
-export function findSandbox(env: Env = process.env): Sandbox {
+export function findSandbox(env: Env = process.env, shared: Shared | null = sharedTemp()): Sandbox {
   const person = env.HOME || homedir();
   const home = env.SPACE_HARNESS_HOME || join(person, ".ai-space", "harness");
-  const shared = sharedTemp();
   const make = (kind: "seatbelt" | "bubblewrap", argv: (rules: Rules, cwd: string) => string[]): Sandbox => {
     let cache: string | null | undefined;
     return {
@@ -190,6 +195,7 @@ function seatbelt({ writable, readOnly, secret, ports, agent, network, shared }:
     for (let at = dirname(path); writable.some((dir) => dir !== at && within(dir, at)); at = dirname(at)) list.push(at);
     return list;
   }))].filter((path) => existsSync(path)).map(param);
+  const open = shared && shared.taken.length <= MAX_TAKEN ? shared : null;
   const profile = [
     "(version 1)",
     "(deny default)",
@@ -211,8 +217,8 @@ function seatbelt({ writable, readOnly, secret, ports, agent, network, shared }:
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${quoted(name)})`).join(" ")})`,
     // Wherever TMPDIR points, `mktemp` and xcrun (git, clang) write to the person's own temporary directory.
     '(allow file-write* (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/xcrun_db") (regex #"^/private/var/folders/[^/]+/[^/]+/T/tmp\\.[A-Za-z0-9]+(/.*)?$"))',
-    ...(shared ? [`(allow file-write* (subpath ${param(shared.dir)}))`] : []),
-    ...(shared?.taken.length ? [`(deny file-write* ${shared.taken.map((path) => `(subpath ${param(path)})`).join(" ")})`] : []),
+    ...(open ? [`(allow file-write* (subpath ${param(open.dir)}))`] : []),
+    ...(open?.taken.length ? [`(deny file-write* ${open.taken.map((path) => `(subpath ${param(path)})`).join(" ")})`] : []),
     ...roots.map((p) => `(allow file-write* file-ioctl (subpath ${p}))`),
     ...kept.map((p) => `(deny file-write* (subpath ${p}))`),
     ...[...roots, ...above].map((p) => `(deny file-write-unlink (literal ${p}))`),
@@ -318,9 +324,6 @@ function holdsSocket(path: string, depth = 2): boolean {
     return false;
   }
 }
-
-/** More mounts than this take longer than most commands: 1155 took 0.6 s each time, 200 take 0.02 s. */
-const MAX_TAKEN = 200;
 
 /** `/tmp` with what was there kept, or, where that is too much to mount one by one, `/tmp` as it is and nothing new in it. What holds a socket now is hidden either way, also what came later: the person's programs go on. */
 function sharedMounts({ dir, taken }: Shared): string[] {
