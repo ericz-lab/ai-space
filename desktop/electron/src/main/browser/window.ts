@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, nativeTheme, type Session, session as electronSession, type WebContents, WebContentsView } from "electron";
 import { BAR_HEIGHT, BROWSER, type BrowserAct, browserPartition, type BrowserView, chromeIdentity, isAccount, parseAct, STRIP_HEIGHT, typedAddress } from "../../shared/browser.ts";
 import type { Ctx } from "../ctx.ts";
+import { ChromeImport } from "./chrome-import.ts";
 import { BrowserPage, type Fields } from "./page.ts";
 
 /** `wc` is kept: a view forgets its contents once they are destroyed. */
@@ -25,9 +26,14 @@ export class ClientBrowser {
   private next = 1;
   private quitting = false;
   private readonly identity;
+  private readonly chrome: ChromeImport;
 
   constructor(private readonly ctx: Ctx) {
     this.identity = chromeIdentity({ chrome: process.versions.chrome, platform: ctx.platform, systemVersion: process.getSystemVersion(), arch: process.arch });
+    this.chrome = new ChromeImport(ctx, () => {
+      // Signed in now: what shows a sign-in page is asked again, but nothing an agent is at.
+      for (const t of this.tabs) if (t.task?.who !== "agent" && /^https?:/i.test(t.wc.getURL())) t.wc.reload();
+    });
     app.on("will-quit", () => { this.quitting = true; });
     nativeTheme.on("updated", () => this.draw());
   }
@@ -223,6 +229,7 @@ export class ClientBrowser {
   private pressed(a: BrowserAct): void {
     const tab = this.tabs.find((t) => t.id === this.active);
     if (a.do === "new") return void this.add("");
+    if (a.do === "import") return void (this.win && this.imports && this.chrome.open(this.win, this.sessionOf(tab?.account ?? "")));
     if (a.do === "tab") return this.select(a.id);
     if (a.do === "close") {
       const t = this.tabs.find((x) => x.id === a.id);
@@ -242,6 +249,11 @@ export class ClientBrowser {
       void tab.page.load(url).catch((e: Error) => this.ctx.log(`browser: ${e.message}`));
       wc.focus();
     }
+  }
+
+  /** Chrome's cookies are read on macOS only: elsewhere it seals them in other ways. */
+  private get imports(): boolean {
+    return process.platform === "darwin";
   }
 
   private place(): void {
@@ -267,8 +279,9 @@ export class ClientBrowser {
       back: wc?.navigationHistory.canGoBack() ?? false,
       forward: wc?.navigationHistory.canGoForward() ?? false,
       ...(tab?.task ? { task: { who: tab.task.who, name: tab.task.name, reason: tab.task.reason } } : {}),
+      imports: this.imports,
       dark: nativeTheme.shouldUseDarkColors,
-      words: { newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
+      words: { import: t("browserImport"), newTab: t("browserNewTab"), closeTab: t("browserCloseTab"), back: t("browserBack"), forward: t("browserForward"), reload: t("browserReload"), address: t("browserAddress"), agentHas: t("browserAgentHas"), personHas: t("browserPersonHas"), take: t("browserTake"), give: t("browserGive") },
     };
     this.win.webContents.send(BROWSER.view, view);
   }

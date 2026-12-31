@@ -22,7 +22,7 @@ function icon(path: string, label: string, act: BrowserAct): HTMLButtonElement {
   return b;
 }
 
-for (const id of ["back", "forward", "reload"] as const) at(id).onclick = () => bar.act({ do: id });
+for (const id of ["back", "forward", "reload", "import"] as const) at(id).onclick = () => bar.act({ do: id });
 address.onfocus = () => address.select();
 address.oninput = () => { typing = true; };
 address.onblur = () => { typing = false; };
@@ -57,6 +57,8 @@ bar.onView((v) => {
   }
   at<HTMLButtonElement>("back").disabled = !v.back;
   at<HTMLButtonElement>("forward").disabled = !v.forward;
+  at("import").textContent = v.words.import;
+  at("import").hidden = !v.imports;
   address.placeholder = v.words.address;
   address.setAttribute("aria-label", v.words.address);
   if (shown !== v.active) typing = false;

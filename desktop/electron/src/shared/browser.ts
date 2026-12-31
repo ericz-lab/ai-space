@@ -62,10 +62,12 @@ export type BrowserView = {
   forward: boolean;
   /** The strip under the bar, when the tab on show is a task's. */
   task?: { who: "agent" | "person"; name: string; reason: string };
+  /** This system's Chrome can be read ("Import from Chrome"). */
+  imports: boolean;
   dark: boolean;
-  words: Record<"newTab" | "closeTab" | "back" | "forward" | "reload" | "address" | "agentHas" | "personHas" | "take" | "give", string>;
+  words: Record<"import" | "newTab" | "closeTab" | "back" | "forward" | "reload" | "address" | "agentHas" | "personHas" | "take" | "give", string>;
 };
-export type BrowserAct = { do: "go"; text: string } | { do: "tab" | "close"; id: number } | { do: "new" | "back" | "forward" | "reload" | "take" | "give" };
+export type BrowserAct = { do: "go"; text: string } | { do: "tab" | "close"; id: number } | { do: "new" | "back" | "forward" | "reload" | "take" | "give" | "import" };
 
 export const BROWSER = { view: "browser:view", act: "browser:act" } as const;
 /** The bar's height, and the strip's, in the window's pixels (src/renderer/browser/index.html draws them). */
@@ -77,7 +79,7 @@ export function parseAct(raw: unknown): BrowserAct | null {
   const m = raw as Record<string, unknown>;
   if (m.do === "go") return typeof m.text === "string" && m.text.length < 4000 ? { do: "go", text: m.text } : null;
   if (m.do === "tab" || m.do === "close") return typeof m.id === "number" ? { do: m.do, id: m.id } : null;
-  if (m.do === "new" || m.do === "back" || m.do === "forward" || m.do === "reload" || m.do === "take" || m.do === "give") return { do: m.do };
+  if (m.do === "new" || m.do === "back" || m.do === "forward" || m.do === "reload" || m.do === "take" || m.do === "give" || m.do === "import") return { do: m.do };
   return null;
 }
 
@@ -87,4 +89,32 @@ export function messageParts(message: string, size = 250_000): string[] {
   const parts: string[] = [];
   for (let i = 0; i < message.length; i += size) parts.push(JSON.stringify({ part: message.slice(i, i + size), last: i + size >= message.length }));
   return parts;
+}
+
+// ---------------------------------------------------------------- sign-ins from Chrome (main/browser/chrome-import.ts)
+
+export type ImportProblem = "denied" | "absent" | "format" | "key" | "none";
+export type ImportView = {
+  profiles: { dir: string; name: string }[];
+  profile: string;
+  sites: { site: string; cookies: number }[];
+  /** Those brought over last time: ticked again. */
+  chosen: string[];
+  busy: boolean;
+  problem?: ImportProblem;
+  done?: string;
+  dark: boolean;
+  words: Record<"title" | "body" | "profile" | "search" | "all" | "import" | "importing" | "cancel" | "close" | "settings" | "empty" | ImportProblem, string>;
+};
+export type ImportAct = { do: "profile"; dir: string } | { do: "import"; sites: string[] } | { do: "close" | "settings" };
+
+export const IMPORT = { view: "browser-import:view", act: "browser-import:act" } as const;
+
+export function parseImportAct(raw: unknown): ImportAct | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (m.do === "close" || m.do === "settings") return { do: m.do };
+  if (m.do === "profile") return typeof m.dir === "string" ? { do: "profile", dir: m.dir } : null;
+  if (m.do === "import") return Array.isArray(m.sites) && m.sites.every((s) => typeof s === "string") ? { do: "import", sites: m.sites as string[] } : null;
+  return null;
 }

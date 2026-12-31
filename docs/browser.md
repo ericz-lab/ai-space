@@ -29,12 +29,21 @@ An account is one of ego's profiles (`space browser accounts`); without `--accou
 
 The desktop client has a browser of its own (Space › Browser): a window with tabs, the person's and those of agents' tasks side by side. It is the Chromium the client already carries, so nothing is installed for it. `space browser open --in client` opens a task there; without `--in`, ego is used where it is installed, else the client.
 
-- **Sign-ins** are kept in sessions of the browser's own (`persist:browser`, or `persist:browser-<account>` with `--account`), apart from every Space's. The person signs in once, by hand; the next task finds it.
+- **Sign-ins** are kept in sessions of the browser's own (`persist:browser`, or `persist:browser-<account>` with `--account`), apart from every Space's. On disk their values are sealed with a key in the system's keychain (`enableCookieEncryption`, `package.ts`); a client run from source with the stock Electron keeps them as plain text, so sign in there with test accounts only. The person signs in once, by hand; the next task finds it.
 - **The link.** The client connects to the Space on this computer (`GET /api/browser/engine`), and to no other: agents elsewhere would work with the sign-ins kept here. One socket carries every task. When it closes, the tasks end. It is refused to an agent's token.
 - **Handing over.** The strip over a task's page says who has it, with Take Over and Give Back; `/browser#<task>` on a phone works as with ego.
 - **What a page sees.** Its pages name themselves Chrome, of the Chromium version they run on, as ego's do; an Electron name gets less from many sites, or nothing. This is the user agent and `navigator.userAgentData`. Nothing else is imitated: no `Sec-CH-UA` headers are sent (Electron sends none), and no check a site makes is answered for the person. Google does not support signing in from a browser inside an app and may refuse it; use ego or Chrome for such an account.
 - **Reading** is `look.ts`, run in an isolated world. It reads open shadow roots and frames of the same site; a frame of another site is only named. A covered thing is not clicked, and the answer says what covers it.
 - **Covered windows.** macOS stops the frames of a window nobody can see, and Chromium then holds clicks back. A task's page has focus emulation on, which keeps it drawing.
+
+### Sign-ins from Chrome
+
+"Import from Chrome" in the window's bar (macOS only) brings sign-ins over, so that the person need not sign in again. They pick a Chrome profile and tick sites; nothing is ticked the first time, and the last choice is kept for the next. It is a copy made once: signing in or out in Chrome later changes nothing here until the person imports again.
+
+- **Only the person starts it**, in that sheet. No command, route or agent's task can. Once a site is imported, agents that work in this browser can use it as the person, and the sheet says so.
+- **What is read.** `chrome-cookies.ts` copies the profile's cookie database, reads the copy and deletes it. Chrome's files are not written. The sites are listed by name without opening a value. To open them, macOS asks the person for Chrome's key in the Keychain ("Chrome Safe Storage"). Values go straight into the client's session: none is logged, shown, or sent to the Server.
+- **Access.** macOS may keep other apps from Chrome's folder; the sheet then says so and opens Full Disk Access in System Settings.
+- **What does not come.** Saved passwords, extensions, a site's local storage, and cookies partitioned by the site around them. A site that ties a session to the browser it began in, as Google can, may ask for a new sign-in.
 
 Permissions a page asks for are refused, and so are downloads while an agent has the page. Closing the window while tasks are open only hides it.
 
@@ -91,4 +100,4 @@ Tried on 2026-12-29 from a Mac as the hub with ThinkBook as the peer, both tempo
 - Uploads and downloads from the phone, and saving a QR code shown on the page.
 - Tasks surviving a restart of the Server.
 - A place in the panel; the link comes in a notification.
-- In the client: Chrome extensions, saved passwords, frames of other sites in what an agent reads, and a browser on a machine without the client running.
+- In the client: importing sign-ins on Windows and Linux, Chrome extensions, saved passwords, frames of other sites in what an agent reads, and a browser on a machine without the client running.

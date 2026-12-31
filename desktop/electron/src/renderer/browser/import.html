@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- "Import from Chrome", a sheet on the browser's window (src/renderer/browser/import.ts): its own script, no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Import from Chrome</title>
+<style>
+:root { --bg: #fff; --box: #f5f5f7; --text: #1d1d1f; --dim: #6e6e73; --line: #d2d2d7; --blue: #0a64d8; --bad: #b3261e; --good: #1c7c3c; }
+:root.dark { --bg: #2c2c2e; --box: #1f1f21; --text: #f5f5f7; --dim: #a1a1a6; --line: #48484a; --blue: #0a64d8; --bad: #ff8a80; --good: #6fd08c; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; padding: 20px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); color: var(--text); font: 13px/1.5 system-ui, sans-serif; user-select: none; }
+h1 { margin: 0; font-size: 17px; }
+p { margin: 0; color: var(--dim); }
+.row { display: flex; align-items: center; gap: 8px; }
+.row label { flex: none; }
+select, input[type="search"] { flex: 1; min-width: 0; height: 30px; padding: 0 8px; font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 7px; }
+#sites { flex: 1; min-height: 0; overflow: auto; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+#sites label { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; }
+#sites label:hover { background: rgb(127 127 127 / .16); }
+#sites p { padding: 8px; }
+#say { min-height: 20px; }
+#say.bad { color: var(--bad); }
+#say.good { color: var(--good); }
+.foot { justify-content: flex-end; }
+.foot span { flex: 1; }
+button { height: 30px; padding: 0 14px; font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 7px; }
+button.main { color: #fff; background: var(--blue); border-color: var(--blue); }
+button:disabled { opacity: .45; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<h1></h1>
+<p id="body"></p>
+<div class="row"><label for="profile"></label><select id="profile"></select></div>
+<div class="row"><input id="search" type="search"><button id="all"></button></div>
+<div id="sites"></div>
+<p id="say" role="status"></p>
+<div class="row foot"><button id="settings" hidden></button><span></span><button id="close"></button><button id="import" class="main"></button></div>
+<script defer src="./import.js"></script>
+</body>
+</html>
