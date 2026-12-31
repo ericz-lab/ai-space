@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactAt, compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
 import { Fit } from "./fit.ts";
+import { reminder } from "./loop.ts";
 import { estimateTokens } from "./model.ts";
 import { cutMiddle } from "./output.ts";
 import { createSessionStore } from "./session.ts";
+import { expandSkill, loadSkills, skillTool } from "./skills.ts";
+import { testContext } from "./testing-context.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { type Block, type Message, ModelError, type Session, type TokenUsage } from "./types.ts";
 
@@ -342,4 +345,30 @@ test("the note for a trimmed result keeps the way to its text, and sends nobody 
     expect(note).not.toContain("again if you need it");
   }
   expect(grep).toContain("Call Grep again if you need it.");
+});
+
+test("a skill whose text went with the earlier part is named, to be loaded again", async () => {
+  const dir = join(root, "skills", "release");
+  await Bun.write(join(dir, "SKILL.md"), "---\nname: release\ndescription: Publishes.\n---\nNEVER publish without the dry run.\n");
+  const skills = await loadSkills({ cwd: root, home: root });
+  const loaded = async (name: string) => String((await skillTool(() => skills.map((s) => ({ ...s, name }))).run({ skill: name }, testContext())).content);
+  const s = session(user("/release 3"));
+  say(s, user(reminder((await expandSkill(skills, "/release 3"))!.text)), { meta: true });
+  for (const [id, content] of [["notes", await loaded("notes")], ["none", "There is no skill"]] as const) {
+    say(s, assistant(call(id, "Skill", { skill: id })));
+    say(s, user(result(id, content, id === "none")));
+  }
+  // Quoted by something else, it is no skill in use.
+  say(s, assistant(call("r")));
+  say(s, user(result("r", await loaded("quoted"))));
+  say(s, assistant("x".repeat(30_000)));
+  say(s, assistant(call("late", "Skill", { skill: "late" })));
+  say(s, user(result("late", await loaded("late"))));
+  const { summary } = await compact(s, ["Half done."]).done;
+  const named = summary.split("## Skills")[1]!;
+  expect(named).toContain(`- release (${dir})\n- notes (${dir})`);
+  expect(named).toContain("load it again with Skill");
+  expect(JSON.stringify(s.context())).toContain("late");
+  for (const name of ["late", "quoted", "none"]) expect(named).not.toContain(name);
+  expect((await compact(session(user("go"), assistant("a"), user("b")), ["S"]).done).summary).not.toContain("## Skills");
 });

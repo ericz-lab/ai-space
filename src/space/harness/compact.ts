@@ -4,11 +4,12 @@
  * (`compactSession`) and the latest messages stay whole.
  *
  * What must not depend on how well a model sums up is put beside its summary word for word: what the person said, the
- * files that were changed, the step list.
+ * files that were changed, the skills in use, the step list.
  */
 import { isFields } from "../decode.ts";
 import { contextWindow, estimateTokens, maxOutput } from "./model.ts";
 import { saidWhereWhole } from "./output.ts";
+import { loadedSkill } from "./skills.ts";
 import { type Block, type Effort, type Message, type ModelClient, ModelError, type ModelRequest, type Session, type SessionEntry, type Todo, type ToolSpec } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -388,6 +389,8 @@ function certain(session: Session, todos: Todo[], kept: Set<string>, window: num
 
   const files = changedFiles(messages);
   if (files.length) out.push(`## Files written or edited in this conversation\n${files.slice(-60).map((f) => `- ${f}`).join("\n")}`);
+  const skills = lostSkills(messages, kept);
+  if (skills.length) out.push(`## Skills that were in use\nTheir text is no longer here. Before you go on with work that one of them is for, load it again with Skill; if Skill refuses it, Read SKILL.md in its directory.\n${skills.slice(-5).map((s) => `- ${s}`).join("\n")}`);
   if (todos.length) out.push(`## The step list as it is now\n${todos.map((t) => `- [${t.status}] ${t.content}`).join("\n")}`);
   return out;
 }
@@ -405,4 +408,18 @@ function changedFiles(messages: MessageEntry[]): string[] {
       files.add(path);
     }
   return [...files];
+}
+
+/** The skills that were loaded, by the agent or the person, and are in none of the kept messages; the latest last. */
+function lostSkills(messages: MessageEntry[], kept: Set<string>): string[] {
+  const calls = new Set(messages.flatMap((e) => e.message.content.flatMap((b) => (b.type === "tool_use" && b.name === "Skill" ? [b.id] : []))));
+  const skills = new Map<string, { name: string; dir: string }>();
+  for (const e of messages)
+    for (const b of e.message.content) {
+      const skill = b.type === "tool_result" && calls.has(b.tool_use_id) ? loadedSkill(plain(b.content)) : b.type === "text" && e.meta ? loadedSkill(b.text) : undefined;
+      if (!skill) continue;
+      skills.delete(skill.name);
+      if (!kept.has(e.uuid)) skills.set(skill.name, skill);
+    }
+  return [...skills.values()].map(({ name, dir }) => `${name} (${dir})`);
 }
