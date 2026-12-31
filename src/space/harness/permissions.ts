@@ -194,7 +194,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
       let paths = [dir];
       for (const part of pattern) {
         const glob = new Bun.Glob(part);
-        paths = paths.flatMap((at) => (left < 0 ? [] : /[*?[]/.test(part) ? list(at).filter((e) => glob.match(e.name) && (!e.name.startsWith(".") || part.startsWith("."))).map((e) => `${at}/${e.name}`) : [`${at}/${part}`]));
+        paths = paths.flatMap((at) => (left < 0 ? [] : /[*?[]/.test(part) ? ["..", ...list(at).map((e) => e.name)].filter((name) => glob.match(name) && (!name.startsWith(".") || part.startsWith("."))).map((name) => `${at}/${name}`) : [`${at}/${part}`]));
       }
       const hit = pattern.length || deep ? paths.find((path) => left >= 0 && hides(path) && existsSync(path)) : undefined;
       if (hit) return hit;

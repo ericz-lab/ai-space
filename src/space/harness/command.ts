@@ -546,12 +546,14 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   };
   const files = (list: Word[]) => list.every((a) => (/^-./.test(a.text) ? inFlag(a) : add(a)));
 
+  // bash 3 takes `.*` for `..`, too, and these go into a folder they are given.
+  const goesIn = READERS[name] === GREP ? recursive(texts) : name === "ls" ? !texts.some((t) => short(t, /d/) || abbreviates(t, ["directory"])) : /^(rg|fd|find|tree|du|diff)$/.test(name);
+  if (goesIn && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
   const reader = Object.hasOwn(READERS, name) ? READERS[name] : undefined;
   if (reader) {
     const bad = texts.find((t) => (reader.short && short(t, reader.short)) || (reader.long && abbreviates(t, reader.long)));
     if (bad) return `${name} ${bad} does more than read`;
     if ((loose && (reader.short || reader.long)) || (reader.output && args.some((a) => a.glob >= 0))) return unknown;
-    if (reader === GREP && recursive(texts) && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
     const { pattern } = reader;
     const given = !pattern || texts.some((t) => (pattern.short && short(t, pattern.short)) || abbreviates(t, pattern.long));
     const first = given ? -1 : texts.findIndex((t) => !/^-./.test(t));
