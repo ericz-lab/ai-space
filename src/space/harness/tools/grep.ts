@@ -137,7 +137,8 @@ async function ownSearch(s: Search): Promise<Searched> {
         if (isDenied(e)) closed.push(path);
         return null;
       });
-      return bytes && !bytes.subarray(0, 8192).includes(0) ? { path, text: new TextDecoder().decode(bytes) } : undefined;
+      // One file that was asked for is searched also behind a zero byte.
+      return bytes && (s.isFile || !bytes.subarray(0, 8192).includes(0)) ? { path, text: new TextDecoder().decode(bytes) } : undefined;
     }));
     for (const t of texts) {
       const got = t && (await breathe(clock, s.ctx.signal)) && (await searchText(t.text, re, s, clock));

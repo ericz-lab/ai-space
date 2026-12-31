@@ -176,7 +176,7 @@ export class ServersText {
     const all = this.servers();
     const here = all.filter(present);
     this.told = new Set(here.map((s) => s.name));
-    this.missing = new Set(all.filter((s) => s.status !== "connected").map((s) => s.name));
+    this.missing = new Set(all.filter((s) => s.status !== "connected" && !present(s)).map((s) => s.name));
     const speak = here.filter((s) => s.instructions);
     if (!speak.length && !this.missing.size) return "";
     return [
@@ -196,7 +196,8 @@ export class ServersText {
   }
 }
 
-const present = (s: McpServerView) => s.status === "connected" && s.tools.length > 0;
+/** Also one that ended: its tools are still offered, and a call of one starts it again. */
+const present = (s: McpServerView) => s.tools.length > 0;
 const words = (s: McpServerView, max: number) => quoted(clip(s.instructions?.trim() ?? "", Math.floor(max))).split(/\r?\n/).map((l) => `> ${l}`).join("\n");
 
 /** The person's day: `2026-12-30 (Wednesday)`. */

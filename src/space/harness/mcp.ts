@@ -132,10 +132,10 @@ export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): M
   };
 }
 
-type Rpc = { id: number; done(result: Fields): void; fail(error: Error): void };
+type Rpc = { line: Line; done(result: Fields): void; fail(error: Error): void };
 /** How messages reach a server. `send` settles when the message is on its way; answers come through `take`. */
 type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(): Promise<void>; /** The protocol the server agreed to. */ version?: string };
-type Ends = { take(message: unknown): void; /** The connection is over, and why. */ ended(why: string): void };
+type Ends = { take(message: unknown): void; /** The connection is over, and why. */ ended(why: string): void; /** The server does not know its session any more. */ forgot(why: string): void };
 
 class McpError extends Error {}
 /** The server does not know our session, after a restart above all: it did nothing with the message. */
@@ -196,10 +196,17 @@ class Server {
     this.status = "pending";
     this.error = undefined;
     let mine: Line | null = null;
-    // A connection given up may still speak; only the present one counts.
+    // A connection given up may still speak; of what it says only the answers to its calls count.
     const ends: Ends = {
-      take: (message) => (this.line === mine ? this.take(message) : undefined),
+      take: (message) => this.take(message, this.line === mine),
       ended: (why) => (this.line === mine ? void this.lost(why) : undefined),
+      // Not `lost`: calls beside this one hear for themselves whether theirs was taken.
+      forgot: (why) => {
+        if (this.line !== mine) return;
+        this.line = null;
+        this.status = "failed";
+        this.error = why;
+      },
     };
     try {
       mine = this.config.type === "stdio" ? stdioLine(this.config, this.o, ends) : httpLine(this.config, ends);
@@ -256,7 +263,7 @@ class Server {
       const stop = () => giveUp("the person stopped it");
       const timer = setTimeout(() => giveUp(`no answer to ${method} within ${Math.round(ms / 100) / 10} seconds`), ms);
       this.waiting.set(id, {
-        id,
+        line,
         done: (result) => {
           finish();
           done(result);
@@ -268,23 +275,16 @@ class Server {
       });
       if (signal?.aborted) return stop();
       signal?.addEventListener("abort", stop, { once: true });
-      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => {
-        // Not `lost`: calls beside this one hear for themselves whether theirs was taken.
-        if (e instanceof SessionOver && this.line === line) {
-          this.line = null;
-          this.status = "failed";
-          this.error = e.message;
-        }
-        this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e)));
-      });
+      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e))));
     });
   }
 
-  private take(raw: unknown): void {
-    if (Array.isArray(raw)) return raw.forEach((one) => this.take(one));
+  private take(raw: unknown, present: boolean): void {
+    if (Array.isArray(raw)) return raw.forEach((one) => this.take(one, present));
     const m = fieldsOrNull(raw);
     if (!m) return;
     if (typeof m.method === "string") {
+      if (!present) return;
       if (m.id === undefined) {
         if (m.method === "notifications/tools/list_changed" && this.status === "connected") void this.list(this.o.startMs ?? START_MS).then(() => this.o.onChange?.(), () => {});
         return;
@@ -299,13 +299,14 @@ class Server {
     else rpc.done(fieldsOrNull(m.result) ?? {});
   }
 
-  /** The connection is gone: what waits is answered, and the next call tries anew. Its tools stay known. Settles when it is closed. */
+  /** The connection is gone: what waits on it is answered, and the next call tries anew. Its tools stay known. Settles when it is closed. */
   private lost(why: string): Promise<void> {
     const { line } = this;
     this.line = null;
     this.status = "failed";
     this.error = why;
-    for (const rpc of [...this.waiting.values()]) rpc.fail(new McpError(why));
+    // A call in a session before this one may still get its answer there.
+    for (const rpc of [...this.waiting.values()]) if (this.closed || rpc.line === line) rpc.fail(new McpError(why));
     if (!this.closed) this.o.onChange?.();
     return line?.close().catch(() => {}) ?? Promise.resolve();
   }
@@ -546,6 +547,8 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
         if (known && (res.status === 404 || (res.status === 400 && /session/i.test(text)))) {
           session = null;
           own.abort();
+          // Said here, for a notice finds it out as well, and nobody waits for that one.
+          ends.forgot(why);
           throw new SessionOver(why);
         }
         throw new McpError(why);

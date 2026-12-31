@@ -63,7 +63,15 @@ test("MCP servers: what they say under their name, who is missing, and later onl
   expect(came).toMatch(/^The MCP server slow is available now[\s\S]*\n> Be slow\.$/);
   expect([more, text.news()]).toEqual([[], []]);
   // After a summary the section is made anew: what a reminder said is in it, and not said again.
-  expect(text.section()).toContain("slow:\n> Be slow.");
+  const anew = text.section();
+  expect(anew).toContain("slow:\n> Be slow.");
+  expect(text.news()).toEqual([]);
+  // One that ended keeps its tools, and a call starts it again: it is not missing, and not new when it is back.
+  expect(anew).toContain("db:\n> Call q first.");
+  expect(anew).toContain("Not available when this conversation started: dead.");
+  now = now.map((s) => (s.name === "db" ? { ...s, status: "pending" } : s));
+  expect(text.news()).toEqual([]);
+  now = now.map((s) => (s.name === "db" ? { ...s, status: "connected" } : s));
   expect(text.news()).toEqual([]);
 
   expect(new ServersText(() => [now[1]!]).section()).toBe("");

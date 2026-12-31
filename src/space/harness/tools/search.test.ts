@@ -193,6 +193,11 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       expect((await call(grepTool, { pattern: "needle" }, big)).text).toMatch(/^a\.log$|1 file over 20 MB skipped/);
       expect((await call(grepTool, { pattern: "needle", path: "a.log", output_mode: "content" }, big)).text).toBe("a.log\n21505:needle");
     });
+    test("a file with a zero byte near its start is searched when it is asked for by name", async () => {
+      const log = tree({ "app.log": `${"\0".repeat(64)}start\nERROR disk\n` }, { PATH: path, HOME: "/nonexistent" });
+      expect((await call(grepTool, { pattern: "ERROR", path: "app.log", output_mode: "content" }, log)).text).toBe("app.log\n2:ERROR disk");
+      for (const more of [{}, { path: "." }, { glob: "*.log" }]) expect((await call(grepTool, { pattern: "ERROR", ...more }, log)).text).toStartWith("No matches");
+    });
     test("one long line with very many matches holds nothing up", async () => {
       const long = tree({ "a.js": `${"ab c;".repeat(800_000)}\nend b\n`, "b.js": "b\n" }, { PATH: path, HOME: "/nonexistent" });
       const got = [];
