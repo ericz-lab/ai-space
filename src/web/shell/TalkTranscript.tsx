@@ -30,7 +30,7 @@ import TalkOlder from "./TalkOlder.tsx";
 import TalkSteps, { type useStepLists } from "./TalkSteps.tsx";
 import { useFollow } from "./talk-follow.ts";
 import type { Live } from "./talk-live.ts";
-import { type Reach, askFile } from "./talk-state.ts";
+import { type Reach, askFile, sentFrom } from "./talk-state.ts";
 import { bornHere } from "./talk-part.ts";
 import { type Block, type Kept, type LaidTurn, cleanFor, deniedTools, isTurnOf, keptAt, keptIn, layTurns, mergeChildren, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
@@ -186,7 +186,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
       case "ask":
         return onAnswer ? <div key={b.id} className="tk-alone"><Ask step={b.step} onAnswer={onAnswer} /></div> : null;
       case "added":
-        return parseResultHeader(b.text) ? <Result key={b.id} text={b.text} /> : <PersonMessage key={b.id} text={b.text} />;
+        return parseResultHeader(b.text) ? <Result key={b.id} text={b.text} /> : <PersonMessage key={b.id} text={b.text} images={b.images} />;
       case "list":
         return <TalkSteps key={b.id} items={b.items} end={turn.end} onSeen={onListSeen} />;
       case "compact":
@@ -280,6 +280,7 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
   const openTab = useRef(shell.openTab);
   openTab.current = shell.openTab;
   const cwd = session?.cwd ?? "";
+  const sentAt = useMemo(() => sentFrom(reach), [reach.base, reach.sid, reach.forkOf]);
   const actions = useMemo<TranscriptActions>(() => ({
     cwd,
     onOpenFile: code === null ? noop : (path, line) => {
@@ -294,7 +295,8 @@ export default function TalkTranscript({ view, reach, session, talk, lists, onLi
       } : {}),
       ...(code === null ? {} : { opensFile: (path) => inSession(cwd, path) }),
     },
-  }), [cwd, code, reach.base, reach.sid]);
+    ...(sentAt ? { sentImage: sentAt } : {}),
+  }), [cwd, code, reach.base, reach.sid, sentAt]);
   const clean = useMemo(() => cleanFor(view.agent), [view.agent]);
   const all = useMemo(() => [...(history ?? []), ...(live ? [live] : [])], [history, live]);
   // What a turn says while the person reads away from its end stays, from the text it was at when they let go; back at the end it folds.

@@ -11,6 +11,7 @@ import { fakeChatBin, withoutDotenv } from "../agents/testing-chat.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
+import { sentId } from "../runtimes/sent-images.ts";
 import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
@@ -28,6 +29,11 @@ import { LINES_MAX, pageLine, pageLines } from "./transcript.ts";
 setDefaultTimeout(30_000);
 
 describe("the lines the page reads", () => {
+  test("a picture the person sent is named, without its bytes", () => {
+    const line = pageLine({ type: "user", message: { content: [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } }] } });
+    expect(line?.message).toEqual({ content: [{ type: "text", text: "look" }, { type: "image", id: sentId("iVBORw0KGgo="), mediaType: "image/png" }] });
+  });
+
   test("what is drawn is kept, clipped; the rest is dropped", () => {
     const lines = pageLines([
       JSON.stringify({ type: "queue-operation", operation: "enqueue" }),

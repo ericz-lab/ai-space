@@ -133,10 +133,10 @@ export class SessionIndex {
 
   /** The session's messages as the index holds them, for one whose transcript the runtime no longer has; null when it holds none.
    *  A message it left out for having no words is there empty, so each stands where a hit's `seq` says. */
-  stored(agent: string, sid: string): TranscriptMessage[] | null {
+  stored(agent: string, sid: string): TranscriptMessage<never>[] | null {
     const rows = this.db.query<{ seq: number; role: string; body: string }, [string, string]>("SELECT seq, role, body FROM session_messages WHERE agent = ? AND sid = ? ORDER BY seq").all(agent, sid);
     if (!rows.length) return null;
-    const messages = Array.from({ length: rows.at(-1)!.seq + 1 }, (): TranscriptMessage => ({ role: "ai", text: "", tools: [] }));
+    const messages = Array.from({ length: rows.at(-1)!.seq + 1 }, (): TranscriptMessage<never> => ({ role: "ai", text: "", tools: [] }));
     for (const r of rows) messages[r.seq] = r.role === "user" ? { role: "user", text: r.body } : { role: "ai", text: r.body, tools: [] };
     return messages;
   }

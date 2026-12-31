@@ -261,7 +261,7 @@ function stripDeep(v: unknown): unknown {
 }
 
 /** Card lines out of a restored conversation: each `ai` message gets the cards of its tool outputs (no token). */
-export function transcriptCards(messages: TranscriptMessage[], resolve: ((url: string) => string) | null): (TranscriptMessage & { cards?: Card[] })[] {
+export function transcriptCards<Image>(messages: TranscriptMessage<Image>[], resolve: ((url: string) => string) | null): (TranscriptMessage<Image> & { cards?: Card[] })[] {
   return messages.map((m) => {
     if (m.role !== "ai" || !m.steps?.some((s) => s.kind === "tool" && s.output.includes(CARD_LINE_PREFIX))) return m;
     const cards: Card[] = [];

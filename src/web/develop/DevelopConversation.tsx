@@ -3,6 +3,8 @@ import type { SessionView } from "./develop-api.ts";
 import { STATE_GLYPH } from "./develop-rules.ts";
 import type { DevTurn } from "./develop-turns.ts";
 import type { Answer } from "./transcript/ApprovalCard.tsx";
+import { sentImageURL } from "../chat-images.ts";
+import { developerBase } from "./develop-api.ts";
 import { TranscriptContext, noop, type TranscriptActions } from "./transcript/context.ts";
 import type { Transcript } from "./transcript/live.ts";
 import { AgentTurn, PersonMessage, useNow, useSummary } from "./transcript/Turn.tsx";
@@ -100,7 +102,8 @@ export default function DevelopConversation({ session, transcript, runError, onA
   // The page's handlers are new on every render; what the turns get stays the same and calls the newest.
   const handlers = useRef({ onOpenFile, onReview, onFork, onRewind });
   handlers.current = { onOpenFile, onReview, onFork, onRewind };
-  const actions = useMemo<TranscriptActions>(() => ({ cwd: session.cwd, onOpenFile: (path, line) => handlers.current.onOpenFile(path, line), onReview: (turnId) => handlers.current.onReview(turnId) }), [session.cwd]);
+  const sid = session.sid ?? session.forkOf;
+  const actions = useMemo<TranscriptActions>(() => ({ cwd: session.cwd, onOpenFile: (path, line) => handlers.current.onOpenFile(path, line), onReview: (turnId) => handlers.current.onReview(turnId), ...(sid ? { sentImage: (id) => sentImageURL(developerBase, sid, id) } : {}) }), [session.cwd, sid]);
   const fork = useCallback(() => handlers.current.onFork?.(), []);
   const rewind = useCallback((turn: DevTurn) => handlers.current.onRewind?.(turn), []);
   const lastSteps = live?.steps ?? [];

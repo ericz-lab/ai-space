@@ -1,3 +1,4 @@
+import { DRAFT_IMAGE_CHARS } from "../develop/develop-composer-rules.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { restore, rowOf, sendKept, startKey } from "./kept.ts";
@@ -186,18 +187,36 @@ describe("words added to a running turn", () => {
   test("they are the conversation's, not the open page's: a reload has them, and sends nothing", async () => {
     const shelf = storage();
     keepIn(new UnsentBook(() => shelf, null));
-    setAdded("k7", (now) => [...now, { text: "one more thing", run: "r1", since: 100 }]);
+    setAdded("k7", (now) => [...now, { text: "one more thing", images: [], run: "r1", since: 100 }]);
     expect(knownOf("k7").added).toHaveLength(1);
     keepIn(null);
     put("k7", { added: [] });
     await new UnsentBook(() => shelf, null).takeOver((talks) => restore(talks, () => {}));
-    expect(knownOf("k7")).toMatchObject({ added: [{ text: "one more thing", run: "r1", since: 100 }], going: [], queue: [] });
+    expect(knownOf("k7")).toMatchObject({ added: [{ text: "one more thing", images: [], run: "r1", since: 100 }], going: [], queue: [] });
     expect(posts()).toEqual([]);
+  });
+
+  test("their pictures are kept with them, or counted where there is no room; a record from before had none", async () => {
+    const picture = { name: "a.png", mediaType: "image/png", data: "AAAA" };
+    const back = async (shelf: ReturnType<typeof storage>) => {
+      let got: unknown;
+      await new UnsentBook(() => shelf, null).takeOver((talks) => void (got = talks.k8?.added));
+      return got;
+    };
+    const small = storage();
+    expect(new UnsentBook(() => small, null).write({ k8: { queue: [], going: [], added: [{ text: "see", images: [picture], run: "r1" }] } })).toBe(true);
+    expect(await back(small)).toEqual([{ text: "see", images: [picture], run: "r1" }]);
+    const full = storage();
+    expect(new UnsentBook(() => full, null).write({ k8: { queue: [], going: [], added: [{ text: "see", images: [{ ...picture, data: "A".repeat(DRAFT_IMAGE_CHARS) }], run: "r1" }] } })).toBe(false);
+    expect(await back(full)).toEqual([{ text: "see", images: [], run: "r1", lostImages: 1 }]);
+    const old = storage();
+    old.setItem("shell.unsent.old", JSON.stringify({ at: Date.now(), talks: { k8: { queue: [], going: [], added: [{ text: "see", run: "r1" }] } } }));
+    expect(await back(old)).toEqual([{ text: "see", images: [], run: "r1" }]);
   });
 
   test("they go once a turn tells them, also one that is no longer among the last", () => {
     const turn = (id: number, over: Partial<DevTurn> = {}): DevTurn => ({ id: `turn:${id}`, person: `ask ${id}`, steps: [], end: "done", startedAt: id * 100, endedAt: id * 100 + 50, ...over });
-    const a = { text: "one more thing", run: "r1", since: 200 };
+    const a = { text: "one more thing", images: [], run: "r1", since: 200 };
     const later = [turn(3), turn(4), turn(5), turn(6)];
     expect(unreadIn([a], [turn(1), turn(2), ...later])).toEqual([a]);
     expect(unreadIn([a], [turn(1), turn(2, { steps: [{ kind: "steer", id: "s", text: "one more thing " }] }), ...later])).toEqual([]);

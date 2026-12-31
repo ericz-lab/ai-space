@@ -211,7 +211,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     const now = Date.now();
     setFresh({ ...row, id, app: row.agent.startsWith("space/") ? null : row.agent.split("/")[0]!, title: cutText(ownWords(turn.message).split("\n")[0]!, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now }, !forkOf);
     if (r.run) {
-      started(id, r.run, null);
+      started(id, r.run, null, turn);
       setSaying(id, turn);
     }
     return id;

@@ -1,4 +1,4 @@
-import { chatBody, parseChatImages } from "./images.ts";
+import { chatBody, IMAGES_ALONE, parseChatImages, type SentImage } from "./images.ts";
 import { type Anchor, type Attach, dataBlock, parseAnchor, parseAttach, takeBlock } from "./anchor.ts";
 import { bearer, tokenEquals } from "../auth/caller.ts";
 import { intents } from "../shortcuts/resolve.ts";
@@ -31,6 +31,7 @@ import { SentMessages, requestIdIn } from "./sent.ts";
 import { GATEWAY_RUNTIME, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
+import { namedImage, SENT_ID_RE, sentId, sentImage } from "../runtimes/sent-images.ts";
 import { sentWords } from "../runtimes/tool-text.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
 import { ANSWERED_IN_SPACE, RunBusyError, RunClosedError, RunRegistry, RunStateError, isOwnRequest } from "./runs.ts";
@@ -93,6 +94,7 @@ import { SPACE_ROOT } from "../paths.ts";
  *                                                 no longer has; an `ai` message carries the `cards` of its tool outputs, a `user` one what was
  *                                                 `attached` to it; `context`: the page context the session began with, or null
  *   GET  /api/agents/:app/:agent/sessions/:sid/image?path=   a picture on this machine the agent's replies in the session named (reply-images.ts)
+ *        …?sent=<id>                                  a picture the person sent in it, by the id its transcript gives (runtimes/sent-images.ts)
  *   GET  /api/agents/:app/:agent/sessions/:sid/file?path=   a file on this machine the agent's replies in the session linked, to save (reply-files.ts)
  *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
  *   POST /api/shortcuts/interpret                 { text, timezone } → a basic-tier model's guess: one action with its form filled, or one agent intent; never runs
@@ -342,7 +344,7 @@ export type Agents = {
 };
 
 /** A restored message: an `ai` one with the cards of its tool outputs, a `user` one with what was attached to it. */
-export type SessionMessage = TranscriptMessage & { cards?: Card[]; attached?: Attach };
+export type SessionMessage = TranscriptMessage<SentImage> & { cards?: Card[]; attached?: Attach };
 
 export function createAgents(opts: AgentsApiOptions): Agents {
   const { registry, layout, sessions } = opts;
@@ -681,7 +683,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       if (m.role !== "user") return m;
       const { context, ...said } = personMessage(m.text);
       carried ??= context;
-      return { ...m, ...said };
+      const { images, ...rest } = m;
+      return { ...rest, ...said, ...(images ? { images: images.map(namedImage) } : {}) };
     });
     return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null, ...(archived ? { archived } : {}) };
   };
@@ -803,7 +806,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if ((command || aside) && (warm || body.fork !== undefined || images.length || attach || body.context !== undefined || body.intentId !== undefined || (command && aside))) return error(400, `${command ?? "aside"} goes with nothing but its words`);
         if (command) message = `/${command} ${message.replace(new RegExp(`^/${command}(?=\\s|$)`, "i"), "").trim()}`.trim();
         if (!message && !images.length && !attach && !warm) return error(400, "message is required");
-        if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
+        if (!message) message = images.length ? IMAGES_ALONE : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
         if (opts.isTalk && ((await opts.callerApp?.(req)) ?? null) !== null) {
@@ -1121,7 +1124,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const attach = parseAttach(body.attach);
         if (!message && !images.length && !attach) return error(400, "message is required");
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
-        const text = message || (images.length ? "Please inspect the attached images." : "Please look at what I attached.");
+        const text = message || (images.length ? IMAGES_ALONE : "Please look at what I attached.");
         try {
           await runs.steer(run.id, { message: attach ? `${dataBlock("attached", attach)}\n\n${text}` : text, images });
         } catch (e) {
@@ -1182,7 +1185,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "").catch((e: unknown) => { if (e instanceof NotFound) return null; throw e; });
         const restored = agent ? await sessionTranscript(agent, sid, isLocal(req, server)) : storedText(id, sid);
         if (!restored) return error(404, agent ? "transcript not found" : `unknown agent: ${id}`);
-        return json({ ok: true, ...restored, ...messagesPart(req, restored.messages) });
+        return json({ ok: true, ...restored, ...messagesPart<SessionMessage>(req, restored.messages) });
       }),
     },
 
@@ -1191,7 +1194,15 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        const said = new URL(req.url).searchParams.get("path") ?? "";
+        const asked = new URL(req.url).searchParams;
+        const sent = asked.get("sent");
+        if (sent !== null) {
+          if (!SENT_ID_RE.test(sent)) return error(400, "sent must be the id of a picture the transcript names");
+          const messages = await transcriptOf(agent, sid);
+          const image = messages?.flatMap((m) => (m.role === "user" ? m.images ?? [] : [])).find((x) => sentId(x.data) === sent);
+          return image ? sentImage(image) : error(404, "no message in this conversation has that picture");
+        }
+        const said = asked.get("path") ?? "";
         const path = pathIn(agent, sid, said);
         if (!path || !replyImageType(path)) return error(400, "path must be the path of a png, jpg, gif or webp picture");
         // Any mention of a whole path will do; a few letters of a relative one could be found anywhere.
