@@ -123,6 +123,8 @@ export class Engine {
   private denials: { tool: string; toolUseId: string; input: unknown }[] = [];
   /** Files read or written since the last model call: their folders may have instructions. */
   private readonly touched: string[] = [];
+  /** Calls that wrote files since the last model call. */
+  private writes = 0;
   private readonly asides = new Set<AbortController>();
   /** Side questions asked while the turn runs, still without an answer. */
   private besides: Promise<void>[] = [];
@@ -461,6 +463,7 @@ export class Engine {
       compaction: this.fit,
       ran: (_tool, access) => {
         if (access.kind === "read" || access.kind === "write") this.touched.push(...access.paths);
+        if (access.kind === "write") this.writes++;
       },
       ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),
       emit: (e) => {
@@ -510,7 +513,8 @@ export class Engine {
     remind(folderReminder(await conv.instructions.touch(this.touched.splice(0))));
     const changed = await changedOutside(conv.files, conv.files.all().map(([path]) => path));
     const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / contextWindow(p.state.model, p.env);
-    for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed })) remind(text);
+    for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed, writes: this.writes })) remind(text);
+    this.writes = 0;
     return out;
   }
 
@@ -598,6 +602,7 @@ export class Engine {
     this.conv.presence.onMail(() => this.mailCame());
     this.conv.presence.state("busy");
     this.touched.length = 0;
+    this.writes = 0;
   }
 
   private async commandTurn(c: Command, signal: AbortSignal): Promise<void> {
