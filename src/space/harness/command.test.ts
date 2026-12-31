@@ -54,11 +54,14 @@ const HIDDEN = [
   "echo \"$\\\n(touch a)\"", "echo $\\\n(touch a)", "cat <<EOF\n$\\\n(touch a)\nEOF", "cat <<-EOF\n\t$\\\n(touch a)\n\tEOF", "echo `cat <<EOF\n$\\\\\n(touch a)\nEOF\n`", "cat <\\\n<EOF\necho '\nEOF\ntouch a #'", "echo $(\\\n(echo '$(touch a)'))", "cat <\\\n(touch a)", "cat $HOME\\\nX/a", "cat \"$HO\\\n\\\nME/a\"",
   // bash 3 counts brackets and quotes to the end of a substitution, whatever they stand in.
   "echo $(cat <<EOF)\ntouch a\nEOF", "echo \"$(cat <<EOF)\"\ntouch a\nEOF", "cat <(cat <<EOF)\ntouch a\nEOF", "echo $(cat <<'EOF'\n) ; touch a #\nEOF\n)", "echo \"$(cat <<'EOF'\n)\" ; touch a #\nEOF\n)\"", "echo \"$(cat <<'EOF'\n'\nEOF\n)\"; echo ')\" ; touch a #'", "echo \"$(echo a # )\" ; touch a \"\n)\"", "cat <<EOF $(echo a\necho '\nEOF\ntouch a #')\nb\nEOF",
+  // It joins lines in there also where nothing is expanded.
+  "echo $(cat <<'EOF'\n#\\\n'\n)\ntouch a\nEOF\n)",
+  "echo $(cat <<'EOF'\nEO\\\nF\ntouch a\nEOF\n)", "echo \"$(cat <<'EOF'\n \\\nEOF\necho '\nEOF\ntouch a #'\n)\"", "echo \"$(ls # x \\\n echo '\n touch a #'\n)\"", "echo $(ls # x \\\n echo '\n touch a #'\n)", "echo `ls # x \\\n echo '\n touch a #'\n`", "echo `cat <<'EOF'\n \\\nEOF\necho '\nEOF\ntouch a #'\n`", "echo `echo a \\\\\\\n# ; touch a #\n`",
 ];
 /** The same forms where they hide nothing. */
 const PLAIN = [
   "ls \\\n  -la \\\n  src", "cat a &&\\\nls", "cat a |\\\n  head -5", "cat a\\\n  b", "echo \"a \\\nb\\\nc $HOME \\\n d\"", "cat <<EOF\n$HOME \\\n$USER a\\\nb\nEOF",
-  "echo \"$(cat <<'EOF'\nfix(a): it doesn't (yet) do `b`\nEOF\n)\"", "echo \"$(cat <<EOF\nfix(a): \"b\" (c)\nEOF\n)\"", "echo $(ls) # a (b", "echo $(ls # a (b)\n)", "echo \"$(basename \"$(pwd)\")\"",
+  "echo \"$(cat <<'EOF'\nfix(a): it doesn't (yet) do `b`\nEOF\n)\"", "echo \"$(cat <<EOF\nfix(a): \"b\" (c)\nEOF\n)\"", "echo \"$(cat <<'EOF'\ndocker run \\\n  -p 80 x\nEOF\n)\"", "echo $(ls) # a (b", "ls # a \\\nls", "echo \"$(ls \\\n  -la)\"", "echo $(ls # a (b)\n)", "echo \"$(basename \"$(pwd)\")\"",
 ];
 test("commands that only read", () => {
   for (const command of READ) expect({ command, judged: readsOnly(command, { cwd: dir }) }).toMatchObject({ command, judged: { readOnly: true } });

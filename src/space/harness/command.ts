@@ -30,6 +30,8 @@ const SECRET = /key|token|secret|passw|auth|cred/i;
 
 class Reader {
   private i = 0;
+  /** In `$(…)`: there bash 3 joins lines in comments and in every here-document, too. */
+  private nested = false;
   private heredocs: { end: string; quoted: boolean; tabs: boolean; item: Item }[] = [];
   constructor(
     private readonly src: string,
@@ -76,8 +78,10 @@ class Reader {
       const c = this.src[this.i];
       if (c === " " || c === "\t") this.i++;
       else if (c === "\\" && this.src[this.i + 1] === "\n") this.join();
-      else if (c === "#") while (this.i < this.src.length && this.src[this.i] !== "\n") this.i++;
-      else return;
+      else if (c === "#") {
+        while (this.i < this.src.length && this.src[this.i] !== "\n") this.i++;
+        if (this.nested && this.src[this.i - 1] === "\\") throw new Unknown("a comment that may go on in the next line");
+      } else return;
     }
   }
 
@@ -89,11 +93,13 @@ class Reader {
 
   /** What `$(` and `<(` run, from behind the bracket to its end. */
   private substitution(item: Item): void {
-    const start = this.i, outer = this.heredocs;
+    const start = this.i, outer = this.heredocs, { nested } = this;
     this.heredocs = [];
+    this.nested = true;
     item.inner.push(this.list(")"));
     if (this.heredocs.length || (outer.length && this.src.slice(start, this.i).includes("\n"))) throw new Unknown("a here-document that goes on behind a bracket");
     this.heredocs = outer;
+    this.nested = nested;
     for (const comments of [true, false]) if (![-1, this.i - 1].includes(countedEnd(this.src, start, ")", comments))) throw new Unknown("a substitution whose end is not clear");
   }
 
@@ -183,7 +189,7 @@ class Reader {
         if (before !== null && (ends || own(before + line) === doc.end)) throw new Unknown("a here-document whose end is not clear");
         if (ends) break;
         body.push(line);
-        before = !doc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
+        before = (!doc.quoted || this.nested) && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
       }
       if (doc.quoted) continue;
       const inside = new Reader(body.join("\n"), this.home);
@@ -312,6 +318,8 @@ class Reader {
   private backtick(item: Item, quoted = false): Word {
     const m = /^`((?:[^`\\]|\\[\s\S])*)`/.exec(this.src.slice(this.i));
     if (!m) throw new Unknown("an unclosed backtick");
+    // bash 3 joins lines in it whatever they are in, a comment or a text in quotes.
+    if (/(?<!\\)(?:\\\\)*\\\n/.test(m[1]!)) throw new Unknown("a line that goes on in backticks");
     this.i += m[0].length;
     item.inner.push(new Reader(m[1]!.replace(quoted ? /\\([`\\$"])/g : /\\([`\\$])/g, "$1"), this.home).list(""));
     return { text: "", dynamic: true, glob: -1, raw: "" };
@@ -333,7 +341,11 @@ function countedEnd(text: string, from: number, close: string, comments: boolean
     else if (c === "(" && close === ")") open++;
     else if (c === "$" && text[i + 1] === "(" && close === '"') i = countedEnd(text, i + 2, ")", comments);
     else if (c === '"' || c === "`" || (c === "'" && close === ")")) i = close === "`" ? i : countedEnd(text, i + 1, c, comments);
-    else if (c === "#" && comments && close === ")" && (i === from || /\s/.test(text[i - 1]!))) i = text.indexOf("\n", i);
+    else if (c === "#" && comments && close === ")" && (i === from || /\s/.test(text[i - 1]!))) {
+      // It joins lines in comments, too.
+      do i = text.indexOf("\n", i + 1);
+      while (i > 0 && text[i - 1] === "\\");
+    }
     if (i < 0) return -1;
   }
   return -1;
