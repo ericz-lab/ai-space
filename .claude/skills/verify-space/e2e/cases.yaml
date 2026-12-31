@@ -1041,6 +1041,29 @@ cases:
       - text: "echo: stay there too"
       - js: "new Promise((r) => setTimeout(() => r(!document.activeElement?.matches('textarea')), 500))"
 
+  - id: shell-linux-phone
+    title: The client on a Linux phone has this page alone, upright and on its side, and its sheet at the drawer's foot
+    tags: [shell, phone]
+    timeout: 15000
+    steps:
+      - device: linux-phone
+      - goto: /
+      - see: main textarea
+      # A client that says nothing of a phone keeps its own head: the page has no way to a sheet.
+      - click: .sh-bar button
+      - see: .sh-drawer .sh-rail-foot
+      - js: "!document.querySelector('.sh-rail-foot a[href=\"aispace://spaces\"]') && !document.documentElement.hasAttribute('data-window-head')"
+      - js: "document.documentElement.setAttribute('data-client-window', JSON.stringify({ name: 'Studio', state: 'ok', status: '', room: 0, back: false, forward: false, phone: true })) === undefined"
+      - see: .sh-drawer .sh-rail-foot a[href="aispace://spaces"]
+      - js: "document.documentElement.dataset.windowHead === '52' && !document.querySelector('.sh-top') && [...document.querySelectorAll('.sh-rail-foot a')].every((a) => { const r = a.getBoundingClientRect(); return r.height >= 44 && r.right <= innerWidth; })"
+      # On its side it is as wide as a small computer, and stays the page it was.
+      - viewport: 936x360
+      - js: "new Promise((r) => setTimeout(() => r(!!document.querySelector('.sh.phone .sh-drawer') && document.documentElement.scrollWidth <= innerWidth), 300))"
+      - viewport: 419x936
+      # A computer's window of the same client, wide and narrow, has none of it.
+      - js: "document.documentElement.setAttribute('data-client-window', JSON.stringify({ name: 'Studio', state: 'ok', status: '', room: 0, back: false, forward: false })) === undefined"
+      - js: "new Promise((r) => setTimeout(() => r(!document.querySelector('.sh-rail-foot a[href=\"aispace://spaces\"]') && !document.documentElement.hasAttribute('data-window-head')), 300))"
+
   - id: shell-sent-picture
     title: A picture the person sent stays with their message, once the answer is there and after a reload
     tags: [shell, chat]

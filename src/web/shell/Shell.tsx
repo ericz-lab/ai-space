@@ -111,7 +111,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const { apps, agents, conversations, dashboards, rail, loaded, patch, setRail, reload } = data;
   const iface = useInterface();
   const { layout } = iface.now;
-  const phone = usePhone(textScale(iface.now.look));
+  const given = useClientWindow();
+  // A phone's page stays the same on its side, where it is as wide as a small computer's.
+  const phone = usePhone(textScale(iface.now.look)) || !!given?.phone;
 
   // ---------------------------------------------------------------- where
 
@@ -475,10 +477,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   };
   const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, turnEnded: data.turnEnded, openTab, putBeside, loaded, listed: data.listed, returns: data.returns, putDraft, pressKey, appUrl };
   const waits = somethingWaits(conversations);
-  const given = useClientWindow();
-  // The drawer's page keeps the client's bar: its head has no room for both.
+  // The drawer's page keeps the client's bar: its head has no room for both. On a phone the client has no bar, and its page needs none.
   const client = phone || iface.plain ? null : given;
-  const drawsTop = client !== null;
+  const drawsTop = client !== null || !!given?.phone;
   useLayoutEffect(() => {
     const root = document.documentElement;
     const sh = root.querySelector<HTMLElement>(".sh");
@@ -494,6 +495,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
       badges={counts}
       unread={badges.inbox?.unread ?? 0}
       narrow={!phone && narrow}
+      sheet={!!given?.phone}
       top={client && !topAlone && <WindowTop client={client} alone={false} />}
       layout={layout}
       {...(phone || iface.plain ? {} : { onWidth: (railWidth: number) => changeInterface(() => ({ layout: { railWidth } })) })}

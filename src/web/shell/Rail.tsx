@@ -11,6 +11,7 @@ import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import { imeKey } from "../ime-keys.ts";
+import { SHEET_LINK } from "./client-window.ts";
 import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
 import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
@@ -42,6 +43,8 @@ export type RailProps = {
   onWidth?: (px: number) => void;
   onNew: () => void;
   onSearch: () => void;
+  /** The desktop client on a phone has a sheet as the phone clients do. */
+  sheet?: boolean;
   /** The window's top over the open rail, in the desktop client. */
   top?: React.ReactNode;
   onOpen: (e: Entry) => void;
@@ -233,9 +236,9 @@ export function Rail(p: RailProps) {
         {!hidden.has("all") && foot({ at: "all" }, "grid", t("shell.all"))}
         {!hidden.has("inbox") && foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}
         {foot({ at: "settings" }, "sliders", t("shell.settings"))}
-        {IN_PHONE_APP && (
+        {(IN_PHONE_APP || p.sheet) && (
           // The client's own sheet: its Spaces, and what it keeps on the phone.
-          <a className="sh-foot-item" href="aispace://spaces">
+          <a className="sh-foot-item" href={SHEET_LINK}>
             <Glyph name="screen" size={16} weight={1.3} />
             <span className="sh-label">{t("shell.spaces")}</span>
           </a>
