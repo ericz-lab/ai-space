@@ -1,0 +1,143 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { removeTemp } from "../../testing.ts";
+import { call, testContext } from "../testing-context.ts";
+import { ignoreRule } from "../walk.ts";
+import { globTool } from "./glob.ts";
+import { expression, grepTool } from "./grep.ts";
+
+const RG = Bun.which("rg");
+const made: { root: string; home: string }[] = [];
+afterAll(async () => {
+  for (const { root, home } of made) await Promise.all([removeTemp(root), removeTemp(home)]);
+});
+
+function tree(files: Record<string, string | Uint8Array>, env?: Record<string, string | undefined>) {
+  const ctx = testContext(env ? { env } : {});
+  made.push(ctx);
+  let at = Date.now() / 1000 - 1000;
+  for (const [name, content] of Object.entries(files)) {
+    const path = join(ctx.root, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    utimesSync(path, ++at, at);
+  }
+  return ctx;
+}
+
+const FILES = {
+  ".git/config": "needle",
+  ".gitignore": "dist/\n*.log\n!keep.log\n/only-top\n",
+  "src/a.ts": "import x\nconst needle = 1;\nexport { needle };\n",
+  "src/deep/b.tsx": "one\ntwo\nNeedle(3)\nfour\nfive\n",
+  "src/deep/.gitignore": "c.ts\n",
+  "src/deep/c.ts": "needle",
+  "src/only-top": "needle top",
+  "dist/out.ts": "needle",
+  "node_modules/p/i.ts": "needle",
+  "run.log": "needle",
+  "keep.log": "needle kept",
+  "bin.dat": new Uint8Array([110, 101, 101, 100, 108, 101, 0, 1]),
+};
+
+describe("ignore rules", () => {
+  test.each([
+    ["*.log", "a/b.log", true],
+    ["/a", "x/a", false],
+    ["/a", "a", true],
+    ["a/b", "x/a/b", false],
+    ["a/**/z", "a/z", true],
+    ["a/**/z", "a/b/c/z", true],
+    ["**/t", "x/y/t", true],
+    ["d/**", "d/x/y", true],
+    ["f?o[0-9].ts", "foo1.ts", true],
+    ["f[!a]o", "fao", false],
+    ["a.b", "axb", false],
+    ["\\#x", "#x", true],
+  ])("%s and %s: %p", (rule, path, fits) => expect(ignoreRule(rule)!.match.test(path)).toBe(fits));
+  test("lines without a pattern", () => expect(["", "# c", "  "].map(ignoreRule)).toEqual([null, null, null]));
+});
+
+describe("Glob", () => {
+  const ctx = tree(FILES);
+  const glob = async (pattern: string, path?: string) => (await call(globTool, { pattern, path }, ctx)).text;
+
+  test("newest first, without what is ignored", async () => {
+    expect(await glob("**/*.{ts,tsx}")).toBe("src/deep/b.tsx\nsrc/a.ts");
+    expect(await glob("src/*.ts")).toBe("src/a.ts");
+    expect(await glob("*.log")).toBe("keep.log");
+    expect(await glob(join(ctx.root, "src/**/*.ts"))).toBe("src/a.ts");
+    expect(await glob("*", "src")).toContain("src/deep/");
+  });
+  test("a name alone is looked for in every directory, and an ignored file is found when nothing else fits", async () => {
+    expect(await glob("b.tsx")).toMatch(/^src\/deep\/b\.tsx\n\n\[Nothing fits "b\.tsx" in .* itself/);
+    expect(await glob("**/out.ts")).toBe("dist/out.ts\n\n[Only files that .gitignore leaves out fit.]");
+    expect(await glob("*.ts", "node_modules/p")).toBe("node_modules/p/i.ts");
+    expect(await glob("**/*.go")).toContain('No file fits "**/*.go"');
+    expect(await glob("*", "nowhere")).toContain("does not exist");
+  });
+  test("many files are cut", async () => {
+    const many = tree(Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`f${i}.txt`, ""])));
+    const got = await call(globTool, { pattern: "*.txt" }, many);
+    expect(got.text).toStartWith("f129.txt\n");
+    expect(got.text).toContain("The 100 newest of 130");
+  });
+});
+
+// The same answers with and without ripgrep; where the machine has none, only the search of our own is tested.
+for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dirname(RG) : ""]] as const) {
+  describe.skipIf(!path)(`Grep, ${name}`, () => {
+    const ctx = tree(FILES, { PATH: path, HOME: "/nonexistent" });
+    const grep = async (input: object) => (await call(grepTool, input, ctx)).text;
+
+    test("files, counts and lines", async () => {
+      expect(await grep({ pattern: "needle" })).toBe("keep.log\nsrc/only-top\nsrc/a.ts");
+      expect(await grep({ pattern: "needle", "-i": true, glob: "*.{ts,tsx}" })).toBe("src/deep/b.tsx\nsrc/a.ts");
+      expect(await grep({ pattern: "needle", output_mode: "count", path: "src/a.ts" })).toBe("src/a.ts:2\n\n2 matches in 1 file.");
+      expect(await grep({ pattern: "^const (\\w+)", output_mode: "content" })).toBe("src/a.ts\n2:const needle = 1;");
+      expect(await grep({ pattern: "Needle\\(", output_mode: "content", "-C": "1" })).toBe("src/deep/b.tsx\n2-two\n3:Needle(3)\n4-four");
+      expect(await grep({ pattern: "needle", glob: "src/**/*.ts" })).toBe("src/a.ts");
+      expect(await grep({ pattern: "needle", type: "ts" })).toBe("src/a.ts");
+      expect(await grep({ pattern: "needle", path: "dist" })).toBe("dist/out.ts");
+      expect(await grep({ pattern: "needle", path: "node_modules/p" })).toBe("node_modules/p/i.ts");
+    });
+    test("over several lines", async () => {
+      expect(await grep({ pattern: "two.*four", multiline: true, output_mode: "content" })).toBe("src/deep/b.tsx\n2:two\n3:Needle(3)\n4:four");
+      expect(await grep({ pattern: "two.*four" })).toContain("No matches");
+    });
+    test("what is no expression, or grep's own spelling, is still found", async () => {
+      expect(await grep({ pattern: "Needle(", output_mode: "content" })).toMatch(/3:Needle\(3\)\n\n\["Needle\(" is not a valid regular expression/);
+      expect(await grep({ pattern: "nowhere\\|four" })).toMatch(/^src\/deep\/b\.tsx\n\n\[.*matches of "nowhere\|four"/);
+      expect(await grep({ pattern: "needle(?= =)" })).toBe("src/a.ts");
+    });
+    test("nothing found, and too much found", async () => {
+      expect(await grep({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory.');
+      expect(await grep({ pattern: "zebra", path: "gone" })).toContain("does not exist");
+      const got = await grep({ pattern: ".", output_mode: "content", path: "src/deep/b.tsx", head_limit: 2 });
+      expect(got).toBe("src/deep/b.tsx\n1:one\n2:two\n\n[Only the first 2 lines are here; there are more. Narrow it with path or glob, or make head_limit larger.]");
+    });
+  });
+}
+
+test("long lines are shown around their match", async () => {
+  const ctx = tree({ "a.js": `${"x".repeat(5000)}needle${"y".repeat(5000)}` });
+  const got = await call(grepTool, { pattern: "needle", output_mode: "content" }, ctx);
+  expect(got.text.length).toBeLessThan(450);
+  expect(got.text).toContain("xneedley");
+});
+
+test("a stop reaches a slow expression", async () => {
+  const stop = new AbortController();
+  const ctx = tree({ "a.txt": "hello world this is a long line of words there\n".repeat(200) }, { PATH: "/nonexistent" });
+  setTimeout(() => stop.abort(), 20);
+  const started = Date.now();
+  await expect(call(grepTool, { pattern: "(\\s*\\w+\\s*)*=" }, { ...ctx, signal: stop.signal })).rejects.toThrow();
+  expect(Date.now() - started).toBeLessThan(2500);
+});
+
+test("spellings of other expressions", () => {
+  expect(expression("(?i)abc", { ignoreCase: false, multiline: false }).flags).toBe("gim");
+  expect("a b").toMatch(expression("a[[:space:]]b", { ignoreCase: false, multiline: false }));
+  expect(expression("(?P<n>x)", { ignoreCase: false, multiline: false }).source).toBe("(?<n>x)");
+});

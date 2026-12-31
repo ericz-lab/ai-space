@@ -9,7 +9,7 @@ import { defineTool, failed } from "./define.ts";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_LINE = 400;
-const MAX_MS = 30_000;
+const MAX_MS = 20_000;
 const DEFAULT_LINES = 250;
 
 type Row = { n: number; text: string; hit: boolean };
@@ -42,11 +42,26 @@ export function expression(pattern: string, opts: { ignoreCase: boolean; multili
   }
 }
 
-function searchText(text: string, re: RegExp, s: Search): { count: number; rows: Row[] } | null {
+/** Lets a stop through while a slow expression works, and ends it when its time is up. */
+type Clock = { until: number; breathed: number };
+async function breathe(clock: Clock, signal: AbortSignal): Promise<boolean> {
+  if (Date.now() - clock.breathed > 50) {
+    await Bun.sleep(0);
+    signal.throwIfAborted();
+    clock.breathed = Date.now();
+  }
+  return clock.breathed < clock.until;
+}
+
+async function searchText(text: string, re: RegExp, s: Search, clock: Clock): Promise<{ count: number; rows: Row[] } | null> {
   // The whole text first: most files have nothing, and one pass is much faster than one per line. A lookaround may
-  // see the next line there, so a pattern with one goes line by line.
+  // see the next line there, so a pattern with one goes line by line; so does one that took so long that JavaScriptCore
+  // may have given up on it (it then says "no match").
   re.lastIndex = 0;
-  if (!/\(\?<?[=!]/.test(s.pattern) && !re.test(text)) return null;
+  if (!/\(\?<?[=!]/.test(s.pattern)) {
+    const started = Date.now();
+    if (!re.test(text) && (s.multiline || Date.now() - started < 150)) return null;
+  }
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
   const hit = new Set<number>();
@@ -63,6 +78,7 @@ function searchText(text: string, re: RegExp, s: Search): { count: number; rows:
     }
   } else {
     for (const [i, line] of lines.entries()) {
+      if (i % 64 === 0 || Date.now() - clock.breathed > 50) if (!(await breathe(clock, s.ctx.signal))) break;
       re.lastIndex = 0;
       if (re.test(line.endsWith("\r") ? line.slice(0, -1) : line)) hit.add(i);
     }
@@ -77,7 +93,7 @@ function searchText(text: string, re: RegExp, s: Search): { count: number; rows:
 
 async function ownSearch(s: Search): Promise<Searched> {
   const re = expression(s.pattern, s);
-  const until = Date.now() + MAX_MS;
+  const clock: Clock = { until: Date.now() + MAX_MS, breathed: Date.now() };
   const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false } : await walk(s.root, { signal: s.ctx.signal });
   const match = s.globs.map((g) => pathMatcher(s.isFile ? dirname(s.root) : s.root, g, true));
   const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || !match.length || match.some((m) => m(f.path))));
@@ -94,13 +110,13 @@ async function ownSearch(s: Search): Promise<Searched> {
       return bytes && !bytes.subarray(0, 8192).includes(0) ? { path, text: new TextDecoder().decode(bytes) } : undefined;
     }));
     for (const t of texts) {
-      const got = t && searchText(t.text, re, s);
+      const got = t && (await breathe(clock, s.ctx.signal)) && (await searchText(t.text, re, s, clock));
       if (!got) continue;
       hits.push({ path: t.path, ...got });
       found += s.mode === "content" ? got.rows.length : 1;
     }
-    if (Date.now() > until || (s.mode === "content" && found > s.enough)) {
-      cut ||= i + 32 < files.length;
+    if (Date.now() > clock.until || (s.mode === "content" && found > s.enough)) {
+      cut ||= i + 32 < files.length || Date.now() > clock.until;
       break;
     }
   }
@@ -119,7 +135,9 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   else args.push(s.multiline ? "--count-matches" : "--count", "--with-filename", "--null");
   if (s.ignoreCase) args.push("-i");
   if (s.multiline) args.push("-U", "--multiline-dotall");
-  for (const g of s.globs) args.push("--glob", g.replace(/^\.\//, ""));
+  // As file types, not with --glob: that one also brings back what .gitignore leaves out. A type knows names only.
+  const paths = s.globs.some((g) => g.includes("/")) && !s.isFile ? s.globs.map((g) => pathMatcher(s.root, g, true)) : null;
+  if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
   if (!s.isFile && (await startsIgnored(s.root))) args.push("--no-ignore");
   else args.push("--glob", "!node_modules");
   args.push("--glob", "!.git", "-e", s.pattern, "--", s.isFile ? s.root : ".");
@@ -132,15 +150,18 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   const line = (raw: string) => {
     if (!raw) return;
     if (s.mode !== "content") {
-      const [path, n] = raw.split("\0");
-      hits.push({ path: full(path!), count: Number(n) || 1, rows: [] });
+      const [name, n] = raw.split("\0"), path = full(name!);
+      if (!paths || paths.some((m) => m(path))) hits.push({ path, count: Number(n) || 1, rows: [] });
       return;
     }
     const { type, data } = decode(raw, rgLine, "rg");
-    const path = data.path?.text;
-    if ((type !== "match" && type !== "context") || path === undefined || data.line_number === undefined) return;
+    if ((type !== "match" && type !== "context") || data.path?.text === undefined || data.line_number === undefined) return;
+    const path = full(data.path.text);
     let file = hits.at(-1);
-    if (file?.path !== full(path)) hits.push((file = { path: full(path), count: 0, rows: [] }));
+    if (file?.path !== path) {
+      if (paths && !paths.some((m) => m(path))) return;
+      hits.push((file = { path, count: 0, rows: [] }));
+    }
     const lines = (data.lines?.text ?? "(not UTF-8)").replace(/\r?\n$/, "").split("\n");
     for (const [i, t] of lines.entries()) file.rows.push({ n: data.line_number + i, text: t, hit: type === "match" });
     if (type === "match") file.count++;
