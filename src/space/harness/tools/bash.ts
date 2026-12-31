@@ -42,7 +42,20 @@ export function stopCommands(): void {
   temps.clear();
 }
 
-/** A temporary directory per conversation, which the sandbox lets commands write to. Under /tmp: a socket's path must be short. */
+/** A new directory in the first of `places` that takes one: /tmp may be closed to the harness itself (a container, a sandbox around it). */
+export function freshTemp(places: string[]): string {
+  let problem: unknown;
+  for (const place of places) {
+    try {
+      return realpathSync(mkdtempSync(join(place, "space-sh-")));
+    } catch (e) {
+      problem = e;
+    }
+  }
+  throw problem;
+}
+
+/** A temporary directory per conversation, which the sandbox lets commands write to. Under /tmp when it can be: a socket's path must be short. */
 const temps = new Map<string, string>();
 let atExit = false;
 function tempOf(sessionId: string): string {
@@ -50,7 +63,7 @@ function tempOf(sessionId: string): string {
   if (!dir) {
     if (!atExit) process.on("exit", stopCommands);
     atExit = true;
-    dir = realpathSync(mkdtempSync(join(WINDOWS ? tmpdir() : "/tmp", "space-sh-")));
+    dir = freshTemp(WINDOWS ? [tmpdir()] : ["/tmp", tmpdir()]);
     temps.set(sessionId, dir);
   }
   return dir;

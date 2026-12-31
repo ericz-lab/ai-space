@@ -5,7 +5,7 @@ import { removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
-import { bashOutputTool, bashTool, commandEnv, killShellTool, stopCommands } from "./bash.ts";
+import { bashOutputTool, bashTool, commandEnv, freshTemp, killShellTool, stopCommands } from "./bash.ts";
 import { readTool } from "./read.ts";
 
 const made: { root: string; home: string }[] = [];
@@ -66,6 +66,12 @@ describe.skipIf(WINDOWS)("Bash", () => {
     const got = await call(bashTool, { command: "env" }, fresh({ env }));
     expect(got.text).not.toContain("sk-");
     expect(got.text).toContain("MINE=yes");
+  });
+
+  test("a closed /tmp is not needed", () => {
+    const { root } = fresh();
+    expect(freshTemp([join(root, "missing"), root])).toStartWith(join(root, "space-sh-"));
+    expect(() => freshTemp([join(root, "missing")])).toThrow("ENOENT");
   });
 
   test("nothing waits for a person at a terminal", async () => {
