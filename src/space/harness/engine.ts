@@ -45,6 +45,8 @@ export type Conversation = {
   files: Files;
   /** The system prompt for the tools and the model of now; the same words as long as those are the same. */
   system(): Promise<string[]>;
+  /** What the prompt does not say yet: MCP servers that came later. */
+  news(): string[];
 };
 
 export type EngineParts = {
@@ -513,6 +515,7 @@ export class Engine {
     remind(folderReminder(await conv.instructions.touch(this.touched.splice(0))));
     const changed = await changedOutside(conv.files, conv.files.all().map(([path]) => path));
     const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / contextWindow(p.state.model, p.env);
+    for (const text of conv.news()) remind(text);
     for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed, writes: this.writes })) remind(text);
     this.writes = 0;
     return out;

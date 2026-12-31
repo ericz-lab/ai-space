@@ -1,7 +1,7 @@
 /**
  * A small MCP server for the tests of mcp.ts: `bun testing-mcp.ts [mode]` over stdio, `fakeMcp()` for HTTP.
  * Modes: `die` ends at once with words on stderr, `mute` never answers, `helpers` has a tool that leaves a program
- * running which does not end when asked.
+ * running which does not end when asked, `later <file>` has its tools only once that file is there.
  */
 type Message = { id?: number | string; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; cursor?: string } };
 type Say = (message: object) => void;
@@ -12,7 +12,7 @@ const text = (text: string, more: object = {}) => ({ content: [{ type: "text", t
 export const tool = (name: string, properties: object = {}, more: object = {}) => ({ name, description: `Does ${name}`, inputSchema: { type: "object", properties }, ...more });
 
 /** `tools` and `call` take the place of its own; `version` is the protocol it agrees to. */
-export type FakeOptions = { tools?: object[]; call?: (name: string, input: Record<string, unknown>) => object; version?: string };
+export type FakeOptions = { tools?: object[] | (() => object[]); call?: (name: string, input: Record<string, unknown>) => object; version?: string };
 
 export function fakeMcp(o: FakeOptions = {}) {
   let extra = false;
@@ -23,7 +23,7 @@ export function fakeMcp(o: FakeOptions = {}) {
     if (m.method === "initialize") return reply({ protocolVersion: o.version ?? "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" }, instructions: "Say please." });
     if (m.method === "notifications/cancelled") return void cancelled.push(m.params);
     if (m.method === "tools/list") {
-      if (o.tools) return reply({ tools: o.tools });
+      if (o.tools) return reply({ tools: typeof o.tools === "function" ? o.tools() : o.tools });
       if (!m.params?.cursor) return reply({ tools: [tool("echo", { n: { type: "number" }, list: { type: "array" }, text: { type: "string" } }, { annotations: { readOnlyHint: true } }), tool("grow")], nextCursor: "2" });
       return reply({ tools: [tool("fail"), tool("slow"), tool("die"), tool("big"), tool("picture"), tool("env"), tool("need", { a: { type: "string" } }, { inputSchema: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } }), ...(extra ? [tool("late")] : [])] });
     }
@@ -67,7 +67,16 @@ if (import.meta.main) {
     console.error("no licence found");
     process.exit(1);
   }
-  const server = fakeMcp(mode === "helpers" ? { tools: [tool("helper"), tool("die")] } : {});
+  let there = mode !== "later";
+  const server = fakeMcp(mode === "helpers" ? { tools: [tool("helper"), tool("die")] } : mode === "later" ? { tools: () => (there ? [tool("echo")] : []) } : {});
+  const look = there
+    ? undefined
+    : setInterval(async () => {
+        if (!(await Bun.file(process.argv[3]!).exists()) || there) return;
+        there = true;
+        clearInterval(look);
+        console.log(JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+      }, 10);
   console.log("Fake server 1.0 ready");
   for await (const line of console) {
     if (mode !== "mute") server.take(JSON.parse(line), (m) => console.log(JSON.stringify(m)));

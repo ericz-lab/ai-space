@@ -207,7 +207,7 @@ class Server {
       this.line = mine;
       const ms = this.o.startMs ?? START_MS;
       const hello = await this.request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "space-harness", version: "1" } }, ms);
-      this.instructions = typeof hello.instructions === "string" ? hello.instructions.slice(0, MAX_DESCRIPTION) : undefined;
+      this.instructions = typeof hello.instructions === "string" ? cut(hello.instructions.trim()) || undefined : undefined;
       if (typeof hello.protocolVersion === "string" && /^[\w.-]+$/.test(hello.protocolVersion)) mine.version = hello.protocolVersion;
       await mine.send({ jsonrpc: "2.0", method: "notifications/initialized" });
       if (isFields(fieldsOrNull(hello.capabilities)?.tools)) await this.list(ms);

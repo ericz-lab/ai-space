@@ -10,7 +10,7 @@ import { joinSessions } from "./mail.ts";
 import { mountMemory } from "./memory.ts";
 import { contextWindow, createModelClient, maxOutput } from "./model.ts";
 import { createPermissions, type PermissionOptions } from "./permissions.ts";
-import { buildSystem, readEnvironment } from "./prompt.ts";
+import { buildSystem, readEnvironment, ServersText } from "./prompt.ts";
 import type { Line } from "./protocol.ts";
 import { Reminders } from "./reminders.ts";
 import { findSandbox } from "./sandbox.ts";
@@ -137,7 +137,8 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const instructions = () => Instructions.load({ cwd, home });
   const open = async (s: Session, remembered: typeof memory): Promise<Conversation> => {
     const known = await skills();
-    let last: { key: string; of: Instructions; text: string[] } | undefined;
+    let last: { key: string; of: Instructions; servers: string; text: string[] } | undefined;
+    const said = new ServersText(() => servers?.servers ?? []);
     const conv: Conversation = {
       session: s,
       presence: joinSessions({ home, session: s.head.id, cwd, model: state.model, ...(s.head.name ? { name: s.head.name } : {}), env: o.env }),
@@ -149,18 +150,22 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
         const names = tools().map((t) => t.name);
         const key = `${state.model}\n${names.join()}`;
         if (last?.key === key && last.of === conv.instructions) return last.text;
+        // Made again only after a summary, which took the reminders away.
+        const about = last?.of === conv.instructions ? last.servers : said.section();
         const text = buildSystem({
           tools: names,
           environment: { ...environment, model: state.model },
           instructions: conv.instructions.files,
           skills: known,
+          servers: about,
           ...(remembered ? { memory: remembered.text } : {}),
           ...(o.append ? { append: o.append } : {}),
           ...(o.replace ? { replace: o.replace } : {}),
         });
-        last = { key, of: conv.instructions, text };
+        last = { key, of: conv.instructions, servers: about, text };
         return text;
       },
+      news: () => said.news(),
     };
     return conv;
   };

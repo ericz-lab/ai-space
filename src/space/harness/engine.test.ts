@@ -94,11 +94,38 @@ test("what was saved in one conversation is known after /clear, and does not cha
 });
 
 const mcp = (...args: string[]) => JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts"), ...args] } } });
+const system = () => JSON.stringify(model.requests.at(-1)!.system);
 
 test("why an MCP server is not there is told at once and in /status", async () => {
   const { say, notes } = await start({ mcpConfigs: [mcp("die")] });
   expect((await say("/status")).result).toMatch(/fake \(failed: its program ended with exit code 1\. Its last words: no licence found\)/);
   expect(notes).toEqual([expect.stringMatching(/^The MCP server fake is not available: [\s\S]*no licence found/)]);
+  script("Hello.");
+  await say("hi");
+  expect(system()).toContain("Not available when this conversation started: fake.");
+});
+
+test("the model reads what an MCP server says of its tools; one that comes later is a reminder, and the prompt stays", async () => {
+  script("Hello.");
+  await (await start({ mcpConfigs: [mcp()] })).say("hi");
+  expect(system()).toContain("fake:\\n> Say please.");
+
+  const flag = join(root, "later");
+  const { say } = await start({ mcpConfigs: [mcp("later", flag)] });
+  script("Hello.");
+  await say("hi");
+  const before = system();
+  expect(before).not.toContain("Say please.");
+  await Bun.write(flag, "");
+  const has = () => model.requests.at(-1)!.tools.some((t) => t.name === "mcp__fake__echo");
+  for (let i = 0; i < 100 && !has(); i++) {
+    script("Not yet.");
+    await say("and now?");
+    await Bun.sleep(10);
+  }
+  expect(has()).toBe(true);
+  expect(sent().split("Say please.")).toHaveLength(2);
+  expect(system()).toBe(before);
 });
 
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
