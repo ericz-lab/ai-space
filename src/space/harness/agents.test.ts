@@ -9,7 +9,7 @@ import { lastWords, type ScriptedStep } from "./testing-model.ts";
 import { bashTool } from "./tools/bash.ts";
 import { defineTool } from "./tools/define.ts";
 import { writeTool } from "./tools/write.ts";
-import { ModelError, type Tool } from "./types.ts";
+import { ModelError, type PermissionMode, type Tool } from "./types.ts";
 
 const plain = (name: string, run: Tool["run"] = async () => ({ content: `${name} ran` })): Tool => ({ name, description: name, schema: { type: "object", properties: {} }, parse: (input) => ({ ok: true, input }), access: () => ({ kind: "none" }), run });
 const made: string[] = [];
@@ -21,6 +21,9 @@ const team = (opts: Parameters<typeof testTeam>[0] = {}) => {
 afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
+const until = async (ok: () => unknown) => {
+  for (const end = Date.now() + 4000; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("it did not happen in time");
+};
 const git = async (cwd: string, ...args: string[]) => (await Bun.$`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`.cwd(cwd).quiet()).stdout.toString().trim();
 async function repo(cwd: string) {
   mkdirSync(join(cwd, "pkg"));
@@ -230,6 +233,21 @@ describe("in the background", () => {
     expect((await t.use("SendMessage", { to: "x", message: "More?" })).text).toContain("works again");
     await jobs.wait(jobs.list()[1]!.id, 2000);
     expect(reports[1]).toStartWith("More.");
+  });
+
+  test("its start says what it is refused once the turn has ended", async () => {
+    const start = async (mode: PermissionMode) => {
+      const t = team({ over: { mode: () => mode }, steps: [{ text: "ok", times: 4 }] });
+      const members = ["a", "b"].map((name) => ({ name, role: "r", prompt: "p" }));
+      const all = [await t.use("Agent", { description: "d", prompt: "p", name: "x", run_in_background: true })];
+      await until(() => !t.spawner.list()[0]!.running);
+      all.push(await t.use("SendMessage", { to: "x", message: "m" }), await t.use("Swarm", { goal: "g", members, run_in_background: true }));
+      await until(() => t.ctx.jobs.list().every((j) => j.status !== "running"));
+      return all.map((r) => /Once your turn has ended.*/.exec(r.text)?.[0] ?? "");
+    };
+    for (const said of await start("default")) expect(said).toContain("in this mode also an edit of a file");
+    for (const said of await start("acceptEdits")) expect(said).toBe("Once your turn has ended, nobody can be asked, and what needs the person's permission is refused to it.");
+    expect(await start("bypassPermissions")).toEqual(["", "", ""]);
   });
 
   test("a stopped job stops its agent", async () => {

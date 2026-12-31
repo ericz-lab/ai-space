@@ -435,7 +435,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     a.messages.push(user(words));
     if (a.background) {
       const job = behind(a, `Ask ${a.name}`, ctx);
-      return { content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } };
+      return { content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.${unasked(ctx)}`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } };
     }
     return outcome(a, await work(a, ctx.signal), ctx);
   }
@@ -452,7 +452,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       if (!agent.background || ctx.agent) return outcome(a, await work(a, ctx.signal), ctx);
       const job = behind(a, agent.description, ctx);
       return {
-        content: `The agent "${a.name}" has started in the background (job ${job.id}). Its report comes to you by itself when it is done. Do not wait for it, ask for it or do its task yourself: go on with other work, or end your turn and tell the person what is running.`,
+        content: `The agent "${a.name}" has started in the background (job ${job.id}). Its report comes to you by itself when it is done. Do not wait for it, ask for it or do its task yourself: go on with other work, or end your turn and tell the person what is running.${unasked(ctx)}`,
         detail: { agentId: a.id, agentName: a.name, agentType: a.kind.name, status: "async_launched", jobId: job.id },
       };
     },
@@ -479,6 +479,13 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       for (const a of agents.values()) a.abort.abort();
     },
   };
+}
+
+/** Said when an agent starts in the background: its questions reach the person only while a turn runs (engine.ts). */
+export function unasked(ctx: ToolContext): string {
+  const mode = ctx.mode();
+  if (mode === "bypassPermissions") return "";
+  return ` Once your turn has ended, nobody can be asked, and what needs the person's permission is refused to it${mode === "default" ? ": in this mode also an edit of a file. If its task needs that, stop it and start it without run_in_background" : ""}.`;
 }
 
 const user = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] });

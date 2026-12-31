@@ -1,5 +1,5 @@
 import { fieldsOrNull } from "../../decode.ts";
-import { AGENT_NAME, type AgentResult, RESERVED, type Spawner } from "../agents.ts";
+import { AGENT_NAME, type AgentResult, RESERVED, type Spawner, unasked } from "../agents.ts";
 import { fitResult } from "../output.ts";
 import { type Board, type BoardTask, type BoardView, createBoard, openBoard, type Refused } from "../swarm.ts";
 import type { Tool, ToolContext, ToolOutcome } from "../types.ts";
@@ -137,7 +137,7 @@ const MEMBER = {
 } as const;
 const FLAT = {
   goal: { type: "string", required: true, about: "What the swarm has to reach together, and how one can tell that it has", also: ["task", "objective"] },
-  run_in_background: { type: "boolean", about: "true: go on at once; the result comes by itself later" },
+  run_in_background: { type: "boolean", about: "true: go on at once; the result comes by itself later. Once your turn has ended nobody can be asked: what needs the person's permission is then refused" },
 } as const;
 
 function parseSwarm(raw: unknown): { ok: true; input: SwarmInput } | { ok: false; error: string } {
@@ -269,7 +269,7 @@ Use it when the person asks for a swarm or a team, or when the work has parts th
         output: () => input.members.map((m) => `${m.name}: ${ended.has(m.name) ? "has ended" : "works"}`).join("\n"),
       });
       return {
-        content: `The swarm has started in the background (job ${job.id}). Its result comes to you by itself. Board with action "list" shows how far it is. Do not wait for it.`,
+        content: `The swarm has started in the background (job ${job.id}). Its result comes to you by itself. Board with action "list" shows how far it is. Do not wait for it.${unasked(ctx)}`,
         detail: { status: "async_launched", jobId: job.id },
       };
     },

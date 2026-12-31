@@ -79,6 +79,8 @@ A tool says what a call will do (`Access` in `types.ts`); `permissions.ts` answe
 
 Writes to `.git`, `.mcp.json`, `.claude/settings*`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. So does reading a file that holds keys or tokens (`secrets.ts`): the Space's `.env`, `run/`, `remote/`, `space.db` and the apps' `space.env`, private keys in `~/.ssh`, the logins of Claude Code, Codex, dsh and other agents, their and the harness's settings files, `~/.aws`, `~/.config/gh`, `~/.netrc` and the like. Grep asks for a directory with such a file in it. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
 
+An agent or a swarm in the background can ask only while a turn runs. Between turns what would ask is refused, in `default` every edit too, and the agent says in its report what it left out; work that must ask belongs in the foreground.
+
 Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds.
 
 ### Trusted projects
