@@ -13,8 +13,8 @@ import type { FileMemory, PermissionMode, Todo } from "./types.ts";
 const STALE_AFTER = 8;
 /** File writes without one: a model that sends several files in an answer is steps ahead of the list long before that. */
 const STALE_WRITES = 3;
-/** The part of the context window from which the model is told that a summary is near. */
-const NEAR_LIMIT = 0.8;
+/** The part of the way to a compaction from which the model is told that a summary is near. */
+const NEAR_LIMIT = 0.85;
 
 const planMode = (person: boolean) => [
   "Plan mode is on. The person wants to approve a plan before anything changes.",
@@ -33,7 +33,7 @@ const planMode = (person: boolean) => [
 export type Facts = {
   mode: PermissionMode;
   todos: Todo[];
-  /** The part of the context window in use, 0 to 1. */
+  /** The conversation's size as a part of the one at which it is compacted (`compactAt`); from 1 on that happens before the next answer. */
   used?: number;
   /** Files the agent has seen that changed since (`changedOutside`). */
   changed?: { path: string; mtimeMs: number }[];
@@ -100,10 +100,11 @@ export class Reminders {
 
     this.standing(facts, out);
 
-    if ((facts.used ?? 0) >= NEAR_LIMIT && !this.near) {
+    const used = facts.used ?? 0;
+    if (used >= NEAR_LIMIT && used < 1 && !this.near) {
       this.near = true;
-      out.push(`${Math.round(facts.used! * 100)}% of the context window is used. Soon the conversation so far is replaced by a summary, and you go on from there. Keep the step list true, and read only the parts of files you need.`);
-    } else if ((facts.used ?? 0) < NEAR_LIMIT) this.near = false;
+      out.push(`The conversation has reached ${Math.round(used * 100)}% of the length at which its earlier part is replaced by a summary, and you go on from there. Keep the step list true, and read only the parts of files you need.`);
+    } else if (used < NEAR_LIMIT) this.near = false;
 
     if (facts.day && this.day && facts.day !== this.day) out.push(`The date has changed: it is ${facts.day} now.`);
     this.day = facts.day ?? this.day;

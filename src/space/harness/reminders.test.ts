@@ -66,8 +66,11 @@ test("changed files, the limit and the date are each told once", () => {
   expect(r.next({ ...quiet, changed })[0]).toContain("- /x/a.ts");
   expect(r.next({ ...quiet, changed })).toEqual([]);
   expect(r.next({ ...quiet, changed: [{ path: "/x/a.ts", mtimeMs: 2 }] })).toHaveLength(1);
-  expect(r.next({ ...quiet, used: 0.83 })[0]).toStartWith("83% of the context window");
+  expect(r.next({ ...quiet, used: 0.84 })).toEqual([]);
+  expect(r.next({ ...quiet, used: 0.86 })[0]).toContain("86%");
   expect(r.next({ ...quiet, used: 0.9 })).toEqual([]);
+  // Too late to say it: the summary comes before the next answer.
+  expect(new Reminders().next({ ...quiet, used: 1.1 })).toEqual([]);
   expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual(["The date has changed: it is 2026-12-31 (Thursday) now."]);
   expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual([]);
 });

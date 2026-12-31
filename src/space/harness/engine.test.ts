@@ -265,3 +265,13 @@ test("after a summary the conversation's own file may be searched without asking
   await say("look there");
   expect(sent()).toContain("needs the person's permission");
 });
+
+test("in a window of 128,000 tokens too it is said once that a summary is near", async () => {
+  const look = (tokens: number) => ({ tools: [{ name: "Glob", input: { pattern: `${tokens}*` } }], usage: { input_tokens: tokens } });
+  script(look(80_000), look(95_000), look(96_000), "Done.");
+  const { say, lines } = await start();
+  await say("look around");
+  expect(sent().split("replaced by a summary").length).toBe(2);
+  expect(JSON.stringify(model.requests.at(-3)!.messages)).not.toContain("replaced by a summary");
+  expect(lines.some((l) => l.subtype === "compact_boundary")).toBe(false);
+});

@@ -1,7 +1,7 @@
 import { fieldsOrNull } from "../decode.ts";
 import type { AgentEnd, AgentRun } from "./agents.ts";
 import { AgentSession } from "./agent-session.ts";
-import { contextTokens } from "./compact.ts";
+import { compactAt, contextTokens } from "./compact.ts";
 import type { Bill } from "./cost.ts";
 import type { createFileMemory } from "./files.ts";
 import { Fit } from "./fit.ts";
@@ -512,7 +512,7 @@ export class Engine {
     for (const text of this.takeMail()) out.push({ kind: "mail", content: [{ type: "text", text }] });
     remind(folderReminder(await conv.instructions.touch(this.touched.splice(0))));
     const changed = await changedOutside(conv.files, conv.files.all().map(([path]) => path));
-    const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / contextWindow(p.state.model, p.env);
+    const used = contextTokens(conv.session, await conv.system(), specsOf(p.tools())) / compactAt(p.state.model, p.env);
     for (const text of conv.reminders.next({ mode: p.state.mode, todos: this.todos(), used, changed, writes: this.writes })) remind(text);
     this.writes = 0;
     return out;
