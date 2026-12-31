@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { missingFile, pathIn, shellDir, shownPath } from "../files.ts";
+import { slashed } from "../shell-path.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { type Found, pathMatcher, walk } from "../walk.ts";
 import { defineTool, failed } from "./define.ts";
@@ -11,11 +12,13 @@ const MAX_FILES = 100;
 function split(pattern: string): { base: string; rest: string } {
   const parts = pattern.split("/"), at = parts.findIndex((p) => /[*?[{]/.test(p));
   const cut = at < 0 ? parts.length - 1 : at;
-  return { base: parts.slice(0, cut).join("/") || "/", rest: parts.slice(cut).join("/") || "*" };
+  const base = parts.slice(0, cut).join("/");
+  // `C:` alone is wherever that drive was last.
+  return { base: !base || (parts[0] === base && base.endsWith(":")) ? `${base}/` : base, rest: parts.slice(cut).join("/") || "*" };
 }
 
 async function glob(given: string, dir: string | undefined, ctx: ToolContext): Promise<ToolOutcome> {
-  let root = dir === undefined ? shellDir(ctx) : pathIn(ctx, dir), pattern = given.trim();
+  let root = dir === undefined ? shellDir(ctx) : pathIn(ctx, dir), pattern = slashed(given.trim());
   if (isAbsolute(pattern) || pattern.startsWith("~")) {
     const { base, rest } = split(pattern);
     root = pathIn(ctx, base);
@@ -64,7 +67,7 @@ export const globTool = defineTool({
   },
   parallel: true,
   access(input, ctx) {
-    const pattern = input.pattern.trim();
+    const pattern = slashed(input.pattern.trim());
     if (isAbsolute(pattern) || pattern.startsWith("~")) return { kind: "read", paths: [pathIn(ctx, split(pattern).base)] };
     const up = /^(?:\.\.\/)*/.exec(pattern)![0];
     return { kind: "read", paths: [join(input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path), up)] };
