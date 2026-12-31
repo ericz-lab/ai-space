@@ -51,7 +51,7 @@ Permissions a page asks for are refused, and so are downloads while an agent has
 
 ## What an agent is told
 
-Where the browser is on, Space Assistant's prompt says how to use it (`BROWSER_RULE`, `src/space/browser/prompt.ts`): act by number, hand a sign-in, a code or a check to the person with `ask` and go on when it returns, and ask before paying, sending, publishing or deleting. Another agent learns the command from its own prompt or `space browser --help`.
+Where the browser is on, Space Assistant's prompt says how to use it (`BROWSER_RULE`, `src/space/browser/prompt.ts`): use it rather than another browser a skill offers (the `ego-browser` skill asks to be read whenever a browser is needed, and a model followed it), act by number, hand a sign-in, a code or a check to the person with `ask` and go on when it returns, and ask before paying, sending, publishing or deleting. Another agent learns the command from its own prompt or `space browser --help`.
 
 ## Reading a page
 
