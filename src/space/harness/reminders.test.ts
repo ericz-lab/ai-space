@@ -24,6 +24,25 @@ test("a step list that stands still is asked about, now and then", () => {
   for (let i = 0; i < 30; i++) expect(done.next({ mode: "default", todos: [open[0]!] })).toEqual([]);
 });
 
+test("files written past the list are told soon, then less often", () => {
+  const steps: Todo[] = [...open, { content: "c", activeForm: "c", status: "pending" }];
+  const r = new Reminders();
+  const next = (writes: number, todos = steps) => r.next({ mode: "default", todos, writes });
+  expect(next(4)).toEqual([]); // the list was written in the same answer
+  expect(next(2)).toEqual([]);
+  const [said] = next(1);
+  expect(said).toContain("You changed files 3 times");
+  expect(said).toContain('"b" is in progress');
+  expect(next(5)).toEqual([]);
+  expect(next(1)).toHaveLength(1);
+  const moved: Todo[] = [open[0]!, { ...open[1]!, status: "completed" }, { ...steps[2]!, status: "in_progress" }, steps[2]!];
+  expect(next(9, moved)).toEqual([]);
+  expect(next(3, moved)).toHaveLength(1);
+  // One step left, or none: nothing to move on to.
+  const last = new Reminders();
+  for (let i = 0; i < 5; i++) expect(last.next({ mode: "default", todos: open, writes: 5 })).toEqual([]);
+});
+
 test("plan mode: whole at its start, a line per turn, its end", () => {
   const r = new Reminders();
   r.turn();

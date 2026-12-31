@@ -11,6 +11,8 @@ import type { FileMemory, PermissionMode, Todo } from "./types.ts";
 
 /** Model calls without a change of the step list before the model is asked about it. */
 const STALE_AFTER = 8;
+/** File writes without one: a model that sends several files in an answer is steps ahead of the list long before that. */
+const STALE_WRITES = 3;
 /** The part of the context window from which the model is told that a summary is near. */
 const NEAR_LIMIT = 0.8;
 
@@ -35,6 +37,8 @@ export type Facts = {
   used?: number;
   /** Files the agent has seen that changed since (`changedOutside`). */
   changed?: { path: string; mtimeMs: number }[];
+  /** Calls that wrote a file since the last model call. */
+  writes?: number;
   /** The person's local day, as the environment section has it (`localDay`). */
   day?: string;
 };
@@ -47,6 +51,9 @@ export class Reminders {
   private newTurn = false;
   private list = "[]";
   private quiet = 0;
+  private writes = 0;
+  /** Writes until the next word on the list: twice as many each time it is left as it is, for a step may take many edits. */
+  private patience = STALE_WRITES;
   private near = false;
   private asked = false;
   private told = new Map<string, number>();
@@ -91,13 +98,7 @@ export class Reminders {
       out.push(`These files changed after you read them, by the person, a command or another program:\n${shown.join("\n")}\nThe change is meant: do not undo it. Read a file again before you edit it or rely on what it said.`);
     }
 
-    const list = JSON.stringify(facts.todos);
-    if (list !== this.list) this.quiet = 0;
-    else if (openSteps(facts.todos).length && ++this.quiet >= STALE_AFTER) {
-      this.quiet = 0;
-      out.push(`The step list has not changed for a while:\n${listed(facts.todos)}\nIf a step is done or the plan is different now, call TodoWrite with the whole list as it stands. If it is right, go on.`);
-    }
-    this.list = list;
+    this.standing(facts, out);
 
     if ((facts.used ?? 0) >= NEAR_LIMIT && !this.near) {
       this.near = true;
@@ -107,6 +108,29 @@ export class Reminders {
     if (facts.day && this.day && facts.day !== this.day) out.push(`The date has changed: it is ${facts.day} now.`);
     this.day = facts.day ?? this.day;
     return out;
+  }
+
+  /** The step list has not followed the work: what the model does next is easier to steer than what it did. */
+  private standing({ todos, writes = 0 }: Facts, out: string[]): void {
+    const list = JSON.stringify(todos);
+    const open = openSteps(todos);
+    if (list !== this.list || !open.length) {
+      this.list = list;
+      this.quiet = this.writes = 0;
+      this.patience = STALE_WRITES;
+      return;
+    }
+    this.quiet++;
+    this.writes += writes;
+    // With one step left there is nothing to move on to; the end of the turn asks about it.
+    if (this.writes >= this.patience && open.length > 1) {
+      const active = todos.find((t) => t.status === "in_progress");
+      out.push(`You changed files ${this.writes} times since the step list last changed, and it still says ${active ? `"${active.content}" is in progress` : "that no step is in progress"}. The person sees only that. If steps are done, call TodoWrite now, in the same answer as your next call: those steps completed, the next one in_progress. If this step is not done yet, go on.`);
+      this.patience *= 2;
+    } else if (this.quiet >= STALE_AFTER) {
+      out.push(`The step list has not changed for a while:\n${listed(todos)}\nIf a step is done or the plan is different now, call TodoWrite with the whole list as it stands. If it is right, go on.`);
+    } else return;
+    this.quiet = this.writes = 0;
   }
 
   /**
