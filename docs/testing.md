@@ -112,7 +112,7 @@ Steps (one key each):
 | `js: <expression>` | waits for the expression, evaluated in the page, to be truthy |
 | `api: { path, method?, body?, status?, has? }` | a request from the page (its origin and sign-in); a GET is asked again until its status (2xx by default) and `has` hold, any other method is sent once |
 | `viewport: 375` | a phone (375x812, touch, 2x; `375xH` is one whose view gave way to its keyboard); `1440` or `WxH` for a desktop |
-| `device: linux-phone` | the desktop client on a phone with Phosh (`DEVICES` in `cases.ts`): 419x936, a mouse as its main pointer, touch points, the client's user agent; before the first `goto`. A `viewport: 419x726` after it is its view above its keyboard, the screen stays |
+| `device: linux-phone` | the desktop client on a phone with Phosh (`DEVICES` in `cases.ts`): 419x936, a mouse as its main pointer (as the client said until 0.6.7), touch points, the client's user agent; before the first `goto`. A `viewport: 419x726` after it is its view above its keyboard, the screen stays |
 | `safeArea: { top?, bottom? }` | what the page reads as `env(safe-area-inset-*)`, in pixels: an iPhone's status bar and home indicator are 59 and 34 |
 | `reload: true` | reloads and waits for the panel |
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |

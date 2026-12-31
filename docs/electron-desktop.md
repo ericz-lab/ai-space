@@ -64,7 +64,7 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
   the window (`-webkit-app-region`), and the name opens the switcher's menu by
   `aispace://spaces?x=…&y=…`. The bar comes back for what the page cannot hold: tabs, the client's
   settings, downloads, a Space out of reach and an access layer's sign-in. A narrow window (the
-  page's phone layout), Windows and Linux always have it. `shellTop` in `src/main/index.ts`
+  page's phone layout), Windows and Linux always have it, but for [a Linux phone](#on-a-linux-phone), which has none. `shellTop` in `src/main/index.ts`
   decides; the page's side is `src/web/shell/client-window.ts`.
 - **Where things open.** What the client itself is asked to open (menus, tray, notifications,
   `aispace://` links, `--open`, Quick Chat) goes into the shell by its links (`#page=inbox`,
@@ -95,11 +95,50 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
 - **Out of reach.** What is open stays, under a line with Retry. A page that could not load is a card,
   and loads by itself when the Space is back. A start without the Space shows that card, where the
   bundled panel shows its last answers.
-- **Narrow.** Under 900 px the shell's list is a drawer, as in a browser; the window is at least 820.
+- **Narrow.** Under 900 px the shell's list is a drawer, as in a browser; the window is at least 820. [A phone's](#on-a-linux-phone) has no least size.
 
 Not as in the bundled panel: Develop's Preview is the browser's frame
 ([The Develop preview](#the-develop-preview) needs the client's bridge), and an app of this computer
 opens through the Space unless the person turns the shell's own switch for it on.
+
+### On a Linux phone
+
+On a phone with Linux (Phosh, for one) the client is an app of the phone. It finds that out by itself, once, before
+its first window: Linux lists a touchscreen in `/proc/bus/input/devices`, and the screen is at most 480 px on its
+short side (`src/main/linux/phone.ts`; the rule is the page's, `phoneDevice` in `src/web/by-finger.ts`). A mouse beside
+it, a remote desktop's among them, changes nothing, and neither does the size of the window. No setting turns it on
+or off. A computer, a narrow window and a laptop with a touchscreen stay as they are.
+
+- **No bar, no window buttons, no least size.** The window has what the phone leaves it, and its size is not kept.
+  The Space's page has all of it: `data-client-window` says `phone`, the page keeps its phone layout on its side too
+  and answers with the height of its head. The system's own gestures leave the app and end it.
+- **The sheet** (`PhoneSheet` in `src/renderer/shell/Phone.tsx`), up from the lower edge, has what the bar had. The
+  page opens it from its drawer's foot, "Spaces", by the link the iPhone and Android clients take (`aispace://spaces`).
+  The page behind it is a picture meanwhile (`view.freeze`), since a view is always over the window's own page.
+- **A line of the client's** (`PhoneHead`, 52 px) is there only where no page draws a head: an app's tab has a way back,
+  its name and the sheet; a Space that is out of reach, wants a sign-in or is too old for the shell has its name, which opens
+  the sheet. The first launch has none.
+
+| In the bar | On a phone |
+|---|---|
+| The Space switcher, its state, Edit Connections | the sheet: Spaces |
+| Tabs, select and close | the sheet: Open Tabs; the way back in the tab's line returns to the Space and keeps the tab |
+| Back, Forward, Reload, Open in Browser, Close of a tab | the sheet, over a tab |
+| Back and Forward in the Space | its own pages' ways back; Reload is in the sheet |
+| Downloads | a notification at the start and the end (a press opens the file); the sheet: Downloads, once there is one |
+| The client's settings | the sheet, and the Space's Settings under "This phone" |
+| Updates | the page's notice over the drawer's foot; the sheet; Settings › General |
+| Minimize, maximize, close, dragging | the phone's own |
+
+- **Left out**: Quick Chat, Quick Order with the screenshot editor, voice in any app, Live Desk, the floating ball, the
+  desk pet and the tray (`featuresFor` in `src/main/features/index.ts`), with their settings (`hasSection`).
+  `aispace://chat?agent=…&text=…` begins a new conversation in the Space instead. In General, "Keep running in the
+  background" is the tray's switch.
+- **A finger.** Chromium on Linux takes every phone for a computer with a mouse. The client says otherwise
+  (`FINGER_SETTINGS`), so `pointer: coarse` and `hover: none` hold for each page and app in it, and what shows only
+  under a pointer is shown always. The [low keyboard](unified-shell.md#as-built-the-start) is told by the screen, as before.
+- **Words.** What says "this computer" says "this phone" (`phoneWords`).
+- `--phone --size=419x936` draws all of it on a computer.
 
 ### The panel inside the window
 
@@ -1869,6 +1908,9 @@ self-test, which checks that it gets the keyboard, and the floating ball in its 
     microphone to the system's page and a restart, neither of them opened; `shell-<place>-*` are the pictures;
   - `older` (the fake Space with `--older`): the panel this client carries opens for a Server from
     before the shell, and an app opens from it;
+  - `phone` (`drive-phone`, `src/main/drive/phone.ts`, with `--phone`): no bar on any page, the sheet from the drawer
+    and from a tab's line, and everything it has pressed once: each part at least 44 px high and inside the screen; `drive-phone-not`:
+    a Linux computer has its bar, its three buttons and its least size. `phone-*` are the pictures, upright and on its side;
   - `language` (`drive-language-zh`, `-system`, no forced language: `--lang` leaves the panel's
     report out): a client saved in Chinese, and one on "system", start in that language; English and
     Chinese picked in turn in Settings, two picks at once, and the client's own setting each change
