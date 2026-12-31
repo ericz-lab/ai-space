@@ -129,6 +129,21 @@ export function shownPath(ctx: Pick<ToolContext, "cwd">, path: string): string {
   return path !== ctx.cwd && within(ctx.cwd, path) ? slashed(relative(ctx.cwd, path)) : path;
 }
 
+/** Typographic quotes, dashes and spaces as the plain ones people type. */
+export const quotes = (s: string) => s.replace(/[\u2018\u2019\u201A\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u00A0\u2002-\u200A\u202F\u3000]/g, " ");
+/** Text as the eye takes it: also without invisible characters, and full-width or taken-apart letters as the usual ones. */
+export const asSeen = (s: string): string => quotes(s).replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]|[\uFE00-\uFE0F]/g, "").normalize("NFKC");
+
+/** The first character that differs, by its code, when one of the two is none that is on every keyboard. */
+export function oddOne(there: string, yours: string, whose: string): string {
+  const a = [...there], b = [...yours], at = a.findIndex((c, i) => c !== b[i]);
+  const named = (c: string | undefined) => (c ? `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}${asSeen(c).trim() ? ` (${c})` : ""}` : "nothing");
+  const [c, d] = at < 0 ? [undefined, b[a.length]] : [a[at], b[at]];
+  // More text behind the end is no odd character.
+  if (c && d === undefined && asSeen(c).trim()) return "";
+  return /[^\x00-\x7e]/.test(`${c ?? ""}${d ?? ""}`) ? `has ${named(c)} where ${whose} ${named(d)}` : "";
+}
+
 /** The system says no: by the mode, or on macOS because the person did not let the app in. */
 export const isDenied = (e: unknown): boolean => ["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException | null)?.code ?? "");
 
@@ -162,6 +177,9 @@ export async function missingFile(ctx: ToolContext, path: string): Promise<strin
   }
   const name = basename(path).toLowerCase(), stem = basename(name, extname(name));
   const names = await readdir(dir).catch(() => []);
+  const twin = names.find((n) => asSeen(n) === asSeen(basename(path)));
+  const odd = twin && oddOne(twin, basename(path), "you wrote");
+  if (odd) return `${said} Did you mean ${join(dir, twin)}? It ${odd}. Write the name with that character; in Bash, a ? in its place fits it.`;
   const near = names.filter((n) => n.toLowerCase() === name || basename(n, extname(n)).toLowerCase() === stem || (stem.length > 3 && n.toLowerCase().includes(stem))).slice(0, 5);
   return near.length ? `${said} Did you mean ${near.map((n) => join(dir, n)).join(" or ")}?` : `${said} The working directory is ${shellDir(ctx)}. Use Glob to find the file.`;
 }

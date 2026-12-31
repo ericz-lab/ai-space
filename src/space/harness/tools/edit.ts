@@ -1,7 +1,7 @@
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { clip } from "../../text.ts";
-import { alone, missingFile, pathIn, unseen, writeWhole } from "../files.ts";
+import { alone, asSeen, missingFile, oddOne, pathIn, quotes, unseen, writeWhole } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
@@ -72,7 +72,6 @@ export function withoutNumbers(s: string): string | null {
   return full.length && full.every((l) => NUMBERED.test(l)) ? lines.map((l) => l.replace(NUMBERED, "")).join("\n") : null;
 }
 
-const quotes = (s: string) => s.replace(/[\u2018\u2019\u201A\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u00A0\u2002-\u200A\u202F\u3000]/g, " ");
 const squeezed = (s: string) => s.replace(/\s+/g, " ").trim();
 const unescaped = (s: string) => s.replace(/\\(n|t|"|'|\\)/g, (_, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c));
 
@@ -121,23 +120,44 @@ function nearest(lines: string[], wanted: string[]): number | null {
 
 const excerpt = (lines: string[], from: number, n: number) => lines.slice(from, from + Math.min(n, 30)).map((l) => (l.length > 400 ? `${l.slice(0, 400)}…` : l)).join("\n") + (n > 30 ? "\n…" : "");
 
+/** The character by which the file's line is not the one that was given, when that cannot be seen in it. */
+function oddLine(lines: string[], goal: string[], at: number): string {
+  const plain = (s: string) => s.replace(/[ \t]+/g, " ").replace(/^ | $/g, "");
+  for (const [j, line] of lines.entries()) {
+    let from = 0;
+    // One line may have been given in part.
+    if (goal.length === 1 && line.length <= 2000 && asSeen(line).includes(asSeen(goal[0]!))) while (from < line.length && !asSeen(line.slice(from)).startsWith(asSeen(goal[0]!))) from++;
+    const odd = oddOne(plain(line.slice(from)), plain(goal[j]!), "old_string has");
+    if (odd) return `Line ${at + j + 1} ${odd}.`;
+  }
+  return "";
+}
+
 /** Why `wanted` is not in the file and what stands there instead: the model's next call should be the right one. */
 export function explainMiss(text: string, wanted: string, next: string, path: string): string {
   const said = `old_string is not in ${path}, so nothing was changed.`;
   const lines = text.split("\n"), goal = wanted.replace(/^\n+|\n+$/g, "").split("\n");
   const range = (at: number) => (goal.length === 1 ? `line ${at + 1}` : `lines ${at + 1} to ${Math.min(lines.length, at + goal.length)}`);
-  const there = (at: number, why: string) => `${said} ${why} The file has at ${range(at)}:\n${excerpt(lines, at, goal.length)}\n\nCopy that text exactly into old_string and try again.`;
+  const there = (at: number, why: string, look = true) => {
+    const odd = look ? oddLine(lines.slice(at, at + goal.length), goal, at) : "";
+    return `${said} ${why}${odd && ` ${odd}`} The file has at ${range(at)}:\n${excerpt(lines, at, goal.length)}\n\nCopy that text exactly into old_string and try again.${odd && " If you cannot write that character, choose an old_string without it."}`;
+  };
   const at = windowOf(lines, goal, squeezed);
   if (at >= 0) return there(at, "Only spaces, tabs or indentation differ.");
   const quoted = windowOf(lines, goal, (s) => squeezed(quotes(s)));
   if (quoted >= 0) return there(quoted, "Only quotation marks, dashes or special spaces differ (“ is not \").");
   if (wanted.includes("\\") && text.includes(unescaped(wanted))) return `${said} It is there without the extra backslashes: write line breaks and quotes in old_string as they are in the file, not as \\n or \\".`;
   if (next.length > 10 && text.includes(next)) return `${said} new_string is in the file already (line ${lineAt(text, text.indexOf(next))}): the change may have been made before. Read the file to check.`;
+  const seen = (s: string) => squeezed(asSeen(s.replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))));
+  const sought = goal.length === 1 && seen(wanted);
+  let same = windowOf(lines, goal, seen);
+  if (same < 0 && sought) same = lines.findIndex((l) => l.length <= 2000 && seen(l).includes(sought));
+  if (same >= 0) return there(same, "Only spaces differ, or characters that look alike.");
   const near = nearest(lines, goal);
   if (near === null) return `${said} Nothing in the file looks like it. Read the file again, or Grep for a word of it.`;
   const j = goal.findIndex((g, i) => g !== lines[near + i]);
   const first = goal.length > 1 && j >= 0 ? ` The first line that differs is line ${near + j + 1}.` : "";
-  return there(near, `The nearest text is different.${first}`);
+  return there(near, `The nearest text is different.${first}`, false);
 }
 
 // ---------------------------------------------------------------- the answer

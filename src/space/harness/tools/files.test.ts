@@ -101,6 +101,16 @@ describe("Read", () => {
     expect(found.text).toContain("there are more");
   });
 
+  test("a name that only looks the same is told, not opened", async () => {
+    const ctx = fresh(), name = "Shot at 3.04.05\u202FPM.txt";
+    writeFileSync(join(ctx.root, name), "x");
+    writeFileSync(join(ctx.root, "\u201Cnotes\u201D.md"), "x");
+    const got = await call(readTool, { file_path: "Shot at 3.04.05 PM.txt" }, ctx);
+    expect(got).toMatchObject({ isError: true, text: expect.stringContaining(`Did you mean ${join(ctx.root, name)}? It has U+202F where you wrote U+0020`) });
+    expect((await call(writeTool, { file_path: "a/Shot.txt", content: "" }, ctx)).isError).toBeUndefined();
+    expect((await call(editTool, { file_path: '"notes".md', old_string: "x", new_string: "y" }, ctx)).text).toContain("It has U+201C (\u201C) where you wrote U+0022 (\")");
+  });
+
   test("shows pictures, refuses binaries and directories, says what is close to a missing name", async () => {
     const ctx = fresh();
     writeFileSync(join(ctx.root, "p.png"), PNG);
@@ -227,6 +237,20 @@ describe("Edit", () => {
     expect((await edit("}\\nconst s", "x")).text).toContain("extra backslashes");
     expect((await edit("gone", 'const s = "hi";')).text).toContain("already (line 4)");
     expect((await edit("zzzzqqqq", "x")).text).toContain("Nothing in the file looks like it");
+  });
+
+  test("names the character that differs when the text looks the same", async () => {
+    const { edit } = await editing("const a\u200B = 1;\n\u4F60\u597D\uFF0C\u4E16\u754C\uFF01\n\u1112\u1161\u11AB\nit\u2019s\nok \u2714\uFE0F done\na\u00A0b c\n");
+    const miss = async (old: string) => (await edit(old, "x")).text;
+    expect(await miss("const a = 1;")).toMatch(/look alike.*Line 1 has U\+200B where old_string has U\+0020/s);
+    expect(await miss("a = 1")).toContain("Line 1 has U+200B where old_string has U+0020");
+    expect(await miss("\u4F60\u597D,\u4E16\u754C!")).toContain("Line 2 has U+FF0C (\uFF0C) where old_string has U+002C (,)");
+    expect(await miss("\uD55C")).toContain("Line 3 has U+1112");
+    expect(await miss("it\\u2019s")).toContain("Line 4 has U+2019 (\u2019) where old_string has U+005C (\\)");
+    expect(await miss("ok \u2714 done")).toContain("Line 5 has U+FE0F where old_string has U+0020");
+    expect(await miss("done\u00A0")).not.toContain("U+");
+    expect(await miss("a  =")).not.toContain("where old_string has nothing");
+    expect(await miss("a b c")).toContain("Line 6 has U+00A0 where old_string has U+0020");
   });
 
   test("takes Read's line numbers out", async () => {
