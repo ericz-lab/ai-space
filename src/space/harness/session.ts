@@ -64,6 +64,7 @@ const entry: Decoder<SessionEntry> = tagged("type", {
   message: object({ type: oneOf(["message"]), ...line, message, usage: lenient(optional(usage)), model: lenient(optional(string)), meta: lenient(optional(boolean)), steer: lenient(optional(boolean)) }),
   compact: object({ type: oneOf(["compact"]), ...line, summary: string, trigger: oneOf(["manual", "auto"]), preTokens: number, kept: array(string) }),
   todos: object({ type: oneOf(["todos"]), ...line, todos: array(object({ content: string, activeForm: string, status: oneOf(["pending", "in_progress", "completed"]) })) }),
+  trimmed: object({ type: oneOf(["trimmed"]), ...line, ids: array(string) }),
 });
 const head: Decoder<SessionHead> = object({ type: oneOf(["session"]), version: (): 1 => 1, id: string, cwd: string, at: string, from: lenient(optional(string)), name: lenient(optional(string)) });
 

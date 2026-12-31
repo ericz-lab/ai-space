@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactAt, compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
+import { Fit } from "./fit.ts";
 import { estimateTokens } from "./model.ts";
 import { createSessionStore } from "./session.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
@@ -278,4 +279,19 @@ test("old long results give way to a note at three quarters of the way, and stay
   expect(less[2]!.content.slice(1)).toEqual(messages[2]!.content.slice(1));
   // The same again although there is room now: the cache goes on matching.
   expect(trimOldResults(messages, { ...at, tokens: 5_000 })).toEqual(less);
+});
+
+test("what was trimmed is trimmed for a side question and after a resume too", () => {
+  const s = session(user("go"), ...Array.from({ length: 6 }, (_, i) => [assistant(call(`c${i}`)), user(result(`c${i}`, `${i} `.repeat(9900)))]).flat());
+  const fit = (of: Session) => new Fit(of, { client: scriptedModel(), env: env(40_000), model: () => "m", effort: () => undefined, todos: () => [] });
+  const sent = fit(s).messages([], []);
+  expect(sent).not.toEqual(s.context());
+  // The vendor counted the trimmed conversation, so nothing says how long the whole one is.
+  say(s, assistant("done"), { usage: { input_tokens: estimateTokens(sent), cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 5 } });
+  for (const copy of [store.open(root, s.head.id)!, store.fork(s, { keep: false }), store.fork(s)]) {
+    say(copy, user("and?"));
+    const again = fit(copy);
+    expect(again.due([], [])).toBe(false);
+    expect(again.messages([], []).slice(0, sent.length)).toEqual(sent);
+  }
 });

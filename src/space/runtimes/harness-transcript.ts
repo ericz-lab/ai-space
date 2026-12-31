@@ -30,8 +30,8 @@ export async function readHarnessTranscript(cwd: string, sid: string, home?: str
 export function harnessLines(entries: readonly SessionEntry[]): HarnessLine[] {
   return entries.flatMap((e): HarnessLine[] => {
     const line = { uuid: e.uuid, timestamp: e.at };
-    // The list of steps is drawn from the calls that wrote it.
-    if (e.type === "todos") return [];
+    // The list of steps is drawn from the calls that wrote it; what is trimmed for the model stays whole for the person.
+    if (e.type === "todos" || e.type === "trimmed") return [];
     if (e.type === "compact") return [{ ...line, type: "system", subtype: "compact_boundary", compactMetadata: { trigger: e.trigger, preTokens: e.preTokens } }];
     const { role, content } = e.message;
     if (role === "assistant") return [{ ...line, type: "assistant", message: { model: e.model, content } }];
