@@ -6,7 +6,7 @@ Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthrop
 
 | term | what it is | here |
 | --- | --- | --- |
-| **AI runtime** | an agent CLI with its own loop and tools | Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness ([runtimes.md](runtimes.md)) |
+| **AI runtime** | an agent CLI with its own loop and tools | Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness, ai-space's own harness ([runtimes.md](runtimes.md)) |
 | **model gateway** | sits between the model vendors and what calls them: holds the keys, picks the vendor, fails over, records what answered. Not a runtime: an app's call that names one of its models needs no runtime, and a runtime may use its Messages API | the built-in one (this page), or [another one](#other-gateways) by its address |
 | **model provider** | the vendor behind a gateway | DeepSeek, Zhipu, Kimi, MiniMax, OpenAI, … |
 
@@ -97,10 +97,10 @@ A kind is never guessed from how a name looks: `whisper-1` on a provider without
 
 ### Tiers
 
-`tiers:` says which model or group answers each ai-space tier through this gateway, for a runtime with `gateway: space` (Claude Code; a deprecated `anthropic-api` one too). Each of the four tiers (`basic`, `junior`, `intermediate`, `advanced`) is any provider's model or a group, so one gateway can serve advanced from GLM and intermediate from DeepSeek. An app that names a gateway model uses no tier: it names the model.
+`tiers:` says which model or group answers each ai-space tier through this gateway, for a runtime with `gateway: space` (Claude Code; a deprecated `anthropic-api` one too) and for [the Space harness](runtimes.md#the-space-harness). Each of the four tiers (`basic`, `junior`, `intermediate`, `advanced`) is any provider's model or a group, so one gateway can serve advanced from GLM and intermediate from DeepSeek. An app that names a gateway model uses no tier: it names the model.
 
 - **No picture tier.** A picture call names its picture model ([model.md](model.md#models)). An older file's `tiers.image` still loads, stays in the file (saving the text tiers keeps it), is read by nothing, and is shown with a warning at boot and on the Pictures group; Settings refuses to set one.
-- **Resolution order**, for a runtime with `gateway: space`: the runtime's own `models:` pin in `runtimes.yaml`, else the gateway's tier, else (Claude Code only) the nearest of those, a lower one first ([Claude Code](#claude-code-gateway)). An `anthropic-api` runtime with neither answers "no model for tier" as before; for pictures its tier is its own pin, never a picture tier.
+- **Resolution order**, for a runtime with `gateway: space`: the runtime's own `models:` pin in `runtimes.yaml`, else the gateway's tier, else (Claude Code and the Space harness) the nearest of those, a lower one first ([Claude Code](#claude-code-gateway)). An `anthropic-api` runtime with neither answers "no model for tier" as before; for pictures its tier is its own pin, never a picture tier.
 - **Checks**: a text tier needs a provider with a `messages` base (a group: at least one member that has it), and a `provider/model` must name a provider of the file. A tier that fails this, for example after its provider was removed, does not stop the file from loading. It stays, with a warning at boot, and its calls fail with the gateway's reason. A tier that is not a string, or an unknown tier name, does stop the file from loading.
 - **Read per call**: runtimes read the gateway's tiers on each call (Claude Code: each process), so a tier saved in Settings applies from the next call without a restart. The same holds for every change Settings → Model gateway makes: the running gateway reads the file again after each save. An open live chat keeps its process, and its tiers, until it ends.
 

@@ -7,6 +7,7 @@ import { createAnthropicApi } from "./anthropic-api.ts";
 import { createClaudeCode } from "./claude-code.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { createDeepseekHarness } from "./deepseek-harness.ts";
+import { createSpaceHarness } from "./space-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./gateway-env.ts";
 import { GATEWAY_RUNTIME, gatewayModelGone, gatewayPick, type GatewayChoices } from "./gateway-models.ts";
@@ -419,6 +420,8 @@ function createAdapter(spec: RuntimeSpec, deps: RegistryDeps): RuntimeAdapter {
       return createAgyCli(spec);
     case "acp":
       return createAcp(spec);
+    case "space-harness":
+      return createSpaceHarness(spec, deps.gateway ? { gateway: deps.gateway } : {});
   }
 }
 

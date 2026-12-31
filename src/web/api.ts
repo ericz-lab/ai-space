@@ -57,7 +57,7 @@ export type MachineInventory = { machine: string; via: "local" | "ssh" | "peer";
 /** The built-in model gateway's tiers: the four text tiers and `image` for pictures (docs/model-gateway.md#tiers). */
 export type GatewayTiers = Partial<Record<"basic" | "junior" | "intermediate" | "advanced" | "image", string>>;
 /** A runtime through the built-in model gateway and its own tier pins as runtimes.yaml has them; `loaded` false until a restart. */
-export type GatewayRuntime = { runtime: string; kind: "claude-code" | "anthropic-api"; models: GatewayTiers; loaded: boolean };
+export type GatewayRuntime = { runtime: string; kind: "claude-code" | "anthropic-api" | "space-harness"; models: GatewayTiers; loaded: boolean };
 /** A provider's key as the page sees it: where it is set and its last four characters, never the key. */
 export type GatewayKey = { state: "workspace" | "environment" | "none"; last4?: string; page: boolean; variable?: string };
 /** One provider of gateway.yaml as Settings → Model gateway shows it (`GET /api/model/gateway`). */

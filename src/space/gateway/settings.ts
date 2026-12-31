@@ -624,10 +624,10 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 }
 
 /**
- * A runtime that answers through the gateway, as the page lists it: Claude Code with `gateway: space`.
+ * A runtime that answers through the gateway, as the page lists it: Claude Code with `gateway: space`, and ai-space's own harness.
  * An `anthropic-api` runtime with `gateway: space` still loads and answers, deprecated, and is not
  * listed: an app names a gateway model instead (docs/model.md#models).
  */
 function throughSpace(spec: RuntimeSpec): boolean {
-  return spec.kind === "claude-code" && spec.gateway === "space";
+  return spec.kind === "space-harness" || (spec.kind === "claude-code" && spec.gateway === "space");
 }

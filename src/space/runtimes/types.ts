@@ -14,7 +14,7 @@ import type { KeptImage } from "./sent-images.ts";
  * runs.
  */
 
-export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli", "agy-cli", "acp"] as const;
+export const RUNTIME_KINDS = ["claude-code", "anthropic-api", "deepseek-harness", "codex-cli", "agy-cli", "acp", "space-harness"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** A runtime's name in the configuration and in the ledger (`claude`, `api`, `dsh`). */
@@ -152,6 +152,7 @@ const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
   "agy-cli": { plan: true, effort: true, steer: false, fork: false, compact: true, aside: true },
   "anthropic-api": { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
   acp: { plan: false, effort: false, steer: false, fork: false, compact: false, aside: false },
+  "space-harness": { plan: true, effort: true, steer: true, fork: true, compact: true, aside: true },
 };
 
 /** A runtime's chat features: its own where it tells them, else its kind's; all false for a runtime that does not chat. */
@@ -579,11 +580,26 @@ export type AcpSpec = {
   modes: AcpModes;
 };
 
+/**
+ * ai-space's own agent harness (docs/harness.md): `space harness` of this very installation, speaking
+ * Claude Code's protocol, for chat and agent runs on this machine. Its model always comes through the
+ * built-in model gateway, so there is nothing to install, sign in to or configure but the tiers.
+ */
+export type SpaceHarnessSpec = {
+  name: string;
+  kind: "space-harness";
+  gateway: "space";
+  /** The command in place of this installation's own (tests); runtimes.yaml has no key for it. */
+  bin?: string[];
+  /** Where its sessions are, in place of the workspace's (tests). */
+  home?: string;
+};
+
 export const MODEL_TIERS = ["basic", "junior", "intermediate", "advanced"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
 export type TierModels = Partial<Record<ModelTier, string>>;
 
-export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec | AgyCliSpec | AcpSpec) & { models?: TierModels };
+export type RuntimeSpec = (ClaudeCodeSpec | AnthropicApiSpec | DeepseekHarnessSpec | CodexCliSpec | AgyCliSpec | AcpSpec | SpaceHarnessSpec) & { models?: TierModels };
 
 export type RuntimesConfig = {
   /**

@@ -151,6 +151,26 @@ export const KIND_TRAITS = {
     overSsh: false,
     defaultModelChoice: false,
   },
+  "space-harness": {
+    // Not a CLI to look for: it is this installation's own command, there whenever ai-space is.
+    cli: null,
+    // The gateway's trace says what a turn cost.
+    priceVendor: null,
+    chatImages: "always",
+    chatImagesRefusal: null,
+    resumeAt: "always",
+    // Its session's lines are read as Claude Code's (harness-transcript.ts).
+    rewind: "claude-lines",
+    // It answers no requests (capabilities.complete is false): an app's plain answers go to the gateway itself.
+    fullCompletion: false,
+    serviceTier: false,
+    completionTools: "none",
+    completionFiles: false,
+    manifestTools: true,
+    stepTool: "TodoWrite",
+    overSsh: false,
+    defaultModelChoice: false,
+  },
 } as const satisfies Record<RuntimeKind, KindTraits>;
 
 /** The agent CLIs in the order the inventory and the status table list them. */

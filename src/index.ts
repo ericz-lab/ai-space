@@ -1883,6 +1883,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   void remoteAccess.start().catch((e) => console.error(`[remote] ${(e as Error).message}`));
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);
   modelGateway.listen("base" in gatewayAt ? gatewayAt.base : undefined, "reason" in gatewayAt ? gatewayAt.reason : undefined);
+  // The probe at boot may have looked before the gateway had an address: what answers through it is looked at again now.
+  void runtimeHealth.probe(probeTargets(runtimes).filter(({ spec }) => "gateway" in spec && spec.gateway === "space"));
   if (modelGateway.enabled && "reason" in gatewayAt) console.error(`[model-gateway] ${gatewayAt.reason}`);
   console.log(`[space] listening on http://${config.host}:${server.port} · workspace ${ws.home} · apps ${registry.list().length}${peers.names().length ? ` · peers ${peers.names().join(", ")}` : ""}${config.hubToken ? " · serving /api/peer as " + config.name : ""}${terminal.enabled ? ` · terminal ${terminal.backend}` : ""}${router.enabled ? ` · router ${config.router.backend} :${config.router.port}` : ""} · services by ${supervisor.mode} · runtimes ${runtimes.describe()} (${loaded.source})${gatewayLoaded.loaded ? ` · model gateway ${gatewayLoaded.loaded.config.providers.map((p) => p.name + (gatewayLoaded.loaded!.config.off[p.name] ? " (off)" : "")).join(", ")}` : ""}`);
   uptime.start({ version, edition: EDITION });

@@ -67,6 +67,9 @@ function lib(): Locker {
   return (locker ??= process.platform === "win32" ? windowsLocker() : posixLocker());
 }
 
+/** An exclusive hold on `path`, made when missing, until it is given back or this process ends; undefined while somebody has it. */
+export const holdFile = (path: string): (() => void) | undefined => lib().take(path, true);
+
 export type Holder = { pid: number; port?: number; edition?: string; version?: string; startedAt: string };
 
 export class WorkspaceBusy extends Error {

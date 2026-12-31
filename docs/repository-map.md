@@ -73,6 +73,7 @@ Platform services, one doc each:
 
 - `scheduler.md` (scheduled and event-driven tasks)
 - `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
+- `harness.md` (ai-space's own agent harness: what it does, its protocol, files, sandbox and eval)
 - `hooks.md` (webhooks: signed requests from outside that start tasks)
 - `messengers.md` (talking to an agent from a chat app, Feishu first)
 - `notify.md` (chat notifications, the inbox and replying from it)
@@ -187,6 +188,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
 
+`harness-eval/` (`bun scripts/harness-eval/run.ts`: ai-space's own agent harness and Claude Code on the same tasks with the same model; docs/harness.md#the-eval): `run.ts` (the runner, what is judged and kept), `types.ts` (what a task, a run and a result are), `tasks/` (the tasks by feature), `checks.ts` (what they are judged by), `driver.ts` (one conversation over the `stream-json` protocol), `events.ts` (calls and the step list read from the stream), `engines.ts` (how each engine is started), `relay.ts` (the model's address: the key, the count, the faults), `model.ts` (where the model answers, from gateway.yaml), `sandbox.ts` (the outer sandbox), `report.ts` (the Markdown), `testing-engine.ts` (a stand-in engine for the tests).
+
 `relay-load.ts` (`bun scripts/relay-load.ts`: what a relay costs in memory, per idle Space and per connection, with everything on this machine; docs/remote.md#what-one-machine-holds).
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
@@ -224,7 +227,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`code.ts` (`space` alone, `space code` and `space -p`: the flags and which conversation to open, docs/cli.md#space-in-a-terminal), `dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `remote.ts` (`space remote`: a device let in from a terminal, docs/remote.md#in-a-terminal), `relay.ts` and `relay-main.ts` (the command without the panel, for a machine that is only a relay; docs/remote.md#running-a-relay), `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `hook.ts` (`space hook`, docs/hooks.md), `messenger.ts` (`space messenger`, docs/messengers.md), `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
+- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`code.ts` (`space` alone, `space code` and `space -p`: the flags and which conversation to open, docs/cli.md#space-in-a-terminal), `dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `remote.ts` (`space remote`: a device let in from a terminal, docs/remote.md#in-a-terminal), `relay.ts` and `relay-main.ts` (the command without the panel, for a machine that is only a relay; docs/remote.md#running-a-relay), `browser.ts` (docs/browser.md), `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `hook.ts` (`space hook`, docs/hooks.md), `messenger.ts` (`space messenger`, docs/messengers.md), `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `ops.ts` (`space ops`, docs/ops.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `harness.ts` (`space harness`: ai-space's own agent harness as a process, docs/harness.md#protocol), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `app-catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`app-new-space.yaml`, `app-new-files.txt`).
 
@@ -539,6 +542,55 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `settings-media.ts` (the Speech and Image groups' routes and tests), its prices come from `src/space/prices/` (above).
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
+
+### src/space/harness/
+
+ai-space's own agent harness (docs/harness.md): the loop that asks a model, runs the tools it calls and goes on until the work is done. The runtime that starts it is `src/space/runtimes/space-harness.ts`.
+
+The conversation:
+
+- `types.ts` (the contracts the parts hand each other)
+- `assemble.ts` (one process's parts put together), `settings.ts` (the person's and the project's settings, and which project is trusted with what)
+- `engine.ts` (one conversation: its turns and what waits for the next, cards, subagent runs, `/compact`, `/btw`, `/status`) with `process.test.ts` (the real command over Claude Code's live protocol)
+- `loop.ts` (one turn: the model, its tool calls, the next step; a conversation, a side question and every subagent run on it)
+- `model.ts` (Anthropic Messages over SSE: retries, errors by kind, a model's limits)
+- `cost.ts` (tokens and money of the process, by model)
+- `protocol.ts` (Claude Code's `stream-json`, the lines read and written)
+- `session.ts` (conversations on disk: append-only, resumed, forked, rewound; `repair` makes a history the API takes)
+- `compact.ts` (when a conversation is too long, and the summary that takes the place of its earlier part), `fit.ts` (keeps a conversation within the model's window)
+
+What the model is told:
+
+- `prompt.ts` (the system prompt, the same to the byte for a whole conversation)
+- `reminders.ts` (short words in the messages when something changed)
+- `instructions.ts` (AGENTS.md and CLAUDE.md with their imports), `skills.ts` (skills and `/name`), `memory.ts` (facts kept between conversations)
+
+What a tool call may do:
+
+- `permissions.ts` (the modes and the rules, in Claude Code's syntax), `hooks.ts` (the person's own commands around a call and a turn's end)
+- `command.ts` (what a shell command does, read without running it), `real-path.ts` (where a path really leads), `shell-path.ts` (the file a path in a command means, also in Git Bash's names), `secrets.ts` (the files with keys or tokens and the Server's ports, which commands are kept from)
+- `sandbox.ts` (Seatbelt on macOS, bubblewrap on Linux)
+- `process-group.ts` (a program and all it starts, ended as one), `windows.ts` (job objects and start times, which Windows has in place of process groups and `ps`)
+- `files.ts` (what the file tools share: paths, what the agent has seen of a file, whole writes), `walk.ts` (a directory's files without the ignored ones), `output.ts` (long output cut, the whole kept in a file), `html-text.ts` (a page as text)
+
+Tools of others: `mcp.ts` (MCP servers over stdio and HTTP).
+
+Several agents:
+
+- `agents.ts` (subagents: their kinds, tools and results), `agent-session.ts` (a subagent's messages as a session in memory), `jobs.ts` (work that goes on after its call), `worktree.ts` (a git worktree for one of them)
+- `mail.ts` (sessions that find each other and send messages), `swarm.ts` (a swarm's board in SQLite)
+
+Tests ask no model: `testing-model.ts` answers from a script, `testing-server.ts` does so over HTTP, `testing-context.ts` is a tool's surroundings, `testing-team.ts` an agent with subagents, `testing-mcp.ts` an MCP server.
+
+### src/space/harness/tools/
+
+The harness's tools, one file each; the model reads their descriptions, so a change of words there is a change of behaviour (docs/harness.md#the-eval):
+
+- `define.ts` (a tool from one description of its parameters: the schema, and the check and repair of what a model sends)
+- `index.ts` (the tools every agent starts from)
+- `read.ts`, `write.ts`, `edit.ts`, `glob.ts`, `grep.ts` (files), `bash.ts` (commands, also in the background), `web-fetch.ts` (a page as text)
+- `plan.ts` (`TodoWrite`, `ExitPlanMode`), `ask.ts` (`AskUserQuestion`)
+- `team.ts` (the tools for working with others, together): `agent.ts` (`Agent`), `sessions.ts` (child sessions and messages), `swarm.ts` (`Swarm`, `Board`).
 
 ### src/space/hooks/
 
@@ -871,6 +923,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `acp-peer.ts` (the Agent Client Protocol's transport, shared by all that speak it), `acp.ts` / `acp-live.ts` / `acp-presets.ts` (any ACP agent declared as `kind: acp`, docs/runtimes.md#acp-agents)
 - `codex-cli.ts` (text completions, local or SSH; local agent runs, persistent chat, and images through its image tool)
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
+- `space-harness.ts` (ai-space's own harness as a runtime, docs/runtimes.md#the-space-harness: this installation's `space harness` over Claude Code's protocol, its model from the built-in model gateway) with `space-harness.bunfig.toml` (the empty Bun configuration that keeps a project's own out of it) and `harness-transcript.ts` (its sessions as the lines of a Claude Code transcript)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
 - `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)
@@ -1124,7 +1177,7 @@ One service per workspace: `start` holds an exclusive lock on `<workspace>/run/s
 
 ### src/space/paths.ts
 
-The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
+The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`) and the command that runs its `space harness` (`spaceHarnessCommand`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
 
 ### src/space/port.ts
 

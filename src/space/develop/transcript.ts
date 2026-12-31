@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { readHarnessLines } from "../runtimes/harness-transcript.ts";
 import { keptImages, namedImage } from "../runtimes/sent-images.ts";
 import { OUTPUT_MAX, clipOutput } from "../runtimes/tool-text.ts";
 import { abandonedLines, claudeTranscriptPath } from "../runtimes/transcripts.ts";
@@ -9,8 +10,9 @@ import { abandonedLines, claudeTranscriptPath } from "../runtimes/transcripts.ts
  * it builds a running turn with), with only what the page reads and every long text clipped.
  *
  * Read from the session's directory and its conversation's id, as the agent's transcript route reads
- * them. Null when the conversation has no Claude Code transcript (another runtime, or not written yet):
- * the page then reads the agent's transcript route instead.
+ * them. The Space harness's own records are turned into the same lines (runtimes/harness-transcript.ts).
+ * Null when the conversation has neither (another runtime, or not written yet): the page then reads the
+ * agent's transcript route instead.
  */
 
 const TEXT_MAX = 12_000;
@@ -105,9 +107,8 @@ export function pageLine(raw: unknown): Rec | null {
   return null;
 }
 
-/** A Claude Code transcript's lines as the page reads them, the newest `max` of them. */
-export function pageLines(jsonl: string, max = LINES_MAX): Rec[] {
-  const out: Rec[] = [];
+/** A transcript's text as its lines. */
+function linesOf(jsonl: string): unknown[] {
   const events: unknown[] = [];
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
@@ -117,6 +118,13 @@ export function pageLines(jsonl: string, max = LINES_MAX): Rec[] {
       /* a torn last line while the CLI writes */
     }
   }
+  return events;
+}
+
+/** A Claude Code transcript's lines as the page reads them, the newest `max` of them. */
+export function pageLines(transcript: string | readonly unknown[], max = LINES_MAX): Rec[] {
+  const events = typeof transcript === "string" ? linesOf(transcript) : transcript;
+  const out: Rec[] = [];
   const abandoned = abandonedLines(events);
   for (const ev of events) {
     const kept = abandoned.has(ev) ? null : pageLine(ev);
@@ -125,8 +133,8 @@ export function pageLines(jsonl: string, max = LINES_MAX): Rec[] {
   return out.length > max ? out.slice(-max) : out;
 }
 
-/** The session's Claude Code transcript as page lines; null when there is none. */
-export async function readSessionLines(cwd: string, sid: string, home = homedir(), max?: number): Promise<Rec[] | null> {
+/** A conversation's own lines, as Claude Code or the Space harness keeps them; null when neither has it. */
+export async function readRawLines(cwd: string, sid: string, home = homedir()): Promise<readonly unknown[] | null> {
   let path: string;
   try {
     path = claudeTranscriptPath(cwd, sid, home);
@@ -134,6 +142,11 @@ export async function readSessionLines(cwd: string, sid: string, home = homedir(
     return null;
   }
   const file = Bun.file(path);
-  if (!(await file.exists())) return null;
-  return pageLines(await file.text(), max);
+  return (await file.exists()) ? linesOf(await file.text()) : readHarnessLines(cwd, sid);
+}
+
+/** The session's transcript as page lines; null when there is none. */
+export async function readSessionLines(cwd: string, sid: string, home?: string, max?: number): Promise<Rec[] | null> {
+  const lines = await readRawLines(cwd, sid, home);
+  return lines && pageLines(lines, max);
 }

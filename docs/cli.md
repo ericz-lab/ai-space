@@ -84,6 +84,7 @@ Rules:
 | Command | Does | Route or file |
 | --- | --- | --- |
 | `space` / `space code [PATH] [-c \| -r [ID]] [--on MACHINE] [--model M] [--permission ask\|edit\|plan\|full] [--effort E] [-p WORDS\|- [--deny]]` | a conversation with the Developer in a directory, in the terminal; `-p` sends one message and prints the answer ([below](#space-in-a-terminal)) | `/api/develop/*`, `/api/agents/space/developer/*`, `/api/conversations`; the same under `/api/peers/:peer/` with `--on` |
+| `space harness -p [PROMPT] [flags]` | ai-space's own agent as one process per conversation, with Claude Code's flags and `stream-json` over stdio: what the Space harness runtime starts ([harness.md](harness.md#protocol)); by hand it answers one message, from the argument or stdin | the model at `ANTHROPIC_BASE_URL`, disk |
 | `space auth status` / `init [--password-stdin]` / `reset-password [--password-stdin]` / `revoke-sessions [--yes]` / `device-add <name>` / `devices` / `device-revoke <id> [--yes]` | the owner's password, sessions and device credentials of the built-in sign-in ([auth.md](auth.md)); the password is asked without echo or read from stdin, never an argument | disk (`space.db`), works without ai-space |
 | `space app create NAME [--title T] [--description D]` / `space app build NAME` | apps made inside the Space: the source in `app-src/NAME` from the template, packed and installed or upgraded ([app-studio.md](app-studio.md)) | `/api/studio/*` |
 | `space service status` / `install [--root DIR] [--bun PATH]` / `start` / `stop` / `restart` / `remove` / `workspace` | ai-space's own background service on this machine: the systemd user unit on Linux, the LaunchAgent on a Mac, the Task Scheduler task on Windows; `install` is what `deploy/install.sh` runs, `restart` is for after an `.env` edit ([release.md](release.md#the-background-service)) | disk and systemd, launchd or Windows Task Scheduler, works without ai-space |
@@ -278,7 +279,7 @@ The backend is a per-machine command template, like `SPACE_SERVICE_STOP`: `SPACE
 ## Where it lives
 
 ```
-bin/space                 exec bun <checkout>/src/index.ts "$@"
+bin/space                 exec bun <checkout>/src/index.ts "$@", without the current directory's bunfig.toml
 src/index.ts              boot() and the services; every command word goes to src/cli/main.ts with boot injected
 src/space/config.ts       loadConfig, openStorage, openBackups: what the entry point and the CLI share
 src/cli/main.ts           global flags, nouns, aliases, help at every level, errors → exit codes
@@ -289,6 +290,7 @@ src/cli/client.ts         url + token resolution (flags, then env, then <workspa
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
 src/cli/common.ts         JSON bodies, confirmations, progress lines, the app a command acts as
 src/cli/task-view.ts      task lookup (<app>/<name>, bare name, id), schedule and target text
+src/cli/harness.ts        `space harness`: its flags, stdin, exit codes; the words reach it unread (`main.ts`)
 src/cli/code.ts           `space` alone, `space code` and `space -p`: the flags, and which conversation to open
 src/cli/code/             that conversation: the Space's side (space.ts, session.ts), the screen (ui/), -p's output (print.ts)
 src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
