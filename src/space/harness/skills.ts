@@ -53,7 +53,7 @@ export async function loadSkills(opts: { cwd: string; /** The harness home. */ h
     const dir = dirname(file);
     const meta = skillMeta(text, basename(dir));
     const field = frontMatter(text);
-    const name = /^[\p{L}\p{N}][\p{L}\p{N}._:-]{0,63}$/u.test(meta.name) ? meta.name : basename(dir);
+    const name = /^[\p{L}\p{N}][\p{L}\p{N}._:-]{0,63}$/u.test(meta.name) ? meta.name : basename(dir).replace(/\s+/g, "-");
     const hint = field("argument-hint");
     byName.set(name, {
       name,
@@ -146,11 +146,14 @@ export function skillTool(skills: () => Skill[] | Promise<Skill[]>): Tool {
     },
     access: () => ({ kind: "none" }),
     async run(input) {
-      const [name = "", ...rest] = input.skill.trim().replace(/^\//, "").split(/\s+/);
-      const args = [...rest, input.args?.trim()].filter(Boolean).join(" ");
       const all = await skills();
       const own = all.filter((s) => s.model);
-      const skill = find(all, name);
+      const said = input.skill.trim().replace(/^\//, "");
+      // The name of a folder may have a space; else what follows one is what the skill should work on.
+      const whole = find(all, said);
+      const [name = "", ...rest] = whole ? [said] : said.split(/\s+/);
+      const args = [...rest, input.args?.trim()].filter(Boolean).join(" ");
+      const skill = whole ?? find(all, name);
       if (!skill && name === "list") return { content: own.map((s) => `- ${s.name}: ${clip(s.description, 200)}`).join("\n") || "There are no skills here." };
       if (!skill) return failed(own.length ? `There is no skill "${name}". The skills are: ${own.map((s) => s.name).join(", ")}. If none fits, do the work without one.` : `There is no skill "${name}", and none are installed here. Do the work without one.`);
       if (!skill.model) return failed(`Only the person can start the skill "${skill.name}", by typing /${skill.name}. Tell them so if it is what they need.`);
