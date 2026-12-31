@@ -27,6 +27,8 @@ export type DashboardServiceOptions = {
   catalogue: () => Catalogue;
   componentExists: (id: string) => boolean;
   /** Whether this Space has been used: it has, or had, an app besides `arriving`, a conversation or an order. */
+  /** The Space's own cards (docs/work.md): offered, but no sign that apps are here. */
+  builtin?: () => Catalogue["widgets"];
   used: (arriving?: string) => boolean;
   /** Told once, when the first dashboards are made in a Space nobody has used. */
   onNew?: () => void;
@@ -63,7 +65,8 @@ export class DashboardService {
 
   /** The apps and widgets a card can show now. */
   offered(): Catalogue {
-    return this.opts.catalogue();
+    const { apps, widgets } = this.opts.catalogue();
+    return { apps, widgets: [...widgets, ...(this.opts.builtin?.() ?? [])] };
   }
 
   get(id: string): Dashboard {
@@ -223,7 +226,7 @@ export class DashboardService {
       if (!p || ref.length > 300 || /\s/.test(ref)) throw new BoardError(400, `items[${n}].ref must be widget:ID, app:ID, component:ID, conversation:ID or dashboard:ID`);
       let widget: string | undefined;
       if (!known.has(ref) || o.w === undefined || o.h === undefined) {
-        if (p.kind === "widget" || p.kind === "app") catalogue ??= this.opts.catalogue();
+        if (p.kind === "widget" || p.kind === "app") catalogue ??= this.offered();
         widget = p.kind === "widget" ? catalogue?.widgets.find((w) => w.id === p.id)?.size : undefined;
         const there = p.kind === "widget" ? widget !== undefined : p.kind === "app" ? catalogue?.apps.includes(p.id) : p.kind === "component" ? this.opts.componentExists(p.id) : p.kind === "dashboard" ? p.id !== self && this.opts.store.get(p.id) !== null : true;
         if (!known.has(ref) && !there) throw new BoardError(400, p.kind === "dashboard" && p.id === self ? "a dashboard cannot hold itself" : `there is no ${p.kind} ${p.id}`);

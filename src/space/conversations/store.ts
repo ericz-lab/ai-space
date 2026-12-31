@@ -73,6 +73,8 @@ export type ConversationRow = {
   unread: boolean;
   pinned: boolean;
   archived: boolean;
+  /** A chat's newest turn is one nobody talks with here (`StartRun.unattended`). */
+  quiet: boolean;
   parentId: string | null;
   createdAt: number;
   lastActiveAt: number;
@@ -83,12 +85,12 @@ export type Owner = { source: "topic" | "develop"; ref: number };
 /** A delegation on this machine: who started which session. */
 export type Link = { toMachine: string; fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
 
-const COLUMN = { sid: "sid", title: "title", titled: "titled", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
+const COLUMN = { sid: "sid", title: "title", titled: "titled", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", quiet: "quiet", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
 type Patch = Partial<Pick<ConversationRow, keyof typeof COLUMN>>;
 
-const SELECT = "SELECT id, source, agent, sid, ref, title, titled, state, run_id AS runId, unread, pinned, archived, parent_id AS parentId, created_at AS createdAt, last_active_at AS lastActiveAt FROM conversations";
-type Read = Omit<ConversationRow, "titled" | "unread" | "pinned" | "archived"> & { titled: number; unread: number; pinned: number; archived: number };
-const rowOf = (r: Read): ConversationRow => ({ ...r, titled: r.titled === 1, unread: r.unread === 1, pinned: r.pinned === 1, archived: r.archived === 1 });
+const SELECT = "SELECT id, source, agent, sid, ref, title, titled, state, run_id AS runId, unread, pinned, archived, quiet, parent_id AS parentId, created_at AS createdAt, last_active_at AS lastActiveAt FROM conversations";
+type Read = Omit<ConversationRow, "titled" | "unread" | "pinned" | "archived" | "quiet"> & { titled: number; unread: number; pinned: number; archived: number; quiet: number };
+const rowOf = (r: Read): ConversationRow => ({ ...r, titled: r.titled === 1, unread: r.unread === 1, pinned: r.pinned === 1, archived: r.archived === 1, quiet: r.quiet === 1 });
 
 const TOPIC_LEAD = `COALESCE(t.agent, '${DIRECTOR_AGENT}')`;
 
@@ -98,7 +100,7 @@ export class ConversationStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
-    addMissingColumns(db, "conversations", { titled: "INTEGER NOT NULL DEFAULT 0" });
+    addMissingColumns(db, "conversations", { titled: "INTEGER NOT NULL DEFAULT 0", quiet: "INTEGER NOT NULL DEFAULT 0" });
   }
 
   all(): ConversationRow[] {
@@ -124,11 +126,11 @@ export class ConversationStore {
     return this.one("source = 'chat' AND run_id = ?", runId);
   }
 
-  add(r: { source: ConversationSource; agent: string; sid?: string | null; ref?: number; title?: string; state?: StoredState; runId?: string | null; createdAt: number; lastActiveAt?: number }): ConversationRow {
+  add(r: { source: ConversationSource; agent: string; sid?: string | null; ref?: number; title?: string; state?: StoredState; runId?: string | null; quiet?: boolean; createdAt: number; lastActiveAt?: number }): ConversationRow {
     const id = crypto.randomUUID();
     this.db
-      .query("INSERT INTO conversations (id, source, agent, sid, ref, title, state, run_id, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, r.source, r.agent, r.sid ?? null, r.ref ?? null, r.title ?? "", r.state ?? "idle", r.runId ?? null, r.createdAt, r.lastActiveAt ?? r.createdAt);
+      .query("INSERT INTO conversations (id, source, agent, sid, ref, title, state, run_id, quiet, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, r.source, r.agent, r.sid ?? null, r.ref ?? null, r.title ?? "", r.state ?? "idle", r.runId ?? null, Number(r.quiet ?? false), r.createdAt, r.lastActiveAt ?? r.createdAt);
     return this.get(id)!;
   }
 

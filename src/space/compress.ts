@@ -52,7 +52,7 @@ export async function gzipped(req: Request, res: Response): Promise<Response> {
 const PACKED = [
   "/api/agents", "/api/agents/runs", "/api/agents/:app/:agent/runs", "/api/agents/:app/:agent/sessions", "/api/agents/:app/:agent/sessions/:sid",
   "/api/peers/:peer/agents/runs", "/api/peers/:peer/agents/:app/:agent/runs", "/api/peers/:peer/agents/:app/:agent/sessions", "/api/peers/:peer/agents/:app/:agent/sessions/:sid",
-  "/api/apps", "/api/services", "/api/widgets", "/api/components", "/api/dashboards", "/api/interface", "/api/conversations",
+  "/api/apps", "/api/services", "/api/widgets", "/api/components", "/api/dashboards", "/api/interface", "/api/conversations", "/api/work",
   "/api/conversations/:id/transcript",
   "/api/develop/projects", "/api/develop/sessions", "/api/develop/sessions/:id/transcript",
   "/api/panel/layout", "/api/tasks", "/api/ops", "/api/app-catalog", "/api/model/inventory",

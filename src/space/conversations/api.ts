@@ -70,7 +70,7 @@ export function createPeerConversationRoutes(service: ConversationService, allow
     "/api/peer/conversations": {
       GET: guarded((req) => {
         service.open.hold(openIn(req), HUB_OPEN_MS);
-        const conversations = shared().sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+        const conversations = shared().map((c) => (service.open.has(c.id) ? { ...c, open: true as const } : c)).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
         const digest = digestOf(conversations);
         return json(new URL(req.url).searchParams.get("known") === digest ? { ok: true, digest, unchanged: true } : { ok: true, digest, conversations });
       }),

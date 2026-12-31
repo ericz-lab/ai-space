@@ -25,6 +25,7 @@ It is the conversation list ([unified-shell.md](unified-shell.md#as-built-the-re
   "waiting": [
     {
       "id": "mac/0d6c…",
+      "group": "waiting",
       "machine": "mac",
       "place": "mac",
       "online": true,
@@ -48,17 +49,18 @@ It is the conversation list ([unified-shell.md](unified-shell.md#as-built-the-re
 | `counts` | All there are; the lists hold at most 50 that wait, 50 that run and 20 that ended |
 | `machines[].name` | The name a peer has here; `null` is this machine, whose own name is `title` |
 | `id` | The conversation's id, `<machine>/<uuid>` for another machine's. It never changes |
+| `group` | The list it is in: `waiting`, `running` or `done` |
 | `machine`, `place` | Its machine as in `machines[].name`, and the word to show for it |
 | `online`, `heardAt` | `false`: the machine does not answer; the row is what it said at `heardAt` (`null`: never heard) |
 | `title`, `project`, `agent` | What it is about; the Develop project, or `null`; who works, `<app>/<agent>` |
 | `since` | When it began to wait, began to run, or ended |
-| `ask` | In `waiting`: `permission` (allow or refuse) or `question`; the first request in one line, secrets hidden, at most 300 characters; how many wait. Absent when the machine runs an ai-space from before this page |
+| `ask` | In `waiting`: `permission` (allow or refuse) or `question`; the first request in one line, secrets hidden, at most 300 characters; `zh`, the same in Chinese when ai-space itself asks; how many wait. Absent when the agent asked in words at the end of its turn, or its machine runs an ai-space from before this page: the conversation says what |
 | `plan` | In `running`, when the agent keeps a to-do list: `{ "text", "done", "of" }`, the item being worked on and how many of them are done |
-| `outcome` | In `done`: `done` or `failed` |
+| `outcome` | In `done`: `done`, `failed`, or `stopped` by the person |
 | `unread` | It ended and nobody has read it |
-| `url` | Where a tap leads, on this Server |
+| `url` | Where a tap leads, on this Server: what is asked (`/#/work/<id>`) for a task with `ask`, else the conversation (`/#/talk/<id>`) |
 
-Newest first in each list. `done` holds what ended in the last 24 hours. Work nobody talks with (an app's own, a script's) is left out, and a delegate's work is left out while the conversation it belongs to says the same.
+Newest first in each list. `done` holds what ended in the last 24 hours. Work nobody talks with (an app's own, a script's) is left out unless only the person can answer what it asks, and a delegate's work is left out while the conversation it belongs to says the same.
 
 **On a locked screen** read `GET /api/work?counts=1`: `{ ok, version, asOf, counts }` and nothing else. The titles and the words of `ask` are private; the Server cannot know that the screen is locked, so whoever draws over a lock must ask for the counts only and must not open a `url`.
 
@@ -101,9 +103,9 @@ The machine that shows this page is a hub, and the others are its peers ([peers.
 
 ## Being told
 
-Conversations of this machine notify as they always did ([notify.md](notify.md#conversations)). Those of other machines are told of here only when it is turned on, at the foot of the Progress page: a computer that has its own chat channel would otherwise tell the person twice. It follows the same choice of when (only when needed, or at every end).
+Conversations of this machine notify as they always did ([notify.md](notify.md#conversations)). Those of other machines are told of here only when it is turned on, at the foot of the Progress page (`GET`, `PUT /api/work/notify`, `{ "on": true }`): a computer that has its own chat channel would otherwise tell the person twice. It follows the same choice of when (only when needed, or at every end).
 
-- One notification when a conversation begins to wait for the person, one when it ends; each opens that task. A request that is answered settles its notification in the inbox.
+- One notification when a conversation has waited for the person for ten seconds, one when it ends; each opens that task. A request that is answered settles its notification in the inbox.
 - None while the conversation is open on a page here or on its own machine, and none for work nobody talks with.
 - What was told is kept in `space.db`, so a restart or a lost connection repeats nothing. The first reading of a machine tells nothing: what waited before is on the page.
 - The desktop client posts new inbox threads as system notifications ([electron-desktop.md](electron-desktop.md#notifications)). A phone that sleeps is told when it wakes.

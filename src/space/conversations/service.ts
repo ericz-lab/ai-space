@@ -12,7 +12,7 @@ import { ConversationNames } from "./names.ts";
 import { OpenConversations } from "./open.ts";
 import type { PeerConversations } from "./peers.ts";
 import { type ConversationRow, type ConversationStore, endedState, titleOf } from "./store.ts";
-import type { ConversationList, ConversationPatch, ConversationState, ConversationView } from "./types.ts";
+import type { ConversationAsk, ConversationList, ConversationPatch, ConversationPlan, ConversationState, ConversationView } from "./types.ts";
 
 /**
  * The person's conversations as one list (docs/unified-shell.md#as-built-the-record-beside-the-stores): this machine's chat sessions,
@@ -26,12 +26,12 @@ import type { ConversationList, ConversationPatch, ConversationState, Conversati
 
 export type ConversationsOptions = {
   store: ConversationStore;
-  runs: Pick<RunRegistry, "get" | "running" | "waiting" | "watch" | "onChange" | "subscribe">;
+  runs: Pick<RunRegistry, "get" | "running" | "waiting" | "watch" | "onChange" | "subscribe" | "askingOf" | "unattended">;
   sessions: Pick<SessionStore, "get" | "setTitle" | "onRename">;
   orders: Pick<OrdersStore, "topics" | "groupTopics" | "topic" | "groups">;
   /** Rename or archive a topic or a group, as the Orders window does. */
   patchTopic: (topic: Topic, patch: { title?: string; archived?: boolean }) => unknown;
-  develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
+  develop: Pick<DevelopStore, "sessions" | "session" | "updateSession" | "projects">;
   developService: Pick<DevelopService, "updateSession">;
   peers?: Pick<PeerConversations, "read" | "patch" | "onChange" | "attend" | "spaceOf">;
   spaceId?: string;
@@ -39,6 +39,10 @@ export type ConversationsOptions = {
   open?: OpenConversations;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
+  /** What a conversation that waits asks (work/asks.ts). */
+  askOf?: (c: Pick<ConversationView, "source" | "ref" | "runId">) => ConversationAsk | undefined;
+  /** The to-do list of a running turn (work/plan.ts). */
+  planOf?: (run: string) => ConversationPlan | undefined;
   /** Whether something a session delegated waits for the person. */
   delegateWaits?: (session: string) => boolean;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
@@ -83,6 +87,8 @@ export class ConversationService {
   private writes = -1;
   /** Read once, at the first list (`linkAcross`). */
   private railLinks: Map<string, string> | undefined;
+  /** Since when each run waits for the person. */
+  private readonly waitsSince = new Map<string, number>();
   /** The conversation the run about to start goes on with (`expect`). */
   private expected: string | null = null;
   /** What someone looks at now (`GET /api/conversations/watch?open=`). */
@@ -107,11 +113,16 @@ export class ConversationService {
       opts.runs.watch((news) => {
         if (news.type !== "run") return;
         if (news.run.status === "running") this.started(news.run);
-        else this.ended(news.run);
+        else {
+          this.waitsSince.delete(news.run.id);
+          this.ended(news.run);
+        }
         this.nudge();
       }),
       opts.runs.onChange((change, run) => {
         if (change === "session" && run.sid) this.named(run, run.sid);
+        else if (!opts.runs.askingOf(run.id).length) this.waitsSince.delete(run.id);
+        else if (!this.waitsSince.has(run.id)) this.waitsSince.set(run.id, this.now());
         this.nudge();
       }),
       opts.peers?.onChange(() => this.nudge()) ?? (() => {}),
@@ -145,8 +156,9 @@ export class ConversationService {
 
   // ------------------------------------------------------------------ the list
 
-  list(opts: { archived?: boolean } = {}): ConversationList {
-    const peers = this.opts.peers?.read() ?? { conversations: [], machines: [] };
+  /** `glance`: nobody looks at it, so the peers are not asked more often for it. */
+  list(opts: { archived?: boolean; glance?: boolean } = {}): ConversationList {
+    const peers = this.opts.peers?.read(opts.glance) ?? { conversations: [], machines: [] };
     const shown = [...this.local(), ...peers.conversations].filter((c) => opts.archived || !c.archived);
     this.linkAcross(shown);
     return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines };
@@ -196,7 +208,8 @@ export class ConversationService {
     store.adoptRefs();
     const rows = store.all();
     const byRef = new Map(rows.map((r) => [`${r.source}:${r.ref}`, r]));
-    const running = new Set(this.opts.runs.running().map((r) => r.id));
+    const live = this.opts.runs.running();
+    const running = new Set(live.map((r) => r.id));
     const waiting = new Set(this.opts.runs.waiting().map((r) => r.id));
     const chats = rows.filter((r) => r.source === "chat" && !this.disowned(r));
     const topics = [false, true].flatMap((archived) => [...orders.topics({ archived, limit: MANY }), ...orders.groupTopics({ archived })]);
@@ -208,12 +221,37 @@ export class ConversationService {
       ...sessions.map((s) => developView(s, byRef.get(`develop:${s.id}`)!, running.has(s.runId ?? ""), waiting.has(s.runId ?? ""), untitled.has(s.id))),
     ];
     this.link(out);
+    const startedAt = new Map(live.map((r) => [r.id, r.startedAt]));
+    const projects = new Map(sessions.length ? develop.projects().map((p) => [p.id, p.name]) : []);
+    const projectOf = new Map(sessions.map((s) => [s.id, projects.get(s.projectId)]));
+    for (const v of out) {
+      const project = v.source === "develop" ? projectOf.get(v.ref!) : undefined;
+      if (project) v.project = project;
+      this.standing(v, startedAt);
+    }
     const origins = this.opts.origins?.();
     if (origins?.size) for (const v of out) {
       const from = origins.get(v.id);
       if (from) v.from = from;
     }
     return out;
+  }
+
+  /** What a conversation that waits or runs is at, for a list of the work (docs/work.md). */
+  private standing(v: ConversationView, startedAt: ReadonlyMap<string, number>): void {
+    if (v.state !== "needs-you" && v.state !== "working") return;
+    const began = startedAt.get(v.runId ?? "");
+    if (v.state === "needs-you") {
+      const ask = this.opts.askOf?.(v);
+      if (ask) v.ask = ask;
+      // A topic may wait for a delegate's turn, which the request names.
+      const since = this.waitsSince.get(ask?.id.slice(0, ask.id.indexOf("/")) ?? "") ?? this.waitsSince.get(v.runId ?? "") ?? began;
+      if (since !== undefined) v.since = since;
+      return;
+    }
+    if (began !== undefined) v.since = began;
+    const plan = v.runId ? this.opts.planOf?.(v.runId) : undefined;
+    if (plan) v.plan = plan;
   }
 
   /** The children delegations started, under the conversation that started them; a parent found is kept on the row. */
@@ -372,11 +410,11 @@ export class ConversationService {
     const row = (expected ? this.store.get(expected) : undefined) ?? (run.sessionId ? this.store.bySid(run.agent, run.sessionId) : undefined);
     if (!row) {
       const title = titleOf((run.sessionId && this.opts.sessions.get(run.agent, run.sessionId)?.title) || run.message);
-      this.store.add({ source: "chat", agent: run.agent, sid: run.sessionId, title, state: "running", runId: run.id, createdAt: run.startedAt });
+      this.store.add({ source: "chat", agent: run.agent, sid: run.sessionId, title, state: "running", runId: run.id, quiet: this.opts.runs.unattended(run.id), createdAt: run.startedAt });
       return;
     }
     // Writing in an archived conversation brings it back.
-    this.store.patch(row.id, { runId: run.id, state: "running", lastActiveAt: this.now(), ...(byPerson ? { unread: false, archived: false } : {}) });
+    this.store.patch(row.id, { runId: run.id, state: "running", quiet: this.opts.runs.unattended(run.id), lastActiveAt: this.now(), ...(byPerson ? { unread: false, archived: false } : {}) });
   }
 
   /** The runtime named the session of a turn: the conversation's first id, or a new one for it. */
@@ -403,7 +441,7 @@ export class ConversationService {
     const known = this.store.bySid(row.agent, sid);
     if (known && known.id !== row.id) {
       this.store.remove(row.id);
-      this.store.patch(known.id, { runId: row.runId, state: row.state, lastActiveAt: row.lastActiveAt });
+      this.store.patch(known.id, { runId: row.runId, state: row.state, quiet: row.quiet, lastActiveAt: row.lastActiveAt });
     } else this.store.patch(row.id, { sid });
   }
 
@@ -492,7 +530,7 @@ const common = (r: ConversationRow) => ({ id: r.id, machine: null, source: r.sou
 
 function chatView(r: ConversationRow, running: boolean, waiting: boolean): ConversationView {
   const state: ConversationState = r.state === "running" ? (running && waiting ? "needs-you" : "working") : sessionState(r.state, r.unread, null, false);
-  return { ...common(r), agent: r.agent, sid: r.sid, app: appOf(r.agent), title: r.title, ...(r.titled ? {} : { derived: true as const }), state, runId: r.runId, unread: r.unread, pinned: r.pinned, archived: r.archived, lastActiveAt: r.lastActiveAt };
+  return { ...common(r), agent: r.agent, sid: r.sid, app: appOf(r.agent), title: r.title, ...(r.titled ? {} : { derived: true as const }), state, runId: r.runId, unread: r.unread, pinned: r.pinned, archived: r.archived, ...(r.quiet ? { quiet: true as const } : {}), ...(r.state === "idle" && r.runId ? { stopped: true as const } : {}), lastActiveAt: r.lastActiveAt };
 }
 
 /**
@@ -508,5 +546,5 @@ function topicView(t: Topic, r: ConversationRow, groupAgent: string | undefined,
 
 function developView(s: DevelopSession, r: ConversationRow, running: boolean, waiting: boolean, untitled: boolean): ConversationView {
   const state = sessionState(s.state, s.unread, running ? { status: "running" } : null, waiting);
-  return { ...common(r), agent: DEVELOPER_AGENT, sid: s.sid, app: null, title: s.title, ...(untitled ? { derived: true as const } : {}), state, runId: s.runId, unread: s.unread, pinned: s.pinned, archived: s.archived, lastActiveAt: s.lastActiveAt };
+  return { ...common(r), agent: DEVELOPER_AGENT, sid: s.sid, app: null, title: s.title, ...(untitled ? { derived: true as const } : {}), state, runId: s.runId, unread: s.unread, pinned: s.pinned, archived: s.archived, ...(!running && s.state === "idle" && s.runId ? { stopped: true as const } : {}), lastActiveAt: s.lastActiveAt };
 }

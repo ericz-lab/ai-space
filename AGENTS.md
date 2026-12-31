@@ -100,6 +100,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/team/` - the team of agents; docs/orders.md
 - `src/space/terminal/` - the web terminal; docs/terminal.md
 - `src/space/usage/` - opens and time in use; docs/usage.md
+- `src/space/work/` - what waits, runs and ended on every machine, and its answers; docs/work.md
 - `src/space/worktrees/` - a task's git worktree; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/app-bar/` - the system bar's script; docs/app-spec.md

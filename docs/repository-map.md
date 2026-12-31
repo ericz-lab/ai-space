@@ -1035,6 +1035,21 @@ How often apps, agents and the panel's windows are opened and for how long (docs
 - `api.ts` (`/api/panel/usage/open`, `/api/usage`, `/api/panel/usage/device`, `/api/panel/usage/device/open`, `/api/usage/devices`, `/_space/usage.js`, `/_space/usage/beat` with the router's `X-Space-App`)
 - `script.ts` (the page's heartbeat script).
 
+### src/space/work/
+
+What waits for the person, what runs and what ended lately on every machine, read out of the conversations, and the person's answers:
+
+- `index.ts` (what the rest of ai-space imports)
+- `types.ts` (the wire shapes, shared with the page)
+- `list.ts` (the conversation list read as work; pure) with `list.test.ts`
+- `plan.ts` (the to-do list of each running turn) with `plan.test.ts`
+- `asks.ts` (what this machine's conversations ask, the digest of what was shown, the answer)
+- `service.ts` (the list, one conversation's requests and the answer, here or on its peer; the widget) with `service.test.ts` (a phone and a computer joined over HTTP)
+- `notices.ts` (other machines' conversations told of here, `work_told` in `space.db`) with `notices.test.ts`
+- `api.ts` (`/api/work*`, `/api/peer/conversations/:id/asks` and `/answer`).
+
+Design notes in `docs/work.md`.
+
 ### src/space/worktrees/
 
 The git worktree of a piece of work, made and recorded by the platform (docs/worktrees.md):
