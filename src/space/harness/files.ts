@@ -1,24 +1,15 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { writeFileAtomic, expandHome } from "../host-fs.ts";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { expandHome, writeFileAtomic } from "../host-fs.ts";
+import { realTarget, within } from "./real-path.ts";
 import type { FileMemory, ToolContext } from "./types.ts";
 
 /**
  * What the file tools share: which file a path of the model's means, what the agent has seen of it, one writer at a
  * time per file, and a write that leaves the old file or the new one, with the mode it had.
  */
-
-/** The path with its links resolved, also when the last parts do not exist yet. */
-export function realPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    const up = dirname(path);
-    return up === path ? path : join(realPath(up), basename(path));
-  }
-}
 
 export type SeenFile = { mtimeMs: number; partial: boolean };
 
@@ -27,11 +18,11 @@ export function createFileMemory(): FileMemory & { all(): [path: string, seen: S
   const known = new Map<string, SeenFile>();
   return {
     saw(path, mtimeMs, partial = false) {
-      const key = realPath(path), before = known.get(key);
+      const key = realTarget(path), before = known.get(key);
       // Part of a file that was read whole and has not changed since: still known whole.
       known.set(key, { mtimeMs, partial: partial && !(before?.mtimeMs === mtimeMs && !before.partial) });
     },
-    seen: (path) => known.get(realPath(path)),
+    seen: (path) => known.get(realTarget(path)),
     all: () => [...known],
   };
 }
@@ -43,7 +34,7 @@ const rangesOf = new WeakMap<FileMemory, Map<string, Ranges>>();
 export function sawLines(files: FileMemory, path: string, mtimeMs: number, from: number, to: number, total: number): void {
   let all = rangesOf.get(files);
   if (!all) rangesOf.set(files, (all = new Map()));
-  const key = realPath(path);
+  const key = realTarget(path);
   let seen = all.get(key);
   if (seen?.mtimeMs !== mtimeMs) all.set(key, (seen = { mtimeMs, lines: [] }));
   seen.lines.push([from, to]);
@@ -66,7 +57,7 @@ const writers = new Map<string, Promise<unknown>>();
 
 /** Runs `work` when every earlier change of the same file is done: two edits in one answer would else lose one. */
 export async function alone<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const key = realPath(path);
+  const key = realTarget(path);
   const mine = (writers.get(key) ?? Promise.resolve()).then(work, work);
   const settled = mine.catch(() => {});
   writers.set(key, settled);
@@ -79,7 +70,7 @@ export async function alone<T>(path: string, work: () => Promise<T>): Promise<T>
 
 /** Writes the whole file, through its link when it is one, and returns its new time. */
 export async function writeWhole(path: string, data: string | Uint8Array): Promise<number> {
-  const target = realPath(path);
+  const target = realTarget(path);
   const before = await stat(target).catch(() => null);
   // A rename would cut a hard link, take the file from its owner, and cannot be done in a closed directory.
   const inPlace = before !== null && (before.nlink > 1 || (process.getuid !== undefined && before.uid !== process.getuid()));
@@ -97,11 +88,6 @@ export async function writeWhole(path: string, data: string | Uint8Array): Promi
 
 // ---------------------------------------------------------------- paths
 
-export const inside = (dir: string, path: string): boolean => {
-  const rel = relative(dir, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-};
-
 /** Where an agent's shell is after a `cd`; keyed by its file memory, the one thing each agent has of its own. */
 const shells = new WeakMap<FileMemory, string>();
 export function shellDir(ctx: Pick<ToolContext, "files" | "cwd" | "dirs">): string {
@@ -110,8 +96,8 @@ export function shellDir(ctx: Pick<ToolContext, "files" | "cwd" | "dirs">): stri
 }
 export const setShellDir = (ctx: Pick<ToolContext, "files">, dir: string): void => void shells.set(ctx.files, dir);
 export function allowedDir(ctx: Pick<ToolContext, "cwd" | "dirs">, dir: string): boolean {
-  const real = realPath(dir);
-  return [ctx.cwd, ...ctx.dirs].some((d) => inside(realPath(d), real));
+  const real = realTarget(dir);
+  return [ctx.cwd, ...ctx.dirs].some((d) => within(realTarget(d), real));
 }
 
 /**
@@ -128,7 +114,7 @@ export function pathIn(ctx: ToolContext, path: string): string {
 
 /** The path as results show it: short inside the session's directory. */
 export function shownPath(ctx: Pick<ToolContext, "cwd">, path: string): string {
-  return path !== ctx.cwd && inside(ctx.cwd, path) ? relative(ctx.cwd, path) : path;
+  return path !== ctx.cwd && within(ctx.cwd, path) ? relative(ctx.cwd, path) : path;
 }
 
 /** What to say of a file that is not there: where it was looked for, and names that are close. */

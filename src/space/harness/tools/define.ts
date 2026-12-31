@@ -31,7 +31,8 @@ type Definition<P extends Params> = {
   /** What one parameter cannot tell alone: undefined when the input is fine, else what is wrong with it. */
   check?(input: InputOf<P>): string | undefined;
   access(input: InputOf<P>, ctx: ToolContext): Access;
-  parallel?: boolean;
+  /** May run beside other such calls: always, or when it says so for the input. */
+  parallel?: true | ((input: InputOf<P>) => boolean);
   run(input: InputOf<P>, ctx: ToolContext): Promise<ToolOutcome>;
 };
 
@@ -110,7 +111,7 @@ export function defineTool<const P extends Params>(def: Definition<P>): Tool {
       return wrong ? { ok: false, error: `${def.name} was not run. ${wrong}` } : parsed;
     },
     access: (input, ctx) => def.access(input as InputOf<P>, ctx),
-    ...(def.parallel ? { parallel: () => true } : {}),
+    ...(def.parallel ? { parallel: (input: unknown) => def.parallel === true || !!def.parallel?.(input as InputOf<P>) } : {}),
     run: (input, ctx) => def.run(input as InputOf<P>, ctx),
   };
 }
