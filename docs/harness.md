@@ -29,7 +29,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | P1 | Status | `/status`: model, context used, tokens, cost, mode, sandbox, jobs, steps | `status` |
 | P1 | Memory | facts kept between sessions as files with an index in the prompt | `memory` |
 | P1 | Subagents | own context, own tools, several at once, in the background, in a worktree | `subagent-*` |
-| P1 | Child sessions | a session starts another one that lives on by itself and reports back | `child-session` |
+| P1 | Child sessions | a session starts another one that lives on by itself and reports back; the conversation that started it can stop it | `child-session` |
 | P1 | Messages between sessions | by name or id; reach a running session before its next step, wake an idle one | `session-mail` |
 | P1 | Swarm | several agents on one goal with a shared board: tasks are claimed once, findings are posted, one result | `swarm` |
 | P1 | MCP | servers of `.mcp.json` over stdio and HTTP as tools | `mcp` |
