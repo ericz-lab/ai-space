@@ -178,7 +178,10 @@ export class Lines {
     return this.line({ type: "system", subtype: "task_notification", task_id: j.id, ...(j.toolUseId ? { tool_use_id: j.toolUseId } : {}), status: j.status, summary: jobSummary(j) });
   }
 
-  canUseTool(id: string, r: { tool: string; input: unknown; toolUseId: string; reason: string; rules: string[]; agent?: string }): Line {
+  canUseTool(id: string, r: { tool: string; input: unknown; toolUseId: string; reason: string; routine?: true; rules: string[]; agent?: string }): Line {
+    // What the call is for, in the model's words, then why it asks: a client shows `description` when there is one.
+    const said = r.tool === "Bash" && isFields(r.input) && typeof r.input.description === "string" ? r.input.description.trim() : "";
+    const why = r.routine ? "" : r.reason;
     return {
       type: "control_request",
       request_id: id,
@@ -187,7 +190,8 @@ export class Lines {
         tool_name: r.tool,
         input: r.input,
         tool_use_id: r.toolUseId,
-        ...(r.reason ? { decision_reason: r.reason } : {}),
+        ...(said ? { description: [said, why].filter(Boolean).join(" · ") } : {}),
+        ...(why ? { decision_reason: why } : {}),
         ...(r.agent ? { agent_id: r.agent } : {}),
         ...(r.rules.length ? { permission_suggestions: [{ type: "addRules", rules: r.rules.map(ruleParts), behavior: "allow", destination: "session" }] } : {}),
       },

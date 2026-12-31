@@ -46,7 +46,7 @@ export type LoopHooks = {
   stop?(active: boolean, signal: AbortSignal): Promise<{ block?: string }>;
 };
 
-export type PersonRequest = { tool: string; input: unknown; access: Access; toolUseId: string; reason: string };
+export type PersonRequest = { tool: string; input: unknown; access: Access; toolUseId: string; reason: string; routine?: true };
 
 export type LoopOptions = {
   client: ModelClient;
@@ -405,7 +405,7 @@ class Calls {
 
     if (verdict.decision === "ask") {
       if (!o.ask) return failed(`${tool.name} was not run: it needs the person's permission and nobody can be asked in this run (${verdict.reason}). Go on without it if you can, and say in your answer what was left out.`);
-      const answer = await o.ask({ tool: tool.name, input, access, toolUseId: use.id, reason: verdict.reason }, ctx.signal);
+      const answer = await o.ask({ tool: tool.name, input, access, toolUseId: use.id, reason: verdict.reason, ...(verdict.routine ? { routine: true as const } : {}) }, ctx.signal);
       if (answer.behavior === "deny") return failed(answer.message);
       if (answer.updatedInput !== undefined) {
         const again = tool.parse(answer.updatedInput);

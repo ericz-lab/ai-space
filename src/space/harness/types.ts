@@ -79,7 +79,7 @@ export type Access =
   /** Always the person's: a question, a plan to approve. */
   | { kind: "person" };
 
-export type Verdict = { decision: "allow" } | { decision: "deny"; reason: string } | { decision: "ask"; reason: string };
+export type Verdict = { decision: "allow" } | { decision: "deny"; reason: string } | { decision: "ask"; reason: string; /** Asked only because nothing says it may run unasked: `reason` tells the model, and the person nothing. */ routine?: true };
 
 /** The person's answer to a call that asked. `updatedInput` replaces the call's input (a question's answers are in it). */
 export type PersonAnswer = { behavior: "allow"; updatedInput?: unknown; rules?: string[] } | { behavior: "deny"; message: string };

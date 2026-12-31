@@ -168,12 +168,12 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (reading.readOnly) return strictest(reading.paths.map((path) => file("Read", "read", path)));
     if (allowed.some((r) => r.tool === "Bash" && (r.content === undefined || r.content === text.trim()))) return ALLOW;
     if (!parsed.why && parts.length && !open(text, cwd).length) return ALLOW;
+    const danger = drastic(text, person) ?? (callsSpace(text) ? "it calls the Space, outside the sandbox" : null) ?? (wantsNetwork(text) ? "it uses the network" : null);
     if (mode === "acceptEdits" && o.sandboxed()) {
-      const danger = drastic(text, person) ?? (callsSpace(text) ? "it calls the Space, outside the sandbox" : null) ?? (wantsNetwork(text) ? "it uses the network" : null);
       // A deny rule cannot be checked in what is not understood, so then the person looks at it.
       return danger ? ask(danger) : programs(text, person) === null && denied.some((r) => r.tool === "Bash") ? ask("it cannot be checked against the rules that forbid commands") : ALLOW;
     }
-    return ask(reading.why);
+    return danger ? ask(danger) : { decision: "ask", reason: reading.why, routine: true };
   }
 
   function decide(tool: string, input: unknown, access: Access): Verdict {

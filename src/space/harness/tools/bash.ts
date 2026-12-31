@@ -257,7 +257,7 @@ export const bashTool = defineTool({
 - Do not commit, push, or delete what you did not make, unless the person asked for it.`,
   params: {
     command: { type: "string", required: true, about: "The command.", also: ["cmd", "script"] },
-    description: { type: "string", about: 'What it does, in 5 to 10 words, for the person: "Run the unit tests".' },
+    description: { type: "string", about: 'What it does, in 5 to 10 words, for the person and in their language: "Run the unit tests".' },
     timeout: { type: "integer", min: 1, max: MAX_MS, about: `Milliseconds after which it is stopped. Default ${DEFAULT_MS}.`, also: ["timeout_ms"], fix: (n: number) => (n <= MAX_MS / 1000 ? n * 1000 : n) },
     run_in_background: { type: "boolean", about: "Go on at once and let the command run beside the work. Default false.", also: ["background", "is_background"] },
     outside_sandbox: { type: "boolean", about: "Run without the sandbox. Only after a command failed because the sandbox blocked a write or the network, and there is no other way. The person is asked. Default false." },

@@ -31,6 +31,16 @@ describe("what comes in", () => {
 });
 
 describe("what goes out", () => {
+  test("a card says what a command is for; why it asks is added when it tells the person something", () => {
+    const lines = new Lines(() => "s1");
+    const card = (r: { reason: string; routine?: true }, input: object = { command: "bun test", description: "Run the tests" }) => (lines.canUseTool("1", { tool: "Bash", input, toolUseId: "t", rules: [], ...r }) as unknown as { request: object }).request;
+    expect(card({ reason: "bun is not known to only read", routine: true })).toMatchObject({ description: "Run the tests" });
+    expect(card({ reason: "bun is not known to only read", routine: true })).not.toHaveProperty("decision_reason");
+    expect(card({ reason: "it runs outside the sandbox" })).toMatchObject({ description: "Run the tests · it runs outside the sandbox", decision_reason: "it runs outside the sandbox" });
+    const bare = card({ reason: "bun is not known to only read", routine: true }, { command: "bun test" });
+    expect("description" in bare || "decision_reason" in bare).toBe(false);
+  });
+
   test("a job's report opens as the note by which clients tell it from the person's words", () => {
     const job: JobView = { id: "bash_1", kind: "bash", description: "build", status: "completed", startedAt: 1, endedAt: 2, summary: "ok", toolUseId: "call_1" };
     const text = jobReport(job, "ok\nall of it");

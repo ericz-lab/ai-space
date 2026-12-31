@@ -521,7 +521,7 @@ export class Engine {
   // ------------------------------------------------------------------ cards
 
   /** Asks the person and waits; a stop, or a client that went away, takes the card back. */
-  private card(r: { tool: string; input: unknown; access: Access; toolUseId: string; reason: string }, signal: AbortSignal, agent?: string): Promise<PersonAnswer> {
+  private card(r: { tool: string; input: unknown; access: Access; toolUseId: string; reason: string; routine?: true }, signal: AbortSignal, agent?: string): Promise<PersonAnswer> {
     if (!this.asks) return Promise.resolve({ behavior: "deny", message: CLOSED });
     const id = `perm-${++this.serial}`;
     return new Promise((resolve) => {
