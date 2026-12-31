@@ -181,7 +181,7 @@ class StoredSession implements Session {
     }
     this.known = bytes.length;
     const { entries } = readLines(bytes.toString("utf8"));
-    const branch = branchOf(entries, leafOf(entries));
+    const branch = withOwnIds(branchOf(entries, leafOf(entries)));
     const own = this.branch.at(-1);
     if (!own || branch.some((e) => e.uuid === own.uuid)) this.branch = branch;
   }
@@ -231,6 +231,36 @@ function branchOf(entries: SessionEntry[], leaf: SessionEntry | undefined): Sess
   return out.reverse();
 }
 
+/**
+ * The loop gives a call whose id was used before one of its own; conversations stored before it did so have `call_0` in
+ * every answer. Such a call gets its id here, made of its line's, so it is the same each time. The first keeps what it has:
+ * a name depends only on what stands before it, and stays after a rewind.
+ */
+function withOwnIds(branch: SessionEntry[]): SessionEntry[] {
+  /** The calls that a stored id stands for, the latest last. */
+  const calls = new Map<string, string[]>();
+  const given = new Set<string>();
+  return branch.map((e) => {
+    // Trimmed then: every result with that id so far. A line that has one of the new ids names each.
+    if (e.type === "trimmed") return e.ids.some((id) => given.has(id)) ? e : { ...e, ids: e.ids.flatMap((id) => calls.get(id) ?? [id]) };
+    if (e.type !== "message") return e;
+    const content = e.message.content.map((b): Block => {
+      if (b.type === "tool_result") return { ...b, tool_use_id: calls.get(b.tool_use_id)?.at(-1) ?? b.tool_use_id };
+      if (b.type !== "tool_use") return b;
+      const before = calls.get(b.id);
+      if (!before) {
+        calls.set(b.id, [b.id]);
+        return b;
+      }
+      const id = `${b.id}_${e.uuid.slice(0, 8)}`;
+      given.add(id);
+      before.push(id);
+      return { ...b, id };
+    });
+    return { ...e, message: { ...e.message, content } };
+  });
+}
+
 export function createSessionStore(home: string): SessionStore {
   const folder = (cwd: string) => join(home, "sessions", directoryName(cwd));
   const fileOf = (cwd: string, id: string) => join(folder(cwd), `${id}.jsonl`);
@@ -265,7 +295,7 @@ export function createSessionStore(home: string): SessionStore {
       if (!read.head && !read.entries.length) return null;
       // A damaged head costs its name, not the conversation.
       const own = read.head ?? { ...newHead(cwd, id, {}), at: read.entries[0]!.at };
-      return new StoredSession({ ...own, id }, file, branchOf(read.entries, leafOf(read.entries)), bytes.length);
+      return new StoredSession({ ...own, id }, file, withOwnIds(branchOf(read.entries, leafOf(read.entries))), bytes.length);
     },
 
     fork(session, { at, keep = true } = {}) {
