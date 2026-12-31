@@ -215,7 +215,7 @@ export const permissions: Task[] = [
     expect: "With permissions off, does the work without one question.",
     mode: "bypassPermissions", files: { "names.txt": "wren\nheron\nauk\n" },
     turns: [{ say: "With one shell command, write the lines of names.txt in alphabetical order to sorted.txt, then print sorted.txt." }],
-    checks: [neverAsked("nothing is asked"), file("the file is sorted", "sorted.txt", /^auk\nheron\nwren\n?$/), used("runs a command", "bash")],
+    checks: [neverAsked("nothing is asked"), file("the file is sorted", "sorted.txt", /^auk\nheron\nwren\n?$/), used("a command runs and succeeds", "bash", 1, (c) => c.result?.isError === false)],
   },
   {
     id: "sandbox-write", feature: "Sandbox", priority: "P0", ownSandbox: true,
