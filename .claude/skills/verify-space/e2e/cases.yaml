@@ -1002,6 +1002,33 @@ cases:
       - viewport: 375x463
       - js: "innerHeight === 463 && Math.abs(bottom() - window.risen) < 1"
 
+  - id: shell-sent-picture
+    title: A picture the person sent stays with their message, once the answer is there and after a reload
+    tags: [shell, chat]
+    timeout: 15000
+    steps:
+      - goto: /
+      - js: |-
+          (async () => {
+            const canvas = new OffscreenCanvas(300, 160);
+            const draw = canvas.getContext("2d");
+            draw.fillStyle = "#d33";
+            draw.fillRect(0, 0, 300, 160);
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([await canvas.convertToBlob()], "red.png", { type: "image/png" }));
+            document.querySelector("main textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+            return true;
+          })()
+      - see: .orders-chip-img
+      - type: { into: main textarea, text: "what is this" }
+      - press: Enter
+      - text: "echo: what is this"
+      - js: 'document.querySelector(".develop-person-images img")?.naturalWidth === 300'
+      - reload: true
+      - text: "echo: what is this"
+      - js: '((i) => i?.naturalWidth === 300 && i.src.includes("/image?sent="))(document.querySelector(".develop-person-images img"))'
+      - shot: reloaded
+
   - id: shell-picture-again
     title: A picture in an answer that did not come is asked for again
     tags: [shell, phone, chat]
