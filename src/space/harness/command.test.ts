@@ -36,7 +36,7 @@ const READ = [
   "sed -n '1,20p' a", "sed -n '/start/,/end/p' a", "sed 's/a/b/g' a", "awk '{print $1}' a", "awk -F, 'NR==2 {print $3}' a", "jq '.a[] | .b' a.json", "sort -u a | uniq -c", "echo hi", 'echo "exit $?"', "cd src && ls", "ls 2>/dev/null", "ls > /dev/null 2>&1", "test -f a && echo yes || echo no", "[ -f a ]",
   "node --version", "date +%F", "pwd; whoami", "diff a b", "LC_ALL=C sort a", "command -v bun", "set -euo pipefail; ls", "cat <<EOF\nhello\nEOF", "echo $(git rev-parse HEAD)", "tr '/' '_' < a", "xxd -l 16 a",
   "cat <<EOF\ndocker run \\\n  -p 80 x\nEOF", "cat <<'EOF'\na\\\nEOF", "cat <<EOF\na \\\\\nEOF", "cat <<-EOF\n\ta \\\n\tb\n\tEOF",
-  "cat {a}", "git show HEAD@{1}:a", "cat '{a,b}' \"{c,d}\"", "echo {a,b}", "for i in {1..3}; do echo $i; done", "grep -E 'a{1,2}' b",
+  "echo \"`git log --format=\\\"%h %s\\\" -1`\"", "echo `git log --format=\"%h %s\" -1`", "cat {a}", "git show HEAD@{1}:a", "cat '{a,b}' \"{c,d}\"", "echo {a,b}", "for i in {1..3}; do echo $i; done", "grep -E 'a{1,2}' b",
 ];
 const CHANGE = [
   "", "rm a", "touch a", "ls > out", "ls >> out", "ls &> out", "ls >| out", "ls 2> err", "cat a | tee b", "echo $(touch a)", "echo `touch a`", "ls; rm a", "ls\nrm a", "ls & rm a", "diff <(touch a) b", "ls >(tee x)", "cat <<EOF\n$(touch a)\nEOF",
@@ -48,6 +48,7 @@ const CHANGE = [
 /** Texts that bash ends somewhere else than a quick reader would: what follows runs. */
 const HIDDEN = [
   "cat <<EOF\nEO\\\nF\ntouch a\nEOF", "cat <<EOF\na\\\nEOF\necho '\nEOF\ntouch a #'", "cat <<-EOF\n\tEO\\\nF\ntouch a\nEOF", "cat <<$HOME\n$HOME\ntouch a\n/home/me", 'cat <<"$HOME"\n$HOME\ntouch a\n/home/me', "cat <<~\n~\ntouch a\n/home/me", "cat <<$X\n$X\ntouch a\n\n", "cat <<EO\\\nF\n$(touch a)\nEOF",
+  "echo \"`echo \\\"'\\\" ; touch a; echo \\\"'\\\"`\"",
   'find {"a b",victim,-delete}', "cat {'x y',/etc/hosts}", 'sort {a\\ b,-ox,in}', `cat {"${"a".repeat(600)}",/etc/hosts}`, 'cat x{"1 "..3}', "[ {-v,'a[$(id)]'} ]",
 ];
 test("commands that only read", () => {

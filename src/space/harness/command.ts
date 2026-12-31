@@ -225,7 +225,7 @@ class Reader {
             if (next !== "\n") out.text += '$`"\\'.includes(next) ? next : `\\${next}`;
             this.i += 2;
           } else if (d === "$") add(this.dollar(item, true));
-          else if (d === "`") add(this.backtick(item));
+          else if (d === "`") add(this.backtick(item, true));
           else {
             out.text += d;
             this.i++;
@@ -283,11 +283,12 @@ class Reader {
     return { ...dynamic, secret: SECRET.test(name) };
   }
 
-  private backtick(item: Item): Word {
+  /** `quoted`: inside double quotes, where bash takes the backslash off `\"` as well. */
+  private backtick(item: Item, quoted = false): Word {
     const m = /^`((?:[^`\\]|\\[\s\S])*)`/.exec(this.src.slice(this.i));
     if (!m) throw new Unknown("an unclosed backtick");
     this.i += m[0].length;
-    item.inner.push(new Reader(m[1]!.replace(/\\([`\\$])/g, "$1"), this.home).list(""));
+    item.inner.push(new Reader(m[1]!.replace(quoted ? /\\([`\\$"])/g : /\\([`\\$])/g, "$1"), this.home).list(""));
     return { text: "", dynamic: true, glob: -1, raw: "" };
   }
 }
