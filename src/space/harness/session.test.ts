@@ -111,7 +111,8 @@ for (let i = 0; i < 60; i++) s.append({ type: "message", message: { role: i % 2 
   await Promise.all(both.map((p) => p.stdout.getReader().read()));
   for (const p of both) p.stdin.end();
   expect(await Promise.all(both.map((p) => p.exited))).toEqual([0, 0]);
-  const lines = readFileSync(fileOf(home, "s"), "utf8").trim().split("\n");
+  const lines = readFileSync(fileOf(home, "s"), "utf8").split("\n").filter(Boolean);
+  // On Linux one can see the other's write half done, take it for a crash and begin with an empty line, which readers skip.
   expect(lines.length).toBe(2 + 120);
   for (const l of lines) JSON.parse(l);
   const branch = words(store.open(cwd, "s")!.context()).slice(1);
