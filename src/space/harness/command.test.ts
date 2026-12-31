@@ -90,8 +90,8 @@ test("git in a bare repository inside the project is not only reading: its confi
 });
 
 test("programs of the network are found through other programs", () => {
-  for (const command of ["curl x", "git push", "git -C a fetch", "ls && npm install", "bun i", "sudo -u root curl x", "sh -c 'wget x'", "echo $(curl x)", "case x in a) curl x;; esac", "$X; curl y", "npx tsc", "yarn", "timeout 5 ssh host"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: true });
-  for (const command of ["ls", "git commit -m push", "bun test", "npm run build", "docker --version", "echo curl", "bun run install-hooks"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: false });
+  for (const command of ["curl x", "git push", "git -C a fetch", "ls && npm install", "bun i", "sudo -u root curl x", "sh -c 'wget x'", "echo $(curl x)", "case x in a) curl x;; esac", "$X; curl y", "npx tsc", "yarn", "timeout 5 ssh host", "curl http://localhost.x.y", "curl localhost https://x.y"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: true });
+  for (const command of ["ls", "git commit -m push", "bun test", "npm run build", "docker --version", "echo curl", "bun run install-hooks", "curl -s http://localhost:3000/a", "curl -X POST 127.0.0.1:80 -d x"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: false });
   expect(commandNetwork("./deploy.sh", "acceptEdits")).toBe(false);
   expect(commandNetwork("./deploy.sh", "default")).toBe(true);
   expect(commandNetwork("cat a", "plan")).toBe(false);

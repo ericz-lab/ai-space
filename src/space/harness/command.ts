@@ -570,6 +570,7 @@ const NETWORK_SUB: Record<string, RegExp> = {
   gem: /^(install|update|push)$/,
   bundle: /^(install|update)$/,
 };
+const LOCAL = /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/;
 /** Programs that run the rest of their words. */
 const WRAPPERS = new Set("env command builtin exec nohup nice time sudo doas su stdbuf xargs timeout caffeinate find".split(" "));
 const base = (word: Word | undefined) => word?.text.replace(/^.*\//, "") ?? "";
@@ -612,6 +613,8 @@ export function wantsNetwork(command: string): boolean {
   const named = (words: string[]) => {
     const name = (words[0] ?? "").replace(/^.*\//, "");
     if (words.length === 2 && /^(--version|-V|-v|--help)$/.test(words[1]!)) return false;
+    // Loopback is open in the sandbox; what else such a call would reach is cut off there.
+    if ((name === "curl" || name === "wget") && words.some((w) => LOCAL.test(w)) && !words.some((w) => /^\w+:\/\//.test(w) && !LOCAL.test(w))) return false;
     if (NETWORK.has(name) || (name === "yarn" && words.length === 1)) return true;
     if (!Object.hasOwn(NETWORK_SUB, name)) return false;
     // `git -C dir push`: these flags have a value of their own.
