@@ -140,11 +140,22 @@ describe("acceptEdits", () => {
     mkdirSync(join(cwd, "tools"), { recursive: true });
     for (const name of ["check.sh", "linked.sh", "other.sh"]) writeFileSync(join(cwd, "tools", name), "exit 0\n");
     symlinkSync("linked.sh", join(cwd, "tools", "link.sh"));
-    const programs = programFiles(['bash "$CLAUDE_PROJECT_DIR"/tools/check.sh --fix; ./tools/link.sh', "bun run lint", "$CLAUDE_PROJECT_DIR/gone.sh"], cwd);
+    const programs = programFiles(['bash "$CLAUDE_PROJECT_DIR"/tools/check.sh --fix; ./tools/link.sh', "bun run lint", "$CLAUDE_PROJECT_DIR/gone.sh"], cwd, person);
     const p = make({ programs });
-    for (const file of [".claude/hooks/new.sh", "tools/check.sh", "tools/linked.sh", "tools/link.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "ask" });
-    for (const file of ["tools/other.sh", ".claude/skills/a/SKILL.md", "lint", "gone.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "allow" });
+    for (const file of [".claude/hooks/new.sh", "tools/check.sh", "tools/linked.sh", "tools/link.sh", "gone.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "ask" });
+    for (const file of ["tools/other.sh", ".claude/skills/a/SKILL.md", "lint"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "allow" });
     expect(p.suggest("Edit", {}, { kind: "write", paths: [join(cwd, "tools/check.sh")] })).toEqual([]);
+  });
+  test("the script of a hook is found however the command names it", () => {
+    mkdirSync(join(cwd, "guards", "sub"), { recursive: true });
+    for (const name of ["here.sh", "sub/run", "rules.json"]) writeFileSync(join(cwd, "guards", name), "");
+    const files = (command: string) => programFiles([command], cwd, person).map((path) => slashes(path).slice(slashes(cwd).length + 1));
+    for (const command of ["bash ~/project/guards/here.sh", 'bash "$HOME/project/guards/here.sh"', "${HOME}/project/guards/here.sh", 'cd "$CLAUDE_PROJECT_DIR/guards" && ./here.sh', "cd guards; cd sub && ../here.sh", '"${CLAUDE_PROJECT_DIR:-.}/guards/here.sh" --x', "bash $PWD/guards/here.sh", "bash $(pwd)/guards/here.sh", "cd guards && bash $PWD/here.sh", "A=1 ./guards/here.sh>>log"]) expect({ command, files: files(command) }).toEqual({ command, files: expect.arrayContaining(["guards/here.sh"]) });
+    // Before it is there, too.
+    for (const command of ["bash guards/later", "./guards/later --fix", "if true; then guards/later; fi", "FOO=1 node --inspect guards/later", "cd guards && ./later"]) expect({ command, files: files(command) }).toEqual({ command, files: expect.arrayContaining(["guards/later"]) });
+    expect(files("python3 later.py")).toEqual(["later.py"]);
+    expect(files("./guards/sub/run --rules=guards/rules.json").sort()).toEqual(["guards/rules.json", "guards/sub/run"]);
+    for (const command of ["bun run lint", "git diff origin/main --stat", "jq -r .a/b", "echo guards/none > out/log.txt", "curl -s https://a.b/c"]) expect({ command, files: files(command) }).toEqual({ command, files: [] });
   });
   test("commands ask without a sandbox and run in one", () => {
     const p = make();

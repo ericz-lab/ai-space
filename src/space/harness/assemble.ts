@@ -94,7 +94,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
 
   const state: EngineState = { model, effort: o.effort, mode: o.mode ?? settings.mode ?? "default" };
   const bill = new Bill((m) => ({ contextWindow: contextWindow(m, o.env), maxOutput: maxOutput(m, o.env) }));
-  const programs = programFiles(Object.values(settings.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command))), cwd);
+  const programs = programFiles(Object.values(settings.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command))), cwd, env.HOME);
   const sandbox = findSandbox(o.env, programs);
   const skillDirs = dirs.flatMap((dir) => [".agents/skills", ".claude/skills"].map((sub) => join(dir, sub)));
   const skills = () => loadSkills({ cwd, home, dirs: skillDirs });
@@ -271,6 +271,6 @@ async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof l
   const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, env: o.env, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) }).catch(cannotStart);
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
-  programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [c.command, ...c.args] : [])), o.cwd));
+  programs.push(...programFiles(Object.values(configs).flatMap((c) => (c.type === "stdio" ? [c.command, ...c.args] : [])), o.cwd, env.HOME));
   return connectMcp(configs, { cwd: o.cwd, env, onFail: (name, why) => o.note(`The MCP server ${name} is not available: ${why}`) });
 }

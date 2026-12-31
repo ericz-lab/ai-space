@@ -128,8 +128,8 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     for (const command of ["echo x > .mcp.json", "echo x > .claude/settings.json", "mv .claude c", "rm .mcp.json"]) expect({ command, failed: run(command).code !== 0 }).toEqual({ command, failed: true });
     mkdirSync(join(cwd, ".claude", "hooks"));
     writeFileSync(join(cwd, "check.sh"), "exit 0\n");
-    const kept = findSandbox({ ...process.env, HOME: person }, programFiles(["bash check.sh"], cwd));
-    for (const command of ["echo x > .claude/hooks/new.sh", "echo x > check.sh", "rm check.sh", "mv check.sh c"]) expect({ command, failed: Bun.spawnSync(kept.wrap(command, { cwd, writable: [cwd], network: false }), { cwd, stderr: "ignore" }).exitCode !== 0 }).toEqual({ command, failed: true });
+    const kept = findSandbox({ ...process.env, HOME: person }, programFiles(["bash check.sh", "cd tools && ./later.sh"], cwd, person));
+    for (const command of ["echo x > .claude/hooks/new.sh", ...(box.kind === "seatbelt" ? ["mkdir -p tools && echo x > tools/later.sh"] : []), "echo x > check.sh", "rm check.sh", "mv check.sh c"]) expect({ command, failed: Bun.spawnSync(kept.wrap(command, { cwd, writable: [cwd], network: false }), { cwd, stderr: "ignore" }).exitCode !== 0 }).toEqual({ command, failed: true });
     expect(run("echo x > check.sh").code).toBe(0);
     expect(run("echo x > ~/.zshrc; echo y > ~/ok; cat ~/.zshrc ~/ok", { writable: [person] }).out).toBe("mine\ny");
   });

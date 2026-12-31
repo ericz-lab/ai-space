@@ -1,4 +1,5 @@
 import { readlinkSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 
 const WINDOWS = process.platform === "win32";
@@ -79,14 +80,38 @@ const SETTINGS = ["settings.json", "settings.local.json"];
 
 type Guarded = { person: string; home: string; /** What hooks and MCP servers run (`programFiles`). */ programs?: readonly string[] };
 
+/** Words after which the next one is the program, or the script that one runs. */
+const STARTS = /^(-.*|(ba|z|da|k)?sh|bun|node|tsx|deno|python[\d.]*|ruby|perl|php|run|env|exec|command|nice|nohup|time|sudo|source|\.|if|then|else|elif|do|while|!)$/;
+const SCRIPT = /\.(sh|bash|zsh|fish|[cm]?[jt]sx?|py|rb|pl|php|lua|ps1|bat|cmd|exe)$/i;
+
 /**
  * The files that commands started in `dir` name: a hook or an MCP server runs outside the sandbox, so whoever writes
- * its script leaves the sandbox at its next run. A link counts itself, and as the file it leads to.
+ * its script leaves the sandbox at its next run. A link counts itself, and as the file it leads to; a script counts
+ * before it is there. It is read as text: what a variable of the command's own holds is not known.
  */
-export function programFiles(commands: string[], dir: string): string[] {
-  const words = commands.flatMap((command) => command.replace(/["'\\]/g, "").split(/[\s;|&()<>=`]+/)).filter((word) => word && !word.startsWith("-"));
-  const paths = words.map((word) => word.replace(/^\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})/, () => dir)).map((word) => (isAbsolute(word) ? word : join(dir, word)));
-  return [...new Set(paths.filter(isFile).flatMap((path) => [join(realTarget(dirname(path)), basename(path)), realTarget(path)]))];
+export function programFiles(commands: string[], dir: string, home = homedir()): string[] {
+  const out = new Set<string>();
+  for (const command of commands) {
+    /** Where it may be: after a `cd` a relative name can be there or here. */
+    const places = [dir];
+    const at = (word: string) => {
+      const path = word.replace(/^\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR[^}]*\})/, () => dir).replace(/^(?:~|\$HOME|\$\{HOME[^}]*\})(?=\/|$)/, () => home).replace(/^\$(?:PWD\b|\{PWD[^}]*\})/, ".");
+      return isAbsolute(path) ? [path] : places.map((place) => join(place, path));
+    };
+    for (const part of command.replace(/["'\\]/g, "").replace(/\$\(pwd\)|`pwd`/g, "$PWD").split(/[;|&()`\n]+/)) {
+      const words = part.split(/[\s<>]+/).filter(Boolean);
+      const to = words[words.indexOf("cd") + 1];
+      if (to && words.includes("cd")) places.push(...at(to));
+      let runs = true;
+      for (const word of words) {
+        const file = word.replace(/^-*\w[\w-]*=/, "");
+        const starts = runs && file === word;
+        for (const path of file && !file.startsWith("-") ? at(file) : []) if (isFile(path) || SCRIPT.test(file) || (starts && file.includes("/"))) for (const real of [join(realTarget(dirname(path)), basename(path)), realTarget(path)]) out.add(real);
+        runs &&= STARTS.test(basename(word)) || file !== word;
+      }
+    }
+  }
+  return [...out];
 }
 
 const isFile = (path: string): boolean => {
