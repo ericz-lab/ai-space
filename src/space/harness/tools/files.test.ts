@@ -142,6 +142,14 @@ describe("Edit", () => {
     expect(await text(path)).toBe("k = 1\nm = 2\nk = 3\n");
   });
 
+  test("places that overlap are two places", async () => {
+    const { path, edit } = await editing("foo\nfoo\nfoo\n");
+    expect(await edit("foo\nfoo\n", "bar\n")).toMatchObject({ isError: true, text: expect.stringContaining("2 times (lines 1, 2)") });
+    expect(await text(path)).toBe("foo\nfoo\nfoo\n");
+    expect((await edit("foo\nfoo\n", "bar\n", { replace_all: true })).isError).toBeUndefined();
+    expect(await text(path)).toBe("bar\nfoo\n");
+  });
+
   test("draws the changes of one line once, and stays small for a file of one long line", async () => {
     const few = await editing("a x b x\nc\nd x\n");
     expect((await few.edit("x", "why", { replace_all: true })).detail).toMatchObject({ structuredPatch: [
@@ -156,7 +164,7 @@ describe("Edit", () => {
     expect(JSON.stringify(got.detail).length).toBeLessThan(20_000);
     const lines = await editing(`${"y".repeat(1500)}\n`.repeat(1000));
     const whole = `${"y".repeat(1500)}\n`.repeat(900);
-    expect(JSON.stringify((await lines.edit(whole, whole.replaceAll("y", "z"))).detail).length).toBeLessThan(1_000_000);
+    expect(JSON.stringify((await lines.edit(whole, whole.replaceAll("y", "z"), { replace_all: true })).detail).length).toBeLessThan(1_000_000);
   });
 
   test("keeps line endings, the byte order mark and the mode", async () => {

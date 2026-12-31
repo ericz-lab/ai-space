@@ -222,6 +222,11 @@ async function edit(path: string, wantedRaw: string, nextRaw: string, all: boole
     spots = found;
     note = " The line numbers of Read were taken out of old_string; leave them out next time.";
   }
+  if (spots.length === 1 && !all && wanted) {
+    // Between repeated lines a second place may begin inside the first one.
+    const second = file.text.indexOf(wanted, spots[0]! + 1);
+    if (second >= 0) spots.push(second);
+  }
   if (spots.length > 1 && !all) {
     const where = spots.slice(0, 10).map((s) => lineAt(file.text, s)).join(", ");
     return failed(`old_string is in ${path} ${spots.length} times (lines ${where}${spots.length > 10 ? ", …" : ""}), so nothing was changed. Add lines before or after it so that it fits one place only, or set replace_all to true to change all of them.`);
