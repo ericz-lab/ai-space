@@ -1,4 +1,4 @@
-import { type CSSProperties, type MouseEvent, type ReactNode, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardItem, type RefKind, boardTitle, parseRef } from "../../space/dashboards/types.ts";
@@ -11,12 +11,12 @@ import { Icon, Widget } from "../Tiles.tsx";
 import AppFrame, { type NoFrame, SANDBOX } from "./AppFrame.tsx";
 import { askPage } from "./app-front.ts";
 import { placeOf } from "./app-links.ts";
-import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
+import { reloadWidgets, updateWidget, useComponents, useWidgets } from "./board-data.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { drawnFor } from "./canvas-rules.ts";
 import { type ShellApi, useShell } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
-import type { Route } from "./route.ts";
+import { type Route, parseRoute } from "./route.ts";
 import { useFraming } from "./client-frames.ts";
 import { isPackage } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -156,10 +156,17 @@ const LEAST_FIT = 0.7;
  * as the page, or `beside` the conversation the card stands in, unless it is the page that conversation is beside.
  */
 export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?: string; scale?: number; beside?: boolean }) {
-  const { route, apps, appUrl, go, openTab } = useShell();
+  const { route, apps, appUrl, go, openTab, conversations } = useShell();
   const framing = useFraming();
   const { scheme } = useAppearance();
   const w = useWidgets().data?.find((x) => x.id === id);
+  // What waits for the person is not left to the widgets' five minutes.
+  const asks = w?.app === "space" ? conversations.flatMap((c) => (c.state === "needs-you" ? [`${c.id} ${c.ask?.id ?? ""}`] : [])).join("\n") : "";
+  const asked = useRef(asks);
+  useEffect(() => {
+    if (asked.current !== asks) reloadWidgets();
+    asked.current = asks;
+  }, [asks]);
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -182,6 +189,12 @@ export function WidgetCard({ id, size, scale = 1, beside }: { id: string; size?:
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
     if (!link) return;
+    // A page of the shell's own.
+    const own = w.app === "space" ? parseRoute((link.getAttribute("href") ?? "").replace(/^\//, "")) : null;
+    if (own) {
+      e.preventDefault();
+      return go(own);
+    }
     // The title and More are the card's own app, wherever its manifest links them.
     const head = link.matches(".widget-title, .widget-more");
     const to = placeOf(link.getAttribute("href") ?? "", apps, app) ?? (head ? { id: app } : null);

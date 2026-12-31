@@ -10,6 +10,7 @@ import { en as micEn, zh as micZh } from "./shell/strings/mic.ts";
 import { en as permsEn, zh as permsZh } from "./shell/strings/perms.ts";
 import { en as shellEn, zh as shellZh } from "./shell/strings/shell.ts";
 import { en as talkEn, zh as talkZh } from "./shell/strings/talk.ts";
+import { en as workEn, zh as workZh } from "./shell/strings/work.ts";
 
 export type Lang = "en" | "zh";
 /** The languages the Settings row offers, with their native names. */
@@ -28,6 +29,7 @@ const en = {
   ...permsEn,
   ...micEn,
   ...interfaceEn,
+  ...workEn,
   "packages.runtime.static": "Static page · no process",
   "packages.runtime.idle": "On demand · idle",
   "packages.runtime.starting": "Starting",
@@ -2994,6 +2996,7 @@ const zh: Record<Key, string> = {
   ...permsZh,
   ...micZh,
   ...interfaceZh,
+  ...workZh,
   "packages.runtime.static": "静态页面 · 无进程",
   "packages.runtime.idle": "按需运行 · 空闲",
   "packages.runtime.starting": "正在启动",

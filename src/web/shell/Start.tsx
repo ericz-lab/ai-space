@@ -95,7 +95,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     address.current = `${agent} ${machine}`;
     setPlace(firstPlace({ agent, machine }, ASSISTANT, readLast()));
   }, [agent, machine]);
-  // The person left the project here: the next start is without one if this one is sent so.
+  // The person left the project here, or chose a machine: the next start is there and without one if this one is sent so.
   const left = useRef(false);
   const [picking, setPicking] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<PlainBar["prefill"]>(null);
@@ -260,7 +260,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       // Only what the person picked, or what stood in: the rest follows the Space, and a session here keeps its own.
       if (!project || who.machine) writeChoice(id, { ...(permission ? { permission } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}) });
       if (project) writeLast({ machine: who.machine, project });
-      else if (left.current) writeLast({ machine: null, project: null });
+      else if (left.current) writeLast({ machine: who.agent === ASSISTANT ? who.machine : null, project: null });
       if (!app) primeStart(null);
       open(r.conversation, id, boxOf({ ...row, id }));
       if (!here.current && r.run) watchQueue(reachOf({ ...row, id }), settings, r.run);
@@ -315,13 +315,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const moveTo = (to: string | null) => {
     const next = agentOn(people, to, who.agent, ASSISTANT) ?? ASSISTANT;
     rememberMachine(next, to ?? undefined);
-    leave();
+    left.current = true;
     goTo(next, to);
   };
   const takeProject = (p: ProjectView | null) => {
     if (p) primeStart(null);
     left.current = false;
-    writeLast({ machine: p && who.machine, project: p });
+    writeLast({ machine: who.machine, project: p });
     goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
     setPrefill({ text: "", before: true });
   };

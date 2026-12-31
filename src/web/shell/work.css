@@ -1,0 +1,87 @@
+/* Progress (docs/work.md): the tasks of every machine, and what one asks. A phone's page first: rows and buttons are
+   44 px or more, text is read at arm's length. Imported by ../styles.css. */
+.wk { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.phone .wk .sh-head { padding-right: 16px; }
+.wk-one .sh-head .icon-btn { flex: none; margin-left: -8px; }
+.phone .wk-one .sh-head .icon-btn { margin-left: 0; }
+.phone .wk .wk-new { height: 44px; padding: 0 18px; font-size: 15px; }
+.wk-new { gap: 6px; }
+.wk-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 8px 24px 48px; }
+.wk-body > * { max-width: 720px; margin-inline: auto; }
+.phone .wk-body { padding: 4px 16px 32px; }
+.wk-group h2 { margin: 20px 0 8px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.wk-group h2 small { margin-left: 6px; font-size: 13px; }
+.wk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wk-row { display: flex; flex-direction: column; gap: 4px; min-height: 44px; padding: 12px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); color: var(--text); text-decoration: none; }
+.wk-row:hover { background: var(--fill-hover); }
+.wk-row:active { background: var(--fill-press); }
+.wk-rows.waiting .wk-row { border-color: color-mix(in srgb, var(--warning) 45%, transparent); background: color-mix(in srgb, var(--warning) 8%, var(--solid)); }
+.wk-where { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: 13px; color: var(--muted); }
+.wk-where > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-machine { flex: 0 1 auto; color: var(--text); font-weight: 600; }
+.wk-project { flex: 0 1 auto; min-width: 0; }
+.wk-when { flex: none; margin-left: auto; }
+.wk-title { font-size: 16px; line-height: 22px; font-weight: 500; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.wk-ask { font-size: 14px; line-height: 20px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.wk-ask i { margin-right: 4px; font-style: normal; color: var(--muted); }
+.wk-ask b { margin-left: 8px; font-weight: 600; color: var(--warning); }
+.wk-plan { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--muted); }
+.wk-plan span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-plan b { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
+.wk-plan progress { flex: none; appearance: none; width: 48px; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--fill-on); }
+.wk-plan progress::-webkit-progress-bar { background: var(--fill-on); }
+.wk-plan progress::-webkit-progress-value { background: var(--accent); }
+.wk-plan progress::-moz-progress-bar { background: var(--accent); }
+.wk-row.away :is(.wk-title, .wk-ask, .wk-plan, .wk-machine) { opacity: 0.65; }
+.wk-away { font-size: 13px; color: var(--warning); }
+.wk-quiet { margin: 8px 0; font-size: 14px; color: var(--muted); }
+
+.wk-tell { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.wk-tell label { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; cursor: pointer; }
+.wk-tell :is(b, small) { display: block; }
+.wk-tell b { font-size: 14px; font-weight: 500; }
+.wk-tell label small { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.wk-tell input { appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--fill-press); cursor: pointer; transition: background-color var(--dur-1) ease; }
+.wk-tell input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 30%); transition: translate var(--dur-1) ease; }
+.wk-tell input:checked { background: var(--accent); }
+.wk-tell input:checked::after { translate: 18px 0; }
+
+/* One task. */
+.wk-about { margin: 4px auto 16px; font-size: 18px; line-height: 25px; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.wk-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warning) 6%, var(--solid)); }
+.wk-what { display: flex; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; color: var(--muted); }
+.wk-what b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.wk-card pre { box-sizing: border-box; max-height: 38vh; margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius-xs); background: var(--fill-hover); font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wk-card pre.wk-title-text { font-size: 15px; line-height: 22px; }
+.wk-why { margin: 0; font-size: 14px; line-height: 20px; }
+.wk-why b { font-weight: 500; color: var(--muted); }
+.wk-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.wk-actions.two > * { flex: 1; }
+.wk :is(.wk-actions, .wk-refused, .wk-say, .wk-foot) .btn2 { min-height: 46px; padding: 0 20px; font-size: 16px; justify-content: center; }
+.wk .wk-actions .wk-more { flex: 1; font-size: 14px; }
+.wk-say { display: flex; flex-direction: column; gap: 8px; }
+.wk-say label { font-size: 14px; color: var(--muted); }
+.wk-say-box { position: relative; }
+.wk-say-box textarea.field { display: block; width: 100%; height: auto; min-height: 60px; padding: 10px 52px 10px 12px; font-size: 16px; line-height: 22px; resize: none; field-sizing: content; max-height: 30vh; }
+.wk-say-box .develop-mic { position: absolute; right: 4px; bottom: 4px; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.wk-say-box .develop-mic svg { width: 20px; height: 20px; }
+.wk-say-box .develop-mic.recording { color: var(--danger); }
+.wk-question { display: flex; flex-direction: column; gap: 12px; }
+.wk-question + .wk-question { padding-top: 16px; border-top: 1px solid var(--hairline); }
+.wk-question > p { margin: 0; font-size: 17px; line-height: 24px; font-weight: 500; }
+.wk-options { display: flex; flex-direction: column; gap: 8px; }
+.wk-options button { min-height: 48px; padding: 10px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.wk-options button:hover:not(:disabled) { background: var(--fill-hover); }
+.wk-options button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.wk-options button:disabled { opacity: var(--disabled); }
+.wk-options :is(b, small) { display: block; }
+.wk-options b { font-size: 16px; font-weight: 500; }
+.wk-options small { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.wk-refused { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger) 10%, var(--solid)); }
+.wk-refused p { margin: 0; font-size: 15px; line-height: 22px; }
+.wk-refused .btn2 { margin-top: 12px; }
+.wk-done p { display: flex; align-items: center; gap: 8px; margin: 16px 0; font-size: 17px; }
+.wk-done svg { flex: none; color: var(--success); }
+.wk-last { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--fill-hover); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.wk-foot { margin-top: 24px; }
+.wk-one .notice { font-size: 14px; }

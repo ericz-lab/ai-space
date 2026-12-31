@@ -61,11 +61,11 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/browser/` - agents' browser; docs/browser.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
-- `src/space/chat/` - chats on apps' pages; docs/chat.md
-- `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
-- `src/space/components/` - components agents make; docs/dashboards.md
-- `src/space/conversations/` - the conversation list; docs/unified-shell.md
-- `src/space/dashboards/` - dashboards and the rail; docs/dashboards.md
+- `src/space/chat/` - chats in apps; docs/chat.md
+- `src/space/checks/` - a manifest's `checks:`; docs/app-spec.md
+- `src/space/components/` - agents' components; docs/dashboards.md
+- `src/space/conversations/` - conversations; docs/unified-shell.md
+- `src/space/dashboards/` - dashboards, rail; docs/dashboards.md
 - `src/space/deploy/` - `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - a machine's screen; docs/desktop.md
 - `src/space/develop/` - the Develop page's data; docs/develop.md
@@ -100,8 +100,8 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/team/` - the team of agents; docs/orders.md
 - `src/space/terminal/` - the web terminal; docs/terminal.md
 - `src/space/usage/` - opens and time in use; docs/usage.md
-- `src/space/work/` - what waits, runs and ended on every machine, and its answers; docs/work.md
-- `src/space/worktrees/` - a task's git worktree; docs/worktrees.md
+- `src/space/work/` - work on all machines; docs/work.md
+- `src/space/worktrees/` - git worktrees; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/app-bar/` - the system bar's script; docs/app-spec.md
 - `src/web/assistant-widget/` - app pages' assistant; docs/assistant.md

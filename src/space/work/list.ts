@@ -8,6 +8,9 @@ import { WORK_VERSION, type WorkGlance, type WorkGroup, type WorkList, type Work
 export const LATELY_MS = 24 * 60 * 60_000;
 const MOST: Record<WorkGroup, number> = { waiting: 50, running: 50, done: 20 };
 
+/** `GET /api/conversations`, or what a page keeps of it. */
+type Lists = Pick<ConversationList, "conversations" | "machines">;
+
 type At = {
   /** What this machine calls itself. */
   here: string;
@@ -56,7 +59,7 @@ export function workGroups(conversations: ConversationView[], now: number): Reco
 /** The page that shows a conversation: what it asks, where that is known, else the conversation itself. */
 export const workUrl = (c: Pick<ConversationView, "id" | "ask">): string => `/#/${c.ask ? "work" : "talk"}/${encodeURIComponent(c.id)}`;
 
-function taskOf(c: ConversationView, group: WorkGroup, list: ConversationList, at: At): WorkTask {
+function taskOf(c: ConversationView, group: WorkGroup, list: Lists, at: At): WorkTask {
   const machine = c.machine === null ? undefined : list.machines.find((m) => m.name === c.machine);
   const heard = c.machine === null ? at.now : (machine?.heardAt ?? null);
   return {
@@ -78,7 +81,7 @@ function taskOf(c: ConversationView, group: WorkGroup, list: ConversationList, a
   };
 }
 
-export function workList(list: ConversationList, at: At): WorkList {
+export function workList(list: Lists, at: At): WorkList {
   const groups = workGroups(list.conversations, at.now);
   const tasks = (g: WorkGroup) => groups[g].slice(0, MOST[g]).map((c) => taskOf(c, g, list, at));
   return {
@@ -96,10 +99,10 @@ export function workList(list: ConversationList, at: At): WorkList {
 const glanceOf = (groups: Record<WorkGroup, unknown[]>, now: number): WorkGlance => ({ ok: true, version: WORK_VERSION, asOf: iso(now), counts: { waiting: groups.waiting.length, running: groups.running.length, done: groups.done.length } });
 
 /** The counts alone: nothing in it is private. */
-export const workGlance = (list: ConversationList, now: number): WorkGlance => glanceOf(workGroups(list.conversations, now), now);
+export const workGlance = (list: Lists, now: number): WorkGlance => glanceOf(workGroups(list.conversations, now), now);
 
 /** One conversation as a task, whether or not the list has it. */
-export function workTask(id: string, list: ConversationList, at: At): WorkTask | undefined {
+export function workTask(id: string, list: Lists, at: At): WorkTask | undefined {
   const c = list.conversations.find((x) => x.id === id);
   return c && taskOf(c, groupOf(c, at.now) ?? "done", list, at);
 }

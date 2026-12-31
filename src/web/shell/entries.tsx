@@ -77,6 +77,9 @@ const settingsEntry = (s: SettingsSection, t: (k: Key) => string): Entry => ({ r
 /** All itself, which Search can reach and the shell can open on; All does not list it. */
 export const pageOfAll = (t: (k: Key) => string): Entry => ({ ref: "builtin:all", kind: "tool", id: "all", title: t("shell.all"), names: [...keyTexts("shell.all"), "all"], text: searchKeyText("shell.all"), route: { at: "all" }, icon: "", fallback: "" });
 
+/** The work on every machine (docs/work.md), found by Search; the rail has a row of its own for it. */
+export const pageOfWork = (t: (k: Key) => string): Entry => ({ ref: "builtin:work", kind: "tool", id: "work", title: t("work.title"), names: [...keyTexts("work.title"), "work"], text: searchKeyText("work.title", "work.waiting", "work.running"), route: { at: "work" }, icon: "", fallback: "" });
+
 export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: talkTitle(c) || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
 
 export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[] };
@@ -126,7 +129,7 @@ export const AgentGlyph = ({ name }: { name: string }) => (
   <svg className="sh-glyph" viewBox="4 4 56 56" fill="none" stroke="currentColor" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: BUILTIN_MARKS[name] ?? "" }} />
 );
 
-const TOOL_GLYPHS: Record<Tool | "inbox" | "settings" | "all", GlyphName> = { all: "grid", store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
+const TOOL_GLYPHS: Record<Tool | "inbox" | "settings" | "all" | "work", GlyphName> = { all: "grid", work: "task", store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
 /** Always the drawing, whatever the icon pack holds: a pack that covers two tools of eight would set those two apart. */
 const toolGlyph = (id: string): GlyphName | undefined => Object.entries(TOOL_GLYPHS).find(([k]) => k === id)?.[1];
 

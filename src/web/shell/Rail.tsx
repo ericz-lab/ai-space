@@ -12,7 +12,7 @@ import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import { imeKey } from "../ime-keys.ts";
 import { useShell } from "./context.ts";
-import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
+import { type Entry, EntryIcon, isCurrent, pageOfWork } from "./entries.tsx";
 import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
 import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
@@ -20,6 +20,7 @@ import { type Route, routeHash } from "./route.ts";
 import { type Mark, PIN_ROWS, RAIL_ROWS, type RailRow, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
 import { useKnown } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
+import { workGroups } from "../../space/work/list.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
@@ -125,6 +126,8 @@ export function Rail(p: RailProps) {
   const order = drag ? moveRef(rail, drag.ref, drag.to) : rail;
   const pins = drag ? [...p.pins].sort((a, b) => order.indexOf(a.ref) - order.indexOf(b.ref)) : p.pins;
 
+  // The work on every machine (docs/work.md): a row once there is another machine, or something waits.
+  const work = pageOfWork(t), waiting = workGroups(conversations, Date.now()).waiting.length;
   const foot = (to: Route, icon: GlyphName, label: string, count = 0) => (
     <a className="sh-foot-item" href={routeHash(to)} title={p.narrow ? label : undefined} aria-current={route.at === to.at ? "page" : undefined} onClick={(e) => plainClick(e, () => go(to))}>
       <Glyph name={icon} size={16} weight={1.3} />
@@ -153,6 +156,17 @@ export function Rail(p: RailProps) {
       </div>
       <div className="sh-rail-body">
         {!p.narrow && <Parts place="rail-top" />}
+        {(machines.length > 0 || waiting > 0) && (
+          <ul className="sh-rows">
+            <li className="sh-row">
+              <a className="sh-row-main" href={routeHash(work.route)} title={p.narrow ? work.title : undefined} aria-current={route.at === "work" ? "page" : undefined} onClick={(e) => plainClick(e, () => go(work.route))}>
+                <EntryIcon entry={work} />
+                <span className="sh-label">{work.title}</span>
+                {waiting > 0 && <b className="sh-count">{waiting}</b>}
+              </a>
+            </li>
+          </ul>
+        )}
         {pins.length > 0 && (
           <ul ref={list} className={`sh-rows${folded ? " folded" : ""}`} style={folded ? ({ "--rows": PIN_ROWS } as React.CSSProperties) : undefined} aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
             e.preventDefault();

@@ -38,6 +38,13 @@ const conversation: Decoder<ConversationView> = object({
   pinned: boolean,
   archived: boolean,
   from: optional(object({ app: string, ref: string, title: string })),
+  // What the page of the work shows of it (docs/work.md).
+  project: optional(string),
+  since: optional(number),
+  ask: lenient(object({ id: string, kind: oneOf(["permission", "question"]), text: string, zh: optional(string), count: number, own: optional((): true => true) })),
+  plan: lenient(object({ text: string, done: number, of: number })),
+  quiet: optional((): true => true),
+  stopped: optional((): true => true),
   parentId: nullable(string),
   railParentId: optional(string),
   createdAt: number,
