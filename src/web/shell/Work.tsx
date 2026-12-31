@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { LATELY_MS, workList } from "../../space/work/list.ts";
 import type { WorkList, WorkNotify, WorkTask } from "../../space/work/types.ts";
 import { getJson, sendJson } from "../api.ts";
+import { type NotifySetting, loadSettings, saveSettings } from "../develop/develop-api.ts";
 import { fmtDuration, relTime } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
@@ -84,7 +85,7 @@ function WorkPage() {
             ) : null,
           )
         )}
-        {machines.length > 0 && <Telling />}
+        <Telling others={machines.length > 0} />
       </div>
     </div>
   );
@@ -131,33 +132,45 @@ function useWhen(x: WorkTask, now: number): string {
   return t(x.group === "waiting" ? "work.waits" : "work.runs", { time: long === null ? t("work.moment") : fmtDuration(long, lang) });
 }
 
-/** Whether other machines' tasks are told of here (docs/work.md#being-told). */
-function Telling() {
+/**
+ * Whether other machines' tasks are told of here, and whether an end is told of too, which is the
+ * one setting of every conversation (docs/work.md#being-told).
+ */
+function Telling({ others }: { others: boolean }) {
   const { t } = useLang();
   const [on, setOn] = useState<boolean | null>(null);
+  const [when, setWhen] = useState<NotifySetting | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     getJson<WorkNotify>("/api/work/notify").then((d) => setOn(d.on), () => {});
+    loadSettings().then((d) => setWhen(d.notify), () => {});
   }, []);
-  if (on === null) return null;
-  const change = (next: boolean) => {
-    setOn(next);
+  /** Shown at once, and put back when the Server did not take it. */
+  const save = <T,>(set: (v: T) => void, was: T, next: T, sent: Promise<T>) => {
+    set(next);
     setError("");
-    sendJson<WorkNotify>("PUT", "/api/work/notify", { on: next }).then((d) => setOn(d.on), (e: Error) => {
-      setOn(!next);
+    sent.then(set, (e: Error) => {
+      set(was);
       setError(t("work.error", { error: e.message }));
     });
   };
   return (
     <div className="wk-tell">
-      <label>
-        <span>
-          <b>{t("work.notify")}</b>
-          <small>{t("work.notify.sub")}</small>
-        </span>
-        <input type="checkbox" role="switch" checked={on} onChange={(e) => change(e.target.checked)} />
-      </label>
+      {others && on !== null && <Switch title={t("work.notify")} sub={t("work.notify.sub")} on={on} onChange={(next) => save(setOn, on, next, sendJson<WorkNotify>("PUT", "/api/work/notify", { on: next }).then((d) => d.on))} />}
+      {when !== null && <Switch title={t("work.notify.ends")} sub={t(when === "off" ? "work.notify.off" : "work.notify.ends.sub")} on={when === "all"} onChange={(next) => save(setWhen, when, next ? "all" : "needs-you", saveSettings(next ? "all" : "needs-you").then((d) => d.notify))} />}
       {error && <small className="form-err" role="alert">{error}</small>}
     </div>
+  );
+}
+
+function Switch({ title, sub, on, onChange }: { title: string; sub: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label>
+      <span>
+        <b>{title}</b>
+        <small>{sub}</small>
+      </span>
+      <input type="checkbox" role="switch" checked={on} onChange={(e) => onChange(e.target.checked)} />
+    </label>
   );
 }

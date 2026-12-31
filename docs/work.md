@@ -103,9 +103,9 @@ The machine that shows this page is a hub, and the others are its peers ([peers.
 
 ## Being told
 
-Conversations of this machine notify as they always did ([notify.md](notify.md#conversations)). Those of other machines are told of here only when it is turned on, at the foot of the Progress page (`GET`, `PUT /api/work/notify`, `{ "on": true }`): a computer that has its own chat channel would otherwise tell the person twice. It follows the same choice of when (only when needed, or at every end).
+Conversations of this machine notify as they always did ([notify.md](notify.md#conversations)). Those of other machines are told of here only when it is turned on, at the foot of the Progress page (`GET`, `PUT /api/work/notify`, `{ "on": true }`): a computer that has its own chat channel would otherwise tell the person twice. When is the one setting of every conversation, `needs-you` by default; **Also when a task ends**, below that switch, is its `all`.
 
-- One notification when a conversation has waited for the person for ten seconds, one when it ends; each opens that task. A request that is answered settles its notification in the inbox.
+- One notification when a conversation has waited for the person for ten seconds, with `all` one when it ends; each opens that task. A request that is answered settles its notification in the inbox.
 - None while the conversation is open on a page here or on its own machine, and none for work nobody talks with.
 - What was told is kept in `space.db`, so a restart or a lost connection repeats nothing. The first reading of a machine tells nothing: what waited before is on the page.
 - The desktop client posts new inbox threads as system notifications ([electron-desktop.md](electron-desktop.md#notifications)). A phone that sleeps is told when it wakes.
@@ -113,3 +113,17 @@ Conversations of this machine notify as they always did ([notify.md](notify.md#c
 ## A new task
 
 **New task** opens the start of a conversation ([unified-shell.md](unified-shell.md#as-built-the-start)): one sentence, typed or dictated, the machine and the project, with the last choice kept.
+
+## Connecting a computer to a phone's Space
+
+The phone is the hub and each computer its peer. The grant is one-way: the computer grants `panel` and `agents`, the phone nothing. Either side may dial; let the computer do it when the phone is the one the network lets others reach ([mesh.md](mesh.md#a-second-listener)): the phone then has `SPACE_MESH=1`, and the computer tries again on its own while the phone sleeps.
+
+1. On the phone, `SPACE_MESH=1` in the workspace's `.env` and a restart, once.
+2. On the phone: `space connection create incoming <the computer's Space ID> --alias mac`. The token is printed once.
+3. On the computer, the token in its `.env` (`PHONE_ACCESS=…`) and a restart, then `space connection create outgoing <the phone's Space ID> --endpoint http://<the phone's mesh address>:8700 --token-env PHONE_ACCESS --scopes panel,agents --alias phone`.
+
+A Space's ID is the first line of `space connection ls`. To undo it, `space connection rm <id>` on either side: the computer's tasks leave the phone at once. Remove it on the other side too, and the line in `.env`.
+
+## Work started outside ai-space
+
+A Claude Code session started in a terminal, an editor or the Claude app is not in the list: it is no run of ai-space, and Claude Code offers no supported way to list every session of a machine or to write into one that runs. What it does offer is hooks: a `PermissionRequest` hook is told what is asked and may answer allow or deny, and `SessionStart`, `Stop` and `SessionEnd` say when a session begins and rests. A plugin with these could list such sessions here and let them be allowed or refused, not answered in words. It is not built.
