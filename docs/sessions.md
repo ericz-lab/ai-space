@@ -48,6 +48,7 @@ POST /api/agents/:app/:agent/chat  { message, sessionId: <the session to copy>, 
 | --- | --- | --- |
 | Claude Code | yes | `--resume <sid> --fork-session` on the one-shot and the live command line (`claude --help`, 2.1.340: "When resuming, create a new session ID instead of reusing the original") |
 | Codex CLI | yes | live: `thread/fork { threadId, … }` instead of `thread/resume` (the app-server's own JSON schema, `codex app-server generate-json-schema`, 0.167: `ThreadForkParams` with `threadId` required, `ThreadForkResponse.thread`); one-shot: `codex exec … fork <sid> -` instead of `resume` (`codex exec fork --help`) |
+| Space harness | yes | Claude Code's flags; the copy is a file of its own in the harness's sessions ([harness.md](harness.md#files)) |
 | DeepSeek Harness | no | its ACP adapter has `session/new` and `session/resume`; no session fork was found to rely on |
 | Antigravity CLI | no | the same: `session/new`, `session/resume`, `session/load` |
 | Anthropic API | no chat | |

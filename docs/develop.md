@@ -1004,6 +1004,7 @@ What each runtime gives:
 | --- | --- | --- | --- | --- |
 | Claude Code | what `modelUsage` grew by with the turn, its subagents included; where that cannot be told, the result line's `usage`, which leaves them out | what `total_cost_usd` grew by with the turn ([below](#a-turns-share-of-claude-codes-totals)); where that cannot be told, the list price. Through the built-in model gateway the line says the turn's own cost instead (`turn_cost_usd`, [model-gateway.md](model-gateway.md#in-a-conversation)) | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
 | Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live), with what each request used (`requests`, from `last`) | none; the list price, [request by request](#list-prices-and-long-context) | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
+| Space harness | as Claude Code, counted from zero in each process | what the model gateway's trace grew by | as Claude Code | a failed turn's error |
 | DeepSeek Harness, agy | none | none | none | a failed turn's error |
 
 The session row keeps running totals (`usage`): the four kinds, the cost and how many turns had
@@ -1186,6 +1187,7 @@ session's menu has "Restore points" for every point kept.
 | --- | --- | --- | --- |
 | Claude Code | yes (our snapshots) | yes, as a copy | 2.1.340's binary has the hidden flags `--resume-session-at <message id>` (with `--resume`, print mode) and `--rewind-files <user message id>`, and a `rewind_files` control request. A probe without tokens (temporary HOME, a made-up key): `--resume S --resume-session-at <assistant uuid> --fork-session` wrote a new session file holding the first question and answer, their uuids and timestamps kept, then the new message; the original file was unchanged. |
 | Codex | yes (our snapshots) | yes, as a copy | 0.167's `codex app-server generate-json-schema` (stable) has `thread/fork` with `lastTurnId` (the copy goes through that turn) and `thread/revert {threadId, beforeTurnId}`, which cuts the thread in place and so is not used (Undo needs the original); `beforeTurnId` on `thread/fork` is experimental only. Turn ids come from `turn/start`'s answer (the adapter's `system`/`runtime_turn`), kept in `develop_turns`. |
+| Space harness | yes (our snapshots) | yes, as a copy | Claude Code's flags, on the ids of its own session's entries (`rewind.test.ts`, up to where the next turn would fork). |
 | DeepSeek Harness, Antigravity | yes (our snapshots) | no | neither can fork a conversation ([The chat route](#the-chat-route)). |
 
 Files never use a runtime's own checkpoints (`--rewind-files` needs Claude's file checkpointing,

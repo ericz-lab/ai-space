@@ -298,7 +298,7 @@ space delegate ls    [--session <sid>]
 
   | runtime | a message added to the running turn | when the turn has ended |
   | --- | --- | --- |
-  | Claude Code | read once the running tool call ends | refused (409) |
+  | Claude Code, Space harness | read once the running tool call ends | refused (409) |
   | Codex | `turn/steer` into the running turn | refused (409) |
   | DeepSeek Harness | not supported (409) | |
   | Antigravity CLI (`agy-cli`) | not supported (409) | |
@@ -512,6 +512,7 @@ When a turn starts, `mode: "plan"` sends the permission mode `plan` instead of t
 | runtime kind | `plan` | `effort` | `steer` |
 | --- | --- | --- | --- |
 | `claude-code` | yes (`--permission-mode plan`) | yes (`--effort`) | yes |
+| `space-harness` | yes (as `claude-code`) | yes (as `claude-code`) | yes |
 | `codex-cli` | yes (read-only sandbox, no approvals) | no (not passed to the app-server) | yes (`turn/steer`) |
 | `deepseek-harness` | no (`plan` is its read-only default) | no | no |
 | `agy-cli` | yes (ACP mode `plan`) | yes (`thought_level`) | no |

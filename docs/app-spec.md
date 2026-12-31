@@ -235,7 +235,7 @@ What the runtime may do with the directory (`ChatTurn.addDirs`):
 
 | Runtime | How | Writes in the read-only default | edit files | all permissions | plan |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `--add-dir <dir>` and an `Edit(//<dir>/**)` allow rule (one-shot and live) | yes, without asking | yes | yes | no |
+| Claude Code, Space harness | `--add-dir <dir>` and an `Edit(//<dir>/**)` allow rule (one-shot and live) | yes, without asking | yes | yes | no |
 | Codex | `--add-dir <dir>` (one-shot) or a writable root (live), in the `workspace-write` sandbox only | no: the read-only sandbox writes nothing | yes | yes (no sandbox) | no |
 | DeepSeek Harness, Antigravity CLI | not passed: the prompt names the directory | as the runtime's own sandbox allows | as the runtime's own sandbox allows | yes | no |
 
