@@ -199,7 +199,7 @@ export async function runHarness(argv: string[]): Promise<number> {
   await harness.close();
 
   if (output === "json" && last) print(`${JSON.stringify(last)}\n`);
-  if (output === "text" && engine.last) print(`${engine.last.text}\n`);
+  if (output === "text" && engine.last?.text) print(`${engine.last.text}\n`);
   if (stopped === undefined) await written;
   else await Promise.race([written, Bun.sleep(200)]);
   return stopped ?? (engine.last && !engine.last.ok ? EXIT.failed : EXIT.ok);
