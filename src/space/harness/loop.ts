@@ -1,3 +1,4 @@
+import { isReadOnlyCommand } from "./command.ts";
 import { unparsedMessage } from "./model.ts";
 import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolSpec, type ToolUseBlock, type Verdict } from "./types.ts";
 
@@ -27,7 +28,7 @@ export type LoopEvent =
   /** One tool call has its result. */
   | { type: "result"; uuid: string; block: ToolResultBlock; name: string; detail?: unknown }
   | { type: "incoming"; uuid: string; incoming: Incoming }
-  /** The line broke in the middle of an answer; what was streamed of it is void and the model is asked again. */
+  /** The line broke, or the service gave up, in the middle of an answer; what was streamed of it is void and the model is asked again. */
   | { type: "again"; attempt: number; delayMs: number; error: string }
   | { type: "compacting" }
   | { type: "compacted"; trigger: "auto" | "manual"; preTokens: number }
@@ -87,7 +88,7 @@ export type LoopOptions = {
 export type LoopResult = {
   /** `done` the agent answered; `stuck` it kept repeating a call that fails. */
   reason: "done" | "aborted" | "max_turns" | "stuck" | "error";
-  /** The agent's last words. */
+  /** The agent's last words, whole also when they took several answers. */
   text: string;
   error?: string;
   errorKind?: ModelError["kind"];
@@ -98,16 +99,25 @@ export type LoopResult = {
   usage: TokenUsage;
 };
 
-/** The same call that failed this often gets a hint with its error; so often, and the turn ends. */
+/** The same call that failed this often with the same words gets a hint with its error; so often, and the turn ends. */
 const REPEAT_HINT = 3;
 const REPEAT_STOP = 6;
 /** The same call with the same answer is not an error (a job polled), so it is given more room. */
 const SAME_HINT = 4;
 const SAME_STOP = 12;
+/**
+ * The two above count from the last change on: a check run again after each fix is work. So often in all, whatever was
+ * changed between and whatever the error said, and the turn ends all the same.
+ */
+const TOTAL_STOP = 50;
 /** Times in a row an answer cut at the output limit is continued. */
 const MAX_CUTS = 3;
-/** Times an answer whose line broke in the middle is asked for again; before its first word the client itself retries. */
+/** Times in a row a tool call written as text is pointed out. */
+const MAX_WRITTEN = 2;
+/** Times an answer that broke off in the middle is asked for again; before its first word the client itself retries. */
 const MAX_BREAKS = 3;
+/** The errors after which that helps, and the first pause; a service that is too busy needs a longer one than a broken line. */
+const BREAKS: { [K in ModelError["kind"]]?: number } = { network: 500, overloaded: 2500, rate: 2500 };
 /** How long a stopped tool may take to end by itself; after that it is left behind. */
 const TOOL_GRACE_MS = 400;
 
@@ -125,7 +135,7 @@ export function addUsage(to: TokenUsage, more: TokenUsage): void {
 
 export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
 export const specsOf = (tools: Tool[]): ToolSpec[] => tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema }));
-const textOf = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n").trim();
+const rawText = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n");
 
 export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const { session, signal } = o;
@@ -133,9 +143,14 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   const calls = new Calls(o);
   let turns = 0;
   let text = "";
+  /** What was said so far of an answer that is being continued after a cut. */
+  let begun = "";
   let stopReason: LoopResult["stopReason"] = null;
   let cuts = 0;
   let empties = 0;
+  /** `text` is a whole answer that nothing was done after: a hook or the open steps asked for more. */
+  let answered = false;
+  let written = 0;
   let breaks = 0;
   let nudged = false;
   let hookObjected = false;
@@ -156,6 +171,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     o.emit?.({ type: "compacting" });
     try {
       const { preTokens } = await o.compaction!.run(system, tools, signal);
+      // What it saw is gone from its context, so it may look again.
+      calls.recount();
       o.emit?.({ type: "compacted", trigger: "auto", preTokens });
       return null;
     } catch (e) {
@@ -203,18 +220,19 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       if (signal.aborted) {
         // What the person already read stays in the history, so "go on" has something to go on from.
         const said = heard.text();
-        if (said) {
-          const content: Block[] = [{ type: "text", text: said }];
+        if (said.trim()) {
+          const content: Block[] = [{ type: "text", text: said.trim() }];
           const entry = session.append({ type: "message", message: { role: "assistant", content } });
           o.emit?.({ type: "assistant", uuid: entry.uuid, id: heard.id, model: heard.model || o.model(), content, stopReason: null, usage: zeroUsage(), partial: true });
-          text = said;
+          text = (begun + said).trim();
         }
         return aborted();
       }
       const kind = e instanceof ModelError ? e.kind : "other";
       const message = e instanceof Error ? e.message : String(e);
-      if (kind === "network" && heard.any && breaks < MAX_BREAKS) {
-        const delayMs = 500 * 2 ** breaks++;
+      const wait = BREAKS[kind];
+      if (wait && heard.any && breaks < MAX_BREAKS) {
+        const delayMs = wait * 2 ** breaks++;
         o.emit?.({ type: "again", attempt: breaks, delayMs, error: message });
         await pause(delayMs, signal);
         continue;
@@ -236,7 +254,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     addUsage(usage, answer.usage);
 
     const uses = answer.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
-    const said = textOf(answer.content);
+    const raw = rawText(answer.content);
+    const said = raw.trim();
     const kept = answer.content.filter((b) => b.type !== "text" || b.text.trim() !== "");
     const cut = answer.stopReason === "max_tokens";
 
@@ -248,14 +267,20 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         tell("Your last answer was cut off at the output limit before you said or did anything: all of it was thinking. Think briefly now and take the next step: one tool call, or your answer.");
         continue;
       }
-      if (++empties > 1) return calls.count ? end("done") : end("error", "The model gave an empty answer twice.");
+      if (++empties > 1) {
+        if (answered) return end("done");
+        // What it said before its last tool call is no answer.
+        text = begun.trim();
+        return end("error", `The model gave an empty answer twice${calls.count ? `, after ${calls.count} tool call${calls.count === 1 ? "" : "s"}. What was done stays, but there is no final answer.` : "."}`);
+      }
       tell("Your last answer was empty. If the task is not done, take the next step with a tool. If it is done, tell the person in a few sentences what you did and what came out.");
       continue;
     }
 
     const entry = session.append({ type: "message", message: { role: "assistant", content: kept }, usage: answer.usage, model: answer.model });
     o.emit?.({ type: "assistant", uuid: entry.uuid, id: answer.id, model: answer.model, content: kept, stopReason: answer.stopReason, usage: answer.usage });
-    if (said) text = said;
+    if (said) text = (begun + raw).trim();
+    begun = cut && !uses.length ? begun + raw : "";
 
     if (uses.length) {
       // The last block of a cut answer is not whole, also when it happens to parse; the blocks before it are.
@@ -264,6 +289,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       cuts = broken ? cuts + 1 : 0;
       // It works again after an empty answer, so a later one gets its second try too.
       empties = 0;
+      written = 0;
+      answered = false;
       if (signal.aborted) return aborted();
       if (stuck) return end("stuck", stuck);
       if (cuts > MAX_CUTS) return end("error", "The model's tool calls were cut off at the output limit several times in a row.");
@@ -272,11 +299,23 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
 
     if (answer.stopReason === "refusal") return end("error", said);
     if (cut) {
-      if (++cuts > MAX_CUTS) return end("done");
+      if (++cuts > MAX_CUTS) {
+        text += `\n\n[The answer is not whole: it was cut off at the model's output limit ${cuts} times.]`;
+        return end("done");
+      }
       tell("Your answer was cut off at the output limit. Go on exactly where it stopped, without repeating any of it and without an introduction.");
       continue;
     }
 
+    // Only pointed out, never run: the text may quote what it read somewhere.
+    const call = writtenCall(text, tools);
+    if (call) {
+      if (++written > MAX_WRITTEN) return end("error", `The model wrote its call of ${call} as text ${written} times instead of making it, so it was not run.`);
+      tell(`Your last answer ends with a call of ${call} as text, so nothing was run. Make it as a real tool call. If you only meant to show it, give your answer again with it in a code block.`);
+      continue;
+    }
+
+    answered = true;
     // It wants to end. Once each: a hook's objection, then the steps it left open.
     if (o.hooks?.stop) {
       const { block } = await o.hooks.stop(hookObjected, signal).catch(() => ({ block: undefined }));
@@ -297,6 +336,18 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
     return end("done");
   }
+}
+
+/**
+ * The tool whose call a text ends with, in the markup some models leak instead of calling it: `<invoke name="X">`, bare or
+ * as `<｜DSML｜invoke …>`, within an outer tag or without. Not one in a code block.
+ */
+function writtenCall(text: string, tools: ToolSpec[]): string | undefined {
+  if (!/<\/[^<>\s]*invoke>(?:\s*<\/[^<>\s]+>)?$/.test(text)) return undefined;
+  const last = [...text.matchAll(/<[^<>\s/]*invoke\s+name="([^"<>]+)"/g)].at(-1);
+  if (!last || !tools.some((t) => t.name === last[1])) return undefined;
+  const fences = text.slice(0, last.index).match(/^[ \t]*(?:```|~~~)/gm)?.length ?? 0;
+  return fences % 2 ? undefined : last[1];
 }
 
 /** What the vendor has streamed of an answer, for the case that it never ends. */
@@ -320,17 +371,24 @@ class Heard {
   }
 
   text(): string {
-    return [...this.texts.values()].join("\n\n").trim();
+    return [...this.texts.values()].join("\n\n");
   }
 }
 
 /** The tool calls of one run: who may run beside whom, permission, hooks, and the watch for a call that repeats. */
 class Calls {
   count = 0;
-  /** A call (name and input) and how often in a row it ended the same way. */
-  private readonly ended = new Map<string, { failures: number; same: number; last: string }>();
+  /** A call (name and input) and how it ended last; `same`: how often in a row so, since something changed; `total`: how often in a row it failed, or answered the same, in all. */
+  private readonly ended = new Map<string, { last: string; failed: boolean; same: number; total: number }>();
+  /** Calls that were run and may have changed something. */
+  private readonly changing = new Set<ToolUseBlock>();
 
   constructor(private readonly o: LoopOptions) {}
+
+  /** Things are not as they were: a call sent again may well end in another way. */
+  recount(): void {
+    for (const e of this.ended.values()) e.same = 0;
+  }
 
   /** Every call of an answer gets its result, in the session too. Answers why the turn must end, if it must. */
   async run(uses: ToolUseBlock[], broken?: ToolUseBlock): Promise<string | undefined> {
@@ -419,6 +477,7 @@ class Calls {
 
     if (ctx.signal.aborted) return failed(NOT_STARTED);
     o.ran?.(tool.name, access);
+    if (mayChange(access)) this.changing.add(use);
     const outcome = await tool.run(input, ctx);
     const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
     const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
@@ -428,21 +487,27 @@ class Calls {
   /** Puts the result in the history; answers why the turn ends when the same call keeps ending the same way. */
   private finish(use: ToolUseBlock, outcome: ToolOutcome): string | undefined {
     const key = `${use.name}\n${JSON.stringify(use.input)}`;
-    const body = JSON.stringify(outcome.content);
-    const was = this.ended.get(key) ?? { failures: 0, same: 0, last: "" };
-    const now = { failures: outcome.isError ? was.failures + 1 : 0, same: was.last === body ? was.same + 1 : 1, last: body };
+    // Without the call's id: the file with the whole of a long answer is named after it.
+    const body = JSON.stringify(outcome.content).replaceAll(use.id, "");
+    const isError = !!outcome.isError;
+    const was = this.ended.get(key);
+    const again = was?.last === body && was.failed === isError;
+    const now = { last: body, failed: isError, same: again ? was.same + 1 : 1, total: again || (was?.failed && isError) ? was.total + 1 : 1 };
+    // The same change once more is none: a loop of those does not hide another.
+    if (this.changing.delete(use) && !isError && !again) this.recount();
     this.ended.set(key, now);
     let content = outcome.content;
-    if (now.failures >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.failures} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
-    else if (!outcome.isError && now.same >= SAME_HINT) content = withNote(content, `You made this same call ${now.same} times and got the same answer each time. Do something else now: use what you know, or tell the person what you are waiting for.`);
+    if (isError && now.same >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.same} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
+    else if (!isError && now.same >= SAME_HINT) content = withNote(content, `You made this same call ${now.same} times and got the same answer each time. Do something else now: use what you know, or tell the person what you are waiting for.`);
     const block: ToolResultBlock = { type: "tool_result", tool_use_id: use.id, content: content.length ? content : "(no output)", ...(outcome.isError ? { is_error: true } : {}) };
     const entry = this.o.session.append({ type: "message", message: { role: "user", content: [block] } });
     this.o.emit?.({ type: "result", uuid: entry.uuid, block, name: use.name, ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}) });
-    if (now.failures >= REPEAT_STOP) return `Stopped: the agent made the same ${use.name} call ${now.failures} times and it failed every time.`;
-    if (now.same >= SAME_STOP) return `Stopped: the agent made the same ${use.name} call ${now.same} times and got the same answer every time.`;
-    return undefined;
+    if (now.same < (isError ? REPEAT_STOP : SAME_STOP) && now.total < TOTAL_STOP) return undefined;
+    return `Stopped: the agent made the same ${use.name} call ${now.total} times and ${isError ? "it failed" : "got the same answer"} every time.`;
   }
 }
+
+const mayChange = (a: Access): boolean => a.kind === "write" || (a.kind === "command" && !isReadOnlyCommand(a.command)) || (a.kind === "mcp" && !a.readOnly);
 
 const failed = (content: string): ToolOutcome => ({ content, isError: true });
 

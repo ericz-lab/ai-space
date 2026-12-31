@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type Incoming, INTERRUPTED, type LoopEvent, type LoopOptions, runLoop } from "./loop.ts";
 import { createSessionStore, repair } from "./session.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
-import { type Access, type Message, ModelError, type Tool, type ToolContext } from "./types.ts";
+import { type Access, type Message, ModelError, type Tool, type ToolContext, type ToolOutcome } from "./types.ts";
 
 const store = createSessionStore("/nowhere");
 const newSession = () => store.fork(store.create({ cwd: "/work" }), { keep: false });
@@ -102,11 +102,31 @@ describe("the loop", () => {
 
   test("a text cut off at the output limit goes on; thinking alone is told to act", async () => {
     const r = run([{ text: "The first ha", stopReason: "max_tokens" }, "lf."]);
-    expect((await r.done).reason).toBe("done");
+    expect(await r.done).toMatchObject({ reason: "done", text: "The first half." });
     expect(lastSaid(r.model.requests[1]!.messages)).toContain("Go on exactly where it stopped");
     const t = run([{ thinking: "hm", stopReason: "max_tokens" }, "Answer."]);
     expect((await t.done).text).toBe("Answer.");
     expect(lastSaid(t.model.requests[1]!.messages)).toContain("all of it was thinking");
+  });
+
+  test("the pieces of a continued answer are one text, up to the next tool call", async () => {
+    const cut = (text: string) => ({ text, stopReason: "max_tokens" as const });
+    const r = run([cut("One, "), { thinking: "hm", stopReason: "max_tokens" }, cut("two,\n"), "three."]);
+    expect(await r.done).toMatchObject({ reason: "done", text: "One, two,\nthree." });
+    const t = run([cut("I look at "), { text: "a file.", tools: [{ name: "Echo", input: {} }] }, "Done."], { maxTurns: 2 });
+    expect(await t.done).toMatchObject({ reason: "max_turns", text: "I look at a file." });
+    const u = run([cut("I look at "), { text: "a file.", tools: [{ name: "Echo", input: {} }] }, "Done."]);
+    expect(await u.done).toMatchObject({ reason: "done", text: "Done." });
+    const stopped = run([cut("One, "), { text: "two", hang: true }]);
+    await stopped.model.asked(2);
+    await Bun.sleep(5);
+    stopped.stop.abort();
+    expect(await stopped.done).toMatchObject({ reason: "aborted", text: "One, two" });
+  });
+
+  test("an answer that is still cut after the last try says so", async () => {
+    const r = run([{ text: "a", stopReason: "max_tokens", times: 4 }]);
+    expect(await r.done).toMatchObject({ reason: "done", text: "aaaa\n\n[The answer is not whole: it was cut off at the model's output limit 4 times.]" });
   });
 
   test("an empty answer is asked for once more, then the run ends", async () => {
@@ -122,6 +142,100 @@ describe("the loop", () => {
     expect(await r.done).toMatchObject({ reason: "stuck", error: "Stopped: the agent made the same Bash call 6 times and it failed every time." });
     expect(results(r.events).map((e) => String(e.block.content).includes("Sending it again will fail again"))).toEqual([false, false, true, true, true, true]);
     r.whole();
+  });
+
+  test("two empty answers after some work are an error, and no old words pass for the result", async () => {
+    const work = { text: "First I look.", tools: [{ name: "Echo", input: {} }] };
+    const r = run([work, { content: [] }, { thinking: "hm" }]);
+    expect(await r.done).toMatchObject({ reason: "error", text: "", error: "The model gave an empty answer twice, after 1 tool call. What was done stays, but there is no final answer." });
+    const begun = run([work, { text: "Findings 1 to 40", stopReason: "max_tokens" }, { content: [] }, { content: [] }]);
+    expect(await begun.done).toMatchObject({ reason: "error", text: "Findings 1 to 40" });
+    // It had answered, and has nothing to add to that.
+    const answered = run([work, "The report.", { content: [] }, { content: [] }], { unfinished: () => "steps are open" });
+    expect(await answered.done).toMatchObject({ reason: "done", text: "The report." });
+  });
+
+  test("a check that is run again after each change is work, not a loop: red with other words, red with the same, green", async () => {
+    const rounds = 14;
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const answers: Record<string, (n: number) => ToolOutcome> = {
+      fewer: (n) => ({ content: `${rounds - n} tests fail`, isError: true }),
+      same: () => ({ content: "exit 1", isError: true }),
+      green: () => ({ content: "" }),
+    };
+    for (const [name, answer] of Object.entries(answers)) {
+      let n = 0;
+      const check = tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => answer(++n) });
+      const steps = Array.from({ length: rounds }, (_, i): Script[] => [{ tools: [{ name: "Write", input: { i } }] }, { tools: [{ name: "Bash", input: {} }] }]).flat();
+      const r = run([...steps, "Done."], {}, [write, check]);
+      expect([name, (await r.done).reason]).toEqual([name, "done"]);
+      expect(results(r.events).some((e) => String(e.block.content).includes("This same call") || String(e.block.content).includes("You made this same call"))).toBe(false);
+    }
+  });
+
+  test("what changes nothing, fails, or is itself a repeat gives a failing call no new count", async () => {
+    const no = tool("Bash", { access: () => ({ kind: "command", command: "bun test" }), run: async () => ({ content: "exit 1", isError: true }) });
+    const between = [
+      tool("Look", { access: () => ({ kind: "command", command: "git status" }), run: async () => ({ content: String(Math.random()) }) }),
+      tool("Look", { access: () => ({ kind: "read", paths: ["/work/a"] }), run: async () => ({ content: String(Math.random()) }) }),
+      tool("Look", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "not found", isError: true }) }),
+    ];
+    for (const other of between) {
+      const r = run(Array.from({ length: 6 }, (_, i): Script[] => [{ tools: [{ name: "Look", input: { i } }] }, { tools: [{ name: "Bash", input: {} }] }]).flat(), {}, [other, no]);
+      expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 12 });
+    }
+    // The same write over and over: only its first one was a change.
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const r = run([{ tools: [{ name: "Write", input: {} }, { name: "Bash", input: {} }], when: () => true, times: Infinity }], {}, [write, no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 12 });
+  });
+
+  test("a long answer's file, named after the call, does not make it another answer", async () => {
+    const no = tool("Bash", { run: async (_i, ctx) => ({ content: `exit 1, all of it in /outputs/${ctx.toolUseId}.txt`, isError: true }) });
+    const r = run([{ tools: [{ name: "Bash", input: {} }], when: () => true, times: Infinity }], {}, [no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", toolCalls: 6 });
+  });
+
+  test("useless changes with the same failing call between them end the turn too, only later", async () => {
+    let i = 0;
+    const write = tool("Write", { access: () => ({ kind: "write", paths: ["/work/a"] }), run: async () => ({ content: "written" }) });
+    const no = tool("Bash", { run: async () => ({ content: `failed in ${i} ms`, isError: true }) });
+    const r = run(Array.from({ length: 200 }, () => () => ({ tools: [{ name: "Write", input: { i: i++ } }, { name: "Bash", input: {} }] })), {}, [write, no]);
+    expect(await r.done).toMatchObject({ reason: "stuck", error: "Stopped: the agent made the same Bash call 50 times and it failed every time." });
+  });
+
+  test("after a compaction the agent may look again at what it no longer sees", async () => {
+    let asked = 0;
+    const compaction = { messages: () => [], due: () => ++asked === 6, run: async () => ({ preTokens: 1 }) };
+    const no = tool("Bash", { run: async () => ({ content: "exit 1", isError: true }) });
+    const r = run([{ tools: [{ name: "Bash", input: {} }], times: 10 }, "Done."], { compaction }, [no]);
+    expect(await r.done).toMatchObject({ reason: "done", toolCalls: 10 });
+  });
+
+  describe("a tool call that comes as text", () => {
+    const dsml = (name: string) => `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="${name}">\n<｜DSML｜parameter name="a" string="true">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>`;
+    const plain = '<invoke name="Echo">\n<parameter name="a">1</parameter>\n</invoke>';
+
+    test("is not run, only pointed out", async () => {
+      for (const markup of [dsml("Echo"), plain, `<function_calls>\n${plain}\n</function_calls>`, `<minimax:tool_call>\n${plain}\n</minimax:tool_call>`]) {
+        const r = run([`Let me look.\n\n${markup}`, { tools: [{ name: "Echo", input: { a: 1 } }] }, "Done."]);
+        expect(await r.done).toMatchObject({ reason: "done", text: "Done.", toolCalls: 1, turns: 3 });
+        expect(lastSaid(r.model.requests[1]!.messages)).toContain("a call of Echo as text, so nothing was run");
+        r.whole();
+      }
+    });
+
+    test("twice in a row, then the turn ends as an error", async () => {
+      const r = run([dsml("Echo"), dsml("Echo"), dsml("Echo")]);
+      expect(await r.done).toMatchObject({ reason: "error", error: "The model wrote its call of Echo as text 3 times instead of making it, so it was not run.", toolCalls: 0 });
+    });
+
+    test("is an answer like any other when it is only shown, or names no tool of ours", async () => {
+      for (const text of [`So it looks:\n\n\`\`\`xml\n${plain}\n\`\`\``, `So it looks:\n\n\`\`\`xml\n${plain}`, `So: \`${plain}\``, `${plain}\n\nThat is how a call looks.`, dsml("Other")]) {
+        const r = run([text]);
+        expect(await r.done).toMatchObject({ reason: "done", text, turns: 1 });
+      }
+    });
   });
 
   test("maxTurns ends it with what was said so far", async () => {
@@ -223,6 +337,29 @@ describe("errors and stops", () => {
     expect(await r.done).toMatchObject({ reason: "done", text: "Whole.", turns: 1 });
     expect(r.events.filter((e) => e.type === "again")).toMatchObject([{ attempt: 1, error: "reset" }]);
     expect(r.session.entries()).toHaveLength(2);
+  });
+
+  test("a model service that gives up in the middle of an answer is asked again, after a longer pause", async () => {
+    const real = globalThis.setTimeout;
+    // The pauses are looked at, not waited for.
+    globalThis.setTimeout = ((f: () => void) => real(f, 0)) as unknown as typeof setTimeout;
+    try {
+      for (const kind of ["overloaded", "rate"] as const) {
+        const busy = () => ({ text: "Half", error: new ModelError(kind, "Too busy") });
+        const r = run([busy(), busy(), "Whole."]);
+        expect(await r.done).toMatchObject({ reason: "done", text: "Whole.", turns: 1 });
+        expect(r.events.filter((e) => e.type === "again")).toEqual([{ type: "again", attempt: 1, delayMs: 2500, error: "Too busy" }, { type: "again", attempt: 2, delayMs: 5000, error: "Too busy" }]);
+        const always = run([busy(), busy(), busy(), busy()]);
+        expect(await always.done).toMatchObject({ reason: "error", errorKind: kind });
+        // Before its first word the client has used up its own tries.
+        const early = run([{ error: new ModelError(kind, "Too busy") }]);
+        expect(await early.done).toMatchObject({ reason: "error", errorKind: kind });
+      }
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    const auth = run([{ text: "Half", error: new ModelError("auth", "The key is not valid.") }]);
+    expect((await auth.done).reason).toBe("error");
   });
 
   test("an answer the model refuses as too long is compacted and asked again, once", async () => {
