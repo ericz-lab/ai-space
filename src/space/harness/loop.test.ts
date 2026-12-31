@@ -90,6 +90,13 @@ describe("the loop", () => {
     r.whole();
   });
 
+  test("what of an input did not count is said beside the result", async () => {
+    const part = tool("Part", { parse: () => ({ ok: true, input: {}, note: 'Part has no parameter "x".' }), run: async () => ({ content: "ran" }) });
+    const r = run([{ tools: [{ name: "Part", input: { x: 1 } }] }, "Done."], {}, [part]);
+    await r.done;
+    expect(lastSaid(r.model.requests[1]!.messages)).toBe('ran\n\n<system-reminder>\nPart has no parameter "x".\n</system-reminder>');
+  });
+
   test("a call whose id was used before gets one of its own, for the tool, the history and every line about it", async () => {
     const seen: string[] = [];
     const look = tool("Read", { run: async (_i, ctx) => (seen.push(ctx.toolUseId), { content: "ok" }) });

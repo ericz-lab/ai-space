@@ -43,6 +43,17 @@ describe("input", () => {
     expect(parseInput("Write", { content: { type: "string", required: true, about: "Text" } }, { content: { a: 1 } })).toEqual({ ok: true, input: { content: '{\n  "a": 1\n}' } });
   });
 
+  test("what the tool does not know is ignored, but not in silence", () => {
+    const note = (input: unknown) => {
+      const r = readTool.parse(input);
+      return r.ok ? r.note : r.error;
+    };
+    expect(note({ file_path: "a.ts", start_line: 10, end_line: 12 })).toBe('Read has no parameter "start_line", "end_line", so that was ignored. It takes file_path, offset, limit.');
+    expect(note({ path: "a.ts", pages: "", encoding: null, raw: false })).toBeUndefined();
+    const edits = editTool.parse({ file_path: "a", edits: [{ old_string: "x", new_string: "y" }] });
+    expect(edits.ok ? "" : edits.error).toMatch(/old_string is missing.* It has no parameter "edits"\.$/);
+  });
+
   test("what has none is refused in words that help", () => {
     const wrong = (tool: typeof readTool, input: unknown) => {
       const r = tool.parse(input);

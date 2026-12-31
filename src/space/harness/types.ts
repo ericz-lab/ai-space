@@ -99,7 +99,7 @@ export type Tool = {
   description: string;
   schema: JsonSchema;
   /** The input checked and repaired (a number given as text, a list given as JSON text), or why it cannot be used, in words the model can act on. */
-  parse(input: unknown): { ok: true; input: unknown } | { ok: false; error: string };
+  parse(input: unknown): { ok: true; input: unknown; /** Said to the model beside the result: what of its input did not count. */ note?: string } | { ok: false; error: string };
   /** What the call does. `input` is parsed. */
   access(input: unknown, ctx: ToolContext): Access;
   /** May run beside other calls of the same answer that say so too. */
