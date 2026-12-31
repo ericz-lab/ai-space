@@ -111,12 +111,15 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       expect(await grep({ pattern: "nowhere\\|four" })).toMatch(/^src\/deep\/b\.tsx\n\n\[.*matches of "nowhere\|four"/);
       expect(await grep({ pattern: "needle(?= =)" })).toBe("src/a.ts");
     });
-    test("line ends of Windows", async () => {
+    test("line ends of Windows, and a pattern with a line break", async () => {
       const crlf = tree({ "w.txt": "const a = 1;\r\nfoo()\r\n\r\nbar();\r\n", "u.txt": "foo\nbar\n" }, { PATH: path, HOME: "/nonexistent" });
       const lines = async (pattern: string, more = {}) => (await call(grepTool, { pattern, output_mode: "content", ...more }, crlf)).text;
       expect(await lines(";$")).toBe("w.txt\n1:const a = 1;\n4:bar();");
       expect(await lines("^$")).toBe("w.txt\n3:");
       expect(await lines(";$", { multiline: true })).toBe("w.txt\n1:const a = 1;\n4:bar();");
+      for (const pattern of ["foo\\nbar", "foo\nbar", "^foo\\n.*$"]) expect(await lines(pattern)).toBe("u.txt\n1:foo\n2:bar\n\n[The pattern has a line break in it, so it was searched as with multiline.]");
+      expect(await lines("oo[^\\n]")).toBe("w.txt\n2:foo()");
+      expect(await lines("a\\\\nb")).toBe('No matches for "a\\\\nb" in the working directory.');
     });
     test("one long line with very many matches holds nothing up", async () => {
       const long = tree({ "a.js": `${"ab c;".repeat(800_000)}\nend b\n`, "b.js": "b\n" }, { PATH: path, HOME: "/nonexistent" });
@@ -150,7 +153,7 @@ test("a stop reaches a slow expression", async () => {
 });
 
 test("spellings of other expressions", () => {
-  expect(expression("(?i)abc", { ignoreCase: false, multiline: false }).flags).toBe("gim");
-  expect("a b").toMatch(expression("a[[:space:]]b", { ignoreCase: false, multiline: false }));
-  expect(expression("(?P<n>x)", { ignoreCase: false, multiline: false }).source).toBe("(?<n>x)");
+  expect(expression("(?i)abc", { ignoreCase: false, dotall: false }).flags).toBe("gim");
+  expect("a b").toMatch(expression("a[[:space:]]b", { ignoreCase: false, dotall: false }));
+  expect(expression("(?P<n>x)", { ignoreCase: false, dotall: false }).source).toBe("(?<n>x)");
 });

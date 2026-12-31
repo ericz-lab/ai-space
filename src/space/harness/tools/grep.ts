@@ -15,7 +15,7 @@ const DEFAULT_LINES = 250;
 type Row = { n: number; text: string; hit: boolean };
 type Hits = { path: string; count: number; rows: Row[] };
 type Mode = "content" | "files_with_matches" | "count";
-type Search = { pattern: string; root: string; isFile: boolean; globs: string[]; mode: Mode; ignoreCase: boolean; before: number; after: number; multiline: boolean; /** Rows (or files) after which nothing more is needed. */ enough: number; ctx: ToolContext };
+type Search = { pattern: string; root: string; isFile: boolean; globs: string[]; mode: Mode; ignoreCase: boolean; before: number; after: number; multiline: boolean; /** `.` fits a line break too. */ dotall: boolean; /** Rows (or files) after which nothing more is needed. */ enough: number; ctx: ToolContext };
 type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: boolean; notes: string[] };
 class BadPattern extends Error {}
 
@@ -26,8 +26,8 @@ const TYPES: Record<string, string> = { js: "*.{js,jsx,mjs,cjs}", ts: "*.{ts,tsx
 const CLASSES: Record<string, string> = { alpha: "a-zA-Z", digit: "0-9", alnum: "a-zA-Z0-9", space: "\\s", upper: "A-Z", lower: "a-z", punct: "!-\\/:-@\\[-`{-~", word: "\\w", xdigit: "0-9a-fA-F", blank: " \\t" };
 
 /** The pattern as a JavaScript expression: the few spellings ripgrep and grep have and JavaScript does not are put into its own. */
-export function expression(pattern: string, opts: { ignoreCase: boolean; multiline: boolean }): RegExp {
-  let source = pattern, flags = `gm${opts.ignoreCase ? "i" : ""}${opts.multiline ? "s" : ""}`;
+export function expression(pattern: string, opts: { ignoreCase: boolean; dotall: boolean }): RegExp {
+  let source = pattern, flags = `gm${opts.ignoreCase ? "i" : ""}${opts.dotall ? "s" : ""}`;
   const inline = /^\(\?([ims]+)\)/.exec(source);
   if (inline) {
     source = source.slice(inline[0].length);
@@ -148,7 +148,7 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   // One file that was asked for is searched also behind a zero byte.
   if (s.isFile) args.push("--text");
   if (s.ignoreCase) args.push("-i");
-  if (s.multiline) args.push("-U", "--multiline-dotall");
+  if (s.multiline) args.push("-U", ...(s.dotall ? ["--multiline-dotall"] : []));
   // As file types, not with --glob: that one also brings back what .gitignore leaves out. A type knows names only.
   const paths = s.globs.some((g) => g.includes("/")) && !s.isFile ? s.globs.map((g) => pathMatcher(s.root, g, true)) : null;
   if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
@@ -298,6 +298,7 @@ async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOu
     }
     if (s.mode === "count" && !full) out.push("", `${total} matches in ${hits.length} file${hits.length === 1 ? "" : "s"}.`);
   }
+  if (s.multiline && !s.dotall) notes.unshift("The pattern has a line break in it, so it was searched as with multiline.");
   if (full) notes.push(s.mode === "content" ? `Only the first ${rows} lines are here; there are more. Narrow it with path or glob, or make head_limit larger.` : `${rows} of ${hits.length} files are here. Narrow it with path or glob, or make head_limit larger.`);
   else if (cut) notes.push("Not every file could be searched; give a path further down to see the rest.");
   return { content: `${out.join("\n")}${notes.length ? `\n\n[${notes.join(" ")}]` : ""}`, detail };
@@ -334,9 +335,11 @@ export const grepTool = defineTool({
     // "*.ts, *.tsx" is two patterns; a comma in braces belongs to one.
     const globs: string[] = input.glob?.match(/(?:\{[^}]*\}|[^\s,{])+/g) ?? (input.type ? [TYPES[input.type.toLowerCase()] ?? `*.${input.type.replace(/^\./, "")}`] : []);
     const limit = input.head_limit || (input.head_limit === 0 ? 10_000 : DEFAULT_LINES);
+    // A line break in it, as `\n` or as itself, but not one that a class leaves out.
+    const breaks = /(?<!\\)(?:\\\\)*(?:\\n|\n)/.test(input.pattern.replace(/\[\^(?:\\.|[^\]\\])*\]/g, "."));
     // Asked for lines around a match: the lines are what is wanted.
     const lines = input["-A"] ?? input["-B"] ?? input["-C"];
     const mode = input.output_mode ?? (lines ? "content" : "files_with_matches");
-    return grep({ pattern: input.pattern, root, isFile: !info.isDirectory(), globs, mode, ignoreCase: input["-i"] ?? false, before: input["-B"] ?? input["-C"] ?? 0, after: input["-A"] ?? input["-C"] ?? 0, multiline: input.multiline ?? false, enough: limit, ctx }, limit, input["-n"] ?? true);
+    return grep({ pattern: input.pattern, root, isFile: !info.isDirectory(), globs, mode, ignoreCase: input["-i"] ?? false, before: input["-B"] ?? input["-C"] ?? 0, after: input["-A"] ?? input["-C"] ?? 0, multiline: input.multiline || breaks, dotall: input.multiline ?? false, enough: limit, ctx }, limit, input["-n"] ?? true);
   },
 });
