@@ -1,0 +1,110 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { realTarget } from "./real-path.ts";
+import { findSandbox } from "./sandbox.ts";
+
+/** Real commands in the machine's own sandbox. What must not be written is a directory of this test, never the person's files. */
+const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-sandbox-")));
+const person = join(base, "me");
+const cwd = join(person, "project");
+const temp = join(base, "temp");
+for (const dir of [cwd, temp]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(person, ".zshrc"), "mine\n");
+symlinkSync(person, join(cwd, "up"));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const box = findSandbox({ ...process.env, HOME: person, SPACE_HARNESS_HOME: join(person, "harness") });
+const run = (command: string, o: { cwd?: string; writable?: string[]; network?: boolean } = {}) => {
+  const at = o.cwd ?? cwd;
+  const p = Bun.spawnSync(box.wrap(command, { cwd: at, writable: o.writable ?? [at, temp], network: o.network ?? false }), { cwd: at, env: { ...process.env, HOME: person, TMPDIR: temp, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  return { code: p.exitCode, out: p.stdout.toString().trim(), err: p.stderr.toString().trim() };
+};
+/** In the person's place, without a sandbox. */
+const plain = (command: string, at: string) => {
+  const p = Bun.spawnSync(["/bin/sh", "-c", command], { cwd: at, env: { ...process.env, HOME: person, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  if (p.exitCode) throw new Error(p.stderr.toString());
+  return p.stdout.toString().trim();
+};
+
+test("a link is followed as the kernel does, also to what is not there", () => {
+  symlinkSync(join(base, "nowhere", "x"), join(temp, "dangling"));
+  symlinkSync("loop", join(temp, "loop"));
+  expect(realTarget(join(temp, "dangling"))).toBe(join(base, "nowhere", "x"));
+  expect(realTarget(`${cwd}/up/../x`)).toBe(join(base, "x"));
+  expect(realTarget(join(temp, "loop", "a"))).toBe("");
+});
+
+// Where the machine has no sandbox there is nothing to try: commands ask there.
+describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
+  test("a command writes in its directories and nowhere else", () => {
+    expect(run("echo a > a && mkdir -p b/c && echo t > $TMPDIR/t && cat a && rm a")).toMatchObject({ code: 0, out: "a" });
+    for (const command of ["echo x > ../x", "echo x > up/x", `echo x > ${base}/x`, "echo x >> ~/.zshrc", "touch $HOME/x", "rm ~/.zshrc", "mv ~/.zshrc .", "ln ~/.zshrc hard && echo x >> hard", "chmod 777 ~/.zshrc", "ln -s ~ l; echo x > l/x", "cd ..; echo x > x", "bash -c 'echo x > ../x'"]) expect({ command, failed: run(command).code !== 0 }).toEqual({ command, failed: true });
+    expect([existsSync(join(person, "x")), existsSync(join(base, "x")), readFileSync(join(person, ".zshrc"), "utf8")]).toEqual([false, false, "mine\n"]);
+    expect(run("cat ~/.zshrc; echo gone > /dev/null").out).toBe("mine");
+  });
+
+  test("its shell gets quotes, here-documents and an exit code through", () => {
+    expect(run("cat <<'E'\n\"a\" $b\nE\nexit 7")).toEqual({ code: 7, out: '"a" $b', err: "" });
+  });
+
+  test("git commits, but its hooks and config are kept", () => {
+    expect(run("git init -q && echo 1 > f && git add f && git commit -qm one && git log --format=%s").out).toBe("one");
+    const config = readFileSync(join(cwd, ".git", "config"), "utf8");
+    for (const command of ["echo x > .git/hooks/pre-commit", "git config core.fsmonitor ./x", "echo x >> .git/config", "mv .git g", "rm -rf .git/hooks", "mv .git/hooks h", "ln -sf /x .git/config"]) expect({ command, failed: run(command).code !== 0 }).toEqual({ command, failed: true });
+    expect(readFileSync(join(cwd, ".git", "config"), "utf8")).toBe(config);
+    expect(existsSync(join(cwd, ".git", "hooks", "pre-commit"))).toBe(false);
+    expect(run("git commit -q --allow-empty -m two && git checkout -qb other && git log --format=%s").out).toBe("two\none");
+    mkdirSync(join(cwd, "sub"), { recursive: true });
+    expect(run("echo 2 > g && git add g && git commit -qm three && git log --format=%s -1", { cwd: join(cwd, "sub") }).out).toBe("three");
+  });
+
+  test("in a worktree git commits too, and a .git file that lies opens nothing", () => {
+    const main = join(base, "main"), tree = join(base, "tree");
+    mkdirSync(main);
+    plain("git init -q && git commit -q --allow-empty -m one && git worktree add -q ../tree -b tree", main);
+    expect(run("echo 1 > f && git add f && git commit -qm two && git log --format=%s", { cwd: tree }).out).toBe("two\none");
+    for (const command of [`echo x > ${main}/x`, `echo x > ${main}/.git/hooks/post-commit`, `echo x > ${main}/.git/worktrees/tree/commondir`, "echo x > .git"]) expect({ command, failed: run(command, { cwd: tree }).code !== 0 }).toEqual({ command, failed: true });
+    const liar = join(base, "liar");
+    mkdirSync(liar);
+    writeFileSync(join(liar, ".git"), `gitdir: ${main}/.git/worktrees/tree\n`);
+    expect(run(`echo x > ${main}/.git/x`, { cwd: liar }).code).not.toBe(0);
+    writeFileSync(join(liar, ".git"), `gitdir: ${person}/a/b\n`);
+    expect(run("echo x > ~/x", { cwd: liar }).code).not.toBe(0);
+  });
+
+  test("files that give agents their rights are kept", () => {
+    mkdirSync(join(cwd, ".claude"), { recursive: true });
+    for (const file of [".mcp.json", ".claude/settings.json"]) writeFileSync(join(cwd, file), "{}");
+    for (const command of ["echo x > .mcp.json", "echo x > .claude/settings.json", "mv .claude c", "rm .mcp.json"]) expect({ command, failed: run(command).code !== 0 }).toEqual({ command, failed: true });
+    expect(run("echo x > ~/.zshrc; echo y > ~/ok; cat ~/.zshrc ~/ok", { writable: [person] }).out).toBe("mine\ny");
+  });
+
+  test("without the network only this machine is reached", () => {
+    // An address that never answers: the sandbox refuses at once, a network would let the call wait.
+    const program = `const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("own") }); const t = (u) => fetch(u, { signal: AbortSignal.timeout(3000) }).then((r) => r.text(), (e) => (e.name === "TimeoutError" ? "tried" : "no")); console.log(await t(s.url), await t("http://192.0.2.1/")); s.stop(true);`;
+    writeFileSync(join(cwd, "net.ts"), program);
+    expect(run(`"${process.execPath}" net.ts`).out).toBe("own no");
+  });
+
+  test("common programs start: bun test, python, node", () => {
+    writeFileSync(join(cwd, "a.test.ts"), 'import { expect, test } from "bun:test"; test("a", () => expect(1).toBe(1));');
+    const bun = run(`"${process.execPath}" test ./a.test.ts`);
+    expect(bun.err).toContain("1 pass");
+    for (const [name, command] of [["python3", 'python3 -c "import tempfile; print(len(tempfile.mkdtemp()) > 0)"'], ["node", 'node -e "console.log(\'True\')"']] as const) if (Bun.which(name)) expect(run(command).out).toBe("True");
+  });
+
+  test("a program outside is not reached: no signal, no job of the system", () => {
+    const outside = Bun.spawn(["sleep", "20"]);
+    // In bubblewrap the processes are shared on purpose, so that a server started in one command can be stopped in the next.
+    if (box.kind === "seatbelt") {
+      expect(run(`kill ${outside.pid}`).code).not.toBe(0);
+      expect(run(`launchctl submit -l harness.sandbox.test -- /usr/bin/touch ${base}/x`).code).not.toBe(0);
+      expect(run(`osascript -e 'do shell script "touch ${base}/x"'`).code).not.toBe(0);
+      expect(run("defaults write harness.sandbox.test a b").code).not.toBe(0);
+    }
+    outside.kill();
+    expect(existsSync(join(base, "x"))).toBe(false);
+  });
+});

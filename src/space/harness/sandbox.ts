@@ -197,7 +197,8 @@ function seatbelt({ writable, readOnly, network }: Rules): string[] {
 
 /**
  * The arguments of `bwrap`. No pid namespace and no `--die-with-parent`: a server that a command starts in the
- * background goes on after it. Mounts are over what exists; a file that does not exist yet cannot be kept from
+ * background goes on after it; no `--new-session`, so that whoever started it can end its whole process group.
+ * Without the network each command has a loopback of its own: such a server is not reached from the next one. Mounts are over what exists; a file that does not exist yet cannot be kept from
  * being made, so a new `.mcp.json` in a work directory is possible here, unlike on macOS.
  */
 function bubblewrap({ writable, readOnly, network }: Rules, cwd: string): string[] {
@@ -206,7 +207,7 @@ function bubblewrap({ writable, readOnly, network }: Rules, cwd: string): string
   const pinned = present([...new Set(readOnly.map(dirname))]).filter((dir) => !writable.includes(dir) && writable.some((root) => within(root, dir)));
   const bind = (kind: "--bind" | "--ro-bind") => (path: string) => [kind, path, path];
   return [
-    ...["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-ipc", "--new-session"],
+    ...["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-ipc"],
     ...(network ? [] : ["--unshare-net"]),
     ...present(writable).sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
     ...pinned.sort((a, b) => a.length - b.length).flatMap(bind("--bind")),
