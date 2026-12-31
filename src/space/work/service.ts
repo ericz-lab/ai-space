@@ -16,6 +16,8 @@ import type { AskedRequest, WorkAnswered, WorkDetail, WorkGlance, WorkList, Work
 const TIMEOUT_MS = 8_000;
 /** How old a peer's last word may be for it to count as there; older, it is asked again first. */
 const FRESH_MS = 12_000;
+/** How long that look may take. */
+const LOOK_MS = 4_000;
 /** The rows of the widget. */
 const WIDGET_ITEMS = 8;
 
@@ -44,6 +46,7 @@ export type WorkOptions = {
   peers?: Pick<PeerConversations, "read" | "refresh">;
   hub?: Pick<PeerHub, "get">;
   timeoutMs?: number;
+  lookMs?: number;
   now?: () => number;
 };
 
@@ -121,13 +124,13 @@ export class WorkService {
     const { hub, peers } = this.opts;
     const client = hub?.get(name);
     if (!client || !peers) throw new WorkError(404, "none", `unknown machine: ${name}`);
-    const heard = () => peers.read().machines.find((m) => m.name === name);
     const fresh = () => {
-      const m = heard();
+      const m = peers.read().machines.find((x) => x.name === name);
       return m?.online === true && this.at().now - (m.heardAt ?? 0) < FRESH_MS;
     };
-    if (!client.knownDown() && !fresh()) await peers.refresh(name);
-    if (client.knownDown() || !heard()?.online) throw new WorkError(503, "offline", `${name} does not answer; nothing was sent, and nothing is kept for later`);
+    // A person waits for this: a machine that says nothing for so long is not there for them.
+    if (!client.knownDown() && !fresh()) await Promise.race([peers.refresh(name), Bun.sleep(this.opts.lookMs ?? LOOK_MS)]);
+    if (client.knownDown() || !fresh()) throw new WorkError(503, "offline", `${name} does not answer; nothing was sent, and nothing is kept for later`);
     let r: Response;
     try {
       r = await client.request(`/api/peer/conversations/${encodeURIComponent(id.slice(slash + 1))}/${path}`, { ...init, signal: AbortSignal.timeout(this.opts.timeoutMs ?? TIMEOUT_MS) });

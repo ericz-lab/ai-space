@@ -61,7 +61,7 @@ function space(name: string, peers: PeerHub = new PeerHub([])) {
     const { cb, heard } = turns.at(-1)!;
     return { run: run.id, id: conversations.ofRun(run)!, heard, cb, ask: (id: string, more: Record<string, unknown> = {}) => cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash", title: "bun test", ...more })) };
   };
-  return { conversations, conversationPeers, work, routes, start, setting };
+  return { hub: peers, conversations, conversationPeers, work, routes, start, setting };
 }
 
 /** Calls a route as Bun would, the id one encoded segment. */
@@ -180,6 +180,20 @@ test("a computer that is away: its rows stay with the time last heard, and an an
   expect(await answer(phone, id, allow(d))).toMatchObject({ status: 503, body: { code: "offline" } });
   expect((await call(phone.routes, "GET", "/api/work/:id", id)).body).toMatchObject({ code: "offline" });
   expect(t.heard).toEqual([]);
+});
+
+test("a computer that says nothing is given up soon, and nothing is sent to it", async () => {
+  const { mac, phone, seen, road } = pair();
+  const t = mac.start();
+  t.ask("a1");
+  await seen();
+  const id = `mac/${t.id}`, d = await detailOf(phone, id);
+  const late = new WorkService({ name: "phone", conversations: phone.conversations, asks: new Asks({ runs: new RunRegistry(new Database(":memory:")), orders: () => undefined }), peers: { read: () => ({ conversations: [], machines: [{ name: "mac", online: true, heardAt: 1 }] }), refresh: () => new Promise(() => {}) }, hub: phone.hub, lookMs: 20 });
+  const asked: string[] = [];
+  road.before = (path) => void asked.push(path) as undefined;
+  const body = { run: d.requests[0]!.run, request: "a1", shown: d.requests[0]!.shown, decision: "allow" as const };
+  await expect(late.answer(id, body)).rejects.toMatchObject({ status: 503, code: "offline" });
+  expect(asked).toEqual([]);
 });
 
 test("the connection breaks after the answer arrived: unsure, and the same answer again is safe", async () => {
