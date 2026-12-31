@@ -247,6 +247,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       return end("error", message, kind);
     }
 
+    answer.content = withOwnIds(answer.content, session, !!o.context.agent);
     turns++;
     breaks = 0;
     overflowed = false;
@@ -336,6 +337,17 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
     return end("done");
   }
+}
+
+/**
+ * Some vendors begin again with `call_0` in every answer. What is trimmed, which call failed, where a long result is kept
+ * and the clients' lines all go by the id, so one used before is replaced as the answer comes in. An agent keeps its long
+ * results beside those of the conversation, whose ids it does not know: its calls all get new ones.
+ */
+function withOwnIds(content: Block[], session: Session, agent: boolean): Block[] {
+  if (!content.some((b) => b.type === "tool_use")) return content;
+  const used = new Set(session.entries().flatMap((e) => (e.type === "message" ? e.message.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : [])) : [])));
+  return content.map((b) => (b.type === "tool_use" && (agent || used.has(b.id)) ? { ...b, id: `call_${crypto.randomUUID().replaceAll("-", "")}` } : b));
 }
 
 /**

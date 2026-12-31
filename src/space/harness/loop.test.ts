@@ -90,6 +90,27 @@ describe("the loop", () => {
     r.whole();
   });
 
+  test("a call whose id was used before gets one of its own, for the tool, the history and every line about it", async () => {
+    const seen: string[] = [];
+    const look = tool("Read", { run: async (_i, ctx) => (seen.push(ctx.toolUseId), { content: "ok" }) });
+    const twice = { tools: [{ name: "Read", input: {}, id: "call_0" }, { name: "Read", input: {}, id: "call_1" }] };
+    const r = run([twice, twice, "Done.", twice, "Done."], {}, [look]);
+    await r.done;
+    await run([], { client: r.model, session: r.session }, [look]).done;
+    expect(seen.slice(0, 2)).toEqual(["call_0", "call_1"]);
+    expect(new Set(seen).size).toBe(6);
+    expect(r.events.flatMap((e) => (e.type === "assistant" ? e.content.flatMap((b) => (b.type === "tool_use" ? [b.id] : [])) : []))).toEqual(seen.slice(0, 4));
+    expect(results(r.events).map((e) => e.block.tool_use_id)).toEqual(seen.slice(0, 4));
+    r.whole();
+  });
+
+  test("an agent's calls have ids of their own from the first on: its long results lie beside the conversation's", async () => {
+    const seen: string[] = [];
+    const look = tool("Read", { run: async (_i, ctx) => (seen.push(ctx.toolUseId), { content: "ok" }) });
+    for (const id of ["a", "b"]) await run([{ tools: [{ name: "Read", input: {}, id: "call_0" }] }, "Done."], { context: { mode: () => "default", agent: { id, name: id, depth: 1 } } as unknown as ToolContext }, [look]).done;
+    expect(new Set([...seen, "call_0"]).size).toBe(3);
+  });
+
   test("a call cut off at the output limit is not run; the whole ones before it are", async () => {
     const ran: unknown[] = [];
     const t = tool("Write", { run: async (i) => (ran.push(i), { content: "written" }) });
