@@ -121,6 +121,21 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     expect(existsSync(join(base, "x"))).toBe(false);
   });
 
+  test.skipIf(process.platform !== "linux")("others' files that come and go in /tmp stop neither the start nor a command", async () => {
+    const churn = Bun.spawn(["/bin/sh", "-c", "while :; do for i in 1 2 3 4 5 6 7 8; do mkdir /tmp/harness-churn-$i && rmdir /tmp/harness-churn-$i; done; done"], { stderr: "ignore" });
+    try {
+      for (let i = 0; i < 25; i++) {
+        const now = findSandbox({ ...process.env, HOME: person });
+        expect(now.kind).toBe("bubblewrap");
+        expect(Bun.spawnSync(now.wrap("exit 0", { cwd, writable: [cwd], network: false }), { cwd }).exitCode).toBe(0);
+      }
+    } finally {
+      churn.kill();
+      await churn.exited;
+      for (let i = 1; i <= 8; i++) rmSync(`/tmp/harness-churn-${i}`, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   test.skipIf(process.platform !== "linux")("no socket of a program outside is reached, with the network neither", () => {
     const dir = mkdtempSync("/tmp/harness-socket-"), socket = join(dir, "s");
     const server = Bun.listen({ unix: socket, socket: { data() {} } });

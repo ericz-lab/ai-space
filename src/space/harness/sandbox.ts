@@ -52,7 +52,8 @@ export function findSandbox(env: Env = process.env): Sandbox {
     if (existsSync(program) && works([...argv({ ...NO_RULES, writable: ["/dev"], shared }), "/usr/bin/true"])) return make("seatbelt", argv);
   } else if (process.platform === "linux") {
     const program = Bun.which("bwrap", { PATH: env.PATH ?? process.env.PATH });
-    if (program && works([program, ...bubblewrap({ ...NO_RULES, shared }, "/"), "/bin/sh", "-c", "exit 0"])) return make("bubblewrap", (rules, cwd) => [program, ...bubblewrap(rules, cwd)]);
+    // Again when it fails: a mount point in /tmp may go while it starts, and the answer holds for the whole conversation.
+    if (program && [1, 2, 3].some(() => works([program, ...bubblewrap({ ...NO_RULES, shared }, "/"), "/bin/sh", "-c", "exit 0"]))) return make("bubblewrap", (rules, cwd) => [program, ...bubblewrap(rules, cwd)]);
   }
   return NONE;
 }
@@ -258,7 +259,11 @@ function bubblewrap({ writable, readOnly, secret, agent, network, shared }: Rule
 
 /** Of `/run`: the name servers, and where NixOS has its programs. */
 const RUN_KEPT = ["/run/systemd/resolve", "/run/resolvconf", "/run/NetworkManager/resolv.conf", "/run/current-system", "/run/opengl-driver"];
-const hide = (path: string) => (statSync(path).isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]);
+/** Other programs' files in `/tmp` come and go, so one that was there a moment ago may be gone. */
+const hide = (path: string): string[] => {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  return stat ? (stat.isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]) : [];
+};
 
 /** Whether this is a socket or a directory with one at most two levels down (`tmux-1000/default`, `ssh-x/agent.1`). What cannot be read is not reached either. */
 function holdsSocket(path: string, depth = 2): boolean {
@@ -278,6 +283,6 @@ const MAX_TAKEN = 200;
 function sharedMounts({ dir, taken }: Shared): string[] {
   const kept = taken.filter((path) => existsSync(path));
   const sockets = readdirSync(dir).map((name) => join(dir, name)).filter((path) => holdsSocket(path));
-  const mounts = kept.length > MAX_TAKEN ? [] : ["--bind", dir, dir, ...kept.filter((path) => !sockets.includes(path)).flatMap((path) => ["--ro-bind", path, path])];
+  const mounts = kept.length > MAX_TAKEN ? [] : ["--bind", dir, dir, ...kept.filter((path) => !sockets.includes(path)).flatMap((path) => ["--ro-bind-try", path, path])];
   return [...mounts, ...sockets.flatMap(hide)];
 }
