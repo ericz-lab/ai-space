@@ -169,6 +169,64 @@ test("--tools and --disallowedTools take tools away; a rule for some calls does 
   expect(rest).toContain("Bash");
 });
 
+/** Answers every card with yes; `kept` are rules that come with it. */
+const yes = (h: Awaited<ReturnType<typeof start>>, seen: Ev[]) => {
+  const out = h.lines.push.bind(h.lines);
+  h.lines.push = (...more: Ev[]) => {
+    for (const l of more) if (l.type === "control_request") {
+      seen.push(l.request);
+      const rules = l.request.permission_suggestions ?? [];
+      queueMicrotask(() => h.engine.answer({ type: "control_response", id: l.request_id, ok: true, response: { behavior: "allow", updatedInput: l.request.input, updatedPermissions: rules } }));
+    }
+    return out(...more);
+  };
+};
+
+test("plan mode only reads until the person approves the plan; then the work is done", async () => {
+  const file = join(cwd, "planned.txt");
+  script(
+    { tools: [{ name: "Write", input: { file_path: file, content: "early" } }] },
+    { tools: [{ name: "ExitPlanMode", input: { plan: "Write planned.txt" } }] },
+    { tools: [{ name: "Write", input: { file_path: file, content: "late" } }] },
+    "Done as planned.",
+  );
+  const h = await start({ mode: "plan", asks: true });
+  const cards: Ev[] = [];
+  yes(h, cards);
+  expect((await h.say("plan it")).result).toBe("Done as planned.");
+  expect(cards.map((c) => c.tool_name)).toEqual(["ExitPlanMode", "Write"]);
+  expect(await Bun.file(file).text()).toBe("late");
+  expect(h.lines.findLast((l) => l.subtype === "status" && l.permissionMode)!.permissionMode).toBe("default");
+});
+
+test("steps left open are asked about once at the end, then the turn ends", async () => {
+  const todos = [{ content: "Look", activeForm: "Looking", status: "completed" }, { content: "Fix", activeForm: "Fixing", status: "in_progress" }];
+  script({ tools: [{ name: "TodoWrite", input: { todos } }] }, "I looked.", "Now all is said.");
+  const { say, engine } = await start();
+  expect((await say("look and fix")).result).toBe("Now all is said.");
+  expect(sent()).toContain("Fix");
+  expect(engine.status()).toContain("**Steps**: 1 of 2 done, now: Fix");
+});
+
+test("tools of an MCP server are there from the first turn, and leave when it is not started", async () => {
+  const config = join(root, "mcp.json");
+  await Bun.write(config, JSON.stringify({ mcpServers: { mine: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts")] } } }));
+  script("ok", "ok");
+  const { say, lines } = await start({ mcpConfigs: [config] });
+  await say("hi");
+  expect(model.requests.at(-1)!.tools.some((t) => t.name.startsWith("mcp__mine__"))).toBe(true);
+  expect(lines.find((l) => l.subtype === "init")!.mcp_servers).toEqual([{ name: "mine", status: "connected" }]);
+  await (await start()).say("hi");
+  expect(model.requests.at(-1)!.tools.some((t) => t.name.startsWith("mcp__"))).toBe(false);
+});
+
+test("a refusal of the model's service ends the turn with its reason, and the conversation goes on", async () => {
+  const { say } = await start();
+  expect(await say("nobody has a step for this")).toMatchObject({ is_error: true, result: expect.stringContaining("no step for request") });
+  script("Here again.");
+  expect((await say("again")).result).toBe("Here again.");
+});
+
 test("a full context is compacted before the next call, and the turn goes on", async () => {
   await Bun.write(join(cwd, "big.txt"), `${"word ".repeat(8)}\n`.repeat(1_900));
   script({ tools: [{ name: "Read", input: { file_path: join(cwd, "big.txt") } }], usage: { input_tokens: 120_000 } }, "SUMMARY: read big.txt.", "Going on.");
