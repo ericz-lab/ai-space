@@ -5,6 +5,7 @@ import { decode, type Fields, fields } from "../decode.ts";
 import type { WsAttachment, WsData } from "../terminal/service.ts";
 import { ClientDoor } from "./client.ts";
 import { EgoDoor, EgoPage, egoProfiles, findEgo, type Profile } from "./ego.ts";
+import { browserEnabled } from "./prompt.ts";
 import type { Page, PageEvents, Where } from "./page.ts";
 
 /**
@@ -81,7 +82,7 @@ export class BrowserService {
   private readonly tickets = new TicketBook<string>({ ttlMs: 30_000 });
 
   constructor(private readonly opts: BrowserOptions) {
-    this.enabled = ["1", "true", "yes", "on"].includes(opts.env.SPACE_BROWSER_ENABLED?.trim().toLowerCase() ?? "");
+    this.enabled = browserEnabled(opts.env);
   }
 
   /** ego's profiles, each with its own sign-ins. */

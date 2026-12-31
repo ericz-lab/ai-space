@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { BROWSER_RULE } from "../browser/prompt.ts";
 import { publishRule } from "../pages/prompt.ts";
 import type { Workspace } from "../workspace.ts";
 
@@ -16,7 +17,7 @@ export const boardsPrompt = ["--- What you can show the person ---", "Use these 
  * What Space Assistant is told: the workspace, then what it can do here, one line a thing. Each line
  * names a command whose `--help` holds the rest, so the prompt stays short and never contradicts it.
  */
-export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
+export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string, browser = false): string {
   const skill = sharedSkills ? join(sharedSkills, "app-studio", "SKILL.md") : "the app-studio skill";
   return [
     `You are the assistant of an ai-space workspace at ${ws.home}.`,
@@ -28,6 +29,7 @@ export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
     `- Make an app: \`space app create <name> --title "<Title>" --description "<one sentence>"\` installs it from the template at once and it appears in the rail. The title and the description are the person's words for it, in their language; only <name> is a lowercase English id. Its source is app-src/<name>/: change the files there, then \`space app build <name>\`. For "make an app that ..." choose the name and the details yourself, create it right away, build a small first version that works, and show it; then check and improve it. The rules are in ${skill}.`,
     "- Change an app: follow app-src/<name>/AGENTS.md and finish as it says. One made here ends with `space app build <name>`; one with a deploy channel ends with a commit, and deploying it needs the person's yes. Never edit apps/<name>/.",
     `- ${publishRule(sharedSkills)}`,
+    ...(browser ? [`- ${BROWSER_RULE}`] : []),
     ...BOARD_LINES,
   ].join("\n");
 }
