@@ -15,6 +15,8 @@ const DEFAULT_MS = 120_000;
 const MAX_MS = 600_000;
 /** From asking a command to end until it is made to: a stop is to take less than a second. */
 const GRACE_MS = 700;
+/** How long KillShell waits for what a stopped agent hands over: a command that it runs may take GRACE_MS to end. */
+const LEFT_MS = 1_200;
 
 // ---------------------------------------------------------------- processes
 
@@ -312,7 +314,7 @@ export const bashOutputTool = defineTool({
 
 export const killShellTool = defineTool({
   name: "KillShell",
-  description: "Stops a background job: a command, or an agent that runs in the background. Use it instead of kill in Bash, which the sandbox may refuse.",
+  description: "Stops a background job: a command, or an agent that runs in the background, which then hands over what it has. Use it instead of kill in Bash, which the sandbox may refuse.",
   params: { shell_id: { ...jobId, also: ["bash_id", "task_id", "id", "job_id"] } },
   access: () => ({ kind: "none" }),
   async run(input, ctx) {
@@ -326,7 +328,11 @@ export const killShellTool = defineTool({
       return { content: there ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
     }
     if (!ctx.jobs.stop(job.id)) return { content: `${job.id} (${job.description}) had ended already: ${job.status}.` };
-    return { content: `Stopped ${job.id} (${job.description}).`, detail: { status: "stopped" } };
+    const stopped = `Stopped ${job.id} (${job.description}).`;
+    if (job.kind === "bash") return { content: stopped, detail: { status: "stopped" } };
+    // An agent hands over what it has: its last words, the reports of a swarm's members, where its changes are.
+    const left = await ctx.jobs.leftBy(job.id, LEFT_MS);
+    return { content: `${stopped}\n\n${left ?? `It is still ending. BashOutput with bash_id "${job.id}" shows what it leaves.`}`, detail: { status: "stopped" } };
   },
 });
 

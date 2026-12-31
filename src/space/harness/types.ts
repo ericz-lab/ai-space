@@ -124,6 +124,8 @@ export interface Jobs {
   list(): JobView[];
   output(id: string): string | undefined;
   stop(id: string): boolean;
+  /** What the run of a stopped job came to in the end, waiting for it at most `ms`; null when it has not ended or was not stopped. */
+  leftBy(id: string, ms: number): Promise<string | null>;
 }
 
 export type Todo = { content: string; activeForm: string; status: "pending" | "in_progress" | "completed" };

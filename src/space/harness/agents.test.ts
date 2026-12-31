@@ -6,7 +6,7 @@ import { createJobs } from "./jobs.ts";
 import { takeMail } from "./mail.ts";
 import { forAgent, testTeam } from "./testing-team.ts";
 import { lastWords, type ScriptedStep } from "./testing-model.ts";
-import { bashTool } from "./tools/bash.ts";
+import { bashTool, killShellTool } from "./tools/bash.ts";
 import { defineTool } from "./tools/define.ts";
 import { writeTool } from "./tools/write.ts";
 import { ModelError, type PermissionMode, type Tool } from "./types.ts";
@@ -320,6 +320,16 @@ describe("in a worktree", () => {
     expect(readFileSync(join(worktree.path, "pkg", "a.txt"), "utf8").replace("\r", "")).toBe("a\n");
     expect(t.runs[0]!.system.join("\n")).toContain("1 changed files of");
     expect(await git(t.ctx.cwd, "branch", "--list", worktree.branch)).toContain(worktree.branch);
+  });
+
+  test("a background one that is stopped still says where its changes are", async () => {
+    const t = team({ tools: [put, killShellTool], steps: [save("b.txt"), { text: "…", hang: true }] });
+    await repo(t.ctx.cwd);
+    await t.use("Agent", { description: "d", prompt: "p", name: "adder", isolation: "worktree", run_in_background: true });
+    await t.model.asked(2);
+    const r = await t.use("KillShell", { shell_id: t.ctx.jobs.list()[0]!.id });
+    expect(r.text).toMatch(/^Stopped agent_\w+ \(d\)\.\n\nThe agent "adder" was stopped before it finished/);
+    expect(r.text).toContain(`Its changes are in the worktree ${join(t.ctx.home, "worktrees", "adder-")}`);
   });
 
   test("one that changed nothing is removed with its branch, and made again when the agent goes on", async () => {

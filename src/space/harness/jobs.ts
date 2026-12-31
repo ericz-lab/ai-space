@@ -2,7 +2,8 @@ import type { JobKind, JobView, Jobs } from "./types.ts";
 
 /**
  * Work that goes on after the call that started it: a command, an agent, another session. The one who started it is
- * told when it ends (`onReport`); nobody has to ask. A job that was stopped reports nothing: who stopped it knows.
+ * told when it ends (`onReport`); nobody has to ask. A job that was stopped reports nothing, for who stopped it knows;
+ * what its run still hands over (a report, where its changes are) is kept for who asks (`leftBy`).
  */
 export type JobEvents = {
   /** A job started, ended or was stopped; `jobs` are all of them, oldest first. */
@@ -14,7 +15,7 @@ export type JobEvents = {
 /** Ended jobs that are kept, so that their output can still be asked for. */
 const KEPT = 50;
 
-type Job = { view: JobView; abort: AbortController; output?: () => string; report?: string; done: Promise<void> };
+type Job = { view: JobView; abort: AbortController; output?: () => string; report?: string; /** What its run settled with after it was stopped. */ left?: string; done: Promise<void> };
 
 export function createJobs(events: JobEvents = {}): Jobs & {
   /** Waits until the job has ended or `ms` have passed; false when it still runs. */
@@ -35,7 +36,10 @@ export function createJobs(events: JobEvents = {}): Jobs & {
   }
 
   function end(job: Job, status: JobView["status"], report: string): void {
-    if (job.view.status !== "running") return;
+    if (job.view.status !== "running") {
+      if (job.view.status === "stopped") job.left = report;
+      return;
+    }
     job.report = report;
     job.view = { ...job.view, status, endedAt: Date.now(), summary: report.split("\n", 1)[0]!.slice(0, 200) };
     for (const [id, j] of jobs) {
@@ -53,6 +57,17 @@ export function createJobs(events: JobEvents = {}): Jobs & {
     job.abort.abort();
     return true;
   };
+
+  /** False when `ms` passed before the job's run had settled. */
+  async function settled(job: Job, ms: number): Promise<boolean> {
+    const late = Promise.withResolvers<false>();
+    const timer = setTimeout(() => late.resolve(false), ms);
+    try {
+      return await Promise.race([job.done.then(() => true as const), late.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   return {
     start({ kind, description, toolUseId, run, output }) {
@@ -77,19 +92,19 @@ export function createJobs(events: JobEvents = {}): Jobs & {
     list,
     output(id) {
       const job = jobs.get(id);
-      return job && (job.output?.() ?? job.report ?? "");
+      return job && (job.left ?? job.output?.() ?? job.report ?? "");
     },
     stop,
+    async leftBy(id, ms) {
+      const job = jobs.get(id);
+      if (job?.view.status !== "stopped") return null;
+      await settled(job, ms);
+      return job.left ?? null;
+    },
     async wait(id, ms) {
       const job = jobs.get(id);
       if (!job || job.view.status !== "running") return true;
-      const late = Promise.withResolvers<false>();
-      const timer = setTimeout(() => late.resolve(false), ms);
-      try {
-        return await Promise.race([job.done.then(() => true as const), late.promise]);
-      } finally {
-        clearTimeout(timer);
-      }
+      return settled(job, ms);
     },
     async stopAll() {
       const running = [...jobs.values()].filter((j) => j.view.status === "running");

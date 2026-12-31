@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { createJobs } from "../jobs.ts";
 import { forAgent, testTeam } from "../testing-team.ts";
 import { ModelError } from "../types.ts";
+import { bashOutputTool, killShellTool } from "./bash.ts";
 
 const made: string[] = [];
 afterAll(() => {
@@ -158,6 +159,18 @@ describe("Swarm", () => {
     expect(r.text).toContain("started in the background");
     await jobs.wait(jobs.list()[0]!.id, 2000);
     expect(reports[0]).toStartWith("The swarm has ended. 2 of 2");
+  });
+
+  test("stopped in the background, it still hands over the reports that are there", async () => {
+    const jobs = createJobs();
+    const t = team({ over: { jobs }, tools: [killShellTool, bashOutputTool], steps: [forAgent("api", { text: "The whole report of api." }), forAgent("ui", { text: "…", hang: true })] });
+    await t.use("Swarm", { goal: "g", members, run_in_background: true });
+    await until(() => t.spawner.list().find((a) => a.name === "api")?.running === false);
+    const { id } = jobs.list()[0]!;
+    const r = await t.use("KillShell", { shell_id: id });
+    expect(r.text).toContain("## api\nThe whole report of api.");
+    expect(r.text).toContain("## ui\nDID NOT FINISH: it was stopped");
+    expect((await t.use("BashOutput", { bash_id: id })).text).toContain("The whole report of api.");
   });
 
   test("input: lists as text are read, what is wrong is said", () => {
