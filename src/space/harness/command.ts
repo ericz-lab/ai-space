@@ -331,6 +331,8 @@ type Reads = {
   /** It writes the second file it is given; this flag is followed by a word that is no file. */
   output?: RegExp;
 };
+/** Whether these words after `grep` send it through folders. */
+const recursive = (texts: string[]) => texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
 const GREP: Reads = { pattern: { short: /[ef]/, long: ["regexp", "file"] } };
 /** Programs that read files and print them, whatever their other flags. */
 const READERS: Record<string, Reads> = {
@@ -426,6 +428,8 @@ function walk(items: Item[], start: Set<string>, paths: string[], finds: Finds[]
 
 const allKnown = <T>(list: (T | null)[]): T[] | null => (list.some((x) => x === null) ? null : list.flatMap((x) => (x === null ? [] : [x])));
 
+const standsForParent = (name: string) => name.startsWith(".") && new Bun.Glob(name).match("..");
+
 /** The paths a word names from each directory; a pattern counts as its directory and the links in it. Null when unknown. */
 function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   if (word.dynamic) return null;
@@ -433,7 +437,8 @@ function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   if (WINDOWS && word.text.includes("\\")) return null;
   const cut = word.text.lastIndexOf("/", word.glob) + 1;
   const rest = word.text.slice(cut);
-  if (rest.split("/").includes("..")) return null;
+  // bash 3 takes `.*` for `..`, too.
+  if (rest.split("/").some((name, i, all) => name === ".." || (i < all.length - 1 && standsForParent(name)))) return null;
   const dirs = allKnown([...cwds].map((cwd) => shellPath(word.text.slice(0, cut), cwd)));
   return dirs && dirs.flatMap((dir) => {
     try {
@@ -481,6 +486,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
     const bad = texts.find((t) => (reader.short && short(t, reader.short)) || (reader.long && abbreviates(t, reader.long)));
     if (bad) return `${name} ${bad} does more than read`;
     if ((loose && (reader.short || reader.long)) || (reader.output && args.some((a) => a.glob >= 0))) return unknown;
+    if (reader === GREP && recursive(texts) && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
     const { pattern } = reader;
     const given = !pattern || texts.some((t) => (pattern.short && short(t, pattern.short)) || abbreviates(t, pattern.long));
     const first = given ? -1 : texts.findIndex((t) => !/^-./.test(t));
@@ -613,8 +619,7 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const found = patterns.flatMap((word) => at(word));
 
   const grep = /^[ef]?grep$/.test(name), rg = name === "rg" && !silent, gitGrep = start > 0;
-  const recursive = grep && texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
-  if (!recursive && !rg && !gitGrep && name !== "diff") return found;
+  if (!(grep && recursive(texts)) && !rg && !gitGrep && name !== "diff") return found;
   // A word that a flag takes, and the first one left, which is what is looked for, are no folders.
   const takes = rg ? /^-\w*[ABCEMTdefgjmrt]$/ : /^-\w*[ABCDdefm]$/;
   const given = name === "diff" || texts.some((t) => short(t, /[ef]/) || abbreviates(t, ["regexp", "file"]));
