@@ -8,6 +8,7 @@
 import { type Decoder, type Fields, fieldsOrNull, isFields, lenient, number, object, optional, string } from "../decode.ts";
 import { classifyFailure, resetsAt, tooLong } from "../model/failure.ts";
 import { fetchConfigured } from "../proxy-env.ts";
+import { clip } from "../text.ts";
 import { type Block, type ImageBlock, type Message, type ModelAnswer, type ModelClient, ModelError, type ModelErrorKind, type ModelRequest, type TextBlock, type TokenUsage, type ToolSpec } from "./types.ts";
 
 /** `status` is null when nothing answered at all. */
@@ -27,6 +28,8 @@ export type ModelClientOptions = {
   stallMs?: number;
   /** Told before each wait, for the person to see why nothing happens. */
   onRetry?: (retry: ModelRetry) => void;
+  /** Told what the agent goes on without, for the person. */
+  onNote?: (text: string) => void;
   /** The first wait; the others double it. For tests. */
   backoffMs?: number;
 };
@@ -34,7 +37,10 @@ export type ModelClientOptions = {
 const MAX_WAIT_MS = 30_000;
 /** A vendor that asks for a longer wait than this gets no retry: the person should hear it instead. */
 const LONGEST_RETRY_AFTER_MS = 120_000;
-const MAX_ADAPTATIONS = 4;
+/** Refusals of one request that are answered by a changed one; an MCP server may bring several tools that are refused one by one. */
+const MAX_ADAPTATIONS = 12;
+/** Tries more for an error whose words nobody knows: most pass, and the person should soon hear one that does not. */
+const UNKNOWN_RETRIES = 2;
 
 /**
  * A client for one address and key. The answer's events go to `onEvent` from the first word of content on, so an attempt
@@ -107,10 +113,11 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
 
   return {
     async answer(request, onEvent) {
-      const known = learnt.get(request.model) ?? { refused: new Set<string>() };
+      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
       let adapted = 0;
+      let unknown = 0;
       for (let attempt = 1; ; ) {
         if (request.signal.aborted) throw new ModelError("aborted", "stopped");
         try {
@@ -121,14 +128,15 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
           if (failure.kind === "overflow") learnWindow(request, failure.message);
-          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known)) {
+          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted, options.onNote)) {
             adapted++;
             continue;
           }
-          const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network";
+          const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network" || failure.kind === "other";
+          const maxRetries = failure.kind === "other" ? Math.min(retries, attempt - 1 + UNKNOWN_RETRIES - unknown++) : retries;
           const wait = Math.max(failure.retryAfterMs ?? 0, backoff(attempt, backoffMs));
-          if (delivered || !again || attempt > retries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
-          options.onRetry?.({ attempt, maxRetries: retries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });
+          if (delivered || !again || attempt > maxRetries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
+          options.onRetry?.({ attempt, maxRetries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });
           await sleep(wait, request.signal);
           attempt++;
         }
@@ -206,7 +214,16 @@ function watchdog(outer: AbortSignal, idleMs: number, stallMs: number) {
 /** What a model's refusals taught about it. */
 type Learnt = {
   maxTokens?: number;
+  /** Its vendor counts the answer's room into this window. `scale`: its count of an input for each token of our estimate. */
+  shared?: { window: number; scale: number };
+  /** It takes no pictures at all. */
   noImages?: boolean;
+  /** So many pictures it takes in one request; the latest are sent. */
+  images?: number;
+  /** Pictures it refused, by their data, with the note that stands in their place. */
+  badImages: Map<string, string>;
+  /** Names of MCP tools it refused, mostly for their schema. */
+  badTools: Set<string>;
   /** It refuses `thinking` and `output_config`. */
   plain?: boolean;
   /** Signatures of thinking it did not take back: another model wrote them, or what stood before them was edited. */
@@ -220,8 +237,19 @@ const claude = (model: string): boolean => /^(claude|opus|sonnet|haiku|fable|myt
 /** Claude up to 4.5 thinks by a budget; the newer ones refuse one. */
 const claudeByBudget = (model: string): boolean => /^claude-(3|(opus|sonnet|haiku)-4(-[015])?(-\d{8})?$)/i.test(plainName(model));
 
+/** How long the answer may be. Next to a long conversation less is left; where that is too little, the vendor says that it is an overflow. */
+function outputLimit({ messages, system, tools, maxTokens }: ModelRequest, { maxTokens: most = Number.POSITIVE_INFINITY, shared }: Learnt): number {
+  const limit = Math.min(maxTokens, most);
+  const room = shared ? shared.window - Math.round(estimateTokens(messages, system, tools) * shared.scale) - 1000 : limit;
+  return room < 4096 ? limit : Math.min(limit, room);
+}
+
+const toolsFor = (request: ModelRequest, known: Learnt): ToolSpec[] => request.tools.filter((t) => !known.badTools.has(t.name));
+
 function requestBody(request: ModelRequest, known: Learnt): Fields {
-  const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text }));
+  const maxTokens = outputLimit(request, known);
+  const tools = toolsFor(request, known);
+  const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text: text.toWellFormed() }));
   const messages = wireMessages(request, known);
   // Claude caches only up to these marks, at most four; vendors with a cache of their own ignore them. Tools come before
   // the system prompt, so its marks cover them: one before the part that changes, one at the end. The last two of the
@@ -234,12 +262,12 @@ function requestBody(request: ModelRequest, known: Learnt): Fields {
   for (const message of messages.filter((m) => m.role === "user").slice(-2)) mark(message.content.at(-1));
   return {
     model: request.model.replace(/\[1m\]$/i, ""),
-    max_tokens: Math.min(request.maxTokens, known.maxTokens ?? Number.POSITIVE_INFINITY),
+    max_tokens: maxTokens,
     ...(system.length ? { system } : {}),
     messages,
-    ...(request.tools.length ? { tools: request.tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
+    ...(tools.length ? { tools: tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
     stream: true,
-    ...(known.plain ? {} : thinking(request, known)),
+    ...(known.plain ? {} : thinking({ ...request, maxTokens }, known)),
   };
 }
 
@@ -257,40 +285,86 @@ function thinking({ model, effort, maxTokens }: ModelRequest, known: Learnt): Fi
 
 type WireMessage = { role: "user" | "assistant"; content: Fields[] };
 
+/** JSON with half a character in it (a text cut within an emoji) is refused as invalid. */
+function wellFormed(value: unknown): unknown {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  return isFields(value) ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key.toWellFormed(), wellFormed(v)])) : value;
+}
+
+/** The API takes letters, digits, `_` and `-` in the names and ids of calls. */
+const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
+
+/**
+ * The conversation as this model takes it. What a vendor would refuse (half a character, a tool name or call id with
+ * other signs, an id used before) is put right here and not in the session: a refused request would be refused again
+ * with every later message, and stored conversations hold such things already. The same messages always give the same,
+ * whatever comes after them, or the vendor's cache is lost.
+ */
 function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
   const isClaude = claude(model);
-  const image = (b: TextBlock | ImageBlock): Fields => (b.type === "image" && known.noImages ? { type: "text", text: "[a picture was here; this model cannot see pictures]" } : { ...b });
+  /** Pictures at the beginning that are more than the model takes. */
+  let older = known.images === undefined ? 0 : messages.flatMap((m) => m.content.flatMap(picturesIn)).filter((data) => !known.badImages.has(data)).length - known.images;
+  const image = (b: TextBlock | ImageBlock): Fields => {
+    if (b.type === "text") return { type: "text", text: b.text.toWellFormed() };
+    if (known.noImages) return { type: "text", text: "[a picture was here; this model cannot see pictures]" };
+    const bad = known.badImages.get(b.source.data);
+    if (bad !== undefined) return { type: "text", text: bad };
+    if (older-- > 0) return { type: "text", text: `[an earlier picture was left out here: the model service takes ${known.images} at most. Open it again if you need it.]` };
+    return { ...b };
+  };
+  const taken = new Set<string>();
+  /** The ids of the last answer's calls, for the results that follow it: some vendors begin again with `call_0` in every answer. */
+  let ids = new Map<string, string>();
+  const newId = (id: string): string => {
+    const wanted = plainWord(id) || "call";
+    let free = wanted;
+    for (let n = 2; taken.has(free); n++) free = `${wanted}_${n}`;
+    taken.add(free);
+    ids.set(id, free);
+    return free;
+  };
   const wire = (block: Block): Fields[] => {
     switch (block.type) {
       case "text":
-        return block.text.trim() ? [{ type: "text", text: block.text }] : [];
+        return block.text.trim() ? [{ type: "text", text: block.text.toWellFormed() }] : [];
       case "image":
         return [image(block)];
       case "thinking": {
         if (block.signature ? known.refused.has(block.signature) : isClaude) return [];
-        return [{ type: "thinking", thinking: block.thinking, signature: block.signature ?? "" }];
+        return [{ type: "thinking", thinking: block.signature ? block.thinking : block.thinking.toWellFormed(), signature: block.signature ?? "" }];
       }
       case "redacted_thinking":
         return isClaude && !known.refused.has(block.data) ? [{ ...block }] : [];
       case "tool_use": {
         const raw = unparsedInput(block.input);
         // The broken text itself teaches the model nothing and may be a whole file: its beginning is enough to know the call by.
-        const input = raw !== null ? { [UNPARSED]: raw.length > 300 ? `${raw.slice(0, 300)}…` : raw } : isFields(block.input) ? block.input : { value: block.input };
-        return [{ type: "tool_use", id: block.id, name: block.name, input }];
+        const input = raw !== null ? { [UNPARSED]: clip(raw, 300) } : isFields(block.input) ? block.input : { value: block.input };
+        return [{ type: "tool_use", id: newId(block.id), name: plainWord(block.name).slice(0, 64) || "unknown_tool", input: wellFormed(input) }];
       }
       case "tool_result": {
-        const content = typeof block.content === "string" ? block.content : block.content.filter((b) => b.type !== "text" || b.text.trim()).map(image);
-        const said = block.is_error && !isClaude ? saidAsError(content) : content;
-        return [{ type: "tool_result", tool_use_id: block.tool_use_id, content: said.length ? said : "(no output)", ...(block.is_error ? { is_error: true } : {}) }];
+        const content = typeof block.content === "string" ? block.content.toWellFormed() : block.content.filter((b) => b.type !== "text" || b.text.trim()).map(image);
+        // Claude refuses a result that has the flag and a picture.
+        const flagged = block.is_error && !(typeof content !== "string" && content.some((b) => b.type === "image"));
+        const said = block.is_error && !(isClaude && flagged) ? saidAsError(content) : content;
+        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? plainWord(block.tool_use_id), content: said.length ? said : "(no output)", ...(flagged ? { is_error: true } : {}) }];
       }
     }
   };
   return messages.map((message) => {
+    if (message.role === "assistant") ids = new Map();
     const content = message.content.flatMap(wire);
     if (known.missing === "filled" && message.role === "assistant" && !content.some((b) => b.type === "thinking")) content.unshift({ type: "thinking", thinking: "", signature: "" });
     // Something must stand there when every block fell away, or two of the person's messages meet.
     return { role: message.role, content: content.length ? content : [{ type: "text", text: message.role === "assistant" ? "(no answer)" : "(empty)" }] };
   });
+}
+
+/** The data of the pictures in a block, also in one that was made for the wire. */
+function picturesIn(block: Block | Fields): string[] {
+  if (block.type === "tool_result" && Array.isArray(block.content)) return block.content.flatMap(picturesIn);
+  const data = block.type === "image" ? fieldsOrNull(block.source)?.data : undefined;
+  return typeof data === "string" ? [data] : [];
 }
 
 /** DeepSeek ignores `is_error` (its API guide, read 2026-12-30), so the text itself must say it. */
@@ -301,11 +375,48 @@ function saidAsError(content: string | Fields[]): string | Fields[] {
   return [{ type: "text", text: saidAsError(String(first.text)) }, ...content.slice(1)];
 }
 
-/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean {
+/** The model takes no pictures at all, unlike "does not support image format bmp". */
+const TAKES_NO_IMAGES =
+  /unknown variant .?image|expected .{0,16}\btext\b|(?:not|n't) support (?:any )?(?:images?|vision|multimodal|pictures?)(?:[ _-](?:inputs?|urls?|content))?(?![\w/]|.{0,3}(?:format|type|media|larger|bigger|over|above|of) )|(?:images|vision|multimodal|image[ _-](?:inputs?|urls?|content)) (?:is|are) (?:not|only) supported|that support image|not a (?:vision|multimodal)|at most 0 image|text[- ]only|不支持.{0,6}(?:图片|图像|视觉|多模态)(?!.{0,4}(?:格式|类型|大小|尺寸))/i;
+/** They are too many, or too many to be this large. */
+const TOO_MANY_IMAGES = /too many (?:images|pictures)|many-image|(?:at most|maximum of|up to|more than|limit of) (\d+) (?:images?|pictures?)\b|(?:number|count) of (?:images|pictures)|(?:图片|图像).{0,3}数量/i;
+/** "messages.8.content.1.image.source", "messages.2.content.0.tool_result.content.1.image.source". */
+const PLACE = /messages[.[](\d+)\]?\.content[.[](\d+)\]?(?:(?:\.tool_result)?\.content[.[](\d+))?/;
+
+/** Leaves out what a refusal about pictures is about: all from now on, the oldest, or the bad one. `before`: refusals of this request until now. False when it holds none. */
+function dropImages(said: string, request: ModelRequest, known: Learnt, before: number): boolean {
+  const messages = wireMessages(request, known);
+  const byMessage = messages.map((m) => m.content.flatMap(picturesIn));
+  const all = byMessage.flat();
+  if (!all.length) return false;
+  if (TAKES_NO_IMAGES.test(said)) {
+    known.noImages = true;
+    return true;
+  }
+  const many = TOO_MANY_IMAGES.exec(said);
+  if (many && all.length > 1) {
+    // "Too many images in request: 11 > 10".
+    const most = Number(many[1] ?? /\d+\s*>\s*(\d+)/.exec(said)?.[1]);
+    known.images = most > 0 && most < all.length ? most : Math.floor(all.length / 2);
+    return true;
+  }
+  const place = PLACE.exec(said);
+  const block = place ? messages[Number(place[1])]?.content[Number(place[2])] : undefined;
+  const inner: unknown = place?.[3] && Array.isArray(block?.content) ? block.content[Number(place[3])] : block;
+  const named = isFields(inner) ? picturesIn(inner) : [];
+  // Without a place it is most likely among the last ones: the vendor took the others before. The turn must not end for
+  // a picture, so the third refusal takes all that are left.
+  const bad = before > 1 ? all : named.length ? named : (byMessage.findLast((pictures) => pictures.length) ?? []);
+  const reason = clip(said.replace(/^messages[.[]\S*:\s*/, "").replace(/\s*\(HTTP \d+\)$/, "").replace(/\.$/, ""), 200);
+  for (const data of bad) known.badImages.set(data, `[the model service refused this picture, so it was left out here: ${reason}. A smaller copy or another format may work.]`);
+  return true;
+}
+
+/** Changes what is sent from now on by what the refusal says; false when the same request would fail again. `before`: how often it did so for this request. */
+function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number, note?: (text: string) => void): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
-  const sentMax = Math.min(request.maxTokens, known.maxTokens ?? Number.POSITIVE_INFINITY);
+  const sentMax = outputLimit(request, known);
 
   // "input length and `max_tokens` exceed context limit: 188240 + 21333 > 200000"; "maximum context length is 131072
   // tokens. However, you requested 140000 tokens (100000 in the messages, 40000 in the completion)".
@@ -315,7 +426,7 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean 
   if (fit) {
     const room = fit.window - fit.input - 1000;
     if (room < 4096 || room >= sentMax) return false;
-    known.maxTokens = room;
+    known.shared = { window: fit.window, scale: fit.input / estimateTokens(request.messages, request.system, request.tools) };
     return true;
   }
   if (failure.kind === "overflow") return false;
@@ -327,11 +438,17 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt): boolean 
     return true;
   }
 
-  const blocks = request.messages.flatMap((m) => m.content);
-  if (/image|vision|multimodal|图片|图像/i.test(said) && !known.noImages && blocks.some((b) => b.type === "image" || (b.type === "tool_result" && typeof b.content !== "string" && b.content.some((c) => c.type === "image")))) {
-    known.noImages = true;
+  // "tools.3.custom.input_schema: …": somebody else's tool must not end the conversation.
+  const at = /\btools[.[](\d+)/.exec(said);
+  const tool = at ? toolsFor(request, known)[Number(at[1])] : undefined;
+  if (tool?.name.startsWith("mcp__")) {
+    known.badTools.add(tool.name);
+    note?.(`the model service does not take the tool ${tool.name}, so the agent works without it: ${said}`);
     return true;
   }
+
+  const blocks = request.messages.flatMap((m) => m.content);
+  if (/image|\bvision|multimodal|picture|图片|图像/i.test(said) && dropImages(said, request, known, before)) return true;
   if (/thinking|reasoning/i.test(said)) {
     if (/pass(?:ed)? back|must be (?:provided|included)|is missing|expected.{0,20}thinking/i.test(said) && !/signature/i.test(said)) {
       if (known.missing === "off") return false;
@@ -592,7 +709,7 @@ class Refusal extends ModelError {
 
 /** Overflow as vendors say it, besides what model/failure.ts knows. */
 const OVERFLOW =
-  /request_too_large|exceeds? max(?:imum)? length|exceeds the (?:available )?context|input token count.*exceeds|maximum prompt length|reduce the length of (?:the |your )?(?:messages|input|prompt)|longer than the model'?s context|exceeded model token limit|prompt has [\d,]+ tokens|context_length_exceeded|model_context_window_exceeded|exceed context limit|input length.{0,40}(?:exceed|too long)|输入.{0,12}(?:过长|超出|超过)|超出.{0,8}(?:最大|上下文).{0,8}(?:长度|限制)/i;
+  /request_too_large|exceeds? max(?:imum)? length|exceeds the (?:available )?context|context size (?:has been |was )?exceeded|input token count.*exceeds|maximum prompt length|reduce the length of (?:the |your )?(?:messages|input|prompt)|longer than the model'?s context|exceeded model token limit|prompt has [\d,]+ tokens|context_length_exceeded|model_context_window_exceeded|exceed context limit|input length.{0,40}(?:exceed|too long)|输入.{0,12}(?:过长|超出|超过)|超出.{0,8}(?:最大|上下文).{0,8}(?:长度|限制)/i;
 
 /** Never says the key: an error is shown, logged and sent to other sessions. */
 function withoutSecrets(message: string, token: string): string {
@@ -604,15 +721,17 @@ function refusal(status: number | undefined, body: string, headers: Headers, tok
   const json = parsed(body);
   const error = fieldsOrNull(json?.error) ?? json;
   const words = [error?.message, json?.message, json?.error, json?.detail].find((v): v is string => typeof v === "string" && v.trim() !== "");
-  const page = !json && /^\s*</.test(body);
-  const said = withoutSecrets((words ?? (json || page ? "" : body)).replace(/\s+/g, " ").trim(), token).slice(0, 600);
+  const page = words ? /^\s*<(?:!doctype|html|head|body)\b/i.test(words) : !json && /^\s*</.test(body);
+  const said = withoutSecrets((page ? "" : (words ?? (json ? "" : body))).replace(/\s+/g, " ").trim(), token).slice(0, 600);
   const code = [error?.type, error?.code].filter((v) => typeof v === "string" || typeof v === "number").join(" ");
-  const kind = kindOf(status, `${said} ${code}`);
-  const message = said || (code ? `the model service answered ${code}` : page ? "the model service answered with a web page" : "the model service gave no reason");
+  // Inside a stream that began with a 200, a gateway passes the vendor's own status on as the code.
+  const meant = status ?? (/^[45]\d\d$/.test(String(error?.code)) ? Number(error?.code) : undefined);
+  const kind = kindOf(meant, `${said} ${code}`);
+  const message = said || (page ? "the model service answered with a web page" : code ? `the model service answered ${code}` : "the model service gave no reason");
   const reset = resetsAt(said);
   const after = retryAfter(headers) ?? (reset === undefined ? undefined : reset - Date.now());
   // "Quota exceeded, retry in 20 s" is a limit per minute, whatever it is called.
-  return new Refusal(kind === "quota" && status === 429 && after !== undefined && after <= 60_000 ? "rate" : kind, status === undefined ? message : `${message} (HTTP ${status})`, status, after);
+  return new Refusal(kind === "quota" && meant === 429 && after !== undefined && after <= 60_000 ? "rate" : kind, status === undefined ? message : `${message} (HTTP ${status})`, status, after);
 }
 
 function kindOf(status: number | undefined, words: string): ModelErrorKind {
@@ -627,10 +746,10 @@ function kindOf(status: number | undefined, words: string): ModelErrorKind {
   if (status === 408 || status === 409 || status === 425 || (status !== undefined && status > 500)) return "network";
   if (status !== undefined && status >= 400) return "bad_request";
   // An error inside a stream that began with a 200: only its words are left.
-  if (/overloaded|server is busy|繁忙|负载/i.test(words)) return "overloaded";
+  if (/overloaded|server_busy|servers? (?:is|are) (?:\w+ )?busy|繁忙|负载/i.test(words)) return "overloaded";
   if (failure === "rate" || failure === "auth") return failure;
   if (/invalid_request/i.test(words)) return "bad_request";
-  if (failure === "transport" || /api_error|internal|timeout|timed out/i.test(words)) return "overloaded";
+  if (failure === "transport" || /api_error|server_error|internal|timeout|timed out/i.test(words)) return "overloaded";
   return "other";
 }
 
