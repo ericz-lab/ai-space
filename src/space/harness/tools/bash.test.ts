@@ -214,6 +214,27 @@ describe.skipIf(WINDOWS)("the sandbox", () => {
     expect(await says("a test failed")).not.toContain("sandbox");
   });
 
+  test("a port of this machine where nothing listens is not blamed on the sandbox", async () => {
+    const { ctx } = boxed({ env: { PATH: process.env.PATH, SPACE_PORT: "8700" } });
+    ctx.setMode("acceptEdits");
+    const says = async (text: string, on: ToolContext = ctx) => (await call(bashTool, { command: `cat <<'E'\n${text}\nE\nexit 1` }, on)).text.slice(text.length);
+    for (const text of [
+      "Error: connect ECONNREFUSED 127.0.0.1:5432",
+      "Error: connect ECONNREFUSED ::1:5432",
+      "curl: (7) Failed to connect to localhost port 5432 after 0 ms: Couldn't connect to server",
+      'connection to server at "localhost" (127.0.0.1), port 5432 failed: Connection refused',
+      'TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the url?\n  path: "http://127.0.0.1:5432/",',
+    ]) {
+      const said = await says(text);
+      expect(said).toContain("Nothing listens on port 5432 of this machine");
+      expect(said).not.toContain("outside_sandbox");
+    }
+    for (const text of ["connect ECONNREFUSED 1.1.1.1:443", "connect ECONNREFUSED 127.0.0.1:8700"]) expect(await says(text)).toContain("outside_sandbox");
+    // In bubblewrap a command has a loopback of its own: what listens outside is not there.
+    const linux: ToolContext = { ...ctx, sandbox: { ...ctx.sandbox, kind: "bubblewrap" } };
+    expect(await says("connect ECONNREFUSED 127.0.0.1:5432", linux)).toContain("outside_sandbox");
+  });
+
   test("a refusal is explained, and only in the sandbox", async () => {
     const command = "echo 'touch: /etc/x: Operation not permitted'; exit 1";
     const { ctx } = boxed();

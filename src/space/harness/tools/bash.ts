@@ -1,5 +1,5 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostShell } from "../../host-tools.ts";
 import { callsSpace, commandNetwork, isReadOnlyCommand } from "../command.ts";
@@ -7,6 +7,7 @@ import { allowedDir, setShellDir, shellDir } from "../files.ts";
 import { MAX_OUTPUT_BYTES, OutputFile, plainText } from "../output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "../process-group.ts";
 import { realTarget } from "../real-path.ts";
+import { spacePorts } from "../secrets.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
@@ -149,6 +150,15 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
 const ANSWERS = /^(?:grep|egrep|fgrep|rg|diff|cmp|test|\[|\[\[|pgrep|which|git\s+(?:diff|grep))(?:\s|$)/;
 const isAnswer = (command: string) => ANSWERS.test((command.split(/&&|\|\||[|;\n]/).at(-1) ?? "").trim());
 
+const REFUSED = /couldn't connect|failed to connect|unable to connect|connection refused|ConnectionRefused|ECONNREFUSED/i;
+
+/** The ports of this machine in the words of refused connections: `127.0.0.1:5432`, `localhost port 5432`, also a line or two further on. */
+function refusedHere(output: string): number[] {
+  const lines = output.split("\n");
+  const near = lines.flatMap((line, i) => (REFUSED.test(line) ? lines.slice(i, i + 3) : [])).join("\n");
+  return [...near.matchAll(/(?:\b127\.0\.0\.1|\blocalhost|::1)[^\w\n]{0,6}(?:port )?(\d{1,5})(?![.\d])/gi)].map((m) => Number(m[1]));
+}
+
 /** Why the sandbox may be behind a failure, and what to do then. */
 function denial(output: string, what: Command, ctx: ToolContext): string {
   if (!sandboxed(what, ctx)) return "";
@@ -157,7 +167,11 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
     return `This was most likely the sandbox: commands can write only in ${[ctx.cwd, ...ctx.dirs].join(", ")} and $TMPDIR (not /tmp); .git/hooks, .git/config, .mcp.json and .claude/settings* are read-only there; files with keys or tokens (~/.ssh, ~/.aws, the Space's .env) cannot be read.${ask}`;
   if (/permission denied \(publickey|could not read username|gh auth login/i.test(output))
     return `This was most likely the sandbox: commands cannot read files with keys or tokens, so gh is not signed in there, and git over ssh works only through ssh-agent.${ask}`;
-  const unreachable = /couldn't connect|failed to connect|unable to connect|connection refused|ConnectionRefused|ECONNREFUSED/i.test(output);
+  const unreachable = REFUSED.test(output);
+  // Seatbelt leaves this machine's ports open but for the Space's; in bubblewrap a command has a loopback of its own.
+  const here = unreachable && ctx.sandbox.kind === "seatbelt" ? refusedHere(output) : [];
+  const closed = here.length ? spacePorts({ person: ctx.env.HOME || homedir(), home: ctx.home, env: ctx.env }) : [];
+  if (here.length && !here.some((port) => closed.includes(port))) return `Nothing listens on port ${[...new Set(here)].join(" or ")} of this machine. This is not the sandbox, which leaves its ports open: start what the command needs, or give it the right port.`;
   if (!commandNetwork(what.command, ctx.mode()) && (unreachable || /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|name resolution|nodename nor servname/i.test(output)))
     return `This was most likely the sandbox: this command has no network.${ask}`;
   if (unreachable) return "If this was the Space's own Server: the sandbox closes it to commands. Call `space ...` as a command of its own, not in a script or beside other programs; then it runs outside the sandbox.";
