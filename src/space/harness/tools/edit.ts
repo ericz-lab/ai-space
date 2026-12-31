@@ -1,6 +1,7 @@
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { alone, missingFile, pathIn, unseen, writeWhole } from "../files.ts";
+import { clip } from "../../text.ts";
+import { alone, asSeen, missingFile, oddOne, pathIn, quotes, unseen, writeWhole } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
@@ -71,7 +72,6 @@ export function withoutNumbers(s: string): string | null {
   return full.length && full.every((l) => NUMBERED.test(l)) ? lines.map((l) => l.replace(NUMBERED, "")).join("\n") : null;
 }
 
-const quotes = (s: string) => s.replace(/[\u2018\u2019\u201A\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u00A0\u2002-\u200A\u202F\u3000]/g, " ");
 const squeezed = (s: string) => s.replace(/\s+/g, " ").trim();
 const unescaped = (s: string) => s.replace(/\\(n|t|"|'|\\)/g, (_, c: string) => (c === "n" ? "\n" : c === "t" ? "\t" : c));
 
@@ -120,44 +120,90 @@ function nearest(lines: string[], wanted: string[]): number | null {
 
 const excerpt = (lines: string[], from: number, n: number) => lines.slice(from, from + Math.min(n, 30)).map((l) => (l.length > 400 ? `${l.slice(0, 400)}…` : l)).join("\n") + (n > 30 ? "\n…" : "");
 
+/** The character by which the file's line is not the one that was given, when that cannot be seen in it. */
+function oddLine(lines: string[], goal: string[], at: number): string {
+  const plain = (s: string) => s.replace(/[ \t]+/g, " ").replace(/^ | $/g, "");
+  for (const [j, line] of lines.entries()) {
+    let from = 0;
+    // One line may have been given in part.
+    if (goal.length === 1 && line.length <= 2000 && asSeen(line).includes(asSeen(goal[0]!))) while (from < line.length && !asSeen(line.slice(from)).startsWith(asSeen(goal[0]!))) from++;
+    const odd = oddOne(plain(line.slice(from)), plain(goal[j]!), "old_string has");
+    if (odd) return `Line ${at + j + 1} ${odd}.`;
+  }
+  return "";
+}
+
 /** Why `wanted` is not in the file and what stands there instead: the model's next call should be the right one. */
 export function explainMiss(text: string, wanted: string, next: string, path: string): string {
   const said = `old_string is not in ${path}, so nothing was changed.`;
   const lines = text.split("\n"), goal = wanted.replace(/^\n+|\n+$/g, "").split("\n");
   const range = (at: number) => (goal.length === 1 ? `line ${at + 1}` : `lines ${at + 1} to ${Math.min(lines.length, at + goal.length)}`);
-  const there = (at: number, why: string) => `${said} ${why} The file has at ${range(at)}:\n${excerpt(lines, at, goal.length)}\n\nCopy that text exactly into old_string and try again.`;
+  const there = (at: number, why: string, look = true) => {
+    const odd = look ? oddLine(lines.slice(at, at + goal.length), goal, at) : "";
+    return `${said} ${why}${odd && ` ${odd}`} The file has at ${range(at)}:\n${excerpt(lines, at, goal.length)}\n\nCopy that text exactly into old_string and try again.${odd && " If you cannot write that character, choose an old_string without it."}`;
+  };
   const at = windowOf(lines, goal, squeezed);
   if (at >= 0) return there(at, "Only spaces, tabs or indentation differ.");
   const quoted = windowOf(lines, goal, (s) => squeezed(quotes(s)));
   if (quoted >= 0) return there(quoted, "Only quotation marks, dashes or special spaces differ (“ is not \").");
   if (wanted.includes("\\") && text.includes(unescaped(wanted))) return `${said} It is there without the extra backslashes: write line breaks and quotes in old_string as they are in the file, not as \\n or \\".`;
   if (next.length > 10 && text.includes(next)) return `${said} new_string is in the file already (line ${lineAt(text, text.indexOf(next))}): the change may have been made before. Read the file to check.`;
+  const seen = (s: string) => squeezed(asSeen(s.replace(/\\u([0-9a-f]{4})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))));
+  const sought = goal.length === 1 && seen(wanted);
+  let same = windowOf(lines, goal, seen);
+  if (same < 0 && sought) same = lines.findIndex((l) => l.length <= 2000 && seen(l).includes(sought));
+  if (same >= 0) return there(same, "Only spaces differ, or characters that look alike.");
   const near = nearest(lines, goal);
   if (near === null) return `${said} Nothing in the file looks like it. Read the file again, or Grep for a word of it.`;
   const j = goal.findIndex((g, i) => g !== lines[near + i]);
   const first = goal.length > 1 && j >= 0 ? ` The first line that differs is line ${near + j + 1}.` : "";
-  return there(near, `The nearest text is different.${first}`);
+  return there(near, `The nearest text is different.${first}`, false);
 }
 
 // ---------------------------------------------------------------- the answer
 
 type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] };
-/** Each change as a hunk with three lines around it, for the clients that draw it. */
+/** Characters of a line and of all lines together that a client gets to draw: live chat ends a conversation whose event is over 8 MB. */
+const DRAWN_LINE = 2000;
+const DRAWN = 400_000;
+/** The hunks as a client gets them: long lines cut, and none from the one on that makes them too many. */
+export function drawn(hunks: Hunk[]): Hunk[] {
+  let left = DRAWN;
+  const out: Hunk[] = [];
+  for (const h of hunks) {
+    const lines: string[] = [];
+    for (const l of h.lines) {
+      if ((left -= Math.min(l.length, DRAWN_LINE)) < 0) return out;
+      lines.push(clip(l, DRAWN_LINE));
+    }
+    out.push({ ...h, lines });
+  }
+  return out;
+}
+
+/** Each change as a hunk with three lines around it, for the clients that draw it; what stands on one line is one change. */
 function patchOf(text: string, spots: number[], wanted: string, next: string): Hunk[] {
-  const lines = text.split("\n");
+  const lines = text.split("\n"), hunks: Hunk[] = [];
   let moved = 0;
-  return spots.slice(0, 50).map((spot) => {
-    const first = lineAt(text, spot) - 1, last = lineAt(text, spot + wanted.length) - 1;
-    const start = text.lastIndexOf("\n", spot - 1) + 1, stop = text.indexOf("\n", spot + wanted.length);
-    let before = lines.slice(first, last + 1), after = `${text.slice(spot === 0 ? 0 : start, spot)}${next}${text.slice(spot + wanted.length, stop < 0 ? text.length : stop)}`.split("\n");
+  for (let i = 0; i < spots.length && hunks.length < 50; ) {
+    const spot = spots[i]!, start = spot === 0 ? 0 : text.lastIndexOf("\n", spot - 1) + 1;
+    let after = "", at = start, stop = 0;
+    do {
+      after += text.slice(at, spots[i]) + next;
+      at = spots[i++]! + wanted.length;
+      stop = text.indexOf("\n", at);
+      if (stop < 0) stop = text.length;
+    } while (i < spots.length && spots[i]! <= stop);
+    const first = lineAt(text, spot) - 1, last = lineAt(text, at) - 1;
+    let gone = lines.slice(first, last + 1), come = `${after}${text.slice(at, stop)}`.split("\n");
     let from = first;
-    while (before.length && after.length && before[0] === after[0]) (before = before.slice(1)), (after = after.slice(1)), from++;
-    while (before.length && after.length && before.at(-1) === after.at(-1)) (before = before.slice(0, -1)), (after = after.slice(0, -1));
-    const top = lines.slice(Math.max(0, from - 3), from), bottom = lines.slice(from + before.length, from + before.length + 3);
-    const hunk = { oldStart: from - top.length + 1, oldLines: top.length + before.length + bottom.length, newStart: from - top.length + 1 + moved, newLines: top.length + after.length + bottom.length, lines: [...top.map((l) => ` ${l}`), ...before.map((l) => `-${l}`), ...after.map((l) => `+${l}`), ...bottom.map((l) => ` ${l}`)] };
-    moved += after.length - before.length;
-    return hunk;
-  });
+    while (gone.length && come.length && gone[0] === come[0]) (gone = gone.slice(1)), (come = come.slice(1)), from++;
+    while (gone.length && come.length && gone.at(-1) === come.at(-1)) (gone = gone.slice(0, -1)), (come = come.slice(0, -1));
+    const top = lines.slice(Math.max(0, from - 3), from), bottom = lines.slice(from + gone.length, from + gone.length + 3);
+    hunks.push({ oldStart: from - top.length + 1, oldLines: top.length + gone.length + bottom.length, newStart: from - top.length + 1 + moved, newLines: top.length + come.length + bottom.length, lines: [...top.map((l) => ` ${l}`), ...gone.map((l) => `-${l}`), ...come.map((l) => `+${l}`), ...bottom.map((l) => ` ${l}`)] });
+    moved += come.length - gone.length;
+  }
+  return drawn(hunks);
 }
 
 /** The changed lines as they are now, numbered as Read numbers them. */
@@ -196,6 +242,11 @@ async function edit(path: string, wantedRaw: string, nextRaw: string, all: boole
     spots = found;
     note = " The line numbers of Read were taken out of old_string; leave them out next time.";
   }
+  if (spots.length === 1 && !all && wanted) {
+    // Between repeated lines a second place may begin inside the first one.
+    const second = file.text.indexOf(wanted, spots[0]! + 1);
+    if (second >= 0) spots.push(second);
+  }
   if (spots.length > 1 && !all) {
     const where = spots.slice(0, 10).map((s) => lineAt(file.text, s)).join(", ");
     return failed(`old_string is in ${path} ${spots.length} times (lines ${where}${spots.length > 10 ? ", …" : ""}), so nothing was changed. Add lines before or after it so that it fits one place only, or set replace_all to true to change all of them.`);
@@ -206,7 +257,7 @@ async function edit(path: string, wantedRaw: string, nextRaw: string, all: boole
   ctx.files.saw(path, await writeWhole(path, text), ctx.files.seen(path)?.partial);
   const now = readText(new TextEncoder().encode(text))!.text;
   const places = spots.length > 1 ? `Replaced ${spots.length} places in ${path}.${note}` : `Edited ${path}.${note} It now reads:\n${nowAt(now, spots[0]!, next.length)}`;
-  return { content: places, detail: { filePath: path, oldString: wanted, newString: next, replaceAll: all, structuredPatch: patchOf(file.text, spots, wanted, next) } };
+  return { content: places, detail: { filePath: path, oldString: clip(wanted, DRAWN), newString: clip(next, DRAWN), replaceAll: all, structuredPatch: patchOf(file.text, spots, wanted, next) } };
 }
 
 export const editTool = defineTool({

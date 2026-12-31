@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadAgentKinds, toolsFor } from "./agents.ts";
 import { createJobs } from "./jobs.ts";
 import { takeMail } from "./mail.ts";
@@ -246,6 +246,7 @@ describe("in a worktree", () => {
     params: { name: { type: "string", required: true, about: "n" } },
     access: () => ({ kind: "none" }),
     async run(input, ctx) {
+      mkdirSync(dirname(join(ctx.cwd, input.name)), { recursive: true });
       writeFileSync(join(ctx.cwd, input.name), "new\n");
       return { content: "ok" };
     },
@@ -279,6 +280,22 @@ describe("in a worktree", () => {
     expect(again.text).toContain("c.txt");
     expect(t.runs[1]!.cwd).toBe(t.runs[0]!.cwd);
     expect(existsSync(join(t.runs[1]!.cwd, "c.txt"))).toBe(true);
+  });
+
+  test("one with files that git leaves out of its status stays, but not for packages and build output", async () => {
+    const t = team({ tools: [put], steps: [save("tmp/report.md"), { text: "In tmp/report.md." }, save("new.ts"), { text: "Made new.ts." }, save("pkg/node_modules/a.js"), { text: "Installed." }] });
+    await repo(t.ctx.cwd);
+    writeFileSync(join(t.ctx.cwd, ".gitignore"), "tmp/\nnode_modules/\n");
+    await git(t.ctx.cwd, "add", ".gitignore");
+    await git(t.ctx.cwd, "commit", "-qm", "ignore");
+    await git(t.ctx.cwd, "config", "status.showUntrackedFiles", "no");
+    const agent = () => t.use("Agent", { description: "d", prompt: "p", isolation: "worktree" });
+    expect((await agent()).text).toContain("(ignored by git: tmp/)");
+    expect(existsSync(join(t.runs[0]!.cwd, "tmp", "report.md"))).toBe(true);
+    expect((await agent()).text).toContain("(not committed: new.ts)");
+    expect(existsSync(join(t.runs[1]!.cwd, "new.ts"))).toBe(true);
+    expect((await agent()).text).not.toContain("worktree");
+    expect(existsSync(t.runs[2]!.cwd)).toBe(false);
   });
 
   test("the repository's hook is not run, and without a repository it does not start", async () => {

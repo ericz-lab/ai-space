@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { removeTemp } from "../../testing.ts";
+import { removeTemp, WINDOWS } from "../../testing.ts";
 import { createPermissions } from "../permissions.ts";
 import { call, testContext } from "../testing-context.ts";
 import { ignoreRule } from "../walk.ts";
@@ -78,6 +78,22 @@ describe("Glob", () => {
     expect(await glob("**/*.go")).toContain('No file fits "**/*.go"');
     expect(await glob("*", "nowhere")).toContain("does not exist");
   });
+  test("names with brackets, in either form of Unicode, and behind a link", async () => {
+    const odd = tree({ "app/[slug]/page.tsx": "", "app/[...all]/(group)/x.ts": "", "\u1112\u1161\u11ab.txt": "", "real/xy/b.ts": "" });
+    const find = async (pattern: string) => (await call(globTool, { pattern }, odd)).text;
+    expect(await find("app/[slug]/page.tsx")).toBe("app/[slug]/page.tsx");
+    expect(await find(join(odd.root, "app/[slug]/*.tsx"))).toBe("app/[slug]/page.tsx");
+    expect(await find("**/[...all]/**/*.ts")).toBe("app/[...all]/(group)/x.ts");
+    expect(await find("\ud55c.*")).toBe("\u1112\u1161\u11ab.txt");
+    expect(await find("none/*.ts")).toMatch(/^No file fits "none\/\*\.ts"\. .*none does not exist/);
+    mkdirSync(join(odd.root, "w"));
+    symlinkSync(join(odd.root, "real"), join(odd.root, "w", "pkg"), "dir");
+    expect(await find("w/pkg/**/*.ts")).toBe("w/pkg/xy/b.ts");
+    // What permissions are asked about is where the search starts, so that a link out of the project is still seen.
+    expect(globTool.access({ pattern: "w/pkg/**/*.ts" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "w/pkg")] });
+    expect(globTool.access({ pattern: "a/../../x/*.ts" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "../x")] });
+    expect(globTool.access({ pattern: "*/b.ts", path: "real" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "real")] });
+  });
   test("many files are cut", async () => {
     const many = tree(Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`f${i}.txt`, ""])));
     const got = await call(globTool, { pattern: "*.txt" }, many);
@@ -123,6 +139,66 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       // The same words whether a hidden file has it or not.
       for (const pattern of ["alice 9", "alice 8"]) expect(await got({ pattern })).toBe(`No matches for "${pattern}" in the working directory. ${note}`);
     });
+    test("a glob means the files it would mean to a person", async () => {
+      const names = ["app/[slug]/page.tsx", "[id].ts", "My File.js", "a.js", "a.test.js", "gen/b.js", "docs/r.md", "p.py", "\u1112\u1161\u11ab.txt"];
+      const all = tree(Object.fromEntries(names.map((n) => [n, "needle"])), { PATH: path, HOME: "/nonexistent" });
+      const found = async (more: object) => (await call(grepTool, { pattern: "needle", ...more }, all)).text.split("\n").sort();
+      const js = ["My File.js", "a.js", "gen/b.js"];
+      const cases: [object, string[]][] = [
+        [{ glob: "app/[slug]/page.tsx" }, ["app/[slug]/page.tsx"]],
+        [{ glob: "[id].ts" }, ["[id].ts"]],
+        [{ glob: "[a-c].js" }, ["a.js", "gen/b.js"]],
+        [{ glob: "*.js,!*.test.js" }, js],
+        [{ glob: "*.js !*.test.js !gen" }, ["My File.js", "a.js"]],
+        [{ glob: "!*.{js,ts,tsx,txt}" }, ["docs/r.md", "p.py"]],
+        [{ glob: "My File.js" }, ["My File.js"]],
+        [{ glob: "*.md *.py" }, ["docs/r.md", "p.py"]],
+        [{ glob: join(all.root, "*.js") }, ["My File.js", "a.js", "a.test.js"]],
+        [{ glob: join(all.root, "**/*.md"), path: "docs" }, ["docs/r.md"]],
+        [{ glob: "\ud55c.txt" }, ["\u1112\u1161\u11ab.txt"]],
+        [{ type: "python" }, ["p.py"]],
+        [{ type: "markdown" }, ["docs/r.md"]],
+        [{ type: "javascript", path: "gen" }, ["gen/b.js"]],
+      ];
+      for (const [more, files] of cases) expect([more, await found(more)]).toEqual([more, [...files].sort()]);
+    });
+    test("line ends of Windows, and a pattern with a line break", async () => {
+      const crlf = tree({ "w.txt": "const a = 1;\r\nfoo()\r\n\r\nbar();\r\n", "u.txt": "foo\nbar\n" }, { PATH: path, HOME: "/nonexistent" });
+      const lines = async (pattern: string, more = {}) => (await call(grepTool, { pattern, output_mode: "content", ...more }, crlf)).text;
+      expect(await lines(";$")).toBe("w.txt\n1:const a = 1;\n4:bar();");
+      expect(await lines("^$")).toBe("w.txt\n3:");
+      expect(await lines(";$", { multiline: true })).toBe("w.txt\n1:const a = 1;\n4:bar();");
+      for (const pattern of ["foo\\nbar", "foo\nbar", "^foo\\n.*$"]) expect(await lines(pattern)).toBe("u.txt\n1:foo\n2:bar\n\n[The pattern has a line break in it, so it was searched as with multiline.]");
+      expect(await lines("oo[^\\n]")).toBe("w.txt\n2:foo()");
+      expect(await lines("a\\\\nb")).toBe('No matches for "a\\\\nb" in the working directory.');
+    });
+    test.skipIf(WINDOWS || process.getuid?.() === 0)("says what it may not open", async () => {
+      const shut = tree({ "a.txt": "needle\n", "locked/b.txt": "needle\n", "c.txt": "needle\n" }, { PATH: path, HOME: "/nonexistent" });
+      const locked = join(shut.root, "locked");
+      for (const p of [locked, join(shut.root, "c.txt")]) chmodSync(p, 0);
+      try {
+        const search = async (more: object) => (await call(grepTool, { pattern: "needle", ...more }, shut)).text;
+        expect(await search({})).toBe("a.txt\n\n[2 places could not be opened (permission denied): c.txt, locked.]");
+        expect(await search({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory. 2 places could not be opened (permission denied): c.txt, locked.');
+        for (const p of ["locked", "c.txt"]) expect(await call(grepTool, { pattern: "needle", path: p }, shut)).toMatchObject({ isError: true, text: expect.stringMatching(/permission denied/i) });
+        expect((await call(grepTool, { pattern: "needle", path: "locked/b.txt" }, shut)).text).toMatch(/cannot be read: .*permission denied/i);
+        expect((await call(globTool, { pattern: "**/*.txt" }, shut)).text).toBe("c.txt\na.txt\n\n[1 place could not be opened (permission denied): locked.]");
+        for (const input of [{ pattern: "*", path: "locked" }, { pattern: "b.txt", path: "locked/sub" }]) expect(await call(globTool, input, shut)).toMatchObject({ isError: true, text: expect.stringMatching(/permission denied/i) });
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    });
+    test("a large file is searched, or named", async () => {
+      const big = tree({ "a.log": `${"x".repeat(999)}\n`.repeat(21 * 1024) + "needle\n" }, { PATH: path, HOME: "/nonexistent" });
+      expect((await call(grepTool, { pattern: "needle" }, big)).text).toMatch(/^a\.log$|1 file over 20 MB skipped/);
+      expect((await call(grepTool, { pattern: "needle", path: "a.log", output_mode: "content" }, big)).text).toBe("a.log\n21505:needle");
+    });
+    test("one long line with very many matches holds nothing up", async () => {
+      const long = tree({ "a.js": `${"ab c;".repeat(800_000)}\nend b\n`, "b.js": "b\n" }, { PATH: path, HOME: "/nonexistent" });
+      const got = [];
+      for (const more of [{}, { multiline: true }]) got.push((await call(grepTool, { pattern: "\\w", output_mode: "content", ...more }, long)).text);
+      for (const text of got) expect(text).toMatch(/^a\.js\n1:ab c;.{390,400}…\n2:end b\n\nb\.js\n1:b$/);
+    });
     test("nothing found, and too much found", async () => {
       expect(await grep({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory.');
       expect(await grep({ pattern: "zebra", path: "gone" })).toContain("does not exist");
@@ -149,7 +225,7 @@ test("a stop reaches a slow expression", async () => {
 });
 
 test("spellings of other expressions", () => {
-  expect(expression("(?i)abc", { ignoreCase: false, multiline: false }).flags).toBe("gim");
-  expect("a b").toMatch(expression("a[[:space:]]b", { ignoreCase: false, multiline: false }));
-  expect(expression("(?P<n>x)", { ignoreCase: false, multiline: false }).source).toBe("(?<n>x)");
+  expect(expression("(?i)abc", { ignoreCase: false, dotall: false }).flags).toBe("gim");
+  expect("a b").toMatch(expression("a[[:space:]]b", { ignoreCase: false, dotall: false }));
+  expect(expression("(?P<n>x)", { ignoreCase: false, dotall: false }).source).toBe("(?<n>x)");
 });

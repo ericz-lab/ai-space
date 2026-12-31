@@ -3,36 +3,38 @@ import { readdir, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { sniffImage } from "../../model/images.ts";
 import { cutText } from "../../text.ts";
-import { missingFile, pathIn, sawLines } from "../files.ts";
+import { missingFile, pathIn, roomFor, sawLines, tokensOf } from "../files.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
 const MAX_LINES = 2000;
 const MAX_LINE = 2000;
-/** Characters of one answer: some 20,000 tokens. */
-const MAX_CHARS = 80_000;
+/** Tokens of one answer: 80,000 characters of English, 30,000 of Chinese. */
+const MAX_TOKENS = 24_000;
 /** The API refuses a larger picture. */
 const MAX_IMAGE_BYTES = 3_750_000;
+/** And one with a longer side; a refusal would end the sight of every other picture too. */
+const MAX_IMAGE_SIDE = 8000;
 /** Past this the lines after the ones asked for are not counted. */
 const COUNT_BYTES = 200 * 1024 * 1024;
 
-type Lines = { shown: string[]; from: number; to: number; total: number; ended: boolean; chars: number; cutLines: number };
+type Lines = { shown: string[]; from: number; to: number; total: number; ended: boolean; cutLines: number };
 
 /** Lines `offset` to `offset + limit - 1`, read as a stream: a log may be larger than the memory. */
-async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be", offset: number, limit: number, size: number): Promise<Lines> {
-  const out: Lines = { shown: [], from: offset, to: offset - 1, total: 0, ended: true, chars: 0, cutLines: 0 };
+async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be", offset: number, limit: number, room: number, size: number): Promise<Lines> {
+  const out: Lines = { shown: [], from: offset, to: offset - 1, total: 0, ended: true, cutLines: 0 };
   const decoder = new TextDecoder(encoding);
-  let rest = "", restLength = 0, full = false;
+  let rest = "", restLength = 0, full = false, tokens = 0;
   const line = (text: string, length: number) => {
     const n = ++out.total;
     if (n < offset || full) return;
-    if (out.shown.length >= limit || out.chars >= MAX_CHARS) return void (full = true);
+    if (out.shown.length >= limit || tokens >= room) return void (full = true);
     const whole = text.endsWith("\r") ? text.slice(0, -1) : text;
     const long = length > MAX_LINE;
     if (long) out.cutLines++;
     const row = `${n}\t${long ? `${cutText(whole, MAX_LINE)}… [cut: the line has ${length.toLocaleString("en-US")} characters]` : whole}`;
     out.shown.push(row);
-    out.chars += row.length + 1;
+    tokens += tokensOf(`${row}\n`);
     out.to = n;
   };
   const take = (text: string) => {
@@ -61,6 +63,32 @@ async function linesOf(path: string, encoding: "utf-8" | "utf-16le" | "utf-16be"
   return out;
 }
 
+/** Width and height as the picture's header has them; null when there is none, or the file breaks off. */
+function sizeOf(type: string, bytes: Uint8Array): [width: number, height: number] | null {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  try {
+    if (type === "image/png") return b.includes("IEND") ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null;
+    if (type === "image/gif") return [b.readUInt16LE(6), b.readUInt16LE(8)];
+    if (type === "image/webp") {
+      const kind = b.toString("latin1", 12, 16);
+      if (kind === "VP8X") return [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1];
+      if (kind === "VP8 ") return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+      const bits = b.readUInt32LE(21);
+      return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+    }
+    // JPEG: one segment after the other, up to the one that begins the frame.
+    for (let at = 2; ; ) {
+      if (b.readUInt8(at) !== 0xff) return null;
+      const mark = b.readUInt8(at + 1);
+      if (mark >= 0xc0 && mark <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(mark)) return [b.readUInt16BE(at + 7), b.readUInt16BE(at + 5)];
+      at += mark === 0xff ? 1 : 2 + b.readUInt16BE(at + 2);
+    }
+  } catch {
+    // Read past the end.
+    return null;
+  }
+}
+
 const EXAMPLES: Record<string, string> = {
   ".pdf": "With Bash, `pdftotext file.pdf -` prints its text when that program is installed.",
   ".zip": "With Bash, `unzip -l` lists what is in it.",
@@ -82,8 +110,12 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
   const head = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
   const image = sniffImage(head);
   if (image) {
-    if (info.size > MAX_IMAGE_BYTES) return failed(`${path} is a picture of ${(info.size / 1e6).toFixed(1)} MB; at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown. Make a smaller copy with Bash first (macOS: \`sips -Z 1600 in.png --out small.png\`; ImageMagick: \`magick in.png -resize 1600x1600 small.png\`) and Read that.`);
-    const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+    const smaller = "Make a smaller copy with Bash first (macOS: `sips -Z 1600 in.png --out small.png`; ImageMagick: `magick in.png -resize 1600x1600 small.png`) and Read that.";
+    if (info.size > MAX_IMAGE_BYTES) return failed(`${path} is a picture of ${(info.size / 1e6).toFixed(1)} MB; at most ${MAX_IMAGE_BYTES / 1e6} MB can be shown. ${smaller}`);
+    const bytes = await file.bytes(), size = sizeOf(image, bytes);
+    if (!size?.[0] || !size[1]) return failed(`${path} begins like a picture (${image}), but it is damaged or not complete, so it cannot be shown. Make or fetch it again.`);
+    if (Math.max(...size) > MAX_IMAGE_SIDE) return failed(`${path} is a picture of ${size[0]} x ${size[1]} pixels; at most ${MAX_IMAGE_SIDE} a side can be shown. ${smaller} To keep a long page legible, cut it into parts instead (\`magick in.png -crop x2000 +repage part-%d.png\`).`);
+    const data = Buffer.from(bytes).toString("base64");
     ctx.files.saw(path, info.mtimeMs);
     return {
       content: [{ type: "text", text: `The picture ${path} (${image}, ${info.size.toLocaleString("en-US")} bytes):` }, { type: "image", source: { type: "base64", media_type: image, data } }],
@@ -99,12 +131,15 @@ async function readFile(path: string, offset: number, limit: number, ctx: ToolCo
     ctx.files.saw(path, info.mtimeMs);
     return { content: `${path} is there, but it is empty.`, detail: { type: "text", filePath: path, file: { numLines: 0, startLine: 1, totalLines: 0 } } };
   }
-  const got = await linesOf(path, encoding, offset, limit, info.size);
+  const got = await linesOf(path, encoding, offset, limit, roomFor(ctx, MAX_TOKENS), info.size);
   if (!got.shown.length) return failed(`${path} has only ${got.total} lines; there is no line ${offset}. Read it with a smaller offset.`);
-  sawLines(ctx.files, path, info.mtimeMs, got.from, got.to, got.ended ? got.total : Number.MAX_SAFE_INTEGER);
+  // A line that was cut was not seen, whatever is read after it.
+  if (got.cutLines) ctx.files.saw(path, info.mtimeMs, true);
+  else sawLines(ctx.files, path, info.mtimeMs, got.from, got.to, got.ended ? got.total : Number.MAX_SAFE_INTEGER);
   const more = !got.ended || got.to < got.total;
   const notes = [
     more ? `Lines ${got.from} to ${got.to} of ${got.ended ? got.total : "many more"}. To go on, Read with offset ${got.to + 1}. To find something, use Grep.` : "",
+    got.cutLines ? "Long lines were cut; change this file with Edit, not Write." : "",
     encoding !== "utf-8" ? `The file is ${encoding.toUpperCase()}, which Edit cannot change.` : "",
     got.shown.some((l) => l.includes("\uFFFD")) ? "Some bytes are not UTF-8 and show as \uFFFD." : "",
   ].filter(Boolean);

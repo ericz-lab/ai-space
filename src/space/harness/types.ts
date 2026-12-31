@@ -169,6 +169,8 @@ export type ToolContext = {
   /** Files the person's rules forbid to read, for a tool that goes through many; absent when no rule does. */
   hides?(path: string): boolean;
   files: FileMemory;
+  /** Tokens the model's context holds; absent when nobody knows. */
+  window?(): number;
   jobs: Jobs;
   sandbox: Sandbox;
   todos: { get(): Todo[]; set(todos: Todo[]): void };

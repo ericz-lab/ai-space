@@ -235,3 +235,24 @@ test("a full context is compacted before the next call, and the turn goes on", a
   expect(lines.filter((l) => l.type === "system").map((l) => l.subtype)).toEqual(["init", "status", "status", "compact_boundary"]);
   expect(sent()).toContain("SUMMARY: read big.txt.");
 });
+
+test("a file larger than a small window is read in parts, not again and again", async () => {
+  const path = join(cwd, "large.txt"), line = "some words of a long file, one line after the other\n";
+  await Bun.write(path, `${line.repeat(1_700)}THE END\n`);
+  const usage = { input_tokens: 0, output_tokens: 0 };
+  let reads = 0, next = 1;
+  const step = (r: { messages: unknown }): Script => {
+    const said = JSON.stringify(r.messages);
+    if (said.includes("\\tTHE END")) return { text: "All read.", usage };
+    for (const [, n] of said.matchAll(/Read with offset (\d+)/g)) next = Math.max(next, Number(n));
+    reads++;
+    model.push(step as Script);
+    return { tools: [{ name: "Read", input: { file_path: path, offset: next } }], usage };
+  };
+  script({ when: (r) => JSON.stringify(r.messages.at(-1)).includes("Write a handover"), times: Infinity, text: "SUMMARY: large.txt is read in parts.", usage }, step as Script);
+  const env = { PATH: process.env.PATH, HOME: person, ANTHROPIC_BASE_URL: server.url, ANTHROPIC_AUTH_TOKEN: "test-token", SPACE_HARNESS_CONTEXT: "32000" };
+  const { say, lines } = await start({ env });
+  expect(await say("read large.txt to its end")).toMatchObject({ is_error: false, result: "All read." });
+  expect(reads).toBeLessThan(10);
+  expect(lines.filter((l) => l.subtype === "compact_boundary").length).toBeLessThanOrEqual(2);
+});

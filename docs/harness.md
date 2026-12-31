@@ -13,7 +13,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | | feature | what "works" means | eval |
 | --- | --- | --- | --- |
 | P0 | Loop | tool calls until the answer; parallel reads; a failed tool goes back to the model; ends by itself | `loop-*` |
-| P0 | Files | Read, Write, Edit, Glob, Grep; an edit of an unread or changed file is refused | `edit-*` |
+| P0 | Files | Read, Write, Edit, Glob, Grep; a change of an unread, changed or read-only file is refused, and so is replacing one whose text could not be shown whole | `edit-*` |
 | P0 | Commands | Bash with timeout, cut output, background jobs, stop | `bash-*` |
 | P0 | Plan | a list of steps (TodoWrite) whose status changes while the work goes on, one in progress at a time, all closed at the end | `plan-list` |
 | P0 | Plan mode | reads only, then a plan to approve (ExitPlanMode); works after the yes | `plan-mode` |
@@ -51,7 +51,7 @@ A turn is begun by a message, or by a background job's report or another session
 
 ## The model
 
-`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown.
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown. One answer of Read or Grep takes at most 15% of it, and Read says at which line to go on.
 
 What a vendor refuses is learnt for as long as the process lives. An MCP tool it does not take is left out, and the person is told. A picture it does not take, or the oldest where it takes only so many, is replaced by a line that says so; all pictures are left out only when the model takes none. A busy service or a lost line is tried again for about a minute and a half, an error nobody knows twice.
 
@@ -63,7 +63,7 @@ What a vendor refuses is learnt for as long as the process lives. An MCP tool it
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
 - `outputs/<session>/`: a result too long for the model, whole; it is told the path.
-- `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it.
+- `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it; new files that `.gitignore` leaves out are changes too, installed packages, caches and build output are not.
 - `AGENTS.md`, `skills/`, `agents/`, `settings.json`: the person's own, for every project.
 
 A project's own are `AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, `.claude/skills/`, `.claude/agents/`, `.mcp.json`.

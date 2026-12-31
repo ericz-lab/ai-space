@@ -1,33 +1,59 @@
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { decode, integer, lenient, object, string } from "../../decode.ts";
-import { missingFile, pathIn, shellDir, shownPath } from "../files.ts";
-import { RESULT_CHARS } from "../output.ts";
+import { closedNote, isDenied, lookAt, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
+import { slashed } from "../shell-path.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
-import { pathMatcher, startsIgnored, walk } from "../walk.ts";
+import { pathMatcher, plainBrackets, startsIgnored, walk } from "../walk.ts";
 import { defineTool, failed } from "./define.ts";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_LINE = 400;
 const MAX_MS = 20_000;
+/** Tokens of one answer: 30,000 characters of English. */
+const MAX_TOKENS = 9_000;
 const DEFAULT_LINES = 250;
 
 type Row = { n: number; text: string; hit: boolean };
 type Hits = { path: string; count: number; rows: Row[] };
 type Mode = "content" | "files_with_matches" | "count";
-type Search = { pattern: string; root: string; isFile: boolean; globs: string[]; mode: Mode; ignoreCase: boolean; before: number; after: number; multiline: boolean; /** Rows (or files) after which nothing more is needed. */ enough: number; ctx: ToolContext };
-type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: boolean; notes: string[] };
+type Search = { pattern: string; root: string; isFile: boolean; globs: string[]; mode: Mode; ignoreCase: boolean; before: number; after: number; multiline: boolean; /** `.` fits a line break too. */ dotall: boolean; /** Rows (or files) after which nothing more is needed. */ enough: number; ctx: ToolContext };
+type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: boolean; notes: string[]; /** What could not be opened. */ closed: string[] };
 class BadPattern extends Error {}
 
 const TYPES: Record<string, string> = { js: "*.{js,jsx,mjs,cjs}", ts: "*.{ts,tsx,mts,cts}", py: "*.{py,pyi}", rust: "*.rs", go: "*.go", java: "*.java", kotlin: "*.{kt,kts}", swift: "*.swift", c: "*.{c,h}", cpp: "*.{cc,cpp,cxx,hpp,hh,h}", ruby: "*.rb", php: "*.php", css: "*.{css,scss,less}", html: "*.{html,htm}", md: "*.{md,markdown}", json: "*.json", yaml: "*.{yaml,yml}", sh: "*.{sh,bash,zsh}", sql: "*.sql" };
+const LONG_NAMES: Record<string, string> = { javascript: "js", typescript: "ts", python: "py", golang: "go", markdown: "md", shell: "sh", bash: "sh", "c++": "cpp", yml: "yaml" };
+function globOfType(type: string): string {
+  const name = type.toLowerCase().replace(/^\./, "");
+  return TYPES[LONG_NAMES[name] ?? name] ?? `*.${name}`;
+}
+
+/** "*.ts, *.tsx" is two patterns; a comma in braces belongs to one, and so does a space in a name ("My File.js"). */
+function globsIn(text: string): string[] {
+  return (text.match(/(?:\{[^}]*\}|[^,{])+/g) ?? []).map((part) => part.trim()).filter(Boolean).flatMap((part) => {
+    const pieces = part.match(/(?:\{[^}]*\}|[^\s{])+/g) ?? [];
+    return pieces.every((p) => /[*?[{]|^[!.]|\.\w+$/.test(p)) ? pieces : [part];
+  });
+}
+
+/** Whether a file fits the globs: one of them, and none that begins with `!`. */
+function fits(root: string, globs: string[]): (path: string) => boolean {
+  const some = (all: string[]) => {
+    const each = all.map((g) => pathMatcher(root, g, true));
+    return (path: string) => each.some((m) => m(path));
+  };
+  const wanted = some(globs.filter((g) => !g.startsWith("!"))), any = globs.every((g) => g.startsWith("!"));
+  // `!gen` leaves out the directory too.
+  const not = some(globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1)).flatMap((g) => [g, g.includes("/") ? `${g}/**` : `**/${g}/**`]));
+  return (path) => (any || wanted(path)) && !not(path);
+}
 
 // ---------------------------------------------------------------- without ripgrep
 
 const CLASSES: Record<string, string> = { alpha: "a-zA-Z", digit: "0-9", alnum: "a-zA-Z0-9", space: "\\s", upper: "A-Z", lower: "a-z", punct: "!-\\/:-@\\[-`{-~", word: "\\w", xdigit: "0-9a-fA-F", blank: " \\t" };
 
 /** The pattern as a JavaScript expression: the few spellings ripgrep and grep have and JavaScript does not are put into its own. */
-export function expression(pattern: string, opts: { ignoreCase: boolean; multiline: boolean }): RegExp {
-  let source = pattern, flags = `gm${opts.ignoreCase ? "i" : ""}${opts.multiline ? "s" : ""}`;
+export function expression(pattern: string, opts: { ignoreCase: boolean; dotall: boolean }): RegExp {
+  let source = pattern, flags = `gm${opts.ignoreCase ? "i" : ""}${opts.dotall ? "s" : ""}`;
   const inline = /^\(\?([ims]+)\)/.exec(source);
   if (inline) {
     source = source.slice(inline[0].length);
@@ -68,10 +94,11 @@ async function searchText(text: string, re: RegExp, s: Search, clock: Clock): Pr
   let count = 0;
   if (s.multiline) {
     re.lastIndex = 0;
-    let line = 0, at = 0;
+    let line = 0, end = text.indexOf("\n");
     for (let m = re.exec(text); m; m = re.exec(text)) {
       if (!m[0]) re.lastIndex++;
-      for (let i = text.indexOf("\n", at); i >= 0 && i < m.index; i = text.indexOf("\n", at)) (line++), (at = i + 1);
+      if (count % 1024 === 0 && !(await breathe(clock, s.ctx.signal))) break;
+      for (; end >= 0 && end < m.index; end = text.indexOf("\n", end + 1)) line++;
       const last = line + (m[0].replace(/\n$/, "").match(/\n/g)?.length ?? 0);
       for (let i = line; i <= last; i++) hit.add(i);
       count++;
@@ -94,10 +121,10 @@ async function searchText(text: string, re: RegExp, s: Search, clock: Clock): Pr
 async function ownSearch(s: Search): Promise<Searched> {
   const re = expression(s.pattern, s);
   const clock: Clock = { until: Date.now() + MAX_MS, breathed: Date.now() };
-  const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false } : await walk(s.root, { signal: s.ctx.signal });
-  const match = s.globs.map((g) => pathMatcher(s.isFile ? dirname(s.root) : s.root, g, true));
-  const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || !match.length || match.some((m) => m(f.path))));
-  const notes: string[] = [];
+  const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false, closed: [] } : await walk(s.root, { signal: s.ctx.signal });
+  const match = fits(s.root, s.globs);
+  const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || match(f.path)));
+  const notes: string[] = [], closed = seen.closed;
   if (!files.length && s.globs.length) notes.push(`No file fits the glob ${s.globs.join(", ")}.`);
   const hits: Hits[] = [];
   let cut = seen.cut, found = 0, large = 0;
@@ -106,7 +133,10 @@ async function ownSearch(s: Search): Promise<Searched> {
     const texts = await Promise.all(files.slice(i, i + 32).map(async ({ path }) => {
       const file = Bun.file(path);
       if (file.size > MAX_FILE_BYTES && !s.isFile) return void large++;
-      const bytes = await file.bytes().catch(() => null);
+      const bytes = await file.bytes().catch((e) => {
+        if (isDenied(e)) closed.push(path);
+        return null;
+      });
       return bytes && !bytes.subarray(0, 8192).includes(0) ? { path, text: new TextDecoder().decode(bytes) } : undefined;
     }));
     for (const t of texts) {
@@ -121,23 +151,39 @@ async function ownSearch(s: Search): Promise<Searched> {
     }
   }
   if (large) notes.push(`${large} file${large > 1 ? "s" : ""} over 20 MB skipped; give one as path to search it.`);
-  return { hits, cut, notes };
+  return { hits, cut, notes, closed };
 }
 
 // ---------------------------------------------------------------- ripgrep
 
-const text = object({ text: lenient(string) });
-const rgLine = object({ type: string, data: object({ path: lenient(text), lines: lenient(text), line_number: lenient((v, p) => integer(v, p)) }) });
+/** Bytes of a line that ripgrep prints; of a longer one it only says that it is there, and the line is read here. */
+const RG_LINE = 10_000;
+const LEFT_OUT = /^\[Omitted long .*line.*\]\r?$/;
+
+/** `rg: ./a/b: Permission denied (os error 13)`, for a directory with some words more. */
+const DENIED = /^rg: (.+?): (?:IO error for operation on .*: )?(?:Permission denied|Operation not permitted|Access is denied).*\n?/gm;
+
+/** Puts in the lines that ripgrep left out. A file that is too large for that keeps the words in their place. */
+async function readLong({ path, rows }: Hits): Promise<void> {
+  const long = rows.filter((r) => LEFT_OUT.test(r.text)), file = Bun.file(path);
+  if (!long.length) return;
+  const lines = file.size > MAX_FILE_BYTES ? [] : await file.text().then((t) => t.split("\n"), () => []);
+  for (const r of long) r.text = lines[r.n - 1] ?? `[a line of more than ${RG_LINE} bytes]`;
+}
 
 async function rgSearch(rg: string, s: Search): Promise<Searched> {
-  const args = [rg, "--no-config", "--hidden", "--no-require-git", "--no-messages", "--max-filesize", "20M", "--sort", "path"];
-  if (s.mode === "content") args.push("--json", "-B", String(s.before), "-A", String(s.after));
+  const args = [rg, "--no-config", "--hidden", "--no-require-git", "--sort", "path"];
+  // `$` stands before the `\r\n` of Windows too; then ripgrep takes no `\r` in a pattern.
+  if (!/\\r|\r/.test(s.pattern)) args.push("--crlf");
+  if (s.mode === "content") args.push("--line-number", "--with-filename", "--null", "--no-heading", "--color", "never", "--max-columns", String(RG_LINE), "-B", String(s.before), "-A", String(s.after));
   else args.push(s.multiline ? "--count-matches" : "--count", "--with-filename", "--null");
+  // One file that was asked for is searched also behind a zero byte.
+  if (s.isFile) args.push("--text");
   if (s.ignoreCase) args.push("-i");
-  if (s.multiline) args.push("-U", "--multiline-dotall");
+  if (s.multiline) args.push("-U", ...(s.dotall ? ["--multiline-dotall"] : []));
   // As file types, not with --glob: that one also brings back what .gitignore leaves out. A type knows names only.
-  const paths = s.globs.some((g) => g.includes("/")) && !s.isFile ? s.globs.map((g) => pathMatcher(s.root, g, true)) : null;
-  if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
+  const paths = !s.isFile && s.globs.some((g) => /^!|\/|[^ -~]/.test(g)) ? fits(s.root, s.globs) : null;
+  if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => [g, plainBrackets(g)]).flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
   if (!s.isFile && (await startsIgnored(s.root))) args.push("--no-ignore");
   else args.push("--glob", "!node_modules");
   args.push("--glob", "!.git", "-e", s.pattern, "--", s.isFile ? s.root : ".");
@@ -153,21 +199,21 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
     if (!raw) return;
     if (s.mode !== "content") {
       const [name, n] = raw.split("\0"), path = full(name!);
-      if ((!paths || paths.some((m) => m(path))) && !hides(path)) hits.push({ path, count: Number(n) || 1, rows: [] });
+      if ((!paths || paths(path)) && !hides(path)) hits.push({ path, count: Number(n) || 1, rows: [] });
       return;
     }
-    const { type, data } = decode(raw, rgLine, "rg");
-    if ((type !== "match" && type !== "context") || data.path?.text === undefined || data.line_number === undefined) return;
-    const path = full(data.path.text);
+    // `path\0 12:the line` for a match, `path\0 12-the line` around one.
+    const [, name, n, kind, text] = /^([^\0]*)\0(\d+)([:-])(.*)$/s.exec(raw) ?? [];
+    if (name === undefined || text === undefined) return;
+    const path = full(name), hit = kind === ":";
     let file = hits.at(-1);
     if (file?.path !== path) {
-      if ((paths && !paths.some((m) => m(path))) || hides(path)) return;
+      if ((paths && !paths(path)) || hides(path)) return;
       hits.push((file = { path, count: 0, rows: [] }));
     }
-    const lines = (data.lines?.text ?? "(not UTF-8)").replace(/\r?\n$/, "").split("\n");
-    for (const [i, t] of lines.entries()) file.rows.push({ n: data.line_number + i, text: t, hit: type === "match" });
-    if (type === "match") file.count++;
-    found += lines.length;
+    file.rows.push({ n: Number(n), text, hit });
+    if (hit) file.count++;
+    found++;
   };
   const decoder = new TextDecoder();
   const reader = proc.stdout.getReader();
@@ -184,9 +230,11 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   if (!cut) line(rest);
   const code = await proc.exited;
   s.ctx.signal.throwIfAborted();
-  const said = await problem;
+  const closed: string[] = [];
+  const said = (await problem).replace(DENIED, (_, name: string) => (closed.push(full(name)), ""));
   if (code === 2 && !hits.length && /regex|parse|look-around|backreference/i.test(said)) throw new BadPattern(said.trim());
-  return { hits, cut: cut || proc.signalCode !== null, notes: [] };
+  for (const file of hits) await readLong(file);
+  return { hits, cut: cut || proc.signalCode !== null, notes: [], closed };
 }
 
 // ---------------------------------------------------------------- the answer
@@ -241,10 +289,11 @@ function around(line: string, s: Search): string {
 }
 
 async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOutcome> {
-  const { hits, cut, notes } = await search(s);
+  const { hits, cut, notes, closed } = await search(s);
   const { ctx } = s;
   // Said at every search: said only when such a file has the pattern, it would tell what is in there.
   if (ctx.hides && !s.isFile) notes.push("Files that the person's rules forbid to read are left out.");
+  if (closed.length) notes.push(closedNote(ctx, closed));
   const total = hits.reduce((n, h) => n + h.count, 0);
   const filenames = hits.slice(0, 1000).map((h) => shownPath(ctx, h.path));
   const detail = { mode: s.mode, numFiles: hits.length, numMatches: total, filenames };
@@ -253,11 +302,11 @@ async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOu
     return { content: [`No matches for "${s.pattern}" in ${where === ctx.cwd ? "the working directory" : where}${s.globs.length ? ` (files ${s.globs.join(", ")})` : ""}.`, ...notes, cut ? "Not every file could be searched in time; give a path further down." : ""].filter(Boolean).join(" "), detail };
   }
   const out: string[] = [];
-  let chars = 0, rows = 0, full = false;
+  const room = roomFor(ctx, MAX_TOKENS);
+  let tokens = 0, rows = 0, full = false;
   const put = (line: string) => {
-    if (full || rows >= limit || chars + line.length > RESULT_CHARS) return !(full = true);
+    if (full || rows >= limit || (tokens += tokensOf(`${line}\n`)) > room) return !(full = true);
     out.push(line);
-    chars += line.length + 1;
     return true;
   };
   if (s.mode === "content") {
@@ -287,6 +336,7 @@ async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOu
     }
     if (s.mode === "count" && !full) out.push("", `${total} matches in ${hits.length} file${hits.length === 1 ? "" : "s"}.`);
   }
+  if (s.multiline && !s.dotall) notes.unshift("The pattern has a line break in it, so it was searched as with multiline.");
   if (full) notes.push(s.mode === "content" ? `Only the first ${rows} lines are here; there are more. Narrow it with path or glob, or make head_limit larger.` : `${rows} of ${hits.length} files are here. Narrow it with path or glob, or make head_limit larger.`);
   else if (cut) notes.push("Not every file could be searched; give a path further down to see the rest.");
   return { content: `${out.join("\n")}${notes.length ? `\n\n[${notes.join(" ")}]` : ""}`, detail };
@@ -303,7 +353,7 @@ export const grepTool = defineTool({
   params: {
     pattern: { type: "string", required: true, about: "The regular expression.", also: ["query", "regex", "search"] },
     path: { type: "string", about: "The file or directory to search. Leave it out for the working directory.", also: ["file_path", "directory", "dir"] },
-    glob: { type: "string", about: 'Only files whose name fits, such as "*.ts" or "*.{js,css}".', also: ["include", "file_pattern"] },
+    glob: { type: "string", about: 'Only files whose name fits, such as "*.ts" or "*.{js,css}". "!*.test.ts" leaves files out.', also: ["include", "file_pattern"] },
     output_mode: { type: "string", values: ["files_with_matches", "content", "count"], about: "What to give back. Default files_with_matches." },
     "-i": { type: "boolean", about: "Ignore upper and lower case.", also: ["ignore_case", "case_insensitive", "i"] },
     "-n": { type: "boolean", about: "Show line numbers with content. Default true.", also: ["line_numbers", "n"] },
@@ -318,14 +368,15 @@ export const grepTool = defineTool({
   access: (input, ctx) => ({ kind: "read", paths: [input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path)] }),
   async run(input, ctx) {
     const root = input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path);
-    const info = await stat(root).catch(() => null);
-    if (!info) return failed(await missingFile(ctx, root));
-    // "*.ts, *.tsx" is two patterns; a comma in braces belongs to one.
-    const globs: string[] = input.glob?.match(/(?:\{[^}]*\}|[^\s,{])+/g) ?? (input.type ? [TYPES[input.type.toLowerCase()] ?? `*.${input.type.replace(/^\./, "")}`] : []);
+    const info = await lookAt(ctx, root);
+    if (typeof info === "string") return failed(info);
+    const globs = input.glob?.trim() ? globsIn(slashed(input.glob)) : input.type ? [globOfType(input.type)] : [];
     const limit = input.head_limit || (input.head_limit === 0 ? 10_000 : DEFAULT_LINES);
+    // A line break in it, as `\n` or as itself, but not one that a class leaves out.
+    const breaks = /(?<!\\)(?:\\\\)*(?:\\n|\n)/.test(input.pattern.replace(/\[\^(?:\\.|[^\]\\])*\]/g, "."));
     // Asked for lines around a match: the lines are what is wanted.
     const lines = input["-A"] ?? input["-B"] ?? input["-C"];
     const mode = input.output_mode ?? (lines ? "content" : "files_with_matches");
-    return grep({ pattern: input.pattern, root, isFile: !info.isDirectory(), globs, mode, ignoreCase: input["-i"] ?? false, before: input["-B"] ?? input["-C"] ?? 0, after: input["-A"] ?? input["-C"] ?? 0, multiline: input.multiline ?? false, enough: limit, ctx }, limit, input["-n"] ?? true);
+    return grep({ pattern: input.pattern, root, isFile: !info.isDirectory(), globs, mode, ignoreCase: input["-i"] ?? false, before: input["-B"] ?? input["-C"] ?? 0, after: input["-A"] ?? input["-C"] ?? 0, multiline: input.multiline || breaks, dotall: input.multiline ?? false, enough: limit, ctx }, limit, input["-n"] ?? true);
   },
 });

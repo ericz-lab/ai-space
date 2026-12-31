@@ -1,5 +1,5 @@
 import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, open, rename, rm, rmdir, symlink } from "node:fs/promises";
+import { chmod, chown, mkdir, open, rename, rm, rmdir, stat, symlink } from "node:fs/promises";
 import { basename, dirname, join, win32 } from "node:path";
 
 /**
@@ -144,12 +144,17 @@ const atomicTemp = (path: string) => join(dirname(path), `.${basename(path)}.${p
  * goes to a temporary file beside it, which `replaceFileSync` renames over the target (retried on
  * Windows while another handle is open). `mode` is the file's permission bits, exactly (0o600
  * for a file holding secrets); without it the file is made as any new file is, whatever mode the
- * one it replaces had. No fsync: a crash may lose the write, never half-write the file.
+ * one it replaces had. `gid` is its group; one the user is not in is an error, and the target stays.
+ * No fsync: a crash may lose the write, never half-write the file.
  */
-export async function writeFileAtomic(path: string, data: string | Uint8Array, o: { mode?: number } = {}): Promise<void> {
+export async function writeFileAtomic(path: string, data: string | Uint8Array, o: { mode?: number; gid?: number } = {}): Promise<void> {
   const tmp = atomicTemp(path);
   try {
     await Bun.write(tmp, data, o.mode === undefined ? {} : { mode: o.mode });
+    if (o.gid !== undefined) {
+      const made = await stat(tmp);
+      if (made.gid !== o.gid) await chown(tmp, made.uid, o.gid); // before chmod: it may take bits away
+    }
     if (o.mode !== undefined) await chmod(tmp, o.mode); // the umask may have taken bits away
     replaceFileSync(tmp, path);
   } catch (e) {
