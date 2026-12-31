@@ -218,6 +218,19 @@ test("a summary the model refuses, for another reason than its length, is a fail
   expect((await done).summary).toStartWith("S");
 });
 
+test("a summary cut at the output limit is asked for again, shorter; one that is cut every time says so", async () => {
+  const half = { text: "## Goal\nBuild it.\n## Decisions\nUse the st", stopReason: "max_tokens" as const };
+  const s = session(user("go"), assistant("a"), user("b"));
+  const { client, done } = compact(s, [half, "WHOLE"], { effort: "high" });
+  expect((await done).summary).toStartWith("WHOLE");
+  expect(client.requests.map((r) => r.effort)).toEqual(["high", "low"]);
+  expect(lastWords(client.requests[1]!.messages)).toContain("cut off");
+  const again = compact(session(user("go"), assistant("a"), user("b")), [half, half, half]);
+  expect((await again.done).summary).toStartWith(`${half.text}\n\n(This handover was cut off here`);
+  // Nothing but thinking, every time.
+  await expect(compact(session(user("go"), assistant("a"), user("b")), Array.from({ length: 3 }, () => ({ thinking: "hm", stopReason: "max_tokens" as const }))).done).rejects.toThrow("output limit");
+});
+
 test("what is said while the summary is written is kept", async () => {
   const s = session(user("go"), assistant("a"), user("b"), assistant("c"));
   await compact(s, [

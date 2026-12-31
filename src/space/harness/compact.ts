@@ -196,15 +196,21 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
   let refused = Number.POSITIVE_INFINITY;
   /** Why the last request brought no summary, when that was not its length. */
   let why: ModelError | undefined;
+  /** What there is of the last summary, when the output limit cut it off. */
+  let cut: string | undefined;
   /** Empty when the model did something else than write, or cannot take this much. */
   const ask = async (request: Pick<ModelRequest, "system" | "messages" | "tools" | "effort">): Promise<string> => {
-    why = undefined;
+    why = cut = undefined;
     try {
       const answer = await client.answer({ model, maxTokens, signal, ...request });
       if (answer.stopReason === "refusal") throw new ModelError("bad_request", "the model declined to write the summary");
       const text = answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
       // Some words before a tool call are no handover.
       const handover = answer.content.some((b) => b.type === "tool_use") && text.length < 400 ? "" : text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
+      if (answer.stopReason === "max_tokens") {
+        cut = handover;
+        throw new ModelError("bad_request", "the summary was cut off at the model's output limit");
+      }
       if (!handover) throw new ModelError("bad_request", "the model wrote no summary");
       return handover;
     } catch (e) {
@@ -237,9 +243,11 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
       `<conversation>\n${part.map(({ label, text }) => `[${label}]\n${text}`).join("\n\n")}\n</conversation>`,
       task(options.focus),
       earlier && "The conversation above goes on from the handover so far. Write one new handover for both: copy every fact, decision and file of the handover so far that may still be needed, and add what is new.",
+      cut !== undefined && "Your last handover was cut off at the output limit. Think briefly and write a much shorter one.",
       left.length > 0 && "The conversation goes on after this part; you get the rest later. Copy every exact detail of this part that a later step may need: it cannot be read again.",
     ];
-    const text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: more.filter(Boolean).join("\n\n") }] }] });
+    let text = await ask({ system: [SYSTEM], tools: [], effort: "low", messages: [{ role: "user", content: [{ type: "text", text: more.filter(Boolean).join("\n\n") }] }] });
+    if (cut && others) text = `${cut}\n\n(This handover was cut off here, at the output limit.)`;
     if (text) {
       soFar = text;
       read = true;
@@ -250,7 +258,7 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
     // One smaller part is tried: "too long" may be said in words nobody knows.
     if (why && ++others > 1) throw why;
     // The estimate can be off by half, and the window a guess.
-    room /= 2;
+    if (cut === undefined) room /= 2;
     if (++failures > 5 || room < 200) return read ? `${soFar}\n\n(The part of the conversation after this could not be summed up.)` : undefined;
   }
   return read ? soFar : undefined;
