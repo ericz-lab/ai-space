@@ -66,6 +66,16 @@ describe("Bash", () => {
     expect((await call(bashTool, { command: PWD }, { ...ctx, files: fresh().files })).text).toBe(shown(ctx.root));
   });
 
+  test("a command that removes the directory the shell was in keeps its result", async () => {
+    const ctx = fresh();
+    mkdirSync(join(ctx.root, "build"));
+    await call(bashTool, { command: "cd build" }, ctx);
+    const got = await call(bashTool, { command: "cd .. && rm -rf build; echo out" }, ctx);
+    expect(got.isError).toBeUndefined();
+    expect(got.text).toEndWith(`out\n\nThe working directory is now ${ctx.root}.`);
+    expect((await call(bashTool, { command: PWD }, ctx)).text).toBe(shown(ctx.root));
+  });
+
   test("the model's keys are not in the environment", async () => {
     const env = { PATH: process.env.PATH, ANTHROPIC_AUTH_TOKEN: "sk-secret", ANTHROPIC_API_KEY: "sk-2", ANTHROPIC_BASE_URL: "http://x", SPACE_HARNESS_CONTEXT: "1", SPACE_GATEWAY_DS_KEY: "k", COPY: "sk-secret", SPACE_RUN_TOKEN: "run", MINE: "yes" };
     expect(Object.keys(commandEnv(env, "/t")).filter((k) => k in env).sort()).toEqual(["MINE", "PATH", "SPACE_RUN_TOKEN"]);

@@ -185,11 +185,12 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (output.includes(file.path)) file.close();
   else file.remove();
   const written = (await Bun.file(cwdFile).text().catch(() => "")).replace(/\n$/, "");
-  const now = written && WINDOWS ? realTarget(written) : written;
+  const now = written && realTarget(written);
   rmSync(cwdFile, { force: true });
-  if (now && now !== (WINDOWS ? realTarget(before) : realpathSync(before))) {
+  // `realTarget`, for the command may have removed the directory it began in.
+  if (now && now !== realTarget(before)) {
     if (allowedDir(ctx, now)) {
-      setShellDir(ctx, now === (WINDOWS ? realTarget(ctx.cwd) : realpathSync(ctx.cwd)) ? ctx.cwd : now);
+      setShellDir(ctx, now === realTarget(ctx.cwd) ? ctx.cwd : now);
       notes.push(`The working directory is now ${shellDir(ctx)}.`);
     } else notes.push(`The working directory is ${before} again: ${now} is outside the directories of this conversation.`);
   }
