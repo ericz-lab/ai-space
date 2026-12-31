@@ -275,6 +275,29 @@ describe("errors and stops", () => {
     expect(r.session.entries()).toHaveLength(2);
   });
 
+  test("a model service that gives up in the middle of an answer is asked again, after a longer pause", async () => {
+    const real = globalThis.setTimeout;
+    // The pauses are looked at, not waited for.
+    globalThis.setTimeout = ((f: () => void) => real(f, 0)) as unknown as typeof setTimeout;
+    try {
+      for (const kind of ["overloaded", "rate"] as const) {
+        const busy = () => ({ text: "Half", error: new ModelError(kind, "Too busy") });
+        const r = run([busy(), busy(), "Whole."]);
+        expect(await r.done).toMatchObject({ reason: "done", text: "Whole.", turns: 1 });
+        expect(r.events.filter((e) => e.type === "again")).toEqual([{ type: "again", attempt: 1, delayMs: 2500, error: "Too busy" }, { type: "again", attempt: 2, delayMs: 5000, error: "Too busy" }]);
+        const always = run([busy(), busy(), busy(), busy()]);
+        expect(await always.done).toMatchObject({ reason: "error", errorKind: kind });
+        // Before its first word the client has used up its own tries.
+        const early = run([{ error: new ModelError(kind, "Too busy") }]);
+        expect(await early.done).toMatchObject({ reason: "error", errorKind: kind });
+      }
+    } finally {
+      globalThis.setTimeout = real;
+    }
+    const auth = run([{ text: "Half", error: new ModelError("auth", "The key is not valid.") }]);
+    expect((await auth.done).reason).toBe("error");
+  });
+
   test("an answer the model refuses as too long is compacted and asked again, once", async () => {
     let compacted = 0;
     const compaction = { messages: () => [], due: () => false, run: async () => ({ preTokens: ++compacted * 100 }) };

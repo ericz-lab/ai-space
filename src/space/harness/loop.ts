@@ -28,7 +28,7 @@ export type LoopEvent =
   /** One tool call has its result. */
   | { type: "result"; uuid: string; block: ToolResultBlock; name: string; detail?: unknown }
   | { type: "incoming"; uuid: string; incoming: Incoming }
-  /** The line broke in the middle of an answer; what was streamed of it is void and the model is asked again. */
+  /** The line broke, or the service gave up, in the middle of an answer; what was streamed of it is void and the model is asked again. */
   | { type: "again"; attempt: number; delayMs: number; error: string }
   | { type: "compacting" }
   | { type: "compacted"; trigger: "auto" | "manual"; preTokens: number }
@@ -112,8 +112,10 @@ const SAME_STOP = 12;
 const TOTAL_STOP = 50;
 /** Times in a row an answer cut at the output limit is continued. */
 const MAX_CUTS = 3;
-/** Times an answer whose line broke in the middle is asked for again; before its first word the client itself retries. */
+/** Times an answer that broke off in the middle is asked for again; before its first word the client itself retries. */
 const MAX_BREAKS = 3;
+/** The errors after which that helps, and the first pause; a service that is too busy needs a longer one than a broken line. */
+const BREAKS: { [K in ModelError["kind"]]?: number } = { network: 500, overloaded: 2500, rate: 2500 };
 /** How long a stopped tool may take to end by itself; after that it is left behind. */
 const TOOL_GRACE_MS = 400;
 
@@ -221,8 +223,9 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       }
       const kind = e instanceof ModelError ? e.kind : "other";
       const message = e instanceof Error ? e.message : String(e);
-      if (kind === "network" && heard.any && breaks < MAX_BREAKS) {
-        const delayMs = 500 * 2 ** breaks++;
+      const wait = BREAKS[kind];
+      if (wait && heard.any && breaks < MAX_BREAKS) {
+        const delayMs = wait * 2 ** breaks++;
         o.emit?.({ type: "again", attempt: breaks, delayMs, error: message });
         await pause(delayMs, signal);
         continue;
