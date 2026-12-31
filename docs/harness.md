@@ -13,7 +13,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | | feature | what "works" means | eval |
 | --- | --- | --- | --- |
 | P0 | Loop | tool calls until the answer; parallel reads; a failed tool goes back to the model; ends by itself | `loop-*` |
-| P0 | Files | Read, Write, Edit, Glob, Grep; an edit of an unread or changed file is refused | `edit-*` |
+| P0 | Files | Read, Write, Edit, Glob, Grep; a change of an unread, changed or read-only file is refused, and so is replacing one whose text could not be shown whole | `edit-*` |
 | P0 | Commands | Bash with timeout, cut output, background jobs, stop | `bash-*` |
 | P0 | Plan | a list of steps (TodoWrite) whose status changes while the work goes on, one in progress at a time, all closed at the end | `plan-list` |
 | P0 | Plan mode | reads only, then a plan to approve (ExitPlanMode); works after the yes | `plan-mode` |
