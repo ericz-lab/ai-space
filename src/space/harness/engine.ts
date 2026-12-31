@@ -120,6 +120,8 @@ export class Engine {
   /** Files read or written since the last model call: their folders may have instructions. */
   private readonly touched: string[] = [];
   private readonly asides = new Set<AbortController>();
+  /** Side questions asked while the turn runs, still without an answer. */
+  private besides: Promise<void>[] = [];
   private readonly agents = new WeakMap<Message[], { session: AgentSession; fit: Fit; files: Files }>();
   private readonly waiting: (() => void)[] = [];
   private asks: boolean;
@@ -161,7 +163,7 @@ export class Engine {
     const command = commandOf(said);
     if (this.running && (command?.name === "btw" || command?.name === "status")) {
       if (this.p.replays) this.p.out(this.lines.replay(said.raw));
-      if (command.name === "btw") void this.asideLines(command.args);
+      if (command.name === "btw") this.besides.push(this.asideLines(command.args));
       else this.p.out(this.lines.aside({ id: crypto.randomUUID(), question: "/status", status: "answered", text: this.status() }));
       return;
     }
@@ -263,6 +265,7 @@ export class Engine {
     this.startedAt = performance.now();
     this.apiMs = 0;
     this.denials = [];
+    this.besides = [];
     this.conv.presence.state("busy");
     // A tick later, so that `running` is set for everything the turn does.
     const done = Promise.resolve()
@@ -352,6 +355,8 @@ export class Engine {
   private async work(signal: AbortSignal, origin?: "task-notification"): Promise<void> {
     this.turns++;
     const r = await runLoop(this.loop(signal));
+    // Its answer belongs to the turn's run: behind the result nobody would see it.
+    if (this.besides.length) await Promise.race([Promise.all(this.besides), aborted(signal)]);
     if (r.reason === "aborted") this.p.out(this.lines.interrupted());
     this.end(r, origin);
   }
@@ -828,6 +833,7 @@ function commandOf(said: Said): Command | null {
 }
 
 const wordsOf = (content: Block[]): string => content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+const aborted = (signal: AbortSignal): Promise<void> => (signal.aborted ? Promise.resolve() : new Promise((done) => signal.addEventListener("abort", () => done(), { once: true })));
 const wordsOfError = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Another session's words behind the head by which clients tell a report from the person's words (`taskNotice`). */
