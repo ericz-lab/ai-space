@@ -205,6 +205,43 @@ describe("the request", () => {
     expect(claude[1]!.content.map((b) => b.type)).toEqual(["thinking", "tool_use"]);
     expect(claude[2]!.content[0]).toMatchObject({ content: "no such file" });
   });
+  test("holds no half character, also where the stored conversation does; signed thinking is left as it is", async () => {
+    const half = "\ud83d";
+    let raw = "";
+    const watched = client([], {
+      fetch: async (_url, init) => {
+        raw = String(init.body);
+        return ok()();
+      },
+    });
+    const use = (id: string, input: unknown): Block => ({ type: "tool_use", id, name: "Bash", input });
+    const messages = [
+      user(`text ${half}`),
+      assistant({ type: "thinking", thinking: `unsigned ${half}` }, `said ${half}`, use("1", { [`k${half}`]: [`v${half}`, { deep: `🌊${half}` }], n: 1, none: null }), use("2", { _unparsed_input: `${"x".repeat(299)}${"🌊".repeat(9)}` })),
+      user({ type: "tool_result", tool_use_id: "1", content: `out ${half}` }, { type: "tool_result", tool_use_id: "2", content: [{ type: "text", text: `out ${half}` }] }),
+    ];
+    await watched.model.answer(request({ system: [`fixed ${half}`], messages }));
+    // JSON.stringify writes a lone half as an escape, a whole character as itself.
+    expect(raw).not.toMatch(/\\ud[89a-f]/i);
+    expect(raw).toContain('{"k\ufffd":["v\ufffd",{"deep":"🌊\ufffd"}],"n":1,"none":null}');
+    await watched.model.answer(request({ messages: [user("a"), assistant({ type: "thinking", thinking: `signed ${half}`, signature: "s" }, "b"), user("c")] }));
+    expect(raw).toContain('"signed \\ud83d"');
+  });
+  test("has only names and ids the API takes, each result with its own call, the same way every time", async () => {
+    const turn = (id: string, name: string, said: string): Message[] => [assistant({ type: "tool_use", id, name, input: {} }), user({ type: "tool_result", tool_use_id: id, content: said })];
+    const messages = [user("a"), ...turn("toolu_01", "Read", "0"), ...turn("functions.Bash:0", "functions.Bash", "1"), ...turn("call_0", "", "2"), ...turn("call_0", "Bash<|channel|>commentary", "3"), ...turn("functions_Bash_0", "x".repeat(200), "4"), ...turn("", "读", "5")];
+    const sent = (await body({ messages })).messages;
+    const calls = sent.flatMap((m) => m.content.filter((b) => b.type === "tool_use"));
+    const results = sent.flatMap((m) => m.content.filter((b) => b.type === "tool_result"));
+    expect(calls.map((c) => c.name)).toEqual(["Read", "functions_Bash", "unknown_tool", "Bash__channel__commentary", "x".repeat(64), "_"]);
+    expect(calls.map((c) => c.id)).toEqual(["toolu_01", "functions_Bash_0", "call_0", "call_0_2", "functions_Bash_0_2", "call"]);
+    expect(results.map((r) => [r.tool_use_id, r.content])).toEqual(calls.map((c, i) => [c.id, String(i)]));
+    // What was sent once stays as it was when the conversation goes on: the vendor's cache holds on to it.
+    const later = (await body({ messages: [...messages, ...turn("functions.Bash:0", "Read", "6")] })).messages;
+    const plain = (list: typeof sent) => list.map((m) => m.content.map(({ cache_control: _, ...b }) => b));
+    expect(plain(later).slice(0, sent.length)).toEqual(plain(sent));
+    expect(later.at(-1)!.content[0]).toMatchObject({ tool_use_id: "functions_Bash_0_3", content: "6" });
+  });
   test("uses the header of its key, and an address with /v1", async () => {
     const { model, sent } = client([ok()], { auth: "x-api-key", baseUrl: "http://m/anthropic/v1/" });
     await model.answer(request());

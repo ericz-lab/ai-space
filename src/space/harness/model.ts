@@ -8,6 +8,7 @@
 import { type Decoder, type Fields, fieldsOrNull, isFields, lenient, number, object, optional, string } from "../decode.ts";
 import { classifyFailure, resetsAt, tooLong } from "../model/failure.ts";
 import { fetchConfigured } from "../proxy-env.ts";
+import { clip } from "../text.ts";
 import { type Block, type ImageBlock, type Message, type ModelAnswer, type ModelClient, ModelError, type ModelErrorKind, type ModelRequest, type TextBlock, type TokenUsage, type ToolSpec } from "./types.ts";
 
 /** `status` is null when nothing answered at all. */
@@ -231,7 +232,7 @@ function outputLimit({ messages, system, tools, maxTokens }: ModelRequest, { max
 
 function requestBody(request: ModelRequest, known: Learnt): Fields {
   const maxTokens = outputLimit(request, known);
-  const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text }));
+  const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text: text.toWellFormed() }));
   const messages = wireMessages(request, known);
   // Claude caches only up to these marks, at most four; vendors with a cache of their own ignore them. Tools come before
   // the system prompt, so its marks cover them: one before the part that changes, one at the end. The last two of the
@@ -267,35 +268,66 @@ function thinking({ model, effort, maxTokens }: ModelRequest, known: Learnt): Fi
 
 type WireMessage = { role: "user" | "assistant"; content: Fields[] };
 
+/** JSON with half a character in it (a text cut within an emoji) is refused as invalid. */
+function wellFormed(value: unknown): unknown {
+  if (typeof value === "string") return value.toWellFormed();
+  if (Array.isArray(value)) return value.map(wellFormed);
+  return isFields(value) ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key.toWellFormed(), wellFormed(v)])) : value;
+}
+
+/** The API takes letters, digits, `_` and `-` in the names and ids of calls. */
+const plainWord = (s: string): string => s.replace(/[^\w-]/g, "_");
+
+/**
+ * The conversation as this model takes it. What a vendor would refuse (half a character, a tool name or call id with
+ * other signs, an id used before) is put right here and not in the session: a refused request would be refused again
+ * with every later message, and stored conversations hold such things already. The same messages always give the same,
+ * whatever comes after them, or the vendor's cache is lost.
+ */
 function wireMessages({ messages, model }: ModelRequest, known: Learnt): WireMessage[] {
   const isClaude = claude(model);
-  const image = (b: TextBlock | ImageBlock): Fields => (b.type === "image" && known.noImages ? { type: "text", text: "[a picture was here; this model cannot see pictures]" } : { ...b });
+  const image = (b: TextBlock | ImageBlock): Fields => {
+    if (b.type === "text") return { type: "text", text: b.text.toWellFormed() };
+    return known.noImages ? { type: "text", text: "[a picture was here; this model cannot see pictures]" } : { ...b };
+  };
+  const taken = new Set<string>();
+  /** The ids of the last answer's calls, for the results that follow it: some vendors begin again with `call_0` in every answer. */
+  let ids = new Map<string, string>();
+  const newId = (id: string): string => {
+    const wanted = plainWord(id) || "call";
+    let free = wanted;
+    for (let n = 2; taken.has(free); n++) free = `${wanted}_${n}`;
+    taken.add(free);
+    ids.set(id, free);
+    return free;
+  };
   const wire = (block: Block): Fields[] => {
     switch (block.type) {
       case "text":
-        return block.text.trim() ? [{ type: "text", text: block.text }] : [];
+        return block.text.trim() ? [{ type: "text", text: block.text.toWellFormed() }] : [];
       case "image":
         return [image(block)];
       case "thinking": {
         if (block.signature ? known.refused.has(block.signature) : isClaude) return [];
-        return [{ type: "thinking", thinking: block.thinking, signature: block.signature ?? "" }];
+        return [{ type: "thinking", thinking: block.signature ? block.thinking : block.thinking.toWellFormed(), signature: block.signature ?? "" }];
       }
       case "redacted_thinking":
         return isClaude && !known.refused.has(block.data) ? [{ ...block }] : [];
       case "tool_use": {
         const raw = unparsedInput(block.input);
         // The broken text itself teaches the model nothing and may be a whole file: its beginning is enough to know the call by.
-        const input = raw !== null ? { [UNPARSED]: raw.length > 300 ? `${raw.slice(0, 300)}…` : raw } : isFields(block.input) ? block.input : { value: block.input };
-        return [{ type: "tool_use", id: block.id, name: block.name, input }];
+        const input = raw !== null ? { [UNPARSED]: clip(raw, 300) } : isFields(block.input) ? block.input : { value: block.input };
+        return [{ type: "tool_use", id: newId(block.id), name: plainWord(block.name).slice(0, 64) || "unknown_tool", input: wellFormed(input) }];
       }
       case "tool_result": {
-        const content = typeof block.content === "string" ? block.content : block.content.filter((b) => b.type !== "text" || b.text.trim()).map(image);
+        const content = typeof block.content === "string" ? block.content.toWellFormed() : block.content.filter((b) => b.type !== "text" || b.text.trim()).map(image);
         const said = block.is_error && !isClaude ? saidAsError(content) : content;
-        return [{ type: "tool_result", tool_use_id: block.tool_use_id, content: said.length ? said : "(no output)", ...(block.is_error ? { is_error: true } : {}) }];
+        return [{ type: "tool_result", tool_use_id: ids.get(block.tool_use_id) ?? plainWord(block.tool_use_id), content: said.length ? said : "(no output)", ...(block.is_error ? { is_error: true } : {}) }];
       }
     }
   };
   return messages.map((message) => {
+    if (message.role === "assistant") ids = new Map();
     const content = message.content.flatMap(wire);
     if (known.missing === "filled" && message.role === "assistant" && !content.some((b) => b.type === "thinking")) content.unshift({ type: "thinking", thinking: "", signature: "" });
     // Something must stand there when every block fell away, or two of the person's messages meet.
