@@ -633,6 +633,30 @@ export function wantsNetwork(command: string): boolean {
  */
 export const commandNetwork = (command: string, mode: PermissionMode): boolean => (mode === "acceptEdits" ? wantsNetwork(command) : mode !== "plan");
 
+/**
+ * Whether a command is a call of the Space's own command line (`space app list | jq .name`). The sandbox keeps
+ * commands from the Space's Server and token, so this runs outside it, and is asked for unless a rule allows it.
+ * Only by its text, which cannot change between the asking and the running, and only when nothing else in it
+ * could use being outside: the rest reads no file and writes none.
+ */
+export function callsSpace(command: string): boolean {
+  const { items, loops, why } = parseCommand(command);
+  if (why || loops) return false;
+  const parts = simpleCommands(items);
+  const plain = (part: Item) => !part.assigns.length && part.redirects.every(({ op, target }) => !target.dynamic && (((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text)) || target.text === "/dev/null"));
+  const isSpace = (part: Item) => part.words[0]?.raw === "space";
+  const filters = (part: Item) => {
+    const name = part.words[0]?.raw ?? "";
+    if (part.words.some((w) => w.dynamic)) return false;
+    if (name === "cd") return part.words.length === 2;
+    if (!/^(echo|printf|true|cat|head|tail|wc|sort|uniq|cut|jq|grep)$/.test(name) || (name === "grep" && part.words.some((w) => /^(-[^-]*[rRd]|--[rd])/.test(w.text)))) return false;
+    // A program that names no file is judged as if it read the directory.
+    const judged = readsOnly(wordsText(part.words), { cwd: "/nowhere" });
+    return judged.readOnly && judged.paths.every((path) => path === "/nowhere");
+  };
+  return parts.some(isSpace) && parts.every((part) => plain(part) && (isSpace(part) || filters(part)));
+}
+
 /** Why a command is not one to run unasked even where its writes are contained: it asks for more rights, or throws work away. */
 export function drastic(command: string, home = ""): string | null {
   if (/(^|[\s;|&(`])(sudo|doas|su)\s/.test(command)) return "it asks for the rights of another user";

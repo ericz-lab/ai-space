@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandNetwork, drastic, isReadOnlyCommand, parseCommand, readsOnly, simpleCommands, wantsNetwork, wordsText } from "./command.ts";
+import { callsSpace, commandNetwork, drastic, isReadOnlyCommand, parseCommand, readsOnly, simpleCommands, wantsNetwork, wordsText } from "./command.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "harness-command-")));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -100,4 +100,9 @@ test("programs of the network are found through other programs", () => {
 test("commands that throw work away or want more rights are told apart", () => {
   for (const command of ["rm -rf .", "rm -rf *", "rm -fr ./", "rm -r --force /", "rm -rf ~", "rm -rf .git", "rm -rf ../x", "rm -rf $X", "ls; rm -rf ./*", "sh -c 'rm -rf .'", "git clean -fdx", "git reset --hard HEAD~1", "sudo ls", "git -C a clean -f"]) expect({ command, why: !!drastic(command, "/home/me") }).toEqual({ command, why: true });
   for (const command of ["rm a", "rm -rf dist", "rm -rf ./build/x", "git reset HEAD a", "git clean -n", "bun test"]) expect({ command, why: !!drastic(command, "/home/me") }).toEqual({ command, why: false });
+});
+
+test("only a plain call of the Space runs outside the sandbox", () => {
+  for (const command of ["space app list", "space app list 2>&1 | head -5", "space app list --json | jq '.[].name'", "cd /x && space app check", 'space notify "$TEXT"', "space a; space b 2>/dev/null"]) expect({ command, is: callsSpace(command) }).toEqual({ command, is: true });
+  for (const command of ["echo space", "./space x", "PATH=. space x", "space x > f", "space x && cat f", "space x | grep -r foo", "space x | grep foo -r .", "space x | tee f", "space $(cat f)", "space a && bun b.ts", "bash -c 'space x'", "while true; do space x; done", "space x | sort -o f"]) expect({ command, is: callsSpace(command) }).toEqual({ command, is: false });
 });
