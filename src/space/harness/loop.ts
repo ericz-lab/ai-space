@@ -1,0 +1,444 @@
+import { type Access, type Block, type Effort, type Message, type ModelAnswer, type ModelClient, ModelError, type PersonAnswer, type Session, type TextBlock, type TokenUsage, type Tool, type ToolContext, type ToolOutcome, type ToolResultBlock, type ToolUseBlock, type Verdict } from "./types.ts";
+
+/**
+ * The loop of the harness (docs/harness.md): ask the model, run the tools it calls, go on until it answers
+ * without one. It knows no protocol and no files: what it needs comes in `LoopOptions`, what happens goes out as
+ * `LoopEvent`s. A conversation (engine.ts), a side question and every subagent (agents.ts) run on it.
+ *
+ * The history in `session` is one the API accepts whenever the loop is left, also by an abort: every
+ * tool call has a result.
+ */
+
+/** Something said to the agent while it works, read before the next model call. */
+export type Incoming = {
+  /** `person` a message added to the turn; the others are the harness's own words, never shown as the person's. */
+  kind: "person" | "mail" | "job" | "reminder";
+  content: Block[];
+  /** The id the line had on its way in; the session's entry has one of its own. */
+  uuid?: string;
+};
+
+export type LoopEvent =
+  /** The vendor's stream event of the answer under way. */
+  | { type: "stream"; event: Record<string, unknown> }
+  /** One whole answer, as it is kept; `partial` when it was cut off by a stop. */
+  | { type: "assistant"; uuid: string; id: string; model: string; content: Block[]; stopReason: ModelAnswer["stopReason"] | null; usage: TokenUsage; partial?: boolean }
+  /** One tool call has its result. */
+  | { type: "result"; uuid: string; block: ToolResultBlock; name: string; detail?: unknown }
+  | { type: "incoming"; uuid: string; incoming: Incoming }
+  | { type: "compacting" }
+  | { type: "compacted"; trigger: "auto" | "manual"; preTokens: number }
+  | { type: "compact_failed"; error: string };
+
+/** What the loop needs of permissions.ts. */
+export type LoopPermissions = { decide(tool: string, input: unknown, access: Access): Verdict | Promise<Verdict> };
+
+/** What the loop needs of hooks.ts; a hook that says nothing answers an empty object. */
+export type LoopHooks = {
+  /** `block`: why the call must not run. `input` replaces the call's. `ask`: the person decides although the rules allow it. */
+  before?(tool: string, input: unknown, signal: AbortSignal): Promise<{ block?: string; ask?: string; input?: unknown; context?: string }>;
+  /** `context` and `block` are put behind the result, for the model. */
+  after?(tool: string, input: unknown, outcome: ToolOutcome, signal: AbortSignal): Promise<{ block?: string; context?: string }>;
+  /** `block`: why the agent must go on; `active` when it already went on once for that. */
+  stop?(active: boolean, signal: AbortSignal): Promise<{ block?: string }>;
+};
+
+export type PersonRequest = { tool: string; input: unknown; access: Access; toolUseId: string; reason: string };
+
+export type LoopOptions = {
+  client: ModelClient;
+  /** Read before every request, so that a switch holds from the next one. */
+  model(): string;
+  effort?(): Effort | undefined;
+  maxTokens(): number;
+  system(): string[] | Promise<string[]>;
+  tools(): Tool[];
+  session: Session;
+  /** What a tool sees; the loop adds the call's id and a signal. */
+  context: Omit<ToolContext, "toolUseId" | "signal">;
+  signal: AbortSignal;
+  permissions: LoopPermissions;
+  /** The person's answer to a call that asks. Absent: nobody can answer, so such a call is refused. */
+  ask?(request: PersonRequest, signal: AbortSignal): Promise<PersonAnswer>;
+  hooks?: LoopHooks;
+  /** Taken off the queue before each model call: messages added to the turn, mail, jobs' reports, reminders. */
+  incoming?(): Incoming[] | Promise<Incoming[]>;
+  /** Said once when the agent wants to end with work open (its step list): why it should go on. */
+  unfinished?(): string | undefined;
+  compaction?: {
+    /** Whether the context should be compacted before this request. */
+    due(messages: Message[], system: string[], tools: Tool[]): boolean;
+    /** Compacts `session`; answers how many tokens it held. Throws when it could not. */
+    run(signal: AbortSignal): Promise<{ preTokens: number }>;
+  };
+  /** Model calls the run may make. */
+  maxTurns?: number;
+  /** Every answer's figures, for the bill. */
+  onUsage?(model: string, usage: TokenUsage): void;
+  emit?(event: LoopEvent): void;
+};
+
+export type LoopResult = {
+  /** `done` the agent answered; `stuck` it kept repeating a call that fails. */
+  reason: "done" | "aborted" | "max_turns" | "stuck" | "error";
+  /** The agent's last words. */
+  text: string;
+  error?: string;
+  errorKind?: ModelError["kind"];
+  /** Model calls made. */
+  turns: number;
+  toolCalls: number;
+  stopReason: ModelAnswer["stopReason"] | null;
+  usage: TokenUsage;
+};
+
+/** The same call that failed this often gets a hint with its error; so often, and the turn ends. */
+const REPEAT_HINT = 3;
+const REPEAT_STOP = 6;
+/** The same call with the same answer is not an error (a job polled), so it is given more room. */
+const SAME_HINT = 4;
+const SAME_STOP = 12;
+/** Times in a row an answer cut at the output limit is continued. */
+const MAX_CUTS = 3;
+/** How long a stopped tool may take to end by itself; after that it is left behind. */
+const TOOL_GRACE_MS = 400;
+
+export const INTERRUPTED = "[Request interrupted by user]";
+const NOT_FINISHED = "Stopped by the person before it finished. It may have done part of its work.";
+const NOT_STARTED = "Not run: the person stopped the turn.";
+
+export const zeroUsage = (): TokenUsage => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+export function addUsage(to: TokenUsage, more: TokenUsage): void {
+  to.input_tokens += more.input_tokens;
+  to.output_tokens += more.output_tokens;
+  to.cache_read_input_tokens += more.cache_read_input_tokens;
+  to.cache_creation_input_tokens += more.cache_creation_input_tokens;
+}
+
+export const reminder = (text: string): TextBlock => ({ type: "text", text: `<system-reminder>\n${text}\n</system-reminder>` });
+const textOf = (content: Block[]) => content.flatMap((b) => (b.type === "text" && b.text.trim() ? [b.text] : [])).join("\n\n").trim();
+
+export async function runLoop(o: LoopOptions): Promise<LoopResult> {
+  const { session, signal } = o;
+  const usage = zeroUsage();
+  const calls = new Calls(o);
+  let turns = 0;
+  let text = "";
+  let stopReason: LoopResult["stopReason"] = null;
+  let cuts = 0;
+  let empties = 0;
+  let nudged = false;
+  let hookObjected = false;
+  /** The model refused the request as too long, and it was compacted for that: a second refusal is the end. */
+  let overflowed = false;
+  /** A compaction that failed is not tried again before each request: only the model's own refusal brings it back. */
+  let compactionBroken = false;
+
+  const end = (reason: LoopResult["reason"], error?: string, errorKind?: ModelError["kind"]): LoopResult => ({ reason, text, ...(error ? { error } : {}), ...(errorKind ? { errorKind } : {}), turns, toolCalls: calls.count, stopReason, usage });
+  /** The harness's own words to the model, in the history as such. */
+  const tell = (words: string) => void session.append({ type: "message", meta: true, message: { role: "user", content: [reminder(words)] } });
+  const aborted = () => {
+    session.append({ type: "message", meta: true, message: { role: "user", content: [{ type: "text", text: INTERRUPTED }] } });
+    return end("aborted");
+  };
+  const compact = async (): Promise<string | null> => {
+    o.emit?.({ type: "compacting" });
+    try {
+      const { preTokens } = await o.compaction!.run(signal);
+      o.emit?.({ type: "compacted", trigger: "auto", preTokens });
+      return null;
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      if (!signal.aborted) o.emit?.({ type: "compact_failed", error });
+      return error;
+    }
+  };
+
+  for (;;) {
+    if (signal.aborted) return aborted();
+    for (const incoming of (await o.incoming?.()) ?? []) {
+      const entry = session.append({ type: "message", ...(incoming.kind === "person" ? {} : { meta: true }), message: { role: "user", content: incoming.content } });
+      o.emit?.({ type: "incoming", uuid: entry.uuid, incoming });
+    }
+    if (o.maxTurns !== undefined && turns >= o.maxTurns) return end("max_turns", `Stopped after ${o.maxTurns} model calls (--max-turns).`);
+
+    const system = await o.system();
+    const tools = o.tools();
+    if (o.compaction && !compactionBroken && o.compaction.due(session.context(), system, tools)) {
+      compactionBroken = (await compact()) !== null;
+      if (signal.aborted) return aborted();
+    }
+
+    let answer: ModelAnswer;
+    const heard = new Heard();
+    try {
+      const effort = o.effort?.();
+      answer = await o.client.answer(
+        {
+          model: o.model(),
+          system,
+          messages: session.context(),
+          tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })),
+          maxTokens: o.maxTokens(),
+          ...(effort ? { effort } : {}),
+          signal,
+        },
+        (event) => {
+          heard.take(event);
+          o.emit?.({ type: "stream", event });
+        },
+      );
+    } catch (e) {
+      if (signal.aborted) {
+        // What the person already read stays in the history, so "go on" has something to go on from.
+        const said = heard.text();
+        if (said) {
+          const content: Block[] = [{ type: "text", text: said }];
+          const entry = session.append({ type: "message", message: { role: "assistant", content } });
+          o.emit?.({ type: "assistant", uuid: entry.uuid, id: heard.id, model: heard.model || o.model(), content, stopReason: null, usage: zeroUsage(), partial: true });
+          text = said;
+        }
+        return aborted();
+      }
+      const kind = e instanceof ModelError ? e.kind : "other";
+      const message = e instanceof Error ? e.message : String(e);
+      if (kind === "overflow" && o.compaction && !overflowed) {
+        overflowed = true;
+        const why = await compact();
+        if (signal.aborted) return aborted();
+        if (why === null) continue;
+        return end("error", `The conversation is longer than the model's context and could not be compacted: ${why}`, kind);
+      }
+      return end("error", message, kind);
+    }
+
+    turns++;
+    overflowed = false;
+    stopReason = answer.stopReason;
+    addUsage(usage, answer.usage);
+    o.onUsage?.(answer.model, answer.usage);
+
+    const uses = answer.content.filter((b): b is ToolUseBlock => b.type === "tool_use");
+    const said = textOf(answer.content);
+    const kept = answer.content.filter((b) => b.type !== "text" || b.text.trim() !== "");
+    const cut = answer.stopReason === "max_tokens";
+
+    // Nothing in it: not kept, an empty message is one the API refuses.
+    if (!uses.length && !said) {
+      if (answer.stopReason === "refusal") return end("error", "The model declined to answer.");
+      if (cut) {
+        if (++cuts > MAX_CUTS) return end("error", "The model used its whole output limit for thinking several times in a row and never answered. Try a lower effort.");
+        tell("Your last answer was cut off at the output limit before you said or did anything: all of it was thinking. Think briefly now and take the next step: one tool call, or your answer.");
+        continue;
+      }
+      if (++empties > 1) return calls.count ? end("done") : end("error", "The model gave an empty answer twice.");
+      tell("Your last answer was empty. If the task is not done, take the next step with a tool. If it is done, tell the person in a few sentences what you did and what came out.");
+      continue;
+    }
+
+    const entry = session.append({ type: "message", message: { role: "assistant", content: kept }, usage: answer.usage, model: answer.model });
+    o.emit?.({ type: "assistant", uuid: entry.uuid, id: answer.id, model: answer.model, content: kept, stopReason: answer.stopReason, usage: answer.usage });
+    if (said) text = said;
+
+    if (uses.length) {
+      // The last block of a cut answer is not whole; the blocks before it are.
+      const broken = cut && answer.content.at(-1)?.type === "tool_use" ? uses.at(-1) : undefined;
+      const stuck = await calls.run(uses, broken);
+      cuts = broken ? cuts + 1 : 0;
+      // It works again after an empty answer, so a later one gets its second try too.
+      empties = 0;
+      if (signal.aborted) return aborted();
+      if (stuck) return end("stuck", stuck);
+      if (cuts > MAX_CUTS) return end("error", "The model's tool calls were cut off at the output limit several times in a row.");
+      continue;
+    }
+
+    if (answer.stopReason === "refusal") return end("error", said);
+    if (cut) {
+      if (++cuts > MAX_CUTS) return end("done");
+      tell("Your answer was cut off at the output limit. Go on exactly where it stopped, without repeating any of it and without an introduction.");
+      continue;
+    }
+
+    // It wants to end. Once each: a hook's objection, then the steps it left open.
+    if (o.hooks?.stop) {
+      const { block } = await o.hooks.stop(hookObjected, signal).catch(() => ({ block: undefined }));
+      if (signal.aborted) return aborted();
+      if (block && !hookObjected) {
+        hookObjected = true;
+        tell(`A Stop hook of this project does not let you end yet:\n${block}\nDeal with it, then give your final answer.`);
+        continue;
+      }
+    }
+    if (!nudged) {
+      const open = o.unfinished?.();
+      if (open) {
+        nudged = true;
+        tell(open);
+        continue;
+      }
+    }
+    return end("done");
+  }
+}
+
+/** What the vendor has streamed of an answer, for the case that it never ends. */
+class Heard {
+  id = "";
+  model = "";
+  private readonly texts = new Map<number, string>();
+
+  take(event: Record<string, unknown>): void {
+    if (event.type === "message_start") {
+      // Asked again after a broken stream: what the first try said is void.
+      this.texts.clear();
+      const m = event.message as { id?: unknown; model?: unknown } | undefined;
+      this.id = typeof m?.id === "string" ? m.id : "";
+      this.model = typeof m?.model === "string" ? m.model : "";
+    }
+    const delta = event.type === "content_block_delta" ? (event.delta as { type?: unknown; text?: unknown } | undefined) : undefined;
+    if (delta?.type === "text_delta" && typeof delta.text === "string") this.texts.set(Number(event.index), (this.texts.get(Number(event.index)) ?? "") + delta.text);
+  }
+
+  text(): string {
+    return [...this.texts.values()].join("\n\n").trim();
+  }
+}
+
+/** The tool calls of one run: who may run beside whom, permission, hooks, and the watch for a call that repeats. */
+class Calls {
+  count = 0;
+  /** A call (name and input) and how often in a row it ended the same way. */
+  private readonly ended = new Map<string, { failures: number; same: number; last: string }>();
+
+  constructor(private readonly o: LoopOptions) {}
+
+  /** Every call of an answer gets its result, in the session too. Answers why the turn must end, if it must. */
+  async run(uses: ToolUseBlock[], broken?: ToolUseBlock): Promise<string | undefined> {
+    const tools = new Map(this.o.tools().map((t) => [t.name, t]));
+    let stuck: string | undefined;
+    const one = async (use: ToolUseBlock) => {
+      this.count++;
+      const outcome = use === broken ? cutCall(use) : await this.call(use, tools);
+      stuck = this.finish(use, outcome) ?? stuck;
+    };
+    for (let i = 0; i < uses.length; ) {
+      let to = i + 1;
+      if (this.parallel(uses[i]!, tools)) while (to < uses.length && uses[to] !== broken && this.parallel(uses[to]!, tools)) to++;
+      await Promise.all(uses.slice(i, to).map(one));
+      i = to;
+    }
+    return stuck;
+  }
+
+  private parallel(use: ToolUseBlock, tools: Map<string, Tool>): boolean {
+    const tool = tools.get(use.name);
+    if (!tool?.parallel) return false;
+    try {
+      const parsed = tool.parse(use.input);
+      return parsed.ok && tool.parallel(parsed.input);
+    } catch {
+      return false;
+    }
+  }
+
+  private async call(use: ToolUseBlock, tools: Map<string, Tool>): Promise<ToolOutcome> {
+    const { signal } = this.o;
+    if (signal.aborted) return failed(NOT_STARTED);
+    const tool = tools.get(use.name);
+    if (!tool) {
+      const near = [...tools.keys()].find((n) => n.toLowerCase() === use.name.toLowerCase());
+      return failed(`There is no tool named ${use.name}. ${near ? `Its name is ${near}.` : `Your tools: ${[...tools.keys()].join(", ")}.`}`);
+    }
+    try {
+      return await orStopped(this.checked(tool, use, { ...this.o.context, toolUseId: use.id, signal }), signal);
+    } catch (e) {
+      if (signal.aborted) return failed(NOT_FINISHED);
+      return failed(`${use.name} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** Permission, then the hooks, then the person when either wants them asked, then the call. */
+  private async checked(tool: Tool, use: ToolUseBlock, ctx: ToolContext): Promise<ToolOutcome> {
+    const { o } = this;
+    const parsed = tool.parse(use.input);
+    if (!parsed.ok) return failed(`${tool.name} was not run, its input cannot be used: ${parsed.error}`);
+    let input = parsed.input;
+    let access = tool.access(input, ctx);
+    let verdict = await o.permissions.decide(tool.name, input, access);
+    if (verdict.decision === "deny") return failed(verdict.reason);
+
+    const before = await o.hooks?.before?.(tool.name, input, ctx.signal);
+    if (before?.block) return failed(`Refused by a hook of this project: ${before.block}`);
+    if (before?.input !== undefined) {
+      const again = tool.parse(before.input);
+      if (!again.ok) return failed(`${tool.name} was not run: a hook changed its input into one that cannot be used: ${again.error}`);
+      input = again.input;
+      access = tool.access(input, ctx);
+      verdict = await o.permissions.decide(tool.name, input, access);
+      if (verdict.decision === "deny") return failed(verdict.reason);
+    }
+    if (before?.ask && verdict.decision === "allow") verdict = { decision: "ask", reason: before.ask };
+
+    if (verdict.decision === "ask") {
+      if (!o.ask) return failed(`${tool.name} was not run: it needs the person's permission and nobody can be asked in this run (${verdict.reason}). Go on without it if you can, and say in your answer what was left out.`);
+      const answer = await o.ask({ tool: tool.name, input, access, toolUseId: use.id, reason: verdict.reason }, ctx.signal);
+      if (answer.behavior === "deny") return failed(answer.message);
+      if (answer.updatedInput !== undefined) {
+        const again = tool.parse(answer.updatedInput);
+        if (!again.ok) return failed(`${tool.name} was not run, the input given back cannot be used: ${again.error}`);
+        input = again.input;
+      }
+    }
+
+    if (ctx.signal.aborted) return failed(NOT_STARTED);
+    const outcome = await tool.run(input, ctx);
+    const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
+    const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
+    return notes.length ? { ...outcome, content: withNote(outcome.content, notes.join("\n")) } : outcome;
+  }
+
+  /** Puts the result in the history; answers why the turn ends when the same call keeps ending the same way. */
+  private finish(use: ToolUseBlock, outcome: ToolOutcome): string | undefined {
+    const key = `${use.name}\n${JSON.stringify(use.input)}`;
+    const body = JSON.stringify(outcome.content);
+    const was = this.ended.get(key) ?? { failures: 0, same: 0, last: "" };
+    const now = { failures: outcome.isError ? was.failures + 1 : 0, same: was.last === body ? was.same + 1 : 1, last: body };
+    this.ended.set(key, now);
+    let content = outcome.content;
+    if (now.failures >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.failures} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
+    else if (!outcome.isError && now.same >= SAME_HINT) content = withNote(content, `You made this same call ${now.same} times and got the same answer each time. Do something else now: use what you know, or tell the person what you are waiting for.`);
+    const block: ToolResultBlock = { type: "tool_result", tool_use_id: use.id, content: content.length ? content : "(no output)", ...(outcome.isError ? { is_error: true } : {}) };
+    const entry = this.o.session.append({ type: "message", message: { role: "user", content: [block] } });
+    this.o.emit?.({ type: "result", uuid: entry.uuid, block, name: use.name, ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}) });
+    if (now.failures >= REPEAT_STOP) return `Stopped: the agent made the same ${use.name} call ${now.failures} times and it failed every time.`;
+    if (now.same >= SAME_STOP) return `Stopped: the agent made the same ${use.name} call ${now.same} times and got the same answer every time.`;
+    return undefined;
+  }
+}
+
+const failed = (content: string): ToolOutcome => ({ content, isError: true });
+
+const cutCall = (use: ToolUseBlock): ToolOutcome =>
+  failed(`${use.name} was not run: your answer hit the output limit in the middle of this call, so its input is not whole. Send it again in smaller pieces, for example write the first part of a long file with Write and add the rest with Edit.`);
+
+function withNote(content: ToolOutcome["content"], note: string): ToolOutcome["content"] {
+  const block = reminder(note);
+  return typeof content === "string" ? `${content}${content ? "\n\n" : ""}${block.text}` : [...content, block];
+}
+
+/** The work, or an error soon after a stop: a tool that does not end by itself is left behind. */
+function orStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((done, fail) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      timer = setTimeout(() => fail(new Error("stopped")), TOOL_GRACE_MS);
+    };
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+    work.then(done, fail).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+    });
+  });
+}
