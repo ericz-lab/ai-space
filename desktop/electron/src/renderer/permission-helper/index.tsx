@@ -72,7 +72,7 @@ function Panel() {
     over.current = on;
     bridge.over(on);
   };
-  const title = t(v.kind === "screen" ? "permissionHelperScreen" : "permissionHelperAccessibility");
+  const title = t(v.kind === "screen" ? "permissionHelperScreen" : v.kind === "files" ? "permissionHelperFiles" : "permissionHelperAccessibility");
   return (
     <div className="ph-card" ref={card} role="dialog" aria-label={title} onPointerMove={() => point(true)} onPointerLeave={() => point(false)}>
       <header className="ph-head">
@@ -105,7 +105,7 @@ function Panel() {
             </div>
           </div>
           <p className="ph-do">{t("permissionHelperDrag")}</p>
-          <p className="ph-stale">{t("permissionHelperStale")}</p>
+          <p className="ph-stale">{t(v.kind === "files" ? "permissionHelperFilesThen" : "permissionHelperStale")}</p>
         </>
       ) : (
         <div className="ph-allowed" role="status">
