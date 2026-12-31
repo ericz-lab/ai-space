@@ -169,7 +169,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   };
 
   const waited = servers && Promise.race([servers.ready, Bun.sleep(MCP_WAIT_MS)]).then(() => {});
-  const client = createModelClient({ ...account(o.env), onRetry: (r) => engine?.retried(r) });
+  const client = createModelClient({ ...account(o.env), onRetry: (r) => engine?.retried(r), onNote: o.note });
   engine = new Engine({
     client,
     store,

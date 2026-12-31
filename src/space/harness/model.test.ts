@@ -492,6 +492,23 @@ describe("what a refusal teaches", () => {
       expect(strict.sent.map((s) => shown(s.body).filter((p) => p.startsWith("P")).length)).toEqual([40, 20, 10]);
     });
   });
+  test("an MCP tool it does not take is left out and named, the harness's own never", async () => {
+    const tool = (name: string) => ({ name, description: "d", input_schema: { type: "object" as const, properties: {} } });
+    const tools = ["Bash", "mcp__a__one", "mcp__a__two", "mcp__b__three"].map(tool);
+    const words = (n: number) => `tools.${n}.custom.input_schema: input_schema does not support oneOf, allOf, or anyOf at the top level`;
+    const notes: string[] = [];
+    const { model, sent } = client([refuse(400, words(1)), refuse(400, words(2)), ok(), ok(), refuse(400, words(0))], { onNote: (n) => notes.push(n) });
+    await model.answer(request({ tools }));
+    await model.answer(request({ tools }));
+    const names = (i: number) => (sent[i]!.body.tools as { name: string }[]).map((t) => t.name);
+    expect([1, 2, 3].map(names)).toEqual([["Bash", "mcp__a__two", "mcp__b__three"], ["Bash", "mcp__a__two"], ["Bash", "mcp__a__two"]]);
+    expect(notes).toEqual(["mcp__a__one", "mcp__b__three"].map((name, i) => `the model service does not take the tool ${name}, so the agent works without it: ${words(i + 1)} (HTTP 400)`));
+    expect((await failure(model.answer(request({ tools })))).kind).toBe("bad_request");
+    // A server whose tools all have the same fault: the first message gets its answer already.
+    const eight = client([...Array.from({ length: 8 }, () => refuse(400, words(1))), ok()]);
+    await eight.model.answer(request({ tools: ["Bash", ...Array.from({ length: 8 }, (_, i) => `mcp__a__${i}`)].map(tool) }));
+    expect(eight.sent.at(-1)!.body.tools).toEqual([tool("Bash")]);
+  });
   test("no thinking settings", async () => {
     const { model, sent } = client([refuse(400, "output_config: Extra inputs are not permitted"), ok(), ok()]);
     await model.answer(request({ effort: "high" }));

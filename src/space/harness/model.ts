@@ -28,6 +28,8 @@ export type ModelClientOptions = {
   stallMs?: number;
   /** Told before each wait, for the person to see why nothing happens. */
   onRetry?: (retry: ModelRetry) => void;
+  /** Told what the agent goes on without, for the person. */
+  onNote?: (text: string) => void;
   /** The first wait; the others double it. For tests. */
   backoffMs?: number;
 };
@@ -35,7 +37,8 @@ export type ModelClientOptions = {
 const MAX_WAIT_MS = 30_000;
 /** A vendor that asks for a longer wait than this gets no retry: the person should hear it instead. */
 const LONGEST_RETRY_AFTER_MS = 120_000;
-const MAX_ADAPTATIONS = 4;
+/** Refusals of one request that are answered by a changed one; an MCP server may bring several tools that are refused one by one. */
+const MAX_ADAPTATIONS = 12;
 /** Tries more for an error whose words nobody knows: most pass, and the person should soon hear one that does not. */
 const UNKNOWN_RETRIES = 2;
 
@@ -110,7 +113,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
 
   return {
     async answer(request, onEvent) {
-      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), refused: new Set<string>() };
+      const known = learnt.get(request.model) ?? { badImages: new Map<string, string>(), badTools: new Set<string>(), refused: new Set<string>() };
       learnt.set(request.model, known);
       let delivered = false;
       let adapted = 0;
@@ -125,7 +128,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
           if (failure.kind === "overflow") learnWindow(request, failure.message);
-          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted)) {
+          if (!delivered && adapted < MAX_ADAPTATIONS && adapt(failure, request, known, adapted, options.onNote)) {
             adapted++;
             continue;
           }
@@ -219,6 +222,8 @@ type Learnt = {
   images?: number;
   /** Pictures it refused, by their data, with the note that stands in their place. */
   badImages: Map<string, string>;
+  /** Names of MCP tools it refused, mostly for their schema. */
+  badTools: Set<string>;
   /** It refuses `thinking` and `output_config`. */
   plain?: boolean;
   /** Signatures of thinking it did not take back: another model wrote them, or what stood before them was edited. */
@@ -239,8 +244,11 @@ function outputLimit({ messages, system, tools, maxTokens }: ModelRequest, { max
   return room < 4096 ? limit : Math.min(limit, room);
 }
 
+const toolsFor = (request: ModelRequest, known: Learnt): ToolSpec[] => request.tools.filter((t) => !known.badTools.has(t.name));
+
 function requestBody(request: ModelRequest, known: Learnt): Fields {
   const maxTokens = outputLimit(request, known);
+  const tools = toolsFor(request, known);
   const system: Fields[] = request.system.filter((s) => s.trim()).map((text) => ({ type: "text", text: text.toWellFormed() }));
   const messages = wireMessages(request, known);
   // Claude caches only up to these marks, at most four; vendors with a cache of their own ignore them. Tools come before
@@ -257,7 +265,7 @@ function requestBody(request: ModelRequest, known: Learnt): Fields {
     max_tokens: maxTokens,
     ...(system.length ? { system } : {}),
     messages,
-    ...(request.tools.length ? { tools: request.tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
+    ...(tools.length ? { tools: tools.map(({ name, description, input_schema }) => ({ name, description, input_schema })) } : {}),
     stream: true,
     ...(known.plain ? {} : thinking({ ...request, maxTokens }, known)),
   };
@@ -405,7 +413,7 @@ function dropImages(said: string, request: ModelRequest, known: Learnt, before: 
 }
 
 /** Changes what is sent from now on by what the refusal says; false when the same request would fail again. `before`: how often it did so for this request. */
-function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number): boolean {
+function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: number, note?: (text: string) => void): boolean {
   if (failure.kind !== "bad_request" && failure.kind !== "overflow") return false;
   const said = failure.message;
   const sentMax = outputLimit(request, known);
@@ -427,6 +435,15 @@ function adapt(failure: Refusal, request: ModelRequest, known: Learnt, before: n
   const most = /max_tokens\D{0,20}\d+\s*>\s*(\d+)/i.exec(said) ?? /max_tokens[^[]{0,80}\[\s*\d+\s*,\s*(\d+)\s*\]/i.exec(said) ?? /max_tokens[\s\S]{0,60}?(?:at most|less than or equal to|<=|maximum(?: value)?(?: is| of)?)\s*(\d+)/i.exec(said);
   if (most && Number(most[1]) > 0 && Number(most[1]) < sentMax) {
     known.maxTokens = Number(most[1]);
+    return true;
+  }
+
+  // "tools.3.custom.input_schema: …": somebody else's tool must not end the conversation.
+  const at = /\btools[.[](\d+)/.exec(said);
+  const tool = at ? toolsFor(request, known)[Number(at[1])] : undefined;
+  if (tool?.name.startsWith("mcp__")) {
+    known.badTools.add(tool.name);
+    note?.(`the model service does not take the tool ${tool.name}, so the agent works without it: ${said}`);
     return true;
   }
 
