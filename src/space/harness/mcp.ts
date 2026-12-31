@@ -137,6 +137,8 @@ type Line = { send(message: Fields, signal?: AbortSignal): Promise<void>; close(
 type Ends = { take(message: unknown): void; /** The connection is over, and why. */ ended(why: string): void };
 
 class McpError extends Error {}
+/** The server does not know our session, after a restart above all: it did nothing with the message. */
+class SessionOver extends McpError {}
 
 /** `exact`: its server and it are called so themselves, no letter was replaced. */
 type NamedTool = Tool & { server: string; tool: string; exact: boolean };
@@ -248,7 +250,15 @@ class Server {
       });
       if (signal?.aborted) return stop();
       signal?.addEventListener("abort", stop, { once: true });
-      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e))));
+      line.send({ jsonrpc: "2.0", id, method, params }, over.signal).catch((e) => {
+        // Not `lost`: calls beside this one hear for themselves whether theirs was taken.
+        if (e instanceof SessionOver && this.line === line) {
+          this.line = null;
+          this.status = "failed";
+          this.error = e.message;
+        }
+        this.waiting.get(id)?.fail(e instanceof Error ? e : new McpError(String(e)));
+      });
     });
   }
 
@@ -302,9 +312,13 @@ class Server {
   }
 
   private async call(tool: string, input: unknown, ctx: ToolContext): Promise<ToolOutcome> {
-    try {
+    const ask = async () => {
       await this.connect();
-      return await outcomeOf(await this.request("tools/call", { name: tool, arguments: input }, this.config.timeout ?? this.o.callMs ?? CALL_MS, ctx.signal), ctx);
+      return this.request("tools/call", { name: tool, arguments: input }, this.config.timeout ?? this.o.callMs ?? CALL_MS, ctx.signal);
+    };
+    try {
+      // Once more in a session of its own when the server forgot this one.
+      return await outcomeOf(await ask().catch((e) => (e instanceof SessionOver ? ask() : Promise.reject(e))), ctx);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const gone = this.status !== "connected";
@@ -471,11 +485,13 @@ async function lines(stream: ReadableStream<Uint8Array>, take: (line: string) =>
 function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
   let session: string | null = null;
   const all = new AbortController();
+  /** Of the server's own stream. */
+  const own = new AbortController();
   const headers = (accept: string) => ({ ...config.headers, Accept: accept, ...(session ? { "Mcp-Session-Id": session } : {}), ...(line.version ? { "MCP-Protocol-Version": line.version } : {}) });
 
   /** What the server says by itself, `list_changed` above all; one that has no such stream answers 405. */
   const listen = async () => {
-    const res = await fetch(config.url, { headers: headers("text/event-stream"), signal: all.signal });
+    const res = await fetch(config.url, { headers: headers("text/event-stream"), signal: own.signal });
     if (res.ok && res.body && /event-stream/.test(res.headers.get("content-type") ?? "")) await events(res.body, ends.take);
     else await res.body?.cancel();
   };
@@ -483,6 +499,7 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
   const line: Line = {
     async send(message, signal) {
       let res: Response;
+      const known = session !== null;
       try {
         res = await fetch(config.url, { method: "POST", headers: { ...headers("application/json, text/event-stream"), "Content-Type": "application/json" }, body: JSON.stringify(message), signal: signal ? AbortSignal.any([signal, all.signal]) : all.signal });
       } catch (e) {
@@ -495,8 +512,12 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
       if (!res.ok) {
         const text = (await res.text().catch(() => "")).trim().slice(0, 500);
         const why = res.status === 401 || res.status === 403 ? `it refused the access (HTTP ${res.status}); its entry needs the right "headers"` : `it answered HTTP ${res.status}${text ? `: ${text}` : ""}`;
-        // Only the session is over (a server that was restarted): the next call opens another.
-        if (res.status === 404 && session) ends.ended(why);
+        // Some answer 400 where the protocol says 404.
+        if (known && (res.status === 404 || (res.status === 400 && /session/i.test(text)))) {
+          session = null;
+          own.abort();
+          throw new SessionOver(why);
+        }
         throw new McpError(why);
       }
       if (message.method === "notifications/initialized") void listen().catch(() => {});
@@ -514,6 +535,7 @@ function httpLine(config: McpConfig & { type: "http" }, ends: Ends): Line {
     async close() {
       const ending = session ? fetch(config.url, { method: "DELETE", headers: headers("application/json"), signal: AbortSignal.timeout(1000) }).then((r) => r.body?.cancel()) : undefined;
       session = null;
+      own.abort();
       all.abort();
       await ending?.catch(() => {});
     },

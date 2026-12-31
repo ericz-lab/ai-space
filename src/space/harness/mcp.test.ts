@@ -31,7 +31,7 @@ const call = (servers: McpServers, name: string, input: unknown = {}, signal = n
 };
 
 /** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
-function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** Answers in its place. */ before?: (method: string, req: Request) => Response | undefined } = {}) {
+function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** To a session it does not know. */ unknown?: () => Response; /** Answers in its place. */ before?: (method: string, req: Request) => Response | undefined } = {}) {
   const fake = fakeMcp(o);
   const seen: { method: string; session: string | null; auth: string | null }[] = [];
   const state = { session: "s1", deleted: 0 };
@@ -50,7 +50,7 @@ function web(kind: "json" | "sse", o: FakeOptions & { port?: number; /** Answers
       const m = (await req.json()) as { id?: number; method: string };
       const instead = o.before?.(m.method, req);
       if (instead) return instead;
-      if (m.method !== "initialize" && session !== state.session) return new Response("unknown session", { status: 404 });
+      if (m.method !== "initialize" && session !== state.session) return o.unknown?.() ?? new Response("unknown session", { status: 404 });
       const said: object[] = [];
       fake.take(m, (x) => said.push(x));
       const own = said.filter((x) => "id" in x);
@@ -162,12 +162,31 @@ describe("over HTTP", () => {
       expect(new Set(sent)).toEqual(new Set([version || null]));
     }
   });
-  test("opens another session when the server forgot this one", async () => {
-    const { config, state } = web("json");
-    const s = await connect({ s: config });
-    state.session = "s2";
-    expect((await call(s, "mcp__s__echo")).content).toContain("404");
-    expect(await call(s, "mcp__s__echo")).toEqual({ content: "{}" });
+  test("opens another session when the server forgot this one, and the call goes on in it", async () => {
+    // As the specification has it, and as the TypeScript SDK's own example answers.
+    for (const unknown of [() => new Response("unknown session", { status: 404 }), () => Response.json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null }, { status: 400 })]) {
+      const { config, state, seen } = web("json", { unknown });
+      const s = await connect({ s: config });
+      state.session = "s2";
+      // Side by side: each hears of it for itself, and none is lost.
+      expect(await Promise.all([1, 2, 3].map((n) => said(s, "mcp__s__echo", { n })))).toEqual(['{"n":1}', '{"n":2}', '{"n":3}']);
+      expect(s.servers[0]!.status).toBe("connected");
+      expect(seen.filter((x) => x.method === "POST" && x.session === null)).toHaveLength(2);
+    }
+  });
+  test("a server that never knows its session is asked twice, not for ever", async () => {
+    let calls = 0;
+    const before = (method: string) => (method === "tools/call" ? (calls++, new Response("Session not found", { status: 404 })) : undefined);
+    const s = await connect({ s: web("json", { before }).config });
+    expect(await said(s, "mcp__s__echo")).toContain("Session not found");
+    expect(calls).toBe(2);
+  });
+  test("another refusal stays the answer of its call", async () => {
+    let calls = 0;
+    const before = (method: string) => (method === "tools/call" ? (calls++, new Response("n is too large", { status: 400 })) : undefined);
+    const s = await connect({ s: web("json", { before }).config });
+    expect(await said(s, "mcp__s__echo")).toBe("echo of the MCP server s failed: it answered HTTP 400: n is too large");
+    expect(calls).toBe(1);
   });
   test("a refused access and a dead address are errors", async () => {
     const no = Bun.serve({ port: 0, fetch: () => new Response("who?", { status: 401 }) });
