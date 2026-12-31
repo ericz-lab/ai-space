@@ -29,10 +29,11 @@ import { refusal } from "./ModelPill.tsx";
 import TurnFailure from "./TurnFailure.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
+import { wholeImages } from "../chat-images.ts";
 import { useStepLists } from "./TalkSteps.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Added, type Choice, adopt, askAside, beginsAsOrder, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, setAdded, setQueue, setSaying, settingsOf, setTold, started, unreadIn, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Added, type Choice, adopt, askAside, beginsAsOrder, begun as beginTurn, boxOf, closeAside, deliver, drain, dropFresh, forgetEnded, hitDone, holdQueue, knownOf, primeStart, putWords, reachOf, readChoice, releaseQueue, requeue, sentFrom, sentPictures, setAdded, setQueue, setSaying, settingsOf, setTold, started, unreadIn, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { TURNS, isSince } from "./talk-part.ts";
 import { isTurnOf, personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -204,7 +205,10 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       return (e as Error).message;
     }
     // The turn is over: it is in the queue already, for the next one.
-    if (!refused) setAdded(view.id, (a) => [...a, { text: turn.message, run: runId, since: live?.startedAt }]);
+    if (!refused) {
+      sentPictures(view.id, runId, turn, true);
+      setAdded(view.id, (a) => [...a, { text: turn.message, images: turn.images, run: runId, since: live?.startedAt }]);
+    }
     return null;
   };
   useEffect(() => {
@@ -232,7 +236,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const takeAdded = (a: Added) => setAdded(view.id, (all) => all.filter((x) => x !== a));
   const sayAgain = (a: Added) => {
     takeAdded(a);
-    void send({ message: a.text, images: [] }).then((e) => e && (setNote(e), setAdded(view.id, (all) => [...all, a])));
+    void send({ message: a.text, images: a.images }).then((e) => e && (setNote(e), setAdded(view.id, (all) => [...all, a])));
   };
   const stop = () => {
     if (!runId) return;
@@ -261,7 +265,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const again = (turn: DevTurn) => {
     setNote("");
     setSent((n) => n + 1);
-    void begin({ message: personText(turn) ?? t("talk.goOn"), images: turn.images ?? [] }).then((e) => e && setNote(refusal(e, t)));
+    void wholeImages(turn.images ?? [], sentFrom(reach)).then((images) => begin({ message: personText(turn) ?? t("talk.goOn"), images }), (e: Error) => e.message).then((e) => e && setNote(refusal(e, t)));
   };
 
   // Its own record.
@@ -327,19 +331,19 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {/* Of a turn that is over, the transcript says whether it was read. */}
         {waiting.map((a, i) => (running && a.run === runId ? (
-          <div key={i} className="tk-waiting"><PersonMessage text={a.text} extra={<small>{t("talk.added")}</small>} /></div>
+          <div key={i} className="tk-waiting"><PersonMessage text={a.text} images={a.images} extra={<small>{t("talk.added")}</small>} /></div>
         ) : (talk.history || talk.error) && (
           <div key={i} className="tk-waiting tk-way">
-            <PersonMessage text={a.text} extra={<small>
-              <span>{t("talk.unread")}</span>
+            <PersonMessage text={a.text} images={a.images} extra={<small>
+              <span>{t("talk.unread")}{!!a.lostImages && ` ${t("talk.kept.images", { n: a.lostImages })}`}</span>
               <span className="tk-way-acts">
                 <button type="button" className="tk-quiet" onClick={() => sayAgain(a)}>{t("talk.sendAgain")}</button>
-                <button type="button" className="tk-quiet" onClick={() => (takeAdded(a), putWords(view.id, a.text))}>{t("talk.stopAsking")}</button>
+                <button type="button" className="tk-quiet" onClick={() => (takeAdded(a), putWords(view.id, a.text, a.images))}>{t("talk.stopAsking")}</button>
               </span>
             </small>} />
           </div>
         )))}
-        {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId), refresh())} />)}
+        {going.map((g) => <OnItsWay key={g.id} at={view.id} going={g} back={(turn) => putWords(view.id, turn.message, turn.images)} onBegan={(b) => (started(view.id, b.run, view.runId, g.turn), refresh())} />)}
         {saying && !commandOf(saying.message) && <PersonMessage text={saying.message} images={saying.images} />}
         {(running || saying) && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost", { error: talk.reason })}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}

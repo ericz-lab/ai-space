@@ -1,3 +1,5 @@
+import { IMAGES_ALONE } from "../../space/agents/images.ts";
+import type { ChatImage, TurnImage } from "../chat-images.ts";
 import { SHOW_RE } from "../../space/components/types.ts";
 import { splitChoices } from "../../space/agents/choices.ts";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
@@ -26,7 +28,7 @@ export type Block =
   | { kind: "show"; id: string; show: Shown }
   | { kind: "child"; id: string; delegation: number; view?: DelegationView }
   | { kind: "ask"; id: string; step: Step<"approval"> }
-  | { kind: "added"; id: string; text: string }
+  | { kind: "added"; id: string; text: string; images?: TurnImage[] }
   /** The line for what was done from here to the next message: `steps` behind it, `last` when none follows. */
   | { kind: "work"; id: string; steps: DevStep[]; last: boolean; /** Children sent out in it. */ sent: number }
   /** The steps the agent wrote down for itself, as they stand now. */
@@ -138,7 +140,7 @@ export function layTurn(whole: DevTurn, clean: (text: string) => string = (x) =>
   for (const [i, s] of turn.steps.entries()) {
     if (s.kind !== "steer") continue;
     part(turn.steps.slice(from, i), n, false);
-    blocks.push({ kind: "added", id: `added:${n++}`, text: s.text });
+    blocks.push({ kind: "added", id: `added:${n++}`, text: s.text, ...(s.images ? { images: s.images } : {}) });
     from = i + 1;
   }
   part(turn.steps.slice(from), n, true);
@@ -271,7 +273,7 @@ export function splitAtRuns(history: DevTurn[], said: string[]): DevTurn[] {
 }
 
 /** A turn of the transcript with what only the stream said of it. */
-const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
+const merged = (t: DevTurn, e: DevTurn): DevTurn => withPictures({
   ...t,
   id: e.id,
   // Read as the turn ends, a transcript may still lack its last steps; some never name a call.
@@ -281,11 +283,12 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.usage ? { usage: e.usage } : {}),
   ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}),
   ...(e.cards ? { cards: e.cards } : {}),
-  ...(!t.images && e.images ? { images: e.images } : {}),
+  // What this page sent is here already; the transcript only names it.
+  ...(e.images ? { images: e.images } : {}),
   ...(e.error ? { error: e.error } : {}),
   ...(e.run ? { run: e.run } : {}),
   ...(e.end !== "done" ? { end: e.end } : {}),
-});
+}, "", [], t);
 
 /**
  * Whether `turn` is what `run` asked. A run may die before its message reaches the transcript, and the newest turn
@@ -300,6 +303,31 @@ export function isTurnOf(turn: DevTurn | undefined, run: { id: string; message: 
   // The same words may be said twice: without a time, one that has an answer of its own is an earlier one.
   const closing = closingText(turn);
   return !closing || !!errorSaid(closing) || repeatsError(closing, run.error);
+}
+
+/** A message with pictures this page sent, and the run it began or was added to. */
+export type SentPictures = { run: string; text: string; images: ChatImage[]; added?: true };
+
+/**
+ * A turn seen here with its pictures, of which a run's stream says nothing: those this page sent in `run`, else
+ * those the transcript's turn (`told`) names.
+ */
+export function withPictures(turn: DevTurn, run: string, sent: SentPictures[], told?: DevTurn): DevTurn {
+  const mine = sent.filter((s) => s.run === run);
+  const images = turn.images ?? mine.find((s) => !s.added)?.images ?? told?.images;
+  const left = [
+    ...mine.flatMap((s) => (s.added ? [{ text: s.text.trim() || IMAGES_ALONE, images: s.images as TurnImage[] }] : [])),
+    ...(told?.steps ?? []).flatMap((s) => (s.kind === "steer" && s.images ? [{ text: s.text.trim(), images: s.images }] : [])),
+  ];
+  let changed = false;
+  const steps = !left.length ? turn.steps : turn.steps.map((s) => {
+    if (s.kind !== "steer" || s.images) return s;
+    const at = left.findIndex((x) => x.text === s.text.trim());
+    if (at < 0) return s;
+    changed = true;
+    return { ...s, images: left.splice(at, 1)[0]!.images };
+  });
+  return changed || images !== turn.images ? { ...turn, steps, ...(images ? { images } : {}) } : turn;
 }
 
 const marked = (t: DevTurn): boolean => t.steps.some((s) => s.kind === "compact");

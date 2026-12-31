@@ -25,7 +25,7 @@ const saved = object({
   at: number,
   talks: record(object({
     queue: array(turn),
-    added: optional(array(object({ text: string, run: string, since: optional(number) }))),
+    added: optional(array(object({ text: string, images: optional(array(image)), run: string, since: optional(number), lostImages: optional(number) }))),
     // A request says itself what was written, and pictures are kept once.
     going: array(object({ turn: optional(turn), post: optional(object({ id: string, url: string, body: string })), lostImages: optional(number) })),
     lostImages: optional(number),
@@ -49,7 +49,7 @@ function wordsOnly(talks: Record<string, Unsent>): Record<string, Unsent> {
   };
   return Object.fromEntries(Object.entries(talks).map(([key, u]) => [key, {
     queue: u.queue.map(plain),
-    ...(u.added ? { added: u.added } : {}),
+    ...(u.added ? { added: u.added.map((a) => ({ ...a, images: [], lostImages: (a.lostImages ?? 0) + a.images.length })) } : {}),
     lostImages: (u.lostImages ?? 0) + count(u.queue),
     going: u.going.map((g) => ({ turn: plain(g.turn), ...(g.post ? { post: g.turn.images.length ? strip(g.post) : g.post } : {}), lostImages: (g.lostImages ?? 0) + g.turn.images.length })),
   }]));
@@ -86,7 +86,7 @@ export class UnsentBook {
     const whole = written(talks, this.now());
     if (whole.length <= DRAFT_IMAGE_CHARS && this.shelve(key, whole)) return true;
     const lean = wordsOnly(talks);
-    const all = Object.values(lean).every((u) => !u.lostImages && u.going.every((g) => !g.lostImages));
+    const all = Object.values(lean).every((u) => !u.lostImages && !u.added?.some((a) => a.lostImages) && u.going.every((g) => !g.lostImages));
     return this.shelve(key, written(lean, this.now())) && all;
   }
 
@@ -120,7 +120,7 @@ export class UnsentBook {
     try {
       const r = decode(this.shelf()?.getItem(key) ?? "", saved, "unsent messages");
       if (this.now() - r.at > KEEP_MS) return null;
-      return Object.fromEntries(Object.entries(r.talks).map(([talk, u]) => [talk, { ...u, going: u.going.flatMap((g) => (g.post || g.turn ? [{ ...g, turn: g.turn ?? turnIn(g.post!.body) }] : [])) }]));
+      return Object.fromEntries(Object.entries(r.talks).map(([talk, u]) => [talk, { ...u, added: u.added?.map((a) => ({ ...a, images: a.images ?? [] })), going: u.going.flatMap((g) => (g.post || g.turn ? [{ ...g, turn: g.turn ?? turnIn(g.post!.body) }] : [])) }]));
     } catch {
       return null;
     }

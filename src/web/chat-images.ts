@@ -1,6 +1,8 @@
-import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES, MAX_CHAT_IMAGE_BYTES, parseChatImages, type ChatImage } from "../space/agents/images.ts";
+import { CHAT_IMAGE_TYPES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES, MAX_CHAT_IMAGE_BYTES, parseChatImages, type ChatImage, type SentImage } from "../space/agents/images.ts";
 import type { useLang } from "./i18n.ts";
 export type { ChatImage };
+/** A picture of a message: its bytes where this page sent it, else the name its transcript gives it. */
+export type TurnImage = ChatImage | SentImage;
 export const imageURL = (image: ChatImage) => `data:${image.mediaType};base64,${image.data}`;
 
 /** A file that did not become a picture of the message, and why: no picture this browser reads, one too many, or too much together. */
@@ -91,3 +93,18 @@ export function leftWords(left: LeftOut[], t: ReturnType<typeof useLang>["t"]): 
   const of = (why: LeftOut["why"]) => left.filter((x) => x.why === why).map((x) => x.name).join(t("chat.imageLeft.and"));
   return (["kind", "many", "size"] as const).flatMap((why) => (of(why) ? [t(`chat.imageLeft.${why}`, { names: of(why) })] : [])).join(" ");
 }
+
+/** Where a picture the person sent earlier is served from: its session's image route. */
+export const sentImageURL = (base: string, sid: string, id: string) => `${base}/sessions/${encodeURIComponent(sid)}/image?sent=${encodeURIComponent(id)}`;
+
+/** Pictures to send again: those this page only knows by name are read first. */
+export const wholeImages = (images: TurnImage[], at: ((id: string) => string) | null): Promise<ChatImage[]> =>
+  Promise.all(images.map(async (image, i) => {
+    if ("data" in image) return image;
+    const r = at && (await fetch(at(image.id)));
+    if (!r?.ok) throw new Error(`picture ${i + 1}: ${r ? `HTTP ${r.status}` : "not here"}`);
+    const name = `image-${i + 1}.${image.mediaType.split("/")[1]}`;
+    const whole = await pictureOf(new Blob([await r.arrayBuffer()], { type: image.mediaType }), name);
+    if (!whole) throw new Error(`picture ${i + 1}: not a picture`);
+    return whole;
+  }));

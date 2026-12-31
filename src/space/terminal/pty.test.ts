@@ -155,7 +155,8 @@ for (const backend of ["helper", "python"] as const) {
         });
         // The file, not the screen: macOS leaves some of its echo out while a terminal's output is full.
         expect((await Bun.file(join(got, "in")).text()) === text).toBe(true);
-        expect(r.out.length).toBeGreaterThan(text.length * 1.5);
+        // So of the echo only that there was some: tee's own output is the text with a "\r" a line.
+        expect(r.out.length).toBeGreaterThan(text.length * 1.1);
         expect(r.code).toBe(0);
       } finally {
         await rm(got, { recursive: true, force: true });
