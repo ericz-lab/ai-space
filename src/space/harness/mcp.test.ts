@@ -1,0 +1,188 @@
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connectMcp, loadMcpConfigs, type McpConfig, type McpOptions, type McpServers, toolName } from "./mcp.ts";
+import { loadSettings } from "./settings.ts";
+import { fakeMcp } from "./testing-mcp.ts";
+import type { ToolContext } from "./types.ts";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-mcp-")));
+const open: McpServers[] = [];
+const stops: (() => void)[] = [];
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((s) => s.close()));
+  for (const stop of stops.splice(0)) stop();
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const stdio = (...args: string[]): McpConfig => ({ type: "stdio", command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts"), ...args], env: { OWN: "yes" } });
+const connect = async (configs: Record<string, McpConfig>, more: Partial<McpOptions> = {}) => {
+  const servers = connectMcp(configs, { cwd: base, env: { PATH: process.env.PATH, ANTHROPIC_AUTH_TOKEN: "k" }, startMs: 4000, ...more });
+  open.push(servers);
+  await servers.ready;
+  return servers;
+};
+const call = (servers: McpServers, name: string, input: unknown = {}, signal = new AbortController().signal) => {
+  const tool = servers.tools.find((t) => t.name === name)!;
+  const parsed = tool.parse(input);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return tool.run(parsed.input, { signal, home: base, sessionId: "s", toolUseId: "t" } as ToolContext);
+};
+
+/** The fake server over HTTP: answers as JSON or as an event stream, with a session it may forget. */
+function web(kind: "json" | "sse") {
+  const fake = fakeMcp();
+  const seen: { method: string; session: string | null; auth: string | null }[] = [];
+  const state = { session: "s1", deleted: 0 };
+  let push: ((m: object) => void) | undefined;
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      const session = req.headers.get("mcp-session-id");
+      seen.push({ method: req.method, session, auth: req.headers.get("authorization") });
+      if (req.method === "DELETE") return state.deleted++, new Response();
+      if (req.method === "GET") {
+        if (kind === "json") return new Response(null, { status: 405 });
+        return new Response(new ReadableStream({ start: (c) => void ((push = (m) => c.enqueue(`event: message\ndata: ${JSON.stringify(m)}\n\n`)), c.enqueue(": hello\n\n")) }), { headers: { "content-type": "text/event-stream" } });
+      }
+      const m = (await req.json()) as { id?: number; method: string };
+      if (m.method !== "initialize" && session !== state.session) return new Response("unknown session", { status: 404 });
+      const said: object[] = [];
+      fake.take(m, (x) => said.push(x));
+      const own = said.filter((x) => "id" in x);
+      for (const x of said) if (!("id" in x)) push?.(x);
+      if (m.id === undefined) return new Response(null, { status: 202 });
+      const headers = { "mcp-session-id": state.session };
+      return kind === "json" ? Response.json(own[0] ?? {}, { headers }) : new Response(own.map((x) => `data: ${JSON.stringify(x)}\n\n`).join(""), { headers: { ...headers, "content-type": "text/event-stream" } });
+    },
+  });
+  stops.push(() => void server.stop(true));
+  return { config: { type: "http", url: `${server.url}mcp`, headers: { Authorization: "Bearer x" } } satisfies McpConfig, seen, state };
+}
+
+describe("over stdio", () => {
+  test("lists every page of tools and calls them", async () => {
+    const s = await connect({ "my server": stdio() });
+    expect(s.servers).toMatchObject([{ name: "my server", status: "connected", instructions: "Say please." }]);
+    expect(s.tools.map((t) => t.name)).toEqual(["echo", "grow", "fail", "slow", "die", "big", "picture", "env", "need"].map((n) => `mcp__my_server__${n}`));
+    const echo = s.tools[0]!;
+    expect(echo.access({}, {} as ToolContext)).toEqual({ kind: "mcp", server: "my server", readOnly: true });
+    expect(await call(s, "mcp__my_server__echo", { n: "5", list: "[1]", text: "5" })).toEqual({ content: '{"n":5,"list":[1],"text":"5"}' });
+    expect(await call(s, "mcp__my_server__fail")).toEqual({ content: "it went wrong", isError: true });
+    expect(s.tools.find((t) => t.name.endsWith("need"))!.parse({})).toEqual({ ok: false, error: "a is missing" });
+    expect(JSON.parse(String((await call(s, "mcp__my_server__env")).content))).toEqual({ cwd: base, key: null, own: "yes", cancelled: [] });
+    expect((await call(s, "mcp__my_server__picture")).content).toEqual([{ type: "text", text: "[audio: audio/wav that cannot be shown here]\ninside" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "aGk=" } }]);
+  });
+
+  test("keeps a long answer in a file", async () => {
+    const { content } = await call(await connect({ s: stdio() }), "mcp__s__big");
+    expect(String(content).length).toBeLessThan(31_000);
+    expect(readFileSync(/is in (\S+):/.exec(String(content))![1]!, "utf8")).toHaveLength(100_008);
+  });
+
+  test("takes the tools anew when the server says they changed", async () => {
+    let changes = 0;
+    const s = await connect({ s: stdio() }, { onChange: () => changes++ });
+    const before = changes;
+    await call(s, "mcp__s__grow");
+    for (let i = 0; i < 100 && changes === before; i++) await Bun.sleep(10);
+    expect(s.tools.map((t) => t.name)).toContain("mcp__s__late");
+  });
+
+  test("a call without an answer ends in time or when the person stops it, and the server is told", async () => {
+    const s = await connect({ s: { ...stdio(), timeout: 80 } });
+    expect(await call(s, "mcp__s__slow")).toEqual({ isError: true, content: "slow of the MCP server s failed: no answer to tools/call within 0.1 seconds" });
+    expect((await call(s, "mcp__s__slow", {}, AbortSignal.timeout(20))).isError).toBe(true);
+    expect(JSON.parse(String((await call(s, "mcp__s__env")).content)).cancelled).toHaveLength(2);
+  });
+
+  test("a server that dies is an error with its last words, and the next call starts it again", async () => {
+    const s = await connect({ s: stdio() });
+    const died = await call(s, "mcp__s__die");
+    expect(died.isError).toBe(true);
+    expect(died.content).toContain("exit code 3");
+    expect(died.content).toContain("Segmentation something");
+    expect(s.servers[0]!.status).toBe("failed");
+    expect(await call(s, "mcp__s__echo", { n: 1 })).toEqual({ content: '{"n":1}' });
+    expect(s.servers[0]!.status).toBe("connected");
+  });
+
+  test("servers that cannot start say why and do not hold up the others", async () => {
+    const s = await connect({ dead: stdio("die"), none: { type: "stdio", command: "/no/such/program", args: [], env: {} }, mute: stdio("mute"), ok: stdio() }, { startMs: 1500 });
+    const error = Object.fromEntries(s.servers.map((v) => [v.name, v.error]));
+    expect(error.dead).toContain("no licence found");
+    expect(error.none).toContain("could not be started");
+    expect(error.mute).toContain("no answer to initialize");
+    expect(error.ok).toBeUndefined();
+    expect(s.tools.length).toBe(9);
+  });
+
+  test("closing ends the program", async () => {
+    const s = await connect({ s: stdio() });
+    await s.close();
+    expect((await call(s, "mcp__s__echo")).content).toContain("not available");
+  });
+});
+
+describe("over HTTP", () => {
+  for (const kind of ["json", "sse"] as const) {
+    test(`answers as ${kind}, with the session and the headers of its entry`, async () => {
+      const { config, seen, state } = web(kind);
+      const s = await connect({ s: config });
+      expect(s.tools.length).toBe(9);
+      expect(await call(s, "mcp__s__echo", { n: 1 })).toEqual({ content: '{"n":1}' });
+      expect(seen[0]).toEqual({ method: "POST", session: null, auth: "Bearer x" });
+      expect(seen.at(-1)).toEqual({ method: "POST", session: "s1", auth: "Bearer x" });
+      expect((await call(s, "mcp__s__slow")).content).toContain("without a result");
+      await s.close();
+      expect(state.deleted).toBe(1);
+    });
+  }
+  test("hears of changed tools on the server's own stream", async () => {
+    const s = await connect({ s: web("sse").config });
+    await Bun.sleep(50);
+    await call(s, "mcp__s__grow");
+    for (let i = 0; i < 100 && s.tools.length === 9; i++) await Bun.sleep(10);
+    expect(s.tools.length).toBe(10);
+  });
+  test("opens another session when the server forgot this one", async () => {
+    const { config, state } = web("json");
+    const s = await connect({ s: config });
+    state.session = "s2";
+    expect((await call(s, "mcp__s__echo")).content).toContain("404");
+    expect(await call(s, "mcp__s__echo")).toEqual({ content: "{}" });
+  });
+  test("a refused access and a dead address are errors", async () => {
+    const no = Bun.serve({ port: 0, fetch: () => new Response("who?", { status: 401 }) });
+    stops.push(() => void no.stop(true));
+    const s = await connect({ a: { type: "http", url: String(no.url), headers: {} }, b: { type: "http", url: "http://127.0.0.1:1/", headers: {} } });
+    expect(s.servers.map((v) => v.status)).toEqual(["failed", "failed"]);
+    expect(s.servers[0]!.error).toContain("HTTP 401");
+    expect(s.servers[1]!.error).toContain("cannot be reached");
+  });
+});
+
+test("names fit the model's API", () => {
+  expect(toolName("a.b c", "d/e")).toBe("mcp__a_b_c__d_e");
+  const long = toolName("server", "x".repeat(80));
+  expect(long).toHaveLength(64);
+  expect(long).not.toBe(toolName("server", "x".repeat(81)));
+});
+
+test("servers come from the person, from a trusted project and from the command line", async () => {
+  const home = join(base, "home"), cwd = join(base, "project");
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  await Bun.write(join(home, "settings.json"), JSON.stringify({ mcpServers: { mine: { command: "a", args: ["${X}", "${Y:-y}"] }, sse: { type: "sse", url: "http://a" }, unset: { command: "${NO_SUCH}" } } }));
+  await Bun.write(join(cwd, ".mcp.json"), JSON.stringify({ mcpServers: { theirs: { type: "http", url: "http://b", headers: { K: "${X}" } }, off: { command: "c", disabled: true } } }));
+  const env = { HOME: base, X: "x" };
+  const load = async (more: object = {}, flag?: string) => loadMcpConfigs({ home, cwd, env, settings: await loadSettings({ home, cwd, env, flag }), ...more });
+  const mine = { type: "stdio", command: "a", args: ["x", "y"], env: {} };
+  const first = await load();
+  expect(first.configs).toEqual({ mine } as never);
+  expect(first.notes.join("\n")).toMatch(/not trusted[\s\S]*trustedDirectories[\s\S]*"sse" is not supported[\s\S]*NO_SUCH is not set/);
+  expect((await load({}, JSON.stringify({ trustedDirectories: [cwd] }))).configs).toEqual({ mine, theirs: { type: "http", url: "http://b", headers: { K: "x" } } } as never);
+  expect(Object.keys((await load({ strict: true, files: ['{"mcpServers":{"f":{"command":"d"}}}'] })).configs)).toEqual(["f"]);
+  expect(load({ files: ["nope.json"] })).rejects.toThrow("no file");
+});

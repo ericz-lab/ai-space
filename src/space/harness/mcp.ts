@@ -163,7 +163,7 @@ class Server {
     // A connection given up may still speak; only the present one counts.
     const ends: Ends = {
       take: (message) => (this.line === mine ? this.take(message) : undefined),
-      ended: (why) => (this.line === mine ? this.lost(why) : undefined),
+      ended: (why) => (this.line === mine ? void this.lost(why) : undefined),
     };
     try {
       mine = this.config.type === "stdio" ? stdioLine(this.config, this.o, ends) : httpLine(this.config, ends);
@@ -177,7 +177,7 @@ class Server {
       this.o.onChange?.();
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      this.lost(why);
+      void this.lost(why);
       throw new McpError(this.error ?? why);
     }
   }
@@ -254,15 +254,15 @@ class Server {
     else rpc.done(fieldsOrNull(m.result) ?? {});
   }
 
-  /** The connection is gone: what waits is answered, and the next call tries anew. Its tools stay known. */
-  private lost(why: string): void {
+  /** The connection is gone: what waits is answered, and the next call tries anew. Its tools stay known. Settles when it is closed. */
+  private lost(why: string): Promise<void> {
     const { line } = this;
     this.line = null;
     this.status = "failed";
     this.error = why;
     for (const rpc of [...this.waiting.values()]) rpc.fail(new McpError(why));
-    void line?.close().catch(() => {});
     if (!this.closed) this.o.onChange?.();
+    return line?.close().catch(() => {}) ?? Promise.resolve();
   }
 
   private tool(name: string, doc: Fields): Tool {
@@ -294,9 +294,7 @@ class Server {
 
   async close(): Promise<void> {
     this.closed = true;
-    const { line } = this;
-    this.lost("the session is ending");
-    await line?.close().catch(() => {});
+    await this.lost("the session is ending");
   }
 }
 

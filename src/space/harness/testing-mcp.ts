@@ -1,0 +1,62 @@
+/**
+ * A small MCP server for the tests of mcp.ts: `bun testing-mcp.ts [mode]` over stdio, `fakeMcp()` for HTTP.
+ * Modes: `die` ends at once with words on stderr, `mute` never answers.
+ */
+type Message = { id?: number | string; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; cursor?: string } };
+type Say = (message: object) => void;
+
+const text = (text: string, more: object = {}) => ({ content: [{ type: "text", text }], ...more });
+const tool = (name: string, properties: object = {}, more: object = {}) => ({ name, description: `Does ${name}`, inputSchema: { type: "object", properties }, ...more });
+
+export function fakeMcp() {
+  let extra = false;
+  const cancelled: unknown[] = [];
+  /** Answers one message through `say`; `slow` never answers. */
+  const take = (m: Message, say: Say) => {
+    const reply = (result: object) => say({ jsonrpc: "2.0", id: m.id, result });
+    if (m.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "fake", version: "1" }, instructions: "Say please." });
+    if (m.method === "notifications/cancelled") return void cancelled.push(m.params);
+    if (m.method === "tools/list") {
+      if (!m.params?.cursor) return reply({ tools: [tool("echo", { n: { type: "number" }, list: { type: "array" }, text: { type: "string" } }, { annotations: { readOnlyHint: true } }), tool("grow")], nextCursor: "2" });
+      return reply({ tools: [tool("fail"), tool("slow"), tool("die"), tool("big"), tool("picture"), tool("env"), tool("need", { a: { type: "string" } }, { inputSchema: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } }), ...(extra ? [tool("late")] : [])] });
+    }
+    if (m.method !== "tools/call") return m.id === undefined ? undefined : say({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no such method" } });
+    switch (m.params?.name) {
+      case "echo":
+        return reply(text(JSON.stringify(m.params.arguments)));
+      case "grow":
+        extra = true;
+        say({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+        return reply(text("grown"));
+      case "fail":
+        return reply(text("it went wrong", { isError: true }));
+      case "slow":
+        return;
+      case "die":
+        console.error("Segmentation something");
+        process.exit(3);
+        break;
+      case "big":
+        return reply(text(`start${"x".repeat(100_000)}end`));
+      case "picture":
+        return reply({ content: [{ type: "image", mimeType: "image/png", data: "aGk=" }, { type: "audio", mimeType: "audio/wav", data: "aGk=" }, { type: "resource", resource: { uri: "a://b", text: "inside" } }] });
+      case "env":
+        return reply(text(JSON.stringify({ cwd: process.cwd(), key: process.env.ANTHROPIC_AUTH_TOKEN ?? null, own: process.env.OWN ?? null, cancelled })));
+    }
+    say({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "no such tool" } });
+  };
+  return { take, cancelled };
+}
+
+if (import.meta.main) {
+  const mode = process.argv[2];
+  if (mode === "die") {
+    console.error("no licence found");
+    process.exit(1);
+  }
+  const server = fakeMcp();
+  console.log("Fake server 1.0 ready");
+  for await (const line of console) {
+    if (mode !== "mute") server.take(JSON.parse(line), (m) => console.log(JSON.stringify(m)));
+  }
+}
