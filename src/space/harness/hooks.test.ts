@@ -2,10 +2,11 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WINDOWS } from "../testing.ts";
 import { createHooks } from "./hooks.ts";
 import type { HookEvent } from "./settings.ts";
 
-const cwd = realpathSync(mkdtempSync(join(tmpdir(), "harness-hooks-")));
+const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-hooks-")));
 afterAll(() => rmSync(cwd, { recursive: true, force: true }));
 const signal = new AbortController().signal;
 let notes: string[] = [];
@@ -19,10 +20,10 @@ const before = (command: string | string[], matcher?: string) => make("PreToolUs
 
 describe("PreToolUse", () => {
   test("gets the call as JSON and the project's directory, not the model's key", async () => {
-    const { block } = await before('cat >&2; echo " $CLAUDE_PROJECT_DIR $PWD ${ANTHROPIC_API_KEY-none}" >&2; exit 2');
+    const { block } = await before(`cat >&2; echo " $CLAUDE_PROJECT_DIR $(pwd${WINDOWS ? " -W" : ""}) \${ANTHROPIC_API_KEY-none}" >&2; exit 2`);
     const [doc, rest] = [block!.slice(0, block!.lastIndexOf("}") + 1), block!.slice(block!.lastIndexOf("}") + 1)];
     expect(JSON.parse(doc)).toEqual({ session_id: "s1", transcript_path: "", cwd, permission_mode: "default", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
-    expect(rest.trim()).toBe(`${cwd} ${cwd} none`);
+    expect(rest.trim()).toBe(`${cwd} ${WINDOWS ? cwd.replaceAll("\\", "/") : cwd} none`);
   });
   test("exit code 2 refuses with stderr, 0 says nothing", async () => {
     expect(await before("echo no pushing >&2; exit 2")).toEqual({ block: "no pushing" });

@@ -18,6 +18,10 @@ afterAll(async () => {
   stopCommands();
   for (const { root, home } of made) await Promise.all([removeTemp(root), removeTemp(home)]);
 });
+/** Git Bash numbers its processes itself; this prints the system's number of one (`$!`, `$$`). */
+const pidOf = (name: string) => (WINDOWS ? `cat /proc/${name}/winpid` : `echo ${name}`);
+const PWD = WINDOWS ? "pwd -W" : "pwd";
+const shown = (path: string) => (WINDOWS ? path.replaceAll("\\", "/") : path);
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -27,7 +31,7 @@ const alive = (pid: number) => {
   }
 };
 
-describe.skipIf(WINDOWS)("Bash", () => {
+describe("Bash", () => {
   test("output in order, exit codes, and answers that are no failures", async () => {
     const ctx = fresh();
     const run = (command: string) => call(bashTool, { command }, ctx);
@@ -47,17 +51,19 @@ describe.skipIf(WINDOWS)("Bash", () => {
     mkdirSync(join(ctx.root, "a dir"));
     const run = async (command: string) => (await call(bashTool, { command }, ctx)).text;
     expect(await run("cd 'a dir' && X=1")).toBe(`The working directory is now ${join(ctx.root, "a dir")}.`);
-    expect(await run("pwd; echo \"[$X]\"")).toBe(`${join(ctx.root, "a dir")}\n[]`);
+    expect(await run(`${PWD}; echo "[$X]"`)).toBe(`${shown(join(ctx.root, "a dir"))}\n[]`);
     await run("echo hi > f.txt");
     expect((await call(readTool, { file_path: "f.txt" }, ctx)).text).toBe("1\thi");
-    expect(await run("cd / && pwd")).toBe(`/\n\nThe working directory is ${join(ctx.root, "a dir")} again: / is outside the directories of this conversation.`);
+    const outside = await run("cd / && pwd");
+    expect(outside).toStartWith(`/\n\nThe working directory is ${join(ctx.root, "a dir")} again: ${WINDOWS ? "" : "/ is "}`);
+    expect(outside).toEndWith(" is outside the directories of this conversation.");
     expect(await run("cd ..; exit 0")).toContain(`now ${ctx.root}.`);
     // Another agent has a shell of its own.
     await run("cd 'a dir'");
     // Permissions judge a command where it will run.
     expect(bashTool.access({ command: "cat ../x" }, ctx)).toEqual({ kind: "command", command: "cat ../x", cwd: join(ctx.root, "a dir") });
     expect(["cd x", "ls", "rm x"].map((command) => bashTool.parallel!({ command }))).toEqual([false, true, false]);
-    expect((await call(bashTool, { command: "pwd" }, { ...ctx, files: fresh().files })).text).toBe(ctx.root);
+    expect((await call(bashTool, { command: PWD }, { ...ctx, files: fresh().files })).text).toBe(shown(ctx.root));
   });
 
   test("the model's keys are not in the environment", async () => {
@@ -81,7 +87,7 @@ describe.skipIf(WINDOWS)("Bash", () => {
 
   test("a timeout ends the whole group", async () => {
     const ctx = fresh(), started = Date.now();
-    const got = await call(bashTool, { command: "echo start; sleep 30 & echo $!; wait", timeout: 1 }, ctx);
+    const got = await call(bashTool, { command: `echo start; sleep 30 & ${pidOf("$!")}; wait`, timeout: 1 }, ctx);
     expect(got.isError).toBe(true);
     expect(got.text).toMatch(/^start\n\d+\n\nThe command was stopped after 1 s, its timeout/);
     expect(Date.now() - started).toBeLessThan(2500);
@@ -111,7 +117,7 @@ describe.skipIf(WINDOWS)("Bash", () => {
 
   test("KillShell stops what a command left running", async () => {
     const ctx = fresh();
-    const got = await call(bashTool, { command: "sleep 30 >/dev/null & echo $!" }, ctx);
+    const got = await call(bashTool, { command: `sleep 30 >/dev/null & ${pidOf("$!")}` }, ctx);
     const pid = Number(/^\d+$/m.exec(got.text)![0]), id = /shell_id "(\d+)"/.exec(got.text)![1]!;
     expect((await call(killShellTool, { shell_id: id }, ctx)).text).toStartWith("Stopped");
     await Bun.sleep(100);
@@ -121,7 +127,7 @@ describe.skipIf(WINDOWS)("Bash", () => {
 
   test("a server started with & lives on, writes on, and ends with the conversation", async () => {
     const ctx = fresh(), started = Date.now();
-    const got = await call(bashTool, { command: "(while :; do echo tick; sleep 0.05; done) & echo $!" }, ctx);
+    const got = await call(bashTool, { command: `(while :; do echo tick; sleep 0.05; done) & ${pidOf("$!")}` }, ctx);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(got.text).toContain("is still running");
     const pid = Number(/^\d+$/m.exec(got.text)![0]), path = /goes to (\S+)\. KillShell/.exec(got.text)![1]!;
@@ -190,7 +196,7 @@ describe.skipIf(WINDOWS)("the sandbox", () => {
   });
 });
 
-describe.skipIf(WINDOWS)("background", () => {
+describe("background", () => {
   test("reports when it ends, and shows what is new", async () => {
     const reports: string[] = [];
     const jobs = createJobs({ onReport: (_, r) => void reports.push(r) }), ctx = fresh({ jobs });
@@ -208,12 +214,12 @@ describe.skipIf(WINDOWS)("background", () => {
   test("is stopped by KillShell, and an unknown id names the known ones", async () => {
     const reports: string[] = [];
     const jobs = createJobs({ onReport: (_, r) => void reports.push(r) }), ctx = fresh({ jobs });
-    const got = await call(bashTool, { command: "echo $$; sleep 30", run_in_background: true }, ctx);
+    const got = await call(bashTool, { command: `${pidOf("$$")}; sleep 30`, run_in_background: true }, ctx);
     const id = /as (bash_\w+)\./.exec(got.text)![1]!;
     await Bun.sleep(100);
     const pid = Number(jobs.output(id));
     expect(alive(pid)).toBe(true);
-    expect((await call(killShellTool, { shell_id: "bash_1" }, ctx)).text).toContain(`${id} (echo $$; sleep 30, running)`);
+    expect((await call(killShellTool, { shell_id: "bash_1" }, ctx)).text).toContain(`${id} (${pidOf("$$")}; sleep 30, running)`);
     expect((await call(killShellTool, { bash_id: id }, ctx)).text).toContain("Stopped");
     await jobs.stopAll();
     await Bun.sleep(100);

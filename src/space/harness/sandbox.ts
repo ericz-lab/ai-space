@@ -1,6 +1,7 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { hostShell } from "../host-tools.ts";
 import { guardedBelow, realTarget, within } from "./real-path.ts";
 import { secretPaths, spacePorts } from "./secrets.ts";
 import type { Sandbox } from "./types.ts";
@@ -23,9 +24,8 @@ const SPACE_TOKEN = /^SPACE_\w*TOKEN$/;
 
 /** The shell every command runs in, without the person's profile; Git for Windows brings one along. */
 export function shellArgv(command: string): string[] {
-  const shell = existsSync("/bin/bash") ? "/bin/bash" : Bun.which("bash");
-  if (shell) return [shell, "-c", command];
-  return process.platform === "win32" ? ["cmd.exe", "/d", "/s", "/c", command] : ["/bin/sh", "-c", command];
+  if (process.platform === "win32") return [hostShell("bash"), "-c", command];
+  return [existsSync("/bin/bash") ? "/bin/bash" : (Bun.which("bash") ?? "/bin/sh"), "-c", command];
 }
 
 const NONE: Sandbox = { kind: "none", wrap: shellArgv };

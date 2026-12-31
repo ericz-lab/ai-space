@@ -1,9 +1,12 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hostShell } from "../../host-tools.ts";
 import { callsSpace, commandNetwork, isReadOnlyCommand } from "../command.ts";
 import { allowedDir, setShellDir, shellDir } from "../files.ts";
 import { MAX_OUTPUT_BYTES, OutputFile, plainText } from "../output.ts";
+import { beginGroup, OWN_GROUP, signalGroup } from "../process-group.ts";
+import { realTarget } from "../real-path.ts";
 import type { Jobs, Tool, ToolContext, ToolOutcome } from "../types.ts";
 import { defineTool, failed } from "./define.ts";
 
@@ -18,26 +21,21 @@ const GRACE_MS = 700;
 /** The process groups of commands that may still have something running: a group outlives its shell (`server &`). */
 const groups = new Set<number>();
 
-function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(WINDOWS ? pid : -pid, signal);
-    return true;
-  } catch {
-    // ESRCH: nothing left. EPERM on macOS: only processes that have ended and wait for their parent.
-    groups.delete(pid);
-    return false;
-  }
+function signal(pid: number, what: NodeJS.Signals | 0): boolean {
+  const runs = signalGroup(pid, what);
+  if (!runs) groups.delete(pid);
+  return runs;
 }
 
 async function killGroup(pid: number): Promise<void> {
-  signalGroup(pid, "SIGTERM");
-  for (const until = Date.now() + GRACE_MS; Date.now() < until; await Bun.sleep(20)) if (!signalGroup(pid, 0)) return;
-  signalGroup(pid, "SIGKILL");
+  signal(pid, "SIGTERM");
+  for (const until = Date.now() + GRACE_MS; Date.now() < until; await Bun.sleep(20)) if (!signal(pid, 0)) return;
+  signal(pid, "SIGKILL");
 }
 
 /** Ends everything commands left running and removes their temporary directories. For the end of the process; safe to call more than once. */
 export function stopCommands(): void {
-  for (const pid of [...groups]) signalGroup(pid, "SIGTERM");
+  for (const pid of [...groups]) signal(pid, "SIGTERM");
   for (const dir of temps.values()) rmSync(dir, { recursive: true, force: true });
   temps.clear();
 }
@@ -93,11 +91,12 @@ const writable = (ctx: ToolContext) => [ctx.cwd, ...ctx.dirs, tempOf(ctx.session
 async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opts: { signal: AbortSignal; ms?: number; cwdFile?: string }): Promise<Ended> {
   const temp = tempOf(ctx.sessionId), cwd = shellDir(ctx);
   // With `eval`, a message of the shell about the command shows the command and none of this.
-  const keep = opts.cwdFile ? `trap ${quoted(`pwd -P >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
+  const keep = opts.cwdFile ? `trap ${quoted(`pwd ${WINDOWS ? "-W" : "-P"} >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
   const script = `exec 2>&1; ${keep}eval ${quoted(what.command)}`;
-  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : [Bun.which("bash") ?? "sh", "-c", script];
+  const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : [WINDOWS ? hostShell("bash") : (Bun.which("bash") ?? "sh"), "-c", script];
   // `detached`: a session of its own. The whole group can be ended, and there is no terminal to ask at: `sudo`, `ssh` and the like fail instead of waiting.
-  const proc = Bun.spawn(argv, { cwd, env: commandEnv(ctx.env, temp), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: !WINDOWS, windowsHide: true });
+  const proc = Bun.spawn(argv, { cwd, env: commandEnv(ctx.env, temp), stdin: "ignore", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+  beginGroup(proc.pid);
   groups.add(proc.pid);
   let why: Ended["why"] = "ended";
   let killing: Promise<void> | undefined;
@@ -138,10 +137,10 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
     clearTimeout(timer);
     opts.signal.removeEventListener("abort", stop);
   }
-  // In bubblewrap everything ends with the command, a moment after it.
-  for (let i = 0; i < 40 && ctx.sandbox.kind === "bubblewrap" && sandboxed(what, ctx) && signalGroup(proc.pid, 0); i++) await Bun.sleep(5);
-  const left = signalGroup(proc.pid, 0);
-  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" && !WINDOWS ? proc.pid : null };
+  // In bubblewrap everything ends with the command, a moment after it; so does the console Windows gave it.
+  for (let i = 0; i < 40 && (WINDOWS || (ctx.sandbox.kind === "bubblewrap" && sandboxed(what, ctx))) && signal(proc.pid, 0); i++) await Bun.sleep(5);
+  const left = signal(proc.pid, 0);
+  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" ? proc.pid : null };
 }
 
 // ---------------------------------------------------------------- what the model is told
@@ -185,11 +184,12 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
   else file.remove();
-  const now = (await Bun.file(cwdFile).text().catch(() => "")).replace(/\n$/, "");
+  const written = (await Bun.file(cwdFile).text().catch(() => "")).replace(/\n$/, "");
+  const now = written && WINDOWS ? realTarget(written) : written;
   rmSync(cwdFile, { force: true });
-  if (now && now !== realpathSync(before)) {
+  if (now && now !== (WINDOWS ? realTarget(before) : realpathSync(before))) {
     if (allowedDir(ctx, now)) {
-      setShellDir(ctx, now === realpathSync(ctx.cwd) ? ctx.cwd : now);
+      setShellDir(ctx, now === (WINDOWS ? realTarget(ctx.cwd) : realpathSync(ctx.cwd)) ? ctx.cwd : now);
       notes.push(`The working directory is now ${shellDir(ctx)}.`);
     } else notes.push(`The working directory is ${before} again: ${now} is outside the directories of this conversation.`);
   }
@@ -321,7 +321,7 @@ export const killShellTool = defineTool({
       // Left running by `command &`: no job, but known by its group. Only what Bash started is in `groups`.
       const group = /^\d+$/.test(input.shell_id) ? Number(input.shell_id) : 0;
       if (!groups.has(group)) return unknownJob(input.shell_id, ctx);
-      const there = signalGroup(group, 0);
+      const there = signal(group, 0);
       await killGroup(group);
       return { content: there ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
     }

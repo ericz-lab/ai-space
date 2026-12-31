@@ -166,7 +166,7 @@ export async function readEnvironment(opts: { cwd: string; dirs?: string[]; env?
     dirs: opts.dirs ?? [],
     git: await gitState(opts.cwd, env),
     platform: `${os} (${process.platform} ${release()}, ${process.arch})`,
-    shell: basename(env.SHELL ?? "").replace(/\.exe$/i, "") || (process.platform === "win32" ? "cmd" : "sh"),
+    shell: process.platform === "win32" ? "bash (Git for Windows: write paths as C:/x or /c/x)" : basename(env.SHELL ?? "") || "sh",
     day: localDay(opts.now),
     zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...(opts.model ? { model: opts.model } : {}),

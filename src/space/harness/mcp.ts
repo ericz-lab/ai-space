@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { array, boolean, type Decoder, decode, DecodeError, type Fields, fields, fieldsOrNull, isFields, number, object, optional, record, string } from "../decode.ts";
 import { cutMiddle, keepText, RESULT_CHARS } from "./output.ts";
+import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
 import { howToTrust, projectDirs, type Settings, trusted } from "./settings.ts";
 import type { ImageBlock, JsonSchema, TextBlock, Tool, ToolContext, ToolOutcome } from "./types.ts";
 
@@ -364,7 +365,8 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
   for (const [name, value] of Object.entries(o.env)) if (value !== undefined && !/^ANTHROPIC_(AUTH_TOKEN|API_KEY)$/.test(name)) env[name] = value;
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn([config.command, ...config.args], { cwd: o.cwd, env: { ...env, ...config.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32" });
+    proc = Bun.spawn([config.command, ...config.args], { cwd: o.cwd, env: { ...env, ...config.env }, stdin: "pipe", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+    beginGroup(proc.pid);
   } catch (e) {
     throw new McpError(`${config.command} could not be started: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -379,16 +381,10 @@ function stdioLine(config: McpConfig & { type: "stdio" }, o: McpOptions, ends: E
   });
   void proc.exited.then(async (code) => {
     await Promise.race([heard, Bun.sleep(200)]);
+    signalGroup(proc.pid, 0);
     ends.ended(`its program ended with ${proc.signalCode ?? `exit code ${code}`}${words.trim() ? `. Its last words:\n${words.trim()}` : ""}`);
   });
-  const kill = (signal: "SIGTERM" | "SIGKILL") => {
-    try {
-      if (process.platform === "win32") proc.kill();
-      else process.kill(-proc.pid, signal);
-    } catch {
-      /* it is gone */
-    }
-  };
+  const kill = (signal: "SIGTERM" | "SIGKILL") => void signalGroup(proc.pid, signal);
   return {
     async send(message) {
       if (proc.exitCode !== null || proc.killed) return;

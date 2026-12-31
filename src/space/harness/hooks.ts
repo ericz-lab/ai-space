@@ -1,4 +1,5 @@
 import { type Fields, fieldsOrNull } from "../decode.ts";
+import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
 import { shellArgv } from "./sandbox.ts";
 import type { HookCommand, HookEvent, HookSettings } from "./settings.ts";
 import type { PermissionMode, ToolOutcome } from "./types.ts";
@@ -128,17 +129,13 @@ function answer(event: HookEvent, stdout: string): Said {
 type Ended = { /** Null: stopped before its end. */ code: number | null; stdout: string; stderr: string };
 
 async function execute(hook: HookCommand, input: string, o: { cwd: string; env: Record<string, string>; signal: AbortSignal }): Promise<Ended> {
-  const proc = Bun.spawn(shellArgv(hook.command), { cwd: o.cwd, env: o.env, stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: process.platform !== "win32" });
+  const proc = Bun.spawn(shellArgv(hook.command), { cwd: o.cwd, env: o.env, stdin: "pipe", stdout: "pipe", stderr: "pipe", ...OWN_GROUP });
+  beginGroup(proc.pid);
   let stopped = false;
   const stop = () => {
     stopped = true;
-    try {
-      // Its own group: also what it started.
-      if (process.platform === "win32") proc.kill();
-      else process.kill(-proc.pid, "SIGKILL");
-    } catch {
-      /* it ended by itself */
-    }
+    // Also what it started.
+    signalGroup(proc.pid, "SIGKILL");
   };
   const timer = setTimeout(stop, Math.max(0.05, hook.timeout ?? TIMEOUT_S) * 1000);
   o.signal.addEventListener("abort", stop, { once: true });
@@ -163,5 +160,7 @@ async function execute(hook: HookCommand, input: string, o: { cwd: string; env: 
   } finally {
     clearTimeout(timer);
     o.signal.removeEventListener("abort", stop);
+    // Lets go of the group when nothing of it is left.
+    signalGroup(proc.pid, 0);
   }
 }

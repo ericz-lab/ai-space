@@ -7,7 +7,7 @@ import { loadSettings } from "./settings.ts";
 import { fakeMcp } from "./testing-mcp.ts";
 import type { ToolContext } from "./types.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-mcp-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-mcp-")));
 const open: McpServers[] = [];
 const stops: (() => void)[] = [];
 afterEach(async () => {
