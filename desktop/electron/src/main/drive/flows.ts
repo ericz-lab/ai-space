@@ -22,6 +22,7 @@ import { driveSettingsFlicker } from "./flicker-settings.ts";
 import { cdpClick, cdpKey, contentsCount, type DriveDeps, type Found, shellOf, sleep, within } from "./helpers.ts";
 import { driveLeave } from "./leave.ts";
 import { driveLanguage, driveTheme } from "./look.ts";
+import { drivePhone } from "./phone.ts";
 import { drivePopups } from "./popups.ts";
 import { drivePreview } from "./preview.ts";
 import { driveShell } from "./shell.ts";
@@ -36,6 +37,7 @@ export async function drive(d: DriveDeps, name: string): Promise<Found> {
   const sp = spaces.get(d.selected());
   if (!sp) return { ok: false, detail: "no Space" };
   if (name === "shell" || name.startsWith("shell-")) return driveShell(d, name, sp);
+  if (name === "phone" || name === "phone-not") return drivePhone(d, name, sp);
   if (name === "older") {
     // A Server from before the shell: the panel this client carries, with its tiles, and an app's tab.
     const text = async () => String((await panelFrame()?.executeJavaScript("document.body.innerText").catch(() => "")) ?? "");
