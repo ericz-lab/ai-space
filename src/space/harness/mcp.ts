@@ -11,7 +11,7 @@ import type { ImageBlock, JsonSchema, TextBlock, Tool, ToolContext, ToolOutcome 
 /**
  * MCP servers as tools `mcp__<server>__<tool>`: over stdio (a program the harness starts) and streamable HTTP. All
  * connect at once in the background; one that fails or dies is an error in its own calls, never the end of a turn,
- * and the next call starts it again.
+ * and the next call starts it again. One that never was there has no tools to call and is tried again by itself.
  */
 
 export type McpConfig =
@@ -22,6 +22,8 @@ export type McpServerView = { name: string; status: "pending" | "connected" | "f
 
 const PROTOCOL = "2025-06-18";
 const START_MS = 30_000;
+/** The pauses before a server that never was there is tried again. A program that ends at once would mostly end again (or ask for a login again), so it gets one more try. */
+const RETRY_MS = { http: [5_000, 15_000, 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000], stdio: [30_000] };
 const CALL_MS = 10 * 60_000;
 const MAX_DESCRIPTION = 2000;
 
@@ -97,7 +99,7 @@ function configOf(raw: unknown, where: string, env: Record<string, string | unde
 
 // ---------------------------------------------------------------- the servers
 
-export type McpOptions = { cwd: string; env: Record<string, string | undefined>; /** Milliseconds a server has to start, and one call has where its config says nothing. */ startMs?: number; callMs?: number; /** Tools or a server's state changed. */ onChange?(): void };
+export type McpOptions = { cwd: string; env: Record<string, string | undefined>; /** Milliseconds a server has to start, and one call has where its config says nothing. */ startMs?: number; callMs?: number; /** The pauses between the tries to reach a server that was not there. */ retryMs?: number[]; /** A server could not be reached when the session began. */ onFail?(server: string, why: string): void; /** Tools or a server's state changed. */ onChange?(): void };
 export type McpServers = {
   /** All servers have connected or failed. */
   ready: Promise<void>;
@@ -108,7 +110,7 @@ export type McpServers = {
 
 export function connectMcp(configs: Record<string, McpConfig>, o: McpOptions): McpServers {
   const servers = Object.entries(configs).map(([name, config]) => new Server(name, config, o));
-  const ready = Promise.all(servers.map((s) => s.connect().catch(() => {}))).then(() => {});
+  const ready = Promise.all(servers.map((s) => s.first())).then(() => {});
   /** The tools of all servers; of those that would have one name, only the tool that is called so itself keeps it. */
   const named = (): NamedTool[] => {
     const all = servers.flatMap((s) => s.tools);
@@ -153,6 +155,7 @@ class Server {
   private readonly waiting = new Map<number, Rpc>();
   private nextId = 1;
   private closed = false;
+  private again: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     readonly name: string,
@@ -162,6 +165,22 @@ class Server {
 
   view(): Omit<McpServerView, "tools"> {
     return { name: this.name, status: this.status, ...(this.error ? { error: this.error } : {}), ...(this.instructions ? { instructions: this.instructions } : {}) };
+  }
+
+  /** The first attempt; the later ones go on in the background. */
+  async first(): Promise<void> {
+    try {
+      await this.connect();
+    } catch (e) {
+      if (this.closed) return;
+      this.o.onFail?.(this.name, e instanceof Error ? e.message : String(e));
+      this.retry(this.o.retryMs ?? RETRY_MS[this.config.type]);
+    }
+  }
+
+  private retry([ms, ...later]: number[]): void {
+    if (ms === undefined || this.closed) return;
+    this.again = setTimeout(() => void this.connect().catch(() => this.retry(later)), ms);
   }
 
   /** Connected, or the one attempt under way. Rejects with why it failed. */
@@ -328,6 +347,7 @@ class Server {
 
   async close(): Promise<void> {
     this.closed = true;
+    clearTimeout(this.again);
     await this.lost("the session is ending");
   }
 }

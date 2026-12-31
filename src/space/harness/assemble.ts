@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { clip } from "../text.ts";
 import { createSpawner } from "./agents.ts";
 import { Bill } from "./cost.ts";
 import { type Conversation, Engine, type EngineState, modelNamed } from "./engine.ts";
@@ -186,7 +187,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     instructions,
     ready: () => waited ?? Promise.resolve(),
     tools,
-    mcp: () => (servers?.servers ?? []).map(({ name, status }) => ({ name, status })),
+    mcp: () => (servers?.servers ?? []).map(({ name, status, error }) => ({ name, status, ...(error ? { error: clip(error.replace(/\s+/g, " "), 300) } : {}) })),
     skills,
     agentKinds: () => spawner.kinds().map((k) => k.name),
     permissions: { ...permissions, decide: async (...call) => permissions.decide(...call) },
@@ -256,5 +257,5 @@ async function startMcp(o: HarnessOptions, settings: Awaited<ReturnType<typeof l
   const { configs, notes } = await loadMcpConfigs({ home: o.home, cwd: o.cwd, settings, env: o.env, ...(o.mcpConfigs ? { files: o.mcpConfigs } : {}), ...(o.strictMcp ? { strict: true } : {}) }).catch(cannotStart);
   for (const note of notes) o.note(note);
   if (!Object.keys(configs).length) return undefined;
-  return connectMcp(configs, { cwd: o.cwd, env });
+  return connectMcp(configs, { cwd: o.cwd, env, onFail: (name, why) => o.note(`The MCP server ${name} is not available: ${why}`) });
 }

@@ -205,6 +205,30 @@ describe("over HTTP", () => {
     expect(await said(s, "mcp__s__echo")).toBe("echo of the MCP server s failed: it answered HTTP 400: n is too large");
     expect(calls).toBe(1);
   });
+  test("a server that comes up later is found without a call, one that never does is left at last", async () => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port!;
+    await probe.stop(true);
+    const failed: string[] = [];
+    const s = await connect({ late: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} } }, { retryMs: Array(200).fill(10), onFail: (name, why) => failed.push(`${name}: ${why}`) });
+    expect(s.tools).toEqual([]);
+    web("json", { port });
+    for (let i = 0; i < 200 && !s.tools.length; i++) await Bun.sleep(10);
+    expect(s.servers[0]).toMatchObject({ status: "connected" });
+    expect(s.tools).toHaveLength(9);
+    expect(failed).toEqual([expect.stringContaining("late: ")]);
+
+    let asked = 0;
+    const never = web("json", { before: () => (asked++, new Response("no", { status: 500 })) });
+    const n = await connect({ never: never.config }, { retryMs: [1, 1] });
+    for (let i = 0; i < 100 && asked < 3; i++) await Bun.sleep(5);
+    await Bun.sleep(30);
+    expect([asked, n.servers[0]!.status]).toEqual([3, "failed"]);
+    const closed = await connect({ never: never.config }, { retryMs: [20] });
+    await closed.close();
+    await Bun.sleep(40);
+    expect(asked).toBe(4);
+  });
   test("a refused access and a dead address are errors", async () => {
     const no = Bun.serve({ port: 0, fetch: () => new Response("who?", { status: 401 }) });
     stops.push(() => void no.stop(true));

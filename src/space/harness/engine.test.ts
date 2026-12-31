@@ -93,6 +93,14 @@ test("what was saved in one conversation is known after /clear, and does not cha
   expect(JSON.stringify(model.requests.at(-1)!.system)).toContain("[The cat is Mochi](cat.md)");
 });
 
+const mcp = (...args: string[]) => JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts"), ...args] } } });
+
+test("why an MCP server is not there is told at once and in /status", async () => {
+  const { say, notes } = await start({ mcpConfigs: [mcp("die")] });
+  expect((await say("/status")).result).toMatch(/fake \(failed: its program ended with exit code 1\. Its last words: no licence found\)/);
+  expect(notes).toEqual([expect.stringMatching(/^The MCP server fake is not available: [\s\S]*no licence found/)]);
+});
+
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
   await Bun.write(join(cwd, "a.txt"), "alpha\n");
   script(
