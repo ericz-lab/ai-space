@@ -419,6 +419,8 @@ const FIND_ACTS = /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls|fi
 
 const GIT_READS = new Set("status log diff show rev-parse ls-files ls-tree cat-file describe blame shortlog grep rev-list merge-base name-rev for-each-ref show-ref count-objects whatchanged diff-tree diff-index diff-files check-ignore".split(" "));
 const GIT_ACTS = ["output", "ext-diff", "textconv", "filters", "no-index", "open-files-in-pager", "contents"];
+/** Git's own flags that take the next word. */
+const GIT_VALUED = /^(-[Cc]|--git-dir|--work-tree|--namespace)$/;
 const GIT_LISTS: Record<string, RegExp> = {
   branch: /^(-a|-r|-v|-vv|-av|-avv|-l|--list|--all|--remotes|--verbose|--show-current|--no-color|--sort=.*|--format=.*)$/,
   tag: /^(-l|--list|-n\d*|--sort=.*|--format=.*)$/,
@@ -618,6 +620,13 @@ function awk(args: Word[], files: (list: Word[]) => boolean): boolean {
   return !!script && !/system|getline|ARGV|ENVIRON|PROCINFO|[>|@]/.test(script.text) && files(rest);
 }
 
+/** Where git's own command `name` is in its words, or -1: `git log -S grep` is no grep. */
+function gitSubcommand(texts: string[], name: string): number {
+  let at = 0;
+  while (texts[at]?.startsWith("-")) at += GIT_VALUED.test(texts[at]!) ? 2 : 1;
+  return texts[at] === name ? at : -1;
+}
+
 function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): string | null {
   const rest = [...args];
   let places = [...cwds];
@@ -660,6 +669,8 @@ export type Finds = {
   pattern: string[];
   /** Goes through the folders: into which, and which files count, both by their path. */
   deep?: { enters(path: string): boolean; prints(path: string): boolean };
+  /** `git grep` goes through the files git knows and no others: those that these paths name, or all below the folder. */
+  tracked?: string[];
 };
 /** They print names, not what is in the files. */
 const NAMES_ONLY = new Set("ls stat du find fd realpath readlink tree test [".split(" "));
@@ -670,7 +681,7 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const args = words.slice(1);
   const texts = args.map((a) => a.text);
   // `git -C dir grep x`: the folder comes before.
-  const start = name === "git" ? texts.indexOf("grep") + 1 : 0;
+  const start = name === "git" ? gitSubcommand(texts, "grep") + 1 : 0;
   const known = (word: Word) => !word.dynamic && word.text !== "";
   const silent = NAMES_ONLY.has(name) || SILENT.has(name) || (name === "rg" && texts.includes("--files"));
   const patterns = [...(silent ? [] : args), ...redirects.filter((r) => r.op === "<").map((r) => r.target)].filter((w) => known(w) && w.glob >= 0);
@@ -687,7 +698,22 @@ export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>):
   const takes = rg ? RG_TAKES : GREP_TAKES;
   const given = name === "diff" || texts.some((t) => short(t, rg ? RG_GIVES : GREP_GIVES) || abbreviates(t, ["regexp", "file"]));
   const plain = args.filter((a, i) => i >= start && known(a) && !/^-./.test(a.text) && !(i > start && takes.test(texts[i - 1]!)));
-  const roots = [...args.slice(0, Math.max(0, start - 1)), ...plain.slice(given ? 0 : 1)].filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
+  if (gitGrep) {
+    const dirs = args.slice(0, start - 1).reduce((at, a, i) => (texts[i - 1] === "-C" ? at.flatMap((dir) => shellPath(a.text, dir) ?? []) : at), [...cwds]);
+    const from = texts.indexOf("--", start), odd = (a: Word) => /[*?[\\]|^:/.test(a.text);
+    // A name that is no file is a commit, whose files are not looked at.
+    const named = from < 0 ? plain.slice(given ? 0 : 1).filter((a) => odd(a) || dirs.some((dir) => existsSync(shellPath(a.text, dir) ?? ""))) : args.slice(from + 1);
+    const unsure = args.slice(start).some((a) => a.dynamic);
+    if (!texts.some((t) => abbreviates(t, ["no-index", "untracked", "recurse-submodules", "git-dir", "work-tree"]))) {
+      // `git ls-files` leaves out more than `git grep` where a pattern says what to leave out.
+      const tracked = unsure ? [] : named.map((a) => a.text).filter((t) => !/^:(\/?[!^]|\([^)]*exclude).*[*?[\\]/.test(t));
+      return [...found, ...dirs.map((dir): Finds => ({ dir: unsure ? repository(dir) : dir, pattern: [], tracked }))];
+    }
+    // With files git does not know: all of the repository, unless each name is a plain one.
+    const each = named.length && !unsure && !named.some(odd) ? named.flatMap((a) => dirs.flatMap((dir) => shellPath(a.text, dir) ?? [])) : dirs.map(repository);
+    return [...found, ...each.map((dir): Finds => ({ dir, pattern: [], deep: { enters: () => true, prints: () => true } }))];
+  }
+  const roots = plain.slice(given ? 0 : 1).filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
   const names = grep ? grepGlobs(args) : [], files = names.filter((g) => g.flag !== "exclude-dir");
   const kept = (entry: string) => (files.findLast((g) => g.glob.match(entry)) ?? { flag: files[0]?.flag === "include" ? "exclude" : "include" }).flag === "include";
   // These types have names that begin with a dot, and such a file is searched like one that `-g` names.
@@ -742,6 +768,14 @@ const isThere = (path: string) => {
     return false;
   }
 };
+
+/** The top of the repository `dir` is in, or `dir`. */
+function repository(dir: string): string {
+  for (let at = join(dir, "."); ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return dir;
+  }
+}
 
 /** Whether git run in `dir` would find a bare repository before a real one. */
 function bareAbove(dir: string): boolean {
@@ -818,7 +852,7 @@ export function wantsNetwork(command: string): boolean {
     if (NETWORK.has(name) || (name === "yarn" && words.length === 1)) return true;
     if (!Object.hasOwn(NETWORK_SUB, name)) return false;
     // `git -C dir push`: these flags have a value of their own.
-    const sub = words.slice(1).find((w, i) => !w.startsWith("-") && !(name === "git" && /^(-[Cc]|--git-dir|--work-tree|--namespace)$/.test(words[i]!)));
+    const sub = words.slice(1).find((w, i) => !w.startsWith("-") && !(name === "git" && GIT_VALUED.test(words[i]!)));
     return !!sub && NETWORK_SUB[name]!.test(sub);
   };
   const known = programs(command);

@@ -184,7 +184,13 @@ export function createPermissions(o: PermissionOptions): Permissions {
         return [];
       }
     };
-    for (const { dir, pattern, deep } of finds) {
+    for (const { dir, pattern, deep, tracked } of finds) {
+      if (tracked) {
+        const files = gitFiles(dir, tracked);
+        const hit = files?.find((path) => unread.some((r) => pathMatches(r.content!, path, work[0]!, person)));
+        if (hit || !files) return hit ?? null;
+        continue;
+      }
       let paths = [dir];
       for (const part of pattern) {
         const glob = new Bun.Glob(part);
@@ -307,6 +313,19 @@ function mentions(rule: string | undefined, text: string, parts: Item[], home: s
     : // Not understood: every place where a program may begin.
       text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean).flatMap((s) => (WINDOWS ? [s, s.replace(/^\S*/, programName)] : [s]));
   return lines.some((line) => commandMatches(rule, line));
+}
+
+/** The files git knows in `dir`, all or those that `paths` name; none where it fails, for then `git grep` does too, and null where it takes too long. */
+function gitFiles(dir: string, paths: string[]): string[] | null {
+  try {
+    // The repository's own settings may name a program to ask for changes.
+    const { stdout, signalCode } = Bun.spawnSync(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", ...paths], { cwd: dir, stdin: "ignore", stderr: "ignore", timeout: 5_000 });
+    if (signalCode) return null;
+    const at = realTarget(dir);
+    return stdout.toString().split("\0").filter(Boolean).map((path) => join(at, path));
+  } catch {
+    return [];
+  }
 }
 
 /** The folder that every path of a pattern lies in; null where that is not plain. */

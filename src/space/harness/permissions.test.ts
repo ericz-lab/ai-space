@@ -107,7 +107,7 @@ describe("acceptEdits", () => {
     const is = (p: P, command: string) => ({ command, is: bash(p, command) });
     mode = "bypassPermissions";
     const folder = make({ cwd: at, deny: ["Read(./private/**)"] });
-    for (const command of ["grep -r x .", "grep -rn x", "grep -rA 3 x", "grep -r -e x .", "rg x", "rg -n x ./", "cat */*", "cat priv*/salary.txt", "cat p*/s*", "head -3 priv*/salary.txt", "cd src && grep -r x ..", "cd src && cat ../p*/*", "diff -r private src", "git grep x", "cd src && git -C .. grep x", "bun test && grep -r x .", "bun test && cat p*/*"]) expect(is(folder, command)).toEqual({ command, is: "deny" });
+    for (const command of ["grep -r x .", "grep -rn x", "grep -rA 3 x", "grep -r -e x .", "rg x", "rg -n x ./", "cat */*", "cat priv*/salary.txt", "cat p*/s*", "head -3 priv*/salary.txt", "cd src && grep -r x ..", "cd src && cat ../p*/*", "diff -r private src", "bun test && grep -r x .", "bun test && cat p*/*"]) expect(is(folder, command)).toEqual({ command, is: "deny" });
     for (const command of ["grep -rn x src", "grep -r private src", "grep x a.txt", "cat a.txt | grep x", "ls | rg x", "rg x src", "git grep x src", "rg --files", "cat src/*.ts", "cat *.txt", "ls", "ls -la */*", "find . -name '*.txt'", "cd src && grep -r x .", "git status", "git diff", "bun test", "echo *"]) expect(is(folder, command)).toEqual({ command, is: "allow" });
     const reason = folder.decide("Bash", {}, { kind: "command", command: "grep -r x ." });
     expect(reason).toMatchObject({ reason: expect.stringMatching(/could print .*private.* Search with Grep/) });
@@ -115,6 +115,23 @@ describe("acceptEdits", () => {
     for (const command of ["grep -rn x .", "grep -rn --exclude='*.md' x .", "grep -rn --exclude=.env --include='.e*' x .", "grep -rn --exclude='{.env,a}' x .", "grep -r x . --exclude=.env*x", "grep -rn --include='*/.env' x .", "grep -rn --include='.*' x .", "rg --glob={.env,a} x", "rg --iglob src -g'{.env,a}' -uu x", "rg --type all x", "rg -nt sh x", "rg -tall x", "rg --hidden x", "rg -uu x", "rg x -g '.env*'", "rg x --glob=.env", "rg -ng'.e*' x", "rg -g '*' x", "rg x --iglob '.ENV'", "rg x -g '!*.md' -g '**/.env'", "rg x -g 'node_modules' -g '.env'", "rg --hidden x -g '!src/.env'", "bun test && rg x -g .env", "cat .e*", "grep x .*"]) expect(is(named, command)).toEqual({ command, is: "deny" });
     // What does not go into the file's folder, or not into a file of its name, prints nothing of it.
     for (const command of ["grep -rn x src", "rg x", "rg x -g '*.ts'", "rg -t ts x", "rg -g'!*.md' x", "rg -e'x.u' src", "rg --type ts x", "rg x -g '*.{ts,txt}' -g '!a.txt'", "rg x -g '!*.md'", "rg x -g 'src/**/*.ts'", "rg --hidden x -g '!.env'", "rg --files -g '.env*'", "cat *", "grep -rn --include='*.ts' x .", "grep -rn --include=*.ts --exclude-dir=node_modules x .", "grep -rn --include '*.ts' x .", "grep -rn x . --exclude=.env", "grep -rn --exclude='.env*' --exclude-dir=node_modules x .", "grep -rn --exclude .env x .", "grep -rn --include='*' --exclude={.env,a.txt} x .", "ls -a"]) expect(is(named, command)).toEqual({ command, is: "allow" });
+  });
+  test("git grep prints the files git knows, whatever else lies there", () => {
+    const at = join(base, "tracked");
+    for (const dir of ["src", "conf", "many"]) mkdirSync(join(at, dir), { recursive: true });
+    for (const file of [".env", "src/a.ts", "conf/keys.txt"]) writeFileSync(join(at, file), "x");
+    writeFileSync(join(at, ".gitignore"), ".env\nmany\n");
+    for (const args of [["init", "-q"], ["add", "."]]) Bun.spawnSync(["git", ...args], { cwd: at });
+    const is = (p: P, command: string) => ({ command, is: bash(p, command) });
+    for (mode of ["default", "bypassPermissions"] as const) {
+      const named = make({ cwd: at, deny: ["Read(**/.env)"] });
+      for (const command of ["git grep x", "git grep -n x -- '*.ts'", "git -C src grep x", "git grep -e x src", "git log -S grep", "git log --grep grep"]) expect(is(named, command)).toEqual({ command, is: "allow" });
+      for (const command of ["git grep --untracked --no-exclude-standard x", "git grep --no-index x", "git -C src grep --no-index x ..", "git grep --untracked x ':!*.md'", "git -C src grep --untracked x ':/.e*'", "git grep --no-index x .env"]) expect(is(named, command)).toEqual({ command, is: "deny" });
+      const known = make({ cwd: at, deny: ["Read(./conf/**)"] });
+      for (const command of ["git grep x", "git grep x HEAD", "git -C src grep x ..", "cd src && git -C .. grep x", "git grep x conf", "git grep x -- '*.txt'", "git grep -e x -- ':!src'", "git --no-pager grep x", "git grep x -- ':![!.]*' conf", "git -C src grep -e x :/*.{ts,txt}", "git -C src grep x ':/[!.]*'"]) expect(is(known, command)).toEqual({ command, is: "deny" });
+      for (const command of ["git grep x src", "git grep x -- '*.ts'", "git grep x -- ':!conf'", "git -C src grep x"]) expect(is(known, command)).toEqual({ command, is: "allow" });
+    }
+    expect(is(make({ cwd: at, deny: ["Read(**/.env)"] }), "git commit -m grep")).toEqual({ command: "git commit -m grep", is: "allow" });
   });
   test("a program that hooks run asks, wherever the project keeps it", () => {
     mkdirSync(join(cwd, "tools"), { recursive: true });
