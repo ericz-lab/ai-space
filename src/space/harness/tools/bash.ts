@@ -164,6 +164,8 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
   return "";
 }
 
+const stillRuns = (group: number, file: OutputFile) => `Something the command started is still running. What it writes from now on goes to ${file.path}. KillShell with shell_id "${group}" stops it; else it ends with this conversation.`;
+
 const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
 async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<ToolOutcome> {
@@ -180,7 +182,7 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (ended.code !== 0) notes.push(`Exit code ${ended.code}`);
   // A pipe or a list ends well although a part of it was refused; in a long text the words are more likely the text's.
   if (!ok || output.length < 2000) notes.push(denial(output, what, ctx));
-  if (ended.left) notes.push(`Something the command started is still running. What it writes from now on goes to ${file.path}. KillShell with shell_id "${ended.left}" stops it; else it ends with this conversation.`);
+  if (ended.left) notes.push(stillRuns(ended.left, file));
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
   else file.remove();
@@ -202,12 +204,13 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   };
 }
 
-/** A background command, for BashOutput; `read` is how far the model has seen it. */
-type Background = { file: OutputFile; read: number };
+/** A background command, for BashOutput and KillShell; `read` is how far the model has seen it, `left` the group of what it left running. */
+type Background = { file: OutputFile; read: number; left: number | null };
 const running = new WeakMap<Jobs, Map<string, Background>>();
 
 function background(what: Command, description: string, ctx: ToolContext): ToolOutcome {
   const file = new OutputFile(ctx, `${ctx.toolUseId}-background`);
+  const shell: Background = { file, read: 0, left: null };
   // The mode it was allowed in: a later change is not for this command.
   const mode = ctx.mode(), own: ToolContext = { ...ctx, mode: () => mode };
   let id = "";
@@ -219,17 +222,18 @@ function background(what: Command, description: string, ctx: ToolContext): ToolO
     async run(signal) {
       const started = Date.now();
       const ended = await runCommand(what, file, own, { signal });
+      shell.left = ended.left;
       if (!ended.left) file.close();
       const ok = ended.why === "ended" && ended.code === 0;
       const how = ended.why === "too much" ? "was stopped because it wrote too much" : ended.signal ? `was ended by ${ended.signal}` : `ended with exit code ${ended.code}`;
       const tail = file.text(2000).trim();
-      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", ok ? "" : denial(tail, what, own)].filter(Boolean).join("\n") };
+      return { ok, report: [`Background command ${id} (${description}) ${how} after ${seconds(Date.now() - started)}.`, tail ? `Its output:\n${tail}` : "It wrote nothing.", ok ? "" : denial(tail, what, own), ended.left ? stillRuns(ended.left, file) : ""].filter(Boolean).join("\n") };
     },
   });
   id = job.id;
   let all = running.get(ctx.jobs);
   if (!all) running.set(ctx.jobs, (all = new Map()));
-  all.set(id, { file, read: 0 });
+  all.set(id, shell);
   return {
     content: `Started in the background as ${id}. You will be told when it ends, so go on with other work and do not wait for it with sleep. BashOutput with bash_id "${id}" shows what it wrote; KillShell stops it. Its whole output goes to ${file.path}.`,
     detail: { status: "async_launched", backgroundTaskId: id },
@@ -311,6 +315,13 @@ export const bashOutputTool = defineTool({
   },
 });
 
+/** Ends what a command left running, by its group; false when nothing of it runs any more. */
+async function stopLeft(group: number): Promise<boolean> {
+  const there = groups.has(group) && signal(group, 0);
+  if (there) await killGroup(group);
+  return there;
+}
+
 export const killShellTool = defineTool({
   name: "KillShell",
   description: "Stops a background job: a command, or an agent that runs in the background. Use it instead of kill in Bash, which the sandbox may refuse.",
@@ -322,10 +333,10 @@ export const killShellTool = defineTool({
       // Left running by `command &`: no job, but known by its group. Only what Bash started is in `groups`.
       const group = /^\d+$/.test(input.shell_id) ? Number(input.shell_id) : 0;
       if (!groups.has(group)) return unknownJob(input.shell_id, ctx);
-      const there = signal(group, 0);
-      await killGroup(group);
-      return { content: there ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
+      return { content: (await stopLeft(group)) ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
     }
+    const left = running.get(ctx.jobs)?.get(job.id)?.left;
+    if (left && (await stopLeft(left))) return { content: `Stopped what ${job.id} (${job.description}) had left running.` };
     if (!ctx.jobs.stop(job.id)) return { content: `${job.id} (${job.description}) had ended already: ${job.status}.` };
     return { content: `Stopped ${job.id} (${job.description}).`, detail: { status: "stopped" } };
   },

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { removeTemp, WINDOWS } from "../../testing.ts";
+import { eventually, removeTemp, WINDOWS } from "../../testing.ts";
 import { createJobs } from "../jobs.ts";
 import { call, testContext } from "../testing-context.ts";
 import type { ToolContext } from "../types.ts";
@@ -236,5 +236,19 @@ describe("background", () => {
     expect(alive(pid)).toBe(false);
     expect(reports).toEqual([]);
     expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: stopped");
+  });
+
+  test("what a background command left running is told of, and stopped by the job's id", async () => {
+    const report = Promise.withResolvers<string>();
+    const jobs = createJobs({ onReport: (_, r) => report.resolve(r) }), ctx = fresh({ jobs });
+    const got = await call(bashTool, { command: `sleep 30 >/dev/null & ${pidOf("$!")}`, run_in_background: true }, ctx);
+    const id = /as (bash_\w+)\./.exec(got.text)![1]!, said = await report.promise;
+    const pid = Number(/^\d+$/m.exec(said)![0]);
+    expect(said).toContain("ended with exit code 0");
+    expect(said).toMatch(/Something the command started is still running\..* KillShell with shell_id "\d+" stops it/);
+    expect(alive(pid)).toBe(true);
+    expect((await call(killShellTool, { shell_id: id }, ctx)).text).toStartWith(`Stopped what ${id}`);
+    expect(await eventually(() => !alive(pid))).toBe(true);
+    expect((await call(killShellTool, { shell_id: id }, ctx)).text).toContain("had ended already: completed");
   });
 });
