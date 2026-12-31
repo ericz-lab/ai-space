@@ -1,5 +1,5 @@
 import { fieldsOrNull } from "../../decode.ts";
-import { AGENT_NAME, type AgentResult, RESERVED, type Spawner } from "../agents.ts";
+import { AGENT_NAME, type AgentResult, RESERVED, type Spawner, unasked } from "../agents.ts";
 import { fitResult } from "../output.ts";
 import { type Board, type BoardTask, type BoardView, createBoard, openBoard, type Refused } from "../swarm.ts";
 import type { Tool, ToolContext, ToolOutcome } from "../types.ts";
@@ -26,9 +26,11 @@ function taskLine(t: BoardTask): string {
   return `- #${t.id} ${t.title}: ${how}`;
 }
 
-function boardText(view: BoardView, opts: { posts: string; members: boolean }): string {
+function boardText(view: BoardView, opts: { posts: string; members: boolean; /** Without the tasks that are done: how many there are. */ brief?: boolean }): string {
+  const tasks = opts.brief ? view.tasks.filter((t) => t.state !== "done") : view.tasks;
+  const done = view.tasks.length - tasks.length;
   return [
-    `Tasks:\n${view.tasks.map(taskLine).join("\n") || "(none yet)"}`,
+    `Tasks:\n${[...tasks.map(taskLine), ...(done ? [`(${done} ${tasks.length ? "more " : ""}are done; action "list" shows their results)`] : [])].join("\n") || "(none yet)"}`,
     ...(opts.members ? [`Members: ${view.members.map((m) => `"${m.name}"${m.state === "ended" ? " (has ended)" : ""}`).join(", ")}`] : []),
     ...(view.posts.length ? [`${opts.posts}:\n${view.posts.map((p) => `- ${p.author}: ${p.text}`).join("\n")}`] : []),
   ].join("\n\n");
@@ -39,15 +41,15 @@ const isRefused = (r: object): r is Refused => "error" in r;
 function boardTool(spawner: Spawner): Tool {
   return defineTool({
     name: "Board",
-    description: `The shared board of a swarm: tasks, and what the members found out. Every answer shows the tasks and the posts that are new to you.
+    description: `The shared board of a swarm: tasks, and what the members found out. Every answer shows the tasks that are not done and the posts that are new to you.
 Actions:
-- list: only look.
+- list: only look; shows the results of finished tasks too, as wait does.
 - add: put a new task on it (text: one line on what is to be done).
 - claim: take a task (id; without id the first open one). Exactly one member gets it. Do this before you work on a task.
 - done: your task is finished (text: the result in one or two sentences, with paths).
 - release: give your task back unfinished.
 - post: tell all members something they need (text): a decision, a name, a path, a finding.
-- wait: wait for news from the others, at most ${MAX_WAIT_S} s. Only when you can do nothing else.`,
+- wait: wait for news from the others or a message to you, at most ${MAX_WAIT_S} s. Only when you can do nothing else.`,
     params: {
       action: { type: "string", required: true, values: ["list", "add", "claim", "done", "release", "post", "wait"], about: "What to do" },
       id: { type: "integer", min: 1, about: "The task's number, for claim, done and release", also: ["task_id", "taskId", "task"] },
@@ -62,11 +64,11 @@ Actions:
       if (!board) return failed("There is no board: no swarm was started in this conversation. Start one with Swarm, or do the work without it.");
       const me = ctx.agent?.name ?? "main";
       try {
-        const said = await act(board, me, input.action, input.id, input.text?.trim() ?? "", (input.seconds ?? 30) * 1000, ctx.signal);
+        const said = await act(board, me, input.action, input.id, input.text?.trim() ?? "", (input.seconds ?? 30) * 1000, ctx.signal, () => spawner.unread(ctx));
         const refused = typeof said !== "string";
         const view = ctx.agent ? board.read(me) : board.view();
         return {
-          content: [refused ? said.error : said, boardText(view, { posts: ctx.agent ? "New posts" : "Posts", members: true })].filter(Boolean).join("\n\n"),
+          content: [refused ? said.error : said, boardText(view, { posts: ctx.agent ? "New posts" : "Posts", members: true, brief: input.action !== "list" && input.action !== "wait" })].filter(Boolean).join("\n\n"),
           ...(refused ? { isError: true } : {}),
           detail: { swarm: id, tasks: view.tasks },
         };
@@ -77,7 +79,7 @@ Actions:
   });
 }
 
-async function act(board: Board, me: string, action: string, id: number | undefined, text: string, waitMs: number, signal: AbortSignal): Promise<string | Refused> {
+async function act(board: Board, me: string, action: string, id: number | undefined, text: string, waitMs: number, signal: AbortSignal, unread: () => boolean): Promise<string | Refused> {
   switch (action) {
     case "add": {
       const made = board.add([text.replace(/\s+/g, " ").slice(0, 500)]);
@@ -99,8 +101,9 @@ async function act(board: Board, me: string, action: string, id: number | undefi
       board.post(me, text.slice(0, MAX_POST));
       return text.length > MAX_POST ? `Posted, cut at ${MAX_POST} characters. Put long things into a file and post its path.` : "Posted.";
     case "wait": {
-      const how = await board.waitForNews(me, waitMs, signal);
+      const how = await board.waitForNews(me, waitMs, signal, unread);
       if (how === "news") return "";
+      if (how === "mail") return "A message came for you. You read it now, before your next step.";
       return how === "alone"
         ? "No other member is at work any more, so nothing will come. Finish with what you have."
         : how === "all_wait"
@@ -134,7 +137,7 @@ const MEMBER = {
 } as const;
 const FLAT = {
   goal: { type: "string", required: true, about: "What the swarm has to reach together, and how one can tell that it has", also: ["task", "objective"] },
-  run_in_background: { type: "boolean", about: "true: go on at once; the result comes by itself later" },
+  run_in_background: { type: "boolean", about: "true: go on at once; the result comes by itself later. Once your turn has ended nobody can be asked: what needs the person's permission is then refused" },
 } as const;
 
 function parseSwarm(raw: unknown): { ok: true; input: SwarmInput } | { ok: false; error: string } {
@@ -189,9 +192,9 @@ async function runSwarm(spawner: Spawner, input: SwarmInput, ctx: ToolContext, s
     try {
       return await spawner.start({ description: m.role || m.name, prompt: memberPrompt(m, input), name: m.name, ...(m.type ? { type: m.type } : {}) }, ctx, { board: board.id, signal });
     } catch (e) {
+      board.leave(m.name);
       return { name: m.name, ok: false, error: `it could not start: ${(e as Error).message}` };
     } finally {
-      board.leave(m.name);
       onEnd?.(m.name);
     }
   };
@@ -266,7 +269,7 @@ Use it when the person asks for a swarm or a team, or when the work has parts th
         output: () => input.members.map((m) => `${m.name}: ${ended.has(m.name) ? "has ended" : "works"}`).join("\n"),
       });
       return {
-        content: `The swarm has started in the background (job ${job.id}). Its result comes to you by itself. Board with action "list" shows how far it is. Do not wait for it.`,
+        content: `The swarm has started in the background (job ${job.id}). Its result comes to you by itself. Board with action "list" shows how far it is. Do not wait for it.${unasked(ctx)}`,
         detail: { status: "async_launched", jobId: job.id },
       };
     },

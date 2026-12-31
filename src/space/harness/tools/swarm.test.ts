@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { createJobs } from "../jobs.ts";
 import { forAgent, testTeam } from "../testing-team.ts";
 import { ModelError } from "../types.ts";
+import { bashOutputTool, killShellTool } from "./bash.ts";
 
 const made: string[] = [];
 afterAll(() => {
@@ -12,6 +13,9 @@ const team = (opts: Parameters<typeof testTeam>[0] = {}) => {
   const t = testTeam(opts);
   made.push(t.ctx.cwd, t.ctx.home);
   return t;
+};
+const until = async (ok: () => unknown) => {
+  for (const end = Date.now() + 4000; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("it did not happen in time");
 };
 const board = (input: Record<string, unknown>) => ({ name: "Board", input });
 const members = [{ name: "api", role: "the server", prompt: "Write the server." }, { name: "ui", role: "the page", prompt: "Write the page." }];
@@ -75,6 +79,67 @@ describe("Swarm", () => {
     expect(JSON.stringify(t.model.requests.map((q) => q.messages))).toMatch(/Every other member waits too|No other member is at work/);
   });
 
+  test("one that waits on the board hears a message that is sent to it, and so does who started the swarm", async () => {
+    const jobs = createJobs();
+    const t = team({
+      over: { jobs },
+      steps: [
+        forAgent("ui", { tools: [board({ action: "list" })] }, /Your part/),
+        forAgent("ui", { tools: [board({ action: "wait", seconds: 20 })] }, /^Tasks/),
+        forAgent("ui", { text: "It is 4000." }, /the port is 4000/),
+        forAgent("api", { tools: [{ name: "SendMessage", input: { to: "ui", message: "the port is 4000" } }], delayMs: 60 }, /Your part/),
+        forAgent("api", { tools: [{ name: "SendMessage", input: { to: "main", message: "a question" } }], delayMs: 250 }, /^Sent/),
+        forAgent("api", { text: "…", hang: true }, /^Sent/),
+      ],
+    });
+    const started = Date.now();
+    await t.use("Swarm", { goal: "g", members, run_in_background: true });
+    await until(() => t.spawner.list().find((a) => a.name === "ui")?.running === false);
+    expect((await t.use("Board", { action: "wait", seconds: 20 })).text).toStartWith("A message came for you");
+    expect(Date.now() - started).toBeLessThan(5000);
+    await jobs.stopAll();
+  });
+
+  test("a member asked to go on after the swarm finishes its task on the board", async () => {
+    const t = team({
+      steps: [
+        forAgent("api", { tools: [board({ action: "claim", id: 1 })] }, /Your part/),
+        forAgent("api", { text: "Half of it." }, /#1 is yours/),
+        forAgent("ui", { text: "ok" }, /Your part/),
+        forAgent("api", { tools: [board({ action: "claim", id: 1 })] }, /Finish #1/),
+        forAgent("api", { tools: [board({ action: "done", id: 1, text: "server.ts" })] }, /#1 is yours/),
+        forAgent("api", { text: "All of it." }, /#1 is done/),
+      ],
+    });
+    expect((await t.use("Swarm", { goal: "g", members, tasks: ["the server"] })).text).toContain("1 of 1 tasks are NOT done");
+    expect((await t.use("SendMessage", { to: "api", message: "Finish #1." })).text).toStartWith("All of it.");
+    const { text } = await t.use("Board", { action: "list" });
+    expect(text).toContain('- #1 the server: done by "api": server.ts');
+    expect(text).toContain('Members: "api" (has ended), "ui" (has ended)');
+  });
+
+  test("the results of finished tasks come when the board is looked at, not with every answer", async () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => `task ${i + 1}`);
+    const seen = (text: string) => text.match(/result \d+/g)?.length ?? 0;
+    const t = team({
+      steps: [
+        forAgent("ui", { text: "…", hang: true }),
+        forAgent("api", { tools: tasks.slice(1).flatMap((_, i) => [board({ action: "claim" }), board({ action: "done", text: `result ${i + 1}` })]) }, /Your part/),
+        forAgent("api", { tools: [board({ action: "claim" }), board({ action: "post", text: "nearly" }), board({ action: "list" })] }, /#19 is done/),
+        forAgent("api", { text: "done" }),
+      ],
+    });
+    const stop = new AbortController();
+    const running = t.use("Swarm", { goal: "g", members, tasks }, { signal: stop.signal });
+    const last = () => t.model.requests.find((r) => r.messages.length === 5);
+    await until(last);
+    stop.abort();
+    await running;
+    const answers = last()!.messages.at(-1)!.content.map((b) => (b.type === "tool_result" ? String(b.content) : ""));
+    expect(answers.map(seen)).toEqual([0, 0, 19]);
+    expect(answers[0]).toContain('Tasks:\n- #20 task 20: "api" works on it\n(19 more are done; action "list" shows their results)');
+  });
+
   test("a stop ends all of them", async () => {
     const t = team({ steps: [forAgent("api", { text: "…", hang: true }), forAgent("ui", { text: "…", hang: true })] });
     const stop = new AbortController();
@@ -94,6 +159,18 @@ describe("Swarm", () => {
     expect(r.text).toContain("started in the background");
     await jobs.wait(jobs.list()[0]!.id, 2000);
     expect(reports[0]).toStartWith("The swarm has ended. 2 of 2");
+  });
+
+  test("stopped in the background, it still hands over the reports that are there", async () => {
+    const jobs = createJobs();
+    const t = team({ over: { jobs }, tools: [killShellTool, bashOutputTool], steps: [forAgent("api", { text: "The whole report of api." }), forAgent("ui", { text: "…", hang: true })] });
+    await t.use("Swarm", { goal: "g", members, run_in_background: true });
+    await until(() => t.spawner.list().find((a) => a.name === "api")?.running === false);
+    const { id } = jobs.list()[0]!;
+    const r = await t.use("KillShell", { shell_id: id });
+    expect(r.text).toContain("## api\nThe whole report of api.");
+    expect(r.text).toContain("## ui\nDID NOT FINISH: it was stopped");
+    expect((await t.use("BashOutput", { bash_id: id })).text).toContain("The whole report of api.");
   });
 
   test("input: lists as text are read, what is wrong is said", () => {

@@ -10,10 +10,11 @@ import { basename, join } from "node:path";
 import { frontMatter } from "../frontmatter.ts";
 import { isReadOnlyCommand } from "./command.ts";
 import { Instructions, projectRoot } from "./instructions.ts";
-import { agentMessage, quoted } from "./mail.ts";
+import { agentMessage, pendingMail, quoted } from "./mail.ts";
 import { fitResult } from "./output.ts";
 import { buildSystem, readEnvironment } from "./prompt.ts";
 import type { Skill } from "./skills.ts";
+import { openBoard } from "./swarm.ts";
 import { failed } from "./tools/define.ts";
 import type { Message, SpawnAgent, TokenUsage, Tool, ToolContext, ToolOutcome } from "./types.ts";
 import { addWorktree, dropWorktree, type Worktree, worktreeChanges } from "./worktree.ts";
@@ -207,6 +208,8 @@ type Agent = {
   inbox: string[];
   running: boolean;
   abort: AbortController;
+  /** The run it is in. Once `signal` is aborted it reads nothing any more, though what it called may take a moment to end. */
+  run?: { signal: AbortSignal; over: Promise<void> };
   board?: string;
 };
 
@@ -217,6 +220,8 @@ export interface Spawner {
   start(agent: SpawnAgent, ctx: ToolContext, opts?: { board?: string; signal?: AbortSignal }): Promise<AgentResult>;
   /** Says something to an agent of this conversation; null when there is none of that name. */
   send(to: string, text: string, ctx: ToolContext): Promise<ToolOutcome> | null;
+  /** Whether a message waits that the agent of `ctx` reads before its next step. */
+  unread(ctx: ToolContext): boolean;
   kinds(): AgentKind[];
   /** The swarm the agent of `ctx` is in; for the conversation's own agent the last one it started. */
   board(ctx: ToolContext): string | undefined;
@@ -322,10 +327,16 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     const usage: TokenUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
     let toolCalls = 0;
     let end: AgentEnd;
+    /** What it had reported when a message kept it at work, the latest first. */
+    const earlier: string[] = [];
     a.running = true;
     a.abort = new AbortController();
     const both = AbortSignal.any([signal, a.abort.signal]);
+    const over = Promise.withResolvers<void>();
+    a.run = { signal: both, over: over.promise };
+    const board = a.board ? openBoard(opts.home, a.board) : null;
     try {
+      board?.back(a.name);
       // Taken away because it had changed nothing: the same place and branch again, which is what the agent remembers.
       if (a.worktree?.gone) a.worktree = await addWorktree({ home: opts.home, cwd: a.worktree.from, label: a.name, id: a.id });
       for (;;) {
@@ -345,15 +356,33 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
         for (const k of Object.keys(usage) as (keyof TokenUsage)[]) usage[k] += end.usage[k];
         toolCalls += end.toolCalls;
         if (end.stop !== "done" || !a.inbox.length || both.aborted) break;
+        if (end.text.trim()) earlier.unshift(`Its report before a message came:\n${end.text.trim()}`);
         a.messages.push(user(a.inbox.splice(0).join("\n\n")));
       }
     } catch (e) {
       end = { text: "", stop: both.aborted ? "aborted" : "error", error: (e as Error).message, usage, toolCalls: 0 };
-    } finally {
-      a.running = false;
     }
+    // What is said to it from here on is for its next run, which begins when this one is over.
+    a.abort.abort();
+    try {
+      return await handedOver(a, end, earlier, usage, toolCalls);
+    } finally {
+      try {
+        board?.leave(a.name);
+        board?.close();
+      } catch {
+        /* the board is gone */
+      }
+      a.running = false;
+      a.run = undefined;
+      over.resolve();
+    }
+  }
+
+  /** The result of a run, and what becomes of its worktree. */
+  async function handedOver(a: Agent, end: AgentEnd, earlier: string[], usage: TokenUsage, toolCalls: number): Promise<AgentResult> {
     const said = end.text.trim();
-    const result: AgentResult = { name: a.name, kind: a.kind.name, ok: end.stop === "done" && !!said, stop: end.stop, text: said, usage, toolCalls, ...(end.error ? { error: end.error } : {}) };
+    const result: AgentResult = { name: a.name, kind: a.kind.name, ok: end.stop === "done" && !!said, stop: end.stop, text: [said, ...earlier].filter(Boolean).join("\n\n"), usage, toolCalls, ...(end.error ? { error: end.error } : {}) };
     if (a.worktree && !a.worktree.gone) {
       const changes = await worktreeChanges(a.worktree);
       if (changes) result.worktree = { path: a.worktree.path, branch: a.worktree.branch, changes };
@@ -388,6 +417,29 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
     });
   }
 
+  async function deliver(a: Agent, words: string, ctx: ToolContext): Promise<ToolOutcome> {
+    // Two agents that wake each other would never end; only the one it reports to asks it more.
+    const mayWake = (ctx.agent?.id ?? null) === a.parent;
+    while (mayWake && a.run?.signal.aborted) {
+      await a.run.over;
+      if (ctx.signal.aborted) return failed("Stopped before the message was sent.");
+    }
+    if (a.running && !a.run?.signal.aborted) {
+      a.inbox.push(words);
+      return { content: `Sent. "${a.name}" is working and reads it before its next step.`, detail: { agentId: a.id, status: "queued" } };
+    }
+    if (!mayWake) return failed(`"${a.name}" has ended and does not read messages any more. Go on without its answer.`);
+    if (running().length >= MAX_RUNNING) return failed(`${MAX_RUNNING} agents are running, which is the limit. Send the message again when one has reported.`);
+    a.running = true;
+    a.toolUseId = ctx.toolUseId;
+    a.messages.push(user(words));
+    if (a.background) {
+      const job = behind(a, `Ask ${a.name}`, ctx);
+      return { content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.${unasked(ctx)}`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } };
+    }
+    return outcome(a, await work(a, ctx.signal), ctx);
+  }
+
   return {
     async spawn(agent, ctx) {
       let a: Agent;
@@ -400,7 +452,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       if (!agent.background || ctx.agent) return outcome(a, await work(a, ctx.signal), ctx);
       const job = behind(a, agent.description, ctx);
       return {
-        content: `The agent "${a.name}" has started in the background (job ${job.id}). Its report comes to you by itself when it is done. Do not wait for it, ask for it or do its task yourself: go on with other work, or end your turn and tell the person what is running.`,
+        content: `The agent "${a.name}" has started in the background (job ${job.id}). Its report comes to you by itself when it is done. Do not wait for it, ask for it or do its task yourself: go on with other work, or end your turn and tell the person what is running.${unasked(ctx)}`,
         detail: { agentId: a.id, agentName: a.name, agentType: a.kind.name, status: "async_launched", jobId: job.id },
       };
     },
@@ -416,23 +468,10 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       if (!a) return null;
       if (ctx.agent?.id === a.id) return Promise.resolve(failed("That is your own name. Your report is your last message."));
       const words = ctx.agent ? agentMessage(ctx.agent.name, ctx.agent.name, text) : `<agent-message from="main">\n${quoted(text)}\n</agent-message>\nThis is from the agent you work for. Follow it as part of your task.`;
-      if (a.running) {
-        a.inbox.push(words);
-        return Promise.resolve({ content: `Sent. "${a.name}" is working and reads it before its next step.`, detail: { agentId: a.id, status: "queued" } });
-      }
-      // Two agents that wake each other would never end; only the one it reports to asks it more.
-      if ((ctx.agent?.id ?? null) !== a.parent) return Promise.resolve(failed(`"${a.name}" has ended and does not read messages any more. Go on without its answer.`));
-      if (running().length >= MAX_RUNNING) return Promise.resolve(failed(`${MAX_RUNNING} agents are running, which is the limit. Send the message again when one has reported.`));
-      a.running = true;
-      a.toolUseId = ctx.toolUseId;
-      a.messages.push(user(words));
-      if (a.background) {
-        const job = behind(a, `Ask ${a.name}`, ctx);
-        return Promise.resolve({ content: `"${a.name}" had ended and works again on your message (job ${job.id}). Its answer comes to you by itself.`, detail: { agentId: a.id, status: "async_launched", jobId: job.id } });
-      }
-      return work(a, ctx.signal).then((r) => outcome(a, r, ctx));
+      return deliver(a, words, ctx);
     },
 
+    unread: (ctx) => (ctx.agent ? !!agents.get(ctx.agent.id)?.inbox.length : pendingMail(ctx.home, ctx.sessionId) > 0),
     kinds: () => loadAgentKinds(opts.home, opts.cwd),
     board: (ctx) => (ctx.agent ? agents.get(ctx.agent.id)?.board : lastBoard),
     list: () => [...agents.values()].map((a) => ({ id: a.id, name: a.name, kind: a.kind.name, running: a.running })),
@@ -440,6 +479,13 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       for (const a of agents.values()) a.abort.abort();
     },
   };
+}
+
+/** Said when an agent starts in the background: its questions reach the person only while a turn runs (engine.ts). */
+export function unasked(ctx: ToolContext): string {
+  const mode = ctx.mode();
+  if (mode === "bypassPermissions") return "";
+  return ` Once your turn has ended, nobody can be asked, and what needs the person's permission is refused to it${mode === "default" ? ": in this mode also an edit of a file. If its task needs that, stop it and start it without run_in_background" : ""}.`;
 }
 
 const user = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] });
@@ -459,6 +505,6 @@ function reportOf(r: AgentResult): string {
   if (r.ok) return `${r.text}${tree}\n\n[agent "${r.name}" (${r.kind}), ${calls}. ${more}]`;
   if (r.stop === "aborted") return `The agent "${r.name}" was stopped before it finished, after ${calls}. It may have done part of its work.${last}${tree}`;
   if (r.stop === "max_turns") return `The agent "${r.name}" was cut off at its limit of steps, after ${calls}: its work is not finished.${last}${tree}\n\nTo let it go on, tell it so with SendMessage to "${r.name}".`;
-  if (r.stop === "done") return `The agent "${r.name}" ended without a report, after ${calls}. Ask it for one: SendMessage with to "${r.name}".${tree}`;
+  if (r.stop === "done") return `The agent "${r.name}" ended without a report, after ${calls}. Ask it for one: SendMessage with to "${r.name}".${last}${tree}`;
   return `The agent "${r.name}" failed after ${calls}: ${r.error || "no reason was given"}${last}${tree}\n\n${more}`;
 }

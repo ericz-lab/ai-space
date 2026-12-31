@@ -145,6 +145,19 @@ describe("waiting ends", () => {
     b.close();
   });
 
+  test("for somebody who is no member: with what changes from then on", async () => {
+    const b = swarm(newHome());
+    expect(await b.waitForNews("main", 100, never)).toBe("timeout");
+    const waiting = b.waitForNews("main", 5000, never);
+    await Bun.sleep(20);
+    b.post("a", "news");
+    expect(await waiting).toBe("news");
+    b.leave("a");
+    b.leave("b");
+    expect(await b.waitForNews("main", 5000, never)).toBe("alone");
+    b.close();
+  });
+
   test("by itself, and on a stop", async () => {
     const b = swarm(newHome());
     b.read("a");

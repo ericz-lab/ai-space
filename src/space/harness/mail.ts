@@ -244,6 +244,8 @@ const record = d.object({
   mode: d.nullable(d.oneOf(["default", "acceptEdits", "plan", "bypassPermissions"])),
   /** The session that started this one. */
   from: d.nullable(d.string),
+  /** Its process was started by that session. Else somebody has opened the session since, or it is one of a person. */
+  child: d.lenient(d.boolean),
   /** What it was started for, short. */
   task: d.nullable(d.string),
   pid: d.number,
@@ -369,6 +371,7 @@ export function joinSessions(opts: { home: string; session: string; cwd: string;
     model: opts.model ?? null,
     mode: before?.mode ?? null,
     from: child?.parent ?? before?.from ?? null,
+    child: !!child,
     task: child?.task ?? before?.task ?? null,
     pid: process.pid,
     born: ownBirth(),

@@ -5,11 +5,11 @@ import { loadAgentKinds, toolsFor } from "./agents.ts";
 import { createJobs } from "./jobs.ts";
 import { takeMail } from "./mail.ts";
 import { forAgent, testTeam } from "./testing-team.ts";
-import { lastWords } from "./testing-model.ts";
-import { bashTool } from "./tools/bash.ts";
+import { lastWords, type ScriptedStep } from "./testing-model.ts";
+import { bashTool, killShellTool } from "./tools/bash.ts";
 import { defineTool } from "./tools/define.ts";
 import { writeTool } from "./tools/write.ts";
-import { ModelError, type Tool } from "./types.ts";
+import { ModelError, type PermissionMode, type Tool } from "./types.ts";
 
 const plain = (name: string, run: Tool["run"] = async () => ({ content: `${name} ran` })): Tool => ({ name, description: name, schema: { type: "object", properties: {} }, parse: (input) => ({ ok: true, input }), access: () => ({ kind: "none" }), run });
 const made: string[] = [];
@@ -21,6 +21,9 @@ const team = (opts: Parameters<typeof testTeam>[0] = {}) => {
 afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
+const until = async (ok: () => unknown) => {
+  for (const end = Date.now() + 4000; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error("it did not happen in time");
+};
 const git = async (cwd: string, ...args: string[]) => (await Bun.$`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`.cwd(cwd).quiet()).stdout.toString().trim();
 async function repo(cwd: string) {
   mkdirSync(join(cwd, "pkg"));
@@ -180,8 +183,22 @@ describe("messages to agents", () => {
     await t.model.asked(2);
     expect(JSON.stringify(t.model.requests[1]!.messages)).toContain("also this");
     await t.use("SendMessage", { to: "x", message: "and that" });
-    expect((await running).text).toStartWith("Second report.");
+    expect((await running).text).toStartWith("Second report.\n\nIts report before a message came:\nFirst report.\n\n[agent");
     expect(lastWords(t.model.requests[2]!.messages)).toContain("and that");
+  });
+
+  test("a report it gave before a message is not lost when it then fails or says nothing", async () => {
+    const after = async (...steps: ScriptedStep[]) => {
+      const t = team({ tools: [plain("Echo")], steps: [{ text: "First report.", delayMs: 40 }, ...steps] });
+      const running = t.use("Agent", { description: "d", prompt: "p", name: "x" });
+      await t.model.asked(1);
+      await t.use("SendMessage", { to: "x", message: "and that" });
+      return running;
+    };
+    const failed = await after({ error: new ModelError("quota", "used up") });
+    expect(failed).toMatchObject({ isError: true, text: expect.stringMatching(/failed after 0 tool calls: used up.*First report\./s) });
+    const silent = await after({ tools: [{ name: "Echo", input: {} }] }, { text: "", times: 2 });
+    expect(silent).toMatchObject({ isError: true, text: expect.stringMatching(/ended without a report.*First report\./s) });
   });
 
   test("an agent reaches the conversation, and cannot wake another agent that has ended", async () => {
@@ -218,6 +235,21 @@ describe("in the background", () => {
     expect(reports[1]).toStartWith("More.");
   });
 
+  test("its start says what it is refused once the turn has ended", async () => {
+    const start = async (mode: PermissionMode) => {
+      const t = team({ over: { mode: () => mode }, steps: [{ text: "ok", times: 4 }] });
+      const members = ["a", "b"].map((name) => ({ name, role: "r", prompt: "p" }));
+      const all = [await t.use("Agent", { description: "d", prompt: "p", name: "x", run_in_background: true })];
+      await until(() => !t.spawner.list()[0]!.running);
+      all.push(await t.use("SendMessage", { to: "x", message: "m" }), await t.use("Swarm", { goal: "g", members, run_in_background: true }));
+      await until(() => t.ctx.jobs.list().every((j) => j.status !== "running"));
+      return all.map((r) => /Once your turn has ended.*/.exec(r.text)?.[0] ?? "");
+    };
+    for (const said of await start("default")) expect(said).toContain("in this mode also an edit of a file");
+    for (const said of await start("acceptEdits")) expect(said).toBe("Once your turn has ended, nobody can be asked, and what needs the person's permission is refused to it.");
+    expect(await start("bypassPermissions")).toEqual(["", "", ""]);
+  });
+
   test("a stopped job stops its agent", async () => {
     const jobs = createJobs();
     const t = team({ over: { jobs }, steps: [{ text: "…", hang: true }] });
@@ -227,6 +259,29 @@ describe("in the background", () => {
     await jobs.wait(jobs.list()[0]!.id, 1000);
     for (let i = 0; i < 100 && t.spawner.list()[0]!.running; i++) await Bun.sleep(5);
     expect(t.spawner.list()[0]!.running).toBe(false);
+  });
+
+  test("one that was stopped and is asked something else at once does that, and nobody else wakes it", async () => {
+    const reports: string[] = [];
+    const jobs = createJobs({ onReport: (_, report) => reports.push(report) });
+    // A command that takes a moment to end.
+    const slow = plain("Slow", (_, ctx) => new Promise((done) => ctx.signal.addEventListener("abort", () => setTimeout(() => done({ content: "ended" }), 60))));
+    const t = team({ over: { jobs }, tools: [slow], steps: [{ tools: [{ name: "Slow", input: {} }] }, { text: "Did Y." }] });
+    await t.use("Agent", { description: "d", prompt: "p", name: "x", run_in_background: true });
+    await t.model.asked(1);
+    await Bun.sleep(20);
+    jobs.stop(jobs.list()[0]!.id);
+    const other = t.use("SendMessage", { to: "x", message: "Do Z." }, { agent: { id: "other", name: "other", depth: 1 } });
+    const both = [t.use("SendMessage", { to: "x", message: "Do Y instead." }), t.use("SendMessage", { to: "x", message: "And be quick." })];
+    expect((await other).text).toContain("does not read messages any more");
+    expect((await both[0]!).text).toContain("works again on your message");
+    expect((await both[1]!).text).toContain("reads it before its next step");
+    await jobs.wait(jobs.list()[1]!.id, 2000);
+    expect(reports).toEqual([expect.stringMatching(/^Did Y\./)]);
+    const read = JSON.stringify(t.model.requests[1]!.messages);
+    expect(read).toContain("Do Y instead.");
+    expect(read).toContain("And be quick.");
+    expect(read).not.toContain("Do Z.");
   });
 
   test("closing the conversation stops every agent", async () => {
@@ -266,6 +321,16 @@ describe("in a worktree", () => {
     expect(readFileSync(join(worktree.path, "pkg", "a.txt"), "utf8").replace("\r", "")).toBe("a\n");
     expect(t.runs[0]!.system.join("\n")).toContain("1 changed files of");
     expect(await git(t.ctx.cwd, "branch", "--list", worktree.branch)).toContain(worktree.branch);
+  });
+
+  test("a background one that is stopped still says where its changes are", async () => {
+    const t = team({ tools: [put, killShellTool], steps: [save("b.txt"), { text: "…", hang: true }] });
+    await repo(t.ctx.cwd);
+    await t.use("Agent", { description: "d", prompt: "p", name: "adder", isolation: "worktree", run_in_background: true });
+    await t.model.asked(2);
+    const r = await t.use("KillShell", { shell_id: t.ctx.jobs.list()[0]!.id });
+    expect(r.text).toMatch(/^Stopped agent_\w+ \(d\)\.\n\nThe agent "adder" was stopped before it finished/);
+    expect(r.text).toContain(`Its changes are in the worktree ${join(t.ctx.home, "worktrees", "adder-")}`);
   });
 
   test("one that changed nothing is removed with its branch, and made again when the agent goes on", async () => {

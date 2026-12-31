@@ -7,7 +7,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFi
 import { isAbsolute, join, resolve } from "node:path";
 import { spaceHarnessCommand } from "../../paths.ts";
 import { AGENT_NAME, RESERVED, type Spawner } from "../agents.ts";
-import { CHILD_ENV, childExited, childOf, findSession, type LiveSession, listSessions, MAX_MAIL, ownBirth, pendingMail, sendMail, type SessionRecord, sessionLabel, writeRecord } from "../mail.ts";
+import { CHILD_ENV, childExited, childOf, findRecord, findSession, type LiveSession, listSessions, MAX_MAIL, ownBirth, pendingMail, sendMail, type SessionRecord, sessionLabel, writeRecord } from "../mail.ts";
 import { realTarget, within } from "../real-path.ts";
 import type { PermissionMode, Tool, ToolContext, ToolOutcome } from "../types.ts";
 import { addWorktree, type Worktree } from "../worktree.ts";
@@ -43,7 +43,7 @@ function launch(o: SessionToolsOptions, ctx: ToolContext, child: Child, prompt: 
   mkdirSync(live, { recursive: true, mode: 0o700 });
   const now = new Date().toISOString();
   // Written before the process is there, with this one's id: it is listed at once, and the child writes its own over it.
-  const record: SessionRecord = { id: child.id, name: child.name, cwd: child.cwd, model: child.model, mode: child.mode, from: ctx.sessionId, task: oneLine(child.task, 200), pid: process.pid, born: ownBirth(), state: "starting", ok: null, startedAt: now, updatedAt: now };
+  const record: SessionRecord = { id: child.id, name: child.name, cwd: child.cwd, model: child.model, mode: child.mode, from: ctx.sessionId, child: true, task: oneLine(child.task, 200), pid: process.pid, born: ownBirth(), state: "starting", ok: null, startedAt: now, updatedAt: now };
   writeRecord(ctx.home, record);
   const input = join(live, `${child.id}.prompt`);
   const log = join(live, `${child.id}.log`);
@@ -120,7 +120,7 @@ Use it when the person asks for a session of its own, or for long work that must
 - It knows nothing of this conversation: write everything it needs into prompt.
 - It may change files in its folder and run commands there. Nobody can answer its questions: what needs the person's yes beyond that, it cannot do.
 - After you have started it, do not wait for it and do not do its task. Tell the person its name and what it does.
-- ListSessions shows how it is doing. SendMessage with to its name tells it something, also after it has reported.`,
+- ListSessions shows how it is doing, KillShell with its name stops it. SendMessage with to its name tells it something, also after it has reported.`,
     params: {
       name: { type: "string", required: true, about: "A short name, for example \"docs-update\"" },
       prompt: { type: "string", required: true, about: "The whole task, with everything it has to know", also: ["task", "message", "instructions"] },
@@ -226,6 +226,32 @@ function toSession(o: SessionToolsOptions, to: string, text: string, ctx: ToolCo
     }
   }
   return { content: `Kept for ${name}, which is not running now: it reads the message when somebody starts it again. Do not wait for an answer.`, detail: { ...detail, status: "waiting" } };
+}
+
+const STOP_MS = 3_000;
+/** KillShell with the name or id of a session: ends one that this conversation started. Null when there is none called so. */
+export async function stopSession(to: string, ctx: ToolContext): Promise<ToolOutcome | null> {
+  const called = listSessions(ctx.home).filter((s) => s.id === to || s.name?.toLowerCase() === to.toLowerCase());
+  let s = called.find((c) => c.from === ctx.sessionId) ?? called[0];
+  if (!s) return null;
+  const { id } = s;
+  const name = `${s.name ? `"${s.name}" ` : ""}(${id})`;
+  if (s.from !== ctx.sessionId) return failed(`This conversation did not start the session ${name}, so it is not yours to stop. If it has to end, tell the person.`);
+  const look = async (done: () => boolean) => {
+    for (const end = Date.now() + STOP_MS; !done() && Date.now() < end && !ctx.signal.aborted; s = findRecord(ctx.home, id) ?? s) await Bun.sleep(50);
+    return done();
+  };
+  // Until it has joined, its record names the process that started it.
+  if (!(await look(() => s!.state !== "starting"))) return failed(`The session ${name} is still starting. Try again in a moment.`);
+  if (s.state === "ended") return { content: `The session ${name} is not running.` };
+  if (!s.child || s.pid === process.pid) return failed(`The session ${name} was started from here, but somebody has opened it since. Leave it to them.`);
+  try {
+    process.kill(s.pid, "SIGTERM");
+  } catch {
+    /* it has just ended */
+  }
+  const ended = await look(() => s!.state === "ended");
+  return { content: `${ended ? "Stopped" : "Told to stop, and still ending:"} the session ${name}. What it changed stays in ${s.cwd}. If it had not reported yet, a message says that it was stopped.`, detail: { sessionId: id, status: ended ? "stopped" : "stopping" } };
 }
 
 function sendMessage(o: SessionToolsOptions): Tool {

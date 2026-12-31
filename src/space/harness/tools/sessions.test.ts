@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { killShellTool } from "./bash.ts";
 import { CHILD_ENV, childExited, findRecord, joinSessions, listSessions, ownBirth, type Presence, takeMail, writeRecord } from "../mail.ts";
 import { testTeam } from "../testing-team.ts";
 import type { PermissionMode, ToolContext } from "../types.ts";
@@ -25,6 +26,7 @@ const prompt = await Bun.stdin.text();
 appendFileSync(home + "/started.jsonl", JSON.stringify({ args, cwd: process.cwd(), prompt, depth: process.env.SPACE_HARNESS_DEPTH }) + "\\n");
 if (prompt.includes("CRASH EARLY")) { console.error("no such model"); process.exit(3); }
 const me = joinSessions({ home, session, cwd: process.cwd(), model: "m", env: process.env });
+process.on("SIGTERM", () => { me.close(); process.exit(143); });
 me.state("busy");
 if (prompt.includes("CRASH LATE")) process.kill(process.pid, "SIGKILL");
 if (prompt.includes("STAY")) for (;;) { const got = me.take(); if (got.length) { me.report({ ok: true, text: "heard: " + got.join("|") }); break; } await Bun.sleep(5); }
@@ -42,7 +44,7 @@ const until = async <T>(get: () => T | undefined | false, ms = 4000): Promise<T>
   }
 };
 const team = (over: Partial<ToolContext> = {}) => {
-  const t = testTeam({ command: [process.execPath, FAKE], over });
+  const t = testTeam({ command: [process.execPath, FAKE], over, tools: [killShellTool] });
   made.push(t.ctx.cwd, t.ctx.home);
   const { home, sessionId } = t.ctx;
   const report = () => until(() => takeMail(home, sessionId)[0]?.text);
@@ -167,6 +169,44 @@ console.log(r.content); process.exit(0);`,
     expect(t.started()[0]!.cwd).toBe(worktree.path);
     expect(t.started()[0]!.prompt).toContain(`on the branch ${worktree.branch}`);
     expect(existsSync(worktree.path)).toBe(true);
+  });
+});
+
+describe("KillShell on a session", () => {
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test("one that this conversation started is stopped by its name, also right after its start, and says so once", async () => {
+    const t = team();
+    const { sessionId: id } = (await t.use("StartSession", { name: "long", prompt: "STAY" })).detail as { sessionId: string };
+    const r = await t.use("KillShell", { shell_id: "Long" });
+    expect(r.text).toStartWith(`Stopped the session "long" (${id}).`);
+    expect(t.named("long")).toMatchObject({ id, state: "ended", ok: false });
+    const { pid } = t.named("long")!;
+    await until(() => !alive(pid));
+    expect(takeMail(t.home, t.sessionId).map((m) => m.text)).toEqual([expect.stringContaining("FAILED")]);
+    expect((await t.use("KillShell", { shell_id: id })).text).toContain("is not running");
+    expect(t.started()).toHaveLength(1);
+  });
+
+  test("no other one: not a stranger's, not one that a person has opened, not this one", async () => {
+    const t = team();
+    const at = new Date().toISOString();
+    const other = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 30_000)"]);
+    const record = { cwd: "/w", model: null, mode: null, task: null, pid: other.pid, born: null, state: "busy" as const, ok: null, startedAt: at, updatedAt: at };
+    writeRecord(t.home, { ...record, id: "s-stranger", name: "stranger", from: "somebody-else", child: true });
+    writeRecord(t.home, { ...record, id: "s-opened", name: "opened", from: t.sessionId });
+    expect(await t.use("KillShell", { shell_id: "stranger" })).toMatchObject({ isError: true, text: expect.stringContaining("did not start") });
+    expect(await t.use("KillShell", { shell_id: "s-opened" })).toMatchObject({ isError: true, text: expect.stringContaining("somebody has opened it") });
+    expect(await t.use("KillShell", { shell_id: "nobody" })).toMatchObject({ isError: true, text: expect.stringContaining('There is no background job "nobody"') });
+    expect(other.killed || !alive(other.pid)).toBe(false);
+    other.kill();
+    await other.exited;
   });
 });
 

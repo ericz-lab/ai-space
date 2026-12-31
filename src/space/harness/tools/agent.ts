@@ -23,7 +23,7 @@ When not: to read a file you know, or for something two or three calls of your o
       subagent_type: { type: "string", about: "The kind of agent. Default: general.", also: ["type", "agent_type", "kind"] },
       name: { type: "string", about: "A short name for it, to send it messages. One is given when you leave it out." },
       model: { type: "string", about: "Leave it out: the agent uses your model. Only when the person asked for another one." },
-      run_in_background: { type: "boolean", about: "true: go on at once; the report comes by itself later. Only when you have other work meanwhile." },
+      run_in_background: { type: "boolean", about: "true: go on at once; the report comes by itself later. Only when you have other work meanwhile. Once your turn has ended nobody can be asked: what needs the person's permission is then refused, so an agent that must ask runs in the foreground." },
       isolation: { type: "string", values: ["worktree"], about: "\"worktree\": it works in a git worktree on a branch of its own, made for it, and not in your folder. Always set it when the agent is to work in a worktree or apart from the person's files: writing so in the prompt alone gives it none. Else leave it out." },
     },
     parallel: true,

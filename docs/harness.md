@@ -29,7 +29,7 @@ Each row is a feature a person knows from Claude Code. `P0` is needed to use it 
 | P1 | Status | `/status`: model, context used, tokens, cost, mode, sandbox, jobs, steps | `status` |
 | P1 | Memory | facts kept between sessions as files with an index in the prompt | `memory` |
 | P1 | Subagents | own context, own tools, several at once, in the background, in a worktree | `subagent-*` |
-| P1 | Child sessions | a session starts another one that lives on by itself and reports back | `child-session` |
+| P1 | Child sessions | a session starts another one that lives on by itself and reports back; the conversation that started it can stop it | `child-session` |
 | P1 | Messages between sessions | by name or id; reach a running session before its next step, wake an idle one | `session-mail` |
 | P1 | Swarm | several agents on one goal with a shared board: tasks are claimed once, findings are posted, one result | `swarm` |
 | P1 | MCP | servers of `.mcp.json` over stdio and HTTP as tools | `mcp` |
@@ -80,6 +80,8 @@ A tool says what a call will do (`Access` in `types.ts`); `permissions.ts` answe
 | `bypassPermissions` | runs | runs | runs | runs, without the sandbox | runs |
 
 Writes to `.git`, `.mcp.json`, `.claude/settings*`, `.claude/hooks`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. So do writes to the files that the commands of hooks and of MCP servers name, for those run outside the sandbox; what such a file imports is not covered. Reading a file that holds keys or tokens (`secrets.ts`) asks as well: the Space's `.env`, `run/`, `remote/`, `space.db` and the apps' `space.env`, private keys in `~/.ssh`, the logins of Claude Code, Codex, dsh and other agents, their and the harness's settings files, `~/.aws`, `~/.config/gh`, `~/.netrc` and the like. Grep asks for a directory with such a file in it. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
+
+An agent or a swarm in the background can ask only while a turn runs. Between turns what would ask is refused, in `default` every edit too, and the agent says in its report what it left out; work that must ask belongs in the foreground.
 
 Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds. What a rule such as `Read(./private/**)` forbids is also left out of a Grep that starts above it, and Grep says that such files are left out. A command that would print such a file without naming it (`grep -r x .`, `cat */*`) is refused and sent to Grep; a script, or the history in git, can still show it. A deny or ask rule that cannot match, for a key or a tool with a wrong name, is told at the start.
 

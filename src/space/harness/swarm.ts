@@ -99,6 +99,13 @@ export class Board {
     });
   }
 
+  /** A member that had ended works again; what it has seen stays seen. */
+  back(name: string): void {
+    this.write(() => {
+      if (this.db.query("UPDATE members SET state = 'running', pid = ?, born = ? WHERE name = ? AND state = 'ended'").run(process.pid, ownBirth(), name).changes) this.changed();
+    });
+  }
+
   /** The member has ended: what it held is open again. */
   leave(name: string): void {
     this.write(() => {
@@ -195,20 +202,24 @@ export class Board {
 
   /**
    * Waits until somebody else changed the board, at most `ms`. `alone`: no other member is at work any more;
-   * `all_wait`: every other one waits as well, so nothing would come.
+   * `all_wait`: every other one waits as well, so nothing would come. For who is no member, such as the
+   * conversation's own agent, news is what changes from now on, and the members do not wait for it. `mail`: a message
+   * waits for it, says `unread`, which it reads as soon as this call is over.
    */
-  async waitForNews(me: string, ms: number, signal: AbortSignal): Promise<"news" | "alone" | "all_wait" | "timeout"> {
+  async waitForNews(me: string, ms: number, signal: AbortSignal, unread?: () => boolean): Promise<"mail" | "news" | "alone" | "all_wait" | "timeout"> {
     const until = Date.now() + ms;
     const mark = (at: number) => this.db.query("UPDATE members SET waits_until = ? WHERE name = ?").run(at, me);
     mark(until);
+    const now = this.rev();
     try {
       for (let round = 0; ; round++) {
         // Asking the system for processes is dear beside a look into the file.
         if (round % 10 === 0) this.reap();
-        if (this.rev() > (this.member(me)?.seen_rev ?? 0)) return "news";
+        if (unread?.()) return "mail";
+        if (this.rev() > (this.member(me)?.seen_rev ?? now)) return "news";
         const others = this.db.query<{ waits_until: number }, [string]>("SELECT waits_until FROM members WHERE state = 'running' AND name <> ?").all(me);
         if (!others.length) return "alone";
-        if (others.every((o) => o.waits_until > Date.now())) return "all_wait";
+        if (this.member(me) && others.every((o) => o.waits_until > Date.now())) return "all_wait";
         if (Date.now() >= until || signal.aborted) return "timeout";
         await Bun.sleep(100);
       }
