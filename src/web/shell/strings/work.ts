@@ -69,6 +69,10 @@ export const en = {
   "work.nothing": "It waits for nothing now.",
   "work.retry": "Try again",
   "work.error": "That did not work: {error}",
+  "work.outside": "Started in Claude Code, outside AI Space. It goes on there; here you can only allow or refuse.",
+  "work.atComputer": "This one can only be answered at the computer.",
+  "work.goneOutside": "This was answered at the computer, or the session went on. Nothing was done.",
+  "work.refusedOutside": "Refused, unless it was allowed at the computer first.",
 };
 
 export const zh: Record<keyof typeof en, string> = {
@@ -141,4 +145,8 @@ export const zh: Record<keyof typeof en, string> = {
   "work.nothing": "它现在不等你了。",
   "work.retry": "重试",
   "work.error": "没成功：{error}",
+  "work.outside": "这是直接在 Claude Code 里开始的，不在 AI Space 里。它在那边继续，这里只能允许或拒绝。",
+  "work.atComputer": "这个问题只能到电脑前回答。",
+  "work.goneOutside": "这件事已在电脑前回答，或会话已经往下走了，什么都没做。",
+  "work.refusedOutside": "已拒绝。如果电脑前已经先允许了，以那边为准。",
 };

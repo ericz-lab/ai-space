@@ -14,6 +14,7 @@ import { PeerHub } from "../peers/hub.ts";
 import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
 import { createPeerWorkRoutes, createWorkRoutes } from "./api.ts";
 import { Asks } from "./asks.ts";
+import { OutsideSessions } from "./outside.ts";
 import { WorkService } from "./service.ts";
 import type { WorkDetail, WorkList } from "./types.ts";
 
@@ -50,8 +51,10 @@ function space(name: string, peers: PeerHub = new PeerHub([])) {
   new DelegationStore(db);
   const store = new ConversationStore(db);
   const conversationPeers = new PeerConversations(peers, store, { timeoutMs: 400 });
-  const asks = new Asks({ runs, orders: () => undefined });
-  const conversations = new ConversationService({ store, runs, sessions: new SessionStore(db), orders: new OrdersStore(db, { dataDir: "/nonexistent" }), patchTopic: () => {}, develop: new DevelopStore(db), developService: { updateSession: () => {} } as never, peers: conversationPeers, askOf: (c) => asks.line(c) });
+  const outside = new OutsideSessions({ alive: () => true });
+  const asks = new Asks({ runs, orders: () => undefined, outside });
+  const sessions = new SessionStore(db);
+  const conversations = new ConversationService({ store, runs, outside, sessions, orders: new OrdersStore(db, { dataDir: "/nonexistent" }), patchTopic: () => {}, develop: new DevelopStore(db), developService: { updateSession: () => {} } as never, peers: conversationPeers, askOf: (c) => asks.line(c) });
   cleanups.push(() => conversations.close());
   const work = new WorkService({ name, conversations, asks, peers: conversationPeers, hub: peers, timeoutMs: 400 });
   const setting = { on: false };
@@ -61,7 +64,7 @@ function space(name: string, peers: PeerHub = new PeerHub([])) {
     const { cb, heard } = turns.at(-1)!;
     return { run: run.id, id: conversations.ofRun(run)!, heard, cb, ask: (id: string, more: Record<string, unknown> = {}) => cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash", title: "bun test", ...more })) };
   };
-  return { hub: peers, conversations, conversationPeers, work, routes, start, setting };
+  return { hub: peers, outside, sessions, conversations, conversationPeers, work, routes, start, setting };
 }
 
 /** Calls a route as Bun would, the id one encoded segment. */
@@ -249,4 +252,64 @@ test("the widget has a line for each that waits", () => {
   const t = mac.start();
   t.ask("a1");
   expect(mac.work.widget()).toMatchObject({ link: "/#/work", items: [{ text: "Fix the login · Bash: bun test", url: `/#/work/${t.id}` }] });
+});
+
+const SID = "cf620501-8806-44b8-96f0-84aec5863c62";
+/** A Claude Code session in a terminal of the machine that asks to run a command. */
+function terminal(m: ReturnType<typeof space>, sid = SID) {
+  const tell = (hook_event_name: string, more: Record<string, unknown> = {}, ask?: string) => m.outside.report({ session_id: sid, cwd: "/home/eric/shop", hook_event_name, ...more }, { pid: 42, ...(ask ? { ask } : {}) });
+  void tell("UserPromptSubmit", { prompt: "Fix the shop", prompt_id: "p1" });
+  const asks = (command: string, tool = "Bash") => {
+    const heard = tell("PermissionRequest", { prompt_id: "p1", tool_name: tool, tool_input: { command } }, "h1") as Promise<unknown>;
+    void tell("Notification", { notification_type: "permission_prompt" });
+    return heard;
+  };
+  return { tell, asks };
+}
+
+test("a session from a terminal of the computer is seen on the phone and allowed there", async () => {
+  const { mac, phone, seen } = pair();
+  const heard = terminal(mac).asks("bun test");
+  await seen();
+  const [row] = (await listOf(phone)).waiting;
+  expect(row).toMatchObject({ id: `mac/${SID}`, machine: "mac", title: "Fix the shop", project: "shop", outside: true, ask: { text: "Bash: bun test" }, url: `/#/work/mac%2F${SID}` });
+  // It is no conversation: the phone's own list does not have it.
+  expect(phone.conversations.list().conversations).toEqual([]);
+  const d = await detailOf(phone, row!.id);
+  for (const more of [{ message: "use bun" }, { scope: "always" }]) expect((await answer(phone, row!.id, { ...allow(d), ...more })).status).toBe(400);
+  expect(await answer(phone, row!.id, allow(d))).toEqual({ status: 200, body: { ok: true } });
+  expect(await heard).toBe("allow");
+  expect((await answer(phone, row!.id, allow(d))).body).toEqual({ ok: true, again: true });
+  await seen();
+  expect((await listOf(phone)).counts).toEqual({ waiting: 0, running: 1, done: 0 });
+});
+
+test("a session from a terminal: what was answered there, asks something else by now, or needs words is not allowed here", async () => {
+  const { mac, phone, seen } = pair();
+  const t = terminal(mac);
+  void t.asks("bun test");
+  await seen();
+  const id = `mac/${SID}`, d = await detailOf(phone, id);
+  void t.asks("rm -rf /");
+  expect(await answer(phone, id, allow(d))).toMatchObject({ status: 409, body: { code: "changed" } });
+  void t.tell("PostToolUse", { tool_name: "Bash", tool_input: { command: "rm -rf /" } });
+  expect(await answer(phone, id, allow(d))).toMatchObject({ status: 409, body: { code: "gone", error: expect.stringContaining("at the computer") } });
+  void t.asks("", "ExitPlanMode");
+  expect((await answer(phone, id, allow(await detailOf(phone, id)))).status).toBe(400);
+});
+
+test("a session that a conversation goes on with is one row, whichever of the two is at work", async () => {
+  const mac = space("mac");
+  const t = mac.start();
+  t.cb.onSession?.(SID);
+  mac.sessions.record("space/assistant", SID, undefined, "Fix the login", "fake");
+  const at = terminal(mac);
+  expect(mac.conversations.list().conversations.map((c) => c.sid)).toEqual([SID]);
+  expect((await listOf(mac)).running).toMatchObject([{ id: t.id }]);
+  t.cb.onFinish(null);
+  await Bun.sleep(1);
+  // The conversation rests, and the same session is at work in a terminal.
+  expect((await listOf(mac)).running).toMatchObject([{ id: SID, outside: true }]);
+  void at.tell("Stop");
+  expect(await listOf(mac)).toMatchObject({ counts: { running: 0, done: 1 }, done: [{ id: t.id }] });
 });

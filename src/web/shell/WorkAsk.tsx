@@ -27,8 +27,8 @@ type Answer = { decision: "allow" | "deny"; answers?: Record<string, string[]>; 
 
 export default function WorkAsk({ id }: { id: string }) {
   const { t, lang } = useLang();
-  const { go, conversations, machines, listed, reload, putDraft } = useShell();
-  const task = workTask(id, { conversations, machines }, { here: t("work.here"), now: Date.now() });
+  const { go, conversations, machines, outside, listed, reload, putDraft } = useShell();
+  const task = workTask(id, { conversations, machines, outside }, { here: t("work.here"), now: Date.now() });
   const place = task?.place ?? id.split("/")[0]!;
   const api = `/api/work/${encodeURIComponent(id)}`;
 
@@ -76,7 +76,7 @@ export default function WorkAsk({ id }: { id: string }) {
     setRefused(null);
     try {
       const r = await sendJson<WorkAnswered>("POST", `${api}/answer`, { run: asked.run, request: asked.id, shown: asked.shown, ...a });
-      const key: Key = r.again ? "work.again" : a.decision === "allow" ? (a.answers ? "work.answered" : "work.allowed") : asked.questions?.length ? "work.skipped" : a.message === undefined ? "work.refused" : r.said ? "work.refusedSaid" : "work.refusedUnsaid";
+      const key: Key = r.again ? "work.again" : a.decision === "allow" ? (a.answers ? "work.answered" : "work.allowed") : asked.questions?.length ? "work.skipped" : task?.outside ? "work.refusedOutside" : a.message === undefined ? "work.refused" : r.said ? "work.refusedSaid" : "work.refusedUnsaid";
       setDone({ key, ...(a.message !== undefined && r.said === false ? { words: a.message } : {}) });
       reload();
     } catch (e) {
@@ -91,7 +91,7 @@ export default function WorkAsk({ id }: { id: string }) {
   const stands = asked && !done ? standing(asked, now) : "same";
   const offline = failed?.why === "offline" || (task !== undefined && !task.online);
   const away = task?.heardAt ? t("work.away", { place, time: relTime(task.heardAt, lang) }) : t("work.away.never", { place });
-  const saying = (why: Refusal, error: string): string => (why === "other" ? t("work.error", { error }) : why === "broken" ? t("work.error", { error }) : why === "none" ? t("work.none.here") : t(`work.${why}`, { place }));
+  const saying = (why: Refusal, error: string): string => (why === "other" ? t("work.error", { error }) : why === "broken" ? t("work.error", { error }) : why === "none" ? t("work.none.here") : why === "gone" && task?.outside ? t("work.goneOutside") : t(`work.${why}`, { place }));
   const toTalk = (
     <a className="btn2 wk-open" href={routeHash({ at: "talk", id })} onClick={(e) => plainClick(e, () => go({ at: "talk", id }))}>
       {t("work.open")}
@@ -129,7 +129,7 @@ export default function WorkAsk({ id }: { id: string }) {
   else if (asked)
     body = (
       <>
-        <Asked key={asked.shown} id={id} ask={asked} disabled={sending || stands !== "same" || offline || refused?.why === "changed" || refused?.why === "gone" || refused?.why === "old"} onAnswer={(a) => void answer(a)} />
+        <Asked key={asked.shown} id={id} ask={asked} outside={task?.outside === true} disabled={sending || stands !== "same" || offline || refused?.why === "changed" || refused?.why === "gone" || refused?.why === "old"} onAnswer={(a) => void answer(a)} />
         {sending && <p className="wk-quiet" role="status">{t("work.sending")}</p>}
         {refused ? (
           <div className="wk-refused" role="alert">
@@ -147,7 +147,7 @@ export default function WorkAsk({ id }: { id: string }) {
           </div>
         ) : stands !== "same" ? (
           <div className="wk-refused" role="alert">
-            <p>{t(stands === "changed" ? "work.changedSeen" : "work.goneSeen")}</p>
+            <p>{t(stands === "changed" ? "work.changedSeen" : task?.outside ? "work.goneOutside" : "work.goneSeen")}</p>
             {stands === "changed" && (
               <button type="button" className="btn2" onClick={showNow}>
                 {t("work.changed.now")}
@@ -189,16 +189,17 @@ export default function WorkAsk({ id }: { id: string }) {
           </Notice>
         )}
         {body}
-        {task && <div className="wk-foot">{toTalk}</div>}
+        {task && <div className="wk-foot">{task.outside ? <p className="wk-quiet">{t("work.outside")}</p> : toTalk}</div>}
       </div>
     </div>
   );
 }
 
-function Asked({ id, ask, disabled, onAnswer }: { id: string; ask: AskedRequest; disabled: boolean; onAnswer: (a: Answer) => void }) {
+function Asked({ id, ask, outside, disabled, onAnswer }: { id: string; ask: AskedRequest; outside: boolean; disabled: boolean; onAnswer: (a: Answer) => void }) {
   const { t, lang } = useLang();
   const said = lang === "zh" && ask.zh ? ask.zh : { title: ask.title, detail: ask.detail };
   const box = `work:${id}:${ask.id}`, word = toolWord(ask.tool);
+  if (ask.atComputer) return <AtComputer ask={ask} />;
   if (ask.questions?.length) return <Questions box={box} ask={ask} disabled={disabled} onAnswer={onAnswer} />;
   return (
     <section className="wk-card" aria-label={t("work.wantsTo")}>
@@ -230,7 +231,26 @@ function Asked({ id, ask, disabled, onAnswer }: { id: string; ask: AskedRequest;
           ))}
         </div>
       )}
-      <WorkSay box={box} label={t("work.instead")} send={t("work.instead.send")} disabled={disabled} onSend={(message) => onAnswer({ decision: "deny", message })} />
+      {!outside && <WorkSay box={box} label={t("work.instead")} send={t("work.instead.send")} disabled={disabled} onSend={(message) => onAnswer({ decision: "deny", message })} />}
+    </section>
+  );
+}
+
+/** What a session outside ai-space can be told only at its own prompt: read here, answered there. */
+function AtComputer({ ask }: { ask: AskedRequest }) {
+  const { t } = useLang();
+  return (
+    <section className="wk-card" aria-label={t("work.asks")}>
+      <p className="wk-what">{ask.who ? t("work.from", { who: ask.who }) : t("work.asks")}</p>
+      {ask.questions?.map((q) => (
+        <div key={q.id} className="wk-question">
+          <p dir="auto">{q.question}</p>
+          {q.options.length > 0 && <ul className="wk-read">{q.options.map((o) => <li key={o.label} dir="auto">{o.label}</li>)}</ul>}
+        </div>
+      ))}
+      {!ask.questions?.length && ask.title && <AskedText className="wk-title-text" text={ask.title} />}
+      {!ask.questions?.length && ask.body && <AskedText text={ask.body} />}
+      <p className="wk-quiet">{t("work.atComputer")}</p>
     </section>
   );
 }

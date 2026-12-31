@@ -267,7 +267,7 @@ The first step does not fold anything in. `conversations` (`src/space/conversati
 
 | Route | |
 | --- | --- |
-| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines }`, this machine's and its peers', newest activity first; the archived ones too when asked |
+| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines, outside }`, this machine's and its peers', newest activity first; the archived ones too when asked. `outside`: Claude Code sessions started outside ai-space, which only Progress shows ([work.md](work.md#work-started-outside-ai-space)) |
 | `PATCH /api/conversations/:id` | `{ title?, pinned?, archived?, read?: true }` → `{ ok, conversation }`. A peer's id is `<machine>/<id>`, sent as one encoded segment (`david%2F…`) |
 | `GET /api/conversations/:id/transcript` | What the page asks for to show a conversation, by its id alone ([panel.md](panel.md#the-first-requests)) |
 | `GET /api/conversations/watch[?open=<id>]` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it. `open`, once for each: the conversations the page shows, which send no notification meanwhile ([notify.md](notify.md#conversations)) |

@@ -14,7 +14,7 @@ import type { ConversationPatch } from "./types.ts";
  *
  * and for a hub (`createPeerConversationRoutes`, mirrored by peers/serve.ts):
  *
- *   GET   /api/peer/conversations[?known=<digest>&open=<id>]   { digest, conversations }: this machine's own, the archived ones too; `unchanged` instead when the digest is still `known`
+ *   GET   /api/peer/conversations[?known=<digest>&open=<id>]   { digest, conversations }: this machine's own, the archived ones too, and its work from outside ai-space (`source: "outside"`, which an older hub leaves out); `unchanged` instead when the digest is still `known`
  *   PATCH /api/peer/conversations/:id
  */
 
@@ -70,7 +70,7 @@ export function createPeerConversationRoutes(service: ConversationService, allow
     "/api/peer/conversations": {
       GET: guarded((req) => {
         service.open.hold(openIn(req), HUB_OPEN_MS);
-        const conversations = shared().map((c) => (service.open.has(c.id) ? { ...c, open: true as const } : c)).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+        const conversations = [...shared(), ...service.outside()].map((c) => (service.open.has(c.id) ? { ...c, open: true as const } : c)).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
         const digest = digestOf(conversations);
         return json(new URL(req.url).searchParams.get("known") === digest ? { ok: true, digest, unchanged: true } : { ok: true, digest, conversations });
       }),

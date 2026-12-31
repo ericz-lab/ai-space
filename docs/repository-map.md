@@ -1045,6 +1045,8 @@ What waits for the person, what runs and what ended lately on every machine, rea
 - `plan.ts` (the to-do list of each running turn) with `plan.test.ts`
 - `asks.ts` (what this machine's conversations ask, the digest of what was shown, the answer)
 - `service.ts` (the list, one conversation's requests and the answer, here or on its peer; the widget) with `service.test.ts` (a phone and a computer joined over HTTP)
+- `outside.ts` (Claude Code sessions started outside ai-space, as the plugin's hooks tell of them; in memory) with `outside.test.ts`
+- `outside-api.ts` (`POST /api/work/outside`, its token and the file the hooks read)
 - `notices.ts` (other machines' conversations told of here, `work_told` in `space.db`) with `notices.test.ts`
 - `api.ts` (`/api/work*`, `/api/peer/conversations/:id/asks` and `/answer`).
 

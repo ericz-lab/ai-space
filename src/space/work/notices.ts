@@ -6,7 +6,7 @@ import type { ConversationView } from "../conversations/types.ts";
 import type { NotifySetting } from "../develop/store.ts";
 import { type TurnWords, askedWords } from "../notify/turn.ts";
 import { clip } from "../text.ts";
-import { workGroups, workUrl } from "./list.ts";
+import { allWork, workGroups, workUrl } from "./list.ts";
 
 /**
  * Notifications of other machines' conversations (docs/work.md#being-told): one when a conversation begins to
@@ -96,7 +96,8 @@ export class WorkNotices {
   }
 
   private look(): void {
-    const { conversations, machines } = this.opts.conversations.list({ glance: true });
+    const list = this.opts.conversations.list({ glance: true });
+    const conversations = allWork(list), { machines } = list;
     const groups = workGroups(conversations, this.now());
     const waits = new Set(groups.waiting), ended = new Set(groups.done);
     let next = Infinity;
@@ -154,7 +155,7 @@ export class WorkNotices {
       told.ended = c.runId;
       // Read, stopped by the person, or in front of somebody: known.
       if (ended && c.unread && !mine && !seen && setting === "all" && (c.state === "done" || c.state === "failed"))
-        this.send({ level: c.state === "done" ? "success" : "warn", title: `${c.state === "done" ? "Done" : "Failed"}: ${nameOf(c)}`, text: `${c.machine}: the turn ended.`, url: this.opts.panelBase + workUrl({ id: c.id }), key: `work:${id}:end` });
+        this.send({ level: c.state === "done" ? "success" : "warn", title: `${c.state === "done" ? "Done" : "Failed"}: ${nameOf(c)}`, text: `${c.machine}: the turn ended.`, url: this.opts.panelBase + workUrl({ id: c.id, source: c.source }), key: `work:${id}:end` });
     }
     return told;
   }

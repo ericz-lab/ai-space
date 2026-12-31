@@ -15,6 +15,12 @@ test("an Orders group stays marked as one", () => {
   expect(d.conversations.map((c) => "group" in c)).toEqual([true, false]);
 });
 
+test("sessions from outside ai-space stand beside the conversations, and an older Server has none", () => {
+  const rows = (more: object) => decodeValue({ ok: true, conversations: [talk("a")], machines: [], ...more }, conversationList, "test");
+  expect(rows({ outside: [talk("b", { source: "outside" })] })).toMatchObject({ conversations: [{ id: "a" }], outside: [{ id: "b", source: "outside" }] });
+  expect(rows({}).outside).toBeUndefined();
+});
+
 test("dashboards come with the rail's refs, and a new one from its answer", () => {
   const today = { id: "today", title: "Today", items: [{ id: "i1", ref: "app:todo", w: 2, h: 1 }], createdAt: 1, updatedAt: 2 };
   expect(decodeValue({ ok: true, dashboards: [today, { id: "bad" }], rail: ["app:todo", 7] }, dashboardList, "test")).toEqual({ dashboards: [today], rail: ["app:todo"] });

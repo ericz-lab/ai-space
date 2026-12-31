@@ -28,6 +28,8 @@ export type WorkTask = {
   /** `done` only. */
   outcome?: "done" | "failed" | "stopped";
   unread: boolean;
+  /** A Claude Code session started outside ai-space: it has no conversation here, and can be allowed or refused only. */
+  outside?: true;
   /** Where a tap leads, on this Server. */
   url: string;
 };

@@ -39,6 +39,8 @@ export type ConversationsOptions = {
   open?: OpenConversations;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
+  /** Claude Code sessions started outside ai-space on this machine (work/outside.ts). */
+  outside?: { views: () => ConversationView[]; onChange: (listener: () => void) => () => void };
   /** What a conversation that waits asks (work/asks.ts). */
   askOf?: (c: Pick<ConversationView, "source" | "ref" | "runId">) => ConversationAsk | undefined;
   /** The to-do list of a running turn (work/plan.ts). */
@@ -126,6 +128,7 @@ export class ConversationService {
         this.nudge();
       }),
       opts.peers?.onChange(() => this.nudge()) ?? (() => {}),
+      opts.outside?.onChange(() => this.nudge()) ?? (() => {}),
     ];
     // A session renamed outside a run this service follows keeps its conversation too.
     opts.sessions.onRename((agent, from, to) => {
@@ -159,9 +162,10 @@ export class ConversationService {
   /** `glance`: nobody looks at it, so the peers are not asked more often for it. */
   list(opts: { archived?: boolean; glance?: boolean } = {}): ConversationList {
     const peers = this.opts.peers?.read(opts.glance) ?? { conversations: [], machines: [] };
-    const shown = [...this.local(), ...peers.conversations].filter((c) => opts.archived || !c.archived);
+    const local = this.local();
+    const shown = [...local, ...peers.conversations].filter((c) => opts.archived || !c.archived);
     this.linkAcross(shown);
-    return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines };
+    return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines, outside: [...this.outside(local), ...(peers.outside ?? [])] };
   }
 
   /**
@@ -235,6 +239,23 @@ export class ConversationService {
       if (from) v.from = from;
     }
     return out;
+  }
+
+  /**
+   * This machine's Claude Code sessions from outside ai-space. One that goes on with the session of a conversation
+   * (docs/sessions.md) is told of while it is at work there; the conversation says the rest.
+   */
+  outside(local: ConversationView[] = this.local()): ConversationView[] {
+    const views = this.opts.outside?.views() ?? [];
+    if (!views.length) return views;
+    const known = new Map(local.flatMap((c): [string, ConversationView][] => (c.sid ? [[c.sid, c]] : [])));
+    const busy = (c: ConversationView) => c.state === "working" || c.state === "needs-you";
+    return views.flatMap((v) => {
+      const same = known.get(v.sid ?? "");
+      if (same && (busy(same) || !busy(v))) return [];
+      const ask = v.state === "needs-you" ? this.opts.askOf?.(v) : undefined;
+      return [ask ? { ...v, ask } : v];
+    });
   }
 
   /** What a conversation that waits or runs is at, for a list of the work (docs/work.md). */
@@ -512,9 +533,9 @@ export class ConversationService {
   }
 
   private digest(): string {
-    const { conversations, machines } = this.list({ archived: true });
+    const { conversations, machines, outside } = this.list({ archived: true });
     this.writes = this.store.writes();
-    return digestOf([conversations, machines.map((m) => ({ ...m, heardAt: null }))]);
+    return digestOf([conversations, machines.map((m) => ({ ...m, heardAt: null })), outside]);
   }
 }
 

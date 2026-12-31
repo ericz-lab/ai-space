@@ -9,7 +9,10 @@ export const LATELY_MS = 24 * 60 * 60_000;
 const MOST: Record<WorkGroup, number> = { waiting: 50, running: 50, done: 20 };
 
 /** `GET /api/conversations`, or what a page keeps of it. */
-type Lists = Pick<ConversationList, "conversations" | "machines">;
+type Lists = Pick<ConversationList, "conversations" | "machines" | "outside">;
+
+/** The conversations, and the sessions from outside ai-space, which are work too. */
+export const allWork = (list: Lists): ConversationView[] => (list.outside?.length ? [...list.conversations, ...list.outside] : list.conversations);
 
 type At = {
   /** What this machine calls itself. */
@@ -56,8 +59,8 @@ export function workGroups(conversations: ConversationView[], now: number): Reco
   return out;
 }
 
-/** The page that shows a conversation: what it asks, where that is known, else the conversation itself. */
-export const workUrl = (c: Pick<ConversationView, "id" | "ask">): string => `/#/${c.ask ? "work" : "talk"}/${encodeURIComponent(c.id)}`;
+/** The page that shows a conversation: what it asks, where that is known, else the conversation itself; one from outside ai-space has only the first. */
+export const workUrl = (c: Pick<ConversationView, "id" | "ask"> & Partial<Pick<ConversationView, "source">>): string => `/#/${c.ask || c.source === "outside" ? "work" : "talk"}/${encodeURIComponent(c.id)}`;
 
 function taskOf(c: ConversationView, group: WorkGroup, list: Lists, at: At): WorkTask {
   const machine = c.machine === null ? undefined : list.machines.find((m) => m.name === c.machine);
@@ -77,12 +80,13 @@ function taskOf(c: ConversationView, group: WorkGroup, list: Lists, at: At): Wor
     ...(group === "running" && c.plan ? { plan: c.plan } : {}),
     ...(group === "done" ? { outcome: c.state === "failed" ? ("failed" as const) : c.stopped ? ("stopped" as const) : ("done" as const) } : {}),
     unread: c.unread,
+    ...(c.source === "outside" ? { outside: true as const } : {}),
     url: workUrl(c),
   };
 }
 
 export function workList(list: Lists, at: At): WorkList {
-  const groups = workGroups(list.conversations, at.now);
+  const groups = workGroups(allWork(list), at.now);
   const tasks = (g: WorkGroup) => groups[g].slice(0, MOST[g]).map((c) => taskOf(c, g, list, at));
   return {
     ...glanceOf(groups, at.now),
@@ -99,10 +103,10 @@ export function workList(list: Lists, at: At): WorkList {
 const glanceOf = (groups: Record<WorkGroup, unknown[]>, now: number): WorkGlance => ({ ok: true, version: WORK_VERSION, asOf: iso(now), counts: { waiting: groups.waiting.length, running: groups.running.length, done: groups.done.length } });
 
 /** The counts alone: nothing in it is private. */
-export const workGlance = (list: Lists, now: number): WorkGlance => glanceOf(workGroups(list.conversations, now), now);
+export const workGlance = (list: Lists, now: number): WorkGlance => glanceOf(workGroups(allWork(list), now), now);
 
 /** One conversation as a task, whether or not the list has it. */
 export function workTask(id: string, list: Lists, at: At): WorkTask | undefined {
-  const c = list.conversations.find((x) => x.id === id);
+  const c = allWork(list).find((x) => x.id === id);
   return c && taskOf(c, groupOf(c, at.now) ?? "done", list, at);
 }

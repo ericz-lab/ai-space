@@ -32,6 +32,7 @@ const request: Decoder<AskedRequest> = object({
   zh: optional(object({ title: string, detail: optional(string) })),
   questions: optional(array(question)),
   who: optional(string),
+  atComputer: optional((): true => true),
   scopes: (raw: unknown, path: string) => optional(array(string))(raw, path)?.filter((s) => s === "session" || s === "always"),
   shown: string,
 });
@@ -41,7 +42,7 @@ const REFUSALS: readonly string[] = ["none", "changed", "gone"] satisfies WorkRe
 export type WorkOptions = {
   /** What this Space calls itself (`SPACE_NAME`). */
   name: string;
-  conversations: Pick<ConversationService, "list" | "local">;
+  conversations: Pick<ConversationService, "list" | "local" | "outside">;
   asks: Asks;
   peers?: Pick<PeerConversations, "read" | "refresh">;
   hub?: Pick<PeerHub, "get">;
@@ -107,7 +108,8 @@ export class WorkService {
   }
 
   private here(id: string, shared: (c: ConversationView) => boolean = () => true): ConversationView {
-    const c = this.opts.conversations.local().find((x) => x.id === id && shared(x));
+    const { conversations } = this.opts, local = conversations.local();
+    const c = local.find((x) => x.id === id && shared(x)) ?? conversations.outside(local).find((x) => x.id === id);
     if (!c) throw new WorkError(404, "none", "no such conversation");
     return c;
   }

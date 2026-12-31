@@ -115,7 +115,7 @@ import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
-import { Asks, RunPlans, WORK_WIDGET, WorkNotices, WorkService, createPeerWorkRoutes, createWorkRoutes } from "./space/work/index.ts";
+import { Asks, OutsideSessions, RunPlans, WORK_WIDGET, WorkNotices, WorkService, createOutsideRoutes, createPeerWorkRoutes, createWorkRoutes, hookToken, writeHookFile } from "./space/work/index.ts";
 import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
 import { ConversationNotices } from "./space/conversations/notices.ts";
 import { OpenConversations } from "./space/conversations/open.ts";
@@ -1293,7 +1293,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
-  const asks = new Asks({ runs: agentRuns, orders: () => orders });
+  // Claude Code sessions started outside ai-space, told of by the plugin's hooks (docs/work.md#work-started-outside-ai-space).
+  const outside = new OutsideSessions();
+  const outsideToken = await hookToken(ws.home);
+  const asks = new Asks({ runs: agentRuns, orders: () => orders, outside });
   conversations = new ConversationService({
     store: conversationStore,
     open: openConversations,
@@ -1307,6 +1310,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peers: conversationPeers,
     spaceId: packageStore.spaceId,
     delegateWaits: (session) => delegations.activity(session).waiting,
+    outside,
     askOf: (c) => asks.line(c),
     planOf: (run) => runPlans.of(run),
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
@@ -1715,6 +1719,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: ownLogTemplate(join(ws.logs, "space.log")) } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
+      ["self", createOutsideRoutes({ sessions: outside, token: outsideToken })],
       ["owner", createWorkRoutes({ service: work, notices: workNotices, callerApp })],
       ["owner", createConversationRoutes({
         service: conversations,
@@ -1872,6 +1877,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       void meshListener.start();
     }
   }
+  await writeHookFile(ws.home, `http://${reachHost(config.host)}:${server.port ?? config.port}`, outsideToken).catch((e) => console.error(`[work] sessions started outside ai-space will not show: ${(e as Error).message}`));
   feishuSettings.start();
   void remoteAccess.start().catch((e) => console.error(`[remote] ${(e as Error).message}`));
   const gatewayAt = gatewayBase(config.host, server.port ?? config.port);

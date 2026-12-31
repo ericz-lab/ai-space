@@ -29,7 +29,8 @@ export type ConversationView = {
   id: string;
   /** The peer's name; null on this machine. */
   machine: string | null;
-  source: ConversationSource;
+  /** `outside`: a Claude Code session ai-space did not start (work/outside.ts); in `ConversationList.outside` alone, and only work: it has no page and nothing can be changed. */
+  source: ConversationSource | "outside";
   /** Who answers, `<app>/<agent>`, as its own machine names it. */
   agent: string;
   /** The runtime's session id; null before the runtime reported one. */
@@ -77,7 +78,7 @@ export type ConversationView = {
 export type ConversationMachine = { name: string; online: boolean; heardAt: number | null; error?: string };
 
 /** `GET /api/conversations`: newest activity first; with `?archived=1` the archived ones too. */
-export type ConversationList = { ok: true; conversations: ConversationView[]; machines: ConversationMachine[] };
+export type ConversationList = { ok: true; conversations: ConversationView[]; machines: ConversationMachine[]; /** Work started outside ai-space, on every machine (docs/work.md#work-started-outside-ai-space). */ outside?: ConversationView[] };
 
 /** `PATCH /api/conversations/:id` (a peer's id is one path segment, encoded). `read: true` marks it read. */
 export type ConversationPatch = { title?: string; pinned?: boolean; archived?: boolean; read?: true };

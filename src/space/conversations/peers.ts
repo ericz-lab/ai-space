@@ -32,7 +32,7 @@ const AT_ONCE = 4;
 const view: Decoder<ConversationView> = object({
   id: string,
   machine: () => null,
-  source: oneOf(["chat", "topic", "develop"] as const),
+  source: oneOf(["chat", "topic", "develop", "outside"] as const),
   agent: string,
   sid: nullable(string),
   ref: nullable(number),
@@ -115,16 +115,16 @@ export class PeerConversations {
   }
 
   /** Every peer's conversations as last heard, under its name here, and how each peer is. */
-  read(glance = false): { conversations: ConversationView[]; machines: ConversationMachine[] } {
+  read(glance = false): { conversations: ConversationView[]; machines: ConversationMachine[]; outside?: ConversationView[] } {
     if (!glance) this.readAt = this.now();
     const machines: ConversationMachine[] = [];
-    const conversations: ConversationView[] = [];
+    const conversations: ConversationView[] = [], outside: ConversationView[] = [];
     for (const name of this.hub.names()) {
       const h = this.of(name);
       machines.push({ name, online: h.online, heardAt: h.heardAt, ...(h.error ? { error: h.error } : {}) });
-      for (const c of h.rows) conversations.push(named(name, c));
+      for (const c of h.rows) (c.source === "outside" ? outside : conversations).push(named(name, c));
     }
-    return { conversations, machines };
+    return { conversations, machines, outside };
   }
 
   /** Ask one peer now (something changed there); settles when it answered or did not. One on its way may have missed the change: asked again after it. */

@@ -23,7 +23,7 @@ import { STAND_IN } from "./talk-state.ts";
 const conversation: Decoder<ConversationView> = object({
   id: string,
   machine: nullable(string),
-  source: oneOf(["chat", "topic", "develop"]),
+  source: oneOf(["chat", "topic", "develop", "outside"]),
   agent: string,
   sid: nullable(string),
   ref: nullable(number),
@@ -64,7 +64,7 @@ const dashboard: Decoder<DashboardView> = object({
 /** A list whose rows this shell cannot read are left out: a newer peer's row must not empty the rail. */
 const rows = <T extends object | string>(d: Decoder<T>): Decoder<T[]> => (raw, path) => array(lenient(d))(raw, path).flatMap((x) => (x === undefined ? [] : [x]));
 
-export const conversationList = object({ conversations: rows(conversation), machines: rows(machine) });
+export const conversationList = object({ conversations: rows(conversation), machines: rows(machine), outside: optional(rows(conversation)) });
 export const dashboardList = object({ dashboards: rows(dashboard), rail: rows(string) });
 const railSaved = object({ rail: rows(string) });
 export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fields(raw, path).dashboard, `${path}.dashboard`);
@@ -101,6 +101,7 @@ export function useShellData() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [conversations, setConversations] = useState<ConversationView[]>([]);
   const [machines, setMachines] = useState<ConversationMachine[]>([]);
+  const [outside, setOutside] = useState<ConversationView[]>([]);
   const [dashboards, setDashboards] = useState<DashboardView[]>([]);
   const [rail, setRailState] = useState<string[]>([]);
   /** The apps and agents answered: a link that names an agent waits for it, and an app not among them is gone. */
@@ -131,6 +132,7 @@ export function useShellData() {
       shown.current = n;
       setConversations(d.conversations);
       setMachines(d.machines);
+      setOutside(d.outside ?? []);
       setListed(true);
       // A turn that ended may have made an app, a dashboard or an agent.
       const before = working.current;
@@ -276,6 +278,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, turnEnded, patch, addDashboard, showing };
+  return { apps, agents, conversations, machines, outside, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, turnEnded, patch, addDashboard, showing };
 }
 

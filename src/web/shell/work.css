@@ -86,6 +86,7 @@
 .wk-done p { display: flex; align-items: center; gap: 8px; margin: 16px 0; font-size: 17px; }
 .wk-done svg { flex: none; color: var(--success); }
 .wk-last { padding: 12px 16px; border-radius: var(--radius-sm); background: var(--fill-hover); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.wk-read { margin: 0; padding-inline-start: 20px; font-size: 16px; line-height: 24px; }
 .wk-foot { margin-top: 24px; }
 .wk-one .notice { font-size: 14px; }
 /* What ended needs nothing from the person: that its machine is away is a note only. */

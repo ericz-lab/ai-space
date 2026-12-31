@@ -24,13 +24,13 @@ const TICK_MS = 30_000;
 
 /** The shell's conversations read as work. */
 export function useWork(): { list: WorkList; now: number } {
-  const { conversations, machines } = useShell();
+  const { conversations, machines, outside } = useShell();
   const { t } = useLang();
   const [now, setNow] = useState(Date.now);
   useEffect(() => pollWhileVisible(() => setNow(Date.now()), TICK_MS), []);
   // A row that came since the last tick is not from the future.
   const at = Math.max(now, Date.now() - TICK_MS);
-  return { list: workList({ conversations, machines }, { here: t("work.here"), now: at }), now: Date.now() };
+  return { list: workList({ conversations, machines, outside }, { here: t("work.here"), now: at }), now: Date.now() };
 }
 
 export default function Work({ id }: { id: string | undefined }) {

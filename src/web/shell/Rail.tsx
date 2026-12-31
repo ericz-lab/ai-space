@@ -20,7 +20,7 @@ import { type Route, routeHash } from "./route.ts";
 import { type Mark, PIN_ROWS, RAIL_ROWS, type RailRow, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
 import { useKnown } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
-import { workGroups } from "../../space/work/list.ts";
+import { workGlance } from "../../space/work/list.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
@@ -70,7 +70,7 @@ export function StateMark({ mark }: { mark: Mark }) {
 
 export function Rail(p: RailProps) {
   const { t } = useLang();
-  const { route, go, conversations, machines, rail, setRail } = useShell();
+  const { route, go, conversations, machines, outside, rail, setRail } = useShell();
   const root = useRef<HTMLElement>(null);
   const layout = p.layout ?? DEFAULT_INTERFACE.layout;
   const hidden = new Set(layout.hide);
@@ -126,8 +126,8 @@ export function Rail(p: RailProps) {
   const order = drag ? moveRef(rail, drag.ref, drag.to) : rail;
   const pins = drag ? [...p.pins].sort((a, b) => order.indexOf(a.ref) - order.indexOf(b.ref)) : p.pins;
 
-  // The work on every machine (docs/work.md): a row once there is another machine, or something waits.
-  const work = pageOfWork(t), waiting = workGroups(conversations, Date.now()).waiting.length;
+  // The work on every machine (docs/work.md): a row once there is another machine, something waits, or a session runs outside ai-space.
+  const work = pageOfWork(t), waiting = workGlance({ conversations, machines, outside }, Date.now()).counts.waiting;
   const foot = (to: Route, icon: GlyphName, label: string, count = 0) => (
     <a className="sh-foot-item" href={routeHash(to)} title={p.narrow ? label : undefined} aria-current={route.at === to.at ? "page" : undefined} onClick={(e) => plainClick(e, () => go(to))}>
       <Glyph name={icon} size={16} weight={1.3} />
@@ -156,7 +156,7 @@ export function Rail(p: RailProps) {
       </div>
       <div className="sh-rail-body">
         {!p.narrow && <Parts place="rail-top" />}
-        {(machines.length > 0 || waiting > 0) && (
+        {(machines.length > 0 || waiting > 0 || !!outside?.length) && (
           <ul className="sh-rows">
             <li className="sh-row">
               <a className="sh-row-main" href={routeHash(work.route)} title={p.narrow ? work.title : undefined} aria-current={route.at === "work" ? "page" : undefined} onClick={(e) => plainClick(e, () => go(work.route))}>
