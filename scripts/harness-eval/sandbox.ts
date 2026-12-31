@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_PORT } from "../../src/space/port.ts";
@@ -7,7 +7,7 @@ import { DEFAULT_PORT } from "../../src/space/port.ts";
  * The outer sandbox: model-written commands run on the person's machine, so the engine that has no sandbox
  * around its commands, and every check that runs what a model wrote, is started inside this one. Writes go to
  * the run's own directory, the person's home cannot be read, nothing but this machine can be reached (the Space
- * on it cannot), and no process outside can be signalled. macOS only: elsewhere the eval refuses to run such a command.
+ * on it cannot), and no process outside can be signalled. macOS and Linux: elsewhere the eval refuses to run such a command.
  */
 
 const real = (p: string) => {
@@ -44,8 +44,37 @@ export function outerProfile(root: string, readable: string[] = []): string {
 
 /** `argv` inside the outer sandbox. */
 export function outer(argv: string[], root: string, readable: string[] = []): string[] {
-  if (process.platform !== "darwin") throw new Error("the eval's outer sandbox needs macOS (sandbox-exec)");
-  return ["/usr/bin/sandbox-exec", "-p", outerProfile(root, readable), ...argv];
+  if (process.platform === "darwin") return ["/usr/bin/sandbox-exec", "-p", outerProfile(root, readable), ...argv];
+  if (process.platform === "linux") return outerBwrap(argv, root, readable);
+  throw new Error("the eval's outer sandbox needs macOS (sandbox-exec) or Linux (bwrap)");
+}
+
+/** Where the ports of this machine that a run may reach are handed in, one socket each, named by its port. */
+const doors = (root: string) => join(root, "doors");
+
+/**
+ * The same limits with `bwrap`. It cannot tell ports apart, so there is no network at all: `openDoors` puts the
+ * relay's ports into the run's directory as sockets, and `socat` listens for them on the loopback inside.
+ */
+export function outerBwrap(argv: string[], root: string, readable: string[] = []): string[] {
+  const read = [...new Set([dirname(process.execPath), ...readable].flatMap((p) => [p, real(p)]))].filter((p) => existsSync(p));
+  const start = 'for s in "$0"/*; do [ -S "$s" ] && socat "TCP-LISTEN:${s##*/},bind=127.0.0.1,fork,reuseaddr" "UNIX-CONNECT:$s" & done; [ -d "$0" ] && sleep 0.2; exec "$@"';
+  return [
+    "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", real(homedir()),
+    ...read.flatMap((p) => ["--ro-bind", p, p]), "--bind", real(root), real(root),
+    ...["--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent", "--", "/bin/sh", "-c", start, doors(real(root)), ...argv],
+  ];
+}
+
+/** Linux: opens the doors to these addresses of this machine; the answer closes them. */
+export async function openDoors(root: string, urls: string[]): Promise<() => void> {
+  if (process.platform !== "linux") return () => {};
+  const dir = doors(real(root));
+  mkdirSync(dir, { recursive: true });
+  const ports = [...new Set(urls.map((url) => new URL(url).port))];
+  const servers = ports.map((port) => Bun.spawn(["socat", `UNIX-LISTEN:${join(dir, port)},fork`, `TCP:127.0.0.1:${port}`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+  for (let i = 0; i < 100 && !ports.every((port) => existsSync(join(dir, port))); i++) await Bun.sleep(10);
+  return () => servers.forEach((s) => s.kill());
 }
 
 /** Where `claude` is installed, and what of it must be readable. */

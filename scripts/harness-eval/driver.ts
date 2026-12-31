@@ -5,7 +5,7 @@ import { runTmpBase } from "../test-env.ts";
 import { baseEnv, makePlace, writeFiles, type Engine, type Place } from "./engines.ts";
 import { blocksOf, Calls, isReplay, kindOf, questionsOf, textOf } from "./events.ts";
 import type { Relay, RelayRun } from "./relay.ts";
-import { outer } from "./sandbox.ts";
+import { openDoors, outer } from "./sandbox.ts";
 import type { Act, Asked, Ev, Exec, Live, Run, Task, Turn, TurnRun } from "./types.ts";
 
 /**
@@ -69,7 +69,8 @@ export async function drive(engine: Engine, task: Task, relay: Relay): Promise<D
   }
   const model = relay.open({ ...(task.fault ? { fault: task.fault } : {}), ...(task.pages ? { pages: task.pages } : {}) });
   const conversation = new Conversation(engine, task, place, model);
-  await conversation.all();
+  const shut = await openDoors(place.root, [model.url, model.pages, model.proxy]);
+  await conversation.all().finally(shut);
   model.close();
   const run: Run = {
     engine: engine.name, dir: place.dir, outside: place.outside, personal: place.personal,
