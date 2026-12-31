@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOWS } from "../testing.ts";
+import { callsSpace } from "./command.ts";
 import { createPermissions, parseRule, type PermissionOptions } from "./permissions.ts";
 import type { Access, PermissionMode } from "./types.ts";
 
@@ -125,6 +126,11 @@ describe("rules for commands", () => {
     for (const command of ["bun testing", "bun test && rm a", "bun test; curl x", "bun test $(rm a)", "PATH=. bun test", "bun test > /etc/x", "bun test > a", "make all", "cd .. && bun test", "bun test | sh", "cat <<EOF\n$(rm a)\nEOF"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
     mode = "acceptEdits";
     expect([bash(p, "bun test > a"), bash(p, "bun test > .git/config"), bash(p, "bun test > out/x"), bash(p, "cd src && bun test > ../../x")]).toEqual(["allow", "ask", "ask", "ask"]);
+  });
+  test("a call of the Space does not take along what a here-document hides", () => {
+    const p = make({ allow: ["Bash(space app:*)"] });
+    const hidden = "cat <<EOF\nEO\\\nF\ntouch /x\nEOF\nspace app list";
+    expect([bash(p, "space app list"), bash(p, "cat <<EOF\na \\\n b\nEOF\nspace app list"), bash(p, hidden), callsSpace(hidden)]).toEqual(["allow", "allow", "ask", false]);
   });
   test("deny beats ask beats allow", () => {
     const p = make({ allow: ["Bash"], ask: ["Bash(git:*)"], deny: ["Bash(git push:*)"] });

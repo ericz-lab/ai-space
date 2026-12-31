@@ -138,8 +138,11 @@ class Reader {
     while (this.src[this.i] === " " || this.src[this.i] === "\t") this.i++;
     const target = this.word(item);
     if (!target.raw) throw new Unknown("a redirection to nothing");
-    if (op === "<<" || op === "<<-") this.heredocs.push({ end: target.text, quoted: /['"\\]/.test(target.raw), tabs: op === "<<-", item });
-    else item.redirects.push({ op, target });
+    if (op === "<<" || op === "<<-") {
+      // Its end is the word as it stands there: bash expands nothing in it, this reader did.
+      if (/[$`\n]|^~/.test(target.raw)) throw new Unknown("a here-document with an unusual end");
+      this.heredocs.push({ end: target.text, quoted: /['"\\]/.test(target.raw), tabs: op === "<<-", item });
+    } else item.redirects.push({ op, target });
     return true;
   }
 
@@ -147,13 +150,20 @@ class Reader {
   private bodies(): void {
     for (const doc of this.heredocs.splice(0)) {
       const body: string[] = [];
+      const own = (line: string) => (doc.tabs ? line.replace(/^\t+/, "") : line);
+      /** The lines before this one that go on in it, when there are any. */
+      let before: string | null = null;
       for (;;) {
         if (this.i >= this.src.length) throw new Unknown("a here-document without its end");
         const stop = this.src.indexOf("\n", this.i);
         const line = this.src.slice(this.i, stop < 0 ? undefined : stop);
         this.i = stop < 0 ? this.src.length : stop + 1;
-        if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end) break;
+        const ends = own(line) === doc.end;
+        // Joined by a backslash two lines can be the end, and the end can be a part of the text.
+        if (before !== null && (ends || own(before + line) === doc.end)) throw new Unknown("a here-document whose end is not clear");
+        if (ends) break;
         body.push(line);
+        before = !doc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
       }
       if (doc.quoted) continue;
       const inside = new Reader(body.join("\n"), this.home);

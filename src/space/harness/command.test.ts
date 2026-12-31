@@ -35,6 +35,7 @@ const READ = [
   "git status", "git log --oneline -5", "git diff HEAD~1 -- src", "git show HEAD:a.ts", "git branch -a", "git branch --contains abc", "git remote -v", "git stash list", "git config --get user.name", "git --no-pager log -p", "git -C src status", "git worktree list",
   "sed -n '1,20p' a", "sed -n '/start/,/end/p' a", "sed 's/a/b/g' a", "awk '{print $1}' a", "awk -F, 'NR==2 {print $3}' a", "jq '.a[] | .b' a.json", "sort -u a | uniq -c", "echo hi", 'echo "exit $?"', "cd src && ls", "ls 2>/dev/null", "ls > /dev/null 2>&1", "test -f a && echo yes || echo no", "[ -f a ]",
   "node --version", "date +%F", "pwd; whoami", "diff a b", "LC_ALL=C sort a", "command -v bun", "set -euo pipefail; ls", "cat <<EOF\nhello\nEOF", "echo $(git rev-parse HEAD)", "tr '/' '_' < a", "xxd -l 16 a",
+  "cat <<EOF\ndocker run \\\n  -p 80 x\nEOF", "cat <<'EOF'\na\\\nEOF", "cat <<EOF\na \\\\\nEOF", "cat <<-EOF\n\ta \\\n\tb\n\tEOF",
 ];
 const CHANGE = [
   "", "rm a", "touch a", "ls > out", "ls >> out", "ls &> out", "ls >| out", "ls 2> err", "cat a | tee b", "echo $(touch a)", "echo `touch a`", "ls; rm a", "ls\nrm a", "ls & rm a", "diff <(touch a) b", "ls >(tee x)", "cat <<EOF\n$(touch a)\nEOF",
@@ -43,11 +44,18 @@ const CHANGE = [
   "git commit -m x", "git checkout .", "git branch new", "git branch -D x", "git branch --contains x -D y", "git tag v1", "git remote add a b", "git remote show origin", "git stash", "git stash drop", "git config a.b c", "git config --get a --unset", "git diff --output=x", "git diff --outp x", "git log --ext-diff -p", "git grep -Oless x", "git grep --open=less x", "git -c core.pager=x log", "git --git-dir=x log", "git reflog expire --all", "git worktree add x", "git fetch",
   "FOO=1 ls", "PATH=. ls", "x=1", "GIT_PAGER=x git log", "env", "env ls", "xargs rm", "ls | xargs cat", "sudo ls", "bash -c ls", "eval ls", "python3 a.py", "node -e 1", "bun test", "./ls", "src/ls", "$X", "$(echo rm) a", "l* a", "cd $X && ls", "cd && ls", "cd - && ls", "echo $API_KEY", "printf '%s' \"$MY_TOKEN\"", "printf -v 'a[$(id)]' x", "test -v 'a[$(id)]'", "jq env a", "jq '$ENV.X' a", "date 010100002026", "hostname x", "command rm x", "curl x", "cat {a,b}", "cat ~root/x", "cat $'a'", "exec ls", "source x", ". x", "ps auxe",
 ];
+/** Texts that bash ends somewhere else than a quick reader would: what follows runs. */
+const HIDDEN = [
+  "cat <<EOF\nEO\\\nF\ntouch a\nEOF", "cat <<EOF\na\\\nEOF\necho '\nEOF\ntouch a #'", "cat <<-EOF\n\tEO\\\nF\ntouch a\nEOF", "cat <<$HOME\n$HOME\ntouch a\n/home/me", 'cat <<"$HOME"\n$HOME\ntouch a\n/home/me', "cat <<~\n~\ntouch a\n/home/me", "cat <<$X\n$X\ntouch a\n\n", "cat <<EO\\\nF\n$(touch a)\nEOF",
+];
 test("commands that only read", () => {
   for (const command of READ) expect({ command, judged: readsOnly(command, { cwd: dir }) }).toMatchObject({ command, judged: { readOnly: true } });
 });
 test("commands that may do more", () => {
   for (const command of CHANGE) expect({ command, readOnly: isReadOnlyCommand(command) }).toEqual({ command, readOnly: false });
+});
+test("a command that hides behind quotes, braces or a here-document is seen", () => {
+  for (const command of HIDDEN) expect({ command, readOnly: readsOnly(command, { cwd: dir, home: "/home/me" }).readOnly }).toEqual({ command, readOnly: false });
 });
 
 describe("the files it reads", () => {
