@@ -39,6 +39,7 @@ test("a long message goes in parts that make it again, each under the socket's l
 });
 
 test("the import sheet's presses, and nothing else", () => {
+  expect(parseImportAct({ do: "all" })).toEqual({ do: "all" });
   expect(parseImportAct({ do: "folder" })).toEqual({ do: "folder" });
   expect(parseImportAct({ do: "import", dir: "Default" })).toEqual({ do: "import", dir: "Default" });
   for (const bad of [null, "folder", { do: "import" }, { do: "import", dir: 1 }, { do: "read" }]) expect(parseImportAct(bad)).toBeNull();

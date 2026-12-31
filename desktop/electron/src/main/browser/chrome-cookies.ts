@@ -21,7 +21,8 @@ export class ChromeError extends Error {
   }
 }
 
-const isDir = (d: string) => /^(Default|Profile \d+)$/.test(d);
+/** A profile's folder right in Chrome's own, whatever its name; not the two Chrome keeps for itself. */
+const isDir = (d: string) => /^(?!\.|(System|Guest) Profile$)[^/\\]+$/.test(d);
 
 const failed = (e: unknown): ChromeError => {
   if (e instanceof ChromeError) return e;

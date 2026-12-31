@@ -1,7 +1,7 @@
 /**
  * "Import from Chrome" (docs/browser.md#sign-ins-from-chrome): a sheet on the browser's window where the
- * person presses one of Chrome's profiles, and all its sign-ins go to a profile here made for it, or the one
- * it went to before. Only a press in that sheet starts it; no command, route or agent's task can.
+ * person presses one of Chrome's profiles, or all of them, and the sign-ins of each go to a profile here made
+ * for it, or the one it went to before. Only a press in that sheet starts it; no command, route or agent's task can.
  */
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
@@ -32,8 +32,8 @@ export class ChromeImport {
     private readonly ctx: Ctx,
     private readonly here: Profiles,
     private readonly sessionOf: (id: string) => Session,
-    /** The cookies are in that profile: it comes up, and pages it had open are loaded again. */
-    private readonly brought: (id: string) => void,
+    /** The cookies are in those profiles: the first comes up, and pages they had open are loaded again. */
+    private readonly brought: (ids: string[]) => void,
   ) {}
 
   open(parent: BrowserWindow): void {
@@ -42,7 +42,7 @@ export class ChromeImport {
       parent,
       modal: true,
       width: 520,
-      height: 440,
+      height: 520,
       resizable: false,
       show: false,
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#2c2c2e" : "#ffffff",
@@ -66,6 +66,7 @@ export class ChromeImport {
   private async start(): Promise<void> {
     await this.trying(async () => {
       this.state.profiles = await chromeProfiles(chromeRoot());
+      this.ctx.log(`browser: ${this.state.profiles.length} Chrome profiles`);
       if (!this.state.profiles.length) throw new ChromeError("absent");
     });
   }
@@ -97,30 +98,53 @@ export class ChromeImport {
     if (a.do === "allow") return this.allow();
     if (this.state.busy) return;
     if (a.do === "folder") return this.choose();
-    if (a.do !== "import") return;
-    const from = this.state.profiles.find((p) => p.dir === a.dir);
-    if (!from) return;
-    this.state.importing = from.dir;
-    await this.trying(async () => {
-      const password = await keychainPassword();
-      if (!password) return "key";
-      const { cookies, unread } = await chromeCookies(chromeRoot(), from.dir, chromeKey(password));
+    const chosen = this.state.profiles.filter((p) => a.do === "all" || (a.do === "import" && p.dir === a.dir));
+    if (chosen.length) await this.trying(() => this.bring(chosen));
+  }
+
+  /** macOS asks for the key once, for all of them. One without a sign-in is named, and the others still come. */
+  private async bring(chosen: ChromeProfile[]): Promise<ImportProblem | undefined> {
+    const password = await keychainPassword();
+    if (!password) return "key";
+    const key = chromeKey(password);
+    const ids: string[] = [];
+    const empty: string[] = [];
+    let missed = 0;
+    for (const from of chosen) {
+      this.state.importing = from.dir;
+      this.draw();
+      // A profile never used has no cookies yet.
+      const { cookies, unread } = await chromeCookies(chromeRoot(), from.dir, key).catch((e: unknown) => {
+        if (e instanceof ChromeError && e.why === "absent") return { cookies: [], unread: 0 };
+        throw e;
+      });
       const before = this.here.fromChrome(from.dir);
       const id = before?.id ?? this.here.freeId();
       const into = this.sessionOf(id);
       const set = await Promise.allSettled(cookies.map((c) => into.cookies.set(c)));
       await into.cookies.flushStore();
       const kept = set.filter((r) => r.status === "fulfilled").length;
-      const missed = unread + set.length - kept;
+      const lost = unread + set.length - kept;
       // Counts only: neither a value nor a site's name goes to the log.
-      this.ctx.log(`browser: ${kept} cookies from Chrome, ${missed} not`);
-      if (!kept) return "none";
+      this.ctx.log(`browser: ${kept} cookies from Chrome, ${lost} not`);
+      missed += lost;
+      if (!kept) {
+        empty.push(from.name);
+        continue;
+      }
       if (!before) this.here.add(id, from.name, from.dir);
       this.here.brought(id);
-      this.state.done = this.ctx.i18n.t(missed ? "browserImportDoneSome" : "browserImportDone", { missed, name: this.here.name(id) });
-      this.brought(id);
-      return undefined;
-    });
+      ids.push(id);
+    }
+    if (!ids.length) return "none";
+    const t = this.ctx.i18n.t;
+    this.state.done = [
+      t("browserImportDone", { names: ids.map((id) => this.here.name(id)).join(" · ") }),
+      empty.length ? t("browserImportDoneEmpty", { names: empty.join(" · ") }) : "",
+      missed ? t("browserImportDoneMissed", { missed }) : "",
+    ].filter(Boolean).join(" ");
+    this.brought(ids);
+    return undefined;
   }
 
   private async trying(work: () => Promise<ImportProblem | undefined | void>): Promise<void> {
@@ -145,7 +169,7 @@ export class ChromeImport {
       profiles: this.state.profiles.map((p) => ({ ...p, again: !!this.here.fromChrome(p.dir) })),
       dark: nativeTheme.shouldUseDarkColors,
       words: {
-        title: t("browserImport"), body: t("browserImportBody"), import: t("browserImportGo"), again: t("browserImportAgain"), importing: t("browserImportBusy"), cancel: t("browserImportCancel"), close: t("browserImportClose"), allow: t("browserImportAllow"), folder: t("browserImportFolder"),
+        title: t("browserImport"), body: t("browserImportBody"), all: t("browserImportAll"), import: t("browserImportGo"), again: t("browserImportAgain"), importing: t("browserImportBusy"), cancel: t("browserImportCancel"), close: t("browserImportClose"), allow: t("browserImportAllow"), folder: t("browserImportFolder"),
         denied: t("browserImportDenied", { brand: this.ctx.brand }), absent: t("browserImportAbsent"), format: t("browserImportFormat"), key: t("browserImportKey"), none: t("browserImportNone"),
       },
     };

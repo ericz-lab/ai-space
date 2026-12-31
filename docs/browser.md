@@ -40,7 +40,7 @@ The desktop client has a browser of its own (Space › Browser): a window with t
 
 ### Sign-ins from Chrome
 
-"Import from Chrome" in the window's bar (macOS only) brings sign-ins over, so that the person need not sign in again. The sheet lists Chrome's profiles; pressing one copies all its sign-ins into a new profile here with the same name, or, imported before, into the profile it went to then. The first profile imported into becomes the agents' one, if none was marked. It is a copy made once: signing in or out in Chrome later changes nothing here until the person imports again.
+"Import from Chrome" in the window's bar (macOS only) brings sign-ins over, so that the person need not sign in again. The sheet lists Chrome's profiles; pressing one, or "Import All" for each of them, copies all its sign-ins into a new profile here with the same name, or, imported before, into the profile it went to then. The first profile imported into becomes the agents' one, if none was marked. It is a copy made once: signing in or out in Chrome later changes nothing here until the person imports again.
 
 - **Only the person starts it**, in that sheet. No command, route or agent's task can. Agents that work in that profile can then use every one of those sites as the person, and the sheet says so.
 - **What is read.** `chrome-cookies.ts` copies the profile's cookie database, reads the copy and deletes it. Chrome's files are not written. To open the values, macOS asks the person for Chrome's key in the Keychain ("Chrome Safe Storage"). Values go straight into the client's session: none is logged, shown, or sent to the Server.

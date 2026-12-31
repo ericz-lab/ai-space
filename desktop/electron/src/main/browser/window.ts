@@ -39,10 +39,10 @@ export class ClientBrowser {
   constructor(private readonly ctx: Ctx) {
     this.identity = chromeIdentity({ chrome: process.versions.chrome, platform: ctx.platform, systemVersion: process.getSystemVersion(), arch: process.arch });
     this.profiles = new Profiles(ctx);
-    this.chrome = new ChromeImport(ctx, this.profiles, (id) => this.sessionOf(id), (id) => {
+    this.chrome = new ChromeImport(ctx, this.profiles, (id) => this.sessionOf(id), (ids) => {
       // Signed in now: what shows a sign-in page is asked again, but nothing an agent is at.
-      for (const t of this.tabs) if (t.account === id && t.task?.who !== "agent" && /^https?:/i.test(t.wc.getURL())) t.wc.reload();
-      this.go(id);
+      for (const t of this.tabs) if (ids.includes(t.account) && t.task?.who !== "agent" && /^https?:/i.test(t.wc.getURL())) t.wc.reload();
+      this.go(ids[0] ?? "");
     });
     app.on("will-quit", () => { this.quitting = true; });
     nativeTheme.on("updated", () => this.draw());

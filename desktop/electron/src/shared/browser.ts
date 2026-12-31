@@ -142,16 +142,16 @@ export type ImportView = {
   problem?: ImportProblem;
   done?: string;
   dark: boolean;
-  words: Record<"title" | "body" | "import" | "again" | "importing" | "cancel" | "close" | "allow" | "folder" | ImportProblem, string>;
+  words: Record<"title" | "body" | "all" | "import" | "again" | "importing" | "cancel" | "close" | "allow" | "folder" | ImportProblem, string>;
 };
-export type ImportAct = { do: "import"; dir: string } | { do: "close" | "allow" | "folder" };
+export type ImportAct = { do: "import"; dir: string } | { do: "all" | "close" | "allow" | "folder" };
 
 export const IMPORT = { view: "browser-import:view", act: "browser-import:act" } as const;
 
 export function parseImportAct(raw: unknown): ImportAct | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
-  if (m.do === "close" || m.do === "allow" || m.do === "folder") return { do: m.do };
+  if (m.do === "all" || m.do === "close" || m.do === "allow" || m.do === "folder") return { do: m.do };
   if (m.do === "import") return typeof m.dir === "string" ? { do: "import", dir: m.dir } : null;
   return null;
 }

@@ -1,4 +1,4 @@
-/** The sheet "Import from Chrome": Chrome's profiles, one press imports all of one, and what came of it. Drawn from src/main/browser/chrome-import.ts's view. */
+/** The sheet "Import from Chrome": Chrome's profiles, one press imports one or all of them, and what came of it. Drawn from src/main/browser/chrome-import.ts's view. */
 import type { ImportAct, ImportView } from "../../shared/browser.ts";
 
 const bridge = (window as unknown as { browserImport: { onView(fn: (v: ImportView) => void): void; act(a: ImportAct): void } }).browserImport;
@@ -14,6 +14,10 @@ bridge.onView((v) => {
     at(id).textContent = w[id];
     at(id).hidden = v.problem !== "denied";
   }
+  const all = at("all") as HTMLButtonElement;
+  all.textContent = w.all;
+  all.disabled = v.busy;
+  all.hidden = v.profiles.length < 2 || !!v.done;
   at("profiles").replaceChildren(...v.profiles.map((p) => {
     const row = Object.assign(document.createElement("button"), { disabled: v.busy });
     row.append(
@@ -28,5 +32,5 @@ bridge.onView((v) => {
   say.textContent = v.problem ? w[v.problem] : v.done ?? "";
 });
 
-for (const id of ["folder", "allow", "close"] as const) at(id).onclick = () => bridge.act({ do: id });
+for (const id of ["all", "folder", "allow", "close"] as const) at(id).onclick = () => bridge.act({ do: id });
 document.onkeydown = (e) => { if (e.key === "Escape") bridge.act({ do: "close" }); };

@@ -19,7 +19,7 @@ function seal(host: string, value: string, by = key): Buffer {
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "made-up-chrome-"));
   await mkdir(join(root, "Default", "Network"), { recursive: true });
-  await Bun.write(join(root, "Local State"), JSON.stringify({ profile: { info_cache: { Default: { name: "Work" }, "Profile 1": {}, "../x": { name: "no" } } } }));
+  await Bun.write(join(root, "Local State"), JSON.stringify({ profile: { info_cache: { Default: { name: "Work" }, "Profile 1": {}, "Second one": { name: "Shop" }, "../x": { name: "no" }, "..": { name: "no" }, "System Profile": { name: "no" } } } }));
   const db = new DatabaseSync(join(root, "Default", "Network", "Cookies"));
   db.exec("CREATE TABLE meta(key TEXT, value TEXT); INSERT INTO meta VALUES('version','24'); CREATE TABLE cookies(host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, has_expires INTEGER, samesite INTEGER)");
   const put = (host: string, name: string, o: { top?: string; expires?: bigint; by?: Buffer; same?: number } = {}) =>
@@ -36,7 +36,7 @@ beforeAll(async () => {
 afterAll(() => rm(root, { recursive: true, force: true }));
 
 test("profiles by name", async () => {
-  expect(await chromeProfiles(root)).toEqual([{ dir: "Default", name: "Work" }, { dir: "Profile 1", name: "Profile 1" }]);
+  expect(await chromeProfiles(root)).toEqual([{ dir: "Default", name: "Work" }, { dir: "Profile 1", name: "Profile 1" }, { dir: "Second one", name: "Shop" }]);
 });
 
 test("every site's cookies come, as they were; one the key does not fit is counted", async () => {

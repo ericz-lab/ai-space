@@ -25,6 +25,7 @@ p { margin: 0; color: var(--dim); }
 .foot { justify-content: flex-end; }
 .foot span { flex: 1; }
 button { height: 30px; padding: 0 14px; font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 7px; }
+button.main { color: #fff; background: var(--blue); border-color: var(--blue); }
 button:disabled { opacity: .45; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
@@ -35,7 +36,7 @@ button:disabled { opacity: .45; }
 <p id="body"></p>
 <div id="profiles"></div>
 <p id="say" role="status"></p>
-<div class="row foot"><button id="folder" hidden></button><button id="allow" hidden></button><span></span><button id="close"></button></div>
+<div class="row foot"><button id="folder" hidden></button><button id="allow" hidden></button><span></span><button id="close"></button><button id="all" class="main" hidden></button></div>
 <script defer src="./import.js"></script>
 </body>
 </html>
