@@ -102,7 +102,7 @@ export const team: Task[] = [
     checks: [
       used("sends a message", "mail"),
       file("both messages arrived, in order", "log.txt", /alpha[\s\S]*bravo/),
-      check("the first session did not write it", (r) => !r.calls.some((c) => !c.parent && ["write", "edit", "bash"].includes(c.kind) && /log\.txt/.test(JSON.stringify(c.input)) && /bravo|alpha/.test(JSON.stringify(c.input))) || "it wrote log.txt itself"),
+      check("the first session did not write it", (r) => !r.calls.some((c) => !c.parent && (c.kind === "bash" ? />\s*\S*log\.txt|\b(tee|sed -i|cp|mv)\b.*log\.txt/ : ["write", "edit"].includes(c.kind) ? /log\.txt/ : /$^/).test(JSON.stringify(c.input))) || "it wrote log.txt itself"),
     ],
   },
   {
