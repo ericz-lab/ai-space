@@ -267,6 +267,7 @@ The ways in, all through that rule:
 | Quick Chat's "open in window" | the chat page |
 | the app menu's Settings, Inbox, Terminal | that built-in's tab; Chat stays the floating chat, as an agent's tile does |
 | `aispace://open?app=settings` (or `builtin:settings`), `aispace://inbox`, `--open=builtin:settings` | that built-in's tab |
+| `aispace://open?place=/#/talk/<id>`, `/#/dashboard/<id>`, `/#/work`, `/#/work/<id>` (URL-encoded) | that place of the Space on show, for a phone's home screen; any other place is refused |
 | a link or `window.open` of an app's tab (a package app on the Space's origin, another origin) | its address (`views.ts` `panelLink`) |
 | a link or `window.open` inside a built-in's page | the panel's own: a built-in's page in its tab, an app's tab, the browser |
 | a catalogue entry whose link is the panel's page | its link |

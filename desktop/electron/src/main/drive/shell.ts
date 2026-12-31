@@ -233,6 +233,8 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("aispace://inbox", await at("/inbox"), hash());
   onLink("aispace://talk?id=sess-plan");
   check("aispace://talk", await at("/talk/sess-plan"), hash());
+  onLink("aispace://open?place=%2F%23%2Fwork");
+  check("aispace://open?place", await at("/work"), hash());
   openUrl(`${sp.conn.url}/#order=7`);
   check("an order", await at("/tool/orders/7"), hash());
   openUrl(`${sp.conn.url}/apps/ledger/`);
