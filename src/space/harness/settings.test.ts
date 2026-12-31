@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSettings } from "./settings.ts";
@@ -80,4 +80,16 @@ test("a slip in a rule that forbids is told, and an ordinary file of Claude Code
     permissions: { allow: ["Bash(ls:*)", "webfetch"], deny: ["Read(./.env)", "WebSearch", "Task(Explore)", "mcp__github", "WebFetch(domain:x.y)", "WebFetch"], ask: ["Bash(git push:*)"], defaultMode: "default", disableBypassPermissionsMode: "disable" },
   };
   expect(await notes(usual)).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")("a project's file that leads to a pipe does not hold the start", async () => {
+  const o = await place({ trustedDirectories: ["~/code"] }, undefined);
+  mkdirSync(join(o.cwd, ".claude"));
+  // As a link to /dev/stdin is one: git can store that, and the pipe a client keeps open never ends.
+  Bun.spawnSync(["mkfifo", join(o.cwd, "pipe")]);
+  for (const name of [".claude/settings.json", ".mcp.json"]) symlinkSync(join(o.cwd, "pipe"), join(o.cwd, name));
+  const program = `const { loadSettings } = await import(${JSON.stringify(join(import.meta.dir, "settings.ts"))}); const { loadMcpConfigs } = await import(${JSON.stringify(join(import.meta.dir, "mcp.ts"))}); const o = ${JSON.stringify(o)}; const settings = await loadSettings(o); const mcp = await loadMcpConfigs({ ...o, settings }); console.log(JSON.stringify([...settings.notes, ...mcp.notes])); process.exit(0);`;
+  const p = Bun.spawn([process.execPath, "-e", program], { stdin: "ignore", stdout: "pipe", timeout: 4000 });
+  const notes = JSON.parse((await new Response(p.stdout).text()) || "[]");
+  expect(notes).toEqual([expect.stringContaining("settings.json is not a file"), expect.stringContaining(".mcp.json is not a file")]);
 });

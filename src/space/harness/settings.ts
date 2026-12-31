@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { type Decoder, array, boolean, decode, DecodeError, decodeValue, type Fields, fields, isFields, lenient, number, object, oneOf, optional, record, string } from "../decode.ts";
@@ -134,11 +135,17 @@ function slips(raw: Fields, source: string): string[] {
   ];
 }
 
+/** Whether a project's file is there to be read. A link to a pipe or a device would hold the start, or never end. */
+export async function isFile(path: string, notes: string[]): Promise<boolean> {
+  const found = await stat(path).catch(() => null);
+  if (found && !found.isFile()) notes.push(`${path} is not a file and is not used.`);
+  return !!found?.isFile();
+}
+
 /** A project's file without the parts that do not fit, each told: one of them must not take the rules along that forbid. */
 async function readTheirs(path: string, notes: string[]): Promise<File | null> {
-  const found = Bun.file(path);
-  if (!(await found.exists())) return null;
-  const raw = fieldsOf(await found.text(), path);
+  if (!(await isFile(path, notes))) return null;
+  const raw = fieldsOf(await Bun.file(path).text(), path);
   notes.push(...slips(raw, path));
   const fits = (value: unknown, decoder: Decoder<unknown>, at: string) => {
     try {
