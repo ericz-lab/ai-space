@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { expandHome } from "../host-fs.ts";
 import { cutText } from "../text.ts";
+import { realTarget, within } from "./real-path.ts";
 
 /**
  * AGENTS.md and CLAUDE.md (docs/harness.md#files): what the person and the project tell every agent.
@@ -12,8 +13,8 @@ import { cutText } from "../text.ts";
  * working directory, so the nearest comes last. A folder further down has its own given when the agent first touches a
  * file in it (`FolderInstructions`), as a reminder: the system prompt stays the same bytes for the whole conversation.
  *
- * A project's file comes with a clone, from anybody. So what it links to or imports counts only inside the project or
- * the harness home: `@~/.ssh/id_ed25519` in a CLAUDE.md must not send a key to a model.
+ * A project's file comes with a clone, from anybody. So what it links to or imports counts only inside the project:
+ * `@~/.ssh/id_ed25519` in a CLAUDE.md must not send a key to a model.
  */
 
 export type InstructionFile = {
@@ -40,25 +41,10 @@ export function projectRoot(cwd: string): string {
 
 /** `root` and the directories below it on the way to `dir`, outermost first; only `dir` when it is not inside. */
 export function foldersDown(root: string, dir: string): string[] {
-  if (!within(dir, root)) return [dir];
+  if (!within(root, dir)) return [dir];
   const out = [root];
   for (const part of relative(root, dir).split(sep).filter(Boolean)) out.push(join(out.at(-1)!, part));
   return out;
-}
-
-export function within(path: string, root: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-/** The real path, also of a file that does not exist yet. */
-async function real(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    const up = dirname(path);
-    return up === path ? path : join(await real(up), basename(path));
-  }
 }
 
 const FENCE = /^\s*(`{3,}|~{3,})/;
@@ -85,15 +71,15 @@ class Reader {
   private given = new Set<string>();
   private words = new Set<string>();
 
-  constructor(private userHome: string, private home: string) {}
+  constructor(private userHome: string) {}
 
   /** `path` and the files it imports; `root`: where a project's file may lead. */
   async read(path: string, scope: InstructionFile["scope"], root: string | null, depth = 0): Promise<InstructionFile[]> {
     if (!(await stat(path).catch(() => null))?.isFile()) return [];
-    const target = await real(path);
+    const target = realTarget(path);
     if (this.given.has(target)) return [];
     this.given.add(target);
-    if (root && !within(target, root) && !within(target, await real(this.home))) return [{ path, scope, text: `(Not loaded: it leads outside the project, to ${target}. Read that file yourself if the work needs it.)` }];
+    if (root && !within(root, target)) return [{ path, scope, text: `(Not loaded: it leads outside the project, to ${target}. Read that file yourself if the work needs it.)` }];
     const raw = await Bun.file(target).slice(0, MAX_FILE_CHARS * 8).text().catch(() => "");
     const text = raw.replace(/^\uFEFF/, "").trim();
     if (!text || text.includes("\0") || this.words.has(text)) return [];
@@ -123,10 +109,10 @@ export class Instructions {
   ) {}
 
   static async load(opts: InstructionsOptions): Promise<Instructions> {
-    const reader = new Reader(opts.userHome ?? homedir(), opts.home);
+    const reader = new Reader(opts.userHome ?? homedir());
     const files = await reader.read(join(opts.home, "AGENTS.md"), "home", null);
-    const root = await real(projectRoot(opts.cwd));
-    const folders = foldersDown(root, await real(resolve(opts.cwd)));
+    const root = realTarget(projectRoot(opts.cwd));
+    const folders = foldersDown(root, realTarget(resolve(opts.cwd)));
     for (const dir of folders) for (const name of NAMES) files.push(...(await reader.read(join(dir, name), "project", root)));
     return new Instructions(reader, fit(files), root, new Set(folders));
   }
@@ -138,8 +124,8 @@ export class Instructions {
   async touch(paths: string[]): Promise<InstructionFile[]> {
     const out: InstructionFile[] = [];
     for (const path of paths) {
-      const at = await real(resolve(path));
-      if (!within(at, this.root)) continue;
+      const at = realTarget(resolve(path));
+      if (!within(this.root, at)) continue;
       const dir = (await stat(at).catch(() => null))?.isDirectory() ? at : dirname(at);
       for (const folder of foldersDown(this.root, dir)) {
         if (this.done.has(folder)) continue;
