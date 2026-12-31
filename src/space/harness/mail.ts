@@ -33,14 +33,15 @@ export function processBirths(pids: number[]): Map<number, string> {
     }
     return out;
   }
-  try {
-    const r = Bun.spawnSync(["ps", "-o", "pid=,lstart=", "-p", pids.join(",")], { stdout: "pipe", stderr: "ignore", env: { PATH: process.env.PATH ?? "/bin:/usr/bin", LC_ALL: "C", TZ: "UTC" } });
-    for (const line of r.stdout.toString().split("\n")) {
-      const [, pid, at] = /^\s*(\d+)\s+(.+?)\s*$/.exec(line) ?? [];
-      if (pid && at) out.set(Number(pid), at);
+  const env = { PATH: process.env.PATH ?? "/bin:/usr/bin", LC_ALL: "C", TZ: "UTC" };
+  // One at a time: asked for several, macOS's `ps` reads every process of the machine first, 50 times as long.
+  for (const pid of pids) {
+    try {
+      const at = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore", env }).stdout.toString().trim();
+      if (at) out.set(pid, at);
+    } catch {
+      break; // no `ps`: the pid alone has to do
     }
-  } catch {
-    /* no `ps`: the pid alone has to do */
   }
   return out;
 }
@@ -48,7 +49,7 @@ export function processBirths(pids: number[]): Map<number, string> {
 let own: string | null | undefined;
 export const ownBirth = (): string | null => (own === undefined ? (own = processBirths([process.pid]).get(process.pid) ?? null) : own);
 
-/** Whether the process that wrote `pid` and `born` still runs, for many at once (one `ps`). */
+/** Whether the process that wrote `pid` and `born` still runs. */
 export function runningOf<T extends { pid: number; born: string | null }>(list: T[]): Set<T> {
   const there = list.filter((p) => {
     if (p.pid === process.pid) return true;
