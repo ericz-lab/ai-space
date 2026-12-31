@@ -41,6 +41,8 @@ const LONGEST_RETRY_AFTER_MS = 120_000;
 const MAX_ADAPTATIONS = 12;
 /** Tries more for an error whose words nobody knows: most pass, and the person should soon hear one that does not. */
 const UNKNOWN_RETRIES = 2;
+/** Tries more after one that failed when nothing had come for minutes. */
+const SLOW_RETRIES = 1;
 
 /**
  * A client for one address and key. The answer's events go to `onEvent` from the first word of content on, so an attempt
@@ -60,7 +62,7 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
   };
   const learnt = new Map<string, Learnt>();
 
-  const once = async (request: ModelRequest, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void): Promise<ModelAnswer> => {
+  const once = async (request: ModelRequest, known: Learnt, onEvent: ((event: Fields) => void) | undefined, sent: () => void, progress: () => void): Promise<ModelAnswer> => {
     const watch = watchdog(request.signal, idleMs, stallMs);
     try {
       const res = await watch.race(send(url, { method: "POST", headers, body: JSON.stringify(requestBody(request, known)), signal: watch.signal, ...({ timeout: false } as object) }));
@@ -95,7 +97,10 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
             const event = parsed(data);
             if (!event) throw new Refusal("network", "the model service sent a line that is not JSON");
             if (event.type === "error" || (event.type === undefined && event.error)) throw refusal(undefined, data, res.headers, token);
-            if (event.type !== "ping") watch.progress();
+            if (event.type !== "ping") {
+              watch.progress();
+              progress();
+            }
             answer.add(event);
             pass(event);
           }
@@ -118,12 +123,22 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
       let delivered = false;
       const refusals = { all: 0, pictures: 0 };
       let unknown = 0;
+      let slow = 0;
       for (let attempt = 1; ; ) {
         if (request.signal.aborted) throw new ModelError("aborted", "stopped");
+        let last = performance.now();
         try {
-          return await once(request, known, onEvent, () => {
-            delivered = true;
-          });
+          return await once(
+            request,
+            known,
+            onEvent,
+            () => {
+              delivered = true;
+            },
+            () => {
+              last = performance.now();
+            },
+          );
         } catch (e) {
           if (request.signal.aborted) throw new ModelError("aborted", "stopped");
           const failure = e instanceof Refusal ? e : e instanceof ModelError ? new Refusal(e.kind, e.message, e.status) : unreachable(e, token);
@@ -133,7 +148,10 @@ export function createModelClient(options: ModelClientOptions): ModelClient {
             continue;
           }
           const again = failure.kind === "rate" || failure.kind === "overloaded" || failure.kind === "network" || failure.kind === "other";
-          const maxRetries = failure.kind === "other" ? Math.min(retries, attempt - 1 + UNKNOWN_RETRIES - unknown++) : retries;
+          // By the clock: a vendor with a full queue closes the line itself after ten minutes.
+          const waited = performance.now() - last >= Math.min(idleMs, stallMs);
+          const left = Math.min(waited ? SLOW_RETRIES - slow++ : retries, failure.kind === "other" ? UNKNOWN_RETRIES - unknown++ : retries);
+          const maxRetries = Math.min(retries, attempt - 1 + left);
           const wait = Math.max(failure.retryAfterMs ?? 0, backoff(attempt, backoffMs));
           if (delivered || !again || attempt > maxRetries || wait > LONGEST_RETRY_AFTER_MS) throw new ModelError(failure.kind, failure.message, failure.status);
           options.onRetry?.({ attempt, maxRetries, delayMs: Math.round(wait), status: failure.status ?? null, kind: failure.kind, message: failure.message });

@@ -53,7 +53,7 @@ A turn is begun by a message, or by a background job's report or another session
 
 `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (or `ANTHROPIC_API_KEY`), as Claude Code reads them. The context window comes from `SPACE_HARNESS_CONTEXT` or a table by model, 128,000 tokens when unknown. One answer of Read or Grep takes at most 15% of it, and Read says at which line to go on.
 
-What a vendor refuses is learnt for as long as the process lives. An MCP tool it does not take is left out, and the person is told. A picture it does not take, or the oldest where it takes only so many (half of that number at once, so that its cache is not lost at every new one), is replaced by a line that says so; all pictures are left out only when the model takes none. A busy service or a lost line is tried again for about a minute and a half, an error nobody knows twice.
+What a vendor refuses is learnt for as long as the process lives. An MCP tool it does not take is left out, and the person is told. A picture it does not take, or the oldest where it takes only so many (half of that number at once, so that its cache is not lost at every new one), is replaced by a line that says so; all pictures are left out only when the model takes none. A busy service or a lost line is tried again for about a minute and a half, an error nobody knows twice, and one that failed when nothing had come for minutes (it is given up after ten without a word of the answer, or two without a sign of life) once.
 
 ## Files
 

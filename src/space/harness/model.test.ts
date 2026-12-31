@@ -587,13 +587,14 @@ describe("stopping and silence", () => {
     servers.push(server);
     return createModelClient({ baseUrl: `http://127.0.0.1:${server.port}`, token: TOKEN, auth: "bearer", backoffMs: 1, retries: 1, idleMs: 60, stallMs: 150 });
   };
-  const open = (first: string, everyMs?: number, more = ": ping\n\n") =>
+  const open = (first: string, everyMs?: number, more = ": ping\n\n", times = Number.POSITIVE_INFINITY) =>
     new Response(
       new ReadableStream({
         async start(c) {
           c.enqueue(new TextEncoder().encode(first));
-          while (everyMs) {
+          for (let n = 0; everyMs; n++) {
             await Bun.sleep(everyMs);
+            if (n >= times) return c.close();
             try {
               c.enqueue(new TextEncoder().encode(more));
             } catch {
@@ -632,6 +633,24 @@ describe("stopping and silence", () => {
     const pinged = serve(() => (asked++, open("", 20)));
     expect((await failure(pinged.answer(request()))).message).toBe("the model service gave no answer for 150 ms");
     expect(asked).toBe(2);
+  });
+  test("one that failed only after a long wait gets one more try, those that fail at once all of theirs", async () => {
+    const never = () => new Promise<Response>(() => {});
+    const pings = () => open("", 10);
+    const closed = async () => (await Bun.sleep(110), sse(": ping\n\n"));
+    const lost = new Error("socket closed");
+    // A long answer that breaks off is a lost line, not a wait.
+    const long = () => open(line(start()) + line(textEvents("half")[0]), 20, line(textEvents("half")[1]), 6);
+    const tries = async (...replies: Reply[]) => {
+      const { model, sent } = client(replies, { idleMs: 100, stallMs: 120, retries: 4 });
+      const end = await model.answer(request()).then((a) => a.stopReason, (e) => e.kind);
+      return [sent.length, end];
+    };
+    for (const wait of [never, pings, closed]) expect(await tries(...Array(5).fill(wait))).toEqual([2, "network"]);
+    for (const quick of [lost, long]) expect(await tries(...Array(5).fill(quick))).toEqual([5, "network"]);
+    expect(await tries(never, ok())).toEqual([2, "end_turn"]);
+    expect(await tries(never, lost, lost, lost, ok())).toEqual([5, "end_turn"]);
+    expect(await tries(lost, never, lost, never, ok())).toEqual([4, "network"]);
   });
 });
 
