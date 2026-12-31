@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseWindow, placeWindow, WINDOW_SIZE, type WindowKept, zoomLevel } from "./window-state.ts";
+import { parseWindow, placeWindow, strayedFromFullScreen, WINDOW_SIZE, type WindowKept, zoomLevel } from "./window-state.ts";
 
 const LAPTOP = { x: 0, y: 25, width: 1470, height: 860 };
 const DESK = { x: 1470, y: -300, width: 2560, height: 1415 };
@@ -40,4 +40,13 @@ test("zoom goes by half steps, back to actual size, and ends somewhere", () => {
   expect([zoomLevel(0, 1), zoomLevel(0.5, 1), zoomLevel(0, -1), zoomLevel(3, 0)]).toEqual([0.5, 1, -0.5, 0]);
   expect(zoomLevel(Math.log(1.25) / Math.log(1.2), 1)).toBe(1.5); // from a level between two steps
   expect([zoomLevel(6, 1), zoomLevel(-4, -1)]).toEqual([6, -4]);
+});
+
+test("a full screen that strayed: the window reaches out of its display", () => {
+  const notched = { x: 0, y: 0, width: 1728, height: 1117 };
+  expect(strayedFromFullScreen({ x: -38, y: 33, width: 1728, height: 1084 }, notched)).toBe(true); // as seen on 2026-12-31
+  expect(strayedFromFullScreen({ x: 0, y: 40, width: 1728, height: 1084 }, notched)).toBe(true);
+  expect(strayedFromFullScreen({ x: 0, y: 33, width: 1728, height: 1084 }, notched)).toBe(false); // below the notch
+  expect(strayedFromFullScreen({ x: 868, y: 33, width: 860, height: 1084 }, notched)).toBe(false); // beside another in Split View
+  expect(strayedFromFullScreen({ x: 1728, y: -300, width: 2560, height: 1440 }, { x: 1728, y: -300, width: 2560, height: 1440 })).toBe(false);
 });

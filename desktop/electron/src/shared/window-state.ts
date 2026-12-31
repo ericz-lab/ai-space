@@ -57,5 +57,12 @@ export function placeWindow(kept: WindowKept | null, areas: readonly Rect[]): Wi
   return home ? { x: bounds.x, y: bounds.y, ...within(home) } : within(areas[0]);
 }
 
+/**
+ * A window that counts as full screen and stands partly outside its display is not in full screen: macOS
+ * moves no window that is. It has come to stand on a desktop, still drawn without the window's buttons.
+ */
+export const strayedFromFullScreen = (window: Rect, display: Rect): boolean =>
+  window.x < display.x || window.y < display.y || window.x + window.width > display.x + display.width || window.y + window.height > display.y + display.height;
+
 /** The zoom level (Chromium's: each step of 1 is 20 %) after Zoom In (1), Zoom Out (-1) or Actual Size (0): half a step at a time, between about 50 % and 300 %. */
 export const zoomLevel = (now: number, by: -1 | 0 | 1): number => (by === 0 ? 0 : Math.max(-4, Math.min(6, Math.round(now * 2 + by) / 2)));
