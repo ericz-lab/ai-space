@@ -120,7 +120,8 @@ type Turn = {
   /** Why the context could not be compacted in this turn, as the CLI said it. */
   uncompacted?: string;
   stopping: boolean;
-  sessionSeen: boolean;
+  /** The session id last told to `onSession`. */
+  told?: string;
   stopTimer?: ReturnType<typeof setTimeout>;
 };
 
@@ -257,7 +258,7 @@ export class ClaudeLive implements LiveProcess {
   }
 
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
-    const t: Turn = { cb, ownPending: true, steers: 0, stopping: false, sessionSeen: false, ...(turn.command ? { command: true } : {}) };
+    const t: Turn = { cb, ownPending: true, steers: 0, stopping: false, ...(turn.command ? { command: true } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     this.hooks = { onWake: cb.onWake, onJobs: cb.onJobs };
@@ -371,8 +372,9 @@ export class ClaudeLive implements LiveProcess {
   private inTurn(t: Turn, line: string, ev: Event): void {
     if (typeof ev.session_id === "string") {
       this.sid = ev.session_id;
-      if (!t.sessionSeen) {
-        t.sessionSeen = true;
+      // Again when it changes within the turn: a `/clear` added to it begins another session.
+      if (t.told !== ev.session_id) {
+        t.told = ev.session_id;
         t.cb.onSession?.(ev.session_id);
       }
     }
@@ -441,7 +443,7 @@ export class ClaudeLive implements LiveProcess {
     this.muted = true; // until a run takes the turn
     this.wakes++;
     if (this.wakes > this.maxWakes + 1 || !this.hooks.onWake) return;
-    const t: Turn = { cb: { onEvent() {}, onFinish() {} }, ownPending: false, steers: 0, stopping: false, sessionSeen: false };
+    const t: Turn = { cb: { onEvent() {}, onFinish() {} }, ownPending: false, steers: 0, stopping: false };
     let cb: ChatCallbacks | null = null;
     try {
       cb = this.hooks.onWake(this.handleOf(t));

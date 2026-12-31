@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRY } from "../paths.ts";
 import { ClaudeLive } from "../runtimes/claude-live.ts";
-import { MAX_EVENT_LINE } from "../runtimes/live.ts";
+import { LivePool, MAX_EVENT_LINE } from "../runtimes/live.ts";
 import type { BackgroundJob, ChatHandle, ChatTurn } from "../runtimes/types.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
@@ -166,6 +166,33 @@ test("a message added while the last answer is written begins another turn of th
   expect(await run.done).toBeNull();
   expect(run.events.find((e) => e.type === "answered")).toMatchObject({ text: "First." });
   expect(result(run).result).toBe("Second.");
+});
+
+test("/clear added to a turn: the client hears the new conversation's id, and the next message goes on there", async () => {
+  script({ text: "old answer", delayMs: 300 }, "new answer", "last");
+  const pool = new LivePool();
+  let opened = 0;
+  const turn = (message: string, sessionId?: string) => {
+    const t: ChatTurn = { cwd, env: env(), model: "fake/one", interactive: true, message, ...(sessionId ? { sessionId } : {}) };
+    return follow((cb) => pool.run(t, cb, () => (opened++, new ClaudeLive(bin, t, [], undefined, undefined, undefined, true))));
+  };
+  try {
+    const run = turn("OLD question");
+    await run.until((e) => e.type === "system" && e.subtype === "init");
+    const old = run.session;
+    await run.handle.steer!({ message: "/clear" });
+    await run.handle.steer!({ message: "NEW question" });
+    expect(await run.done).toBeNull();
+    expect(result(run).result).toBe("new answer");
+    expect(run.session).not.toBe(old);
+    const next = turn("And?", run.session);
+    expect(await next.done).toBeNull();
+    expect(next.session).toBe(run.session);
+    expect(opened).toBe(1);
+    expect(model.requests.at(-1)!.messages.map((m) => lastWords([m]))).toEqual(["NEW question", "new answer", "And?"]);
+  } finally {
+    await pool.closeAll();
+  }
 });
 
 test("a stop ends a running command within a second and the conversation goes on; it is resumed and forked", async () => {
