@@ -73,6 +73,7 @@ Platform services, one doc each:
 
 - `scheduler.md` (scheduled and event-driven tasks)
 - `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
+- `harness.md` (ai-space's own agent harness: what it does, its protocol, files, sandbox and eval)
 - `hooks.md` (webhooks: signed requests from outside that start tasks)
 - `messengers.md` (talking to an agent from a chat app, Feishu first)
 - `notify.md` (chat notifications, the inbox and replying from it)
@@ -532,6 +533,49 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
 
+### src/space/harness/
+
+ai-space's own agent harness (docs/harness.md): the loop that asks a model, runs the tools it calls and goes on until the work is done. The runtime that starts it is `src/space/runtimes/space-harness.ts`.
+
+The conversation:
+
+- `types.ts` (the contracts the parts hand each other)
+- `loop.ts` (one turn: the model, its tool calls, the next step; a conversation, a side question and every subagent run on it)
+- `model.ts` (Anthropic Messages over SSE: retries, errors by kind, a model's limits)
+- `cost.ts` (tokens and money of the process, by model)
+- `protocol.ts` (Claude Code's `stream-json`, the lines read and written)
+- `session.ts` (conversations on disk: append-only, resumed, forked, rewound; `repair` makes a history the API takes)
+- `compact.ts` (when a conversation is too long, and the summary that takes the place of its earlier part)
+
+What the model is told:
+
+- `prompt.ts` (the system prompt, the same to the byte for a whole conversation)
+- `reminders.ts` (short words in the messages when something changed)
+- `instructions.ts` (AGENTS.md and CLAUDE.md with their imports), `skills.ts` (skills and `/name`), `memory.ts` (facts kept between conversations)
+
+What a tool call may do:
+
+- `command.ts` (what a shell command does, read without running it), `real-path.ts` (where a path really leads)
+- `sandbox.ts` (Seatbelt on macOS, bubblewrap on Linux)
+- `files.ts` (what the file tools share: paths, what the agent has seen of a file, whole writes), `walk.ts` (a directory's files without the ignored ones), `output.ts` (long output cut, the whole kept in a file), `html-text.ts` (a page as text)
+
+Several agents:
+
+- `agents.ts` (subagents: their kinds, tools and results), `jobs.ts` (work that goes on after its call), `worktree.ts` (a git worktree for one of them)
+- `mail.ts` (sessions that find each other and send messages), `swarm.ts` (a swarm's board in SQLite)
+
+Tests ask no model: `testing-model.ts` answers from a script.
+
+### src/space/harness/tools/
+
+The harness's tools, one file each; the model reads their descriptions, so a change of words there is a change of behaviour (docs/harness.md#the-eval):
+
+- `define.ts` (a tool from one description of its parameters: the schema, and the check and repair of what a model sends)
+- `index.ts` (the tools every agent starts from)
+- `read.ts`, `write.ts`, `edit.ts`, `glob.ts`, `grep.ts` (files), `bash.ts` (commands, also in the background), `web-fetch.ts` (a page as text)
+- `plan.ts` (`TodoWrite`, `ExitPlanMode`), `ask.ts` (`AskUserQuestion`)
+- `team.ts` (the tools for working with others, together): `agent.ts` (`Agent`), `sessions.ts` (child sessions and messages), `swarm.ts` (`Swarm`, `Board`).
+
 ### src/space/hooks/
 
 Webhooks, signed requests from outside that become events (docs/hooks.md), with `hooks.test.ts` (every refusal and the good paths, over HTTP):
@@ -863,6 +907,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `acp-peer.ts` (the Agent Client Protocol's transport, shared by all that speak it), `acp.ts` / `acp-live.ts` / `acp-presets.ts` (any ACP agent declared as `kind: acp`, docs/runtimes.md#acp-agents)
 - `codex-cli.ts` (text completions, local or SSH; local agent runs, persistent chat, and images through its image tool)
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
+- `space-harness.ts` (ai-space's own harness as a runtime, docs/runtimes.md#the-space-harness: this installation's `space harness` over Claude Code's protocol, its model from the built-in model gateway) with `space-harness.bunfig.toml` (the empty Bun configuration that keeps a project's own out of it) and `harness-transcript.ts` (its sessions as the lines of a Claude Code transcript)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
 - `own-access.ts` (whether a CLI that is not signed in is set up to answer all the same: an address, a key, a helper or a cloud account; no value is read out)

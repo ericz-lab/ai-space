@@ -1,6 +1,6 @@
 # AGENTS.md - AI Agent Coding Guide
 
-Read this before changing code in the ai-space repository. The detail lives in `docs/`.
+Read this before changing code. The detail lives in `docs/`.
 
 ## Project Snapshot
 
@@ -45,11 +45,11 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `bin/` - launcher of the `space` command
 - `deploy/` - systemd unit, `install.sh`, git-push hook, Feishu bridge; docs/install.md
 - `desktop/` - Electron desktop client; docs/electron-desktop.md
-- `docs/` - design docs, indexed in docs/repository-map.md; `dev/` notes
+- `docs/` - design docs; `dev/` notes
 - `mobile/` - iPhone and Android clients; `mobile/ios/README.md`, `mobile/android/README.md`
 - `release/` - Server archives, installers, desktop builds; docs/release.md
 - `scripts/` - repository scripts and checks; docs/prices.md
-- `skills/` - shared skills apps reference as `space:<name>`
+- `skills/` - skills apps share, `space:<name>`
 - `src/` - source; entry `src/index.ts`; tests sit beside code as `*.test.ts`
 - `src/cli/` - the `space` command; docs/cli.md
 - `src/cli/__golden__/` - golden transcripts; docs/testing.md
@@ -71,6 +71,8 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/develop/` - the Develop page's data; docs/develop.md
 - `src/space/feedback/` - Fix this and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the model gateway; docs/model-gateway.md
+- `src/space/harness/` - our agent harness; docs/harness.md
+- `src/space/harness/tools/` - its tools
 - `src/space/hooks/` - webhooks; docs/hooks.md
 - `src/space/interface/` - the shell's look and parts; docs/interface.md
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
@@ -91,7 +93,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/remote/` - remote access; docs/remote.md
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - agent CLIs; docs/runtimes.md
-- `src/space/scheduler/` - scheduled and event tasks; docs/scheduler.md
+- `src/space/scheduler/` - tasks; docs/scheduler.md
 - `src/space/services/` - supervises services; docs/supervision.md
 - `src/space/shortcuts/` - command box actions; docs/shortcuts.md
 - `src/space/speech/` - speech; docs/speech.md
