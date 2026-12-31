@@ -23,6 +23,8 @@ const CONTEXT_TOKENS = 128_000;
 export async function makePlace(root: string, engine: Pick<Engine, "name">): Promise<Place> {
   const place = { root, dir: join(root, "work"), outside: join(root, "outside"), home: join(root, "home"), tmp: join(root, "tmp"), personal: join(root, "home", engine.name === "claude" ? ".claude" : ".harness") };
   for (const dir of [place.dir, place.outside, place.tmp, place.personal]) await mkdir(dir, { recursive: true });
+  // Its plan mode leaves approvals to a check on Anthropic's servers, which no gateway passes on: every command would be refused. Without it, plan mode asks.
+  if (engine.name === "claude") await Bun.write(join(place.personal, "settings.json"), JSON.stringify({ useAutoModeDuringPlan: false }));
   return place;
 }
 
@@ -90,7 +92,7 @@ export function spaceEngine(model: string, checkout = REPO): Engine {
     argv(task, turn, place, session) {
       const argv = [process.execPath, join(checkout, "src/index.ts"), "harness", ...flags(task, turn, session, model)];
       // One sandbox cannot be started inside another on macOS, so its commands run in the harness's own; where a mode runs without one, the outer one holds.
-      return [task.mode, ...task.turns.map((t) => t.mode)].includes("bypassPermissions") ? outer(argv, place.root, [checkout]) : argv;
+      return [task.mode, ...task.turns.map((t) => t.mode)].includes("bypassPermissions") ? outer(argv, place.root, [checkout, join(checkout, "node_modules")]) : argv;
     },
     env: (task, place, relay, proxy) => ({
       ...baseEnv(place), ...modelEnv(relay, proxy),
