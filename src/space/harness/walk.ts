@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { slashed } from "./shell-path.ts";
 
 /**
@@ -135,13 +135,21 @@ export async function walk(root: string, { signal, all = false, maxFiles = 200_0
   return { found, cut, closed };
 }
 
-/** A file pattern as models write it, tested against the path below `root`: `*.ts` fits a file in any directory when `deep`. */
+/** The pattern with its brackets as letters of a name: `app/[slug]/page.tsx` is a file in a Next.js project. */
+export const plainBrackets = (pattern: string): string => pattern.replace(/[[\]]/g, "[$&]");
+
+/**
+ * A file pattern as models write it, tested against the path below `root`: `*.ts` fits a file in any directory when
+ * `deep`. One that begins with `/` may be meant from `root` or from the top.
+ */
 export function pathMatcher(root: string, pattern: string, deep = false): (path: string) => boolean {
-  const clean = slashed(pattern).replace(/^\.\//, "").replace(/\/$/, "/**");
-  const globs = [new Bun.Glob(clean.replace(/^\//, ""))];
-  if (deep && !clean.includes("/")) globs.push(new Bun.Glob(`**/${clean}`));
+  // macOS may keep a letter and its accent apart, which nobody types.
+  const clean = slashed(pattern).normalize("NFC").replace(/^\.\//, "").replace(/\/$/, "/**");
+  const globs = (p: string) => (p.includes("[") ? [p, plainBrackets(p)] : [p]).map((g) => new Bun.Glob(g));
+  const below = globs(clean.replace(/^\//, "")), whole = isAbsolute(clean) ? globs(clean) : [];
+  if (deep && !clean.includes("/")) below.push(...globs(`**/${clean}`));
   return (path) => {
-    const rel = slashed(relative(root, path));
-    return globs.some((g) => g.match(rel));
+    const rel = slashed(relative(root, path)).normalize("NFC");
+    return below.some((g) => g.match(rel)) || whole.some((g) => g.match(slashed(path).normalize("NFC")));
   };
 }

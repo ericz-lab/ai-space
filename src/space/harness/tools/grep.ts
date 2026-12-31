@@ -1,8 +1,9 @@
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { closedNote, isDenied, lookAt, pathIn, roomFor, shellDir, shownPath, tokensOf } from "../files.ts";
+import { slashed } from "../shell-path.ts";
 import type { ToolContext, ToolOutcome } from "../types.ts";
-import { pathMatcher, startsIgnored, walk } from "../walk.ts";
+import { pathMatcher, plainBrackets, startsIgnored, walk } from "../walk.ts";
 import { defineTool, failed } from "./define.ts";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -20,6 +21,31 @@ type Searched = { hits: Hits[]; /** Stopped before every file was read. */ cut: 
 class BadPattern extends Error {}
 
 const TYPES: Record<string, string> = { js: "*.{js,jsx,mjs,cjs}", ts: "*.{ts,tsx,mts,cts}", py: "*.{py,pyi}", rust: "*.rs", go: "*.go", java: "*.java", kotlin: "*.{kt,kts}", swift: "*.swift", c: "*.{c,h}", cpp: "*.{cc,cpp,cxx,hpp,hh,h}", ruby: "*.rb", php: "*.php", css: "*.{css,scss,less}", html: "*.{html,htm}", md: "*.{md,markdown}", json: "*.json", yaml: "*.{yaml,yml}", sh: "*.{sh,bash,zsh}", sql: "*.sql" };
+const LONG_NAMES: Record<string, string> = { javascript: "js", typescript: "ts", python: "py", golang: "go", markdown: "md", shell: "sh", bash: "sh", "c++": "cpp", yml: "yaml" };
+function globOfType(type: string): string {
+  const name = type.toLowerCase().replace(/^\./, "");
+  return TYPES[LONG_NAMES[name] ?? name] ?? `*.${name}`;
+}
+
+/** "*.ts, *.tsx" is two patterns; a comma in braces belongs to one, and so does a space in a name ("My File.js"). */
+function globsIn(text: string): string[] {
+  return (text.match(/(?:\{[^}]*\}|[^,{])+/g) ?? []).map((part) => part.trim()).filter(Boolean).flatMap((part) => {
+    const pieces = part.match(/(?:\{[^}]*\}|[^\s{])+/g) ?? [];
+    return pieces.every((p) => /[*?[{]|^[!.]|\.\w+$/.test(p)) ? pieces : [part];
+  });
+}
+
+/** Whether a file fits the globs: one of them, and none that begins with `!`. */
+function fits(root: string, globs: string[]): (path: string) => boolean {
+  const some = (all: string[]) => {
+    const each = all.map((g) => pathMatcher(root, g, true));
+    return (path: string) => each.some((m) => m(path));
+  };
+  const wanted = some(globs.filter((g) => !g.startsWith("!"))), any = globs.every((g) => g.startsWith("!"));
+  // `!gen` leaves out the directory too.
+  const not = some(globs.filter((g) => g.startsWith("!")).map((g) => g.slice(1)).flatMap((g) => [g, g.includes("/") ? `${g}/**` : `**/${g}/**`]));
+  return (path) => (any || wanted(path)) && !not(path);
+}
 
 // ---------------------------------------------------------------- without ripgrep
 
@@ -96,8 +122,8 @@ async function ownSearch(s: Search): Promise<Searched> {
   const re = expression(s.pattern, s);
   const clock: Clock = { until: Date.now() + MAX_MS, breathed: Date.now() };
   const seen = s.isFile ? { found: [{ path: s.root, kind: "file" as const }], cut: false, closed: [] } : await walk(s.root, { signal: s.ctx.signal });
-  const match = s.globs.map((g) => pathMatcher(s.isFile ? dirname(s.root) : s.root, g, true));
-  const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || !match.length || match.some((m) => m(f.path))));
+  const match = fits(s.root, s.globs);
+  const files = seen.found.filter((f) => f.kind === "file" && (s.isFile || match(f.path)));
   const notes: string[] = [], closed = seen.closed;
   if (!files.length && s.globs.length) notes.push(`No file fits the glob ${s.globs.join(", ")}.`);
   const hits: Hits[] = [];
@@ -156,8 +182,8 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   if (s.ignoreCase) args.push("-i");
   if (s.multiline) args.push("-U", ...(s.dotall ? ["--multiline-dotall"] : []));
   // As file types, not with --glob: that one also brings back what .gitignore leaves out. A type knows names only.
-  const paths = s.globs.some((g) => g.includes("/")) && !s.isFile ? s.globs.map((g) => pathMatcher(s.root, g, true)) : null;
-  if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
+  const paths = !s.isFile && s.globs.some((g) => /^!|\/|[^ -~]/.test(g)) ? fits(s.root, s.globs) : null;
+  if (s.globs.length && !paths && !s.isFile) args.push(...s.globs.flatMap((g) => [g, plainBrackets(g)]).flatMap((g) => ["--type-add", `wanted:${g}`]), "--type", "wanted");
   if (!s.isFile && (await startsIgnored(s.root))) args.push("--no-ignore");
   else args.push("--glob", "!node_modules");
   args.push("--glob", "!.git", "-e", s.pattern, "--", s.isFile ? s.root : ".");
@@ -171,7 +197,7 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
     if (!raw) return;
     if (s.mode !== "content") {
       const [name, n] = raw.split("\0"), path = full(name!);
-      if (!paths || paths.some((m) => m(path))) hits.push({ path, count: Number(n) || 1, rows: [] });
+      if (!paths || paths(path)) hits.push({ path, count: Number(n) || 1, rows: [] });
       return;
     }
     // `path\0 12:the line` for a match, `path\0 12-the line` around one.
@@ -180,7 +206,7 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
     const path = full(name), hit = kind === ":";
     let file = hits.at(-1);
     if (file?.path !== path) {
-      if (paths && !paths.some((m) => m(path))) return;
+      if (paths && !paths(path)) return;
       hits.push((file = { path, count: 0, rows: [] }));
     }
     file.rows.push({ n: Number(n), text, hit });
@@ -323,7 +349,7 @@ export const grepTool = defineTool({
   params: {
     pattern: { type: "string", required: true, about: "The regular expression.", also: ["query", "regex", "search"] },
     path: { type: "string", about: "The file or directory to search. Leave it out for the working directory.", also: ["file_path", "directory", "dir"] },
-    glob: { type: "string", about: 'Only files whose name fits, such as "*.ts" or "*.{js,css}".', also: ["include", "file_pattern"] },
+    glob: { type: "string", about: 'Only files whose name fits, such as "*.ts" or "*.{js,css}". "!*.test.ts" leaves files out.', also: ["include", "file_pattern"] },
     output_mode: { type: "string", values: ["files_with_matches", "content", "count"], about: "What to give back. Default files_with_matches." },
     "-i": { type: "boolean", about: "Ignore upper and lower case.", also: ["ignore_case", "case_insensitive", "i"] },
     "-n": { type: "boolean", about: "Show line numbers with content. Default true.", also: ["line_numbers", "n"] },
@@ -340,8 +366,7 @@ export const grepTool = defineTool({
     const root = input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path);
     const info = await lookAt(ctx, root);
     if (typeof info === "string") return failed(info);
-    // "*.ts, *.tsx" is two patterns; a comma in braces belongs to one.
-    const globs: string[] = input.glob?.match(/(?:\{[^}]*\}|[^\s,{])+/g) ?? (input.type ? [TYPES[input.type.toLowerCase()] ?? `*.${input.type.replace(/^\./, "")}`] : []);
+    const globs = input.glob?.trim() ? globsIn(slashed(input.glob)) : input.type ? [globOfType(input.type)] : [];
     const limit = input.head_limit || (input.head_limit === 0 ? 10_000 : DEFAULT_LINES);
     // A line break in it, as `\n` or as itself, but not one that a class leaves out.
     const breaks = /(?<!\\)(?:\\\\)*(?:\\n|\n)/.test(input.pattern.replace(/\[\^(?:\\.|[^\]\\])*\]/g, "."));

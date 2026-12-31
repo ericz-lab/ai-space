@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { removeTemp, WINDOWS } from "../../testing.ts";
 import { call, testContext } from "../testing-context.ts";
@@ -77,6 +77,22 @@ describe("Glob", () => {
     expect(await glob("**/*.go")).toContain('No file fits "**/*.go"');
     expect(await glob("*", "nowhere")).toContain("does not exist");
   });
+  test("names with brackets, in either form of Unicode, and behind a link", async () => {
+    const odd = tree({ "app/[slug]/page.tsx": "", "app/[...all]/(group)/x.ts": "", "\u1112\u1161\u11ab.txt": "", "real/xy/b.ts": "" });
+    const find = async (pattern: string) => (await call(globTool, { pattern }, odd)).text;
+    expect(await find("app/[slug]/page.tsx")).toBe("app/[slug]/page.tsx");
+    expect(await find(join(odd.root, "app/[slug]/*.tsx"))).toBe("app/[slug]/page.tsx");
+    expect(await find("**/[...all]/**/*.ts")).toBe("app/[...all]/(group)/x.ts");
+    expect(await find("\ud55c.*")).toBe("\u1112\u1161\u11ab.txt");
+    expect(await find("none/*.ts")).toMatch(/^No file fits "none\/\*\.ts"\. .*none does not exist/);
+    mkdirSync(join(odd.root, "w"));
+    symlinkSync(join(odd.root, "real"), join(odd.root, "w", "pkg"), "dir");
+    expect(await find("w/pkg/**/*.ts")).toBe("w/pkg/xy/b.ts");
+    // What permissions are asked about is where the search starts, so that a link out of the project is still seen.
+    expect(globTool.access({ pattern: "w/pkg/**/*.ts" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "w/pkg")] });
+    expect(globTool.access({ pattern: "a/../../x/*.ts" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "../x")] });
+    expect(globTool.access({ pattern: "*/b.ts", path: "real" }, odd)).toEqual({ kind: "read", paths: [join(odd.root, "real")] });
+  });
   test("many files are cut", async () => {
     const many = tree(Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`f${i}.txt`, ""])));
     const got = await call(globTool, { pattern: "*.txt" }, many);
@@ -110,6 +126,29 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       expect(await grep({ pattern: "Needle(", output_mode: "content" })).toMatch(/3:Needle\(3\)\n\n\["Needle\(" is not a valid regular expression/);
       expect(await grep({ pattern: "nowhere\\|four" })).toMatch(/^src\/deep\/b\.tsx\n\n\[.*matches of "nowhere\|four"/);
       expect(await grep({ pattern: "needle(?= =)" })).toBe("src/a.ts");
+    });
+    test("a glob means the files it would mean to a person", async () => {
+      const names = ["app/[slug]/page.tsx", "[id].ts", "My File.js", "a.js", "a.test.js", "gen/b.js", "docs/r.md", "p.py", "\u1112\u1161\u11ab.txt"];
+      const all = tree(Object.fromEntries(names.map((n) => [n, "needle"])), { PATH: path, HOME: "/nonexistent" });
+      const found = async (more: object) => (await call(grepTool, { pattern: "needle", ...more }, all)).text.split("\n").sort();
+      const js = ["My File.js", "a.js", "gen/b.js"];
+      const cases: [object, string[]][] = [
+        [{ glob: "app/[slug]/page.tsx" }, ["app/[slug]/page.tsx"]],
+        [{ glob: "[id].ts" }, ["[id].ts"]],
+        [{ glob: "[a-c].js" }, ["a.js", "gen/b.js"]],
+        [{ glob: "*.js,!*.test.js" }, js],
+        [{ glob: "*.js !*.test.js !gen" }, ["My File.js", "a.js"]],
+        [{ glob: "!*.{js,ts,tsx,txt}" }, ["docs/r.md", "p.py"]],
+        [{ glob: "My File.js" }, ["My File.js"]],
+        [{ glob: "*.md *.py" }, ["docs/r.md", "p.py"]],
+        [{ glob: join(all.root, "*.js") }, ["My File.js", "a.js", "a.test.js"]],
+        [{ glob: join(all.root, "**/*.md"), path: "docs" }, ["docs/r.md"]],
+        [{ glob: "\ud55c.txt" }, ["\u1112\u1161\u11ab.txt"]],
+        [{ type: "python" }, ["p.py"]],
+        [{ type: "markdown" }, ["docs/r.md"]],
+        [{ type: "javascript", path: "gen" }, ["gen/b.js"]],
+      ];
+      for (const [more, files] of cases) expect([more, await found(more)]).toEqual([more, [...files].sort()]);
     });
     test("line ends of Windows, and a pattern with a line break", async () => {
       const crlf = tree({ "w.txt": "const a = 1;\r\nfoo()\r\n\r\nbar();\r\n", "u.txt": "foo\nbar\n" }, { PATH: path, HOME: "/nonexistent" });

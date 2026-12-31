@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { closedNote, lookAt, pathIn, shellDir, shownPath } from "../files.ts";
 import { slashed } from "../shell-path.ts";
@@ -17,19 +17,23 @@ function split(pattern: string): { base: string; rest: string } {
   return { base: !base || (parts[0] === base && base.endsWith(":")) ? `${base}/` : base, rest: parts.slice(cut).join("/") || "*" };
 }
 
-async function glob(given: string, dir: string | undefined, ctx: ToolContext): Promise<ToolOutcome> {
-  let root = dir === undefined ? shellDir(ctx) : pathIn(ctx, dir), pattern = slashed(given.trim());
+/** Where the search starts: in the directory the pattern names before its first wildcard, so that a link there is followed, and permissions are asked about where it leads. */
+function placeOf(given: string, dir: string | undefined, ctx: ToolContext): { root: string; pattern: string; /** The pattern names a directory below the one that was given. */ below: boolean } {
+  const pattern = slashed(given.trim());
   if (isAbsolute(pattern) || pattern.startsWith("~")) {
     const { base, rest } = split(pattern);
-    root = pathIn(ctx, base);
-    pattern = rest;
+    return { root: pathIn(ctx, base), pattern: rest, below: false };
   }
-  while (pattern.startsWith("../")) {
-    root = join(root, "..");
-    pattern = pattern.slice(3);
-  }
+  const from = dir === undefined ? shellDir(ctx) : pathIn(ctx, dir);
+  if (!pattern.includes("/") || /^[^/]*[*?[{]/.test(pattern)) return { root: from, pattern, below: false };
+  const { base, rest } = split(pattern.replace(/\/$/, "/**"));
+  return { root: join(from, base), pattern: rest, below: true };
+}
+
+async function glob(given: string, dir: string | undefined, ctx: ToolContext): Promise<ToolOutcome> {
+  const { root, pattern, below } = placeOf(given, dir, ctx);
   const info = await lookAt(ctx, root);
-  if (typeof info === "string") return failed(info);
+  if (typeof info === "string") return below && !(await lstat(root).catch(() => null)) ? { content: `No file fits "${given}". ${info}`, detail: { numFiles: 0, filenames: [] } } : failed(info);
   if (!info.isDirectory()) return failed(`${root} is a file. Give Glob a directory as path, or Read the file.`);
   // Without `**` the pattern says how deep it looks, and a directory is an answer too: that is how one is listed.
   const dirs = !pattern.includes("**");
@@ -69,11 +73,6 @@ export const globTool = defineTool({
     path: { type: "string", about: "The directory to look in. Leave it out for the working directory.", also: ["directory", "dir", "target_directory"] },
   },
   parallel: true,
-  access(input, ctx) {
-    const pattern = slashed(input.pattern.trim());
-    if (isAbsolute(pattern) || pattern.startsWith("~")) return { kind: "read", paths: [pathIn(ctx, split(pattern).base)] };
-    const up = /^(?:\.\.\/)*/.exec(pattern)![0];
-    return { kind: "read", paths: [join(input.path === undefined ? shellDir(ctx) : pathIn(ctx, input.path), up)] };
-  },
+  access: (input, ctx) => ({ kind: "read", paths: [placeOf(input.pattern, input.path, ctx).root] }),
   run: (input, ctx) => glob(input.pattern, input.path, ctx),
 });
