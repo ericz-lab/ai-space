@@ -133,6 +133,13 @@ export class BrowserService {
       if (!n) throw new BrowserError(400, "ref is the number a snapshot gives, as in @3");
       return `@${n}`;
     };
+    /** A numbered thing, or a point on the screenshot for what has no number: a canvas, a picture. */
+    const target = (): Fields => {
+      if (input.x === undefined && input.y === undefined) return { ref: ref() };
+      const { x, y } = input;
+      if (!(typeof x === "number" && typeof y === "number" && x >= 0 && y >= 0)) throw new BrowserError(400, "x and y are a point on the screenshot, in its pixels");
+      return { x, y };
+    };
     const ask = (op: string, m: Fields = {}) => t.ego.call(op, m).catch((e: Error) => { throw new BrowserError(409, e.message); });
     switch (input.do) {
       case "goto":
@@ -140,14 +147,14 @@ export class BrowserService {
       case "snapshot":
         return ask("snapshot");
       case "click":
-        return ask("click", { ref: ref() });
+        return ask("click", target());
       case "fill":
         return ask("fill", { ref: ref(), text: str(input.text) });
       case "press":
         await this.key(t, str(input.key));
         return ask("settle");
       case "screenshot":
-        return { png: (await t.ego.cdp("Page.captureScreenshot", { format: "png" })).data };
+        return ask("screenshot");
       default:
         throw new BrowserError(400, "do is goto, snapshot, click, fill, press or screenshot");
     }

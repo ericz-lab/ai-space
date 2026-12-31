@@ -47,6 +47,32 @@ withEgo("only web addresses and profiles ego has are opened, and a page that fai
   expect(await service.list()).toEqual([]);
 });
 
+/** A page that keeps what the stand-in's mouse did on it. */
+const listening = () => {
+  const did: string[] = [];
+  const page = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (r) => (did.push(await r.text()), new Response()) });
+  return { did, page, open: async () => (await service.open({ name: "Simulator", account: "", url: page.url.href })).id };
+};
+
+withEgo("a point on the screenshot is clicked where no number reaches", async () => {
+  const { did, page, open } = listening();
+  try {
+    const id = await open();
+    const act = (body: Fields) => call(`/${id}/act`, body);
+    expect(Buffer.from(String((await act({ do: "screenshot" })).body.png), "base64").toString()).toBe("a picture");
+    expect((await act({ do: "click", x: 420, y: 260.5 })).status).toBe(200);
+    expect(did).toEqual(["click 420 260.5"]);
+    for (const at of [{ x: 420 }, { x: -1, y: 5 }, { x: "420", y: 260 }, {}]) expect((await act({ do: "click", ...at })).status).toBe(400);
+    const outside = await act({ do: "click", x: 1728, y: 5 });
+    expect(outside.status).toBe(409);
+    expect(outside.body.error).toContain("1728 by 941");
+    expect(did).toHaveLength(1);
+    await service.finish(id);
+  } finally {
+    await page.stop(true);
+  }
+}, 20_000);
+
 withEgo("the person signs in and gives the page back; meanwhile the agent gets nothing of it", async () => {
   const opened = await call("", { name: "Save a draft", account: "shop", url: "https://shop.example/" });
   const id = String(fieldsOrNull(opened.body.task)?.id);

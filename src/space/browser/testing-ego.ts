@@ -3,8 +3,13 @@
  * A stand-in for `ego-browser nodejs`: it runs the script on stdin with ego's globals over a page that is
  * only a few fields, so the hand-over is tested without a browser (browser.test.ts). The page: a code
  * field at y < 50, a password below it, a sign-in button at y >= 100; the right code opens the drafts.
+ * What the mouse does is posted to the page's address when that is on this machine.
  */
 const state = { url: "", code: "", password: "secret-value", field: "", signedIn: false, saved: false, cast: false, frames: 0, width: 1728, height: 941, scale: 1, fresh: false };
+
+const tell = async (...what: unknown[]) => {
+  if (state.url.startsWith("http://127.0.0.1")) await fetch(state.url, { method: "POST", body: what.join(" ") });
+};
 
 const page = {
   label: "p1",
@@ -14,8 +19,14 @@ const page = {
     if (ref.startsWith("@") && !state.fresh) throw new Error(`Stale ref: ${ref}; take a new snapshot`);
     if (state.signedIn && (ref === "@1" || ref === 'role:button[name="Save \\"it\\", now"]')) state.saved = true; else if (ref !== "@3") throw new Error(`no ${ref} on this page`);
   },
+  mouse: { click: async (x: number, y: number) => tell("click", x, y) },
+  screenshot: async () => {
+    const file = `${process.env.TMPDIR ?? "/tmp"}/testing-ego-${process.pid}.png`;
+    await Bun.write(file, "a picture");
+    return file;
+  },
   fill: async (_ref: string, text: string) => { state.code = text; },
-  evaluate: async (js: string) => (js.includes("readyState") ? state.url : js.includes("document.title") ? { url: state.url, title: "Shop" } : js.includes("activeElement") ? state.field : null),
+  evaluate: async (js: string) => (js === "[innerWidth, innerHeight]" ? [state.width, state.height] : js.includes("readyState") ? state.url : js.includes("document.title") ? { url: state.url, title: "Shop" } : js.includes("activeElement") ? state.field : null),
   cdp: async (method: string, params: Record<string, unknown> = {}) => {
     state.fresh = false;
     if (method === "Page.startScreencast") Object.assign(state, { cast: true, frames: 1 });

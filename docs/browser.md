@@ -10,7 +10,7 @@ An agent's work on a website stops where only the person can go on: a sign-in, a
 
 Each task is a space of its own in ego lite, on the machine that does the work. One side has the page at a time:
 
-- **The agent** reads it as text and acts on numbered things (`space browser`, [cli.md](cli.md)).
+- **The agent** reads it as text and acts on numbered things, or on a point of a screenshot (`space browser`, [cli.md](cli.md)).
 - **The person** has it after the agent's `ask`, or after pressing Take over at `/browser#<task>`. They see the page as pictures and answer with touches and text. While they have it, every act of the agent is refused, looking included, and an answer already on its way is dropped.
 
 Only a person's client opens the view (`personsClient`, [auth.md](auth.md)): the operator's token, which agents hold, gets a 403, so an agent cannot give a page back to itself through this API.
@@ -30,6 +30,17 @@ An account is one of ego's profiles (`space browser accounts`); without `--accou
 The text is ego's own snapshot: things that can be acted on are numbered (`@3`), and a password shows only as filled. It is cut at 20,000 characters. ego 0.6.6.20 writes `[ref=3, …]` instead; that is turned into `@3 […]`.
 
 Every raw DevTools call makes ego forget its numbers, and a page somebody watches needs one for each picture. So when ego calls a number stale, the locator it wrote beside that number is tried (`role:button[name="Save"]`); ego refuses one that fits several elements. After a new document none is kept.
+
+### What has no number
+
+A canvas has no number in the snapshot, nor has a picture that is not a link, and a number says nothing about where inside a thing to press. `click` therefore also takes a point in place of the number:
+
+```bash
+space browser screenshot 3f2a page.png
+space browser click 3f2a 420,260
+```
+
+The point is in the pixels of `screenshot`, from its top left corner. The screenshot shows what is in sight, one pixel for each CSS pixel, also on a screen with twice as many, so a place read from the picture is the place to name. A point outside it is refused. A snapshot covers the whole page and a screenshot does not: for what is further down, scroll there first (`press ID ArrowDown`).
 
 ## The picture
 

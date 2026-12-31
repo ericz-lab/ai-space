@@ -10,8 +10,11 @@ type EgoPage = {
   goto(url: string): Promise<unknown>;
   snapshot(o: { scope: string }): Promise<string>;
   click(ref: string): Promise<unknown>;
+  mouse: { click(x: number, y: number): Promise<unknown> };
   fill(ref: string, text: string): Promise<unknown>;
   evaluate(js: string): Promise<unknown>;
+  /** A PNG file with one pixel per CSS pixel of what is in sight; answers its path. */
+  screenshot(): Promise<string>;
   cdp(method: string, params?: Reply): Promise<Reply>;
   events(): Promise<{ method: string; params: Reply }[]>;
 };
@@ -70,6 +73,13 @@ async function bridge(config: BridgeConfig): Promise<void> {
       await act(locator);
     }
   };
+  /** A point of the page as the last screenshot shows it. */
+  const pointOf = async (m: Reply) => {
+    const [x, y] = [Number(m.x), Number(m.y)];
+    const [width, height] = (await page.evaluate("[innerWidth, innerHeight]")) as [number, number];
+    if (x >= width || y >= height) throw new Error(`${x},${y} is outside what is in sight, ${width} by ${height}`);
+    return { x, y };
+  };
   const look = async () => {
     await follow();
     // ego 0.6.6.20 writes `[ref=3, …]` where later ones write `@3 […]`; both take @3.
@@ -108,9 +118,24 @@ async function bridge(config: BridgeConfig): Promise<void> {
   const ops: Record<string, (m: Reply) => Promise<unknown>> = {
     goto: async (m) => (await page.goto(String(m.url)), look()),
     snapshot: look,
-    click: async (m) => (await onElement(String(m.ref), (to) => page.click(to)), await settle(), look()),
+    click: async (m) => {
+      if (m.ref) await onElement(String(m.ref), (to) => page.click(to));
+      else {
+        const { x, y } = await pointOf(m);
+        await page.mouse.click(x, y);
+      }
+      await settle();
+      return look();
+    },
     fill: async (m) => (await onElement(String(m.ref), (to) => page.fill(to, String(m.text))), {}),
     settle: async () => (await settle(), look()),
+    screenshot: async () => {
+      const { readFile, rm } = await import("node:fs/promises");
+      const file = await page.screenshot();
+      const png = await readFile(file, "base64");
+      await rm(file, { force: true });
+      return { png };
+    },
     where,
     evaluate: async (m) => ({ value: await page.evaluate(String(m.js)) }),
     cdp: (m) => page.cdp(String(m.method), m.params as Reply),
