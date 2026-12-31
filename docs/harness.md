@@ -61,7 +61,7 @@ A turn is begun by a message, or by a background job's report or another session
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
 - `outputs/<session>/`: a result too long for the model, whole; it is told the path.
-- `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it.
+- `worktrees/`: the git worktrees made for agents and child sessions. One with changes stays until somebody removes it; new files that `.gitignore` leaves out are changes too, installed packages, caches and build output are not.
 - `AGENTS.md`, `skills/`, `agents/`, `settings.json`: the person's own, for every project.
 
 A project's own are `AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, `.claude/skills/`, `.claude/agents/`, `.mcp.json`.
