@@ -35,8 +35,8 @@ export type Call = {
 };
 
 export type Step = { content: string; status: "pending" | "in_progress" | "completed" };
-/** The step list as it stood after a call that changed it. */
-export type StepList = { at: number; index: number; message: string; steps: Step[] };
+/** The step list as it stood after a call that changed it. `call`: that call's place among all calls (one line can hold several). */
+export type StepList = { at: number; call: number; message: string; steps: Step[] };
 
 /** A call the engine asked the person about, and what the task answered. */
 export type Asked = { at: number; index: number; turn: number; tool: string; kind: ToolKind; input: Fields; answer: "allow" | "deny"; /** No line of the task speaks of it: refused and logged. */ unlisted: boolean };

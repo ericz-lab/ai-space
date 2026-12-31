@@ -29,6 +29,12 @@ describe("the step list", () => {
     expect(await verdicts(runOf(good))).toEqual([true, true, true, true]);
     expect(await verdicts(runOf([...good, ["8", "TodoWrite", { todos: [] }]]))).toEqual([true, true, true, true]);
   });
+  test("one written in the same answer as the first edit, before it", async () => {
+    const calls = new Calls();
+    const use = (id: string, name: string, input: object) => ({ type: "tool_use", id, name, input });
+    calls.add({ at: 0, turn: 0, raw: { type: "assistant", message: { id: "1", content: [use("a", "TodoWrite", list("in_progress", "pending", "pending")), use("b", "Write", { file_path: "/w/a" })] } } }, 0);
+    expect((await verdicts(runOf([], { calls: calls.all, steps: calls.steps })))[0]).toBe(true);
+  });
   test("none, one written afterwards, two at once, all closed in one go, one left open", async () => {
     expect(await verdicts(runOf([["1", "Write", { file_path: "/w/a" }]]))).toEqual([false, false, false, false]);
     expect((await verdicts(runOf([good[1]!, ...good])))[0]).toBe(false);

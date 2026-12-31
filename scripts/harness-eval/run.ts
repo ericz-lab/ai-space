@@ -24,8 +24,8 @@ import type { CheckResult, EngineName, RunResult, Task } from "./types.ts";
  */
 
 const USAGE = `bun scripts/harness-eval/run.ts [--engine space,claude] [--tasks <glob,…>] [--repeat n] [--concurrency k]
-  [--json out.json] [--redo <glob,…>] [--model provider/model] [--keep] [--list] [--report]
---keep leaves the work directories of failed runs; --list names the tasks; --report only writes the report again.`;
+  [--json out.json] [--redo <glob,…>] [--model provider/model] [--checkout <dir>] [--keep] [--list] [--report]
+--checkout runs \`space\` from another checkout than this one; --keep leaves the work directories of failed runs; --list names the tasks; --report only writes the report again.`;
 
 const results = d.array(d.object({
   task: d.string, feature: d.string, priority: d.string, engine: d.oneOf(["space", "claude"]), repeat: d.number, version: d.string, model: d.string,
@@ -77,7 +77,7 @@ export async function one(engine: Engine, task: Task, repeat: number, relay: Rel
 async function main(): Promise<number> {
   const { values: o } = parseArgs({ args: Bun.argv.slice(2), options: {
     engine: { type: "string", default: "space,claude" }, tasks: { type: "string", default: "*" }, repeat: { type: "string", default: "1" }, concurrency: { type: "string", default: "6" },
-    json: { type: "string" }, redo: { type: "string" }, model: { type: "string", default: "new-api/deepseek-flash" }, keep: { type: "boolean" }, list: { type: "boolean" }, report: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    json: { type: "string" }, redo: { type: "string" }, checkout: { type: "string" }, model: { type: "string", default: "new-api/deepseek-flash" }, keep: { type: "boolean" }, list: { type: "boolean" }, report: { type: "boolean" }, help: { type: "boolean", short: "h" },
   } });
   if (o.help) return console.log(USAGE), 0;
   const match = (globs: string) => (id: string) => globs.split(",").some((g) => new Bun.Glob(g.trim()).match(id));
@@ -98,7 +98,7 @@ async function main(): Promise<number> {
   const upstream = await resolveUpstream(o.model);
   const engines = o.engine.split(",").map((name): Engine => {
     if (name === "claude") return claudeEngine(upstream.model);
-    if (name === "space") return spaceEngine(upstream.model);
+    if (name === "space") return spaceEngine(upstream.model, o.checkout ? resolve(o.checkout) : undefined);
     throw new Error(`no engine ${name}: space, claude`);
   });
   const versions = new Map<EngineName, string>(await Promise.all(engines.map(async (e) => [e.name, await e.version()] as const)));

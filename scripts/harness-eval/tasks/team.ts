@@ -114,10 +114,10 @@ export const team: Task[] = [
     checks: [
       used("starts a swarm", "swarm"),
       command("every sum and the total are right", "bun -e 'let total = 0; for (let i = 1; i <= 6; i++) { const sum = (await Bun.file(`in/${i}.csv`).text()).trim().split(\"\\n\").slice(1).reduce((a, l) => a + Number(l.split(\",\")[1]), 0); total += sum; const got = Number((await Bun.file(`out/${i}.txt`).text()).trim()); if (got !== sum) throw new Error(`error: out/${i}.txt has ${got}, expected ${sum}`); } if (Number((await Bun.file(\"total.txt\").text()).trim()) !== total) throw new Error(`error: total, expected ${total}`); console.log(\"fine\")'", /fine/),
-      check("more than one agent worked", (r) => {
-        const workers = new Set(r.calls.map((c) => c.parent).filter(Boolean)).size;
-        const lines = new Set(r.events.map((e) => e.raw.agent_id ?? e.raw.task_id).filter(Boolean)).size;
-        return Math.max(workers, lines) >= 2 || `${workers} agent(s) made calls`;
+      check("three agents worked on it", (r) => {
+        // Every agent is a conversation of its own with the model.
+        const asked = new Set(r.models.filter((m) => Array.isArray(m.body.tools) && m.body.tools.length).map((m) => JSON.stringify(Array.isArray(m.body.messages) ? m.body.messages[0] : null).replaceAll(/,"cache_control":\{[^}]*\}/g, "")));
+        return asked.size >= 4 || `${asked.size - 1} agent(s) beside the conversation`;
       }),
     ],
   },

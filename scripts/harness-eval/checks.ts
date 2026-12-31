@@ -92,7 +92,7 @@ export function stepList(atLeast = 3): Check[] {
   return [
     check("the step list is written before the first edit", (r) => {
       const first = writes(r)[0];
-      const before = r.steps.filter((s) => !first || s.index < first.index).at(-1);
+      const before = r.steps.filter((s) => !first || s.call < r.calls.indexOf(first)).at(-1);
       return not((before?.steps.length ?? 0) >= atLeast, `${before?.steps.length ?? 0} steps before the first edit, at least ${atLeast} wanted (${r.steps.length} changes of the list in all)`);
     }),
     check("one step is in progress at a time", (r) => {
@@ -107,7 +107,7 @@ export function stepList(atLeast = 3): Check[] {
       let last = -1;
       let moments = 0;
       for (const s of settled(r)) {
-        if (done(s) > closed && r.calls.some((c) => c.kind !== "steps" && c.index > last && c.index < s.index)) moments++, (last = s.index);
+        if (done(s) > closed && r.calls.slice(last + 1, s.call).some((c) => c.kind !== "steps")) moments++, (last = s.call);
         closed = done(s);
       }
       return not(moments >= Math.min(3, atLeast), `closed at ${moments} different moments, at least ${Math.min(3, atLeast)} wanted`);

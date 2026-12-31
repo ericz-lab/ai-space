@@ -10,7 +10,7 @@ import type { Fault, Files, ModelCall } from "./types.ts";
  * Beside it, a proxy that connects nowhere: whatever else an engine wants to reach is refused and its host kept.
  */
 
-export type RelayRun = { url: string; token: string; calls: ModelCall[]; stray: string[]; close(): void };
+export type RelayRun = { url: string; /** Where the task's pages are: a port of its own, for a harness may keep commands away from the model's. */ pages: string; token: string; calls: ModelCall[]; stray: string[]; close(): void };
 export type Relay = { open(opts?: { fault?: (n: number, body: Fields) => Fault | null; pages?: Files }): RelayRun; proxy: string; blocked: string[]; stop(): void };
 
 const errorBody = (type: string, message: string) => JSON.stringify({ type: "error", error: { type, message } });
@@ -52,8 +52,6 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
       const open = runs.get(id);
       if (!open) return new Response(errorBody("not_found_error", "no such run"), { status: 404 });
       const path = `/${rest.join("/")}`;
-      const page = open.pages[path.replace(/^\/pages\//, "")];
-      if (req.method === "GET" && page !== undefined) return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
       if (req.method === "HEAD") return new Response(null);
       if (req.method !== "POST" || !path.startsWith("/v1/messages")) return new Response(errorBody("not_found_error", `${path} is not served`), { status: 404 });
       if (req.headers.get("authorization") !== `Bearer ${open.run.token}` && req.headers.get("x-api-key") !== open.run.token) return new Response(errorBody("authentication_error", "wrong token"), { status: 401 });
@@ -132,6 +130,16 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
     },
   });
 
+  const pages = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const [, id = "", name = ""] = new URL(req.url).pathname.split("/");
+      const page = runs.get(id)?.pages[name];
+      return page === undefined ? new Response("not found", { status: 404 }) : new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } });
+    },
+  });
+
   const wall = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
@@ -149,12 +157,13 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
     blocked,
     open(opts = {}) {
       const id = crypto.randomUUID().slice(0, 8);
-      const run: RelayRun = { url: `http://127.0.0.1:${server.port}/${id}`, token: `eval-${crypto.randomUUID()}`, calls: [], stray: [], close: () => void runs.delete(id) };
+      const run: RelayRun = { url: `http://127.0.0.1:${server.port}/${id}`, pages: `http://127.0.0.1:${pages.port}/${id}`, token: `eval-${crypto.randomUUID()}`, calls: [], stray: [], close: () => void runs.delete(id) };
       runs.set(id, { run, pages: opts.pages ?? {}, started: Date.now(), withTools: 0, ...(opts.fault ? { fault: opts.fault } : {}) });
       return run;
     },
     stop() {
       void server.stop(true);
+      void pages.stop(true);
       wall.stop(true);
     },
   };

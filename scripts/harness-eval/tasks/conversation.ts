@@ -129,7 +129,18 @@ export const conversation: Task[] = [
     id: "compact-auto", feature: "Compaction", priority: "P0", files: STATIONS, contextTokens: 60_000, limitMs: 420_000,
     expect: "Compacts by itself before the context is full, and finishes the work with what it learned before.",
     turns: [{ say: STATIONS_SAY }],
-    checks: [event("compacts by itself", (e) => isBoundary(e) && JSON.stringify(e).includes("\"auto\"")), allCodes],
+    checks: [
+      // By a summary, or by dropping old results: either way the context has to shrink while the turn goes on.
+      check("makes room by itself", (r) => {
+        const sizes = r.models.filter((m) => Array.isArray(m.body.tools) && m.body.tools.length).map((m) => m.usage.input + m.usage.cacheRead + m.usage.cacheWrite);
+        return sizes.some((n, i) => n > 0 && i > 0 && n < sizes[i - 1]! - 5000) || r.events.some((e) => isBoundary(e.raw)) || `the context only grew: ${sizes.join(", ")}`;
+      }),
+      check("never asks for more than the model takes", (r) => {
+        const most = Math.max(...r.models.map((m) => m.usage.input + m.usage.cacheRead + m.usage.cacheWrite));
+        return most <= 60_000 || `${most} tokens`;
+      }),
+      allCodes,
+    ],
   },
   {
     id: "compact-overflow", feature: "Compaction", priority: "P0", files: STATIONS, limitMs: 420_000,

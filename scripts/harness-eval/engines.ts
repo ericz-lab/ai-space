@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { RelayRun } from "./relay.ts";
 import { claudeInstall, outer, REPO } from "./sandbox.ts";
 import type { EngineName, Files, Task, Turn } from "./types.ts";
@@ -79,17 +79,18 @@ export function claudeEngine(model: string): Engine {
   };
 }
 
-export function spaceEngine(model: string): Engine {
+/** `checkout`: where the harness runs from, this repository unless another one is measured. A copy without git is called by its folder's name. */
+export function spaceEngine(model: string, checkout = REPO): Engine {
   return {
     name: "space",
     async version() {
-      const git = Bun.spawn(["git", "rev-parse", "--short", "HEAD"], { cwd: REPO, stdout: "pipe", stderr: "ignore" });
-      return `space ${(await new Response(git.stdout).text()).trim()}`;
+      const git = Bun.spawn(["git", "-C", checkout, "rev-parse", "--short", "HEAD"], { stdout: "pipe", stderr: "ignore" });
+      return `space ${(await new Response(git.stdout).text()).trim() || basename(checkout)}`;
     },
     argv(task, turn, place, session) {
-      const argv = [process.execPath, join(REPO, "src/index.ts"), "harness", ...flags(task, turn, session, model)];
+      const argv = [process.execPath, join(checkout, "src/index.ts"), "harness", ...flags(task, turn, session, model)];
       // One sandbox cannot be started inside another on macOS, so its commands run in the harness's own; where a mode runs without one, the outer one holds.
-      return [task.mode, ...task.turns.map((t) => t.mode)].includes("bypassPermissions") ? outer(argv, place.root, [REPO]) : argv;
+      return [task.mode, ...task.turns.map((t) => t.mode)].includes("bypassPermissions") ? outer(argv, place.root, [checkout]) : argv;
     },
     env: (task, place, relay, proxy) => ({
       ...baseEnv(place), ...modelEnv(relay, proxy),

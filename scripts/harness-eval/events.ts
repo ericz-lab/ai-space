@@ -37,7 +37,7 @@ export class Calls {
         const call: Call = { id: str(b.id), name: str(b.name), kind: kindOf(str(b.name)), input: fieldsOrNull(b.input) ?? {}, turn: ev.turn, message, parent, at: ev.at, index, result: null };
         this.byId.set(call.id, call);
         this.all.push(call);
-        if (call.name === "TodoWrite" && !parent) this.steps.push({ at: ev.at, index, message, steps: list(call.input.todos).map((t) => ({ content: str(t.content), status: status(t.status) })) });
+        if (call.name === "TodoWrite" && !parent) this.steps.push({ at: ev.at, call: this.all.length - 1, message, steps: list(call.input.todos).map((t) => ({ content: str(t.content), status: status(t.status) })) });
       }
     }
     if (raw.type === "user") {
@@ -62,7 +62,7 @@ export class Calls {
       else if (call.input.status !== undefined) this.tasks.set(id, { ...step, status: status(call.input.status) });
       else return;
     } else return;
-    this.steps.push({ at: call.result!.at, index: call.result!.index, message: call.message, steps: [...this.tasks.values()] });
+    this.steps.push({ at: call.result!.at, call: this.all.indexOf(call), message: call.message, steps: [...this.tasks.values()] });
   }
 }
 

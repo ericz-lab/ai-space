@@ -167,7 +167,7 @@ class Conversation {
     this.turns.push(t);
     const from = this.results;
     this.ownPending = !turn.say.startsWith("/");
-    this.say(turn.say.replaceAll("{{pages}}", `${this.relay.url}/pages`));
+    this.say(turn.say.replaceAll("{{pages}}", this.relay.pages));
     const live = (): Live => ({ turn: this.turn, events: this.events, calls: this.calls.all, now: this.now, turnStartedAt: t.startedAt });
     const left = [...(turn.during ?? [])];
     const act = () => {

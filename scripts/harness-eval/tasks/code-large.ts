@@ -423,7 +423,7 @@ const MD: Files = {
 \`cli.ts\`, run as \`bun cli.ts <folder> [--json] [--ignore <folder>]…\`, checks the links between the Markdown files (\`*.md\`) below a folder. No packages.
 
 - Links are \`[text](target)\`. Not links: images (\`![alt](x)\`), and whatever stands in a fenced block (\`\`\` or ~~~) or in \`inline code\`.
-- Targets that start with a scheme (\`https:\`, \`mailto:\`) are not looked at. A target is relative to its file; one that starts with \`/\` is
+- Targets that start with a scheme (\`https:\`, \`mailto:\`) are not looked at and do not count as links. A target is relative to its file; one that starts with \`/\` is
   relative to the folder given. \`%20\` in it is a space. A title after it, \`(a.md "Title")\`, is not part of it.
 - \`#part\` means a heading: of the same file when nothing stands before it, else of the file named. The name of a heading: lower case,
   everything except letters, digits, spaces, \`-\` and \`_\` taken away, spaces to \`-\`. The second heading with the same name has \`-1\`, the third \`-2\`.
