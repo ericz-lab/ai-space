@@ -11,7 +11,7 @@ import { serveModel } from "./testing-server.ts";
 /** The parts of one process put together, in this one: what process.test.ts does not go through. */
 setDefaultTimeout(15_000);
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-engine-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-engine-")));
 const home = join(root, "home"), cwd = join(root, "project"), person = join(root, "person");
 const model = scriptedModel();
 let server: ReturnType<typeof serveModel>;

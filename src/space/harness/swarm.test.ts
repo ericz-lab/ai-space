@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBoard, openBoard } from "./swarm.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-swarm-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-swarm-")));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let n = 0;
 const newHome = () => {

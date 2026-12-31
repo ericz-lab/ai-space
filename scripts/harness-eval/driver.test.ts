@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { WINDOWS } from "../../src/space/testing.ts";
 import { afterCall, check, ended, onCall } from "./checks.ts";
 import { drive } from "./driver.ts";
 import { baseEnv, type Engine } from "./engines.ts";
@@ -88,7 +89,8 @@ describe("driving an engine", () => {
     expect((await run(task("garbage\nwait"))).broken).toStartWith("a line that is not JSON");
   });
 
-  test("ends what the engine leaves behind", async () => {
+  // It finds them with `ps`; the eval runs on macOS and Linux only.
+  test.skipIf(WINDOWS)("ends what the engine leaves behind", async () => {
     const r = await run(task("child\nsay x"));
     expect(r.running).toEqual(["sleep 61"]);
     expect(r.leftovers).toEqual(["sleep 61"]);

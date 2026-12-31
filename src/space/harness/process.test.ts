@@ -14,7 +14,7 @@ import { serveModel } from "./testing-server.ts";
  */
 setDefaultTimeout(20_000);
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-process-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-process-")));
 const home = join(root, "home"), cwd = join(root, "project");
 const model = scriptedModel();
 let server: ReturnType<typeof serveModel>;

@@ -7,7 +7,7 @@ import type { PermissionMode, Todo, Tool, ToolContext, ToolOutcome } from "./typ
 
 /** A `ToolContext` over a fresh directory, for tests of tools. `call` parses the input as the loop does and runs it. */
 export function testContext(over: Partial<ToolContext> = {}): ToolContext & { root: string } {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-tools-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-tools-")));
   let mode: PermissionMode = "default", todos: Todo[] = [];
   return {
     root,
@@ -15,7 +15,7 @@ export function testContext(over: Partial<ToolContext> = {}): ToolContext & { ro
     cwd: root,
     dirs: [],
     // Beside the work, not in it: what the harness keeps is not among the files a search finds.
-    home: realpathSync(mkdtempSync(join(tmpdir(), "harness-home-"))),
+    home: realpathSync.native(mkdtempSync(join(tmpdir(), "harness-home-"))),
     env: { PATH: process.env.PATH, HOME: root },
     mode: () => mode,
     setMode: (m) => void (mode = m),
