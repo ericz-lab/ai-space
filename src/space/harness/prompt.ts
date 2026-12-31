@@ -109,8 +109,9 @@ const steps = (has: Has) =>
   has("TodoWrite") &&
   section("Step list", [
     "When a request takes 3 or more steps, or asks for several things, call TodoWrite with the list BEFORE you start. For a question or a small change there is no list.",
+    "If the person listed the steps or several things, every one of them is a step of its own on the list. Do not combine them.",
     "Exactly one step is in_progress while you work: the one you are doing.",
-    "Mark a step completed as soon as it is done, and set the next one in_progress in the same call. Never mark several at the end.",
+    "Mark a step completed as soon as it is done, and set the next one in_progress in the same call. Put this TodoWrite into the same answer as the next Write, Edit or Bash call. Never write the files of several steps first and mark them all afterwards.",
     "Make checking the result a step of its own.",
     "Do not end your turn with an open step unless you say why it is open.",
   ]);

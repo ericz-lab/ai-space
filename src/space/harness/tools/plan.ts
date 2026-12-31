@@ -82,8 +82,10 @@ export function todoTool(): Tool {
       "Use it when the request takes 3 or more steps or asks for several things: write the list before you start. Do not use it for a question or a small change.",
       "- Send the whole list each time, with every step in it: the new list replaces the old one.",
       "- Keep exactly one step in_progress while you work.",
-      "- When a step is done, call this again at once: that step completed, the next one in_progress. Do not save this up for the end. Send this call in the same answer as the first call of the next step.",
+      "- When a step is done, call this again at once: that step completed, the next one in_progress. Do not save this up for the end.",
+      "- Send this call together with other calls, not alone: in the same answer as the first call of the next step. If you do several steps in one answer, put a TodoWrite between them: Write (step 1), TodoWrite (1 completed, 2 in_progress), Write (step 2), TodoWrite (2 completed, 3 in_progress).",
       "- A step is completed only when it really is: not when a test fails or a part is missing. Add steps you find on the way; remove one that is not needed any more.",
+      "- If the person numbered the steps or listed several things, each of theirs is a step of its own, in their order: 12 points are at least 12 steps. Do not combine them.",
       "- A step is one result that can be checked (\"Add the --json flag\", \"Run the tests\"), in the person's language.",
     ].join("\n"),
     schema: {
