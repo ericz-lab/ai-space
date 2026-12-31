@@ -14,6 +14,7 @@ import { chatNoun } from "./chat.ts";
 import { CODE_FLAGS, type CodeDeps, codeNoun, harmless, isCodeFlag } from "./code.ts";
 import { completionNoun } from "./completion.ts";
 import { consumerNoun } from "./consumer.ts";
+import { harnessNoun, runHarness } from "./harness.ts";
 import { hookNoun } from "./hook.ts";
 import { messengerNoun } from "./messenger.ts";
 import { delegateNoun } from "./delegate.ts";
@@ -57,7 +58,7 @@ import { interfaceNoun } from "./interface.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [codeNoun, statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, hookNoun, messengerNoun, peerNoun, connectionNoun, meshNoun, remoteNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [codeNoun, statusNoun, opsNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, harnessNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, hookNoun, messengerNoun, peerNoun, connectionNoun, meshNoun, remoteNoun, relayNoun, memoryNoun, routerNoun, browserNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
@@ -89,6 +90,8 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
   const io: Io = { ...realIo(), ...options.io };
   // Before the first request: the Server, the tasks and an app are on this machine.
   bypassLoopback(io.env);
+  // It has Claude Code's flags, not this CLI's: `-p "--json"` is a prompt there.
+  if (argv[0] === harnessNoun.name && argv[1] !== "help") return runHarness(argv.slice(1));
   // Global flags may sit anywhere; everything else stays in order for the verb.
   const { global, rest } = splitGlobal(argv);
   let flags: GlobalFlags;
