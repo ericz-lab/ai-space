@@ -75,8 +75,9 @@ export class ChromeImport {
 
   /**
    * macOS answers no for an app that reads another's folder, without asking the person. A folder they
-   * choose themselves in the system's panel is open to this app; only Chrome's own is taken. It can be
-   * a moment until it is: seen on macOS 27, where the first look after the panel was still refused.
+   * choose themselves in the system's panel should be open to this app; only Chrome's own is taken. On
+   * macOS 27 the first look after the panel was refused and a later one worked, so it looks again; that
+   * the panel was what allowed it is not proved.
    */
   private async choose(): Promise<void> {
     if (!this.win) return;
