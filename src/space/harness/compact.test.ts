@@ -121,6 +121,20 @@ test("one message bigger than what may be kept goes into the summary", async () 
   expect(s.context().length).toBe(1);
 });
 
+test("a long message the model has not answered yet stays whole, one that would fill the window is cut", async () => {
+  for (const [length, whole] of [[50_000, true], [400_000, false]] as const) {
+    const s = session(user("hello"), assistant(call("a")), user(result("a", "r".repeat(150_000))), assistant("w ".repeat(50_000)));
+    const wish = `first item ${"x ".repeat(length / 2)}last item`;
+    say(s, user(wish));
+    say(s, user("<system-reminder>steps</system-reminder>"), { meta: true });
+    await compact(s, [{ text: "S", when: () => true, times: Number.POSITIVE_INFINITY }], { env: env(128_000) }).done;
+    expect(text(s.context()[0]).includes(wish)).toBe(whole);
+    expect(text(s.context()[0])).toContain("first item");
+    expect(needsCompact(s, { model: "m", env: env(128_000) })).toBe(false);
+    valid(s.context());
+  }
+});
+
 test("when the request itself is too long, it is written out and asked in smaller parts until they fit", async () => {
   const s = session(user("The code word is BLUEFIN."), assistant(call("a")), user(result("a", `start${"r".repeat(200_000)}end`)), assistant("seen"), user("go on"));
   const limit = 20_000;

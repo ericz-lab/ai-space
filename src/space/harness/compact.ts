@@ -120,8 +120,10 @@ export async function compactSession(session: Session, options: CompactOptions):
   const preTokens = contextTokens(session, system, tools);
   const window = contextWindow(model, env);
   const size = estimateTokens(before.messages.map((e) => e.message));
+  // What the model has not read yet it must get word for word, not as somebody retells it.
+  const unread = unanswered(before.messages, window / 3);
   // A short conversation that the person compacts by hand must get shorter too.
-  let kept = latest(before.messages, Math.min(20_000, window * 0.1, size * 0.3));
+  let kept = [...latest(before.messages.slice(0, before.messages.length - unread.length), Math.min(20_000, window * 0.1, size * 0.3)), ...unread];
 
   const said = (await summarize(before, { ...options, messages: options.messages ?? session.context() }, preTokens)) ?? "(No summary could be made: the conversation was too long for the model to read. What is known for certain follows.)";
   if (signal.aborted) throw new ModelError("aborted", "stopped");
@@ -131,7 +133,7 @@ export async function compactSession(session: Session, options: CompactOptions):
   const meanwhile = present(session).messages.filter((e) => !known.has(e.uuid));
   const write = () => [said, ...certain(session, options.todos, new Set([...kept, ...meanwhile].map((e) => e.uuid)), window)].join("\n\n");
   const after = () => estimateTokens([{ role: "user", content: [{ type: "text", text: write() }] }, ...[...kept, ...meanwhile].map((e) => e.message)], system, tools);
-  if (after() > compactAt(model, env) * 0.7) kept = [];
+  for (const less of [unread, []]) if (after() > compactAt(model, env) * 0.7) kept = less;
 
   const summary = write();
   const postTokens = after();
@@ -160,6 +162,14 @@ function latest(messages: MessageEntry[], budget: number): MessageEntry[] {
   }
   // All of it would leave nothing to sum up.
   return start === 0 ? [] : messages.slice(start);
+}
+
+/** What was said after the agent's last answer and its results; nothing when that is more than `room` tokens, or all there is. */
+function unanswered(messages: MessageEntry[], room: number): MessageEntry[] {
+  const starts = units(messages);
+  const from = starts[starts.findLastIndex((i) => messages[i]!.message.role === "assistant") + 1] ?? messages.length;
+  const tail = messages.slice(from);
+  return from > 0 && estimateTokens(tail.map((e) => e.message)) <= room ? tail : [];
 }
 
 /** Where the conversation may be cut: the index of each message that does not belong to the calls before it. */
