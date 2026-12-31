@@ -2,7 +2,7 @@
  * The sign-ins of a Chrome profile on this Mac, read for the person to bring into the client's browser
  * (docs/browser.md#sign-ins-from-chrome). Chrome's files are only read, from a copy that is deleted at
  * once. The key is in the person's Keychain, and macOS asks them before handing it out; without it the
- * names of the sites can be read, the cookies' values cannot. No Electron here.
+ * cookies' values cannot be read. No Electron here.
  */
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export type ChromeProfile = { dir: string; name: string };
-export type ChromeSite = { site: string; cookies: number };
 /** As Electron's `session.cookies.set` takes one. */
 export type Cookie = { url: string; name: string; value: string; domain?: string; path: string; secure: boolean; httpOnly: boolean; sameSite: "unspecified" | "no_restriction" | "lax" | "strict"; expirationDate?: number };
 
@@ -44,15 +43,6 @@ export async function chromeProfiles(root: string): Promise<ChromeProfile[]> {
   }
 }
 
-/** The site a host belongs to: its last two labels, or three under a country's `com.cn`, `co.uk`. */
-export function siteOf(host: string): string {
-  const h = host.replace(/^\./, "");
-  if (/^[\d.]+$/.test(h) || h.includes(":")) return h;
-  const l = h.split(".");
-  const three = l.length > 2 && l.at(-1)!.length === 2 && /^(com|co|net|org|gov|edu|ac|or|ne|go)$/.test(l.at(-2)!);
-  return l.slice(three ? -3 : -2).join(".");
-}
-
 /** Runs `read` on a copy of the profile's cookies: Chrome keeps its own open and locked. */
 async function onCopy<T>(root: string, dir: string, read: (db: DatabaseSync, version: number) => T): Promise<T> {
   if (!isDir(dir)) throw new ChromeError("absent");
@@ -81,18 +71,6 @@ async function onCopy<T>(root: string, dir: string, read: (db: DatabaseSync, ver
 /** What can be brought over: not a cookie that belongs to one site inside another (Electron cannot set those), nor one that is over. */
 const LIVE = "top_frame_site_key = '' AND (has_expires = 0 OR expires_utc / 1000000 - 11644473600 > unixepoch())";
 
-/** The sites a profile has cookies of, by name; no value is read. */
-export function chromeSites(root: string, dir: string): Promise<ChromeSite[]> {
-  return onCopy(root, dir, (db) => {
-    const sites = new Map<string, number>();
-    for (const r of db.prepare(`SELECT host_key AS host, count(*) AS n FROM cookies WHERE ${LIVE} GROUP BY host_key`).all()) {
-      const site = siteOf(String(r.host));
-      sites.set(site, (sites.get(site) ?? 0) + Number(r.n));
-    }
-    return [...sites].map(([site, cookies]) => ({ site, cookies })).sort((a, b) => a.site.localeCompare(b.site));
-  });
-}
-
 /** Chrome's key from the password it keeps in the Keychain. */
 export const chromeKey = (password: string): Buffer => pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
 
@@ -111,16 +89,14 @@ export function openValue(sealed: Uint8Array, key: Buffer, host: string, version
 
 const SAME_SITE: Record<number, Cookie["sameSite"]> = { 0: "no_restriction", 1: "lax", 2: "strict" };
 
-/** The cookies of the named sites, and how many could not be opened. */
-export function chromeCookies(root: string, dir: string, sites: readonly string[], key: Buffer): Promise<{ cookies: Cookie[]; unread: number }> {
-  const wanted = new Set(sites);
+/** Every cookie that can be brought over, and how many could not be opened. */
+export function chromeCookies(root: string, dir: string, key: Buffer): Promise<{ cookies: Cookie[]; unread: number }> {
   return onCopy(root, dir, (db, version) => {
     const cookies: Cookie[] = [];
     let unread = 0;
     const rows = db.prepare(`SELECT host_key AS host, name, value, encrypted_value AS sealed, path, is_secure AS secure, is_httponly AS http, samesite, has_expires AS ends, expires_utc / 1000000 - 11644473600 AS expires FROM cookies WHERE ${LIVE}`);
     for (const r of rows.iterate()) {
       const host = String(r.host);
-      if (!wanted.has(siteOf(host))) continue;
       const sealed = r.sealed instanceof Uint8Array ? r.sealed : new Uint8Array();
       const value = sealed.length ? openValue(sealed, key, host, version) : String(r.value);
       if (value === undefined) {

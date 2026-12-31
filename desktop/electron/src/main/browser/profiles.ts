@@ -1,7 +1,7 @@
 /**
  * The profiles of the client's browser (docs/browser.md#profiles): each has a name and sign-ins of its
  * own (`browserPartition`). The first, with id "", is always there. Kept in the client's settings, with
- * which one agents use when they name none, and what was last brought from Chrome.
+ * which one agents use when they name none, and which Chrome profile each was imported from.
  */
 import { randomBytes } from "node:crypto";
 import { type BrowserKept, type BrowserProfile, browserKept, freeName } from "../../shared/browser.ts";
@@ -39,29 +39,30 @@ export class Profiles {
     return this.kept.agents ?? "";
   }
 
-  get chrome(): BrowserKept["chrome"] {
-    return this.kept.chrome;
+  /** The one a Chrome profile was imported into before. */
+  fromChrome(dir: string): BrowserProfile | undefined {
+    return this.kept.profiles.find((p) => p.chrome === dir);
   }
 
   /** An id nobody has: sign-ins may be put under it before the profile is there to see. */
   freeId = (): string => `p-${randomBytes(5).toString("hex")}`;
 
-  add(id: string, name: string): void {
-    this.keep({ profiles: [...this.kept.profiles, { id, name: freeName(name, this.all()) }] });
+  add(id: string, name: string, chrome?: string): void {
+    this.keep({ profiles: [...this.kept.profiles, { id, name: freeName(name, this.all()), ...(chrome ? { chrome } : {}) }] });
   }
 
   rename(id: string, name: string): void {
     const clean = freeName(name, this.all().filter((p) => p.id !== id));
-    this.keep(id ? { profiles: this.kept.profiles.map((p) => (p.id === id ? { id, name: clean } : p)) } : { first: clean });
+    this.keep(id ? { profiles: this.kept.profiles.map((p) => (p.id === id ? { ...p, name: clean } : p)) } : { first: clean });
   }
 
   remove(id: string): void {
     this.keep({ profiles: this.kept.profiles.filter((p) => p.id !== id), ...(this.agents === id ? { agents: undefined } : {}) });
   }
 
-  /** What the person brought, and where: the next time starts from it. The first of it is what agents work with, unless they were given another. */
-  brought(chrome: NonNullable<BrowserKept["chrome"]>): void {
-    this.keep({ chrome, agents: this.kept.agents ?? chrome.into });
+  /** The first profile imported into is what agents work with, unless they were given another. */
+  brought(id: string): void {
+    this.keep({ agents: this.kept.agents ?? id });
   }
 
   forAgents(id: string): void {

@@ -102,9 +102,10 @@ export function messageParts(message: string, size = 250_000): string[] {
 
 // ---------------------------------------------------------------- profiles (main/browser/profiles.ts)
 
-export type BrowserProfile = { id: string; name: string };
+/** `chrome`: the Chrome profile it was imported from; the same one imported again goes to it. */
+export type BrowserProfile = { id: string; name: string; chrome?: string };
 /** `first`: the first profile's name, once changed. `agents`: undefined until one is chosen, or something is imported. */
-export type BrowserKept = { first?: string; profiles: BrowserProfile[]; agents?: string; chrome?: { profile: string; sites: string[]; into: string } };
+export type BrowserKept = { first?: string; profiles: BrowserProfile[]; agents?: string };
 
 const NAME_MAX = 40;
 
@@ -112,14 +113,12 @@ const NAME_MAX = 40;
 export function browserKept(raw: unknown): BrowserKept {
   const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const text = (v: unknown): v is string => typeof v === "string" && !!v;
-  const profiles = (Array.isArray(m.profiles) ? m.profiles : []).flatMap((p: { id?: unknown; name?: unknown } | null) => (text(p?.id) && isAccount(p.id) && text(p.name) ? [{ id: p.id, name: p.name }] : []));
+  const profiles = (Array.isArray(m.profiles) ? m.profiles : []).flatMap((p: { id?: unknown; name?: unknown; chrome?: unknown } | null) => (text(p?.id) && isAccount(p.id) && text(p.name) ? [{ id: p.id, name: p.name, ...(text(p.chrome) ? { chrome: p.chrome } : {}) }] : []));
   const there = (id: unknown): id is string => id === "" || profiles.some((p) => p.id === id);
-  const c = (m.chrome ?? {}) as Record<string, unknown>;
   return {
     ...(text(m.first) ? { first: m.first } : {}),
     profiles,
     ...(there(m.agents) ? { agents: m.agents } : {}),
-    ...(text(c.profile) && Array.isArray(c.sites) && typeof c.into === "string" ? { chrome: { profile: c.profile, sites: c.sites.filter(text), into: c.into } } : {}),
   };
 }
 
@@ -135,24 +134,17 @@ export function freeName(raw: string, others: readonly BrowserProfile[]): string
 
 export type ImportProblem = "denied" | "absent" | "format" | "key" | "none";
 export type ImportView = {
-  profiles: { dir: string; name: string }[];
-  profile: string;
-  sites: { site: string; cookies: number }[];
-  /** Those brought over last time: ticked again. */
-  chosen: string[];
-  /** The browser's profiles they can go to; `into` is the one picked, NEW_PROFILE for one of their own. */
-  targets: BrowserProfile[];
-  into: string;
+  /** Chrome's profiles; `again`: imported before. */
+  profiles: { dir: string; name: string; again: boolean }[];
+  /** The one being imported. */
+  importing?: string;
   busy: boolean;
   problem?: ImportProblem;
   done?: string;
   dark: boolean;
-  words: Record<"title" | "body" | "profile" | "into" | "intoNew" | "search" | "all" | "import" | "importing" | "cancel" | "close" | "allow" | "folder" | "empty" | ImportProblem, string>;
+  words: Record<"title" | "body" | "import" | "again" | "importing" | "cancel" | "close" | "allow" | "folder" | ImportProblem, string>;
 };
-export type ImportAct = { do: "profile"; dir: string } | { do: "import"; sites: string[]; into: string } | { do: "close" | "allow" | "folder" };
-
-/** `into` for a profile made for what is imported. No profile has this id. */
-export const NEW_PROFILE = "new profile";
+export type ImportAct = { do: "import"; dir: string } | { do: "close" | "allow" | "folder" };
 
 export const IMPORT = { view: "browser-import:view", act: "browser-import:act" } as const;
 
@@ -160,7 +152,6 @@ export function parseImportAct(raw: unknown): ImportAct | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
   if (m.do === "close" || m.do === "allow" || m.do === "folder") return { do: m.do };
-  if (m.do === "profile") return typeof m.dir === "string" ? { do: "profile", dir: m.dir } : null;
-  if (m.do === "import") return Array.isArray(m.sites) && m.sites.every((s) => typeof s === "string") && typeof m.into === "string" ? { do: "import", sites: m.sites as string[], into: m.into } : null;
+  if (m.do === "import") return typeof m.dir === "string" ? { do: "import", dir: m.dir } : null;
   return null;
 }
