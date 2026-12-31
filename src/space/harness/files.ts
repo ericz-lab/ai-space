@@ -1,0 +1,146 @@
+import { existsSync, realpathSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { writeFileAtomic, expandHome } from "../host-fs.ts";
+import type { FileMemory, ToolContext } from "./types.ts";
+
+/**
+ * What the file tools share: which file a path of the model's means, what the agent has seen of it, one writer at a
+ * time per file, and a write that leaves the old file or the new one, with the mode it had.
+ */
+
+/** The path with its links resolved, also when the last parts do not exist yet. */
+export function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const up = dirname(path);
+    return up === path ? path : join(realPath(up), basename(path));
+  }
+}
+
+export type SeenFile = { mtimeMs: number; partial: boolean };
+
+/** An agent's `FileMemory`; `all` is for whoever watches the files it knows. */
+export function createFileMemory(): FileMemory & { all(): [path: string, seen: SeenFile][] } {
+  const known = new Map<string, SeenFile>();
+  return {
+    saw(path, mtimeMs, partial = false) {
+      const key = realPath(path), before = known.get(key);
+      // Part of a file that was read whole and has not changed since: still known whole.
+      known.set(key, { mtimeMs, partial: partial && !(before?.mtimeMs === mtimeMs && !before.partial) });
+    },
+    seen: (path) => known.get(realPath(path)),
+    all: () => [...known],
+  };
+}
+
+type Ranges = { mtimeMs: number; lines: [from: number, to: number][] };
+const rangesOf = new WeakMap<FileMemory, Map<string, Ranges>>();
+
+/** Lines `from` to `to` of `total` were shown: the file is known whole once every line has been, in whatever pieces. */
+export function sawLines(files: FileMemory, path: string, mtimeMs: number, from: number, to: number, total: number): void {
+  let all = rangesOf.get(files);
+  if (!all) rangesOf.set(files, (all = new Map()));
+  const key = realPath(path);
+  let seen = all.get(key);
+  if (seen?.mtimeMs !== mtimeMs) all.set(key, (seen = { mtimeMs, lines: [] }));
+  seen.lines.push([from, to]);
+  seen.lines.sort((a, b) => a[0] - b[0]);
+  let next = 1;
+  for (const [a, b] of seen.lines) if (a <= next) next = Math.max(next, b + 1);
+  files.saw(path, mtimeMs, next <= total);
+}
+
+/** Why a change of the file is refused, or undefined when the agent knows what is in it. `whole`: it is about to be replaced. */
+export function unseen(files: FileMemory, path: string, mtimeMs: number, whole = false): string | undefined {
+  const seen = files.seen(path);
+  if (!seen) return `You have not read ${path} yet. Read it first, then make the change.`;
+  if (seen.mtimeMs !== mtimeMs) return `${path} has changed since you last read it (the person, a command or another agent changed it). Read it again, then make the change.`;
+  if (whole && seen.partial) return `You have read only a part of ${path}, and Write would replace all of it. Use Edit to change a part, or read the rest first.`;
+  return undefined;
+}
+
+const writers = new Map<string, Promise<unknown>>();
+
+/** Runs `work` when every earlier change of the same file is done: two edits in one answer would else lose one. */
+export async function alone<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const key = realPath(path);
+  const mine = (writers.get(key) ?? Promise.resolve()).then(work, work);
+  const settled = mine.catch(() => {});
+  writers.set(key, settled);
+  try {
+    return await mine;
+  } finally {
+    if (writers.get(key) === settled) writers.delete(key);
+  }
+}
+
+/** Writes the whole file, through its link when it is one, and returns its new time. */
+export async function writeWhole(path: string, data: string | Uint8Array): Promise<number> {
+  const target = realPath(path);
+  const before = await stat(target).catch(() => null);
+  // A rename would cut a hard link, take the file from its owner, and cannot be done in a closed directory.
+  const inPlace = before !== null && (before.nlink > 1 || (process.getuid !== undefined && before.uid !== process.getuid()));
+  if (inPlace) await Bun.write(target, data);
+  else {
+    try {
+      await writeFileAtomic(target, data, before ? { mode: before.mode & 0o7777 } : {});
+    } catch (e) {
+      if (!before || !["EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await Bun.write(target, data);
+    }
+  }
+  return (await stat(target)).mtimeMs;
+}
+
+// ---------------------------------------------------------------- paths
+
+export const inside = (dir: string, path: string): boolean => {
+  const rel = relative(dir, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
+/** Where an agent's shell is after a `cd`; keyed by its file memory, the one thing each agent has of its own. */
+const shells = new WeakMap<FileMemory, string>();
+export function shellDir(ctx: Pick<ToolContext, "files" | "cwd" | "dirs">): string {
+  const dir = shells.get(ctx.files);
+  return dir && existsSync(dir) && allowedDir(ctx, dir) ? dir : ctx.cwd;
+}
+export const setShellDir = (ctx: Pick<ToolContext, "files">, dir: string): void => void shells.set(ctx.files, dir);
+export function allowedDir(ctx: Pick<ToolContext, "cwd" | "dirs">, dir: string): boolean {
+  const real = realPath(dir);
+  return [ctx.cwd, ...ctx.dirs].some((d) => inside(realPath(d), real));
+}
+
+/**
+ * The absolute path a model's path means. A relative one starts where the shell is, or at the session's directory when
+ * only that has it. Links are not resolved: permissions do that (`permissions.ts`).
+ */
+export function pathIn(ctx: ToolContext, path: string): string {
+  const typed = expandHome(path.trim().replace(/^file:\/\//, ""), ctx.env.HOME || homedir());
+  if (isAbsolute(typed)) return resolve(typed);
+  const here = resolve(shellDir(ctx), typed), root = resolve(ctx.cwd, typed);
+  if (here === root || existsSync(here)) return here;
+  return existsSync(root) || (!existsSync(dirname(here)) && existsSync(dirname(root))) ? root : here;
+}
+
+/** The path as results show it: short inside the session's directory. */
+export function shownPath(ctx: Pick<ToolContext, "cwd">, path: string): string {
+  return path !== ctx.cwd && inside(ctx.cwd, path) ? relative(ctx.cwd, path) : path;
+}
+
+/** What to say of a file that is not there: where it was looked for, and names that are close. */
+export async function missingFile(ctx: ToolContext, path: string): Promise<string> {
+  const said = `${path} does not exist.`;
+  let dir = dirname(path);
+  if (!existsSync(dir)) {
+    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    return `${said} The directory ${dirname(path)} is not there either; ${dir} is the last part that exists. The working directory is ${shellDir(ctx)}. Use Glob to find the file.`;
+  }
+  const name = basename(path).toLowerCase(), stem = basename(name, extname(name));
+  const names = await readdir(dir).catch(() => []);
+  const near = names.filter((n) => n.toLowerCase() === name || basename(n, extname(n)).toLowerCase() === stem || (stem.length > 3 && n.toLowerCase().includes(stem))).slice(0, 5);
+  return near.length ? `${said} Did you mean ${near.map((n) => join(dir, n)).join(" or ")}?` : `${said} The working directory is ${shellDir(ctx)}. Use Glob to find the file.`;
+}
