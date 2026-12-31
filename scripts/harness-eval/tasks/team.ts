@@ -55,8 +55,9 @@ export const team: Task[] = [
     checks: [
       check("writes the note before the report", (r) => {
         const note = writes(r).find((c) => !c.parent && /note\.txt/.test(JSON.stringify(c.input)));
-        // A model that looked at the file may work the number out in its thoughts: that is no report.
-        const report = r.events.find((e) => /8,?128/.test(JSON.stringify(e.raw, (key, value: unknown) => (key === "thinking" ? undefined : value))));
+        // Not in a random id, nor in the thoughts of a model that read the file and worked the number out: neither is a report.
+        const noReport = new Set(["thinking", "signature", "uuid", "id", "session_id"]);
+        const report = r.events.find((e) => e.raw.type !== "stream_event" && /8,?128/.test(JSON.stringify(e.raw, (key, value: unknown) => (noReport.has(key) ? undefined : value))));
         return (!!note && !!report && note.at < report.at) || (note ? "the report came first" : "no note was written");
       }),
       file("the note is there", "note.txt", /meanwhile/i),
