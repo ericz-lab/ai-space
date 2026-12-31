@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WINDOWS } from "../testing.ts";
 import { CHILD_ENV, findRecord, findSession, joinSessions, listSessions, ownBirth, pendingMail, processBirths, runningOf, sendMail, type SessionRecord, takeMail, writeRecord } from "./mail.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-mail-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-mail-")));
 const MODULE = JSON.stringify(join(import.meta.dir, "mail.ts"));
 let n = 0;
 const newHome = () => {
@@ -228,10 +229,11 @@ describe("a session's own side", () => {
   });
 
   test("closing leaves a session that another process took over alone", () => {
+    const other = WINDOWS ? process.ppid : 1;
     const home = newHome();
     const me = joinSessions({ home, session: "b", cwd: "/w" });
-    writeRecord(home, record({ id: "b", pid: 1, born: null, state: "busy" }));
+    writeRecord(home, record({ id: "b", pid: other, born: null, state: "busy" }));
     me.close();
-    expect(findRecord(home, "b")).toMatchObject({ pid: 1, state: "busy" });
+    expect(findRecord(home, "b")).toMatchObject({ pid: other, state: "busy" });
   });
 });

@@ -6,18 +6,26 @@
  * it out of the way first: of two processes that run the same session only one gets it. Nothing here waits.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../decode.ts";
 import { cutMiddle } from "./output.ts";
 import type { Mail } from "./types.ts";
+import { birthOf } from "./windows.ts";
 
 // ---------------------------------------------------------------- processes
 
 /** When a process started, as text only equal for the same process: a pid is given out again, this pair is not. */
 export function processBirths(pids: number[]): Map<number, string> {
   const out = new Map<number, string>();
-  if (!pids.length || process.platform === "win32") return out;
+  if (process.platform === "win32") {
+    for (const pid of pids) {
+      const born = birthOf(pid);
+      if (born) out.set(pid, born);
+    }
+    return out;
+  }
+  if (!pids.length) return out;
   if (process.platform === "linux") {
     // Ticks since the boot: exact, where `ps` on Linux tells a start from a clock that may be a second off.
     for (const pid of pids) {
@@ -125,6 +133,29 @@ export function sendMail(home: string, mail: { to: string; from: string; sender?
 const isMail = (name: string) => name.endsWith(".json") && !name.startsWith(".");
 export const pendingMail = (home: string, session: string): number => names(join(home, "mail", session)).filter(isMail).length;
 
+/**
+ * Removes a mail that was read, and says whether it was still ours. On Windows a second reader that had the file
+ * open can rename it once more: then it is that reader's. A file that somebody looks at just now cannot go there;
+ * emptied, it is no mail for the next reader.
+ */
+function drop(path: string): boolean {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      unlinkSync(path);
+      return true;
+    } catch {
+      if (!existsSync(path)) return false;
+      Bun.sleepSync(5);
+    }
+  }
+  try {
+    writeFileSync(path, "");
+  } catch {
+    /* it stays, and comes a second time when this process has ended: better than never */
+  }
+  return true;
+}
+
 /** The mails of a session, oldest first, each to one caller only and once. */
 export function takeMail(home: string, session: string): SentMail[] {
   const dir = join(home, "mail", session);
@@ -143,12 +174,13 @@ export function takeMail(home: string, session: string): SentMail[] {
     } catch {
       continue; // somebody else has it
     }
+    let read: SentMail | null = null;
     try {
-      out.push(d.decode(readFileSync(taken, "utf8"), mailBody, mail));
+      read = d.decode(readFileSync(taken, "utf8"), mailBody, mail);
     } catch {
       /* not a mail */
     }
-    rmSync(taken, { force: true });
+    if (drop(taken) && read) out.push(read);
   }
   return out;
 }

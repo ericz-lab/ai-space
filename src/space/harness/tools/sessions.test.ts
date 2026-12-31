@@ -1,12 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { CHILD_ENV, childExited, findRecord, joinSessions, listSessions, ownBirth, type Presence, takeMail, writeRecord } from "../mail.ts";
 import { testTeam } from "../testing-team.ts";
 import type { PermissionMode, ToolContext } from "../types.ts";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-sessions-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-sessions-")));
 const made: string[] = [root];
 afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
@@ -120,7 +120,7 @@ console.log(r.content); process.exit(0);`,
     const access = (mode: PermissionMode, cwd: string) => tool.access({ name: "x", prompt: "p", cwd }, { ...t.ctx, mode: () => mode });
     expect(access("default", "sub")).toEqual({ kind: "write", paths: [join(t.ctx.cwd, "sub")] });
     expect(access("acceptEdits", "sub")).toEqual({ kind: "none" });
-    expect(access("acceptEdits", "/")).toEqual({ kind: "write", paths: ["/"] });
+    expect(access("acceptEdits", "/")).toEqual({ kind: "write", paths: [resolve("/")] });
   });
 
   test("run again, it never has more than it was given nor more than its starter has", async () => {
