@@ -57,7 +57,8 @@ export function createMainWindow(o: WindowOptions): BrowserWindow {
       webviewTag: false,
       spellcheck: false,
       scrollBounce: true,
-      backgroundThrottling: !o.quiet,
+      // On a phone the Space's page covers this one, and Linux then draws it no more: it could not come forward with the sheet.
+      backgroundThrottling: !o.quiet && !o.phone,
       devTools: o.devTools,
     },
   });

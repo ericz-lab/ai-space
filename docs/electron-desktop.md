@@ -136,7 +136,9 @@ or off. A computer, a narrow window and a laptop with a touchscreen stay as they
   background" is the tray's switch.
 - **A finger.** Chromium on Linux takes every phone for a computer with a mouse. The client says otherwise
   (`FINGER_SETTINGS`), so `pointer: coarse` and `hover: none` hold for each page and app in it, and what shows only
-  under a pointer is shown always. The [low keyboard](unified-shell.md#as-built-the-start) is told by the screen, as before.
+  under a pointer is shown always. A page has no scrollbar either: Linux has a computer's, which takes 15 px of the width.
+  The window's own page is kept drawing under the Space's (`backgroundThrottling`): Linux stops what is covered, and the
+  sheet would never come. The [low keyboard](unified-shell.md#as-built-the-start) is told by the screen, as before.
 - **Words.** What says "this computer" says "this phone" (`phoneWords`).
 - `--phone --size=419x936` draws all of it on a computer.
 

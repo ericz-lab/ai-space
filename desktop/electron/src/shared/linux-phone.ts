@@ -12,5 +12,6 @@ export const listsTouchscreen = (devices: string): boolean => [...devices.matchA
 /**
  * The main pointer is a finger, and nothing hovers, whatever else is connected (a remote desktop brings a mouse of
  * its own): Blink's numbers for `pointer: coarse` and `hover: none`, which Chromium on Linux never finds itself.
+ * No scrollbars either: Linux has a computer's, 15 px of a phone's page wide.
  */
-export const FINGER_SETTINGS = "primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1";
+export const FINGER_SETTINGS = "hideScrollbars=true,primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1";
