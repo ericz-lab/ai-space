@@ -69,7 +69,7 @@ export function commandEnv(env: Record<string, string | undefined>, temp: string
 
 /** What a call asks to run. `outside`: without the sandbox, which the person was asked about. */
 type Command = { command: string; outside: boolean };
-type Ended = { code: number | null; signal: string | null; why: "ended" | "timeout" | "stopped" | "too much"; /** Something it started still runs. */ left: boolean };
+type Ended = { code: number | null; signal: string | null; why: "ended" | "timeout" | "stopped" | "too much"; /** The process group of what it started and left running. */ left: number | null };
 
 const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 const sandboxed = ({ outside }: Command, ctx: ToolContext) => !outside && ctx.sandbox.kind !== "none" && ctx.mode() !== "bypassPermissions";
@@ -125,7 +125,7 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
     opts.signal.removeEventListener("abort", stop);
   }
   const left = signalGroup(proc.pid, 0);
-  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" && !WINDOWS };
+  return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" && !WINDOWS ? proc.pid : null };
 }
 
 // ---------------------------------------------------------------- what the model is told
@@ -161,7 +161,7 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (ended.code !== 0) notes.push(`Exit code ${ended.code}`);
   // A pipe or a list ends well although a part of it was refused; in a long text the words are more likely the text's.
   if (!ok || output.length < 2000) notes.push(denial(output, what, ctx));
-  if (ended.left) notes.push(`Something the command started is still running. What it writes from now on goes to ${file.path}. It ends with this conversation.`);
+  if (ended.left) notes.push(`Something the command started is still running. What it writes from now on goes to ${file.path}. KillShell with shell_id "${ended.left}" stops it; else it ends with this conversation.`);
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
   else file.remove();
@@ -241,9 +241,10 @@ export const bashTool = defineTool({
     run_in_background: { type: "boolean", about: "Go on at once and let the command run beside the work. Default false.", also: ["background", "is_background"] },
     outside_sandbox: { type: "boolean", about: "Run without the sandbox. Only after a command failed because the sandbox blocked a write or the network, and there is no other way. The person is asked. Default false." },
   },
-  parallel: (input) => !input.run_in_background && isReadOnlyCommand(input.command),
+  // Not beside a `cd`: where the others run would depend on who is first, and permissions judged one place.
+  parallel: (input) => !input.run_in_background && !/\b(?:cd|pushd|popd)\b/.test(input.command) && isReadOnlyCommand(input.command),
   check: (input) => (input.command.trim() ? undefined : "command is empty."),
-  access: (input) => ({ kind: "command", command: input.command, ...(input.outside_sandbox ? { outside: true } : {}) }),
+  access: (input, ctx) => ({ kind: "command", command: input.command, cwd: shellDir(ctx), ...(input.outside_sandbox ? { outside: true } : {}) }),
   async run(input, ctx) {
     const outside = input.outside_sandbox ?? false;
     if (input.run_in_background) return background({ command: input.command.trim().replace(/(?<![&\\])&$/, ""), outside }, input.description ?? short(input.command), ctx);
@@ -289,12 +290,19 @@ export const bashOutputTool = defineTool({
 
 export const killShellTool = defineTool({
   name: "KillShell",
-  description: "Stops a background job: a command, or an agent that runs in the background.",
+  description: "Stops a background job: a command, or an agent that runs in the background. Use it instead of kill in Bash, which the sandbox may refuse.",
   params: { shell_id: { ...jobId, also: ["bash_id", "task_id", "id", "job_id"] } },
   access: () => ({ kind: "none" }),
   async run(input, ctx) {
     const job = ctx.jobs.list().find((j) => j.id === input.shell_id);
-    if (!job) return unknownJob(input.shell_id, ctx);
+    if (!job) {
+      // Left running by `command &`: no job, but known by its group. Only what Bash started is in `groups`.
+      const group = /^\d+$/.test(input.shell_id) ? Number(input.shell_id) : 0;
+      if (!groups.has(group)) return unknownJob(input.shell_id, ctx);
+      const there = signalGroup(group, 0);
+      await killGroup(group);
+      return { content: there ? `Stopped what the command had left running (${group}).` : `${group} had ended already.` };
+    }
     if (!ctx.jobs.stop(job.id)) return { content: `${job.id} (${job.description}) had ended already: ${job.status}.` };
     return { content: `Stopped ${job.id} (${job.description}).`, detail: { status: "stopped" } };
   },

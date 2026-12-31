@@ -54,6 +54,9 @@ describe.skipIf(WINDOWS)("Bash", () => {
     expect(await run("cd ..; exit 0")).toContain(`now ${ctx.root}.`);
     // Another agent has a shell of its own.
     await run("cd 'a dir'");
+    // Permissions judge a command where it will run.
+    expect(bashTool.access({ command: "cat ../x" }, ctx)).toEqual({ kind: "command", command: "cat ../x", cwd: join(ctx.root, "a dir") });
+    expect(["cd x", "ls", "rm x"].map((command) => bashTool.parallel!({ command }))).toEqual([false, true, false]);
     expect((await call(bashTool, { command: "pwd" }, { ...ctx, files: fresh().files })).text).toBe(ctx.root);
   });
 
@@ -100,12 +103,22 @@ describe.skipIf(WINDOWS)("Bash", () => {
     expect((await call(readTool, { file_path: path, offset: 12345, limit: 1 }, ctx)).text).toStartWith("12345\trow 12345");
   });
 
+  test("KillShell stops what a command left running", async () => {
+    const ctx = fresh();
+    const got = await call(bashTool, { command: "sleep 30 >/dev/null & echo $!" }, ctx);
+    const pid = Number(/^\d+$/m.exec(got.text)![0]), id = /shell_id "(\d+)"/.exec(got.text)![1]!;
+    expect((await call(killShellTool, { shell_id: id }, ctx)).text).toStartWith("Stopped");
+    await Bun.sleep(100);
+    expect(alive(pid)).toBe(false);
+    expect((await call(killShellTool, { shell_id: `${process.pid}` }, ctx)).isError).toBe(true);
+  });
+
   test("a server started with & lives on, writes on, and ends with the conversation", async () => {
     const ctx = fresh(), started = Date.now();
     const got = await call(bashTool, { command: "(while :; do echo tick; sleep 0.05; done) & echo $!" }, ctx);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(got.text).toContain("is still running");
-    const pid = Number(/^\d+$/m.exec(got.text)![0]), path = /goes to (\S+)\. It/.exec(got.text)![1]!;
+    const pid = Number(/^\d+$/m.exec(got.text)![0]), path = /goes to (\S+)\. KillShell/.exec(got.text)![1]!;
     const size = Bun.file(path).size;
     await Bun.sleep(200);
     expect(alive(pid)).toBe(true);
@@ -135,8 +148,8 @@ describe.skipIf(WINDOWS)("the sandbox", () => {
     ctx.setMode("plan");
     await call(bashTool, { command: "true" }, ctx);
     expect(seen[1]!.opts.network).toBe(false);
-    expect(bashTool.access({ command: "x", outside_sandbox: true }, ctx)).toEqual({ kind: "command", command: "x", outside: true });
-    expect(bashTool.access({ command: "x" }, ctx)).toEqual({ kind: "command", command: "x" });
+    expect(bashTool.access({ command: "x", outside_sandbox: true }, ctx)).toEqual({ kind: "command", command: "x", cwd: ctx.root, outside: true });
+    expect(bashTool.access({ command: "x" }, ctx)).toEqual({ kind: "command", command: "x", cwd: ctx.root });
   });
 
   test("a refusal is explained, and only in the sandbox", async () => {
