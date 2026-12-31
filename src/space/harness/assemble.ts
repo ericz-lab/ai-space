@@ -96,7 +96,8 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
   const skillDirs = dirs.flatMap((dir) => [".agents/skills", ".claude/skills"].map((sub) => join(dir, sub)));
   const skills = () => loadSkills({ cwd, home, dirs: skillDirs });
   // The Server's agents bring a memory of their own (src/space/agents/memory.ts); two would compete.
-  const memory = o.append?.includes("--- Memory ---") || o.keep === false ? undefined : await mountMemory({ home, cwd });
+  const mount = async () => (o.append?.includes("--- Memory ---") || o.keep === false ? undefined : mountMemory({ home, cwd }));
+  const memory = await mount();
 
   const rules: PermissionOptions = {
     mode: () => state.mode,
@@ -133,7 +134,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
 
   const environment = await readEnvironment({ cwd, dirs, env: o.env });
   const instructions = () => Instructions.load({ cwd, home });
-  const open = async (s: Session): Promise<Conversation> => {
+  const open = async (s: Session, remembered: typeof memory): Promise<Conversation> => {
     const known = await skills();
     let last: { key: string; of: Instructions; text: string[] } | undefined;
     const conv: Conversation = {
@@ -152,7 +153,7 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
           environment: { ...environment, model: state.model },
           instructions: conv.instructions.files,
           skills: known,
-          ...(memory ? { memory: memory.text } : {}),
+          ...(remembered ? { memory: remembered.text } : {}),
           ...(o.append ? { append: o.append } : {}),
           ...(o.replace ? { replace: o.replace } : {}),
         });
@@ -180,8 +181,8 @@ export async function assemble(o: HarnessOptions): Promise<{ engine: Engine; clo
     dirs,
     env,
     version,
-    conversation: await open(session),
-    fresh: () => open(fresh(o, store)),
+    conversation: await open(session, memory),
+    fresh: async () => open(fresh(o, store), await mount()),
     instructions,
     ready: () => waited ?? Promise.resolve(),
     tools,
