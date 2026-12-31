@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENTRY } from "../paths.ts";
 import { ClaudeLive } from "../runtimes/claude-live.ts";
+import { LivePool, MAX_EVENT_LINE } from "../runtimes/live.ts";
 import type { BackgroundJob, ChatHandle, ChatTurn } from "../runtimes/types.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
@@ -147,6 +148,29 @@ test("a message added while a tool runs is read before the next step", async () 
   expect(result(run).result).toBe("Heard.");
 });
 
+test("pictures of more bytes than live chat reads in one line are answered", async () => {
+  script("I see them.");
+  const data = Buffer.alloc(3_300_000, 7).toString("base64");
+  expect(data.length * 2).toBeGreaterThan(MAX_EVENT_LINE);
+  const { run } = live({ message: "look", images: ["a", "b"].map((name) => ({ name, mediaType: "image/png", data })) });
+  expect(await run.done).toBeNull();
+  expect(result(run).result).toBe("I see them.");
+  expect(model.requests.at(-1)!.messages[0]!.content.map((b) => (b.type === "image" ? b.source.data.length : b.type))).toEqual(["text", data.length, data.length]);
+});
+
+test("a turn whose words cannot be saved ends with that, also when a message was added to it", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] });
+  const { run } = live({ message: "work", permissionMode: "bypassPermissions" });
+  await run.until((e) => e.type === "assistant");
+  // A folder in the place of the conversation's file.
+  const file = join(home, "sessions", readdirSync(join(home, "sessions"), { recursive: true }).map(String).find((f) => f.endsWith(`${run.session}.jsonl`))!);
+  renameSync(file, `${file}.old`);
+  mkdirSync(file);
+  await run.handle.steer!({ message: "and this" });
+  expect(await run.done).toContain("could not be saved");
+  rmSync(file, { recursive: true });
+});
+
 test("a message added while the last answer is written begins another turn of the same run", async () => {
   script({ text: "First.", delayMs: 300 }, "Second.");
   const { run } = live({ message: "one" });
@@ -155,6 +179,33 @@ test("a message added while the last answer is written begins another turn of th
   expect(await run.done).toBeNull();
   expect(run.events.find((e) => e.type === "answered")).toMatchObject({ text: "First." });
   expect(result(run).result).toBe("Second.");
+});
+
+test("/clear added to a turn: the client hears the new conversation's id, and the next message goes on there", async () => {
+  script({ text: "old answer", delayMs: 300 }, "new answer", "last");
+  const pool = new LivePool();
+  let opened = 0;
+  const turn = (message: string, sessionId?: string) => {
+    const t: ChatTurn = { cwd, env: env(), model: "fake/one", interactive: true, message, ...(sessionId ? { sessionId } : {}) };
+    return follow((cb) => pool.run(t, cb, () => (opened++, new ClaudeLive(bin, t, [], undefined, undefined, undefined, true))));
+  };
+  try {
+    const run = turn("OLD question");
+    await run.until((e) => e.type === "system" && e.subtype === "init");
+    const old = run.session;
+    await run.handle.steer!({ message: "/clear" });
+    await run.handle.steer!({ message: "NEW question" });
+    expect(await run.done).toBeNull();
+    expect(result(run).result).toBe("new answer");
+    expect(run.session).not.toBe(old);
+    const next = turn("And?", run.session);
+    expect(await next.done).toBeNull();
+    expect(next.session).toBe(run.session);
+    expect(opened).toBe(1);
+    expect(model.requests.at(-1)!.messages.map((m) => lastWords([m]))).toEqual(["NEW question", "new answer", "And?"]);
+  } finally {
+    await pool.closeAll();
+  }
 });
 
 test("a stop ends a running command within a second and the conversation goes on; it is resumed and forked", async () => {
@@ -249,6 +300,44 @@ test("a model and a permission mode are switched between turns", async () => {
   expect(await second.done).toBeNull();
   expect(second.events.find((e) => e.subtype === "init")).toMatchObject({ model: "fake/two", permissionMode: "plan" });
   expect(model.requests.at(-1)!.model).toBe("fake/two");
+});
+
+test("a waiting process hears what another one added to its conversation meanwhile", async () => {
+  script("A1", "B1", "42.");
+  const { run, say } = live({ message: "first" });
+  await run.done;
+  expect(await once(["-p", "the code is 42", "--resume", run.session, "--model", "fake/one"])).toMatchObject({ out: "B1\n", code: 0 });
+  expect(await say("what was the code?").done).toBeNull();
+  expect(model.requests.at(-1)!.messages.map((m) => lastWords([m]))).toEqual(["first", "A1", "the code is 42", "B1", "what was the code?"]);
+});
+
+test.skipIf(process.platform === "win32")("a harness whose driver was killed ends, and does not go on with its command", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30; echo ended > left-behind.txt", description: "wait" } }] });
+  const driver = join(root, "driver.ts");
+  await Bun.write(driver, `const p = Bun.spawn(JSON.parse(process.argv[2]), { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+console.log(p.pid);
+p.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: "work" } }) + "\\n");
+p.stdin.flush();
+for await (const part of p.stdout) if (new TextDecoder().decode(part).includes('"tool_use"')) console.log("tool");`);
+  const args = [...bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--model", "fake/one", "--permission-mode", "bypassPermissions"];
+  const proc = Bun.spawn([process.execPath, driver, JSON.stringify(args)], { cwd, env: env(), stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  let out = "";
+  const reader = proc.stdout.getReader();
+  for (let part = await reader.read(); !part.done && !(out += new TextDecoder().decode(part.value)).includes("tool"); ) part = await reader.read();
+  proc.kill("SIGKILL");
+  const pid = Number(out.split("\n")[0]);
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 500 && alive(); i++) await Bun.sleep(20);
+  const left = alive();
+  if (left) process.kill(pid, "SIGKILL");
+  expect(left).toBe(false);
+  expect(await Bun.file(join(cwd, "left-behind.txt")).exists()).toBe(false);
 });
 
 // ---------------------------------------------------------------- one message

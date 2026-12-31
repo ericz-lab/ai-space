@@ -45,9 +45,9 @@ Out: `system` `init`, `status` (`compacting`), `compact_boundary`, `task_started
 Added by this harness:
 
 - `control_request` `status` (the figures of `/status`, and `text` as a person reads them) and `side_question` (`{question}`, answered `{answer}` while a turn runs).
-- `/btw` and `/status` said while a turn runs answer at once in lines of their own, `{"type":"aside","id","question","status":"started"|"answered"|"failed","text"|"error"}`, always before that turn's `result`. Between turns they are turns of their own, whose words come as an `assistant` line of the model `<synthetic>`. Neither is written to the conversation. `/compact` and `/clear` wait for the turn to end.
+- `/btw` and `/status` said while a turn runs answer at once in lines of their own, `{"type":"aside","id","question","status":"started"|"answered"|"failed","text"|"error"}`, always before that turn's `result`. Between turns they are turns of their own, whose words come as an `assistant` line of the model `<synthetic>`. Neither is written to the conversation. `/compact` and `/clear` wait for the turn to end. `/clear` stops the old conversation's background agents and swarms and says which; its background commands go on and report to the new one.
 
-A turn is begun by a message, or by a background job's report or another session's mail when none runs (`result.origin.kind` is then `task-notification`). What comes in while one runs is read before its next model call; what comes too late for that begins the next turn. A turn also ends, as an error, when the agent repeats itself: the same call failed 6 times with the same words, or gave the same answer 12 times, and nothing was changed between, or 50 times in a row whatever was. So does one whose model twice in a row answers with nothing after its work, or a third time in a row writes a tool call as text: such a call is pointed out to it and never run. When stdin closes, the process finishes what it has begun, waits for its background agents and gives background commands five more seconds. Exit codes: 0 answered, 1 the turn or the start failed, 2 a wrong flag, 128 and the signal's number when stopped by one.
+A turn is begun by a message, or by a background job's report or another session's mail when none runs (`result.origin.kind` is then `task-notification`). What comes in while one runs is read before its next model call; what comes too late for that begins the next turn. A turn also ends, as an error, when the agent repeats itself: the same call failed 6 times with the same words, or gave the same answer 12 times, and nothing was changed between, or 50 times in a row whatever was. So does one whose model twice in a row answers with nothing after its work, or a third time in a row writes a tool call as text: such a call is pointed out to it and never run. When stdin closes, the process finishes what it has begun, waits for its background agents and gives background commands five more seconds; with `--input-format stream-json` it stops at once when the program that started it is gone too (not on Windows). Work that ends with the process sends no report: a resumed conversation is told once what it was, a fork is not. Exit codes: 0 answered, 1 the turn or the start failed, 2 a wrong flag, 128 and the signal's number when stopped by one.
 
 ## The model
 
@@ -59,7 +59,7 @@ What a vendor refuses is learnt for as long as the process lives. An MCP tool it
 
 `SPACE_HARNESS_HOME`, default `~/.ai-space/harness`:
 
-- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`). After a summary the agent may search its own conversation's file without asking, never another's.
+- `sessions/<directory>/<id>.jsonl`: one conversation, a `SessionHead` and then `SessionEntry` lines (`types.ts`). After a summary the agent may search its own conversation's file without asking, never another's. A process reads again before a turn what another one has added; where both went on at once, the branch the person spoke on last is the one opened later.
 - `memory/<directory>/`: `MEMORY.md`, the index, and one file per fact.
 - `mail/<session>/`, `live/<session>.json`, `swarms/<id>/`: messages, running sessions, boards.
 - `outputs/<session>/`: a result too long for the model, whole; it is told the path. On a full disk commands still run: the last of their output is kept in memory, and the model is told what is lost.
@@ -95,7 +95,7 @@ Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~
 
 Without that the person is told what was left out. A project can never switch `bypassPermissions` on.
 
-Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails, takes longer than its `timeout` (60 seconds) or answers with JSON that is broken or decides something unknown refuses nothing, and the person is told.
+Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails, takes longer than its `timeout` (60 seconds) or answers with JSON that is broken or decides something unknown refuses nothing, and the person is told. `UserPromptSubmit` judges a message added to a running turn too; one it refuses is not kept in the conversation.
 
 MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth are not supported. The first turn waits ten seconds for them. One that is not there is tried again in the background, a program once and an address for an hour and a half; `/status` says why it is missing, and the model is told which are missing and what the others say of their tools. A tool is named `mcp__<server>__<tool>` with `_` for every letter but A-Z, a-z, 0-9, `_` and `-`; where two would have one name, those not called so themselves have eight more characters at the end, so allow and deny rules for them name that.
 

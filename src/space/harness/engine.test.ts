@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assemble, type HarnessOptions } from "./assemble.ts";
@@ -129,6 +129,90 @@ test("the model reads what an MCP server says of its tools; one that comes later
   expect(system()).toBe(before);
 });
 
+test("/clear stops the old conversation's agents and says so; its commands go on, and the new one knows them", async () => {
+  script(
+    { tools: [
+      { name: "Agent", input: { description: "delete logs", prompt: "OLD JOB", run_in_background: true } },
+      { name: "Bash", input: { command: "until [ -f go.txt ]; do sleep 0.05; done; echo built", description: "build", run_in_background: true } },
+    ] },
+    { when: (r) => of(r, "OLD JOB"), hang: true },
+    "Both work.",
+    "I see it.",
+    { when: (r) => lastWords(r.messages).includes("built"), text: "It is built." },
+  );
+  const { say, lines, engine } = await start();
+  await say("start both");
+  await until(() => model.requests.some((r) => of(r, "OLD JOB")), "the agent's request");
+  const asked = model.requests.length;
+  const jobs = lines.filter((l) => l.subtype === "task_started").map((l) => l.task_id as string);
+  const { result } = await say("/clear");
+  expect(result).toContain("delete logs");
+  expect(result).toContain("build");
+  expect(model.requests.length).toBe(asked);
+  // Under the new conversation's id, or a client would keep the list with the one that is gone.
+  expect(lines.filter((l) => l.subtype === "task_updated")).toMatchObject([{ task_id: jobs[0], patch: { status: "stopped" }, session_id: engine.sessionId }]);
+  await say("what runs?");
+  expect(sent()).toContain(jobs[1]!);
+  expect(sent()).not.toContain(jobs[0]!);
+  await Bun.write(join(cwd, "go.txt"), "");
+  await until(() => lines.at(-1)!.result === "It is built.", "the command's report");
+  expect(sent().split("still running").length).toBe(2);
+});
+
+test("a resumed conversation is told once which background work ended without a report; a fork is not", async () => {
+  const shell = (description: string, command: string) => ({ name: "Bash", input: { command, description, run_in_background: true } });
+  script(
+    { tools: [
+      { name: "Agent", input: { description: "research", prompt: "LONG JOB", name: "res", run_in_background: true } },
+      shell("quick one", "until [ -f quick.txt ]; do sleep 0.05; done"),
+      shell("dev server", "sleep 30"),
+      shell("watcher", "sleep 31"),
+    ] },
+    { when: (r) => of(r, "LONG JOB"), hang: true },
+    "They work.",
+  );
+  const first = await start();
+  await first.say("start them");
+  const jobs = Object.fromEntries(first.lines.filter((l) => l.subtype === "task_started").map((l) => [l.description, l.task_id as string]));
+  // One is stopped and one reports; the others are what is lost.
+  script({ tools: [{ name: "KillShell", input: { shell_id: jobs.watcher! } }] }, "Stopped.", "The quick one is done.");
+  await first.say("stop the watcher");
+  await Bun.write(join(cwd, "quick.txt"), "");
+  await until(() => first.lines.at(-1)!.result === "The quick one is done.", "the quick one's report");
+  const id = first.engine.sessionId;
+  await first.close();
+
+  const asked = async (o: Partial<HarnessOptions>) => {
+    script("As I was told.", "Still.");
+    const h = await start({ resume: id, ...o });
+    await h.say("how is it going?");
+    const told = () => /<system-reminder>\n(This conversation goes on in a new process[\s\S]*?)<\/system-reminder>/.exec(model.requests.at(-1)!.messages.at(-1)!.content.map((b) => (b.type === "text" ? b.text : "")).join("\n"))?.[1];
+    const once = told();
+    await h.say("and now?");
+    expect(told()).toBeUndefined();
+    await h.close();
+    return once;
+  };
+  expect(await asked({ fork: true })).toBeUndefined();
+  const told = (await asked({}))!;
+  expect(told).toContain(`research, agent "res" (${jobs.research})`);
+  expect(told).toContain(`dev server (${jobs["dev server"]})`);
+  expect(told).not.toContain(jobs["quick one"]!);
+  expect(told).not.toContain(jobs.watcher!);
+  expect(await asked({})).toBeUndefined();
+});
+
+test("so it is with a command that went on into the conversation after a /clear", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 30", run_in_background: true } }] }, "It runs.", "Hello.", "It ended.");
+  const { say, engine, close } = await start();
+  await say("start it");
+  await say("/clear");
+  await say("hello");
+  await close();
+  await (await start({ resume: engine.sessionId })).say("and now?");
+  expect(sent()).toMatch(/last one ended does not report any more:\\n- sleep 30 \(bash_\w{5}\)\\n/);
+});
+
 test("an agent works on its own messages and tools; its lines carry the call, its tokens the bill", async () => {
   await Bun.write(join(cwd, "a.txt"), "alpha\n");
   script(
@@ -206,6 +290,55 @@ test("a hook of the person's settings refuses a call; settings that cannot be re
   await say("run it");
   expect(sent()).toContain("no shells here");
   expect(start({ settings: "{ broken" })).rejects.toThrow("--settings");
+});
+
+/** A UserPromptSubmit hook that lets no message with SECRET through. */
+const noSecrets = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "grep -q SECRET && { echo 'no secrets' >&2; exit 2; } || echo 'the hook saw it'" }] }] } });
+
+test("a message a hook held back never reaches the model, also not with the next one or after a restart", async () => {
+  script("Hello.", "Still here.");
+  const { say, lines, engine } = await start({ settings: noSecrets });
+  const asked = model.requests.length;
+  expect(await say("my SECRET is 1")).toMatchObject({ is_error: false, result: expect.stringContaining("no secrets") });
+  expect(model.requests.length).toBe(asked);
+  // Nothing was said yet, but the client has the id.
+  await (await start({ resume: engine.sessionId })).say("/status");
+  expect(lines.filter((l) => l.isReplay).map((l) => l.message.content)).toEqual(["my SECRET is 1"]);
+  await say("hello");
+  expect(sent()).toContain("the hook saw it");
+  expect(sent()).not.toContain("SECRET");
+  await (await start({ resume: engine.sessionId })).say("and now?");
+  expect(sent()).toContain("hello");
+  expect(sent()).not.toContain("SECRET");
+});
+
+test("the hook judges a message added to a running turn too", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] }, "Heard one.");
+  const { say, lines, engine } = await start({ settings: noSecrets });
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  for (const text of ["the SECRET is 2", "and be quick"]) engine.say(message(text));
+  expect((await turn).result).toBe("Heard one.");
+  expect(sent()).not.toContain("SECRET");
+  expect(sent()).toContain("and be quick");
+  expect(sent().match(/the hook saw it/g)).toHaveLength(2);
+  expect(repliedTo(lines).sort()).toEqual(["and be quick", "the SECRET is 2", "work"]);
+  expect(lines.some((l) => l.message?.model === "<synthetic>" && l.message.content[0].text.includes("no secrets"))).toBe(true);
+});
+
+test("a stop while the hook thinks leaves the message to a turn of its own", async () => {
+  const slow = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "grep -q SECRET && { sleep 0.5; echo 'no secrets' >&2; exit 2; } || exit 0" }] }] } });
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.2", description: "wait" } }] });
+  const { say, lines, engine } = await start({ settings: slow });
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  engine.say(message("the SECRET is 3"));
+  await until(() => lines.some((l) => l.type === "user" && l.message.content[0]?.type === "tool_result"), "its result");
+  await Bun.sleep(50);
+  engine.interrupt();
+  expect((await turn).result).toContain("no secrets");
+  expect(repliedTo(lines)).toEqual(["work", "the SECRET is 3"]);
+  expect(await Bun.file(fileOf(engine.sessionId)).text()).not.toContain("SECRET");
 });
 
 test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {
@@ -326,7 +459,7 @@ test("a file larger than a small window is read in parts, not again and again", 
     model.push(step as Script);
     return { tools: [{ name: "Read", input: { file_path: path, offset: next } }], usage };
   };
-  script({ when: (r) => JSON.stringify(r.messages.at(-1)).includes("Write a handover"), times: Infinity, text: "SUMMARY: large.txt is read in parts.", usage }, step as Script);
+  script({ when: (r) => JSON.stringify(r.messages.at(-1)).includes("Write a handover") && JSON.stringify(r.messages).includes("large.txt"), times: Infinity, text: "SUMMARY: large.txt is read in parts.", usage }, step as Script);
   const env = { PATH: process.env.PATH, HOME: person, ANTHROPIC_BASE_URL: server.url, ANTHROPIC_AUTH_TOKEN: "test-token", SPACE_HARNESS_CONTEXT: "32000" };
   const { say, lines } = await start({ env });
   expect(await say("read large.txt to its end")).toMatchObject({ is_error: false, result: "All read." });
@@ -371,4 +504,32 @@ test("in a window of 128,000 tokens too it is said once that a summary is near",
   expect(sent().split("replaced by a summary").length).toBe(2);
   expect(JSON.stringify(model.requests.at(-3)!.messages)).not.toContain("replaced by a summary");
   expect(lines.some((l) => l.subtype === "compact_boundary")).toBe(false);
+});
+
+/** The conversation's file, wherever its folder is. */
+const fileOf = (id: string) => join(home, "sessions", readdirSync(join(home, "sessions"), { recursive: true }).map(String).find((f) => f.endsWith(`${id}.jsonl`))!);
+const message = (text: string) => ({ raw: text, content: text ? [{ type: "text" as const, text }] : [] });
+const repliedTo = (lines: Ev[]) => lines.filter((l) => l.isReplay).map((l) => l.message.content);
+
+test("each message is said back once, also an empty one and those that cannot be saved", async () => {
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] }, "Read.");
+  const { engine, lines, say } = await start();
+  const turn = say("work");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  for (const text of ["", "and this"]) engine.say(message(text));
+  expect((await turn).result).toBe("Read.");
+  expect(repliedTo(lines)).toEqual(["work", "", "and this"]);
+
+  // A folder in the file's place: nothing can be written there any more.
+  lines.length = 0;
+  script({ tools: [{ name: "Bash", input: { command: "sleep 0.3", description: "wait" } }] });
+  const asked = say("again");
+  await until(() => lines.some((l) => l.type === "assistant"), "the call");
+  const file = fileOf(engine.sessionId);
+  rmSync(file);
+  mkdirSync(file);
+  for (const text of ["one", "two"]) engine.say(message(text));
+  expect(await asked).toMatchObject({ is_error: true, result: expect.stringContaining("could not be saved") });
+  expect(repliedTo(lines)).toEqual(["again", "one", "two"]);
+  rmSync(file, { recursive: true });
 });

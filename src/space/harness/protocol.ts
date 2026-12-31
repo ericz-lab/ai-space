@@ -142,9 +142,9 @@ export class Lines {
     return this.line({ type: "system", subtype: "status", status: null, permissionMode: mode });
   }
 
-  /** A message of the person's when it is read, said back for a client that asked for it (`--replay-user-messages`). */
+  /** A message of the person's when it is read, said back for a client that asked for it (`--replay-user-messages`). Pictures without their bytes: the client has them, and together they are more than it reads in one line (live.ts `MAX_EVENT_LINE`). */
   replay(raw: unknown, uuid?: string): Line {
-    return this.line({ type: "user", message: { role: "user", content: raw }, parent_tool_use_id: null, isReplay: true, timestamp: now() }, uuid);
+    return this.line({ type: "user", message: { role: "user", content: Array.isArray(raw) ? raw.map(withoutBytes) : raw }, parent_tool_use_id: null, isReplay: true, timestamp: now() }, uuid);
   }
 
   /** A report the agent took in while a turn ran: never the person's words. */
@@ -247,6 +247,11 @@ export class Lines {
     });
   }
 }
+
+const withoutBytes = (block: unknown): unknown => {
+  const b = fieldsOrNull(block), source = b?.type === "image" ? fieldsOrNull(b.source) : null;
+  return b && source ? { ...b, source: { ...source, data: "" } } : block;
+};
 
 const taskType = (j: JobView) => (j.kind === "bash" ? "local_bash" : j.kind === "agent" ? "local_agent" : "session");
 const jobSummary = (j: JobView) => `${j.kind === "bash" ? "Background command" : j.kind === "agent" ? "Agent" : "Session"} "${j.description}" ${j.status}${j.summary ? `: ${j.summary}` : ""}`.slice(0, 500);

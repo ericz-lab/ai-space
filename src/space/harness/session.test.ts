@@ -120,6 +120,39 @@ for (let i = 0; i < 60; i++) s.append({ type: "message", message: { role: i % 2 
   expect(new Set(branch.map((w) => w.split(": ")[1]![0])).size).toBe(1);
 });
 
+test("what another process added is read again, but never in the place of what this one has said since", () => {
+  const { store } = fresh();
+  const s = store.create({ cwd, id: "s" });
+  say(s, user("one"));
+  say(s, assistant("two"));
+  s.reread!();
+  const other = store.open(cwd, "s")!;
+  say(other, user("the code is 42"));
+  say(other, assistant("noted"));
+  s.reread!();
+  expect(words(s.context())).toEqual(["user: one", "assistant: two", "user: the code is 42", "assistant: noted"]);
+  say(s, user("which code?"));
+  expect(words(store.open(cwd, "s")!.context()).at(-1)).toBe("user: which code?");
+  // Both went on at the same time.
+  say(other, user("theirs"));
+  s.reread!();
+  expect(words(s.context()).at(-1)).toBe("user: which code?");
+});
+
+test("of two branches the one the person spoke on last is opened, not the one written to last", () => {
+  const { store } = fresh();
+  const s = store.create({ cwd, id: "s" });
+  say(s, user("first"));
+  say(s, assistant(call("a")));
+  // This process is left behind in its command while another one answers the person.
+  const next = store.open(cwd, "s")!;
+  say(next, user("second"));
+  say(next, assistant("answer"));
+  say(s, user(result("a")));
+  s.append({ type: "message", meta: true, message: user("[Request interrupted by user]") });
+  expect(words(store.open(cwd, "s")!.context()).slice(2)).toEqual(["user: result a | second", "assistant: answer"]);
+});
+
 test("a fork is a copy up to a message; the original does not hear of it", () => {
   const { home, store } = fresh();
   const s = store.create({ cwd, name: "bot" });

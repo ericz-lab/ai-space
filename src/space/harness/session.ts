@@ -3,7 +3,7 @@
  *
  * The file only grows. Every line names the one before it, so the lines are a tree: a rewind goes on from an earlier
  * line and leaves the later ones in the file, and two processes that write to the same session make two branches, never
- * a broken file. A line is one `write` in append mode; one cut off by a crash is skipped by the reader, and the next
+ * a broken file; the one the person spoke on last is opened again. A line is one `write` in append mode; one cut off by a crash is skipped by the reader, and the next
  * line begins on a line of its own. Opening and reading write nothing.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, writeSync } from "node:fs";
@@ -93,20 +93,22 @@ function readLines(text: string): { head: SessionHead | undefined; entries: Sess
   return { head: first, entries };
 }
 
-/** Whole lines in one write, on a line of their own even when a crash left half of one. */
-function appendLines(file: string, lines: unknown[]): void {
+/** Whole lines in one write, on a line of their own even when a crash left half of one. Answers the file's size before and after. */
+function appendLines(file: string, lines: unknown[]): { before: number; after: number } {
   // "a+": the last byte is read, and every write goes to the end wherever another process has moved it to.
-  const fd = openSync(file, "a+", 0o600);
+  let fd: number | undefined;
   try {
+    fd = openSync(file, "a+", 0o600);
     const { size } = fstatSync(fd);
     const last = Buffer.alloc(1);
     const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10;
     const bytes = Buffer.from(`${torn ? "\n" : ""}${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
     if (writeSync(fd, bytes) !== bytes.length) throw new Error("the disk is full");
+    return { before: size, after: size + bytes.length };
   } catch (e) {
     throw new Error(`the conversation could not be saved in ${file}: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
-    closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -116,16 +118,19 @@ class StoredSession implements Session {
   private branch: SessionEntry[];
   /** What a new file begins with. Null once the file is there. */
   private unwritten: SessionEntry[] | null;
+  /** The file's size as far as this process knows what is in it. */
+  private known: number;
 
-  /** `file: null`: only in memory. */
+  /** `file: null`: only in memory. `size`: the file's when `entries` were read from it, null when it is not there. */
   constructor(
     readonly head: SessionHead,
     readonly file: string | null,
     entries: SessionEntry[],
-    exists: boolean,
+    size: number | null,
   ) {
     this.branch = entries;
-    this.unwritten = exists ? null : [...entries];
+    this.unwritten = size === null ? [...entries] : null;
+    this.known = size ?? 0;
   }
 
   entries(): SessionEntry[] {
@@ -149,14 +154,36 @@ class StoredSession implements Session {
     return e;
   }
 
-  /** An empty conversation leaves no file: it gets one with its first entry. */
+  /** An empty conversation leaves no file until somebody has its id: it gets one with its first entry, or at the end of its first turn. */
   save(more: SessionEntry[] = []): void {
     if (!this.file) return;
     if (this.unwritten) {
       mkdirSync(join(this.file, ".."), { recursive: true, mode: 0o700 });
-      appendLines(this.file, [this.head, ...this.unwritten, ...more]);
+      this.write(this.file, [this.head, ...this.unwritten, ...more]);
       this.unwritten = null;
-    } else if (more.length) appendLines(this.file, more);
+    } else if (more.length) this.write(this.file, more);
+  }
+
+  private write(file: string, lines: unknown[]): void {
+    const { before, after } = appendLines(file, lines);
+    // Else somebody else has written too, and the size stays one that `reread` finds changed.
+    if (before === this.known) this.known = after;
+  }
+
+  reread(): void {
+    if (!this.file || this.unwritten) return;
+    let bytes: Buffer;
+    try {
+      if (statSync(this.file).size === this.known) return;
+      bytes = readFileSync(this.file);
+    } catch {
+      return; // the next line that is written says what is wrong
+    }
+    this.known = bytes.length;
+    const { entries } = readLines(bytes.toString("utf8"));
+    const branch = branchOf(entries, leafOf(entries));
+    const own = this.branch.at(-1);
+    if (!own || branch.some((e) => e.uuid === own.uuid)) this.branch = branch;
   }
 }
 
@@ -178,6 +205,23 @@ const upTo = (entries: SessionEntry[], at: string): SessionEntry[] => {
   if (end < 0) throw new Error(`this conversation has no message ${at}`);
   return entries.slice(0, end + 1);
 };
+
+/**
+ * Where a conversation goes on: at the end of the branch the person spoke on last. Not simply at the last line: a
+ * process left behind (its Server was killed) may still write to an old branch while another one has answered since.
+ */
+function leafOf(entries: SessionEntry[]): SessionEntry | undefined {
+  const last = entries.findLastIndex((e) => e.type === "message" && !e.meta && e.message.role === "user" && !e.message.content.some((b) => b.type === "tool_result"));
+  if (last < 0) return entries.at(-1);
+  let leaf = entries[last]!;
+  const after = new Set([leaf.uuid]);
+  for (const e of entries.slice(last + 1)) {
+    if (e.parent === null || !after.has(e.parent)) continue;
+    after.add(e.uuid);
+    leaf = e;
+  }
+  return leaf;
+}
 
 /** The lines from the first to `leaf`, oldest first. Parents come before their children in the file, so there is no way round in a circle. */
 function branchOf(entries: SessionEntry[], leaf: SessionEntry | undefined): SessionEntry[] {
@@ -205,30 +249,30 @@ export function createSessionStore(home: string): SessionStore {
       if (!validId(id)) throw new Error(`"${id}" cannot be a session id: letters, digits, "-" and "_" only`);
       const file = fileOf(cwd, id);
       if (existsSync(file)) throw new Error(`session ${id} is there already; resume it instead`);
-      return new StoredSession(newHead(cwd, id, more), file, [], false);
+      return new StoredSession(newHead(cwd, id, more), file, [], null);
     },
 
     open(cwd, id) {
       if (!validId(id)) return null;
       const file = fileOf(cwd, id);
-      let text: string;
+      let bytes: Buffer;
       try {
-        text = readFileSync(file, "utf8");
+        bytes = readFileSync(file);
       } catch {
         return null;
       }
-      const read = readLines(text);
+      const read = readLines(bytes.toString("utf8"));
       if (!read.head && !read.entries.length) return null;
       // A damaged head costs its name, not the conversation.
       const own = read.head ?? { ...newHead(cwd, id, {}), at: read.entries[0]!.at };
-      return new StoredSession({ ...own, id }, file, branchOf(read.entries, read.entries.at(-1)), true);
+      return new StoredSession({ ...own, id }, file, branchOf(read.entries, leafOf(read.entries)), bytes.length);
     },
 
     fork(session, { at, keep = true } = {}) {
       const entries = at === undefined ? session.entries() : upTo(session.entries(), at);
       const id = crypto.randomUUID();
       const { cwd, name } = session.head;
-      const copy = new StoredSession(newHead(cwd, id, { from: session.head.id, ...(name ? { name } : {}) }), keep ? fileOf(cwd, id) : null, entries, false);
+      const copy = new StoredSession(newHead(cwd, id, { from: session.head.id, ...(name ? { name } : {}) }), keep ? fileOf(cwd, id) : null, entries, null);
       if (entries.length) copy.save();
       return copy;
     },
@@ -236,7 +280,7 @@ export function createSessionStore(home: string): SessionStore {
     rewind(session, at) {
       const entries = at === null ? [] : upTo(session.entries(), at);
       const file = session instanceof StoredSession ? session.file : null;
-      return new StoredSession(session.head, file, entries, file !== null && existsSync(file));
+      return new StoredSession(session.head, file, entries, (file !== null && statSync(file, { throwIfNoEntry: false })?.size) || null);
     },
 
     latest(cwd) {

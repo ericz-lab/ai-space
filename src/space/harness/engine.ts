@@ -1,4 +1,4 @@
-import { fieldsOrNull } from "../decode.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { AgentEnd, AgentRun } from "./agents.ts";
 import { AgentSession } from "./agent-session.ts";
 import { compactAt, contextTokens } from "./compact.ts";
@@ -109,6 +109,7 @@ const ASIDE_TURNS = 10;
 const ASIDE_TOOLS = new Set(["Read", "Glob", "Grep", "Bash", "WebFetch", "Skill"]);
 /** The rules see only a folder written to; the person says yes to more than that (tools/sessions.ts). */
 const STARTS = "it starts another session, which works on by itself and may change files in its folder without asking you";
+const HANDED_OVER = "Background commands started before this conversation are still running";
 const CLOSED = "Nobody can answer any more: the person's side has closed. Go on without this call, and say in your answer what was left out.";
 
 export class Engine {
@@ -117,8 +118,12 @@ export class Engine {
   private readonly lines: Lines;
   private readonly client: ModelClient;
   private readonly queue: Said[] = [];
+  /** Taken from the queue and not said back yet. A client counts on one line for each message (claude-live.ts `steers`). */
+  private readonly taken = new Set<Said>();
   private readonly reports: { job: JobView; text: string }[] = [];
   private mail = false;
+  /** What the agent must be told of work begun before this conversation. Said once, with the first turn. */
+  private news: string | undefined;
   private running: { stop: AbortController; done: Promise<void> } | null = null;
   private readonly cards = new Map<string, (answer: PersonAnswer) => void>();
   private serial = 0;
@@ -156,6 +161,7 @@ export class Engine {
       },
     };
     this.conv = p.conversation;
+    this.news = lostJobs(this.conv.session);
     this.fit = this.fitOf(this.conv.session, () => p.state.model, () => this.todos());
     this.conv.presence.onMail(() => this.mailCame());
   }
@@ -267,7 +273,7 @@ export class Engine {
 
   private pump(): void {
     if (this.running || this.closed) return;
-    const said = this.queue.shift();
+    const said = this.take();
     if (!said && !this.reports.length && !this.mail) return this.settled();
     const stop = new AbortController();
     this.startedAt = performance.now();
@@ -289,26 +295,41 @@ export class Engine {
     this.running = { stop, done };
   }
 
+  private take(): Said | undefined {
+    const said = this.queue.shift();
+    if (said) this.taken.add(said);
+    return said;
+  }
+
+  /** `uuid`: the session's entry; none for a message that is not kept. */
+  private sayBack(said: Said, uuid?: string): void {
+    if (this.taken.delete(said) && this.p.replays) this.p.out(this.lines.replay(said.raw, uuid));
+  }
+
+  /** A message a hook keeps from the model: not in the conversation either, or the model would read it with the next one. */
+  private heldBack(said: Said, why: string): string {
+    const words = `A hook of this project did not let the message through: ${why}`;
+    this.sayBack(said);
+    this.p.out(this.lines.own(words));
+    return words;
+  }
+
   private async personTurn(said: Said, signal: AbortSignal): Promise<void> {
-    const { p } = this;
     const command = commandOf(said);
     if (command?.name === "clear") await this.clear();
     await this.begin(signal);
     if (command) {
-      if (p.replays) p.out(this.lines.replay(said.raw));
+      this.sayBack(said);
       return this.commandTurn(command, signal);
     }
     if (!said.content.length) return this.end({ reason: "error", error: "The message is empty." });
     const text = wordsOf(said.content);
     const hook = await this.conv.hooks.prompt?.(text, signal);
+    if (hook?.block) return this.end({ reason: "done", text: this.heldBack(said, hook.block) });
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
-    if (p.replays) p.out(this.lines.replay(said.raw, entry.uuid));
-    if (hook?.block) {
-      const words = `A hook of this project did not let the message through: ${hook.block}`;
-      p.out(this.lines.own(words));
-      return this.end({ reason: "done", text: words });
-    }
+    this.sayBack(said, entry.uuid);
+    this.tellNews();
     if (skill) this.meta(reminder(skill));
     if (hook?.context) this.meta(reminder(hook.context));
     await this.work(signal);
@@ -320,6 +341,7 @@ export class Engine {
     const mails = this.takeMail();
     if (!reports.length && !mails.length) return;
     await this.begin(signal);
+    this.tellNews();
     for (const { job, text } of reports) {
       this.meta({ type: "text", text });
       this.p.out(this.lines.jobEnded(job));
@@ -337,6 +359,11 @@ export class Engine {
     return this.conv.session.append({ type: "message", meta: true, message: { role: "user", content: [block] } }).uuid;
   }
 
+  private tellNews(): void {
+    if (this.news) this.meta(reminder(this.news));
+    this.news = undefined;
+  }
+
   private async skillIn(text: string): Promise<string | undefined> {
     return /^\s*\//.test(text) ? (await expandSkill(await this.p.skills(), text))?.text : undefined;
   }
@@ -345,6 +372,7 @@ export class Engine {
     const { p } = this;
     // A stop must not wait for a slow server.
     await Promise.race([p.ready(), aborted(signal)]);
+    this.conv.session.reread?.();
     this.conv.reminders.turn();
     p.out(
       this.lines.init({
@@ -374,6 +402,14 @@ export class Engine {
     const ok = r.reason === "done";
     const text = r.reason === "aborted" ? "" : (r.error ?? r.text ?? "");
     this.last = { ok, text };
+    // Ended over a message before it was in the conversation (a full disk).
+    for (const said of this.taken) this.sayBack(said);
+    // The client has the id now and may resume it, also after a turn that kept nothing (`/clear`, a message a hook held back).
+    try {
+      this.conv.session.save?.();
+    } catch {
+      /* the first entry tries again, and says why it cannot */
+    }
     this.p.out(
       this.lines.result({
         subtype: ok ? "success" : r.reason === "max_turns" ? "error_max_turns" : "error_during_execution",
@@ -461,7 +497,7 @@ export class Engine {
       permissions: p.permissions,
       ...(this.asks ? { ask: (r, stop) => this.card(r, stop) } : {}),
       hooks: conv.hooks,
-      incoming: () => this.incoming(read),
+      incoming: () => this.incoming(read, signal),
       // An agent in the background may be at one of the steps; its report begins the next turn.
       unfinished: (reply) => (this.agentsRun() ? undefined : conv.reminders.unfinished(this.todos(), reply, p.state.mode)),
       compaction: this.fit,
@@ -474,7 +510,7 @@ export class Engine {
         if (e.type === "compacted") return this.compacted(e);
         if (e.type !== "incoming") return this.tell(e);
         const said = read.get(e.incoming);
-        if (said && p.replays) p.out(this.lines.replay(said.raw, e.uuid));
+        if (said) this.sayBack(said, e.uuid);
         if (e.incoming.kind === "job" || e.incoming.kind === "mail") p.out(this.lines.notice(wordsOf(e.incoming.content), e.uuid));
       },
     };
@@ -499,18 +535,34 @@ export class Engine {
   }
 
   /** What is read before the next model call. */
-  private async incoming(read: Map<Incoming, Said>): Promise<Incoming[]> {
+  private async incoming(read: Map<Incoming, Said>, signal: AbortSignal): Promise<Incoming[]> {
     const { p, conv } = this;
     const out: Incoming[] = [];
     const remind = (text: string | undefined) => void (text && out.push({ kind: "reminder", content: [reminder(text)] }));
     // A command waits for the turn's end, and what was said after it waits behind it.
     while (this.queue.length && !commandOf(this.queue[0]!)) {
-      const said = this.queue.shift()!;
-      if (!said.content.length) continue;
+      const said = this.take()!;
+      if (!said.content.length) {
+        this.sayBack(said);
+        continue;
+      }
+      const text = wordsOf(said.content);
+      const hook = await conv.hooks.prompt?.(text, signal);
+      // The hook was stopped with the turn and has not judged it: the next turn asks again.
+      if (signal.aborted) {
+        this.taken.delete(said);
+        this.queue.unshift(said);
+        break;
+      }
+      if (hook?.block) {
+        this.heldBack(said, hook.block);
+        continue;
+      }
       const incoming: Incoming = { kind: "person", content: said.content };
       read.set(incoming, said);
       out.push(incoming);
-      remind(await this.skillIn(wordsOf(said.content)));
+      remind(await this.skillIn(text));
+      remind(hook?.context);
     }
     for (const { text } of this.reports.splice(0)) out.push({ kind: "job", content: [{ type: "text", text }] });
     for (const text of this.takeMail()) out.push({ kind: "mail", content: [{ type: "text", text }] });
@@ -608,10 +660,31 @@ export class Engine {
     this.conv.presence.state("busy");
     this.touched.length = 0;
     this.writes = 0;
+    this.news = undefined;
+  }
+
+  /**
+   * After `/clear`: agents and swarms of the old conversation are stopped, for nobody would know what their reports
+   * and questions are about. Its background commands go on, a dev server mostly, and report to the new one.
+   */
+  private leave(): string {
+    const { jobs } = this.p;
+    const running = jobs.list().filter((j) => j.status === "running");
+    const agents = running.filter((j) => j.kind === "agent"), commands = running.filter((j) => j.kind !== "agent");
+    for (const j of agents) jobs.stop(j.id);
+    this.reports.splice(0, this.reports.length, ...this.reports.filter((r) => r.job.kind !== "agent"));
+    const name = (j: JobView) => `${j.description.replace(/\s+/g, " ")} (${j.id})`;
+    const named = (list: JobView[]) => list.map(name).join("; ");
+    if (commands.length) this.news = `${HANDED_OVER}:\n${commands.map((j) => `- ${name(j)}`).join("\n")}\nBashOutput shows what one wrote, KillShell stops it, and you are told when it ends.`;
+    return [agents.length ? `Stopped with the old conversation: ${named(agents)}.` : "", commands.length ? `Still running: ${named(commands)}.` : ""].filter(Boolean).join("\n");
   }
 
   private async commandTurn(c: Command, signal: AbortSignal): Promise<void> {
-    if (c.name === "clear") return this.end({ reason: "done" });
+    if (c.name === "clear") {
+      const words = this.leave();
+      if (words) this.p.out(this.lines.own(words));
+      return this.end({ reason: "done", text: words });
+    }
     if (c.name === "compact") {
       const error = await this.compact(c.args, signal);
       return this.end(error === null ? { reason: "done" } : { reason: signal.aborted ? "aborted" : "error", error });
@@ -773,6 +846,42 @@ function commandOf(said: Said): Command | null {
   if (said.content.length !== 1) return null;
   const m = COMMAND_RE.exec(wordsOf(said.content).trim());
   return m ? { name: m[1] as Command["name"], args: (m[2] ?? "").trim() } : null;
+}
+
+/** The words of a call that started a job, with its id: tools/bash.ts, tools/swarm.ts, agents.ts. */
+const STARTED = /(?:\(job |in the background as )((?:agent|bash)_[a-z0-9]{5})\b/;
+
+/**
+ * What the conversation, opened again, still takes for running: background work begun in it of which no report came,
+ * for it ended with its process. What stands in a fork from before the copy is the original's, where it may still run.
+ */
+function lostJobs(session: Session): string | undefined {
+  const calls = new Map<string, Fields>();
+  const open = new Map<string, string>();
+  for (const e of session.entries()) {
+    if (e.type !== "message" || e.at <= session.head.at) continue;
+    for (const b of e.message.content) {
+      if (b.type === "tool_use") {
+        const input = fieldsOrNull(b.input) ?? {};
+        // Only a call for the background: another one's output may say anything.
+        if (b.name === "SendMessage" || [input.run_in_background, input.background, input.is_background].some((v) => String(v) === "true")) calls.set(b.id, input);
+        if (b.name === "KillShell") for (const id of open.keys()) if (Object.values(input).includes(id)) open.delete(id);
+      } else if (b.type === "tool_result") {
+        const input = calls.get(b.tool_use_id), text = typeof b.content === "string" ? b.content : "";
+        const id = input && STARTED.exec(text)?.[1];
+        if (!id) continue;
+        const what = [input.description, input.goal, input.command, input.message].find((v) => typeof v === "string");
+        const agent = /agent "[^"\n]+"/.exec(text)?.[0];
+        open.set(id, `${String(what ?? "").replace(/\s+/g, " ").slice(0, 100)}${agent ? `, ${agent}` : ""} (${id})${input.isolation === "worktree" ? "; what it changed is in its worktree, which `git worktree list` shows" : ""}`);
+      } else if (e.meta && b.type === "text") {
+        if (b.text.includes(HANDED_OVER)) for (const [, what, id] of b.text.matchAll(/^- (.*) \((bash_[a-z0-9]{5})\)$/gm)) open.set(id!, `${what} (${id})`);
+        // Its report, or that it was lost.
+        else for (const id of open.keys()) if (b.text.includes(id)) open.delete(id);
+      }
+    }
+  }
+  if (!open.size) return undefined;
+  return `This conversation goes on in a new process. What still ran in the background when the last one ended does not report any more:\n${[...open.values()].map((l) => `- ${l}`).join("\n")}\nDo not wait for it. Part of its work may be done: look before you start it again, and tell the person when it matters for what they asked.`;
 }
 
 const wordsOf = (content: Block[]): string => content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
