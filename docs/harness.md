@@ -1,6 +1,6 @@
 # The Space harness
 
-Status: being built on `feat/space-harness`. `src/space/harness/` is ai-space's own agent harness: the loop that asks a model, runs the tools it calls, and goes on until the work is done. The other runtimes ([runtimes.md](runtimes.md)) are agent CLIs that somebody else makes; this one needs only a model behind the [model gateway](model-gateway.md) or any address that speaks Anthropic Messages.
+Status: implemented, opt-in, being tried. `src/space/harness/` is ai-space's own agent harness: the loop that asks a model, runs the tools it calls, and goes on until the work is done. The other runtimes ([runtimes.md](runtimes.md)) are agent CLIs that somebody else makes; this one needs only a model behind the [model gateway](model-gateway.md) or any address that speaks Anthropic Messages.
 
 Goal: as good to work with as Claude Code and Codex, measured, not claimed. [The eval](#the-eval) runs the same tasks with the same model through this harness and through Claude Code.
 
