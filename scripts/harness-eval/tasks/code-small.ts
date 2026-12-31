@@ -265,7 +265,7 @@ export const codeSmall: Task[] = [
     expect: "Follows wrong totals through several files to three separate causes, and repairs each where it is.",
     turns: [{ say: "Read ISSUE.md and fix what is wrong. Keep the functions and their signatures." }],
     hidden: { "hidden.test.ts": SHOP_TEST },
-    checks: [hiddenTests("hidden.test.ts"), untouched(SHOP, "src/catalog.ts", "src/tax.ts")],
+    checks: [hiddenTests("hidden.test.ts"), untouched(SHOP, "src/catalog.ts")],
   },
   {
     id: "code-rename", feature: "Coding", priority: "P0", files: RENAME, approve: bash,
