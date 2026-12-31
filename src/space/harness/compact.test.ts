@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { compactAt, compactSession, contextTokens, needsCompact, trimOldResults } from "./compact.ts";
 import { Fit } from "./fit.ts";
 import { estimateTokens } from "./model.ts";
+import { cutMiddle } from "./output.ts";
 import { createSessionStore } from "./session.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { type Block, type Message, ModelError, type Session, type TokenUsage } from "./types.ts";
@@ -313,4 +314,18 @@ test("old results are trimmed when it pays, not one at every step", () => {
   }
   expect(steps).toBeGreaterThan(40);
   expect(changes).toBeWithin(1, 5);
+});
+
+test("the note for a trimmed result keeps the way to its text, and sends nobody to do a thing twice", () => {
+  const saved = cutMiddle("row\n".repeat(9000), 20_000, "/h/outputs/s/a b.txt");
+  const names: [string, string][] = [["Bash", saved], ["mcp__git__create_issue", "y".repeat(20_000)], ["Grep", "z".repeat(20_000)]];
+  const messages = [user("go"), ...names.flatMap(([name, content], i) => [assistant(call(`c${i}`, name)), user(result(`c${i}`, content))]), assistant("x".repeat(80_000)), user("next")];
+  const sent = trimOldResults(messages, { tokens: 90_000, trimmed: new Set(), model: "m", env: env(128_000) });
+  const [bash, issue, grep] = [2, 4, 6].map((i) => lastWords(sent.slice(0, i + 1)));
+  expect(bash).toContain("The whole output is in /h/outputs/s/a b.txt: Grep it, or Read it");
+  for (const note of [bash, issue]) {
+    expect(note).toContain("only if it changes nothing");
+    expect(note).not.toContain("again if you need it");
+  }
+  expect(grep).toContain("Call Grep again if you need it.");
 });

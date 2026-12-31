@@ -48,9 +48,14 @@ export function plainText(s: string): string {
 
 const count = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`;
 
+const whereWhole = (path: string) => `The whole output is in ${path}: Grep it, or Read it with offset and limit.`;
+
+/** The words of a cut result that say where the whole of it is, when they are there. */
+export const saidWhereWhole = (text: string): string | undefined => /^\[\.\.\. .* left out here\. (The whole output is in .+)\]$/m.exec(text)?.[1];
+
 /** `start` and `end` with a line between them that says what is missing and where it is. */
 function joined(start: string, end: string, missing: string, path: string | undefined): string {
-  const where = path ? ` The whole output is in ${path}: Grep it, or Read it with offset and limit.` : "";
+  const where = path ? ` ${whereWhole(path)}` : "";
   return `${start.replace(/\n$/, "")}\n\n[... ${missing} left out here.${where}]\n\n${end.replace(/^\n/, "")}`;
 }
 

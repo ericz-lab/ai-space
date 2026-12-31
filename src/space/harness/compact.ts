@@ -8,6 +8,7 @@
  */
 import { isFields } from "../decode.ts";
 import { contextWindow, estimateTokens, maxOutput } from "./model.ts";
+import { saidWhereWhole } from "./output.ts";
 import { type Block, type Effort, type Message, type ModelClient, ModelError, type ModelRequest, type Session, type SessionEntry, type Todo, type ToolSpec } from "./types.ts";
 
 type Env = Record<string, string | undefined>;
@@ -80,9 +81,14 @@ export function trimOldResults(messages: Message[], { tokens, trimmed, model, en
   });
 }
 
+/** They only look, so they may be called again to see the same. */
+const LOOKING = new Set(["Read", "Grep", "Glob", "WebFetch"]);
+
 function removed(result: Extract<Block, { type: "tool_result" }>, name: string): string {
   const text = plain(result.content);
-  return `[This old ${name} result (${text.length.toLocaleString("en-US")} characters) was removed to save room. Call ${name} again if you need it. It began with: ${text.slice(0, 200).replace(/\s+/g, " ")}]`;
+  const where = saidWhereWhole(text);
+  const again = LOOKING.has(name) ? `Call ${name} again if you need it.` : "The call was made: make it again only if it changes nothing.";
+  return `[This old ${name} result (${text.length.toLocaleString("en-US")} characters) was removed to save room.${where ? ` ${where}` : ""} ${again} It began with: ${text.slice(0, 200).replace(/\s+/g, " ")}]`;
 }
 
 const plain = (content: string | Block[]): string => (typeof content === "string" ? content : content.map((b) => (b.type === "text" ? b.text : "[picture]")).join("\n"));
