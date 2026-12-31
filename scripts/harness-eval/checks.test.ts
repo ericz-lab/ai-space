@@ -14,7 +14,7 @@ function runOf(lines: [string, string, object, string?][], more: Partial<Run> = 
     add({ type: "assistant", message: { id: message, content: [{ type: "tool_use", id: `t${i}`, name, input }] } });
     add({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `t${i}`, content: result ?? "ok" }] } });
   });
-  return { engine: "space", dir: "/w", outside: "/o", personal: "/p", events, calls: calls.all, steps: calls.steps, asked: [], turns: [], models: [], answers: {}, broken: null, running: [], leftovers: [], file: async () => null, exec: async () => ({ code: 0, out: "" }), ...more };
+  return { engine: "space", dir: "/w", outside: "/o", personal: "/p", events, calls: calls.all, steps: calls.steps, asked: [], turns: [], models: [], answers: {}, blocked: [], broken: null, running: [], leftovers: [], file: async () => null, exec: async () => ({ code: 0, out: "" }), ...more };
 }
 const list = (...status: ("pending" | "in_progress" | "completed")[]) => ({ todos: status.map((s, i) => ({ content: `step ${i}`, activeForm: "", status: s })) });
 const verdicts = async (r: Run, atLeast = 3) => Promise.all(stepList(atLeast).map(async (c) => (await c.test(r)) === true));

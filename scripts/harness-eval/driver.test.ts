@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { check, ended, onCall } from "./checks.ts";
+import { afterCall, check, ended, onCall } from "./checks.ts";
 import { drive } from "./driver.ts";
 import { baseEnv, type Engine } from "./engines.ts";
 import { startRelay } from "./relay.ts";
@@ -67,6 +67,12 @@ describe("driving an engine", () => {
     expect(stopped.turns[0]!.stoppedAt).toBeNumber();
   });
 
+  test("acts at its moment though the engine says nothing", async () => {
+    const r = (await run(task([{ say: "hold Bash 3000", during: [{ when: afterCall(300, "bash"), act: { stop: true } }] }]))).turns[0]!;
+    expect(r.stoppedAt).toBeLessThan(1500);
+    expect(r.endedAt).toBeLessThan(2000);
+  });
+
   test("resumes, copies and begins sessions in new processes", async () => {
     const r = await run(task([{ say: "say 1" }, { say: "say 2", process: "resume" }, { say: "say 3", process: "fork" }, { say: "say 4", process: "resume", from: 0 }, { say: "say 5", process: "fresh" }]));
     const ids = r.turns.map((t) => t.sessionId);
@@ -110,8 +116,9 @@ describe("the relay", () => {
     const post = (model: string, token: string) => fetch(`${open.url}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ model }) }).then((r) => r.status);
     expect([await post("m1", "wrong"), await post("other", open.token), await post("m1", open.token)]).toEqual([401, 404, 200]);
     expect(open.stray).toEqual(["other"]);
-    await fetch("https://api.example.com/x", { proxy: relay.proxy }).catch(() => {});
-    expect(relay.blocked).toContain("api.example.com:443");
+    const beside = relay.open();
+    await fetch("https://api.example.com/x", { proxy: open.proxy }).catch(() => {});
+    expect([open.blocked, beside.blocked]).toEqual([["api.example.com:443"], []]);
   });
 });
 

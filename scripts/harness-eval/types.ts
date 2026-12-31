@@ -80,6 +80,8 @@ export type Run = {
   running: string[];
   /** Commands of the engine still running after it was closed. */
   leftovers: string[];
+  /** Hosts beside the model that this run asked for. */
+  blocked: string[];
   file(path: string): Promise<string | null>;
   /** Run a command in the work directory, inside the outer sandbox. */
   exec(command: string, timeoutMs?: number): Promise<Exec>;

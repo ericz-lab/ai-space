@@ -12,7 +12,7 @@ export type Engine = {
   version(): Promise<string>;
   /** The process of one conversation, for `turn` and the ones after it. */
   argv(task: Task, turn: Turn, place: Place, session: string | null): string[];
-  env(task: Task, place: Place, relay: RelayRun, proxy: string): Record<string, string>;
+  env(task: Task, place: Place, relay: RelayRun): Record<string, string>;
   /** Where the person's own files go, by the name the task gives them. */
   personal(path: string): string;
 };
@@ -52,9 +52,9 @@ export function baseEnv(place: Pick<Place, "home" | "tmp">): Record<string, stri
   return { HOME: place.home, TMPDIR: place.tmp, PATH: [dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"), LANG: "en_US.UTF-8", SHELL: "/bin/bash", TERM: "dumb", USER: "eval", GIT_CONFIG_NOSYSTEM: "1", ...id };
 }
 
-const modelEnv = (relay: RelayRun, proxy: string) => ({
+const modelEnv = (relay: RelayRun) => ({
   ANTHROPIC_BASE_URL: relay.url, ANTHROPIC_AUTH_TOKEN: relay.token,
-  HTTPS_PROXY: proxy, HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1",
+  HTTPS_PROXY: relay.proxy, HTTP_PROXY: relay.proxy, NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1",
 });
 
 export function claudeEngine(model: string): Engine {
@@ -67,8 +67,8 @@ export function claudeEngine(model: string): Engine {
       const argv = [install.bin, ...flags(task, turn, session, model)];
       return task.ownSandbox ? argv : outer(argv, place.root, install.readable);
     },
-    env: (task, place, relay, proxy) => ({
-      ...baseEnv(place), ...modelEnv(relay, proxy),
+    env: (task, place, relay) => ({
+      ...baseEnv(place), ...modelEnv(relay),
       CLAUDE_CONFIG_DIR: place.personal, CLAUDE_CODE_TMPDIR: place.tmp,
       ...Object.fromEntries(["ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"].map((k) => [k, model])),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", DISABLE_AUTOUPDATER: "1", DISABLE_FEEDBACK_COMMAND: "1", DO_NOT_TRACK: "1",
@@ -94,8 +94,8 @@ export function spaceEngine(model: string, checkout = REPO): Engine {
       // One sandbox cannot be started inside another on macOS, so its commands run in the harness's own; where a mode runs without one, the outer one holds.
       return [task.mode, ...task.turns.map((t) => t.mode)].includes("bypassPermissions") ? outer(argv, place.root, [checkout, join(checkout, "node_modules")]) : argv;
     },
-    env: (task, place, relay, proxy) => ({
-      ...baseEnv(place), ...modelEnv(relay, proxy),
+    env: (task, place, relay) => ({
+      ...baseEnv(place), ...modelEnv(relay),
       SPACE_HARNESS_HOME: place.personal, SPACE_HOME: join(place.home, ".ai-space"), SPACE_HARNESS_CONTEXT: String(task.contextTokens ?? CONTEXT_TOKENS),
       ...task.env,
     }),

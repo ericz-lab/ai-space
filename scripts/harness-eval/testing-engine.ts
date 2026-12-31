@@ -6,6 +6,7 @@
  *   say <text>            an assistant's text
  *   call <Tool> <json>    a tool call and its result; `call! …` one whose result is an error
  *   both <Tool> <json>    a call of the same answer as the one before
+ *   hold <Tool> <ms>      a call that takes so long, without a word meanwhile
  *   ask <Tool> <json>     asks the person first; says what they answered
  *   wait                  until another message or a stop comes; says what came
  *   model                 one call of the model at ANTHROPIC_BASE_URL; says its status
@@ -34,6 +35,13 @@ async function step(line: string): Promise<void> {
     const id = `t${++serial}`;
     assistant([{ type: "tool_use", id, name: tool, input: d.decode(rest || "{}", d.fields, "the call") }]);
     out({ type: "user", session_id: session, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "done", ...(verb === "call!" ? { is_error: true } : {}) }] } });
+  }
+  if (verb === "hold") {
+    const id = `t${++serial}`;
+    assistant([{ type: "tool_use", id, name: tool, input: {} }]);
+    await Promise.race([Bun.sleep(Number(rest)), next()]);
+    inbox.length = 0;
+    out({ type: "user", session_id: session, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "done" }] } });
   }
   if (verb === "ask") {
     const id = `r${++serial}`;

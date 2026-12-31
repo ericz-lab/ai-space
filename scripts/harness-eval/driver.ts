@@ -68,13 +68,13 @@ export async function drive(engine: Engine, task: Task, relay: Relay): Promise<D
     if (code !== 0) throw new Error(`setup of ${task.id}: ${command}: ${out.slice(0, 500)}`);
   }
   const model = relay.open({ ...(task.fault ? { fault: task.fault } : {}), ...(task.pages ? { pages: task.pages } : {}) });
-  const conversation = new Conversation(engine, task, place, model, relay.proxy);
+  const conversation = new Conversation(engine, task, place, model);
   await conversation.all();
   model.close();
   const run: Run = {
     engine: engine.name, dir: place.dir, outside: place.outside, personal: place.personal,
     events: conversation.events, calls: conversation.calls.all, steps: conversation.calls.steps, asked: conversation.asked, turns: conversation.turns, models: model.calls, answers: conversation.answers,
-    broken: conversation.broken, running: conversation.running, leftovers: conversation.leftovers,
+    broken: conversation.broken, running: conversation.running, leftovers: conversation.leftovers, blocked: model.blocked,
     async file(path) {
       const f = Bun.file(join(place.dir, path));
       return (await f.exists()) ? f.text() : null;
@@ -114,7 +114,6 @@ class Conversation {
     private readonly task: Task,
     private readonly place: Place,
     private readonly relay: RelayRun,
-    private readonly proxy: string,
   ) {}
 
   private get now() {
@@ -172,12 +171,12 @@ class Conversation {
     const left = [...(turn.during ?? [])];
     const act = () => {
       // In order, one at a time: the second waits for what the first one waits for and more.
-      while (left[0]?.when(live())) void this.act(left.shift()!.act, t);
+      while (!this.broken && left[0]?.when(live())) void this.act(left.shift()!.act, t);
     };
-    this.watchers.add(act);
-    await this.until(() => this.results > from && !this.ownPending && this.waiting <= 0);
-    if (turn.until && !this.broken) await this.until(() => turn.until!(live()), turn.untilMs ?? 60_000);
-    this.watchers.delete(act);
+    // Looked at with the clock as well: an engine may say nothing while a command runs.
+    const acting = (done: () => boolean) => () => (act(), done());
+    await this.until(acting(() => this.results > from && !this.ownPending && this.waiting <= 0));
+    if (turn.until && !this.broken) await this.until(acting(() => turn.until!(live())), turn.untilMs ?? 60_000);
     t.endedAt = this.now;
     t.sessionId = this.session;
     if (left.length && !this.broken) this.broken = `turn ${this.turn + 1} ended before the moment to ${Object.keys(left[0]!.act)[0]}`;
@@ -200,7 +199,7 @@ class Conversation {
     if (turn.process === "fresh") this.session = null;
     else if (turn.from !== undefined) this.session = this.turns[turn.from]?.sessionId ?? null;
     const proc = Bun.spawn(this.engine.argv(this.task, turn, this.place, this.session), {
-      cwd: this.place.dir, env: this.engine.env(this.task, this.place, this.relay, this.proxy), stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true,
+      cwd: this.place.dir, env: this.engine.env(this.task, this.place, this.relay), stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true,
     });
     this.proc = proc;
     this.waiting = 0;

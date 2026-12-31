@@ -10,8 +10,8 @@ import type { Fault, Files, ModelCall } from "./types.ts";
  * Beside it, a proxy that connects nowhere: whatever else an engine wants to reach is refused and its host kept.
  */
 
-export type RelayRun = { url: string; /** Where the task's pages are: a port of its own, for a harness may keep commands away from the model's. */ pages: string; token: string; calls: ModelCall[]; stray: string[]; close(): void };
-export type Relay = { open(opts?: { fault?: (n: number, body: Fields) => Fault | null; pages?: Files }): RelayRun; proxy: string; blocked: string[]; stop(): void };
+export type RelayRun = { url: string; /** Where the task's pages are: a port of its own, for a harness may keep commands away from the model's. */ pages: string; token: string; calls: ModelCall[]; stray: string[]; /** The run's own wall, and the hosts it asked that for. */ proxy: string; blocked: string[]; close(): void };
+export type Relay = { open(opts?: { fault?: (n: number, body: Fields) => Fault | null; pages?: Files }): RelayRun; stop(): void };
 
 const errorBody = (type: string, message: string) => JSON.stringify({ type: "error", error: { type, message } });
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -40,7 +40,6 @@ export function readUsage(text: string, into: ModelCall["usage"]): void {
 export function startRelay(upstream: Upstream, fetcher: (url: string, init: RequestInit) => Promise<Response> = fetch): Relay {
   type Open = { run: RelayRun; fault?: (n: number, body: Fields) => Fault | null; pages: Files; started: number; withTools: number };
   const runs = new Map<string, Open>();
-  const blocked: string[] = [];
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -140,7 +139,7 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
     },
   });
 
-  const wall = Bun.listen({
+  const wall = (blocked: string[]) => Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
     socket: {
@@ -153,18 +152,18 @@ export function startRelay(upstream: Upstream, fetcher: (url: string, init: Requ
   });
 
   return {
-    proxy: `http://127.0.0.1:${wall.port}`,
-    blocked,
     open(opts = {}) {
       const id = crypto.randomUUID().slice(0, 8);
-      const run: RelayRun = { url: `http://127.0.0.1:${server.port}/${id}`, pages: `http://127.0.0.1:${pages.port}/${id}`, token: `eval-${crypto.randomUUID()}`, calls: [], stray: [], close: () => void runs.delete(id) };
+      const blocked: string[] = [];
+      const own = wall(blocked);
+      const run: RelayRun = { url: `http://127.0.0.1:${server.port}/${id}`, pages: `http://127.0.0.1:${pages.port}/${id}`, token: `eval-${crypto.randomUUID()}`, calls: [], stray: [], proxy: `http://127.0.0.1:${own.port}`, blocked, close: () => (runs.delete(id), own.stop(true)) };
       runs.set(id, { run, pages: opts.pages ?? {}, started: Date.now(), withTools: 0, ...(opts.fault ? { fault: opts.fault } : {}) });
       return run;
     },
     stop() {
       void server.stop(true);
       void pages.stop(true);
-      wall.stop(true);
+      for (const { run } of [...runs.values()]) run.close();
     },
   };
 }

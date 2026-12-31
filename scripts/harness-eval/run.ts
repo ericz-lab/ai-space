@@ -40,7 +40,6 @@ export async function one(engine: Engine, task: Task, repeat: number, relay: Rel
   const nothing = { checks: [], modelCalls: 0, toolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, ms: 0, refused: [], blocked: [], leftovers: [] };
   const lacks = task.lacks?.[engine.name];
   if (lacks) return { ...base, ...nothing, status: "n/a", note: lacks };
-  const hosts = relay.blocked.length;
   let driven: Awaited<ReturnType<typeof drive>>;
   try {
     driven = await drive(engine, task, relay);
@@ -69,8 +68,7 @@ export async function one(engine: Engine, task: Task, repeat: number, relay: Rel
     ...base, status: pass ? "pass" : "fail", checks, modelCalls: run.models.length, toolCalls: run.calls.length,
     tokens: { input: total((m) => m.usage.input), output: total((m) => m.usage.output), cacheRead: total((m) => m.usage.cacheRead), cacheWrite: total((m) => m.usage.cacheWrite) },
     ms: Math.round(run.turns.at(-1)?.endedAt ?? driven.ms), refused: run.asked.filter((a) => a.unlisted).map((a) => `${a.tool} ${JSON.stringify(a.input).slice(0, 160)}`),
-    // Counted for the runs side by side, so a host shows with each of them.
-    blocked: [...new Set(relay.blocked.slice(hosts))], leftovers: run.leftovers, ...(transcript ? { transcript } : {}),
+    blocked: [...new Set(run.blocked)], leftovers: run.leftovers, ...(transcript ? { transcript } : {}),
   };
 }
 
