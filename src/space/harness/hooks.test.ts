@@ -37,6 +37,29 @@ describe("PreToolUse", () => {
     expect(await before(says({ decision: "block", reason: "old" }))).toEqual({ block: "old" });
     expect(await before(says({ continue: false, stopReason: "over" }))).toEqual({ block: "over" });
   });
+  test("a long answer counts whole, and the model gets the start of its words", async () => {
+    /** What a file says, as a hook that builds its answer from the call does. */
+    const file = async (doc: object) => {
+      await Bun.write(join(cwd, "answer.json"), JSON.stringify(doc));
+      return "cat answer.json";
+    };
+    const content = "x".repeat(100_000);
+    expect(await before(await file({ hookSpecificOutput: { updatedInput: { content } } }))).toEqual({ input: { content } });
+    const { block } = await before(await file({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: `found ${content}` } }));
+    expect(block).toStartWith("found x");
+    expect(block!.length).toBeLessThan(21_000);
+    expect(notes).toEqual([]);
+  });
+  test("an answer that cannot be read is a failure the person hears of", async () => {
+    const wrong = [`echo '{"hookSpecificOutput": {"permissionDecision": "deny"},}'`, says({ hookSpecificOutput: { permissionDecision: "Deny" } }), says({ decision: "no" }), `printf '{'; head -c 5000000 /dev/zero | tr '\\0' x; printf '}'`];
+    for (const [i, command] of wrong.entries()) {
+      expect({ i, said: await before(command) }).toEqual({ i, said: {} });
+      expect(notes).toHaveLength(i + 1);
+    }
+    expect(notes[0]).toContain("is not JSON");
+    expect(notes[1]).toContain('"Deny"');
+    expect(notes[3]).toContain("longer than");
+  });
   test("a refusal beats a question beats a yes", async () => {
     const own = (d: string) => says({ hookSpecificOutput: { permissionDecision: d, permissionDecisionReason: d } });
     expect(await before([own("allow"), own("ask")])).toEqual({ ask: "ask" });
@@ -82,6 +105,7 @@ test("PostToolUse sees the result and speaks to the model", async () => {
 
 test("UserPromptSubmit adds plain words, or keeps the message back", async () => {
   expect(await make("UserPromptSubmit", "echo today is monday").prompt("hi", signal)).toEqual({ context: "today is monday" });
+  expect((await make("UserPromptSubmit", "head -c 100000 /dev/zero | tr '\\0' x").prompt("hi", signal)).context!.length).toBeLessThan(21_000);
   expect(await make("UserPromptSubmit", "echo no secrets >&2; exit 2").prompt("hi", signal)).toEqual({ block: "no secrets" });
 });
 

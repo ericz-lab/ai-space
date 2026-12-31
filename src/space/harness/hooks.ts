@@ -8,7 +8,8 @@ import type { PermissionMode, ToolOutcome } from "./types.ts";
  * Hooks: the person's own commands around a tool call, a prompt and the end of a turn, as Claude Code runs them. One
  * gets the event as JSON on stdin. Exit code 2 refuses, and its stderr goes to the model; exit code 0 may say more in
  * JSON on stdout (`hookSpecificOutput.permissionDecision`, `decision`, `additionalContext`, `updatedInput`). Any
- * other code, or none in time, is the hook's own failure and refuses nothing; the person is told.
+ * other code, none in time, or JSON that says nothing known is the hook's own failure and refuses nothing; the person
+ * is told.
  */
 
 export type HookOptions = {
@@ -33,7 +34,10 @@ export type Hooks = {
 type Said = { block?: string; ask?: string; allow?: boolean; input?: unknown; context?: string };
 
 const TIMEOUT_S = 60;
+/** Of a hook's words, for the model. */
 const MAX_CHARS = 20_000;
+/** Of its stdout: the whole input of a call may be in it, and half an answer is none. */
+const MAX_ANSWER = 4_000_000;
 
 export function createHooks(settings: HookSettings, o: HookOptions): Hooks {
   const env: Record<string, string> = {};
@@ -66,9 +70,10 @@ export function createHooks(settings: HookSettings, o: HookOptions): Hooks {
       return failed(`could not be started (${e instanceof Error ? e.message : String(e)})`);
     }
     if (ended.code === null) return failed(`did not finish within ${hook.timeout ?? TIMEOUT_S} seconds and was stopped`);
-    if (ended.code === 2) return { block: ended.stderr || ended.stdout || `the hook \`${hook.command}\` refused without a reason` };
+    if (ended.code === 2) return { block: ended.stderr || ended.stdout.slice(0, MAX_CHARS) || `the hook \`${hook.command}\` refused without a reason` };
     if (ended.code !== 0) return failed(`failed with exit code ${ended.code}${ended.stderr ? `: ${ended.stderr.slice(0, 300)}` : ""}`);
-    return answer(event, ended.stdout);
+    const said = answer(event, ended.stdout);
+    return typeof said === "string" ? failed(said) : said;
   }
 
   return {
@@ -101,26 +106,30 @@ function matches(matcher: string | undefined, tool: string): boolean {
   }
 }
 
-/** What a hook that ended well wants, from its stdout. */
-function answer(event: HookEvent, stdout: string): Said {
+const DECISIONS = ["deny", "block", "ask", "allow", "approve"];
+
+/** What a hook that ended well wants, from its stdout; a text is what is wrong with it. */
+function answer(event: HookEvent, stdout: string): Said | string {
   let doc: Fields | null = null;
   if (stdout.startsWith("{")) {
+    if (stdout.length > MAX_ANSWER) return `gave an answer longer than ${MAX_ANSWER} characters`;
     try {
       doc = fieldsOrNull(JSON.parse(stdout));
-    } catch {
-      /* words, not JSON */
+    } catch (e) {
+      return `gave an answer that is not JSON (${e instanceof Error ? e.message : String(e)})`;
     }
   }
   // Only for a prompt are plain words meant for the model.
-  if (!doc) return event === "UserPromptSubmit" && stdout ? { context: stdout } : {};
+  if (!doc) return event === "UserPromptSubmit" && stdout ? { context: stdout.slice(0, MAX_CHARS) } : {};
   const own = fieldsOrNull(doc.hookSpecificOutput) ?? {};
-  const word = (...values: unknown[]) => values.find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const word = (...values: unknown[]) => values.find((v): v is string => typeof v === "string" && v.trim() !== "")?.slice(0, MAX_CHARS);
   const reason = word(own.permissionDecisionReason, doc.reason, doc.stopReason) ?? "the hook gave no reason";
   const context = word(own.additionalContext);
   const said: Said = context ? { context } : {};
   // `continue: false` ends the work: at the end of a turn that is what happens anyway.
   if (doc.continue === false) return event === "Stop" ? said : { ...said, block: reason };
   const decision = event === "PreToolUse" ? (own.permissionDecision ?? doc.decision) : doc.decision;
+  if (decision !== undefined && decision !== null && !DECISIONS.some((d) => d === decision)) return `decided ${JSON.stringify(decision).slice(0, 100)}, which is not one of ${DECISIONS.join(", ")}`;
   if (decision === "deny" || decision === "block") return { ...said, block: reason };
   if (event !== "PreToolUse") return said;
   return { ...said, ...(decision === "ask" ? { ask: reason } : {}), ...(decision === "allow" || decision === "approve" ? { allow: true } : {}), ...(fieldsOrNull(own.updatedInput) ? { input: own.updatedInput } : {}) };
@@ -140,23 +149,23 @@ async function execute(hook: HookCommand, input: string, o: { cwd: string; env: 
   const timer = setTimeout(stop, Math.max(0.05, hook.timeout ?? TIMEOUT_S) * 1000);
   o.signal.addEventListener("abort", stop, { once: true });
   if (o.signal.aborted) stop();
-  const collect = (stream: ReadableStream<Uint8Array>) => {
+  const collect = (stream: ReadableStream<Uint8Array>, max: number) => {
     const got = { text: "", done: Promise.resolve() };
     const decoder = new TextDecoder();
     got.done = (async () => {
       const reader = stream.getReader();
-      for (let r = await reader.read(); !r.done; r = await reader.read()) if (got.text.length < MAX_CHARS) got.text += decoder.decode(r.value, { stream: true });
+      for (let r = await reader.read(); !r.done; r = await reader.read()) if (got.text.length <= max) got.text += decoder.decode(r.value, { stream: true });
     })().catch(() => {});
     return got;
   };
-  const out = collect(proc.stdout), err = collect(proc.stderr);
+  const out = collect(proc.stdout, MAX_ANSWER), err = collect(proc.stderr, MAX_CHARS);
   try {
     // A hook that does not read its input closes the pipe; that is its right.
     await Promise.resolve(proc.stdin.write(input)).then(() => proc.stdin.end()).catch(() => {});
     const code = await proc.exited;
     // Something it left running may hold the pipes open for ever.
     await Promise.race([Promise.all([out.done, err.done]), Bun.sleep(300)]);
-    return { code: stopped ? null : code, stdout: out.text.trim().slice(0, MAX_CHARS), stderr: err.text.trim().slice(0, MAX_CHARS) };
+    return { code: stopped ? null : code, stdout: out.text.trim(), stderr: err.text.trim().slice(0, MAX_CHARS) };
   } finally {
     clearTimeout(timer);
     o.signal.removeEventListener("abort", stop);

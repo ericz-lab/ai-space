@@ -91,7 +91,7 @@ Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~
 
 Without that the person is told what was left out. A project can never switch `bypassPermissions` on.
 
-Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails or takes longer than its `timeout` (60 seconds) refuses nothing, and the person is told.
+Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails, takes longer than its `timeout` (60 seconds) or answers with JSON that is broken or decides something unknown refuses nothing, and the person is told.
 
 MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth are not supported.
 
