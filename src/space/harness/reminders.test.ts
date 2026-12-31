@@ -1,0 +1,81 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { changedOutside, Reminders } from "./reminders.ts";
+import type { FileMemory, Todo } from "./types.ts";
+
+const open: Todo[] = [{ content: "a", activeForm: "a", status: "completed" }, { content: "b", activeForm: "b", status: "in_progress" }];
+const quiet = { mode: "default" as const, todos: [] };
+
+test("says nothing when there is nothing to say", () => {
+  const r = new Reminders({ day: "2026-12-30 (Wednesday)" });
+  r.turn();
+  for (let i = 0; i < 40; i++) expect(r.next({ ...quiet, used: 0.3, day: "2026-12-30 (Wednesday)" })).toEqual([]);
+});
+
+test("a step list that stands still is asked about, now and then", () => {
+  const r = new Reminders();
+  const said = Array.from({ length: 25 }, () => r.next({ mode: "default", todos: open }).length);
+  expect(said.map((n, i) => (n ? i : -1)).filter((i) => i >= 0)).toEqual([8, 16, 24]);
+  const moved = new Reminders();
+  for (let i = 0; i < 30; i++) expect(moved.next({ mode: "default", todos: [{ ...open[1]!, content: `step ${Math.floor(i / 5)}` }] })).toEqual([]);
+  const done = new Reminders();
+  for (let i = 0; i < 30; i++) expect(done.next({ mode: "default", todos: [open[0]!] })).toEqual([]);
+});
+
+test("plan mode: whole at its start, a line per turn, its end", () => {
+  const r = new Reminders();
+  r.turn();
+  expect(r.next({ mode: "plan", todos: [] })[0]).toContain("call ExitPlanMode with it");
+  expect(r.next({ mode: "plan", todos: [] })).toEqual([]);
+  r.turn();
+  expect(r.next({ mode: "plan", todos: [] })[0]).toStartWith("Plan mode is still on");
+  expect(r.next(quiet)).toEqual(["Plan mode is off. You may change files now."]);
+  expect(r.next(quiet)).toEqual([]);
+  expect(new Reminders({ person: false }).next({ mode: "plan", todos: [] })[0]).not.toContain("ExitPlanMode");
+  r.next({ mode: "plan", todos: [] });
+  r.compacted();
+  expect(r.next({ mode: "plan", todos: [] })[0]).toContain("Change nothing");
+});
+
+test("changed files, the limit and the date are each told once", () => {
+  const r = new Reminders({ day: "2026-12-30 (Wednesday)" });
+  const changed = [{ path: "/x/a.ts", mtimeMs: 1 }];
+  expect(r.next({ ...quiet, changed })[0]).toContain("- /x/a.ts");
+  expect(r.next({ ...quiet, changed })).toEqual([]);
+  expect(r.next({ ...quiet, changed: [{ path: "/x/a.ts", mtimeMs: 2 }] })).toHaveLength(1);
+  expect(r.next({ ...quiet, used: 0.83 })[0]).toStartWith("83% of the context window");
+  expect(r.next({ ...quiet, used: 0.9 })).toEqual([]);
+  expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual(["The date has changed: it is 2026-12-31 (Thursday) now."]);
+  expect(r.next({ ...quiet, day: "2026-12-31 (Thursday)" })).toEqual([]);
+});
+
+test("an end with open steps is questioned once a turn, not when the person was asked something", () => {
+  const r = new Reminders();
+  r.turn();
+  expect(r.unfinished([open[0]!], "Done.", "default")).toBeUndefined();
+  expect(r.unfinished(open, "Which one do you want?", "default")).toBeUndefined();
+  expect(r.unfinished(open, "要继续吗？", "default")).toBeUndefined();
+  expect(r.unfinished(open, "Pick.\n[[choices: A | B]]", "default")).toBeUndefined();
+  expect(r.unfinished(open, "Done.", "plan")).toBeUndefined();
+  expect(r.unfinished(open, "Done.", "default")).toContain("- [in_progress] b");
+  expect(r.unfinished(open, "Done.", "default")).toBeUndefined();
+  r.turn();
+  expect(r.unfinished(open, "Done.", "default")).toBeDefined();
+});
+
+test("which seen files are not as they were", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "harness-reminders-"));
+  try {
+    const at = (name: string) => join(dir, name);
+    for (const name of ["same", "other", "unseen"]) {
+      await Bun.write(at(name), name);
+      await utimes(at(name), 1_000, 1_000);
+    }
+    const files: FileMemory = { saw: () => {}, seen: (p) => (p === at("unseen") ? undefined : { mtimeMs: p === at("other") ? 5 : 1_000_000, partial: false }) };
+    expect(await changedOutside(files, [at("same"), at("other"), at("other"), at("unseen"), at("gone")])).toEqual([{ path: at("other"), mtimeMs: 1_000_000 }]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
