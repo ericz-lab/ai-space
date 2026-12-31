@@ -194,6 +194,8 @@ export interface Session {
   /** What the model is sent: the messages after the last compaction, its summary in front, every tool call answered. */
   context(): Message[];
   append(entry: DistributiveOmit<SessionEntry, "uuid" | "parent" | "at">): SessionEntry;
+  /** Gives a conversation without an entry its file, so that it can be resumed by its id. */
+  save?(): void;
 }
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 

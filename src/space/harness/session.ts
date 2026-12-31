@@ -149,7 +149,7 @@ class StoredSession implements Session {
     return e;
   }
 
-  /** An empty conversation leaves no file: it gets one with its first entry. */
+  /** An empty conversation leaves no file until somebody has its id: it gets one with its first entry, or at the end of its first turn. */
   save(more: SessionEntry[] = []): void {
     if (!this.file) return;
     if (this.unwritten) {

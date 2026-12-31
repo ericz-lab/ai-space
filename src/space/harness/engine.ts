@@ -300,6 +300,14 @@ export class Engine {
     if (this.taken.delete(said) && this.p.replays) this.p.out(this.lines.replay(said.raw, uuid));
   }
 
+  /** A message a hook keeps from the model: not in the conversation either, or the model would read it with the next one. */
+  private heldBack(said: Said, why: string): string {
+    const words = `A hook of this project did not let the message through: ${why}`;
+    this.sayBack(said);
+    this.p.out(this.lines.own(words));
+    return words;
+  }
+
   private async personTurn(said: Said, signal: AbortSignal): Promise<void> {
     const command = commandOf(said);
     if (command?.name === "clear") await this.clear();
@@ -311,14 +319,10 @@ export class Engine {
     if (!said.content.length) return this.end({ reason: "error", error: "The message is empty." });
     const text = wordsOf(said.content);
     const hook = await this.conv.hooks.prompt?.(text, signal);
+    if (hook?.block) return this.end({ reason: "done", text: this.heldBack(said, hook.block) });
     const skill = await this.skillIn(text);
     const entry = this.conv.session.append({ type: "message", message: { role: "user", content: said.content } });
     this.sayBack(said, entry.uuid);
-    if (hook?.block) {
-      const words = `A hook of this project did not let the message through: ${hook.block}`;
-      this.p.out(this.lines.own(words));
-      return this.end({ reason: "done", text: words });
-    }
     if (skill) this.meta(reminder(skill));
     if (hook?.context) this.meta(reminder(hook.context));
     await this.work(signal);
@@ -386,6 +390,12 @@ export class Engine {
     this.last = { ok, text };
     // Ended over a message before it was in the conversation (a full disk).
     for (const said of this.taken) this.sayBack(said);
+    // The client has the id now and may resume it, also after a turn that kept nothing (`/clear`, a message a hook held back).
+    try {
+      this.conv.session.save?.();
+    } catch {
+      /* the first entry tries again, and says why it cannot */
+    }
     this.p.out(
       this.lines.result({
         subtype: ok ? "success" : r.reason === "max_turns" ? "error_max_turns" : "error_during_execution",

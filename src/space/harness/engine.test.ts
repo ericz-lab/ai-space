@@ -157,6 +157,26 @@ test("a hook of the person's settings refuses a call; settings that cannot be re
   expect(start({ settings: "{ broken" })).rejects.toThrow("--settings");
 });
 
+/** A UserPromptSubmit hook that lets no message with SECRET through. */
+const noSecrets = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "grep -q SECRET && { echo 'no secrets' >&2; exit 2; } || echo 'the hook saw it'" }] }] } });
+
+test("a message a hook held back never reaches the model, also not with the next one or after a restart", async () => {
+  script("Hello.", "Still here.");
+  const { say, lines, engine } = await start({ settings: noSecrets });
+  const asked = model.requests.length;
+  expect(await say("my SECRET is 1")).toMatchObject({ is_error: false, result: expect.stringContaining("no secrets") });
+  expect(model.requests.length).toBe(asked);
+  // Nothing was said yet, but the client has the id.
+  await (await start({ resume: engine.sessionId })).say("/status");
+  expect(lines.filter((l) => l.isReplay).map((l) => l.message.content)).toEqual(["my SECRET is 1"]);
+  await say("hello");
+  expect(sent()).toContain("the hook saw it");
+  expect(sent()).not.toContain("SECRET");
+  await (await start({ resume: engine.sessionId })).say("and now?");
+  expect(sent()).toContain("hello");
+  expect(sent()).not.toContain("SECRET");
+});
+
 test("--tools and --disallowedTools take tools away; a rule for some calls does not", async () => {
   script("ok", "ok");
   const names = async (o: Partial<HarnessOptions>) => {
