@@ -212,6 +212,32 @@ describe("the loop", () => {
     expect(await r.done).toMatchObject({ reason: "done", toolCalls: 10 });
   });
 
+  describe("a tool call that comes as text", () => {
+    const dsml = (name: string) => `<｜DSML｜tool_calls>\n<｜DSML｜invoke name="${name}">\n<｜DSML｜parameter name="a" string="true">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>`;
+    const plain = '<invoke name="Echo">\n<parameter name="a">1</parameter>\n</invoke>';
+
+    test("is not run, only pointed out", async () => {
+      for (const markup of [dsml("Echo"), plain, `<function_calls>\n${plain}\n</function_calls>`, `<minimax:tool_call>\n${plain}\n</minimax:tool_call>`]) {
+        const r = run([`Let me look.\n\n${markup}`, { tools: [{ name: "Echo", input: { a: 1 } }] }, "Done."]);
+        expect(await r.done).toMatchObject({ reason: "done", text: "Done.", toolCalls: 1, turns: 3 });
+        expect(lastSaid(r.model.requests[1]!.messages)).toContain("a call of Echo as text, so nothing was run");
+        r.whole();
+      }
+    });
+
+    test("twice in a row, then the turn ends as an error", async () => {
+      const r = run([dsml("Echo"), dsml("Echo"), dsml("Echo")]);
+      expect(await r.done).toMatchObject({ reason: "error", error: "The model wrote its call of Echo as text 3 times instead of making it, so it was not run.", toolCalls: 0 });
+    });
+
+    test("is an answer like any other when it is only shown, or names no tool of ours", async () => {
+      for (const text of [`So it looks:\n\n\`\`\`xml\n${plain}\n\`\`\``, `So it looks:\n\n\`\`\`xml\n${plain}`, `So: \`${plain}\``, `${plain}\n\nThat is how a call looks.`, dsml("Other")]) {
+        const r = run([text]);
+        expect(await r.done).toMatchObject({ reason: "done", text, turns: 1 });
+      }
+    });
+  });
+
   test("maxTurns ends it with what was said so far", async () => {
     const r = run([{ text: "Working.", tools: [{ name: "Echo", input: { a: 1 } }] }, { text: "More.", tools: [{ name: "Echo", input: { a: 2 } }] }], { maxTurns: 2 });
     expect(await r.done).toMatchObject({ reason: "max_turns", text: "More.", turns: 2 });

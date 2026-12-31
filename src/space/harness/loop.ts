@@ -112,6 +112,8 @@ const SAME_STOP = 12;
 const TOTAL_STOP = 50;
 /** Times in a row an answer cut at the output limit is continued. */
 const MAX_CUTS = 3;
+/** Times in a row a tool call written as text is pointed out. */
+const MAX_WRITTEN = 2;
 /** Times an answer that broke off in the middle is asked for again; before its first word the client itself retries. */
 const MAX_BREAKS = 3;
 /** The errors after which that helps, and the first pause; a service that is too busy needs a longer one than a broken line. */
@@ -148,6 +150,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
   let empties = 0;
   /** `text` is a whole answer that nothing was done after: a hook or the open steps asked for more. */
   let answered = false;
+  let written = 0;
   let breaks = 0;
   let nudged = false;
   let hookObjected = false;
@@ -286,6 +289,7 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
       cuts = broken ? cuts + 1 : 0;
       // It works again after an empty answer, so a later one gets its second try too.
       empties = 0;
+      written = 0;
       answered = false;
       if (signal.aborted) return aborted();
       if (stuck) return end("stuck", stuck);
@@ -300,6 +304,14 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
         return end("done");
       }
       tell("Your answer was cut off at the output limit. Go on exactly where it stopped, without repeating any of it and without an introduction.");
+      continue;
+    }
+
+    // Only pointed out, never run: the text may quote what it read somewhere.
+    const call = writtenCall(text, tools);
+    if (call) {
+      if (++written > MAX_WRITTEN) return end("error", `The model wrote its call of ${call} as text ${written} times instead of making it, so it was not run.`);
+      tell(`Your last answer ends with a call of ${call} as text, so nothing was run. Make it as a real tool call. If you only meant to show it, give your answer again with it in a code block.`);
       continue;
     }
 
@@ -324,6 +336,18 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     }
     return end("done");
   }
+}
+
+/**
+ * The tool whose call a text ends with, in the markup some models leak instead of calling it: `<invoke name="X">`, bare or
+ * as `<｜DSML｜invoke …>`, within an outer tag or without. Not one in a code block.
+ */
+function writtenCall(text: string, tools: ToolSpec[]): string | undefined {
+  if (!/<\/[^<>\s]*invoke>(?:\s*<\/[^<>\s]+>)?$/.test(text)) return undefined;
+  const last = [...text.matchAll(/<[^<>\s/]*invoke\s+name="([^"<>]+)"/g)].at(-1);
+  if (!last || !tools.some((t) => t.name === last[1])) return undefined;
+  const fences = text.slice(0, last.index).match(/^[ \t]*(?:```|~~~)/gm)?.length ?? 0;
+  return fences % 2 ? undefined : last[1];
 }
 
 /** What the vendor has streamed of an answer, for the case that it never ends. */
