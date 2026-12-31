@@ -1,6 +1,7 @@
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
-import { callsSpace, drastic, type Item, parseCommand, programName, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
+import { callsSpace, drastic, type Finds, findsOf, type Item, parseCommand, programName, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
 import { guardedPath, onOtherMachine, realTarget, realTargetThere, within } from "./real-path.ts";
 import { secretPaths } from "./secrets.ts";
 import { shellPath, slashed } from "./shell-path.ts";
@@ -64,6 +65,8 @@ const from = (cwd: string, path: string) => (isAbsolute(path) ? path : `${cwd}/$
 const PLAN = "Plan mode is on: only reading is allowed until the person approves a plan. Find out what you need by reading, then call ExitPlanMode with the plan.";
 
 const WINDOWS = process.platform === "win32";
+/** Entries of folders looked at to judge one command. */
+const MAX_FOUND = 50_000;
 const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const FINDERS = new Set(["Read", "Grep", "Glob", "LS"]);
 
@@ -99,6 +102,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
   /** Whether the rules name a file, in any of its places. */
   const names = (rules: Rule[], kind: "read" | "write", tool: string, path: string) => rules.length > 0 && places(path).some((p) => rules.some((r) => fileRule(r, kind, tool, p, resolve(o.cwd, path))));
   const unread = denied.filter((r) => (r.tool === "Read" || r.tool === "Grep") && r.content !== undefined);
+  const hides = unread.length ? (path: string) => names(unread, "read", "Grep", path) : undefined;
 
   function file(tool: string, kind: "read" | "write", path: string): Verdict {
     const real = places(path);
@@ -160,6 +164,44 @@ export function createPermissions(o: PermissionOptions): Permissions {
     return (reads ?? words.flatMap((w) => shellPath(w.text, cwd) ?? [])).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
   }
 
+  /** What a command would print of a file that the rules forbid to read, though it does not name it; null when it goes through too many to tell. */
+  function findsForbidden(finds: Finds[]): string | null | undefined {
+    if (!hides) return undefined;
+    /** The folders the rules begin in: only what lies on the way to one, or in it, has to be looked at. */
+    let begins: (string | null)[] | undefined;
+    const fixed = () => (begins ??= unread.map((r) => patternRoot(r.content!, work[0]!, person)));
+    let left = MAX_FOUND;
+    const list = (dir: string) => {
+      try {
+        const entries = readdirSync(dir, { withFileTypes: true });
+        left -= entries.length;
+        return entries;
+      } catch {
+        return [];
+      }
+    };
+    for (const { dir, pattern, deep } of finds) {
+      let paths = [dir];
+      for (const part of pattern) {
+        const glob = new Bun.Glob(part);
+        paths = paths.flatMap((at) => (left < 0 ? [] : /[*?[]/.test(part) ? list(at).filter((e) => glob.match(e.name) && (!e.name.startsWith(".") || part.startsWith("."))).map((e) => `${at}/${e.name}`) : [`${at}/${part}`]));
+      }
+      const hit = pattern.length ? paths.find((path) => left >= 0 && hides(path) && existsSync(path)) : undefined;
+      if (hit) return hit;
+      if (!deep) continue;
+      const folders = paths.map(realTarget);
+      for (const folder of folders) {
+        for (const e of left < 0 ? [] : list(folder)) {
+          const path = join(folder, e.name);
+          if (e.isDirectory()) {
+            if (deep.enters(e.name) && fixed().some((at) => at === null || within(at, path) || within(path, at))) folders.push(path);
+          } else if (deep.prints(e.name) && (e.isSymbolicLink() ? hides(path) : unread.some((r) => pathMatches(r.content!, path, work[0]!, person)))) return path;
+        }
+      }
+    }
+    return left < 0 ? null : undefined;
+  }
+
   function command({ command: text, cwd = o.cwd, outside }: Extract<Access, { kind: "command" }>): Verdict {
     const parsed = parseCommand(text, person);
     const parts = simpleCommands(parsed.items);
@@ -168,6 +210,8 @@ export function createPermissions(o: PermissionOptions): Permissions {
     const reading = readsOnly(text, { cwd, home: person });
     const path = namesForbidden(parts, reading.readOnly ? reading.paths : null, cwd);
     if (path) return deny(`The command names ${path}, which is forbidden by the person's rules. Go on without it, or say what you need it for.`);
+    const found = findsForbidden(reading.readOnly ? reading.finds : parts.flatMap((part) => findsOf(part, [cwd])));
+    if (found !== undefined) return deny(`The command was not run: ${found === null ? "it goes through more files than can be checked against the person's rules" : `it could print ${found}, which the person's rules forbid to read`}. Search with Grep, which leaves such files out, or name the files you need.`);
 
     const mode = o.mode();
     if (mode === "bypassPermissions") return ALLOW;
@@ -233,7 +277,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     return good.length && !rules.includes(null) && good.length <= 5 ? good : whole;
   }
 
-  return { decide, hides: unread.length ? (path) => names(unread, "read", "Grep", path) : undefined, suggest, allowForSession: (rules) => void allowed.push(...read(rules)), rules: () => allowed.map((r) => (r.content === undefined ? r.tool : `${r.tool}(${r.content})`)) };
+  return { decide, hides, suggest, allowForSession: (rules) => void allowed.push(...read(rules)), rules: () => allowed.map((r) => (r.content === undefined ? r.tool : `${r.tool}(${r.content})`)) };
 }
 
 // ---------------------------------------------------------------- rules
@@ -259,6 +303,16 @@ function mentions(rule: string | undefined, text: string, parts: Item[], home: s
     : // Not understood: every place where a program may begin.
       text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean).flatMap((s) => (WINDOWS ? [s, s.replace(/^\S*/, programName)] : [s]));
   return lines.some((line) => commandMatches(rule, line));
+}
+
+/** The folder that every path of a pattern lies in; null where that is not plain. */
+function patternRoot(rule: string, cwd: string, home: string): string | null {
+  if (WINDOWS && rule.startsWith("//")) return null;
+  const names = rule.replace(/^(~|\.)?\/+/, "").split("/");
+  const loose = names.findIndex((name) => /[*?[\]{}\\]/.test(name));
+  // A name alone may be anywhere.
+  if (names.length === 1 && !/^[~.]?\//.test(rule)) return cwd;
+  return realTarget(join(rule.startsWith("//") ? "/" : rule.startsWith("~/") ? home : cwd, ...names.slice(0, loose < 0 ? names.length : loose)));
 }
 
 /** Gitignore's patterns, with Claude Code's roots: `//` the disk, `~/` the home, `/` and none the project. */

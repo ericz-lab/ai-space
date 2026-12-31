@@ -90,6 +90,22 @@ describe("acceptEdits", () => {
     for (const file of [".zshrc", ".ssh/config", ".ai-space/harness/settings.json", ".claude/settings.json"]) expect({ file, is: write(all, join(person, file)) }).toEqual({ file, is: "ask" });
     expect(all.suggest("Edit", {}, { kind: "write", paths: [join(person, ".zshrc")] })).toEqual([]);
   });
+  test("a command that would print a file the rules forbid is refused, also when it does not name it", () => {
+    const at = join(base, "kept");
+    for (const dir of ["private", "src/deep", "node_modules/p"]) mkdirSync(join(at, dir), { recursive: true });
+    for (const file of ["private/salary.txt", "src/a.ts", "src/deep/b.ts", "a.txt", ".env", "node_modules/p/.env"]) writeFileSync(join(at, file), "x");
+    const is = (p: P, command: string) => ({ command, is: bash(p, command) });
+    mode = "bypassPermissions";
+    const folder = make({ cwd: at, deny: ["Read(./private/**)"] });
+    for (const command of ["grep -r x .", "grep -rn x", "grep -rA 3 x", "grep -r -e x .", "rg x", "rg -n x ./", "cat */*", "cat priv*/salary.txt", "cat p*/s*", "head -3 priv*/salary.txt", "cd src && grep -r x ..", "cd src && cat ../p*/*", "diff -r private src", "git grep x", "cd src && git -C .. grep x", "bun test && grep -r x .", "bun test && cat p*/*"]) expect(is(folder, command)).toEqual({ command, is: "deny" });
+    for (const command of ["grep -rn x src", "grep -r private src", "grep x a.txt", "cat a.txt | grep x", "ls | rg x", "rg x src", "git grep x src", "rg --files", "cat src/*.ts", "cat *.txt", "ls", "ls -la */*", "find . -name '*.txt'", "cd src && grep -r x .", "git status", "git diff", "bun test", "echo *"]) expect(is(folder, command)).toEqual({ command, is: "allow" });
+    const reason = folder.decide("Bash", {}, { kind: "command", command: "grep -r x ." });
+    expect(reason).toMatchObject({ reason: expect.stringMatching(/could print .*private.* Search with Grep/) });
+    const named = make({ cwd: at, deny: ["Read(**/.env)"] });
+    for (const command of ["grep -rn x .", "rg --hidden x", "rg -uu x", "cat .e*", "grep x .*"]) expect(is(named, command)).toEqual({ command, is: "deny" });
+    // What does not go into the file's folder, or not into a file of its name, prints nothing of it.
+    for (const command of ["grep -rn x src", "rg x", "cat *", "grep -rn --include='*.ts' x .", "grep -rn --include=*.ts --exclude-dir=node_modules x .", "ls -a"]) expect(is(named, command)).toEqual({ command, is: "allow" });
+  });
   test("a program that hooks run asks, wherever the project keeps it", () => {
     mkdirSync(join(cwd, "tools"), { recursive: true });
     for (const name of ["check.sh", "linked.sh", "other.sh"]) writeFileSync(join(cwd, "tools", name), "exit 0\n");

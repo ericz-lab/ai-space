@@ -360,7 +360,7 @@ const GIT_LISTS: Record<string, RegExp> = {
   remote: /^(-v|--verbose)$/,
 };
 
-export type Judged = { readOnly: true; /** Files and directories it reads, absolute, as the shell would open them. */ paths: string[] } | { readOnly: false; why: string };
+export type Judged = { readOnly: true; /** Files and directories it reads, absolute, as the shell would open them. */ paths: string[]; /** Where it finds more files than it names. */ finds: Finds[] } | { readOnly: false; why: string };
 const no = (why: string): Judged => ({ readOnly: false, why });
 
 /** Whether `command` run in `cwd` changes nothing and reaches nothing but the files it names. */
@@ -371,8 +371,9 @@ export function readsOnly(command: string, opts: { cwd: string; home?: string })
   if (!all.length) return no("it is empty");
   if (loops && all.some((item) => item.words[0]?.text === "cd")) return no("it changes directory in a loop");
   const paths: string[] = [];
-  const verdict = walk(items, new Set([opts.cwd]), paths);
-  return verdict ? no(verdict) : { readOnly: true, paths: [...new Set(paths)] };
+  const finds: Finds[] = [];
+  const verdict = walk(items, new Set([opts.cwd]), paths, finds);
+  return verdict ? no(verdict) : { readOnly: true, paths: [...new Set(paths)], finds };
 }
 
 /** Whether a command surely changes nothing, wherever it runs; which files it reads is not judged here. */
@@ -382,13 +383,13 @@ export const isReadOnlyCommand = (command: string): boolean => readsOnly(command
  * Judges the items in order and collects their paths; returns why not, or null. A `cd` moves what follows: after
  * `&&` surely, after anything else perhaps, and then a relative path counts from every place it may be in.
  */
-function walk(items: Item[], start: Set<string>, paths: string[]): string | null {
+function walk(items: Item[], start: Set<string>, paths: string[], finds: Finds[]): string | null {
   let sure = start;
   let maybe = new Set(start);
   for (const item of items) {
     if (item.op !== "&&") sure = maybe;
     for (const inner of item.inner) {
-      const why = walk(inner, new Set(sure), paths);
+      const why = walk(inner, new Set(sure), paths, finds);
       if (why) return why;
     }
     if (item.assigns.some((a) => !/^(LC_\w+|LANG|TZ|NO_COLOR|FORCE_COLOR|CI)=/.test(a)) || (item.assigns.length && !item.words.length)) return "it sets a variable";
@@ -416,6 +417,7 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
     } else {
       const why = program(name, args, sure, add);
       if (why) return why;
+      finds.push(...findsOf(item, sure));
     }
     paths.push(...sure);
   }
@@ -578,6 +580,54 @@ function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): str
   if (sub.text === "reflog" && (!first || first === "show")) return null;
   if (sub.text === "config" && /^(--get|--get-all|--list|-l|get|list)$/.test(first) && plain) return null;
   return `git ${sub.text} is not known to only read`;
+}
+
+// ---------------------------------------------------------------- files it prints without naming them
+
+/** Files that a pattern stands for, or that a program finds by itself in the folders it is given. */
+export type Finds = {
+  /** The folder the pattern starts in, and the pattern's names below it. */
+  dir: string;
+  pattern: string[];
+  /** Goes through the folders: into which, and which files count. */
+  deep?: { enters(name: string): boolean; prints(name: string): boolean };
+};
+/** They print names, not what is in the files. */
+const NAMES_ONLY = new Set("ls stat du find fd realpath readlink tree test [".split(" "));
+
+/** Where a program finds files to print. What a script does is not seen here. */
+export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>): Finds[] {
+  const name = base(words[0]);
+  const args = words.slice(1);
+  const texts = args.map((a) => a.text);
+  // `git -C dir grep x`: the folder comes before.
+  const start = name === "git" ? texts.indexOf("grep") + 1 : 0;
+  const known = (word: Word) => !word.dynamic && word.text !== "";
+  const silent = NAMES_ONLY.has(name) || SILENT.has(name) || (name === "rg" && texts.includes("--files"));
+  const patterns = [...(silent ? [] : args), ...redirects.filter((r) => r.op === "<").map((r) => r.target)].filter((w) => known(w) && w.glob >= 0);
+  const at = (word: Word, deep?: Finds["deep"]) => [...cwds].flatMap((cwd): Finds[] => {
+    const cut = word.glob < 0 ? word.text.length : word.text.lastIndexOf("/", word.glob) + 1;
+    const dir = shellPath(word.text.slice(0, cut) || ".", cwd);
+    return dir === null ? [] : [{ dir, pattern: word.text.slice(cut).split("/").filter(Boolean), ...(deep ? { deep } : {}) }];
+  });
+  const found = patterns.flatMap((word) => at(word));
+
+  const grep = /^[ef]?grep$/.test(name), rg = name === "rg" && !silent, gitGrep = start > 0;
+  const recursive = grep && texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
+  if (!recursive && !rg && !gitGrep && name !== "diff") return found;
+  // A word that a flag takes, and the first one left, which is what is looked for, are no folders.
+  const takes = rg ? /^-\w*[ABCEMTdefgjmrt]$/ : /^-\w*[ABCDdefm]$/;
+  const given = name === "diff" || texts.some((t) => short(t, /[ef]/) || abbreviates(t, ["regexp", "file"]));
+  const plain = args.filter((a, i) => i >= start && known(a) && !/^-./.test(a.text) && !(i > start && takes.test(texts[i - 1]!)));
+  const roots = [...args.slice(0, Math.max(0, start - 1)), ...plain.slice(given ? 0 : 1)].filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
+  const values = (flag: string) => texts.flatMap((t) => (t.startsWith(`--${flag}=`) ? [new Bun.Glob(t.slice(flag.length + 3))] : []));
+  const [only, not] = [texts.some((t) => t.startsWith("--exclude=")) ? [] : values("include"), values("exclude-dir")];
+  const all = texts.some((t) => short(t, /[u.]/) || /^--(hidden|no-ignore|unrestricted)/.test(t));
+  const enters = (entry: string) => !not.some((g) => g.match(entry)) && (!rg || all || !/^(\.|node_modules$)/.test(entry));
+  const deep = { enters, prints: (entry: string) => (!only.length || only.some((g) => g.match(entry))) && (!rg || all || !entry.startsWith(".")) };
+  // `ls | rg x` reads what it is given; the others go through the folder they are in.
+  const here = roots.length || name === "diff" || (rg && op === "|") ? [] : [...cwds].map((dir): Finds => ({ dir, pattern: [], deep }));
+  return [...found, ...roots.flatMap((word) => at(word, deep)), ...here];
 }
 
 /** Also a link to nothing. */
