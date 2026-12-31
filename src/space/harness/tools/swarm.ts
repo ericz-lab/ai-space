@@ -47,7 +47,7 @@ Actions:
 - done: your task is finished (text: the result in one or two sentences, with paths).
 - release: give your task back unfinished.
 - post: tell all members something they need (text): a decision, a name, a path, a finding.
-- wait: wait for news from the others, at most ${MAX_WAIT_S} s. Only when you can do nothing else.`,
+- wait: wait for news from the others or a message to you, at most ${MAX_WAIT_S} s. Only when you can do nothing else.`,
     params: {
       action: { type: "string", required: true, values: ["list", "add", "claim", "done", "release", "post", "wait"], about: "What to do" },
       id: { type: "integer", min: 1, about: "The task's number, for claim, done and release", also: ["task_id", "taskId", "task"] },
@@ -62,7 +62,7 @@ Actions:
       if (!board) return failed("There is no board: no swarm was started in this conversation. Start one with Swarm, or do the work without it.");
       const me = ctx.agent?.name ?? "main";
       try {
-        const said = await act(board, me, input.action, input.id, input.text?.trim() ?? "", (input.seconds ?? 30) * 1000, ctx.signal);
+        const said = await act(board, me, input.action, input.id, input.text?.trim() ?? "", (input.seconds ?? 30) * 1000, ctx.signal, () => spawner.unread(ctx));
         const refused = typeof said !== "string";
         const view = ctx.agent ? board.read(me) : board.view();
         return {
@@ -77,7 +77,7 @@ Actions:
   });
 }
 
-async function act(board: Board, me: string, action: string, id: number | undefined, text: string, waitMs: number, signal: AbortSignal): Promise<string | Refused> {
+async function act(board: Board, me: string, action: string, id: number | undefined, text: string, waitMs: number, signal: AbortSignal, unread: () => boolean): Promise<string | Refused> {
   switch (action) {
     case "add": {
       const made = board.add([text.replace(/\s+/g, " ").slice(0, 500)]);
@@ -99,8 +99,9 @@ async function act(board: Board, me: string, action: string, id: number | undefi
       board.post(me, text.slice(0, MAX_POST));
       return text.length > MAX_POST ? `Posted, cut at ${MAX_POST} characters. Put long things into a file and post its path.` : "Posted.";
     case "wait": {
-      const how = await board.waitForNews(me, waitMs, signal);
+      const how = await board.waitForNews(me, waitMs, signal, unread);
       if (how === "news") return "";
+      if (how === "mail") return "A message came for you. You read it now, before your next step.";
       return how === "alone"
         ? "No other member is at work any more, so nothing will come. Finish with what you have."
         : how === "all_wait"

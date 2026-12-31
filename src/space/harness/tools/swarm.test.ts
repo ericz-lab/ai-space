@@ -13,6 +13,9 @@ const team = (opts: Parameters<typeof testTeam>[0] = {}) => {
   made.push(t.ctx.cwd, t.ctx.home);
   return t;
 };
+const until = async (ok: () => unknown) => {
+  for (const end = Date.now() + 4000; !ok(); await Bun.sleep(10)) if (Date.now() > end) throw new Error("it did not happen in time");
+};
 const board = (input: Record<string, unknown>) => ({ name: "Board", input });
 const members = [{ name: "api", role: "the server", prompt: "Write the server." }, { name: "ui", role: "the page", prompt: "Write the page." }];
 type Detail = { members: { name: string; ok: boolean; error?: string; usage?: { input_tokens: number } }[]; tasks: { id: number; state: string; owner: string | null }[]; posts: { author: string; text: string }[] };
@@ -73,6 +76,29 @@ describe("Swarm", () => {
     expect((r.detail as Detail).members.every((m) => m.ok)).toBe(true);
     expect(Date.now() - started).toBeLessThan(2500);
     expect(JSON.stringify(t.model.requests.map((q) => q.messages))).toMatch(/Every other member waits too|No other member is at work/);
+  });
+
+  test("one that waits on the board hears a message that is sent to it, and so does who started the swarm", async () => {
+    const jobs = createJobs();
+    const t = team({
+      over: { jobs },
+      steps: [
+        forAgent("ui", { tools: [board({ action: "list" })] }, /Your part/),
+        forAgent("ui", { tools: [board({ action: "wait", seconds: 20 })] }, /^Tasks/),
+        forAgent("ui", { text: "It is 4000." }, /the port is 4000/),
+        forAgent("api", { tools: [{ name: "SendMessage", input: { to: "ui", message: "the port is 4000" } }], delayMs: 60 }, /Your part/),
+        forAgent("api", { tools: [{ name: "SendMessage", input: { to: "main", message: "a question" } }], delayMs: 250 }, /^Sent/),
+        forAgent("api", { text: "…", hang: true }, /^Sent/),
+      ],
+    });
+    const started = Date.now();
+    await t.use("Swarm", { goal: "g", members, run_in_background: true });
+    await until(() => t.model.requests.some((q) => JSON.stringify(q.messages).includes("A message came for you")));
+    // Only what changes from now on ends the wait: that ui ended is news as well.
+    await until(() => t.spawner.list().find((a) => a.name === "ui")?.running === false);
+    expect((await t.use("Board", { action: "wait", seconds: 20 })).text).toStartWith("A message came for you");
+    expect(Date.now() - started).toBeLessThan(5000);
+    await jobs.stopAll();
   });
 
   test("a stop ends all of them", async () => {

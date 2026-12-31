@@ -10,7 +10,7 @@ import { basename, join } from "node:path";
 import { frontMatter } from "../frontmatter.ts";
 import { isReadOnlyCommand } from "./command.ts";
 import { Instructions, projectRoot } from "./instructions.ts";
-import { agentMessage, quoted } from "./mail.ts";
+import { agentMessage, pendingMail, quoted } from "./mail.ts";
 import { fitResult } from "./output.ts";
 import { buildSystem, readEnvironment } from "./prompt.ts";
 import type { Skill } from "./skills.ts";
@@ -219,6 +219,8 @@ export interface Spawner {
   start(agent: SpawnAgent, ctx: ToolContext, opts?: { board?: string; signal?: AbortSignal }): Promise<AgentResult>;
   /** Says something to an agent of this conversation; null when there is none of that name. */
   send(to: string, text: string, ctx: ToolContext): Promise<ToolOutcome> | null;
+  /** Whether a message waits that the agent of `ctx` reads before its next step. */
+  unread(ctx: ToolContext): boolean;
   kinds(): AgentKind[];
   /** The swarm the agent of `ctx` is in; for the conversation's own agent the last one it started. */
   board(ctx: ToolContext): string | undefined;
@@ -460,6 +462,7 @@ export function createSpawner(opts: SpawnerOptions): Spawner {
       return deliver(a, words, ctx);
     },
 
+    unread: (ctx) => (ctx.agent ? !!agents.get(ctx.agent.id)?.inbox.length : pendingMail(ctx.home, ctx.sessionId) > 0),
     kinds: () => loadAgentKinds(opts.home, opts.cwd),
     board: (ctx) => (ctx.agent ? agents.get(ctx.agent.id)?.board : lastBoard),
     list: () => [...agents.values()].map((a) => ({ id: a.id, name: a.name, kind: a.kind.name, running: a.running })),
