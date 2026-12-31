@@ -99,7 +99,7 @@ export type LoopResult = {
   usage: TokenUsage;
 };
 
-/** The same call that failed this often with the same words gets a hint with its error; so often, and the turn ends. */
+/** The same call that failed this often gets a hint with its error; so often, and the turn ends. Whatever it said: test runners print how long they took. */
 const REPEAT_HINT = 3;
 const REPEAT_STOP = 6;
 /** The same call with the same answer is not an error (a job polled), so it is given more room. */
@@ -187,6 +187,8 @@ export async function runLoop(o: LoopOptions): Promise<LoopResult> {
     for (const incoming of (await o.incoming?.()) ?? []) {
       const entry = session.append({ type: "message", ...(incoming.kind === "person" ? { steer: true } : { meta: true }), message: { role: "user", content: incoming.content } });
       o.emit?.({ type: "incoming", uuid: entry.uuid, incoming });
+      // The person or another agent has done something, or wants it tried again.
+      if (incoming.kind !== "reminder") calls.recount();
     }
     if (o.maxTurns !== undefined && turns >= o.maxTurns) return end("max_turns", `Stopped after ${o.maxTurns} model calls (--max-turns).`);
 
@@ -390,7 +392,7 @@ class Heard {
 /** The tool calls of one run: who may run beside whom, permission, hooks, and the watch for a call that repeats. */
 class Calls {
   count = 0;
-  /** A call (name and input) and how it ended last; `same`: how often in a row so, since something changed; `total`: how often in a row it failed, or answered the same, in all. */
+  /** A call (name and input) and how it ended last; `same`: how often in a row it failed, or answered the same, since something changed; `total`: the same in all. */
   private readonly ended = new Map<string, { last: string; failed: boolean; same: number; total: number }>();
   /** Calls that were run and may have changed something. */
   private readonly changing = new Set<ToolUseBlock>();
@@ -489,8 +491,9 @@ class Calls {
 
     if (ctx.signal.aborted) return failed(NOT_STARTED);
     o.ran?.(tool.name, access);
-    if (mayChange(access)) this.changing.add(use);
     const outcome = await tool.run(input, ctx);
+    // `sed -i … && bun test` has changed something also when it fails.
+    if ((WORKERS.has(tool.name) || mayChange(access)) && (!outcome.isError || access.kind === "command")) this.changing.add(use);
     const after = await o.hooks?.after?.(tool.name, input, outcome, ctx.signal);
     const notes = [before?.context, after?.block && `A hook of this project objects to what this call did: ${after.block}`, after?.context].filter((n): n is string => !!n);
     return notes.length ? { ...outcome, content: withNote(outcome.content, notes.join("\n")) } : outcome;
@@ -504,9 +507,10 @@ class Calls {
     const isError = !!outcome.isError;
     const was = this.ended.get(key);
     const again = was?.last === body && was.failed === isError;
-    const now = { last: body, failed: isError, same: again ? was.same + 1 : 1, total: again || (was?.failed && isError) ? was.total + 1 : 1 };
+    const repeated = again || (was?.failed && isError);
+    const now = { last: body, failed: isError, same: repeated ? was.same + 1 : 1, total: repeated ? was.total + 1 : 1 };
     // The same change once more is none: a loop of those does not hide another.
-    if (this.changing.delete(use) && !isError && !again) this.recount();
+    if (this.changing.delete(use) && (isError ? !was : !again)) this.recount();
     this.ended.set(key, now);
     let content = outcome.content;
     if (isError && now.same >= REPEAT_HINT) content = withNote(content, `This same call has now failed ${now.same} times. Sending it again will fail again: change the input, use another way, or tell the person what is in the way.`);
@@ -519,7 +523,9 @@ class Calls {
   }
 }
 
-const mayChange = (a: Access): boolean => a.kind === "write" || (a.kind === "command" && !isReadOnlyCommand(a.command)) || (a.kind === "mcp" && !a.readOnly);
+/** What the agents they start change is not in the call's own access. */
+const WORKERS = new Set(["Agent", "Swarm"]);
+const mayChange = (a: Access): boolean => a.kind === "write" || a.kind === "person" || (a.kind === "command" && !isReadOnlyCommand(a.command)) || (a.kind === "mcp" && !a.readOnly);
 
 const failed = (content: string): ToolOutcome => ({ content, isError: true });
 
