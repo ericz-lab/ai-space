@@ -26,9 +26,11 @@ function taskLine(t: BoardTask): string {
   return `- #${t.id} ${t.title}: ${how}`;
 }
 
-function boardText(view: BoardView, opts: { posts: string; members: boolean }): string {
+function boardText(view: BoardView, opts: { posts: string; members: boolean; /** Without the tasks that are done: how many there are. */ brief?: boolean }): string {
+  const tasks = opts.brief ? view.tasks.filter((t) => t.state !== "done") : view.tasks;
+  const done = view.tasks.length - tasks.length;
   return [
-    `Tasks:\n${view.tasks.map(taskLine).join("\n") || "(none yet)"}`,
+    `Tasks:\n${[...tasks.map(taskLine), ...(done ? [`(${done} ${tasks.length ? "more " : ""}are done; action "list" shows their results)`] : [])].join("\n") || "(none yet)"}`,
     ...(opts.members ? [`Members: ${view.members.map((m) => `"${m.name}"${m.state === "ended" ? " (has ended)" : ""}`).join(", ")}`] : []),
     ...(view.posts.length ? [`${opts.posts}:\n${view.posts.map((p) => `- ${p.author}: ${p.text}`).join("\n")}`] : []),
   ].join("\n\n");
@@ -39,9 +41,9 @@ const isRefused = (r: object): r is Refused => "error" in r;
 function boardTool(spawner: Spawner): Tool {
   return defineTool({
     name: "Board",
-    description: `The shared board of a swarm: tasks, and what the members found out. Every answer shows the tasks and the posts that are new to you.
+    description: `The shared board of a swarm: tasks, and what the members found out. Every answer shows the tasks that are not done and the posts that are new to you.
 Actions:
-- list: only look.
+- list: only look; shows the results of finished tasks too, as wait does.
 - add: put a new task on it (text: one line on what is to be done).
 - claim: take a task (id; without id the first open one). Exactly one member gets it. Do this before you work on a task.
 - done: your task is finished (text: the result in one or two sentences, with paths).
@@ -66,7 +68,7 @@ Actions:
         const refused = typeof said !== "string";
         const view = ctx.agent ? board.read(me) : board.view();
         return {
-          content: [refused ? said.error : said, boardText(view, { posts: ctx.agent ? "New posts" : "Posts", members: true })].filter(Boolean).join("\n\n"),
+          content: [refused ? said.error : said, boardText(view, { posts: ctx.agent ? "New posts" : "Posts", members: true, brief: input.action !== "list" && input.action !== "wait" })].filter(Boolean).join("\n\n"),
           ...(refused ? { isError: true } : {}),
           detail: { swarm: id, tasks: view.tasks },
         };

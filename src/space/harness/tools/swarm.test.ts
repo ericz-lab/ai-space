@@ -119,6 +119,28 @@ describe("Swarm", () => {
     expect(text).toContain('Members: "api" (has ended), "ui" (has ended)');
   });
 
+  test("the results of finished tasks come when the board is looked at, not with every answer", async () => {
+    const tasks = Array.from({ length: 20 }, (_, i) => `task ${i + 1}`);
+    const seen = (text: string) => text.match(/result \d+/g)?.length ?? 0;
+    const t = team({
+      steps: [
+        forAgent("ui", { text: "…", hang: true }),
+        forAgent("api", { tools: tasks.slice(1).flatMap((_, i) => [board({ action: "claim" }), board({ action: "done", text: `result ${i + 1}` })]) }, /Your part/),
+        forAgent("api", { tools: [board({ action: "claim" }), board({ action: "post", text: "nearly" }), board({ action: "list" })] }, /#19 is done/),
+        forAgent("api", { text: "done" }),
+      ],
+    });
+    const stop = new AbortController();
+    const running = t.use("Swarm", { goal: "g", members, tasks }, { signal: stop.signal });
+    const last = () => t.model.requests.find((r) => r.messages.length === 5);
+    await until(last);
+    stop.abort();
+    await running;
+    const answers = last()!.messages.at(-1)!.content.map((b) => (b.type === "tool_result" ? String(b.content) : ""));
+    expect(answers.map(seen)).toEqual([0, 0, 19]);
+    expect(answers[0]).toContain('Tasks:\n- #20 task 20: "api" works on it\n(19 more are done; action "list" shows their results)');
+  });
+
   test("a stop ends all of them", async () => {
     const t = team({ steps: [forAgent("api", { text: "…", hang: true }), forAgent("ui", { text: "…", hang: true })] });
     const stop = new AbortController();
