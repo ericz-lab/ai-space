@@ -1,0 +1,103 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { commandNetwork, drastic, isReadOnlyCommand, parseCommand, readsOnly, simpleCommands, wantsNetwork, wordsText } from "./command.ts";
+
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "harness-command-")));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const parts = (command: string) => simpleCommands(parseCommand(command, "/home/me").items).map((p) => wordsText(p.words));
+
+test("a command is split at every joint, also inside substitutions, groups and scripts of the shell", () => {
+  expect(parts("a 1 && b '2;3' | c \"x && y\" || d; e & f\ng # h\n")).toEqual(["a 1", "b 2;3", "c x && y", "d", "e", "f", "g"]);
+  expect(parts('echo "$(rm -rf x)" `ls y`')).toEqual(['echo "$(rm -rf x)" `ls y`', "rm -rf x", "ls y"]);
+  expect(parts("(cd a && rm b) > c")).toContain("rm b");
+  expect(parts("if test -f a; then rm a; else ls; fi")).toEqual(["test -f a", "rm a", "ls"]);
+  expect(parts("for f in a b; do rm $f; done")).toEqual(["rm $f"]);
+  expect(parts("diff <(rm a) b")).toContain("rm a");
+  expect(parts("cat <<EOF\n$(rm a) `rm b`\nEOF\nls")).toEqual(["cat", "rm a", "rm b", "ls"]);
+  expect(parts("cat <<'EOF'\n$(rm a)\nEOF\nls")).toEqual(["cat", "ls"]);
+  expect(parts("cat ~/x $HOME/y \"${HOME}/z\" '~/q'")).toEqual(["cat /home/me/x /home/me/y /home/me/z ~/q"]);
+  expect(parts("r\\m 'a'b\"c\"")).toEqual(["rm abc"]);
+});
+
+test("what the reader does not know is not understood", () => {
+  for (const command of ["case x in a) rm b;; esac", "f() { rm a; }", "function f { rm a; }", "echo $((x[1]))", "a=(1 2)", "[[ a == b ]]", "echo 'open", 'echo "open', "echo $(ls", "ls )", "cat <<EOF\nx", "echo ${x@P}", "echo ${!x}", "ls >", "ls\rrm a"]) {
+    expect({ command, why: !!parseCommand(command).why }).toEqual({ command, why: true });
+    expect(isReadOnlyCommand(command)).toBe(false);
+  }
+});
+
+const READ = [
+  "ls", "ls -la src", "cat a.txt b.txt", "head -n 20 a | tail -5", "grep -rn 'foo|bar' src", "rg --files -g '*.ts'", "rg foo src | wc -l", "find . -name '*.ts' -not -path './node_modules/*'", "wc -l *.ts",
+  "git status", "git log --oneline -5", "git diff HEAD~1 -- src", "git show HEAD:a.ts", "git branch -a", "git branch --contains abc", "git remote -v", "git stash list", "git config --get user.name", "git --no-pager log -p", "git -C src status", "git worktree list",
+  "sed -n '1,20p' a", "sed -n '/start/,/end/p' a", "sed 's/a/b/g' a", "awk '{print $1}' a", "awk -F, 'NR==2 {print $3}' a", "jq '.a[] | .b' a.json", "sort -u a | uniq -c", "echo hi", 'echo "exit $?"', "cd src && ls", "ls 2>/dev/null", "ls > /dev/null 2>&1", "test -f a && echo yes || echo no", "[ -f a ]",
+  "node --version", "date +%F", "pwd; whoami", "diff a b", "LC_ALL=C sort a", "command -v bun", "set -euo pipefail; ls", "cat <<EOF\nhello\nEOF", "echo $(git rev-parse HEAD)", "tr '/' '_' < a", "xxd -l 16 a",
+];
+const CHANGE = [
+  "", "rm a", "touch a", "ls > out", "ls >> out", "ls &> out", "ls >| out", "ls 2> err", "cat a | tee b", "echo $(touch a)", "echo `touch a`", "ls; rm a", "ls\nrm a", "ls & rm a", "diff <(touch a) b", "ls >(tee x)", "cat <<EOF\n$(touch a)\nEOF",
+  "find . -delete", "find . -exec rm {} +", "find . -fprint x", "find * -name x", "find . $X", "sort -o a b", "sort -uo a b", "sort --outp=a b", "uniq a b", "xxd a b", "xxd -r a b", "tree -o x", "file -C -m x", "base64 -o x a", "rg --pre ./x foo", "fd -x rm", "fd --exec rm",
+  "sed -i s/a/b/ a", "sed -n -i p a", "sed 's/a/b/' -i a", "sed 's/a/b/w x' a", "sed 's/a/b/e' a", "sed 'w x' a", "sed '1e id' a", "sed -f x a", "sed -n '1p;w x' a", "awk '{print > \"x\"}' a", "awk 'BEGIN{system(\"id\")}'", "awk '{print | \"sh\"}' a", "awk -f x a", "awk -i inplace x a", "awk 'BEGIN{while((getline l < \"/etc/passwd\")>0) print l}'",
+  "git commit -m x", "git checkout .", "git branch new", "git branch -D x", "git branch --contains x -D y", "git tag v1", "git remote add a b", "git remote show origin", "git stash", "git stash drop", "git config a.b c", "git config --get a --unset", "git diff --output=x", "git diff --outp x", "git log --ext-diff -p", "git grep -Oless x", "git grep --open=less x", "git -c core.pager=x log", "git --git-dir=x log", "git reflog expire --all", "git worktree add x", "git fetch",
+  "FOO=1 ls", "PATH=. ls", "x=1", "GIT_PAGER=x git log", "env", "env ls", "xargs rm", "ls | xargs cat", "sudo ls", "bash -c ls", "eval ls", "python3 a.py", "node -e 1", "bun test", "./ls", "src/ls", "$X", "$(echo rm) a", "l* a", "cd $X && ls", "cd && ls", "cd - && ls", "echo $API_KEY", "printf '%s' \"$MY_TOKEN\"", "printf -v 'a[$(id)]' x", "test -v 'a[$(id)]'", "jq env a", "jq '$ENV.X' a", "date 010100002026", "hostname x", "command rm x", "curl x", "cat {a,b}", "cat ~root/x", "cat $'a'", "exec ls", "source x", ". x", "ps auxe",
+];
+test("commands that only read", () => {
+  for (const command of READ) expect({ command, judged: readsOnly(command, { cwd: dir }) }).toMatchObject({ command, judged: { readOnly: true } });
+});
+test("commands that may do more", () => {
+  for (const command of CHANGE) expect({ command, readOnly: isReadOnlyCommand(command) }).toEqual({ command, readOnly: false });
+});
+
+describe("the files it reads", () => {
+  const paths = (command: string, cwd = "/w") => {
+    const judged = readsOnly(command, { cwd, home: "/home/me" });
+    return judged.readOnly ? judged.paths : judged.why;
+  };
+  test("are named by words, redirections, flags and a cd before them", () => {
+    expect(paths("cat /etc/passwd")).toContain("/etc/passwd");
+    expect(paths("cat ~/.ssh/id_rsa")).toContain("/home/me/.ssh/id_rsa");
+    expect(paths("cat < ../x")).toContain("/w/../x");
+    expect(paths("grep -f/etc/passwd x")).toContain("/etc/passwd");
+    expect(paths("grep --file=../y x")).toContain("/w/../y");
+    expect(paths("grep -e x /etc/passwd")).toContain("/etc/passwd");
+    expect(paths("grep /not/a/file a")).not.toContain("/not/a/file");
+    expect(paths("cd sub && cat ../a")).toContain("/w/sub/../a");
+    expect(paths("cd /etc; cat passwd")).toEqual(expect.arrayContaining(["/etc", "/etc/passwd", "/w/passwd"]));
+    expect(paths("(cd /etc) && cat passwd")).not.toContain("/etc/passwd");
+    expect(paths("cat /etc/pass*")).toContain("/etc/");
+    expect(paths("git diff /etc/passwd /dev/null")).toContain("/etc/passwd");
+    expect(paths("git -C /other log")).toContain("/other");
+  });
+  test("a cd in a loop and .. behind a pattern are refused", () => {
+    expect(paths("for i in 1 2 3; do cd ..; done; cat x")).toMatch(/loop/);
+    expect(paths("cat */../../x")).toMatch(/not known/);
+  });
+  test("a pattern counts the links it may match", () => {
+    symlinkSync("/etc/passwd", join(dir, "link"));
+    expect(paths("cat l*", dir)).toContain(join(dir, "link"));
+    expect(paths("cat x*", dir)).not.toContain(join(dir, "link"));
+  });
+});
+
+test("git in a bare repository inside the project is not only reading: its config may name programs", () => {
+  const bare = join(dir, "fixtures", "repo");
+  for (const sub of ["objects", "refs"]) mkdirSync(join(bare, sub), { recursive: true });
+  writeFileSync(join(bare, "HEAD"), "ref: refs/heads/main\n");
+  expect(readsOnly("git status", { cwd: dir }).readOnly).toBe(true);
+  expect(readsOnly("cd fixtures/repo && git status", { cwd: dir }).readOnly).toBe(false);
+  expect(readsOnly("git -C fixtures/repo status", { cwd: dir }).readOnly).toBe(false);
+});
+
+test("programs of the network are found through other programs", () => {
+  for (const command of ["curl x", "git push", "git -C a fetch", "ls && npm install", "bun i", "sudo -u root curl x", "sh -c 'wget x'", "echo $(curl x)", "case x in a) curl x;; esac", "$X; curl y", "npx tsc", "yarn", "timeout 5 ssh host"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: true });
+  for (const command of ["ls", "git commit -m push", "bun test", "npm run build", "docker --version", "echo curl", "bun run install-hooks"]) expect({ command, net: wantsNetwork(command) }).toEqual({ command, net: false });
+  expect(commandNetwork("./deploy.sh", "acceptEdits")).toBe(false);
+  expect(commandNetwork("./deploy.sh", "default")).toBe(true);
+  expect(commandNetwork("cat a", "plan")).toBe(false);
+});
+
+test("commands that throw work away or want more rights are told apart", () => {
+  for (const command of ["rm -rf .", "rm -rf *", "rm -fr ./", "rm -r --force /", "rm -rf ~", "rm -rf .git", "rm -rf ../x", "rm -rf $X", "ls; rm -rf ./*", "sh -c 'rm -rf .'", "git clean -fdx", "git reset --hard HEAD~1", "sudo ls", "git -C a clean -f"]) expect({ command, why: !!drastic(command, "/home/me") }).toEqual({ command, why: true });
+  for (const command of ["rm a", "rm -rf dist", "rm -rf ./build/x", "git reset HEAD a", "git clean -n", "bun test"]) expect({ command, why: !!drastic(command, "/home/me") }).toEqual({ command, why: false });
+});

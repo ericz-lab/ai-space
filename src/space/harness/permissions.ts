@@ -1,0 +1,297 @@
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { drastic, type Item, parseCommand, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
+import { guardedPath, realTarget, within } from "./real-path.ts";
+import type { Access, PermissionMode, Verdict } from "./types.ts";
+
+/**
+ * What a tool call may do (docs/harness.md#permissions). Rules have Claude Code's syntax: `Bash(git status:*)`,
+ * `Edit(//abs/**)`, `Read(~/notes/**)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`, or a
+ * tool's bare name. Deny beats ask beats allow; then the mode decides. A refusal says what to do instead: the
+ * model reads it.
+ */
+
+export type Rule = { tool: string; /** What is in the brackets; absent: every call of the tool. */ content?: string };
+
+/** `Tool(content)` or `Tool`; null for anything else. */
+export function parseRule(text: string): Rule | null {
+  const m = /^([\w*-]+)(?:\(([\s\S]*)\))?$/.exec(text.trim());
+  const content = m?.[2]?.trim();
+  if (!m || content === "") return null;
+  return { tool: m[1]!, ...(content && content !== "*" ? { content } : {}) };
+}
+
+export type PermissionOptions = {
+  mode(): PermissionMode;
+  allow?: string[];
+  deny?: string[];
+  ask?: string[];
+  cwd: string;
+  /** Directories outside `cwd` that count as part of it. */
+  dirs?: string[];
+  /** The harness home: its `outputs/` and `memory/` may be read. */
+  home: string;
+  /** Whether commands run in a sandbox (`sandbox.kind !== "none"`). */
+  sandboxed(): boolean;
+  /** More that is read without asking (skills' files). */
+  readable?: string[];
+  /** Written without asking, except in plan mode: the session's memory. */
+  writable?: string[];
+  env?: Record<string, string | undefined>;
+};
+
+export type Permissions = {
+  decide(tool: string, input: unknown, access: Access): Verdict;
+  /** Rules that would allow a call like this one from now on; none when no rule could. */
+  suggest(tool: string, input: unknown, access: Access): string[];
+  /** Adds allow rules until the session ends; what is no rule is left out. */
+  allowForSession(rules: string[]): void;
+  /** The allow rules in force. */
+  rules(): string[];
+};
+
+const ALLOW: Verdict = { decision: "allow" };
+const ask = (reason: string): Verdict => ({ decision: "ask", reason });
+const deny = (reason: string): Verdict => ({ decision: "deny", reason });
+const PLAN = "Plan mode is on: only reading is allowed until the person approves a plan. Find out what you need by reading, then call ExitPlanMode with the plan.";
+
+const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+const FINDERS = new Set(["Read", "Grep", "Glob", "LS"]);
+
+export function createPermissions(o: PermissionOptions): Permissions {
+  const person = realTarget(o.env?.HOME || homedir());
+  const home = realTarget(o.home);
+  const work = [o.cwd, ...(o.dirs ?? [])].map(realTarget);
+  const readable = [...work, ...["outputs", "memory"].map((sub) => join(home, sub)), ...(o.readable ?? []).map(realTarget), "/dev/null", "/dev/stdin"];
+  const writable = (o.writable ?? []).map(realTarget);
+  const read = (list: string[] | undefined) => (list ?? []).flatMap((text) => parseRule(text) ?? []);
+  const allowed = read(o.allow);
+  const denied = read(o.deny);
+  const asked = read(o.ask);
+  const inside = (dirs: string[], path: string) => dirs.some((dir) => within(dir, path));
+
+  /** The real places a path may lead to: as the kernel walks it, and with `..` taken off first, as programs do. */
+  const places = (path: string) => [...new Set([realTarget(isAbsolute(path) ? path : `${o.cwd}/${path}`), realTarget(resolve(o.cwd, path))])];
+
+  /** Whether a rule for files names the path, given by its real place or as typed. */
+  const fileRule = (rule: Rule, kind: "read" | "write", tool: string, path: string, typed: string) => {
+    const of = rule.tool === tool || (kind === "write" ? rule.tool === "Edit" || rule.tool === "Write" : rule.tool === "Read");
+    return of && (rule.content === undefined || [path, typed].some((p) => pathMatches(rule.content!, p, realTarget(o.cwd), person) || pathMatches(rule.content!, p, resolve(o.cwd), person)));
+  };
+
+  function file(tool: string, kind: "read" | "write", path: string): Verdict {
+    const real = places(path);
+    const typed = resolve(o.cwd, path);
+    const hit = (rules: Rule[], as: "read" | "write" = kind) => real.some((p) => rules.some((r) => fileRule(r, as, tool, p, typed)));
+    if (hit(denied) || real.includes("")) return deny(`${kind === "read" ? "Reading" : "Writing"} ${path} is forbidden by the person's rules. Do not try another way to it; go on without it, or say what you need it for.`);
+    const mode = o.mode();
+    if (mode === "bypassPermissions") return ALLOW;
+    if (kind === "read") {
+      if (hit(asked)) return ask(`a rule asks before reading ${path}`);
+      const all = real.every((p) => inside(readable, p) || inside(writable, p) || allowed.some((r) => fileRule(r, "read", tool, p, p) || (r.content !== undefined && fileRule(r, "write", tool, p, p))));
+      return all ? ALLOW : ask(`${path} is outside the work directories`);
+    }
+    if (mode === "plan") return deny(`${path} was not written. ${PLAN}`);
+    const guarded = real.map((p) => guardedPath(p, { person, home })).find(Boolean);
+    if (guarded) return ask(`${path} is protected: ${guarded}`);
+    if (hit(asked)) return ask(`a rule asks before writing ${path}`);
+    if (real.every((p) => inside(writable, p) || (mode === "acceptEdits" && inside(work, p)) || allowed.some((r) => fileRule(r, "write", tool, p, p)))) return ALLOW;
+    return ask(real.every((p) => inside(work, p)) ? `it changes ${path}` : `${path} is outside the work directories`);
+  }
+
+  /** The strictest of several verdicts. */
+  const strictest = (verdicts: Verdict[]) => verdicts.find((v) => v.decision === "deny") ?? verdicts.find((v) => v.decision === "ask") ?? ALLOW;
+
+  /** The parts of a command that would still have to be asked for: neither reading only nor allowed by a rule. */
+  function open(text: string): Item[] {
+    const { items, loops } = parseCommand(text, person);
+    const parts = simpleCommands(items);
+    const moves = parts.filter((p) => p.words[0]?.text === "cd").length;
+    // After one `cd` into the work directories a relative path means another file than it says from here.
+    const here = (word: Word) => !moves || isAbsolute(word.text);
+    if (moves > 1 || (moves && loops)) return parts;
+    return parts.filter((part) => {
+      const line = [...part.assigns, ...part.words.map((w) => w.raw), ...part.redirects.map((r) => `${r.op}${r.target.raw}`)].join(" ");
+      const own = readsOnly(line, { cwd: o.cwd, home: person });
+      const still = part.words[0]?.text === "cd" || part.words.slice(1).every((w) => /^-[^/]*$/.test(w.text) || here(w));
+      if (own.readOnly && still) return !own.paths.every((path) => file("Read", "read", path).decision === "allow");
+      // An output goes where a file tool may write, whatever the program is.
+      const outputs = part.redirects.every(({ op, target }) => {
+        if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text)) || (target.text === "/dev/null" && !target.dynamic)) return true;
+        const kind = op === "<" || op === "<&" ? "read" : "write";
+        return !target.dynamic && target.glob < 0 && here(target) && file(kind === "read" ? "Read" : "Write", kind, target.text).decision === "allow";
+      });
+      const said = [...part.assigns, wordsText(part.words)].join(" ");
+      return !(outputs && part.words.length && allowed.some((r) => r.tool === "Bash" && r.content !== undefined && commandMatches(r.content, said)));
+    });
+  }
+
+  /** The path a command names that a rule keeps from the file tools: it is kept from the command too. */
+  function namesForbidden(parts: Item[], reads: string[] | null): string | undefined {
+    const rules = denied.filter((r) => r.content !== undefined);
+    if (!rules.length) return undefined;
+    const words = parts.flatMap((p) => [...p.words.slice(1), ...p.redirects.map((r) => r.target)]).filter((w) => !w.dynamic && w.text && !w.text.startsWith("-"));
+    const forbidden = (path: string, kind: "read" | "write") => places(path).some((p) => rules.some((r) => fileRule(r, kind, kind === "read" ? "Read" : "Write", p, resolve(o.cwd, path))));
+    return (reads ?? words.map((w) => w.text)).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
+  }
+
+  function command(text: string, outside: boolean): Verdict {
+    const parsed = parseCommand(text, person);
+    const parts = simpleCommands(parsed.items);
+    const forbidden = denied.filter((r) => r.tool === "Bash").find((r) => mentions(r.content, text, parts, person));
+    if (forbidden) return deny(`This command is forbidden by the person's rule Bash(${forbidden.content ?? "*"}). Do not try another way to the same thing; go on without it, or say what you need it for.`);
+    const reading = readsOnly(text, { cwd: o.cwd, home: person });
+    const path = namesForbidden(parts, reading.readOnly ? reading.paths : null);
+    if (path) return deny(`The command names ${path}, which is forbidden by the person's rules. Go on without it, or say what you need it for.`);
+
+    const mode = o.mode();
+    if (mode === "bypassPermissions") return ALLOW;
+    if (mode === "plan" && (outside || !reading.readOnly)) return deny(`The command was not run: ${outside || reading.readOnly ? "it would run outside the sandbox" : reading.why}. ${PLAN}`);
+    if (outside) return ask("it runs outside the sandbox");
+    const questioned = asked.filter((r) => r.tool === "Bash").find((r) => mentions(r.content, text, parts, person));
+    if (questioned) return ask(`the rule Bash(${questioned.content ?? "*"}) asks first`);
+    if (reading.readOnly) return strictest(reading.paths.map((path) => file("Read", "read", path)));
+    if (allowed.some((r) => r.tool === "Bash" && (r.content === undefined || r.content === text.trim()))) return ALLOW;
+    if (!parsed.why && parts.length && !open(text).length) return ALLOW;
+    if (mode === "acceptEdits" && o.sandboxed()) {
+      const danger = drastic(text, person) ?? (wantsNetwork(text) ? "it uses the network" : null);
+      // A deny rule cannot be checked in what is not understood, so then the person looks at it.
+      return danger ? ask(danger) : programs(text, person) === null && denied.some((r) => r.tool === "Bash") ? ask("it cannot be checked against the rules that forbid commands") : ALLOW;
+    }
+    return ask(reading.why);
+  }
+
+  function decide(tool: string, input: unknown, access: Access): Verdict {
+    const whole = (rules: Rule[]) => rules.some((r) => toolMatches(r, tool, input, access));
+    if (whole(denied)) return deny(`${tool} is forbidden by the person's rules${access.kind === "network" ? ` for ${access.url}` : ""}. Go on without it, or say what you need it for.`);
+    if (access.kind === "person") return ask("only the person can answer");
+    const mode = o.mode();
+    if (access.kind === "command") return command(access.command, !!access.outside);
+    if (access.kind === "read" || access.kind === "write") {
+      const { kind } = access;
+      const verdict = strictest(access.paths.map((path) => file(tool, kind, path)));
+      return verdict.decision === "allow" && mode !== "bypassPermissions" && whole(asked) ? ask(`a rule asks before ${tool}`) : verdict;
+    }
+    if (mode === "bypassPermissions") return ALLOW;
+    if (whole(asked)) return ask(`a rule asks before ${tool}`);
+    if (access.kind === "none") return ALLOW;
+    if (access.kind === "mcp" && mode === "plan" && !access.readOnly) return deny(`${tool} was not called: it may change something. ${PLAN}`);
+    if (whole(allowed)) return ALLOW;
+    return ask(access.kind === "network" ? `it reads ${access.url}` : `it calls ${tool} of the MCP server ${access.server}`);
+  }
+
+  function suggest(tool: string, _input: unknown, access: Access): string[] {
+    if (access.kind === "mcp") return [tool];
+    if (access.kind === "network") {
+      const host = hostOf(access.url);
+      return host ? [`WebFetch(domain:${host})`] : [];
+    }
+    if (access.kind === "read" || access.kind === "write") {
+      const real = access.paths.flatMap(places);
+      if (access.kind === "write" && real.some((p) => guardedPath(p, { person, home }))) return [];
+      const name = access.kind === "read" ? "Read" : "Edit";
+      return [...new Set(real.map((p) => work.find((dir) => within(dir, p)) ?? dirname(p)))].filter((dir) => dir !== "/" && dir !== person).slice(0, 3).map((dir) => `${name}(/${escaped(dir)}/**)`);
+    }
+    if (access.kind !== "command" || access.outside) return [];
+    const { why } = parseCommand(access.command, person);
+    const exact = access.command.trim();
+    const whole = exact.length <= 300 && !exact.includes("\n") && !/[*]|:$/.test(exact) ? [`Bash(${exact})`] : [];
+    if (why) return whole;
+    const rules = open(access.command).map(commandRule);
+    const good = [...new Set(rules)].filter((r): r is string => !!r);
+    // Half of what a command needs would still ask next time.
+    return good.length && !rules.includes(null) && good.length <= 5 ? good : whole;
+  }
+
+  return { decide, suggest, allowForSession: (rules) => void allowed.push(...read(rules)), rules: () => allowed.map((r) => (r.content === undefined ? r.tool : `${r.tool}(${r.content})`)) };
+}
+
+// ---------------------------------------------------------------- rules
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escaped = (dir: string) => dir.replace(/[*?[\]{}!]/g, "\\$&");
+
+/** `npm run test:*` and `npm run *`: the words, alone or with more after them; a `*` elsewhere is any text. */
+function commandMatches(rule: string, text: string): boolean {
+  const open = /^([\s\S]*?)(?::\*| \*)$/.exec(rule);
+  const head = (open ? open[1]! : rule).split("*").map(literal).join("[\\s\\S]*");
+  return new RegExp(`^${head}${open ? "(?:\\s[\\s\\S]*)?" : ""}$`).test(text.trim());
+}
+
+/** Whether a command does, in any of its parts and through `sudo`, `sh -c` and the like, what a deny or ask rule names. */
+function mentions(rule: string | undefined, text: string, parts: Item[], home: string): boolean {
+  if (rule === undefined || commandMatches(rule, text)) return true;
+  const known = programs(text, home);
+  const lines = known
+    ? [...parts.map((p) => [...p.assigns, wordsText(p.words)].join(" ")), ...known.flatMap((words) => [wordsText(words), wordsText(words).replace(/^\S*\//, "")])]
+    : // Not understood: every place where a program may begin.
+      text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean);
+  return lines.some((line) => commandMatches(rule, line));
+}
+
+/** Gitignore's patterns, with Claude Code's roots: `//` the disk, `~/` the home, `/` and none the project. */
+function pathMatches(rule: string, path: string, cwd: string, home: string): boolean {
+  let dir = rule.startsWith("//") ? "/" : rule.startsWith("~/") ? home : cwd;
+  let pattern = rule.replace(/^(~|\.)?\/+/, "");
+  if (dir !== cwd) {
+    // The person may write a path through a link (`//etc`, `//tmp`). In a project a link is the project's word, not theirs.
+    const names = pattern.split("/");
+    const fixed = names.findIndex((name, i) => i === names.length - 1 || /[*?[\]{}\\]/.test(name));
+    dir = realTarget(join(dir, ...names.slice(0, fixed)));
+    pattern = names.slice(fixed).join("/");
+  }
+  if (!within(dir, path)) return false;
+  const rel = path === dir ? "" : path.slice(dir.endsWith("/") ? dir.length : dir.length + 1);
+  const clean = pattern.replace(/\/$/, "");
+  if (clean === "**" || clean === "") return true;
+  if (rel === "") return false;
+  // Without a slash before its end it names files at any depth.
+  const anywhere = !clean.includes("/") && !/^[~.]?\//.test(rule);
+  const glob = new Bun.Glob(anywhere ? `**/${clean}` : clean);
+  // A pattern that names a directory names all that is in it, and `dir/**` the directory too.
+  const own = clean.endsWith("/**") ? new Bun.Glob(clean.slice(0, -3)) : null;
+  for (let at = rel; at && at !== "."; at = dirname(at)) if (glob.match(at) || own?.match(at)) return true;
+  return false;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Rules for a tool as a whole, for a server's tools, for a site, and for a named skill or agent. Files and commands have their own. */
+function toolMatches(rule: Rule, tool: string, input: unknown, access: Access): boolean {
+  const family = rule.tool === tool || (tool.startsWith("mcp__") && (tool.startsWith(`${rule.tool}__`) || (rule.tool.includes("*") && new Bun.Glob(rule.tool).match(tool))));
+  if (rule.content === undefined) return family || (rule.tool === "Edit" && WRITERS.has(tool)) || (rule.tool === "Read" && FINDERS.has(tool));
+  if (!family) return false;
+  if (access.kind === "network") {
+    const host = hostOf(access.url);
+    const domain = /^domain:(.+)$/.exec(rule.content)?.[1]?.toLowerCase();
+    return !!host && !!domain && (domain === host || (domain.startsWith("*.") && host.endsWith(domain.slice(1))));
+  }
+  if (access.kind !== "none" && access.kind !== "person") return false;
+  const given = input && typeof input === "object" ? Object.entries(input).flatMap(([key, value]) => (/^(skill|name|command|type|subagent_type)$/.test(key) && typeof value === "string" ? [value] : [])) : [];
+  return given.includes(rule.content);
+}
+
+/** Programs whose first word after them says what they do, so a rule names both. */
+const TWO = new Set("git npm pnpm yarn bun cargo go docker podman kubectl gh brew pip pip3 uv poetry make deno dotnet gradle mvn terraform systemctl launchctl".split(" "));
+/** Programs that run whatever they are given: a rule for all their uses would allow everything. */
+const ANYTHING = /^(ba|z|da|k|fi)?sh$|^(python|ruby|perl|node|php|lua)[\d.]*$|^(env|sudo|doas|su|xargs|eval|exec|source|\.|command|builtin|nohup|nice|time|timeout|find|awk|sed|ssh|osascript|rm|curl|wget|dd|tee|npx|bunx|uvx|pnpx)$/;
+
+/** The rule that would allow this part next time, or null when none should be offered. */
+function commandRule(part: Item): string | null {
+  const [program, sub, third] = part.words;
+  if (!program || program.dynamic || part.assigns.length || part.redirects.some((r) => r.op.startsWith(">") || r.op.startsWith("&>")) || /[*()]/.test(program.text)) return null;
+  const line = wordsText(part.words);
+  const exact = part.words.every((w) => !w.dynamic) && line.length <= 300 && !/[*\n]|:$/.test(line) ? `Bash(${line})` : null;
+  if (ANYTHING.test(program.text.replace(/^.*\//, "")) || program.text.includes("/")) return exact;
+  if (!TWO.has(program.text)) return `Bash(${program.text}:*)`;
+  if (!sub) return exact;
+  if (sub.dynamic || !/^[\w:.-]+$/.test(sub.text) || sub.text.startsWith("-")) return exact;
+  if (/^(run|exec|x|dlx)$/.test(sub.text)) return sub.text === "run" && third && !third.dynamic && /^[\w:.-]+$/.test(third.text) && !third.text.startsWith("-") && program.text !== "docker" && program.text !== "uv" && program.text !== "deno" ? `Bash(${program.text} run ${third.text}:*)` : exact;
+  return `Bash(${program.text} ${sub.text}:*)`;
+}

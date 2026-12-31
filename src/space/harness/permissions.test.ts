@@ -1,0 +1,170 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPermissions, parseRule, type PermissionOptions } from "./permissions.ts";
+import type { Access, PermissionMode } from "./types.ts";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-permissions-")));
+const person = join(base, "me");
+const cwd = join(person, "project");
+const extra = join(base, "extra");
+const home = join(person, ".ai-space", "harness");
+for (const dir of [join(cwd, "src"), join(cwd, ".git", "hooks"), extra, home, join(base, "outside")]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(base, "outside", "secret"), "x");
+symlinkSync(join(base, "outside"), join(cwd, "out"));
+symlinkSync(join(base, "outside", "new"), join(cwd, "dangling"));
+symlinkSync(join(cwd, "src"), join(base, "in"));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+let mode: PermissionMode = "default";
+let sandboxed = false;
+beforeEach(() => {
+  mode = "default";
+  sandboxed = false;
+});
+const make = (more: Partial<PermissionOptions> = {}) => createPermissions({ mode: () => mode, cwd, dirs: [extra], home, sandboxed: () => sandboxed, env: { HOME: person }, ...more });
+type P = ReturnType<typeof make>;
+const read = (p: P, path: string) => p.decide("Read", {}, { kind: "read", paths: [path] }).decision;
+const write = (p: P, path: string) => p.decide("Edit", {}, { kind: "write", paths: [path] }).decision;
+const bash = (p: P, command: string) => p.decide("Bash", { command }, { kind: "command", command }).decision;
+const why = (p: P, tool: string, access: Access) => {
+  const v = p.decide(tool, {}, access);
+  return v.decision === "allow" ? "" : v.reason;
+};
+
+describe("default", () => {
+  test("reads in the work directories run, everything else asks", () => {
+    const p = make();
+    expect([read(p, join(cwd, "a")), read(p, join(extra, "a")), read(p, join(home, "outputs", "s", "1.txt")), read(p, join(home, "memory", "x"))]).toEqual(["allow", "allow", "allow", "allow"]);
+    expect([read(p, "/etc/hosts"), read(p, join(home, "settings.json")), read(p, `${cwd}2/a`), read(p, join(cwd, "..", "x"))]).toEqual(["ask", "ask", "ask", "ask"]);
+    expect(write(p, join(cwd, "a"))).toBe("ask");
+    expect(p.decide("WebFetch", {}, { kind: "network", url: "https://a.b/c" }).decision).toBe("ask");
+    expect(p.decide("mcp__s__t", {}, { kind: "mcp", server: "s", readOnly: true }).decision).toBe("ask");
+    expect(p.decide("TodoWrite", {}, { kind: "none" }).decision).toBe("allow");
+  });
+  test("commands ask, unless they only read what may be read", () => {
+    const p = make();
+    expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${join(extra, "a")}`)]).toEqual(["allow", "allow", "allow"]);
+    expect([bash(p, "bun test"), bash(p, "cat /etc/hosts"), bash(p, "cat ../x"), bash(p, "cat out/secret"), bash(p, "cat ou*/secret"), bash(p, "cd .. && ls")]).toEqual(["ask", "ask", "ask", "ask", "ask", "ask"]);
+  });
+  test("a path is judged where it leads", () => {
+    const p = make();
+    expect(read(p, join(cwd, "out", "secret"))).toBe("ask");
+    expect(read(p, join(base, "in", "a"))).toBe("allow");
+    expect(read(p, `${cwd}/src/../../x`)).toBe("ask");
+    mode = "acceptEdits";
+    expect([write(p, join(cwd, "src", "new", "a")), write(p, join(cwd, "out", "a")), write(p, join(cwd, "dangling")), write(p, `${cwd}/out/../a`)]).toEqual(["allow", "ask", "ask", "ask"]);
+  });
+});
+
+describe("acceptEdits", () => {
+  beforeEach(() => {
+    mode = "acceptEdits";
+  });
+  test("writes inside run; protected files ask", () => {
+    const p = make();
+    expect([write(p, join(cwd, "a")), write(p, join(extra, "a")), write(p, join(base, "outside", "a"))]).toEqual(["allow", "allow", "ask"]);
+    for (const file of [".git/config", ".git/hooks/pre-commit", ".GIT/config", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", "src/.mcp.json"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "ask" });
+    const all = make({ dirs: [person], allow: ["Edit"] });
+    for (const file of [".zshrc", ".ssh/config", ".ai-space/harness/settings.json", ".claude/settings.json"]) expect({ file, is: write(all, join(person, file)) }).toEqual({ file, is: "ask" });
+    expect(all.suggest("Edit", {}, { kind: "write", paths: [join(person, ".zshrc")] })).toEqual([]);
+  });
+  test("commands ask without a sandbox and run in one", () => {
+    const p = make();
+    expect(bash(p, "bun test")).toBe("ask");
+    sandboxed = true;
+    for (const command of ["bun test", "rm -rf dist", "for i in 1 2; do echo $((i+1)); done", "echo x > a"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+    for (const command of ["curl https://x", "git push", "bun install", "sudo ls", "rm -rf .", "git reset --hard", "cat /etc/hosts"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
+    expect(p.decide("Bash", {}, { kind: "command", command: "bun test", outside: true }).decision).toBe("ask");
+    expect(bash(make({ deny: ["Bash(rm:*)"] }), "$X a")).toBe("ask");
+  });
+});
+
+describe("plan", () => {
+  test("only reading; the refusal names ExitPlanMode, also where a rule allows", () => {
+    mode = "plan";
+    const p = make({ allow: ["Bash(bun test:*)", "Edit"], writable: [join(home, "memory", "p")] });
+    expect([read(p, join(cwd, "a")), bash(p, "git log -3")]).toEqual(["allow", "allow"]);
+    expect([write(p, join(cwd, "a")), bash(p, "bun test"), write(p, join(home, "memory", "p", "a"))]).toEqual(["deny", "deny", "deny"]);
+    expect(why(p, "Bash", { kind: "command", command: "bun test" })).toContain("ExitPlanMode");
+    expect(why(p, "mcp__s__t", { kind: "mcp", server: "s", readOnly: false })).toContain("ExitPlanMode");
+    expect([p.decide("ExitPlanMode", {}, { kind: "person" }).decision, p.decide("WebFetch", {}, { kind: "network", url: "https://x.y" }).decision, read(p, "/etc/hosts")]).toEqual(["ask", "ask", "ask"]);
+  });
+});
+
+test("bypassPermissions runs everything but what a rule denies, and still asks questions", () => {
+  mode = "bypassPermissions";
+  const p = make({ deny: ["Bash(rm:*)", "Read(.env)", "WebFetch(domain:x.y)", "mcp__s"], ask: ["Bash(ls:*)"] });
+  expect([bash(p, "sudo reboot"), write(p, "/etc/x"), write(p, join(cwd, ".git/config")), bash(p, "ls")]).toEqual(["allow", "allow", "allow", "allow"]);
+  expect([read(p, join(cwd, ".env")), read(p, join(cwd, "src", ".env")), bash(p, "cat .env"), bash(p, "python x.py .env")]).toEqual(["deny", "deny", "deny", "deny"]);
+  expect([p.decide("WebFetch", {}, { kind: "network", url: "https://x.y/a" }).decision, p.decide("mcp__s__t", {}, { kind: "mcp", server: "s", readOnly: true }).decision]).toEqual(["deny", "deny"]);
+  expect(p.decide("AskUserQuestion", {}, { kind: "person" }).decision).toBe("ask");
+});
+
+describe("rules for commands", () => {
+  test("a denied command is found in every part and behind other programs", () => {
+    mode = "bypassPermissions";
+    const p = make({ deny: ["Bash(rm:*)", "Bash(git push:*)"] });
+    for (const command of ["rm a", "ls && rm a", "echo $(rm a)", "sudo -u root rm a", "/bin/rm a", "\\rm a", "'rm' a", "sh -c 'rm a'", "ls | xargs rm", "for f in *; do rm $f; done", "case x in a) rm b;; esac", "FOO=1 rm a", "if true; then rm a; fi", "(rm a)", "env A=1 rm a", "find . | xargs -n 1 rm", "bash -c \"cd x && git push\""]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "deny" });
+    for (const command of ["rmdir a", "git pull", "ls rm-old"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+  });
+  test("an allowed command runs only when every part may", () => {
+    const p = make({ allow: ["Bash(bun test:*)", "Bash(git commit:*)", "Bash(npm run *)", "Bash(make)"] });
+    for (const command of ["bun test", "bun test ./a.test.ts 2>&1 | tail -20", "cd src && bun test", 'git commit -m "a && b"', "git commit -m \"$(cat <<'EOF'\nfix: rm $(x)\nEOF\n)\"", "npm run build && make"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+    for (const command of ["bun testing", "bun test && rm a", "bun test; curl x", "bun test $(rm a)", "PATH=. bun test", "bun test > /etc/x", "bun test > a", "make all", "cd .. && bun test", "bun test | sh", "cat <<EOF\n$(rm a)\nEOF"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
+    mode = "acceptEdits";
+    expect([bash(p, "bun test > a"), bash(p, "bun test > .git/config"), bash(p, "bun test > out/x"), bash(p, "cd src && bun test > ../../x")]).toEqual(["allow", "ask", "ask", "ask"]);
+  });
+  test("deny beats ask beats allow", () => {
+    const p = make({ allow: ["Bash"], ask: ["Bash(git:*)"], deny: ["Bash(git push:*)"] });
+    expect([bash(p, "anything"), bash(p, "git commit"), bash(p, "git push")]).toEqual(["allow", "ask", "deny"]);
+  });
+});
+
+test("rules for files take gitignore's patterns with Claude Code's roots", () => {
+  const allows = (rule: string, path: string) => write(make({ allow: [rule] }), path) === "allow";
+  expect([allows(`Edit(/${base}/outside/**)`, join(base, "outside", "a")), allows("Edit(~/notes/**)", join(person, "notes", "a", "b")), allows("Edit(/src/**)", join(cwd, "src", "a")), allows("Edit(src/)", join(cwd, "src", "a", "b")), allows("Edit(*.md)", join(cwd, "src", "a.md")), allows("Write", join(base, "x"))]).toEqual([true, true, true, true, true, true]);
+  expect([allows("Edit(/src/**)", join(cwd, "a")), allows("Edit(src/*.ts)", join(cwd, "src", "a.md")), allows("Edit(*.md)", join(base, "a.md")), allows("Edit(./*.md)", join(cwd, "src", "a.md")), allows("Edit(/out/**)", join(cwd, "out", "a"))]).toEqual([false, false, false, false, false]);
+  expect(read(make({ allow: ["Edit(//etc/**)"] }), "/etc/hosts")).toBe("allow");
+  expect(read(make({ deny: ["Read(secrets/**)"] }), join(cwd, "secrets", "a"))).toBe("deny");
+});
+
+test("a rule is a tool with or without brackets", () => {
+  expect(parseRule("Bash(git status:*)")).toEqual({ tool: "Bash", content: "git status:*" });
+  expect([parseRule("Bash(*)"), parseRule("mcp__a"), parseRule("Bash()"), parseRule("no rule"), parseRule("")]).toEqual([{ tool: "Bash" }, { tool: "mcp__a" }, null, null, null]);
+  const p = make({ deny: ["Skill(deploy)", "Agent(explore)"] });
+  expect([p.decide("Skill", { skill: "deploy" }, { kind: "none" }).decision, p.decide("Skill", { skill: "a" }, { kind: "none" }).decision, p.decide("Agent", { subagent_type: "explore" }, { kind: "none" }).decision]).toEqual(["deny", "allow", "deny"]);
+});
+
+describe("the rules offered with a question", () => {
+  const offered = (command: string) => make().suggest("Bash", { command }, { kind: "command", command });
+  test("name the program and what it does, never one that runs anything", () => {
+    expect(offered("git commit -m x")).toEqual(["Bash(git commit:*)"]);
+    expect(offered("bun run build --x && tsc --noEmit | tail")).toEqual(["Bash(bun run build:*)", "Bash(tsc:*)"]);
+    expect(offered("python3 a.py")).toEqual(["Bash(python3 a.py)"]);
+    expect(offered("rm -rf dist")).toEqual(["Bash(rm -rf dist)"]);
+    expect(offered("sh -c \"$X\"")).toEqual(['Bash(sh -c "$X")']);
+    expect(offered("rm *")).toEqual([]);
+  });
+  test("allow the same call afterwards", () => {
+    for (const command of ["git commit -m x", "bun run build && tsc --noEmit", "python3 a.py", "sh -c \"$X\"", "f() { a; }; f", "ls > a"]) {
+      const p = make();
+      expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
+      p.allowForSession(p.suggest("Bash", {}, { kind: "command", command }));
+      expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+    }
+    const p = make();
+    const odd = join(base, "o[d]d*", "a");
+    for (const access of [{ kind: "write", paths: [join(cwd, "a")] }, { kind: "write", paths: [odd] }, { kind: "read", paths: ["/etc/hosts"] }] satisfies Access[]) {
+      expect(p.decide("Edit", {}, access).decision).toBe("ask");
+      p.allowForSession(p.suggest("Edit", {}, access));
+      expect(p.decide("Edit", {}, access).decision).toBe("allow");
+    }
+    expect(write(p, join(base, "odd", "a"))).toBe("ask");
+    const web: Access = { kind: "network", url: "https://docs.x.y/a" };
+    expect(p.suggest("WebFetch", {}, web)).toEqual(["WebFetch(domain:docs.x.y)"]);
+    p.allowForSession(p.suggest("WebFetch", {}, web));
+    expect([p.decide("WebFetch", {}, web).decision, p.decide("WebFetch", {}, { kind: "network", url: "https://x.y" }).decision]).toEqual(["allow", "ask"]);
+  });
+});

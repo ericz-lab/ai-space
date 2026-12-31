@@ -584,7 +584,8 @@ function nestedScript(words: Word[]): string | null {
 
 /**
  * Every program the command may start, with its words: also through `sudo`, `xargs`, `sh -c "…"`. After such a
- * program any word may be the next program (`sudo -u root rm`), so each is given. Null when it was not understood.
+ * program any word may be the next program (`sudo -u root rm`), so each is given. Null when it was not
+ * understood or a program's name is known only when it runs.
  */
 export function programs(command: string, home = "", depth = 0): Word[][] | null {
   const { items, why } = parseCommand(command, home);
@@ -592,6 +593,7 @@ export function programs(command: string, home = "", depth = 0): Word[][] | null
   const out: Word[][] = [];
   for (const { words } of simpleCommands(items)) {
     if (!words.length) continue;
+    if (words[0]!.dynamic) return null;
     const wrapped = WRAPPERS.has(base(words[0])) ? words.slice(1).flatMap((w, i) => (/^(-|\w+=|\d+$)/.test(w.text) ? [] : [words.slice(i + 1)])) : [];
     for (const run of [words, ...wrapped]) {
       out.push(run);
@@ -612,9 +614,9 @@ export function wantsNetwork(command: string): boolean {
     if (words.length === 2 && /^(--version|-V|-v|--help)$/.test(words[1]!)) return false;
     if (NETWORK.has(name) || (name === "yarn" && words.length === 1)) return true;
     if (!Object.hasOwn(NETWORK_SUB, name)) return false;
-    // `git -C dir push`: the word after a flag may be its value, so git's first few all count.
-    const subs = name === "git" ? words.slice(1, 6) : words.slice(1).filter((w) => !w.startsWith("-")).slice(0, 1);
-    return subs.some((w) => NETWORK_SUB[name]!.test(w));
+    // `git -C dir push`: these flags have a value of their own.
+    const sub = words.slice(1).find((w, i) => !w.startsWith("-") && !(name === "git" && /^(-[Cc]|--git-dir|--work-tree|--namespace)$/.test(words[i]!)));
+    return !!sub && NETWORK_SUB[name]!.test(sub);
   };
   const known = programs(command);
   if (known) return known.some((words) => named(words.map((w) => w.text)));
