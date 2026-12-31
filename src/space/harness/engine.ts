@@ -103,6 +103,8 @@ const COMMAND_RE = /^\/(compact|status|btw|clear)(?:\s+([\s\S]*))?$/;
 const ASIDE_TURNS = 10;
 /** What a side question may use; the model still sees every tool, for its vendor's cache matches from the start of the request. */
 const ASIDE_TOOLS = new Set(["Read", "Glob", "Grep", "Bash", "WebFetch", "Skill"]);
+/** The rules see only a folder written to; the person says yes to more than that (tools/sessions.ts). */
+const STARTS = "it starts another session, which works on by itself and may change files in its folder without asking you";
 const CLOSED = "Nobody can answer any more: the person's side has closed. Go on without this call, and say in your answer what was left out.";
 
 export class Engine {
@@ -529,7 +531,7 @@ export class Engine {
       };
       this.cards.set(id, settle);
       signal.addEventListener("abort", stopped, { once: true });
-      this.p.out(this.lines.canUseTool(id, { ...r, rules: this.p.permissions.suggest(r.tool, r.input, r.access), ...(agent ? { agent } : {}) }));
+      this.p.out(this.lines.canUseTool(id, { ...r, ...(r.tool === "StartSession" ? { reason: STARTS } : {}), rules: this.p.permissions.suggest(r.tool, r.input, r.access), ...(agent ? { agent } : {}) }));
       if (signal.aborted) stopped();
     });
   }
