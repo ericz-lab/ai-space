@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { removeTemp } from "../../testing.ts";
+import { createPermissions } from "../permissions.ts";
 import { call, testContext } from "../testing-context.ts";
 import { ignoreRule } from "../walk.ts";
 import { globTool } from "./glob.ts";
@@ -110,6 +111,17 @@ for (const [name, path] of [["own search", "/nonexistent"], ["ripgrep", RG ? dir
       expect(await grep({ pattern: "Needle(", output_mode: "content" })).toMatch(/3:Needle\(3\)\n\n\["Needle\(" is not a valid regular expression/);
       expect(await grep({ pattern: "nowhere\\|four" })).toMatch(/^src\/deep\/b\.tsx\n\n\[.*matches of "nowhere\|four"/);
       expect(await grep({ pattern: "needle(?= =)" })).toBe("src/a.ts");
+    });
+    test("what the person's rules forbid to read is not in any answer, and not told", async () => {
+      const ours = tree({ "a.txt": "alice", "private/salary.txt": "alice 90000", "sub/.env": "alice" }, { PATH: path, HOME: "/nonexistent" });
+      const { hides } = createPermissions({ mode: () => "default", cwd: ours.root, home: ours.home, sandboxed: () => false, deny: ["Read(./private/**)", "Read(**/.env)"] });
+      const got = async (input: object) => (await call(grepTool, input, { ...ours, hides: hides! })).text;
+      const note = "Files that the person's rules forbid to read are left out.";
+      expect(await got({ pattern: "alice" })).toBe(`a.txt\n\n[${note}]`);
+      expect(await got({ pattern: "alice", output_mode: "content" })).toBe(`a.txt\n1:alice\n\n[${note}]`);
+      expect(await got({ pattern: "alice", output_mode: "count" })).toBe(`a.txt:1\n\n1 matches in 1 file.\n\n[${note}]`);
+      // The same words whether a hidden file has it or not.
+      for (const pattern of ["alice 9", "alice 8"]) expect(await got({ pattern })).toBe(`No matches for "${pattern}" in the working directory. ${note}`);
     });
     test("nothing found, and too much found", async () => {
       expect(await grep({ pattern: "zebra" })).toBe('No matches for "zebra" in the working directory.');

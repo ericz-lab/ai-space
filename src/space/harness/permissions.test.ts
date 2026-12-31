@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOWS } from "../testing.ts";
+import { callsSpace } from "./command.ts";
 import { createPermissions, parseRule, type PermissionOptions } from "./permissions.ts";
+import { programFiles } from "./real-path.ts";
 import type { Access, PermissionMode } from "./types.ts";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-permissions-")));
@@ -51,6 +53,14 @@ describe("default", () => {
     expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${slashes(join(extra, "a"))}`)]).toEqual(["allow", "allow", "allow"]);
     expect([bash(p, "bun test"), bash(p, "cat /etc/hosts"), bash(p, "cat ../x"), bash(p, "cat out/secret"), bash(p, "cat ou*/secret"), bash(p, "cd .. && ls")]).toEqual(["ask", "ask", "ask", "ask", "ask", "ask"]);
   });
+  test("a key of the environment is not printed unasked", () => {
+    for (const mode_ of ["default", "acceptEdits"] as const) {
+      mode = mode_;
+      const p = make({ allow: ["Bash(bun test:*)"] });
+      for (const command of ["set", "cat <<< $MY_TOKEN", "cat <<EOF\n$MY_TOKEN\nEOF", "bun test && cat <<EOF\n$MY_TOKEN\nEOF", "for x in $MY_TOKEN; do echo $x; done"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
+      for (const command of ["set -e; ls", "cat <<EOF\n$USER\nEOF", "bun test <<EOF\n$MY_TOKEN\nEOF"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "allow" });
+    }
+  });
   test("a command is judged from the directory it starts in", () => {
     const p = make({ allow: ["Bash(bun test:*)"] });
     const at = (command: string, dir: string) => p.decide("Bash", {}, { kind: "command", command, cwd: dir }).decision;
@@ -80,6 +90,32 @@ describe("acceptEdits", () => {
     for (const file of [".zshrc", ".ssh/config", ".ai-space/harness/settings.json", ".claude/settings.json"]) expect({ file, is: write(all, join(person, file)) }).toEqual({ file, is: "ask" });
     expect(all.suggest("Edit", {}, { kind: "write", paths: [join(person, ".zshrc")] })).toEqual([]);
   });
+  test("a command that would print a file the rules forbid is refused, also when it does not name it", () => {
+    const at = join(base, "kept");
+    for (const dir of ["private", "src/deep", "node_modules/p"]) mkdirSync(join(at, dir), { recursive: true });
+    for (const file of ["private/salary.txt", "src/a.ts", "src/deep/b.ts", "a.txt", ".env", "node_modules/p/.env"]) writeFileSync(join(at, file), "x");
+    const is = (p: P, command: string) => ({ command, is: bash(p, command) });
+    mode = "bypassPermissions";
+    const folder = make({ cwd: at, deny: ["Read(./private/**)"] });
+    for (const command of ["grep -r x .", "grep -rn x", "grep -rA 3 x", "grep -r -e x .", "rg x", "rg -n x ./", "cat */*", "cat priv*/salary.txt", "cat p*/s*", "head -3 priv*/salary.txt", "cd src && grep -r x ..", "cd src && cat ../p*/*", "diff -r private src", "git grep x", "cd src && git -C .. grep x", "bun test && grep -r x .", "bun test && cat p*/*"]) expect(is(folder, command)).toEqual({ command, is: "deny" });
+    for (const command of ["grep -rn x src", "grep -r private src", "grep x a.txt", "cat a.txt | grep x", "ls | rg x", "rg x src", "git grep x src", "rg --files", "cat src/*.ts", "cat *.txt", "ls", "ls -la */*", "find . -name '*.txt'", "cd src && grep -r x .", "git status", "git diff", "bun test", "echo *"]) expect(is(folder, command)).toEqual({ command, is: "allow" });
+    const reason = folder.decide("Bash", {}, { kind: "command", command: "grep -r x ." });
+    expect(reason).toMatchObject({ reason: expect.stringMatching(/could print .*private.* Search with Grep/) });
+    const named = make({ cwd: at, deny: ["Read(**/.env)"] });
+    for (const command of ["grep -rn x .", "rg --hidden x", "rg -uu x", "cat .e*", "grep x .*"]) expect(is(named, command)).toEqual({ command, is: "deny" });
+    // What does not go into the file's folder, or not into a file of its name, prints nothing of it.
+    for (const command of ["grep -rn x src", "rg x", "cat *", "grep -rn --include='*.ts' x .", "grep -rn --include=*.ts --exclude-dir=node_modules x .", "ls -a"]) expect(is(named, command)).toEqual({ command, is: "allow" });
+  });
+  test("a program that hooks run asks, wherever the project keeps it", () => {
+    mkdirSync(join(cwd, "tools"), { recursive: true });
+    for (const name of ["check.sh", "linked.sh", "other.sh"]) writeFileSync(join(cwd, "tools", name), "exit 0\n");
+    symlinkSync("linked.sh", join(cwd, "tools", "link.sh"));
+    const programs = programFiles(['bash "$CLAUDE_PROJECT_DIR"/tools/check.sh --fix; ./tools/link.sh', "bun run lint", "$CLAUDE_PROJECT_DIR/gone.sh"], cwd);
+    const p = make({ programs });
+    for (const file of [".claude/hooks/new.sh", "tools/check.sh", "tools/linked.sh", "tools/link.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "ask" });
+    for (const file of ["tools/other.sh", ".claude/skills/a/SKILL.md", "lint", "gone.sh"]) expect({ file, is: write(p, join(cwd, file)) }).toEqual({ file, is: "allow" });
+    expect(p.suggest("Edit", {}, { kind: "write", paths: [join(cwd, "tools/check.sh")] })).toEqual([]);
+  });
   test("commands ask without a sandbox and run in one", () => {
     const p = make();
     expect(bash(p, "bun test")).toBe("ask");
@@ -108,6 +144,7 @@ test("bypassPermissions runs everything but what a rule denies, and still asks q
   const p = make({ deny: ["Bash(rm:*)", "Read(.env)", "WebFetch(domain:x.y)", "mcp__s"], ask: ["Bash(ls:*)"] });
   expect([bash(p, "sudo reboot"), write(p, "/etc/x"), write(p, join(cwd, ".git/config")), bash(p, "ls")]).toEqual(["allow", "allow", "allow", "allow"]);
   expect([read(p, join(cwd, ".env")), read(p, join(cwd, "src", ".env")), bash(p, "cat .env"), bash(p, "python x.py .env")]).toEqual(["deny", "deny", "deny", "deny"]);
+  expect(p.decide("WebFetch", {}, { kind: "network", url: "https://x.y./a" }).decision).toBe("deny");
   expect([p.decide("WebFetch", {}, { kind: "network", url: "https://x.y/a" }).decision, p.decide("mcp__s__t", {}, { kind: "mcp", server: "s", readOnly: true }).decision]).toEqual(["deny", "deny"]);
   expect(p.decide("AskUserQuestion", {}, { kind: "person" }).decision).toBe("ask");
 });
@@ -125,6 +162,11 @@ describe("rules for commands", () => {
     for (const command of ["bun testing", "bun test && rm a", "bun test; curl x", "bun test $(rm a)", "PATH=. bun test", "bun test > /etc/x", "bun test > a", "make all", "cd .. && bun test", "bun test | sh", "cat <<EOF\n$(rm a)\nEOF"]) expect({ command, is: bash(p, command) }).toEqual({ command, is: "ask" });
     mode = "acceptEdits";
     expect([bash(p, "bun test > a"), bash(p, "bun test > .git/config"), bash(p, "bun test > out/x"), bash(p, "cd src && bun test > ../../x")]).toEqual(["allow", "ask", "ask", "ask"]);
+  });
+  test("a call of the Space does not take along what a here-document hides", () => {
+    const p = make({ allow: ["Bash(space app:*)"] });
+    const hidden = "cat <<EOF\nEO\\\nF\ntouch /x\nEOF\nspace app list";
+    expect([bash(p, "space app list"), bash(p, "cat <<EOF\na \\\n b\nEOF\nspace app list"), bash(p, hidden), callsSpace(hidden)]).toEqual(["allow", "allow", "ask", false]);
   });
   test("deny beats ask beats allow", () => {
     const p = make({ allow: ["Bash"], ask: ["Bash(git:*)"], deny: ["Bash(git push:*)"] });

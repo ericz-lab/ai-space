@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { spaceHarnessCommand } from "../../paths.ts";
 import { AGENT_NAME, RESERVED, type Spawner } from "../agents.ts";
 import { CHILD_ENV, childExited, childOf, findSession, type LiveSession, listSessions, MAX_MAIL, ownBirth, pendingMail, sendMail, type SessionRecord, sessionLabel, writeRecord } from "../mail.ts";
 import { realTarget, within } from "../real-path.ts";
@@ -24,7 +25,6 @@ export type SessionToolsOptions = {
 /** A session a person started is 0; what it starts is 1, and one of that is 2 and starts none. */
 const MAX_DEPTH = 2;
 const MAX_LIVE = 8;
-const OWN_COMMAND = [process.execPath, join(import.meta.dir, "../../../index.ts"), "harness"];
 
 const ago = (iso: string) => {
   const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -51,7 +51,7 @@ function launch(o: SessionToolsOptions, ctx: ToolContext, child: Child, prompt: 
   const out = openSync(log, "w", 0o600);
   const args = ["-p", "--output-format", "json", child.resume ? "--resume" : "--session-id", child.id, "--permission-mode", child.mode, "--model", child.model, ...(o.childArgs?.() ?? [])];
   try {
-    const proc = Bun.spawn([...(o.command ?? OWN_COMMAND), ...args], {
+    const proc = Bun.spawn([...(o.command ?? spaceHarnessCommand()), ...args], {
       cwd: child.cwd,
       env: {
         ...ctx.env,

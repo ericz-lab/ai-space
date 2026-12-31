@@ -661,6 +661,7 @@ export class Engine {
         context: { ...this.context(), mode: () => "plan", setMode: () => {}, todos: { get: () => todos, set: () => {} }, files: p.newFiles() },
         signal: turn ? AbortSignal.any([turn, stop.signal]) : stop.signal,
         permissions: {
+          hides: p.readOnly.hides,
           async decide(tool, input, access) {
             if (!ASIDE_TOOLS.has(tool)) return refuse(`${tool} is not for a side question. Read if you must, then answer.`);
             const v = await p.readOnly.decide(tool, input, access);

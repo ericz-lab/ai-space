@@ -34,7 +34,7 @@ export type LoopEvent =
   | { type: "compact_failed"; error: string };
 
 /** What the loop needs of permissions.ts. */
-export type LoopPermissions = { decide(tool: string, input: unknown, access: Access): Verdict | Promise<Verdict> };
+export type LoopPermissions = { decide(tool: string, input: unknown, access: Access): Verdict | Promise<Verdict>; hides?: ToolContext["hides"] };
 
 /** What the loop needs of hooks.ts; a hook that says nothing answers an empty object. */
 export type LoopHooks = {
@@ -370,7 +370,7 @@ class Calls {
       return failed(`There is no tool named ${use.name}. ${near ? `Its name is ${near}.` : `Your tools: ${[...tools.keys()].join(", ")}.`}`);
     }
     try {
-      return await orStopped(this.checked(tool, use, { ...this.o.context, toolUseId: use.id, signal }), signal);
+      return await orStopped(this.checked(tool, use, { ...this.o.context, hides: this.o.permissions.hides, toolUseId: use.id, signal }), signal);
     } catch (e) {
       if (signal.aborted) return failed(NOT_FINISHED);
       return failed(`${use.name} failed: ${e instanceof Error ? e.message : String(e)}`);

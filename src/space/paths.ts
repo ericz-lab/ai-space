@@ -14,3 +14,10 @@ export const SHARED_SKILLS = resolve(SPACE_ROOT, "skills");
 
 /** The entry point the scheduler's tasks spawn (`bun src/index.ts backup <app>`). */
 export const ENTRY = resolve(SPACE_ROOT, "src", "index.ts");
+
+/**
+ * This installation's `space harness`, from a checkout or a release archive (its Bun is the one that runs
+ * now). It runs in the conversation's directory: Bun would take that project's `.env` and `bunfig.toml`
+ * for its own, so both are turned off.
+ */
+export const spaceHarnessCommand = (): string[] => [process.execPath, "--no-env-file", `--config=${resolve(import.meta.dir, "runtimes", "space-harness.bunfig.toml")}`, ENTRY, "harness"];

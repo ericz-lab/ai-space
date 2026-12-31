@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { shellPath, slashed } from "./shell-path.ts";
 import type { PermissionMode } from "./types.ts";
@@ -15,7 +15,7 @@ const WINDOWS = process.platform === "win32";
 export type Word = { text: string; dynamic: boolean; glob: number; raw: string; secret?: boolean };
 type Redirect = { op: string; target: Word };
 /** One simple command. `op` joins it to the one before; `inner` are the substitutions and groups in it. */
-export type Item = { op: string; assigns: string[]; words: Word[]; redirects: Redirect[]; inner: Item[][] };
+export type Item = { op: string; assigns: string[]; words: Word[]; redirects: Redirect[]; inner: Item[][]; /** A variable that looks like a key is in its here-document, or in the words of its loop. */ secret?: boolean };
 export type Parsed = { items: Item[]; /** Some part may run more than once. */ loops: boolean; /** What was not understood. */ why?: string };
 
 class Unknown extends Error {}
@@ -126,7 +126,7 @@ class Reader {
       const c = this.src[this.i];
       if (c === undefined || c === ";" || c === "\n") return;
       if ("()|&<>".includes(c)) throw new Unknown("for");
-      this.word(item);
+      if (this.word(item).secret) item.secret = true;
     }
   }
 
@@ -138,8 +138,11 @@ class Reader {
     while (this.src[this.i] === " " || this.src[this.i] === "\t") this.i++;
     const target = this.word(item);
     if (!target.raw) throw new Unknown("a redirection to nothing");
-    if (op === "<<" || op === "<<-") this.heredocs.push({ end: target.text, quoted: /['"\\]/.test(target.raw), tabs: op === "<<-", item });
-    else item.redirects.push({ op, target });
+    if (op === "<<" || op === "<<-") {
+      // Its end is the word as it stands there: bash expands nothing in it, this reader did.
+      if (/[$`\n]|^~/.test(target.raw)) throw new Unknown("a here-document with an unusual end");
+      this.heredocs.push({ end: target.text, quoted: /['"\\]/.test(target.raw), tabs: op === "<<-", item });
+    } else item.redirects.push({ op, target });
     return true;
   }
 
@@ -147,20 +150,27 @@ class Reader {
   private bodies(): void {
     for (const doc of this.heredocs.splice(0)) {
       const body: string[] = [];
+      const own = (line: string) => (doc.tabs ? line.replace(/^\t+/, "") : line);
+      /** The lines before this one that go on in it, when there are any. */
+      let before: string | null = null;
       for (;;) {
         if (this.i >= this.src.length) throw new Unknown("a here-document without its end");
         const stop = this.src.indexOf("\n", this.i);
         const line = this.src.slice(this.i, stop < 0 ? undefined : stop);
         this.i = stop < 0 ? this.src.length : stop + 1;
-        if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.end) break;
+        const ends = own(line) === doc.end;
+        // Joined by a backslash two lines can be the end, and the end can be a part of the text.
+        if (before !== null && (ends || own(before + line) === doc.end)) throw new Unknown("a here-document whose end is not clear");
+        if (ends) break;
         body.push(line);
+        before = !doc.quoted && /(?<!\\)(?:\\\\)*\\$/.test(line) ? (before ?? "") + line.slice(0, -1) : null;
       }
       if (doc.quoted) continue;
       const inside = new Reader(body.join("\n"), this.home);
       while (inside.i < inside.src.length) {
         const c = inside.src[inside.i];
         if (c === "\\") inside.i += 2;
-        else if (c === "$") inside.dollar(doc.item, true);
+        else if (c === "$") doc.item.secret = inside.dollar(doc.item, true)?.secret || doc.item.secret;
         else if (c === "`") inside.backtick(doc.item);
         else inside.i++;
       }
@@ -171,6 +181,8 @@ class Reader {
     const start = this.i;
     const out: Word = { text: "", dynamic: false, glob: -1, raw: "" };
     const { src } = this;
+    /** Where the first `{` outside quotes is. */
+    let brace = -1;
     const add = (part: Word | null) => {
       out.text += part ? part.text : "$";
       if (part?.dynamic) out.dynamic = true;
@@ -213,7 +225,7 @@ class Reader {
             if (next !== "\n") out.text += '$`"\\'.includes(next) ? next : `\\${next}`;
             this.i += 2;
           } else if (d === "$") add(this.dollar(item, true));
-          else if (d === "`") add(this.backtick(item));
+          else if (d === "`") add(this.backtick(item, true));
           else {
             out.text += d;
             this.i++;
@@ -224,12 +236,14 @@ class Reader {
       else if (c === "`") add(this.backtick(item));
       else {
         if ("*?[".includes(c) && out.glob < 0) out.glob = out.text.length;
-        if (c === "{" && /^\{\S*?(,|\.\.)/.test(src.slice(this.i, this.i + 500))) out.dynamic = true;
+        if (c === "{" && brace < 0) brace = this.i;
         out.text += c;
         this.i++;
       }
     }
     out.raw = src.slice(start, this.i);
+    // `{a,"b c"}` and `{1..3}` are several words. A comma in quotes counts too: too much is only asked about.
+    if (brace >= 0 && /,|\.\./.test(src.slice(brace, this.i))) out.dynamic = true;
     return out;
   }
 
@@ -269,11 +283,12 @@ class Reader {
     return { ...dynamic, secret: SECRET.test(name) };
   }
 
-  private backtick(item: Item): Word {
+  /** `quoted`: inside double quotes, where bash takes the backslash off `\"` as well. */
+  private backtick(item: Item, quoted = false): Word {
     const m = /^`((?:[^`\\]|\\[\s\S])*)`/.exec(this.src.slice(this.i));
     if (!m) throw new Unknown("an unclosed backtick");
     this.i += m[0].length;
-    item.inner.push(new Reader(m[1]!.replace(/\\([`\\$])/g, "$1"), this.home).list(""));
+    item.inner.push(new Reader(m[1]!.replace(quoted ? /\\([`\\$"])/g : /\\([`\\$])/g, "$1"), this.home).list(""));
     return { text: "", dynamic: true, glob: -1, raw: "" };
   }
 }
@@ -292,7 +307,7 @@ export function parseCommand(command: string, home = ""): Parsed {
 
 /** Every simple command of it, also those in groups and substitutions. */
 export function simpleCommands(items: Item[]): Item[] {
-  return items.flatMap((item) => [...(item.words.length || item.assigns.length || item.redirects.length ? [item] : []), ...item.inner.flatMap(simpleCommands)]);
+  return items.flatMap((item) => [...(item.words.length || item.assigns.length || item.redirects.length || item.secret ? [item] : []), ...item.inner.flatMap(simpleCommands)]);
 }
 
 /** Words as rules are written, quotes taken off: `git commit -m a message`. */
@@ -313,9 +328,11 @@ type Reads = {
   long?: string[];
   /** Its first plain word is a pattern, unless one of these flags gave it. */
   pattern?: { short?: RegExp; long: string[] };
-  /** The most files it takes: one more is written. */
-  files?: number;
+  /** It writes the second file it is given; this flag is followed by a word that is no file. */
+  output?: RegExp;
 };
+/** Whether these words after `grep` send it through folders. */
+const recursive = (texts: string[]) => texts.some((t, i) => short(t, /[rR]/) || abbreviates(t, ["recursive", "dereference-recursive"]) || /^(-d|--directories=)recurse$/.test(t) || (t === "recurse" && texts[i - 1] === "-d"));
 const GREP: Reads = { pattern: { short: /[ef]/, long: ["regexp", "file"] } };
 /** Programs that read files and print them, whatever their other flags. */
 const READERS: Record<string, Reads> = {
@@ -323,8 +340,8 @@ const READERS: Record<string, Reads> = {
   file: { short: /C/, long: ["compile"] },
   tree: { short: /[oR]/, long: ["output"] },
   sort: { short: /[oT]/, long: ["output", "compress-program", "temporary-directory", "files0-from"] },
-  uniq: { files: 1 },
-  xxd: { short: /r/, files: 1 },
+  uniq: { output: /^(-\w*[fsw]|--(skip-fields|skip-chars|check-chars))$/ },
+  xxd: { short: /r/, output: /^-(c|cols|g|groupsize|l|len|n|name|o|offset|s|seek|skip)$/ },
   base64: { short: /o/, long: ["output"] },
   grep: GREP,
   egrep: GREP,
@@ -345,7 +362,7 @@ const GIT_LISTS: Record<string, RegExp> = {
   remote: /^(-v|--verbose)$/,
 };
 
-export type Judged = { readOnly: true; /** Files and directories it reads, absolute, as the shell would open them. */ paths: string[] } | { readOnly: false; why: string };
+export type Judged = { readOnly: true; /** Files and directories it reads, absolute, as the shell would open them. */ paths: string[]; /** Where it finds more files than it names. */ finds: Finds[] } | { readOnly: false; why: string };
 const no = (why: string): Judged => ({ readOnly: false, why });
 
 /** Whether `command` run in `cwd` changes nothing and reaches nothing but the files it names. */
@@ -356,8 +373,9 @@ export function readsOnly(command: string, opts: { cwd: string; home?: string })
   if (!all.length) return no("it is empty");
   if (loops && all.some((item) => item.words[0]?.text === "cd")) return no("it changes directory in a loop");
   const paths: string[] = [];
-  const verdict = walk(items, new Set([opts.cwd]), paths);
-  return verdict ? no(verdict) : { readOnly: true, paths: [...new Set(paths)] };
+  const finds: Finds[] = [];
+  const verdict = walk(items, new Set([opts.cwd]), paths, finds);
+  return verdict ? no(verdict) : { readOnly: true, paths: [...new Set(paths)], finds };
 }
 
 /** Whether a command surely changes nothing, wherever it runs; which files it reads is not judged here. */
@@ -367,13 +385,13 @@ export const isReadOnlyCommand = (command: string): boolean => readsOnly(command
  * Judges the items in order and collects their paths; returns why not, or null. A `cd` moves what follows: after
  * `&&` surely, after anything else perhaps, and then a relative path counts from every place it may be in.
  */
-function walk(items: Item[], start: Set<string>, paths: string[]): string | null {
+function walk(items: Item[], start: Set<string>, paths: string[], finds: Finds[]): string | null {
   let sure = start;
   let maybe = new Set(start);
   for (const item of items) {
     if (item.op !== "&&") sure = maybe;
     for (const inner of item.inner) {
-      const why = walk(inner, new Set(sure), paths);
+      const why = walk(inner, new Set(sure), paths, finds);
       if (why) return why;
     }
     if (item.assigns.some((a) => !/^(LC_\w+|LANG|TZ|NO_COLOR|FORCE_COLOR|CI)=/.test(a)) || (item.assigns.length && !item.words.length)) return "it sets a variable";
@@ -382,6 +400,7 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
       if (found) paths.push(...found);
       return !!found;
     };
+    if (item.secret || item.redirects.some(({ op, target }) => op === "<<<" && target.secret)) return "it prints a secret";
     for (const { op, target } of item.redirects) {
       if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text))) continue;
       if (op === "<" || op === "<&") {
@@ -400,6 +419,7 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
     } else {
       const why = program(name, args, sure, add);
       if (why) return why;
+      finds.push(...findsOf(item, sure));
     }
     paths.push(...sure);
   }
@@ -408,6 +428,8 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
 
 const allKnown = <T>(list: (T | null)[]): T[] | null => (list.some((x) => x === null) ? null : list.flatMap((x) => (x === null ? [] : [x])));
 
+const standsForParent = (name: string) => name.startsWith(".") && new Bun.Glob(name).match("..");
+
 /** The paths a word names from each directory; a pattern counts as its directory and the links in it. Null when unknown. */
 function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   if (word.dynamic) return null;
@@ -415,7 +437,8 @@ function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   if (WINDOWS && word.text.includes("\\")) return null;
   const cut = word.text.lastIndexOf("/", word.glob) + 1;
   const rest = word.text.slice(cut);
-  if (rest.split("/").includes("..")) return null;
+  // bash 3 takes `.*` for `..`, too.
+  if (rest.split("/").some((name, i, all) => name === ".." || (i < all.length - 1 && standsForParent(name)))) return null;
   const dirs = allKnown([...cwds].map((cwd) => shellPath(word.text.slice(0, cut), cwd)));
   return dirs && dirs.flatMap((dir) => {
     try {
@@ -427,6 +450,17 @@ function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   });
 }
 
+/** How many of a program's words name files, when a word after a flag of `valued` is none. */
+function filesIn(texts: string[], valued: RegExp): number {
+  let n = 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (texts[i] === "--") return n + texts.length - i - 1;
+    if (valued.test(texts[i]!)) i++;
+    else if (!/^-./.test(texts[i]!)) n++;
+  }
+  return n;
+}
+
 /** Why the program does more than read, or null; `add` notes a path it reads and says whether it is known. */
 function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) => boolean): string | null {
   const name = word.text.replace(/^(\/usr)?\/bin\//, "");
@@ -435,7 +469,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   const unknown = `the words after ${name} are not known before it runs`;
   if (args.length === 1 && VERSIONED.has(name) && !args[0]!.dynamic && /^(--version|-v|-V|version)$/.test(texts[0]!)) return null;
   // `-v 'a[$(id)]'` runs what is in the brackets.
-  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && name === "printf" && a === args[0]))) return `${name} -v may run something`;
+  if ((name === "printf" || name === "test" || name === "[") && args.some((a) => a.text === "-v" || (a.dynamic && (name === "printf" ? a === args[0] : a.text.includes("{"))))) return `${name} -v may run something`;
   if (SILENT.has(name)) return args.some((a) => a.secret) ? "it prints a secret" : null;
   if (args.some((a) => a.dynamic)) return unknown;
   // A file may be called `-delete`: a pattern at the start of a word could become a flag.
@@ -451,11 +485,12 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   if (reader) {
     const bad = texts.find((t) => (reader.short && short(t, reader.short)) || (reader.long && abbreviates(t, reader.long)));
     if (bad) return `${name} ${bad} does more than read`;
-    if (loose && (reader.short || reader.long || reader.files)) return unknown;
+    if ((loose && (reader.short || reader.long)) || (reader.output && args.some((a) => a.glob >= 0))) return unknown;
+    if (reader === GREP && recursive(texts) && args.some((a) => a.glob >= 0 && standsForParent(a.text.replace(/^.*\//, "")))) return unknown;
     const { pattern } = reader;
     const given = !pattern || texts.some((t) => (pattern.short && short(t, pattern.short)) || abbreviates(t, pattern.long));
     const first = given ? -1 : texts.findIndex((t) => !/^-./.test(t));
-    if (reader.files && texts.filter((t) => !/^(-.+|\d+)$/.test(t)).length > reader.files) return `${name} writes its second file`;
+    if (reader.output && filesIn(texts, reader.output) > 1) return `${name} writes its second file`;
     return files(args.filter((_, i) => i !== first)) ? null : unknown;
   }
   if (loose) return unknown;
@@ -467,7 +502,7 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
     case "command":
       return texts[0] === "-v" || texts[0] === "-V" ? null : "it runs another program";
     case "set":
-      return texts.every((t) => /^([-+][euxo]+|pipefail)$/.test(t)) ? null : "it changes the shell";
+      return !texts.length ? "it prints the environment" : texts.every((t) => /^([-+][euxo]+|pipefail)$/.test(t)) ? null : "it changes the shell";
     case "hostname":
       return texts.every((t) => /^-[sf]$/.test(t)) ? null : "it may set the host's name";
     case "date":
@@ -500,8 +535,10 @@ function sed(args: Word[], files: (list: Word[]) => boolean): boolean {
     else rest.push(a);
   }
   if (!scripts.length) scripts.push(...rest.splice(0, 1));
-  const address = String.raw`(?:\d+|\$|\/(?:[^/\\\n]|\\[^\n])*\/)`;
-  const one = new RegExp(String.raw`^\s*(?:${address}(?:,\+?${address})?)?\s*!?\s*(?:[pdq=]|s\/(?:[^/\\\n]|\\[^\n])*\/(?:[^/\\\n]|\\[^\n])*\/[gpiI\d]*)?\s*$`);
+  // Some seds take a slash in `[…]` for the end and some do not, so a pattern has none there. A `]` right after `[` is a member.
+  const pattern = String.raw`(?:[^/\\\n[]|\\[^\n]|\[(?!\^?\])[^\]/\n]+\])*`;
+  const address = String.raw`(?:\d+|\$|\/${pattern}\/)`;
+  const one = new RegExp(String.raw`^\s*(?:${address}(?:,\+?${address})?)?\s*!?\s*(?:[pdq=]|s\/${pattern}\/(?:[^/\\\n]|\\[^\n])*\/[gpiI\d]*)?\s*$`);
   // A `;` inside a pattern splits it into halves that do not match: refused, which is the safe side.
   return !!scripts.length && scripts.every((s) => s.text.split(/[;\n]/).every((part) => one.test(part))) && files(rest);
 }
@@ -551,11 +588,68 @@ function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): str
   return `git ${sub.text} is not known to only read`;
 }
 
+// ---------------------------------------------------------------- files it prints without naming them
+
+/** Files that a pattern stands for, or that a program finds by itself in the folders it is given. */
+export type Finds = {
+  /** The folder the pattern starts in, and the pattern's names below it. */
+  dir: string;
+  pattern: string[];
+  /** Goes through the folders: into which, and which files count. */
+  deep?: { enters(name: string): boolean; prints(name: string): boolean };
+};
+/** They print names, not what is in the files. */
+const NAMES_ONLY = new Set("ls stat du find fd realpath readlink tree test [".split(" "));
+
+/** Where a program finds files to print. What a script does is not seen here. */
+export function findsOf({ op, words, redirects }: Item, cwds: Iterable<string>): Finds[] {
+  const name = base(words[0]);
+  const args = words.slice(1);
+  const texts = args.map((a) => a.text);
+  // `git -C dir grep x`: the folder comes before.
+  const start = name === "git" ? texts.indexOf("grep") + 1 : 0;
+  const known = (word: Word) => !word.dynamic && word.text !== "";
+  const silent = NAMES_ONLY.has(name) || SILENT.has(name) || (name === "rg" && texts.includes("--files"));
+  const patterns = [...(silent ? [] : args), ...redirects.filter((r) => r.op === "<").map((r) => r.target)].filter((w) => known(w) && w.glob >= 0);
+  const at = (word: Word, deep?: Finds["deep"]) => [...cwds].flatMap((cwd): Finds[] => {
+    const cut = word.glob < 0 ? word.text.length : word.text.lastIndexOf("/", word.glob) + 1;
+    const dir = shellPath(word.text.slice(0, cut) || ".", cwd);
+    return dir === null ? [] : [{ dir, pattern: word.text.slice(cut).split("/").filter(Boolean), ...(deep ? { deep } : {}) }];
+  });
+  const found = patterns.flatMap((word) => at(word));
+
+  const grep = /^[ef]?grep$/.test(name), rg = name === "rg" && !silent, gitGrep = start > 0;
+  if (!(grep && recursive(texts)) && !rg && !gitGrep && name !== "diff") return found;
+  // A word that a flag takes, and the first one left, which is what is looked for, are no folders.
+  const takes = rg ? /^-\w*[ABCEMTdefgjmrt]$/ : /^-\w*[ABCDdefm]$/;
+  const given = name === "diff" || texts.some((t) => short(t, /[ef]/) || abbreviates(t, ["regexp", "file"]));
+  const plain = args.filter((a, i) => i >= start && known(a) && !/^-./.test(a.text) && !(i > start && takes.test(texts[i - 1]!)));
+  const roots = [...args.slice(0, Math.max(0, start - 1)), ...plain.slice(given ? 0 : 1)].filter((a) => a.glob >= 0 || at(a).some(({ dir }) => existsSync(dir)));
+  const values = (flag: string) => texts.flatMap((t) => (t.startsWith(`--${flag}=`) ? [new Bun.Glob(t.slice(flag.length + 3))] : []));
+  const [only, not] = [texts.some((t) => t.startsWith("--exclude=")) ? [] : values("include"), values("exclude-dir")];
+  const all = texts.some((t) => short(t, /[u.]/) || /^--(hidden|no-ignore|unrestricted)/.test(t));
+  const enters = (entry: string) => !not.some((g) => g.match(entry)) && (!rg || all || !/^(\.|node_modules$)/.test(entry));
+  const deep = { enters, prints: (entry: string) => (!only.length || only.some((g) => g.match(entry))) && (!rg || all || !entry.startsWith(".")) };
+  // `ls | rg x` reads what it is given; the others go through the folder they are in.
+  const here = roots.length || name === "diff" || (rg && op === "|") ? [] : [...cwds].map((dir): Finds => ({ dir, pattern: [], deep }));
+  return [...found, ...roots.flatMap((word) => at(word, deep)), ...here];
+}
+
+/** Also a link to nothing. */
+const isThere = (path: string) => {
+  try {
+    return !!lstatSync(path);
+  } catch {
+    return false;
+  }
+};
+
 /** Whether git run in `dir` would find a bare repository before a real one. */
 function bareAbove(dir: string): boolean {
   for (let at = join(dir, "."); ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return false;
-    if (existsSync(join(at, "HEAD")) && existsSync(join(at, "objects")) && existsSync(join(at, "refs"))) return true;
+    // HEAD may be a link to nothing; `commondir` says that the rest is in another folder.
+    if (isThere(join(at, "HEAD")) && (existsSync(join(at, "commondir")) || (existsSync(join(at, "objects")) && existsSync(join(at, "refs"))))) return true;
     if (dirname(at) === at) return false;
   }
 }

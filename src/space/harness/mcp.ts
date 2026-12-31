@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { array, boolean, type Decoder, decode, DecodeError, type Fields, fields, fieldsOrNull, isFields, number, object, optional, record, string } from "../decode.ts";
 import { cutMiddle, keepText, RESULT_CHARS } from "./output.ts";
 import { beginGroup, OWN_GROUP, signalGroup } from "./process-group.ts";
-import { howToTrust, projectDirs, type Settings, trusted } from "./settings.ts";
+import { howToTrust, isFile, projectDirs, type Settings, trusted } from "./settings.ts";
 import type { ImageBlock, JsonSchema, TextBlock, Tool, ToolContext, ToolOutcome } from "./types.ts";
 
 /**
@@ -48,14 +48,13 @@ export async function loadMcpConfigs(o: { home: string; cwd: string; settings: S
   if (!o.strict) {
     for (const dir of projectDirs(o.cwd, env.HOME || homedir())) {
       const path = join(dir, ".mcp.json");
-      const found = Bun.file(path);
-      if (!(await found.exists())) continue;
+      if (!(await isFile(path, notes))) continue;
       if (!trusted(o.settings, dir)) {
         notes.push(`The MCP servers of ${path} are not started: this project is not trusted. ${howToTrust(dir, o.home)}`);
         continue;
       }
       try {
-        take(decode(await found.text(), file, path).mcpServers, path);
+        take(decode(await Bun.file(path).text(), file, path).mcpServers, path);
       } catch (e) {
         if (!(e instanceof DecodeError)) throw e;
         notes.push(`${e.message}. Its MCP servers are not started.`);

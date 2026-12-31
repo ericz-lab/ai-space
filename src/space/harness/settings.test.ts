@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSettings } from "./settings.ts";
@@ -48,4 +48,48 @@ test("the person's own broken file stops the start, a project's is told and left
   const s = await loadSettings(await place({ permissions: { deny: ["Bash("] }, hooks: { SessionStart: [], Stop: [{ hooks: [{ type: "prompt" }] }] } }, undefined));
   expect(s.notes).toHaveLength(3);
   expect(s.hooks).toEqual({});
+});
+
+test("one wrong field of a project's file does not take its rules along", async () => {
+  const s = await loadSettings(await place({}, { permissions: { deny: ["Read(./secret/**)", 5], ask: "Bash", defaultMode: "dontAsk" }, env: { PORT: 3000, A: null }, hooks: [] }));
+  expect(s.deny).toEqual(["Read(./secret/**)"]);
+  expect(s.notes.map((n) => /\$\S+/.exec(n)?.[0])).toEqual(["$.permissions.deny[1]", "$.permissions.ask", "$.permissions.defaultMode", "$.env.A", "$.hooks"]);
+  const own = await loadSettings(await place({ trustedDirectories: ["~/code"], env: { DEBUG: true } }, { env: { PORT: 3000 } }));
+  expect(own).toMatchObject({ env: { DEBUG: "true", PORT: "3000" }, notes: [] });
+});
+
+test("a slip in a rule that forbids is told, and an ordinary file of Claude Code has none", async () => {
+  const notes = async (mine: unknown, theirs?: unknown) => (await loadSettings(await place(mine, theirs))).notes;
+  for (const [doc, named] of [
+    [{ permissions: { denied: ["Bash(rm:*)"] } }, '"denied"'],
+    [{ permission: { deny: ["Bash(rm:*)"] } }, '"permission"'],
+    [{ deny: ["Bash(rm:*)"] }, '"deny"'],
+    [{ permissions: { deny: ["bash(rm:*)"] } }, "Bash"],
+    [{ permissions: { ask: ["WebFetch(evil.com)"] } }, "WebFetch(domain:evil.com)"],
+  ] as const) {
+    for (const said of [await notes(doc), await notes({}, doc)]) {
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(named);
+    }
+  }
+  const usual = {
+    $schema: "https://json.schemastore.org/claude-code-settings.json",
+    model: "opus",
+    statusLine: { type: "command", command: "x" },
+    includeCoAuthoredBy: false,
+    permissions: { allow: ["Bash(ls:*)", "webfetch"], deny: ["Read(./.env)", "WebSearch", "Task(Explore)", "mcp__github", "WebFetch(domain:x.y)", "WebFetch"], ask: ["Bash(git push:*)"], defaultMode: "default", disableBypassPermissionsMode: "disable" },
+  };
+  expect(await notes(usual)).toEqual([]);
+});
+
+test.skipIf(process.platform === "win32")("a project's file that leads to a pipe does not hold the start", async () => {
+  const o = await place({ trustedDirectories: ["~/code"] }, undefined);
+  mkdirSync(join(o.cwd, ".claude"));
+  // As a link to /dev/stdin is one: git can store that, and the pipe a client keeps open never ends.
+  Bun.spawnSync(["mkfifo", join(o.cwd, "pipe")]);
+  for (const name of [".claude/settings.json", ".mcp.json"]) symlinkSync(join(o.cwd, "pipe"), join(o.cwd, name));
+  const program = `const { loadSettings } = await import(${JSON.stringify(join(import.meta.dir, "settings.ts"))}); const { loadMcpConfigs } = await import(${JSON.stringify(join(import.meta.dir, "mcp.ts"))}); const o = ${JSON.stringify(o)}; const settings = await loadSettings(o); const mcp = await loadMcpConfigs({ ...o, settings }); console.log(JSON.stringify([...settings.notes, ...mcp.notes])); process.exit(0);`;
+  const p = Bun.spawn([process.execPath, "-e", program], { stdin: "ignore", stdout: "pipe", timeout: 4000 });
+  const notes = JSON.parse((await new Response(p.stdout).text()) || "[]");
+  expect(notes).toEqual([expect.stringContaining("settings.json is not a file"), expect.stringContaining(".mcp.json is not a file")]);
 });

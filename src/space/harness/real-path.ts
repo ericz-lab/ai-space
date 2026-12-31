@@ -1,4 +1,4 @@
-import { readlinkSync, realpathSync } from "node:fs";
+import { readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 
 const WINDOWS = process.platform === "win32";
@@ -77,24 +77,46 @@ export const within = (dir: string, path: string): boolean => path === dir || pa
 const PROFILES = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".gitconfig", ".npmrc", ".config/fish", ".config/git", ".ssh", ...(WINDOWS ? [".minttyrc", "Documents/PowerShell", "Documents/WindowsPowerShell", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"] : [])];
 const SETTINGS = ["settings.json", "settings.local.json"];
 
+type Guarded = { person: string; home: string; /** What hooks and MCP servers run (`programFiles`). */ programs?: readonly string[] };
+
+/**
+ * The files that commands started in `dir` name: a hook or an MCP server runs outside the sandbox, so whoever writes
+ * its script leaves the sandbox at its next run. A link counts itself, and as the file it leads to.
+ */
+export function programFiles(commands: string[], dir: string): string[] {
+  const words = commands.flatMap((command) => command.replace(/["'\\]/g, "").split(/[\s;|&()<>=`]+/)).filter((word) => word && !word.startsWith("-"));
+  const paths = words.map((word) => word.replace(/^\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})/, () => dir)).map((word) => (isAbsolute(word) ? word : join(dir, word)));
+  return [...new Set(paths.filter(isFile).flatMap((path) => [join(realTarget(dirname(path)), basename(path)), realTarget(path)]))];
+}
+
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Why a write to `path` (real) is always the person's to allow: files that programs outside the sandbox run
  * or obey, so that a change in them would outlive every other limit. Null for any other path.
  */
-export function guardedPath(path: string, opts: { person: string; home: string }): string | null {
+export function guardedPath(path: string, opts: Guarded): string | null {
   const low = path.toLowerCase();
   const parts = low.split(sep);
   if (parts.includes(".git")) return "it is inside .git";
   const name = parts.at(-1)!;
   if (name === ".mcp.json") return "it says which MCP servers are started";
   if (parts.at(-2) === ".claude" && name.startsWith("settings")) return "it holds an agent's permissions and hooks";
+  if (parts.some((part, i) => part === ".claude" && parts[i + 1] === "hooks")) return "hooks are run from there, outside the sandbox";
+  if (opts.programs?.some((file) => file.toLowerCase() === low)) return "a hook or an MCP server runs it, outside the sandbox";
   if (dirname(low) === opts.home.toLowerCase() && name.startsWith("settings")) return "it holds the harness's own permissions and hooks";
   if (PROFILES.some((file) => within(join(opts.person, file).toLowerCase(), low))) return "it is a file of the person's shell or keys";
   return null;
 }
 
 /** The guarded paths below `dir` that can be named beforehand, for the sandbox to keep read-only; `.git` is its own matter there. */
-export function guardedBelow(dir: string, opts: { person: string; home: string }): string[] {
-  const all = [join(dir, ".mcp.json"), ...[join(dir, ".claude"), join(opts.person, ".claude"), opts.home].flatMap((d) => SETTINGS.map((f) => join(d, f))), ...PROFILES.map((f) => join(opts.person, f))];
+export function guardedBelow(dir: string, opts: Guarded): string[] {
+  const all = [join(dir, ".mcp.json"), ...[dir, opts.person].map((d) => join(d, ".claude", "hooks")), ...(opts.programs ?? []), ...[join(dir, ".claude"), join(opts.person, ".claude"), opts.home].flatMap((d) => SETTINGS.map((f) => join(d, f))), ...PROFILES.map((f) => join(opts.person, f))];
   return [...new Set(all.filter((path) => within(dir, path)))];
 }

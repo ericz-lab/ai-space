@@ -33,21 +33,32 @@ test("what the reader does not know is not understood", () => {
 const READ = [
   "ls", "ls -la src", "cat a.txt b.txt", "head -n 20 a | tail -5", "grep -rn 'foo|bar' src", "rg --files -g '*.ts'", "rg foo src | wc -l", "find . -name '*.ts' -not -path './node_modules/*'", "wc -l *.ts",
   "git status", "git log --oneline -5", "git diff HEAD~1 -- src", "git show HEAD:a.ts", "git branch -a", "git branch --contains abc", "git remote -v", "git stash list", "git config --get user.name", "git --no-pager log -p", "git -C src status", "git worktree list",
-  "sed -n '1,20p' a", "sed -n '/start/,/end/p' a", "sed 's/a/b/g' a", "awk '{print $1}' a", "awk -F, 'NR==2 {print $3}' a", "jq '.a[] | .b' a.json", "sort -u a | uniq -c", "echo hi", 'echo "exit $?"', "cd src && ls", "ls 2>/dev/null", "ls > /dev/null 2>&1", "test -f a && echo yes || echo no", "[ -f a ]",
-  "node --version", "date +%F", "pwd; whoami", "diff a b", "LC_ALL=C sort a", "command -v bun", "set -euo pipefail; ls", "cat <<EOF\nhello\nEOF", "echo $(git rev-parse HEAD)", "tr '/' '_' < a", "xxd -l 16 a",
+  "sed -n '1,20p' a", "sed -n '/start/,/end/p' a", "sed 's/a/b/g' a", "sed -n '/^[a-z]*:/p' a", "sed -E 's/[[:space:]]+/ [/g' a", "sed 's/\\[a\\]/b/' a", "sed '/[^#]/!d' a", "awk '{print $1}' a", "awk -F, 'NR==2 {print $3}' a", "jq '.a[] | .b' a.json", "sort -u a | uniq -c", "echo hi", 'echo "exit $?"', "cd src && ls", "ls 2>/dev/null", "ls > /dev/null 2>&1", "test -f a && echo yes || echo no", "[ -f a ]",
+  "node --version", "date +%F", "pwd; whoami", "diff a b", "LC_ALL=C sort a", "command -v bun", "set -euo pipefail; ls", "ls -d .*", "cat src/*/a.ts", "grep x .e*", "grep x .*", "grep -r x .g*", "cat <<< \"$USER\"", "cat <<EOF\n$USER\nEOF", "cat <<'EOF'\n$API_KEY\nEOF", "cat <<EOF\nhello\nEOF", "echo $(git rev-parse HEAD)", "tr '/' '_' < a", "xxd -l 16 a", "xxd -s 0x10 -c 8 5", "uniq -f 1 -s 2 a", "uniq -cf 1 a",
+  "cat <<EOF\ndocker run \\\n  -p 80 x\nEOF", "cat <<'EOF'\na\\\nEOF", "cat <<EOF\na \\\\\nEOF", "cat <<-EOF\n\ta \\\n\tb\n\tEOF",
+  "echo \"`git log --format=\\\"%h %s\\\" -1`\"", "echo `git log --format=\"%h %s\" -1`", "cat {a}", "git show HEAD@{1}:a", "cat '{a,b}' \"{c,d}\"", "echo {a,b}", "for i in {1..3}; do echo $i; done", "grep -E 'a{1,2}' b",
 ];
 const CHANGE = [
   "", "rm a", "touch a", "ls > out", "ls >> out", "ls &> out", "ls >| out", "ls 2> err", "cat a | tee b", "echo $(touch a)", "echo `touch a`", "ls; rm a", "ls\nrm a", "ls & rm a", "diff <(touch a) b", "ls >(tee x)", "cat <<EOF\n$(touch a)\nEOF",
-  "find . -delete", "find . -exec rm {} +", "find . -fprint x", "find * -name x", "find . $X", "sort -o a b", "sort -uo a b", "sort --outp=a b", "uniq a b", "xxd a b", "xxd -r a b", "tree -o x", "file -C -m x", "base64 -o x a", "rg --pre ./x foo", "fd -x rm", "fd --exec rm",
-  "sed -i s/a/b/ a", "sed -n -i p a", "sed 's/a/b/' -i a", "sed 's/a/b/w x' a", "sed 's/a/b/e' a", "sed 'w x' a", "sed '1e id' a", "sed -f x a", "sed -n '1p;w x' a", "awk '{print > \"x\"}' a", "awk 'BEGIN{system(\"id\")}'", "awk '{print | \"sh\"}' a", "awk -f x a", "awk -i inplace x a", "awk 'BEGIN{while((getline l < \"/etc/passwd\")>0) print l}'",
+  "find . -delete", "find . -exec rm {} +", "find . -fprint x", "find * -name x", "find . $X", "sort -o a b", "sort -uo a b", "sort --outp=a b", "uniq a b", "uniq a 5", "uniq 5 6", "uniq -c 5 6", "uniq -- -f 5", "uniq a*", "cat .*/secret", "grep -r x .*", "xxd src/a?", "xxd a b", "xxd a 5", "xxd -s -l 5 6", "xxd -r a b", "tree -o x", "file -C -m x", "base64 -o x a", "rg --pre ./x foo", "fd -x rm", "fd --exec rm",
+  "sed -i s/a/b/ a", "sed -n -i p a", "sed 's/a/b/' -i a", "sed 's/a/b/w x' a", "sed 's/a/b/e' a", "sed 'w x' a", "sed '1e id' a", "sed -f x a", "sed -n '1p;w x' a", "sed -n '/[/ s/]/w sub/g' a", "sed 's/[/]/w x/' a", "sed -n '/[]/ s/]/w x/g' a", "sed -n '/[^]/ s/]/w x/g' a", "awk '{print > \"x\"}' a", "awk 'BEGIN{system(\"id\")}'", "awk '{print | \"sh\"}' a", "awk -f x a", "awk -i inplace x a", "awk 'BEGIN{while((getline l < \"/etc/passwd\")>0) print l}'",
   "git commit -m x", "git checkout .", "git branch new", "git branch -D x", "git branch --contains x -D y", "git tag v1", "git remote add a b", "git remote show origin", "git stash", "git stash drop", "git config a.b c", "git config --get a --unset", "git diff --output=x", "git diff --outp x", "git log --ext-diff -p", "git grep -Oless x", "git grep --open=less x", "git -c core.pager=x log", "git --git-dir=x log", "git reflog expire --all", "git worktree add x", "git fetch",
-  "FOO=1 ls", "PATH=. ls", "x=1", "GIT_PAGER=x git log", "env", "env ls", "xargs rm", "ls | xargs cat", "sudo ls", "bash -c ls", "eval ls", "python3 a.py", "node -e 1", "bun test", "./ls", "src/ls", "$X", "$(echo rm) a", "l* a", "cd $X && ls", "cd && ls", "cd - && ls", "echo $API_KEY", "printf '%s' \"$MY_TOKEN\"", "printf -v 'a[$(id)]' x", "test -v 'a[$(id)]'", "jq env a", "jq '$ENV.X' a", "date 010100002026", "hostname x", "command rm x", "curl x", "cat {a,b}", "cat ~root/x", "cat $'a'", "exec ls", "source x", ". x", "ps auxe",
+  "FOO=1 ls", "PATH=. ls", "x=1", "GIT_PAGER=x git log", "env", "env ls", "xargs rm", "ls | xargs cat", "sudo ls", "bash -c ls", "eval ls", "python3 a.py", "node -e 1", "bun test", "./ls", "src/ls", "$X", "$(echo rm) a", "l* a", "cd $X && ls", "cd && ls", "cd - && ls", "echo $API_KEY", "set", "set | grep KEY", "cat <<< $API_KEY", "cat <<< \"a ${API_KEY:0:9}\"", "cat <<EOF\n$API_KEY\nEOF", "for x in $API_KEY; do echo $x; done", "printf '%s' \"$MY_TOKEN\"", "printf -v 'a[$(id)]' x", "test -v 'a[$(id)]'", "jq env a", "jq '$ENV.X' a", "date 010100002026", "hostname x", "command rm x", "curl x", "cat {a,b}", "cat ~root/x", "cat $'a'", "exec ls", "source x", ". x", "ps auxe",
+];
+/** Texts that bash ends somewhere else than a quick reader would: what follows runs. */
+const HIDDEN = [
+  "cat <<EOF\nEO\\\nF\ntouch a\nEOF", "cat <<EOF\na\\\nEOF\necho '\nEOF\ntouch a #'", "cat <<-EOF\n\tEO\\\nF\ntouch a\nEOF", "cat <<$HOME\n$HOME\ntouch a\n/home/me", 'cat <<"$HOME"\n$HOME\ntouch a\n/home/me', "cat <<~\n~\ntouch a\n/home/me", "cat <<$X\n$X\ntouch a\n\n", "cat <<EO\\\nF\n$(touch a)\nEOF",
+  "echo \"`echo \\\"'\\\" ; touch a; echo \\\"'\\\"`\"",
+  'find {"a b",victim,-delete}', "cat {'x y',/etc/hosts}", 'sort {a\\ b,-ox,in}', `cat {"${"a".repeat(600)}",/etc/hosts}`, 'cat x{"1 "..3}', "[ {-v,'a[$(id)]'} ]",
 ];
 test("commands that only read", () => {
   for (const command of READ) expect({ command, judged: readsOnly(command, { cwd: dir }) }).toMatchObject({ command, judged: { readOnly: true } });
 });
 test("commands that may do more", () => {
   for (const command of CHANGE) expect({ command, readOnly: isReadOnlyCommand(command) }).toEqual({ command, readOnly: false });
+});
+test("a command that hides behind quotes, braces or a here-document is seen", () => {
+  for (const command of HIDDEN) expect({ command, readOnly: readsOnly(command, { cwd: dir, home: "/home/me" }).readOnly }).toEqual({ command, readOnly: false });
 });
 
 describe("the files it reads", () => {
@@ -90,6 +101,17 @@ test("git in a bare repository inside the project is not only reading: its confi
   expect(readsOnly("git status", { cwd: dir }).readOnly).toBe(true);
   expect(readsOnly("cd fixtures/repo && git status", { cwd: dir }).readOnly).toBe(false);
   expect(readsOnly("git -C fixtures/repo status", { cwd: dir }).readOnly).toBe(false);
+  expect(readsOnly("git -C fixtures/repo/HEAD status", { cwd: dir }).readOnly).toBe(false);
+  // The same in two places, and with a HEAD that is a link: git takes both.
+  const split = join(dir, "fixtures", "split"), linked = join(dir, "fixtures", "linked");
+  mkdirSync(split);
+  writeFileSync(join(split, "HEAD"), "ref: refs/heads/main\n");
+  expect(readsOnly("cd fixtures/split && git diff", { cwd: dir }).readOnly).toBe(true);
+  writeFileSync(join(split, "commondir"), "../repo\n");
+  expect(readsOnly("cd fixtures/split && git diff", { cwd: dir }).readOnly).toBe(false);
+  for (const sub of ["objects", "refs"]) mkdirSync(join(linked, sub), { recursive: true });
+  symlinkSync("refs/heads/none", join(linked, "HEAD"));
+  expect(readsOnly("cd fixtures/linked && git diff", { cwd: dir }).readOnly).toBe(false);
 });
 
 test("programs of the network are found through other programs", () => {

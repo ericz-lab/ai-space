@@ -77,13 +77,13 @@ A tool says what a call will do (`Access` in `types.ts`); `permissions.ts` answe
 | `plan` | runs | asks | refused | refused, unless it only reads | asks; an MCP tool that does not call itself read-only is refused |
 | `bypassPermissions` | runs | runs | runs | runs, without the sandbox | runs |
 
-Writes to `.git`, `.mcp.json`, `.claude/settings*`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. So does reading a file that holds keys or tokens (`secrets.ts`): the Space's `.env`, `run/`, `remote/`, `space.db` and the apps' `space.env`, private keys in `~/.ssh`, the logins of Claude Code, Codex, dsh and other agents, their and the harness's settings files, `~/.aws`, `~/.config/gh`, `~/.netrc` and the like. Grep asks for a directory with such a file in it. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
+Writes to `.git`, `.mcp.json`, `.claude/settings*`, `.claude/hooks`, the harness's own settings, shell profiles and `~/.ssh` ask in every mode but the last, whatever a rule allows. So do writes to the files that the commands of hooks and of MCP servers name, for those run outside the sandbox; what such a file imports is not covered. Reading a file that holds keys or tokens (`secrets.ts`) asks as well: the Space's `.env`, `run/`, `remote/`, `space.db` and the apps' `space.env`, private keys in `~/.ssh`, the logins of Claude Code, Codex, dsh and other agents, their and the harness's settings files, `~/.aws`, `~/.config/gh`, `~/.netrc` and the like. Grep asks for a directory with such a file in it. Paths are judged where they really lead. Whether a command only reads is decided by `command.ts` from a list of programs and flags; what it does not understand does not only read.
 
-Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds.
+Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~/x)`, `WebFetch(domain:example.com)`, `mcp__server`, `mcp__server__tool`. A rule that forbids a command finds it in every part of a longer one and behind `sudo`, `xargs` or `sh -c`, but it is text: a script can still do the same. The sandbox is the limit that holds. What a rule such as `Read(./private/**)` forbids is also left out of a Grep that starts above it, and Grep says that such files are left out. A command that would print such a file without naming it (`grep -r x .`, `cat */*`) is refused and sent to Grep; a script, or the history in git, can still show it. A deny or ask rule that cannot match, for a key or a tool with a wrong name, is told at the start.
 
 ### Trusted projects
 
-`<home>/settings.json` is the person's; `.claude/settings.json` and `.claude/settings.local.json` of the repository and the directory are somebody else's words. Their deny and ask rules always count. Their hooks, allow rules, directories, environment and mode, and the servers of `.mcp.json`, count only when the person's own settings (or `--settings`) name the directory or one above it:
+`<home>/settings.json` is the person's; `.claude/settings.json` and `.claude/settings.local.json` of the repository and the directory are somebody else's words. Their deny and ask rules always count, also when another field of the file is one the harness does not know; the person is told of that field. Their hooks, allow rules, directories, environment and mode, and the servers of `.mcp.json`, count only when the person's own settings (or `--settings`) name the directory or one above it:
 
 ```json
 { "trustedDirectories": ["~/my-software"] }
@@ -91,7 +91,7 @@ Rules have Claude Code's syntax: `Bash(git status:*)`, `Edit(//abs/**)`, `Read(~
 
 Without that the person is told what was left out. A project can never switch `bypassPermissions` on.
 
-Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails or takes longer than its `timeout` (60 seconds) refuses nothing, and the person is told.
+Hooks are `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `Stop`, with Claude Code's input, exit codes and JSON answers. One that fails, takes longer than its `timeout` (60 seconds) or answers with JSON that is broken or decides something unknown refuses nothing, and the person is told.
 
 MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth are not supported.
 
@@ -100,7 +100,7 @@ MCP servers run over stdio and streamable HTTP; the old SSE transport and OAuth 
 macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works. `bypassPermissions` runs without. Where a machine has neither, commands ask.
 
 - Writes go to the work directories, a temporary directory (`$TMPDIR`), new files in `/tmp` (what was there when the session began is kept) and package managers' caches in a directory of the sandbox's own. In a repository above, or of a linked worktree, git's own directory too, so that commits work.
-- `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*` stay read-only.
+- `.git/hooks`, `.git/config`, `.mcp.json`, `.claude/settings*`, `.claude/hooks` and the files that hooks and MCP servers run stay read-only.
 - Everything can be read but the files with keys or tokens listed under [Permissions](#permissions), and on macOS the keychain. A command that only reads and names one is refused with the advice to use Read, which asks. git over ssh works through ssh-agent; with a key that is only a file, or a login kept in the keychain or by `gh`, it has to run outside. `SPACE_*TOKEN` variables are taken out of the environment.
 - The Space's own Server does whatever its operator asks, so on macOS its ports are closed: `SPACE_PORT`, the package gateway, the pages, and Caddy's when it is the router, from the Space's `.env` and environment. A call of `space` (alone, after `cd`, or into a filter such as `jq`) runs outside the sandbox, and asks unless a rule such as `Bash(space app:*)` allows it. Within a script, or beside other programs, it stays inside and does not reach the Server.
 - The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's other ports are always open on macOS, for dev servers and tests, so a program in the sandbox reaches the apps and services that run here.

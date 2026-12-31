@@ -111,7 +111,7 @@ async function ownSearch(s: Search): Promise<Searched> {
     }));
     for (const t of texts) {
       const got = t && (await breathe(clock, s.ctx.signal)) && (await searchText(t.text, re, s, clock));
-      if (!got) continue;
+      if (!got || s.ctx.hides?.(t.path)) continue;
       hits.push({ path: t.path, ...got });
       found += s.mode === "content" ? got.rows.length : 1;
     }
@@ -146,12 +146,14 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
   const problem = new Response(proc.stderr).text();
   const hits: Hits[] = [];
   let rest = "", found = 0, cut = false;
+  let hidden = "";
+  const hides = (path: string) => path === hidden || (!!s.ctx.hides?.(path) && !!(hidden = path));
   const full = (p: string) => (s.isFile ? s.root : `${s.root.replace(/\/$/, "")}/${p.replace(/^\.\//, "")}`);
   const line = (raw: string) => {
     if (!raw) return;
     if (s.mode !== "content") {
       const [name, n] = raw.split("\0"), path = full(name!);
-      if (!paths || paths.some((m) => m(path))) hits.push({ path, count: Number(n) || 1, rows: [] });
+      if ((!paths || paths.some((m) => m(path))) && !hides(path)) hits.push({ path, count: Number(n) || 1, rows: [] });
       return;
     }
     const { type, data } = decode(raw, rgLine, "rg");
@@ -159,7 +161,7 @@ async function rgSearch(rg: string, s: Search): Promise<Searched> {
     const path = full(data.path.text);
     let file = hits.at(-1);
     if (file?.path !== path) {
-      if (paths && !paths.some((m) => m(path))) return;
+      if ((paths && !paths.some((m) => m(path))) || hides(path)) return;
       hits.push((file = { path, count: 0, rows: [] }));
     }
     const lines = (data.lines?.text ?? "(not UTF-8)").replace(/\r?\n$/, "").split("\n");
@@ -241,6 +243,8 @@ function around(line: string, s: Search): string {
 async function grep(s: Search, limit: number, numbered: boolean): Promise<ToolOutcome> {
   const { hits, cut, notes } = await search(s);
   const { ctx } = s;
+  // Said at every search: said only when such a file has the pattern, it would tell what is in there.
+  if (ctx.hides && !s.isFile) notes.push("Files that the person's rules forbid to read are left out.");
   const total = hits.reduce((n, h) => n + h.count, 0);
   const filenames = hits.slice(0, 1000).map((h) => shownPath(ctx, h.path));
   const detail = { mode: s.mode, numFiles: hits.length, numMatches: total, filenames };

@@ -166,6 +166,8 @@ export type ToolContext = {
   modeBeforePlan?(): PermissionMode;
   signal: AbortSignal;
   toolUseId: string;
+  /** Files the person's rules forbid to read, for a tool that goes through many; absent when no rule does. */
+  hides?(path: string): boolean;
   files: FileMemory;
   jobs: Jobs;
   sandbox: Sandbox;
