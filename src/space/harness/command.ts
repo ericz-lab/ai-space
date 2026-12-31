@@ -1,6 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { shellPath, slashed } from "./shell-path.ts";
 import type { PermissionMode } from "./types.ts";
+
+const WINDOWS = process.platform === "win32";
 
 /**
  * What a shell command is, read without running it: its parts, whether they only read, and which files. The
@@ -347,7 +350,6 @@ const no = (why: string): Judged => ({ readOnly: false, why });
 
 /** Whether `command` run in `cwd` changes nothing and reaches nothing but the files it names. */
 export function readsOnly(command: string, opts: { cwd: string; home?: string }): Judged {
-  if (process.platform === "win32") return no("commands are not checked on Windows");
   const { items, loops, why } = parseCommand(command, opts.home);
   if (why) return no(`it has ${why}, which is not checked`);
   const all = simpleCommands(items);
@@ -391,7 +393,9 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
     if (name.text === "cd" && !name.dynamic) {
       const to = args[0];
       if (args.length !== 1 || !to?.text || to.dynamic || to.glob >= 0 || to.text.startsWith("-")) return "it changes to a directory that is not known before it runs";
-      sure = new Set([...sure].map((cwd) => absolute(to.text, cwd)));
+      const there = pathsOf(to, sure);
+      if (!there) return "it changes to a directory that is not known before it runs";
+      sure = new Set(there);
       maybe = new Set([...maybe, ...sure]);
     } else {
       const why = program(name, args, sure, add);
@@ -402,17 +406,18 @@ function walk(items: Item[], start: Set<string>, paths: string[]): string | null
   return null;
 }
 
-const absolute = (text: string, cwd: string) => (text.startsWith("/") ? text : `${cwd}/${text}`);
+const allKnown = <T>(list: (T | null)[]): T[] | null => (list.some((x) => x === null) ? null : list.flatMap((x) => (x === null ? [] : [x])));
 
 /** The paths a word names from each directory; a pattern counts as its directory and the links in it. Null when unknown. */
 function pathsOf(word: Word, cwds: Set<string>): string[] | null {
   if (word.dynamic) return null;
-  if (word.glob < 0) return [...cwds].map((cwd) => absolute(word.text, cwd));
+  if (word.glob < 0) return allKnown([...cwds].map((cwd) => shellPath(word.text, cwd)));
+  if (WINDOWS && word.text.includes("\\")) return null;
   const cut = word.text.lastIndexOf("/", word.glob) + 1;
   const rest = word.text.slice(cut);
   if (rest.split("/").includes("..")) return null;
-  return [...cwds].flatMap((cwd) => {
-    const dir = absolute(word.text.slice(0, cut), cwd);
+  const dirs = allKnown([...cwds].map((cwd) => shellPath(word.text.slice(0, cut), cwd)));
+  return dirs && dirs.flatMap((dir) => {
     try {
       const links = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isSymbolicLink() && (rest.includes("/") || new Bun.Glob(rest).match(e.name)));
       return [dir, ...links.map((e) => join(dir, e.name))];
@@ -437,8 +442,8 @@ function program(word: Word, args: Word[], cwds: Set<string>, add: (word: Word) 
   const loose = args.some((a) => a.glob === 0);
   /** A path inside a flag: `--file=x`, `-f/etc/x`. */
   const inFlag = (a: Word) => {
-    const at = a.text.includes("=") ? a.text.indexOf("=") + 1 : a.text.search(/\/|~|\.\./);
-    return at > 0 && /[/~]|\.\./.test(a.text.slice(at)) ? add({ ...a, text: a.text.slice(at), glob: -1 }) : true;
+    const at = a.text.includes("=") ? a.text.indexOf("=") + 1 : a.text.search(WINDOWS ? /[a-z]:.|[\\/]|~|\.\./i : /\/|~|\.\./);
+    return at > 0 && (WINDOWS ? /[\\/~:]|\.\./ : /[/~]|\.\./).test(a.text.slice(at)) ? add({ ...a, text: a.text.slice(at), glob: -1 }) : true;
   };
   const files = (list: Word[]) => list.every((a) => (/^-./.test(a.text) ? inFlag(a) : add(a)));
 
@@ -521,7 +526,7 @@ function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): str
     if (flag === "--no-pager" || flag === "--no-optional-locks") continue;
     const dir = flag === "-C" ? rest.shift() : undefined;
     if (!dir || dir.glob >= 0 || !add(dir)) return `git ${flag} may run something`;
-    places = places.map((cwd) => absolute(dir.text, cwd));
+    places = pathsOf(dir, new Set(places)) ?? [];
   }
   // A project's own files can hold a bare repository, and its config can name programs that git runs.
   if (places.some(bareAbove)) return "it runs in a git repository without a work tree, whose settings can run programs";
@@ -532,7 +537,7 @@ function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): str
   const acts = texts.find((t) => abbreviates(t, GIT_ACTS) || (sub.text === "grep" && short(t, /[Of]/)));
   if (acts) return `git ${sub.text} ${acts} does more than read the repository`;
   // Git takes a path outside the repository as a file to compare, so it is one more file read.
-  for (const word of words) if (/^(\/|~)|(^|\/)\.\.(\/|$)/.test(word.text) && !add(word)) return "it reads a file whose name is not known before it runs";
+  for (const word of words) if ((/^(\/|~)|(^|\/)\.\.(\/|$)/.test(slashed(word.text)) || (WINDOWS && /^[a-z]:/i.test(word.text))) && !add(word)) return "it reads a file whose name is not known before it runs";
   if (GIT_READS.has(sub.text)) return null;
   const list = Object.hasOwn(GIT_LISTS, sub.text) ? GIT_LISTS[sub.text] : undefined;
   if (list && texts.every((t) => list.test(t))) return null;
@@ -573,7 +578,9 @@ const NETWORK_SUB: Record<string, RegExp> = {
 const LOCAL = /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/;
 /** Programs that run the rest of their words. */
 const WRAPPERS = new Set("env command builtin exec nohup nice time sudo doas su stdbuf xargs timeout caffeinate find".split(" "));
-const base = (word: Word | undefined) => word?.text.replace(/^.*\//, "") ?? "";
+/** A program without its folder, and on Windows, which runs `RM.EXE` for `rm`, without its ending. */
+export const programName = (text: string): string => (WINDOWS ? slashed(text).replace(/^.*\//, "").replace(/\.(exe|com|cmd|bat)$/i, "").toLowerCase() : text.replace(/^.*\//, ""));
+const base = (word: Word | undefined) => programName(word?.text ?? "");
 
 /** The script given to `sh -c`, `bash -c` or `eval`, when it is known. */
 function nestedScript(words: Word[]): string | null {
@@ -665,7 +672,7 @@ export function drastic(command: string, home = ""): string | null {
     const args = words.slice(1);
     const texts = args.map((w) => w.text);
     if (name === "rm" && texts.some((t) => short(t, /[rR]/) || abbreviates(t, ["recursive"]))) {
-      const wide = args.find((w) => !/^-./.test(w.text) && (w.dynamic || w.glob === 0 || /^(\.{0,2}\/?|\.\/\*|\/[^/]*\/?)$/.test(w.text) || (home && w.text.replace(/\/$/, "") === home) || /(^|\/)(\.git|\.\.)(\/|$)/.test(w.text)));
+      const wide = args.find((w) => !/^-./.test(w.text) && (w.dynamic || w.glob === 0 || /^(\.{0,2}\/?|\.\/\*|\/[^/]*\/?)$/.test(w.text) || (WINDOWS && /^[a-z]:[\\/]*[^\\/]*[\\/]*$/i.test(w.text)) || (home && w.text.replace(/\/$/, "") === home) || /(^|\/)(\.git|\.\.)(\/|$)/.test(w.text)));
       if (wide) return `it removes everything in ${wide.raw}`;
     }
     if (name === "git" && texts.includes("clean") && texts.some((t) => short(t, /f/) || abbreviates(t, ["force"]))) return "git clean removes files that are in no commit";

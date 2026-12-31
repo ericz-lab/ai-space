@@ -2,19 +2,22 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WINDOWS } from "../testing.ts";
 import { createPermissions, parseRule, type PermissionOptions } from "./permissions.ts";
 import type { Access, PermissionMode } from "./types.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-permissions-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-permissions-")));
 const person = join(base, "me");
 const cwd = join(person, "project");
 const extra = join(base, "extra");
 const home = join(person, ".ai-space", "harness");
 for (const dir of [join(cwd, "src"), join(cwd, ".git", "hooks"), extra, home, join(base, "outside")]) mkdirSync(dir, { recursive: true });
 writeFileSync(join(base, "outside", "secret"), "x");
-symlinkSync(join(base, "outside"), join(cwd, "out"));
+symlinkSync(join(base, "outside"), join(cwd, "out"), "dir");
 symlinkSync(join(base, "outside", "new"), join(cwd, "dangling"));
-symlinkSync(join(cwd, "src"), join(base, "in"));
+symlinkSync(join(cwd, "src"), join(base, "in"), "dir");
+/** As it is typed in a command or a rule: a `\` is no part of a name there. */
+const slashes = (path: string) => (WINDOWS ? path.replaceAll("\\", "/") : path);
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 let mode: PermissionMode = "default";
@@ -45,7 +48,7 @@ describe("default", () => {
   });
   test("commands ask, unless they only read what may be read", () => {
     const p = make();
-    expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${join(extra, "a")}`)]).toEqual(["allow", "allow", "allow"]);
+    expect([bash(p, "ls -la"), bash(p, "git status && cat src/a"), bash(p, `cat ${slashes(join(extra, "a"))}`)]).toEqual(["allow", "allow", "allow"]);
     expect([bash(p, "bun test"), bash(p, "cat /etc/hosts"), bash(p, "cat ../x"), bash(p, "cat out/secret"), bash(p, "cat ou*/secret"), bash(p, "cd .. && ls")]).toEqual(["ask", "ask", "ask", "ask", "ask", "ask"]);
   });
   test("a command is judged from the directory it starts in", () => {
@@ -131,9 +134,10 @@ describe("rules for commands", () => {
 
 test("rules for files take gitignore's patterns with Claude Code's roots", () => {
   const allows = (rule: string, path: string) => write(make({ allow: [rule] }), path) === "allow";
-  expect([allows(`Edit(/${base}/outside/**)`, join(base, "outside", "a")), allows("Edit(~/notes/**)", join(person, "notes", "a", "b")), allows("Edit(/src/**)", join(cwd, "src", "a")), allows("Edit(src/)", join(cwd, "src", "a", "b")), allows("Edit(*.md)", join(cwd, "src", "a.md")), allows("Write", join(base, "x"))]).toEqual([true, true, true, true, true, true]);
+  expect([allows(`Edit(${WINDOWS ? "//" : "/"}${slashes(base)}/outside/**)`, join(base, "outside", "a")), allows("Edit(~/notes/**)", join(person, "notes", "a", "b")), allows("Edit(/src/**)", join(cwd, "src", "a")), allows("Edit(src/)", join(cwd, "src", "a", "b")), allows("Edit(*.md)", join(cwd, "src", "a.md")), allows("Write", join(base, "x"))]).toEqual([true, true, true, true, true, true]);
   expect([allows("Edit(/src/**)", join(cwd, "a")), allows("Edit(src/*.ts)", join(cwd, "src", "a.md")), allows("Edit(*.md)", join(base, "a.md")), allows("Edit(./*.md)", join(cwd, "src", "a.md")), allows("Edit(/out/**)", join(cwd, "out", "a"))]).toEqual([false, false, false, false, false]);
-  expect(read(make({ allow: ["Edit(//etc/**)"] }), "/etc/hosts")).toBe("allow");
+  // Through a link: /etc is one on macOS. Windows has it in no place of its own.
+  if (!WINDOWS) expect(read(make({ allow: ["Edit(//etc/**)"] }), "/etc/hosts")).toBe("allow");
   expect(read(make({ deny: ["Read(secrets/**)"] }), join(cwd, "secrets", "a"))).toBe("deny");
 });
 

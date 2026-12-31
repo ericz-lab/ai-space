@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callsSpace, commandNetwork, drastic, isReadOnlyCommand, parseCommand, readsOnly, simpleCommands, wantsNetwork, wordsText } from "./command.ts";
+import { shellPath } from "./shell-path.ts";
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "harness-command-")));
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-command-")));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const parts = (command: string) => simpleCommands(parseCommand(command, "/home/me").items).map((p) => wordsText(p.words));
@@ -54,20 +55,22 @@ describe("the files it reads", () => {
     const judged = readsOnly(command, { cwd, home: "/home/me" });
     return judged.readOnly ? judged.paths : judged.why;
   };
+  /** On Windows Git Bash has its own `/etc`. */
+  const at = (path: string) => shellPath(path, "/w")!;
   test("are named by words, redirections, flags and a cd before them", () => {
-    expect(paths("cat /etc/passwd")).toContain("/etc/passwd");
-    expect(paths("cat ~/.ssh/id_rsa")).toContain("/home/me/.ssh/id_rsa");
+    expect(paths("cat /etc/passwd")).toContain(at("/etc/passwd"));
+    expect(paths("cat ~/.ssh/id_rsa")).toContain(at("/home/me/.ssh/id_rsa"));
     expect(paths("cat < ../x")).toContain("/w/../x");
-    expect(paths("grep -f/etc/passwd x")).toContain("/etc/passwd");
+    expect(paths("grep -f/etc/passwd x")).toContain(at("/etc/passwd"));
     expect(paths("grep --file=../y x")).toContain("/w/../y");
-    expect(paths("grep -e x /etc/passwd")).toContain("/etc/passwd");
+    expect(paths("grep -e x /etc/passwd")).toContain(at("/etc/passwd"));
     expect(paths("grep /not/a/file a")).not.toContain("/not/a/file");
     expect(paths("cd sub && cat ../a")).toContain("/w/sub/../a");
-    expect(paths("cd /etc; cat passwd")).toEqual(expect.arrayContaining(["/etc", "/etc/passwd", "/w/passwd"]));
-    expect(paths("(cd /etc) && cat passwd")).not.toContain("/etc/passwd");
-    expect(paths("cat /etc/pass*")).toContain("/etc/");
-    expect(paths("git diff /etc/passwd /dev/null")).toContain("/etc/passwd");
-    expect(paths("git -C /other log")).toContain("/other");
+    expect(paths("cd /etc; cat passwd")).toEqual(expect.arrayContaining([at("/etc"), at("/etc/passwd"), "/w/passwd"]));
+    expect(paths("(cd /etc) && cat passwd")).not.toContain(at("/etc/passwd"));
+    expect(paths("cat /etc/pass*")).toContain(at("/etc/"));
+    expect(paths("git diff /etc/passwd /dev/null")).toContain(at("/etc/passwd"));
+    expect(paths("git -C /other log")).toContain(at("/other"));
   });
   test("a cd in a loop and .. behind a pattern are refused", () => {
     expect(paths("for i in 1 2 3; do cd ..; done; cat x")).toMatch(/loop/);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSettings } from "./settings.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-settings-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-settings-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 let n = 0;
@@ -31,7 +31,7 @@ test("of a project that is not trusted only what forbids counts, and the person 
   expect(s).toMatchObject({ allow: ["Bash(ls:*)"], deny: ["Read(.env)"], ask: ["Bash(git push:*)"], dirs: [], env: {}, hooks: { PreToolUse: hook("mine") }, mcpServers: {}, trustedDirectories: [] });
   expect(s.mode).toBeUndefined();
   expect(s.notes).toHaveLength(1);
-  expect(s.notes[0]).toContain(`add "${o.cwd}" to "trustedDirectories" in ${join(o.home, "settings.json")}`);
+  expect(s.notes[0]).toContain(`add ${JSON.stringify(o.cwd)} to "trustedDirectories" in ${join(o.home, "settings.json")}`);
 });
 
 test("a trusted project adds its own, the local file and --settings after it", async () => {

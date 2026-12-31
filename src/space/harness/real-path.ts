@@ -1,22 +1,42 @@
 import { readlinkSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+
+const WINDOWS = process.platform === "win32";
+const PARTS = WINDOWS ? /[\\/]+/ : "/";
 
 /**
  * Where a path really leads, as the kernel goes: `..` after a symlink is the parent of the link's target, and
  * a link to nothing still leads where a write would create the file. Permissions and the sandbox judge this
  * path, never the one that was typed. A chain of links without an end leads to "", which is inside nothing.
+ *
+ * On Windows a stream of a file (`a:b`) counts as the file. A path on another machine
+ * (`\\host\share`) is only tidied: a look at it would already greet that machine with the person's sign-in.
+ * `realTargetThere` looks all the same, for what is in a work directory there.
  */
-export function realTarget(path: string): string {
-  if (process.platform === "win32") return canonical(resolve(path));
-  const rest = path.split("/").filter(Boolean);
-  let at = "/";
+export const realTarget = (path: string): string => leadsTo(path, false);
+export const realTargetThere = (path: string): string => leadsTo(path, true);
+
+function leadsTo(path: string, remote: boolean): string {
+  let full = path;
+  if (WINDOWS) {
+    full = path.replace(/^[\\/]{2}[?.][\\/](?=[a-z]:)/i, "");
+    if (onOtherMachine(full) && !remote) return resolve(full);
+    if (!isAbsolute(full)) full = join(resolve("."), full);
+  }
+  let at = WINDOWS ? parse(resolve(full)).root : "/";
+  const rest = (WINDOWS ? full.slice(parse(full).root.length) : full).split(PARTS).filter(Boolean);
   let hops = 0;
   while (rest.length) {
-    const part = rest.shift()!;
+    let part = rest.shift()!;
     if (part === ".") continue;
     if (part === "..") {
       at = dirname(at);
       continue;
+    }
+    if (WINDOWS) {
+      // `.env::$DATA` and `.env.` are `.env` to the system.
+      part = part.replace(/:.*$/s, "").replace(/[. ]+$/, "");
+      if (!part) return "";
     }
     const next = join(at, part);
     let link: string;
@@ -27,11 +47,16 @@ export function realTarget(path: string): string {
       continue;
     }
     if (++hops > 40) return "";
-    if (isAbsolute(link)) at = "/";
-    rest.unshift(...link.split("/").filter(Boolean));
+    if (WINDOWS) link = link.replace(/^[\\/]{2}\?[\\/](?=[a-z]:)/i, "");
+    if (WINDOWS && onOtherMachine(link) && !remote) return resolve(link, ...rest);
+    if (isAbsolute(link)) at = WINDOWS ? parse(resolve(at, link)).root : "/";
+    rest.unshift(...(WINDOWS ? link.slice(parse(link).root.length) : link).split(PARTS).filter(Boolean));
   }
   return canonical(at);
 }
+
+/** Windows: a share of another machine, or a device; not a file on a drive. */
+export const onOtherMachine = (path: string): boolean => WINDOWS && /^[\\/]{2}/.test(path);
 
 /** The disk's own spelling of what exists (`.ENV` is `.env` where the disk ignores case); the rest as given. */
 function canonical(path: string): string {
@@ -49,7 +74,7 @@ function canonical(path: string): string {
 /** Whether `path` is `dir` or below it; both already real. */
 export const within = (dir: string, path: string): boolean => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-const PROFILES = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".gitconfig", ".npmrc", ".config/fish", ".config/git", ".ssh"];
+const PROFILES = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".gitconfig", ".npmrc", ".config/fish", ".config/git", ".ssh", ...(WINDOWS ? [".minttyrc", "Documents/PowerShell", "Documents/WindowsPowerShell", "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"] : [])];
 const SETTINGS = ["settings.json", "settings.local.json"];
 
 /**

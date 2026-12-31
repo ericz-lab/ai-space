@@ -8,7 +8,7 @@ import { secretPaths, spacePorts } from "./secrets.ts";
 import type { Access, PermissionMode } from "./types.ts";
 
 /** A person's home with made-up credentials, and a Space of its own whose Server is one of this test. */
-const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-secrets-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-secrets-")));
 const person = join(base, "me"), cwd = join(person, "project"), space = join(person, ".ai-space");
 const put = (path: string, text = "HIDDEN\n") => {
   mkdirSync(dirname(join(person, path)), { recursive: true });

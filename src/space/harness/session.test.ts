@@ -25,10 +25,10 @@ const fileOf = (home: string, id: string) => join(home, "sessions", directoryNam
 
 test("a folder name is one directory's own, also when only its Chinese part differs, and the same by every way there", () => {
   expect(directoryName("/x/项目")).not.toBe(directoryName("/x/工具"));
-  expect(directoryName("/x/my app")).toMatch(/^x-my-app-[0-9a-f]{10}$/);
-  expect(directoryName("/")).toMatch(/^[0-9a-f]{10}$/);
+  expect(directoryName("/x/my app")).toMatch(/^([A-Z]-)?x-my-app-[0-9a-f]{10}$/);
+  expect(directoryName("/")).toMatch(/^([A-Z]-)?[0-9a-f]{10}$/);
   expect(directoryName(`/${"long/".repeat(80)}`).length).toBeLessThan(60);
-  symlinkSync(cwd, join(root, "link"));
+  symlinkSync(cwd, join(root, "link"), "dir");
   expect(directoryName(join(root, "link"))).toBe(directoryName(cwd));
 });
 

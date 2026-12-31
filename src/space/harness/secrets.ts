@@ -17,6 +17,7 @@ type Homes = { /** The person's home. */ person: string; /** The harness home. *
 const PERSONAL = [
   ".claude*/.credentials.json", ".claude*/settings.json", ".claude*/settings.local.json", ".claude.json*", ".codex*/auth.json", ".dsh*/.credentials.yaml", ".gemini/oauth_creds.json", ".grok/auth.json", ".local/share/opencode/auth.json", ".pi/agent/auth.json",
   ".aws", ".azure", ".kube", ".config/gcloud", ".config/gh", ".config/git/credentials", ".git-credentials", ".netrc", ".pypirc", ".docker/config.json", ".cargo/credentials*", ".gnupg/private-keys-v1.d", "Library/Keychains",
+  ...(process.platform === "win32" ? ["_netrc", "AppData/Roaming/gcloud", "AppData/Roaming/GitHub CLI", "AppData/Roaming/gnupg/private-keys-v1.d", "AppData/Roaming/Microsoft/Credentials", "AppData/Local/Microsoft/Credentials", "AppData/Roaming/Microsoft/Protect"] : []),
 ];
 const SPACE = [".env*", "run", "remote", "data/space.db*", "data/*/space.env"];
 /** In `~/.ssh` everything else counts as a private key: they may have any name. */

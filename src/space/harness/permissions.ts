@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { callsSpace, drastic, type Item, parseCommand, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
-import { guardedPath, realTarget, within } from "./real-path.ts";
+import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import { callsSpace, drastic, type Item, parseCommand, programName, programs, readsOnly, simpleCommands, type Word, wantsNetwork, wordsText } from "./command.ts";
+import { guardedPath, onOtherMachine, realTarget, realTargetThere, within } from "./real-path.ts";
 import { secretPaths } from "./secrets.ts";
+import { shellPath, slashed } from "./shell-path.ts";
 import type { Access, PermissionMode, Verdict } from "./types.ts";
 
 /**
@@ -58,6 +59,7 @@ const deny = (reason: string): Verdict => ({ decision: "deny", reason });
 const from = (cwd: string, path: string) => (isAbsolute(path) ? path : `${cwd}/${path}`);
 const PLAN = "Plan mode is on: only reading is allowed until the person approves a plan. Find out what you need by reading, then call ExitPlanMode with the plan.";
 
+const WINDOWS = process.platform === "win32";
 const WRITERS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const FINDERS = new Set(["Read", "Grep", "Glob", "LS"]);
 
@@ -81,7 +83,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
   const inside = (dirs: string[], path: string) => dirs.some((dir) => within(dir, path));
 
   /** The real places a path may lead to: as the kernel walks it, and with `..` taken off first, as programs do. */
-  const places = (path: string) => [...new Set([realTarget(from(o.cwd, path)), realTarget(resolve(o.cwd, path))])];
+  const places = (path: string) => WINDOWS && (path === "/dev/null" || path === "/dev/stdin") ? [path] : [...new Set([from(o.cwd, path), resolve(o.cwd, path)].map((p) => (onOtherMachine(p) && inside(work, resolve(p)) ? realTargetThere(p) : realTarget(p))))];
 
   /** Whether a rule for files names the path, given by its real place or as typed. */
   const fileRule = (rule: Rule, kind: "read" | "write", tool: string, path: string, typed: string) => {
@@ -96,6 +98,8 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (hit(denied) || real.includes("")) return deny(`${kind === "read" ? "Reading" : "Writing"} ${path} is forbidden by the person's rules. Do not try another way to it; go on without it, or say what you need it for.`);
     const mode = o.mode();
     if (mode === "bypassPermissions") return ALLOW;
+    const far = real.find((p) => onOtherMachine(p) && !inside(work, p));
+    if (far !== undefined && (kind === "read" || mode !== "plan")) return ask(`${far} is on another machine or a device`);
     if (kind === "read") {
       if (hit(asked)) return ask(`a rule asks before reading ${path}`);
       if (secretAt(tool, real)) return ask(tool === "Grep" ? `files with keys or tokens are in ${path}` : `${path} is where keys or tokens are kept`);
@@ -124,13 +128,14 @@ export function createPermissions(o: PermissionOptions): Permissions {
     return parts.filter((part) => {
       const line = [...part.assigns, ...part.words.map((w) => w.raw), ...part.redirects.map((r) => `${r.op}${r.target.raw}`)].join(" ");
       const own = readsOnly(line, { cwd, home: person });
-      const still = part.words[0]?.text === "cd" || part.words.slice(1).every((w) => /^-[^/]*$/.test(w.text) || here(w));
+      const still = part.words[0]?.text === "cd" || part.words.slice(1).every((w) => (WINDOWS ? /^-[^\\/:]*$/ : /^-[^/]*$/).test(w.text) || here(w));
       if (own.readOnly && still) return !own.paths.every((path) => file("Read", "read", path).decision === "allow");
       // An output goes where a file tool may write, whatever the program is.
       const outputs = part.redirects.every(({ op, target }) => {
         if (op === "<<<" || ((op === ">&" || op === "<&") && /^(\d+-?|-)$/.test(target.text)) || (target.text === "/dev/null" && !target.dynamic)) return true;
         const kind = op === "<" || op === "<&" ? "read" : "write";
-        return !target.dynamic && target.glob < 0 && here(target) && file(kind === "read" ? "Read" : "Write", kind, from(cwd, target.text)).decision === "allow";
+        const path = shellPath(target.text, cwd);
+        return !target.dynamic && target.glob < 0 && here(target) && path !== null && file(kind === "read" ? "Read" : "Write", kind, path).decision === "allow";
       });
       const said = [...part.assigns, wordsText(part.words)].join(" ");
       return !(outputs && part.words.length && allowed.some((r) => r.tool === "Bash" && r.content !== undefined && commandMatches(r.content, said)));
@@ -143,7 +148,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
     if (!rules.length) return undefined;
     const words = parts.flatMap((p) => [...p.words.slice(1), ...p.redirects.map((r) => r.target)]).filter((w) => !w.dynamic && w.text && !w.text.startsWith("-"));
     const forbidden = (path: string, kind: "read" | "write") => places(path).some((p) => rules.some((r) => fileRule(r, kind, kind === "read" ? "Read" : "Write", p, resolve(o.cwd, path))));
-    return (reads ?? words.map((w) => from(cwd, w.text))).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
+    return (reads ?? words.flatMap((w) => shellPath(w.text, cwd) ?? [])).find((path) => forbidden(path, "read") || (!reads && forbidden(path, "write")));
   }
 
   function command({ command: text, cwd = o.cwd, outside }: Extract<Access, { kind: "command" }>): Verdict {
@@ -206,7 +211,7 @@ export function createPermissions(o: PermissionOptions): Permissions {
       if (access.kind === "write" && real.some((p) => guardedPath(p, { person, home }))) return [];
       if (secretAt(tool, real)) return [];
       const name = access.kind === "read" ? "Read" : "Edit";
-      return [...new Set(real.map((p) => work.find((dir) => within(dir, p)) ?? dirname(p)))].filter((dir) => dir !== "/" && dir !== person).slice(0, 3).map((dir) => `${name}(/${escaped(dir)}/**)`);
+      return [...new Set(real.map((p) => work.find((dir) => within(dir, p)) ?? dirname(p)))].filter((dir) => dir !== dirname(dir) && dir !== person && !onOtherMachine(dir)).slice(0, 3).map((dir) => `${name}(/${escaped(patternPath(dir))}/**)`);
     }
     if (access.kind !== "command" || access.outside) return [];
     const { why } = parseCommand(access.command, person);
@@ -225,6 +230,8 @@ export function createPermissions(o: PermissionOptions): Permissions {
 // ---------------------------------------------------------------- rules
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A path as a rule names it after its first `/`: `C:\a` is `/C:/a`. */
+const patternPath = (path: string) => (WINDOWS ? `/${slashed(path)}` : path);
 const escaped = (dir: string) => dir.replace(/[*?[\]{}!]/g, "\\$&");
 
 /** `npm run test:*` and `npm run *`: the words, alone or with more after them; a `*` elsewhere is any text. */
@@ -239,9 +246,9 @@ function mentions(rule: string | undefined, text: string, parts: Item[], home: s
   if (rule === undefined || commandMatches(rule, text)) return true;
   const known = programs(text, home);
   const lines = known
-    ? [...parts.map((p) => [...p.assigns, wordsText(p.words)].join(" ")), ...known.flatMap((words) => [wordsText(words), wordsText(words).replace(/^\S*\//, "")])]
+    ? [...parts.map((p) => [...p.assigns, wordsText(p.words)].join(" ")), ...known.flatMap((words) => [wordsText(words), wordsText(words).replace(/^\S*/, programName)])]
     : // Not understood: every place where a program may begin.
-      text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean);
+      text.split(/[\n;|&(){}`]|\b(?:do|then|else|in)\b/).map((s) => s.trim().replace(/^["'\\]+/, "")).filter(Boolean).flatMap((s) => (WINDOWS ? [s, s.replace(/^\S*/, programName)] : [s]));
   return lines.some((line) => commandMatches(rule, line));
 }
 
@@ -249,6 +256,13 @@ function mentions(rule: string | undefined, text: string, parts: Item[], home: s
 function pathMatches(rule: string, path: string, cwd: string, home: string): boolean {
   let dir = rule.startsWith("//") ? "/" : rule.startsWith("~/") ? home : cwd;
   let pattern = rule.replace(/^(~|\.)?\/+/, "");
+  if (WINDOWS && dir === "/") {
+    // `//c/Users/**` as Claude Code has it, or `//C:/Users/**`; a pattern in the drive's place is for all of them.
+    const drive = /^([a-z]):?(?:\/|$)/i.exec(pattern);
+    if (!drive && !/^[*?[{]/.test(pattern)) return false;
+    dir = drive ? `${drive[1]}:\\` : parse(path).root;
+    if (drive) pattern = pattern.slice(drive[0].length);
+  }
   if (dir !== cwd) {
     // The person may write a path through a link (`//etc`, `//tmp`). In a project a link is the project's word, not theirs.
     const names = pattern.split("/");
@@ -257,7 +271,7 @@ function pathMatches(rule: string, path: string, cwd: string, home: string): boo
     pattern = names.slice(fixed).join("/");
   }
   if (!within(dir, path)) return false;
-  const rel = path === dir ? "" : path.slice(dir.endsWith("/") ? dir.length : dir.length + 1);
+  const rel = path === dir ? "" : slashed(path.slice(dir.endsWith(sep) ? dir.length : dir.length + 1));
   const clean = pattern.replace(/\/$/, "");
   if (clean === "**" || clean === "") return true;
   if (rel === "") return false;
@@ -304,7 +318,7 @@ function commandRule(part: Item): string | null {
   if (!program || program.dynamic || part.assigns.length || part.redirects.some((r) => r.op.startsWith(">") || r.op.startsWith("&>")) || /[*()]/.test(program.text)) return null;
   const line = wordsText(part.words);
   const exact = part.words.every((w) => !w.dynamic) && line.length <= 300 && !/[*\n]|:$/.test(line) ? `Bash(${line})` : null;
-  if (ANYTHING.test(program.text.replace(/^.*\//, "")) || program.text.includes("/")) return exact;
+  if (ANYTHING.test(programName(program.text)) || slashed(program.text).includes("/")) return exact;
   if (!TWO.has(program.text)) return `Bash(${program.text}:*)`;
   if (!sub) return exact;
   if (sub.dynamic || !/^[\w:.-]+$/.test(sub.text) || sub.text.startsWith("-")) return exact;

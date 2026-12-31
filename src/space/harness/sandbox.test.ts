@@ -6,13 +6,13 @@ import { realTarget } from "./real-path.ts";
 import { findSandbox } from "./sandbox.ts";
 
 /** Real commands in the machine's own sandbox. What must not be written is a directory of this test, never the person's files. */
-const base = realpathSync(mkdtempSync(join(tmpdir(), "harness-sandbox-")));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-sandbox-")));
 const person = join(base, "me");
 const cwd = join(person, "project");
 const temp = join(base, "temp");
 for (const dir of [cwd, temp]) mkdirSync(dir, { recursive: true });
 writeFileSync(join(person, ".zshrc"), "mine\n");
-symlinkSync(person, join(cwd, "up"));
+symlinkSync(person, join(cwd, "up"), "dir");
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const box = findSandbox({ ...process.env, HOME: person, SPACE_HARNESS_HOME: join(person, "harness") });
@@ -46,7 +46,7 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
   });
 
   test("/tmp takes new files, and what was there before is kept", () => {
-    const before = realpathSync(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
+    const before = realpathSync.native(mkdtempSync("/tmp/harness-before-")), name = `/tmp/harness-new-${process.pid}`;
     try {
       const later = findSandbox({ ...process.env, HOME: person });
       // With bubblewrap a very full /tmp takes nothing new: each thing in it would be a mount for every command.
