@@ -35,23 +35,22 @@ async function killGroup(pid: number): Promise<void> {
   signalGroup(pid, "SIGKILL");
 }
 
-/** Ends everything commands left running. For the end of the process; safe to call more than once. */
+/** Ends everything commands left running and removes their temporary directories. For the end of the process; safe to call more than once. */
 export function stopCommands(): void {
   for (const pid of [...groups]) signalGroup(pid, "SIGTERM");
+  for (const dir of temps.values()) rmSync(dir, { recursive: true, force: true });
+  temps.clear();
 }
 
 /** A temporary directory per conversation, which the sandbox lets commands write to. Under /tmp: a socket's path must be short. */
 const temps = new Map<string, string>();
+let atExit = false;
 function tempOf(sessionId: string): string {
   let dir = temps.get(sessionId);
   if (!dir) {
-    if (!temps.size) {
-      process.on("exit", () => {
-        stopCommands();
-        for (const d of temps.values()) rmSync(d, { recursive: true, force: true });
-      });
-    }
-    dir = realpathSync(mkdtempSync(join(WINDOWS ? tmpdir() : "/tmp", "space-")));
+    if (!atExit) process.on("exit", stopCommands);
+    atExit = true;
+    dir = realpathSync(mkdtempSync(join(WINDOWS ? tmpdir() : "/tmp", "space-sh-")));
     temps.set(sessionId, dir);
   }
   return dir;
@@ -79,9 +78,9 @@ const writable = (ctx: ToolContext) => [ctx.cwd, ...ctx.dirs, tempOf(ctx.session
 /** Runs the command in a shell of its own, its output going to `file`, until it ends, `ms` have passed or `signal` says stop. */
 async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opts: { signal: AbortSignal; ms?: number; cwdFile?: string }): Promise<Ended> {
   const temp = tempOf(ctx.sessionId), cwd = shellDir(ctx);
-  // On the command's first line, so that the shell's messages count lines as the model does.
+  // With `eval`, a message of the shell about the command shows the command and none of this.
   const keep = opts.cwdFile ? `trap ${quoted(`pwd -P >| ${quoted(opts.cwdFile)}`)} EXIT; ` : "";
-  const script = `exec 2>&1; ${keep}${what.command}`;
+  const script = `exec 2>&1; ${keep}eval ${quoted(what.command)}`;
   const argv = sandboxed(what, ctx) ? ctx.sandbox.wrap(script, { cwd, writable: writable(ctx), network: commandNetwork(what.command, ctx.mode()) }) : [Bun.which("bash") ?? "sh", "-c", script];
   // `detached`: a session of its own. The whole group can be ended, and there is no terminal to ask at: `sudo`, `ssh` and the like fail instead of waiting.
   const proc = Bun.spawn(argv, { cwd, env: commandEnv(ctx.env, temp), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: !WINDOWS, windowsHide: true });
@@ -141,7 +140,7 @@ function denial(output: string, what: Command, ctx: ToolContext): string {
   const ask = ctx.mode() === "plan" ? "" : " If the work really needs it (docker, a global install), call Bash again with outside_sandbox set to true: the person is asked.";
   if (/operation not permitted|read-only file system|\bEPERM\b|\bEROFS\b/i.test(output))
     return `This was most likely the sandbox: commands can write only in ${[ctx.cwd, ...ctx.dirs].join(", ")} and $TMPDIR (not /tmp), and .git/hooks, .git/config, .mcp.json and .claude/settings* are read-only there. Write to one of those directories instead.${ask}`;
-  if (!commandNetwork(what.command, ctx.mode()) && /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|ConnectionRefused|couldn't connect|failed to connect|name resolution/i.test(output))
+  if (!commandNetwork(what.command, ctx.mode()) && /could not resolve|network is unreachable|ENOTFOUND|EAI_AGAIN|ConnectionRefused|couldn't connect|failed to connect|name resolution|nodename nor servname/i.test(output))
     return `This was most likely the sandbox: this command has no network.${ask}`;
   return "";
 }
@@ -160,7 +159,8 @@ async function foreground(what: Command, ms: number, ctx: ToolContext): Promise<
   else if (ended.why === "too much") notes.push(`The command was stopped because it wrote more than ${MAX_OUTPUT_BYTES / 1024 / 1024} MB.`);
   else if (ended.signal) notes.push(`The command was ended by ${ended.signal}.`);
   else if (ended.code !== 0) notes.push(`Exit code ${ended.code}`);
-  if (!ok) notes.push(denial(output, what, ctx));
+  // A pipe or a list ends well although a part of it was refused; in a long text the words are more likely the text's.
+  if (!ok || output.length < 2000) notes.push(denial(output, what, ctx));
   if (ended.left) notes.push(`Something the command started is still running. What it writes from now on goes to ${file.path}. It ends with this conversation.`);
   // Named in the result: the output was cut, and the file has the rest.
   else if (output.includes(file.path)) file.close();
