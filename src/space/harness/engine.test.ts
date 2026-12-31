@@ -209,6 +209,32 @@ test("steps left open are asked about once at the end, then the turn ends", asyn
   expect(engine.status()).toContain("**Steps**: 1 of 2 done, now: Fix");
 });
 
+test("after a stop the steps of the stopped work are not asked about", async () => {
+  const todos = [{ content: "Drop the backups", activeForm: "Dropping", status: "in_progress" }];
+  script({ tools: [{ name: "TodoWrite", input: { todos } }] }, { when: (r) => lastWords(r.messages).includes("Step list saved"), hang: true }, "It keeps every row of the left table.");
+  const { say, engine, lines } = await start();
+  const turn = say("clean the database");
+  await until(() => lastWords(model.requests.at(-1)?.messages ?? []).includes("Step list saved"), "the step under way");
+  engine.interrupt();
+  await turn;
+  const from = model.requests.length;
+  expect((await say("What is a LEFT JOIN?")).result).toBe("It keeps every row of the left table.");
+  expect(model.requests.length - from).toBe(1);
+  expect(lines.filter((l) => l.type === "result").length).toBe(2);
+});
+
+test("a turn that ends while its agent works in the background is not asked about open steps", async () => {
+  const todos = [{ content: "Research", activeForm: "Researching", status: "in_progress" }, { content: "Write it up", activeForm: "Writing", status: "pending" }];
+  script(
+    { tools: [{ name: "TodoWrite", input: { todos } }, { name: "Agent", input: { description: "research", prompt: "Research slowly.", run_in_background: true } }] },
+    { when: (r) => of(r, "Research slowly."), hang: true },
+    "It runs in the background.",
+  );
+  const { say } = await start();
+  expect((await say("research and write it up")).result).toBe("It runs in the background.");
+  await until(() => model.requests.some((r) => of(r, "Research slowly.")), "the agent's request");
+});
+
 test("tools of an MCP server are there from the first turn, and leave when it is not started", async () => {
   const config = join(root, "mcp.json");
   await Bun.write(config, JSON.stringify({ mcpServers: { mine: { command: process.execPath, args: [join(import.meta.dir, "testing-mcp.ts")] } } }));

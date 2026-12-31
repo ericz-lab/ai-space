@@ -459,7 +459,8 @@ export class Engine {
       ...(this.asks ? { ask: (r, stop) => this.card(r, stop) } : {}),
       hooks: conv.hooks,
       incoming: () => this.incoming(read),
-      unfinished: (reply) => conv.reminders.unfinished(this.todos(), reply, p.state.mode),
+      // An agent in the background may be at one of the steps; its report begins the next turn.
+      unfinished: (reply) => (this.agentsRun() ? undefined : conv.reminders.unfinished(this.todos(), reply, p.state.mode)),
       compaction: this.fit,
       ran: (_tool, access) => {
         if (access.kind === "read" || access.kind === "write") this.touched.push(...access.paths);
