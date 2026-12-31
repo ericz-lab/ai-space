@@ -273,6 +273,8 @@ export class BrowserService {
     if (t.viewer !== v) return;
     t.viewer = undefined;
     void t.page.call("cast").catch(() => undefined);
+    // In the client the person may go on at the computer, where the page fills its window again.
+    if (t.in === "client") void t.page.cdp("Emulation.clearDeviceMetricsOverride").catch(() => undefined);
   }
 
   // The browser's side.
