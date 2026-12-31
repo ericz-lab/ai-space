@@ -196,6 +196,28 @@ test("a failure or a stop leaves the conversation as it was", async () => {
   await expect(compact(session(user("only this")), []).done).rejects.toThrow("nothing to compact");
 });
 
+test("a summary the model refuses, for another reason than its length, is a failure and takes nothing away", async () => {
+  const always = { when: () => true, times: Number.POSITIVE_INFINITY };
+  const cases: [Script, string][] = [
+    [{ ...always, error: new ModelError("bad_request", "model: typo (HTTP 404)") }, "model: typo (HTTP 404)"],
+    [{ ...always, text: "" }, "no summary"],
+    [{ ...always, text: "I can't help with that.", stopReason: "refusal" }, "declined"],
+  ];
+  for (const [step, why] of cases) {
+    const s = session(user("go"), assistant("a"), user("b"));
+    const before = s.entries();
+    const { client, done } = compact(s, [step]);
+    await expect(done).rejects.toThrow(why);
+    expect(s.entries()).toEqual(before);
+    // As it is, written out, and once more in a smaller part.
+    expect(client.requests.length).toBe(3);
+  }
+  // Too long, said in words nobody knows: a smaller part is read.
+  const s = session(user("go"), assistant("a".repeat(100_000)), user("b"));
+  const { done } = compact(s, [{ when: (r) => estimateTokens(r.messages) > 20_000, times: Number.POSITIVE_INFINITY, error: new ModelError("bad_request", "E1234") }, { ...always, text: "S" }], { env: env(60_000) });
+  expect((await done).summary).toStartWith("S");
+});
+
 test("what is said while the summary is written is kept", async () => {
   const s = session(user("go"), assistant("a"), user("b"), assistant("c"));
   await compact(s, [

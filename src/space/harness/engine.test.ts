@@ -7,6 +7,7 @@ import { sendMail } from "./mail.ts";
 import type { Line } from "./protocol.ts";
 import { lastWords, type Script, scriptedModel } from "./testing-model.ts";
 import { serveModel } from "./testing-server.ts";
+import { ModelError } from "./types.ts";
 
 /** The parts of one process put together, in this one: what process.test.ts does not go through. */
 setDefaultTimeout(15_000);
@@ -234,4 +235,17 @@ test("a full context is compacted before the next call, and the turn goes on", a
   expect((await say("read the big file")).result).toBe("Going on.");
   expect(lines.filter((l) => l.type === "system").map((l) => l.subtype)).toEqual(["init", "status", "status", "compact_boundary"]);
   expect(sent()).toContain("SUMMARY: read big.txt.");
+});
+
+test("a summary the model service refuses is a failure the person is told, and the conversation stays whole", async () => {
+  const { say, lines, engine } = await start();
+  script("The port is 48731.", "Two.", { when: (r) => r.model === "typo", times: 3, error: new ModelError("bad_request", "model: typo") }, "Still here.");
+  await say("one");
+  await say("two");
+  await engine.control({ type: "control_request", id: "1", subtype: "set_model", request: { model: "typo" } });
+  expect(await say("/compact")).toMatchObject({ is_error: true, result: expect.stringContaining("model: typo") });
+  expect(lines.findLast((l) => l.compact_result)).toMatchObject({ compact_result: "failed" });
+  await engine.control({ type: "control_request", id: "2", subtype: "set_model", request: { model: "fake/one" } });
+  await say("go on");
+  expect(sent()).toContain("The port is 48731.");
 });

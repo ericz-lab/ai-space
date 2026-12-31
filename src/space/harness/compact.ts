@@ -188,23 +188,29 @@ const task = (focus?: string): string => (focus?.trim() ? `${TASK}\n\nThe person
 /** How many requests a conversation that does not fit into one may take. Beyond that long results are cut. */
 const MOST_PARTS = 5;
 
-/** The model's words; undefined when it cannot read the conversation however short it is made. */
+/** The model's words; undefined when it cannot read the conversation however short it is made. Throws when it refuses for another reason. */
 async function summarize(before: ReturnType<typeof present>, options: CompactOptions & { messages: Message[] }, preTokens: number): Promise<string | undefined> {
   const { client, model, env, signal, system = [], tools = [], effort } = options;
   const maxTokens = Math.min(16_000, maxOutput(model, env));
   /** The size the model refused as too long. */
   let refused = Number.POSITIVE_INFINITY;
+  /** Why the last request brought no summary, when that was not its length. */
+  let why: ModelError | undefined;
   /** Empty when the model did something else than write, or cannot take this much. */
   const ask = async (request: Pick<ModelRequest, "system" | "messages" | "tools" | "effort">): Promise<string> => {
+    why = undefined;
     try {
       const answer = await client.answer({ model, maxTokens, signal, ...request });
+      if (answer.stopReason === "refusal") throw new ModelError("bad_request", "the model declined to write the summary");
       const text = answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
       // Some words before a tool call are no handover.
-      if (answer.content.some((b) => b.type === "tool_use") && text.length < 400) return "";
-      return text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
+      const handover = answer.content.some((b) => b.type === "tool_use") && text.length < 400 ? "" : text.replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, "").replace(/<\/?(summary|handover)>/gi, "").trim();
+      if (!handover) throw new ModelError("bad_request", "the model wrote no summary");
+      return handover;
     } catch (e) {
       if (!(e instanceof ModelError) || (e.kind !== "overflow" && e.kind !== "bad_request")) throw e;
       if (e.kind === "overflow") refused = Math.max(6_000, estimateTokens(request.messages, request.system, request.tools));
+      else why = e;
       return "";
     }
   };
@@ -221,7 +227,7 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
   let rest = written(before.messages);
   let soFar = before.summary;
   let read = false;
-  for (let failures = 0; rest.length; ) {
+  for (let failures = 0, others = 0; rest.length; ) {
     const earlier = soFar === undefined ? "" : shorten(soFar, Math.max(500, Math.floor(room / 3)));
     const free = room - tokensOf(earlier);
     rest = fitted(rest, free * MOST_PARTS);
@@ -238,8 +244,11 @@ async function summarize(before: ReturnType<typeof present>, options: CompactOpt
       soFar = text;
       read = true;
       rest = left;
+      others = 0;
       continue;
     }
+    // One smaller part is tried: "too long" may be said in words nobody knows.
+    if (why && ++others > 1) throw why;
     // The estimate can be off by half, and the window a guess.
     room /= 2;
     if (++failures > 5 || room < 200) return read ? `${soFar}\n\n(The part of the conversation after this could not be summed up.)` : undefined;
