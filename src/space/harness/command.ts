@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { shellPath, slashed } from "./shell-path.ts";
 import type { PermissionMode } from "./types.ts";
@@ -580,11 +580,21 @@ function git(args: Word[], cwds: Set<string>, add: (word: Word) => boolean): str
   return `git ${sub.text} is not known to only read`;
 }
 
+/** Also a link to nothing. */
+const isThere = (path: string) => {
+  try {
+    return !!lstatSync(path);
+  } catch {
+    return false;
+  }
+};
+
 /** Whether git run in `dir` would find a bare repository before a real one. */
 function bareAbove(dir: string): boolean {
   for (let at = join(dir, "."); ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return false;
-    if (existsSync(join(at, "HEAD")) && existsSync(join(at, "objects")) && existsSync(join(at, "refs"))) return true;
+    // HEAD may be a link to nothing; `commondir` says that the rest is in another folder.
+    if (isThere(join(at, "HEAD")) && (existsSync(join(at, "commondir")) || (existsSync(join(at, "objects")) && existsSync(join(at, "refs"))))) return true;
     if (dirname(at) === at) return false;
   }
 }

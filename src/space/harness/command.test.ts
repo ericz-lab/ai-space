@@ -101,6 +101,17 @@ test("git in a bare repository inside the project is not only reading: its confi
   expect(readsOnly("git status", { cwd: dir }).readOnly).toBe(true);
   expect(readsOnly("cd fixtures/repo && git status", { cwd: dir }).readOnly).toBe(false);
   expect(readsOnly("git -C fixtures/repo status", { cwd: dir }).readOnly).toBe(false);
+  expect(readsOnly("git -C fixtures/repo/HEAD status", { cwd: dir }).readOnly).toBe(false);
+  // The same in two places, and with a HEAD that is a link: git takes both.
+  const split = join(dir, "fixtures", "split"), linked = join(dir, "fixtures", "linked");
+  mkdirSync(split);
+  writeFileSync(join(split, "HEAD"), "ref: refs/heads/main\n");
+  expect(readsOnly("cd fixtures/split && git diff", { cwd: dir }).readOnly).toBe(true);
+  writeFileSync(join(split, "commondir"), "../repo\n");
+  expect(readsOnly("cd fixtures/split && git diff", { cwd: dir }).readOnly).toBe(false);
+  for (const sub of ["objects", "refs"]) mkdirSync(join(linked, sub), { recursive: true });
+  symlinkSync("refs/heads/none", join(linked, "HEAD"));
+  expect(readsOnly("cd fixtures/linked && git diff", { cwd: dir }).readOnly).toBe(false);
 });
 
 test("programs of the network are found through other programs", () => {
