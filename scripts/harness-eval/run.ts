@@ -9,6 +9,7 @@ import { claudeEngine, spaceEngine, writeFiles, type Engine } from "./engines.ts
 import { resolveUpstream } from "./model.ts";
 import { startRelay, type Relay } from "./relay.ts";
 import { report } from "./report.ts";
+import { missingPrograms } from "./sandbox.ts";
 import { TASKS } from "./tasks/index.ts";
 import type { CheckResult, EngineName, RunResult, Task } from "./types.ts";
 
@@ -82,6 +83,9 @@ async function main(): Promise<number> {
   const tasks = TASKS.filter((t) => match(o.tasks)(t.id));
   if (!tasks.length) return console.error(`no task matches ${o.tasks}; --list names them`), 2;
   if (o.list) return tasks.forEach((t) => console.log(`${t.priority} ${t.id.padEnd(22)} ${t.expect}`)), 0;
+
+  const missing = missingPrograms();
+  if (missing.length && !o.report) return console.error(`the eval's sandbox needs ${missing.join(" and ")} on this machine`), 2;
 
   const json = o.json ? resolve(o.json) : undefined;
   const beside = (end: string) => (json ? json.replace(/(\.json)?$/, end) : undefined);

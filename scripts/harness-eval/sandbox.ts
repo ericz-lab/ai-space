@@ -66,9 +66,12 @@ export function outerBwrap(argv: string[], root: string, readable: string[] = []
   ];
 }
 
-/** Linux: opens the doors to these addresses of this machine; the answer closes them. */
+/** What a run with the real engines needs here and does not find. */
+export const missingPrograms = (): string[] => (process.platform === "linux" ? ["bwrap", "socat"].filter((name) => !Bun.which(name)) : []);
+
+/** Linux: opens the doors to these addresses of this machine; the answer closes them. Without `socat` only what runs outside the sandbox (the tests' engine) reaches them; `run.ts` refuses to begin. */
 export async function openDoors(root: string, urls: string[]): Promise<() => void> {
-  if (process.platform !== "linux") return () => {};
+  if (process.platform !== "linux" || !Bun.which("socat")) return () => {};
   const dir = doors(real(root));
   mkdirSync(dir, { recursive: true });
   const ports = [...new Set(urls.map((url) => new URL(url).port))];
