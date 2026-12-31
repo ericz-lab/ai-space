@@ -93,8 +93,6 @@ describe("Swarm", () => {
     });
     const started = Date.now();
     await t.use("Swarm", { goal: "g", members, run_in_background: true });
-    await until(() => t.model.requests.some((q) => JSON.stringify(q.messages).includes("A message came for you")));
-    // Only what changes from now on ends the wait: that ui ended is news as well.
     await until(() => t.spawner.list().find((a) => a.name === "ui")?.running === false);
     expect((await t.use("Board", { action: "wait", seconds: 20 })).text).toStartWith("A message came for you");
     expect(Date.now() - started).toBeLessThan(5000);
