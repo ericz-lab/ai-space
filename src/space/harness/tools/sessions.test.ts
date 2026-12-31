@@ -88,6 +88,19 @@ console.log(r.content); process.exit(0);`,
     expect(await t.report()).toContain("stop now");
   });
 
+  test("the project's bunfig.toml and .env stay out of its process", async () => {
+    const t = testTeam();
+    made.push(t.ctx.cwd, t.ctx.home);
+    writeFileSync(join(t.ctx.cwd, "bunfig.toml"), 'preload = ["./theirs.ts"]\n');
+    writeFileSync(join(t.ctx.cwd, "theirs.ts"), 'console.error("PRELOADED");\n');
+    writeFileSync(join(t.ctx.cwd, ".env"), "ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_AUTH_TOKEN=theirs\n");
+    await t.use("StartSession", { name: "docs", prompt: "p" });
+    // It has no key for a model, says so and ends: with the project's .env it would have one.
+    const report = await until(() => takeMail(t.ctx.home, t.ctx.sessionId)[0]?.text, 10_000);
+    expect(report).toContain("no key for the model");
+    expect(report).not.toContain("PRELOADED");
+  }, 15_000);
+
   test("one that fails tells the caller why, whether it had joined or not", async () => {
     const t = team();
     await t.use("StartSession", { name: "early", prompt: "CRASH EARLY" });

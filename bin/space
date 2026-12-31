@@ -7,4 +7,8 @@ if [ -z "${BUN:-}" ] && [ -x "$HERE/runtime/bun" ]; then BUN="$HERE/runtime/bun"
 BUN="${BUN:-$(command -v bun || echo "$HOME/.bun/bin/bun")}"
 # No word goes on as an empty one: src/cli/main.ts decides what `space` alone is, src/index.ts without any is `start`.
 [ $# -eq 0 ] && set -- ""
-exec "$BUN" "$HERE/src/index.ts" "$@"
+# Bun reads the current directory's bunfig.toml, whose `preload` runs code there: a project's must not run in here.
+CONFIG="--config=$HERE/src/space/runtimes/space-harness.bunfig.toml"
+# The harness works in projects of others, so it does not take their .env either.
+[ "$1" = harness ] && exec "$BUN" --no-env-file "$CONFIG" "$HERE/src/index.ts" "$@"
+exec "$BUN" "$CONFIG" "$HERE/src/index.ts" "$@"

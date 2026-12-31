@@ -279,7 +279,7 @@ The backend is a per-machine command template, like `SPACE_SERVICE_STOP`: `SPACE
 ## Where it lives
 
 ```
-bin/space                 exec bun <checkout>/src/index.ts "$@"
+bin/space                 exec bun <checkout>/src/index.ts "$@", without the current directory's bunfig.toml
 src/index.ts              boot() and the services; every command word goes to src/cli/main.ts with boot injected
 src/space/config.ts       loadConfig, openStorage, openBackups: what the entry point and the CLI share
 src/cli/main.ts           global flags, nouns, aliases, help at every level, errors → exit codes

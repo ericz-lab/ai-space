@@ -1152,7 +1152,7 @@ One service per workspace: `start` holds an exclusive lock on `<workspace>/run/s
 
 ### src/space/paths.ts
 
-The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
+The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`) and the command that runs its `space harness` (`spaceHarnessCommand`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
 
 ### src/space/port.ts
 

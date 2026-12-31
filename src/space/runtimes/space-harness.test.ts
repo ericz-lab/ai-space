@@ -9,9 +9,10 @@ import { ModelGateway } from "../gateway/service.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { createSessionStore } from "../harness/session.ts";
 import { probeRuntime } from "../model/health.ts";
+import { SPACE_ROOT, spaceHarnessCommand } from "../paths.ts";
 import { parseRuntimesYaml } from "./config.ts";
 import { RuntimeRegistry } from "./registry.ts";
-import { createSpaceHarness, spaceHarnessCommand } from "./space-harness.ts";
+import { createSpaceHarness } from "./space-harness.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import { fakeModelBin } from "./testing.ts";
 import { type ChatHandle, type ChatTurn, type RuntimeAdapter, type SpaceHarnessSpec, RUNTIME_NAME_PATTERN, Unsupported, chatFeatures } from "./types.ts";
@@ -236,4 +237,20 @@ test("the command is this installation's own, and a project's .env and bunfig.to
   expect(cmd.slice(-2)).toEqual([expect.stringMatching(/src[/\\]index\.ts$/), "harness"]);
   const p = Bun.spawn([...cmd.slice(0, -2), "-e", 'console.log("env", process.env.FROM_PROJECT)'], { cwd, stdout: "pipe" });
   expect((await new Response(p.stdout).text()).trim()).toBe("env undefined");
+});
+
+test.skipIf(process.platform === "win32")("by hand, `space` in a project runs none of its code either", async () => {
+  const cwd = temp();
+  await Bun.write(join(cwd, "bunfig.toml"), 'preload = ["./p.ts"]\n');
+  await Bun.write(join(cwd, "p.ts"), 'console.log("PRELOADED");\n');
+  await Bun.write(join(cwd, ".env"), "ANTHROPIC_BASE_URL=http://127.0.0.1:9\nANTHROPIC_AUTH_TOKEN=theirs\n");
+  const space = async (...args: string[]) => {
+    const env = { PATH: process.env.PATH, HOME: cwd, BUN: process.execPath };
+    const p = Bun.spawn([join(SPACE_ROOT, "bin", "space"), ...args], { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    return (await new Response(p.stdout).text()) + (await new Response(p.stderr).text());
+  };
+  expect(await space("help")).not.toContain("PRELOADED");
+  const said = await space("harness", "-p", "hi", "--model", "m");
+  expect(said).toContain("no key for the model");
+  expect(said).not.toContain("PRELOADED");
 });

@@ -1,6 +1,5 @@
-import { resolve } from "node:path";
 import type { GatewayLink } from "../gateway/types.ts";
-import { ENTRY } from "../paths.ts";
+import { spaceHarnessCommand } from "../paths.ts";
 import { agentArgs, agentOutcome, chatArgs, chatStream, gatewayFingerprint, tracedCost, turnCosts } from "./claude-code.ts";
 import { ClaudeLive } from "./claude-live.ts";
 import { filledTiers, gatewayClaudeEnv, overGatewayTiers } from "./gateway-env.ts";
@@ -19,13 +18,6 @@ import { type ChatTurn, type RuntimeAdapter, type SpaceHarnessSpec, type TierMod
  *
  * No `complete`: an app's plain answer needs no agent, it names a gateway model (docs/model.md#models).
  */
-
-/**
- * This installation's `space harness`, from a checkout or a release archive (its Bun is the one that runs
- * now). It runs in the conversation's directory: Bun would take that project's `.env` and `bunfig.toml`
- * for its own, so both are turned off.
- */
-export const spaceHarnessCommand = (): string[] => [process.execPath, "--no-env-file", `--config=${resolve(import.meta.dir, "space-harness.bunfig.toml")}`, ENTRY, "harness"];
 
 type Env = Record<string, string | undefined>;
 /** A process that may start: the model it gets, its environment, and the run its answers are traced under. */
