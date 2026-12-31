@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { guardedBelow, realTarget, within } from "./real-path.ts";
@@ -53,7 +53,13 @@ export function findSandbox(env: Env = process.env): Sandbox {
   } else if (process.platform === "linux") {
     const program = Bun.which("bwrap", { PATH: env.PATH ?? process.env.PATH });
     // Again when it fails: a mount point in /tmp may go while it starts, and the answer holds for the whole conversation.
-    if (program && [1, 2, 3].some(() => works([program, ...bubblewrap({ ...NO_RULES, shared }, "/"), "/bin/sh", "-c", "exit 0"]))) return make("bubblewrap", (rules, cwd) => [program, ...bubblewrap(rules, cwd)]);
+    if (program && [1, 2, 3].some(() => works([program, ...bubblewrap({ ...NO_RULES, shared }, "/"), "/bin/sh", "-c", "exit 0"]))) {
+      const own = ownLoopback(program);
+      return make("bubblewrap", (rules, cwd) => {
+        const enter = rules.network ? null : own();
+        return [...(enter ?? []), program, ...bubblewrap(enter ? { ...rules, network: true } : rules, cwd)];
+      });
+    }
   }
   return NONE;
 }
@@ -227,7 +233,7 @@ function seatbelt({ writable, readOnly, secret, ports, agent, network, shared }:
  * The arguments of `bwrap`. A pid namespace of its own: else `pkill node` ends the person's programs too. What a
  * command leaves behind with `&` ends with it; a server is started with `run_in_background`. No `--new-session`, so
  * that whoever started it can end its whole process group.
- * Without the network each command has a loopback of its own: a server in one is not reached from the next one.
+ * Without the network the commands of a conversation share a loopback of their own (`ownLoopback`).
  * Mounts are over what exists; a file that does not exist yet cannot be kept from being made, so a new `.mcp.json`
  * in a work directory is possible here, unlike on macOS. In a user namespace of its own a command does not get the
  * environment of processes outside. Ports cannot be told apart: with the network the Space's Server is reached,
@@ -255,6 +261,43 @@ function bubblewrap({ writable, readOnly, secret, agent, network, shared }: Rule
     ...(agent ? present([agent]).flatMap(bind("--ro-bind")) : []),
     ...["--chdir", cwd, "--"],
   ];
+}
+
+/**
+ * A network with nothing but a loopback, which all commands without the network enter: a dev server that one of them
+ * started is reached by the next, and nothing of the machine is. An idle process holds it and ends when its input
+ * closes, so also when this process is killed. Null where it cannot be entered; then each command is alone.
+ */
+function ownLoopback(program: string): () => string[] | null {
+  const nsenter = Bun.which("nsenter");
+  let holder: { proc: Bun.Subprocess; enter: string[] } | null | undefined = nsenter ? undefined : null;
+  const start = () => {
+    const dir = mkdtempSync(join(tmpdir(), "space-harness-net-")), said = join(dir, "pid");
+    const out = openSync(said, "w");
+    try {
+      const proc = Bun.spawn([program, "--ro-bind", "/", "/", "--unshare-user", "--unshare-net", "--", "/bin/sh", "-c", "echo $$; exec cat"], { stdin: "pipe", stdout: out, stderr: "ignore", detached: true });
+      proc.unref();
+      let pid = "";
+      for (let i = 0; i < 200 && !pid && proc.exitCode === null; i++) {
+        pid = /^(\d+)\n/.exec(readFileSync(said, "utf8"))?.[1] ?? "";
+        if (!pid) Bun.sleepSync(5);
+      }
+      const enter = [nsenter!, "--user", "--net", "--preserve-credentials", "--target", pid, "--"];
+      if (pid && works([...enter, program, ...bubblewrap({ ...NO_RULES, network: true }, "/"), "/bin/sh", "-c", "exit 0"])) return { proc, enter };
+      proc.kill();
+      return null;
+    } catch {
+      return null;
+    } finally {
+      closeSync(out);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  return () => {
+    const ended = holder && (holder.proc.exitCode !== null || holder.proc.signalCode !== null);
+    if (holder === undefined || ended) holder = start();
+    return holder?.enter ?? null;
+  };
 }
 
 /** Of `/run`: the name servers, and where NixOS has its programs. */

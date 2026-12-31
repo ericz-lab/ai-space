@@ -138,6 +138,8 @@ async function runCommand(what: Command, file: OutputFile, ctx: ToolContext, opt
     clearTimeout(timer);
     opts.signal.removeEventListener("abort", stop);
   }
+  // In bubblewrap everything ends with the command, a moment after it.
+  for (let i = 0; i < 40 && ctx.sandbox.kind === "bubblewrap" && sandboxed(what, ctx) && signalGroup(proc.pid, 0); i++) await Bun.sleep(5);
   const left = signalGroup(proc.pid, 0);
   return { code: proc.exitCode, signal: proc.signalCode === null ? null : String(proc.signalCode), why, left: left && why === "ended" && !WINDOWS ? proc.pid : null };
 }

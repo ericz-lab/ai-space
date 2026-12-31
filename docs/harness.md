@@ -106,10 +106,10 @@ macOS: `sandbox-exec` with a profile. Linux: `bwrap` when it is there and works.
 - The network: in `acceptEdits` only for a command that names a network program, which asks first; in `plan` never. This machine's other ports are always open on macOS, for dev servers and tests, so a program in the sandbox reaches the apps and services that run here.
 - macOS: no program outside is signalled or started (`launchctl`, `open`, `osascript`, Docker's socket). A server started by one command is stopped with KillShell, not `kill`.
 - macOS does not hide the environment that other programs of the person were started with, so a token passed that way can be read.
-- Linux: `bwrap` cannot close single ports. Without the network a command reaches nothing of this machine; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
+- Linux: `bwrap` cannot close single ports. Without the network the commands of a conversation have one loopback to themselves: a dev server started by one is reached by the next, and nothing else of this machine is; with it, as a command has that was asked for or a rule allows, it reaches the Server too, and only the hidden token stands between. Under `SPACE_AUTH=external` without `SPACE_API_TOKEN` nothing does.
 - Linux: each command has its processes to itself: it ends none outside, and what it leaves behind with `&` ends with it. `/run` is empty and what holds a socket in `/tmp` is hidden, for Docker's, D-Bus's or tmux's socket would lead out. Where `/tmp` holds more than 200 things it is read-only, and commands use `$TMPDIR`.
 - Linux: Ubuntu 23.10 and later refuse `bwrap` its namespaces, and commands ask as if there were no sandbox. This allows them to `bwrap` alone, as the packages of Chrome, VS Code and others do for theirs: a file `/etc/apparmor.d/bwrap` with `abi <abi/4.0>, include <tunables/global> profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }`, then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`.
-- Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made; without the network each command has its own loopback.
+- Linux: a `.mcp.json` or `.claude/settings.json` that does not exist yet can be made.
 
 A command that cannot work inside asks to run outside (`outside_sandbox` of Bash).
 

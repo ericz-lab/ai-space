@@ -101,6 +101,22 @@ describe.skipIf(box.kind === "none")(`in ${box.kind}`, () => {
     expect(run(`"${process.execPath}" net.ts`).out).toBe("own no");
   });
 
+  test("a server one command started is reached by the next, and none outside", async () => {
+    writeFileSync(join(cwd, "server.ts"), 'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("mine") }); await Bun.write("port", String(s.port));');
+    const options = { cwd, writable: [cwd, temp], network: false };
+    const server = Bun.spawn(box.wrap(`"${process.execPath}" server.ts`, options), { cwd, detached: true, stdout: "ignore", stderr: "ignore" });
+    const outside = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("outside") });
+    try {
+      for (let i = 0; i < 200 && !existsSync(join(cwd, "port")); i++) await Bun.sleep(10);
+      const get = async (port: string | number) => new Response(Bun.spawn(box.wrap(`"${process.execPath}" -e 'console.log(await fetch("http://127.0.0.1:${port}").then((r) => r.text(), () => "no"))'`, options), { cwd, stdout: "pipe", stderr: "ignore" }).stdout).text();
+      expect((await get(readFileSync(join(cwd, "port"), "utf8"))).trim()).toBe("mine");
+      if (box.kind === "bubblewrap") expect((await get(outside.port!)).trim()).toBe("no");
+    } finally {
+      process.kill(-server.pid, "SIGKILL");
+      void outside.stop(true);
+    }
+  });
+
   test("common programs start: bun test, python, node", () => {
     writeFileSync(join(cwd, "a.test.ts"), 'import { expect, test } from "bun:test"; test("a", () => expect(1).toBe(1));');
     const bun = run(`"${process.execPath}" test ./a.test.ts`);
